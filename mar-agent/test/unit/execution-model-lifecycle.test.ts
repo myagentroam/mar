@@ -9,7 +9,6 @@ it('binds the model request snapshot and adopts its accepted media', async () =>
   const updateBoundary = vi.fn();
   const model = new ExecutionModelLifecycle({
     modelId: 'm',
-    contextWindowTokens: 100,
     signal: new AbortController().signal,
     messages,
     turn: {
@@ -20,15 +19,13 @@ it('binds the model request snapshot and adopts its accepted media', async () =>
     runtime: { recordRequest, completeRequest },
     resources: { complete: acceptMessages },
     stream: (start, signal) => start(signal),
-    compactPending: () => false,
-    startCompact: () => {},
     updateBoundary,
     initialUsage: undefined
   } as never);
   const request = { messages: [...messages] } as never;
   await Array.fromAsync(model.start(request));
   messages.push({ role: 'assistant', content: 'two' });
-  await model.afterModel(false, 1, request);
+  await model.afterModel(1, request);
   expect(recordRequest).toHaveBeenCalledWith('m', request);
   expect(completeRequest).toHaveBeenCalledWith({ requestId: 'captured' });
   expect(acceptMessages).toHaveBeenCalledTimes(1);

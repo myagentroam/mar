@@ -184,8 +184,8 @@ describe('Shared workbench shell', () => {
             navigationItems: [
               { id: 'nodes', label: 'Work' },
               {
-                id: 'schedules',
-                label: commonMessages[locale].generated.scheduledSession.panelTitle
+                id: 'automations',
+                label: commonMessages[locale].generated.automation.panelTitle
               },
               { id: 'conversations', label },
               { id: 'management', label: 'Management' },

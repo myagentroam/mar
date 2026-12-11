@@ -559,12 +559,12 @@ function submitSessionSearch(): void {
                 />
                 <MarIcon
                   v-if="session.schedule?.enabled === true"
-                  v-tooltip="translate('generated.scheduledSession.enabledIndicator')"
+                  v-tooltip="translate('generated.automation.enabledIndicator')"
                   name="calendar-check"
                   class="session-status-indicator"
                   role="img"
                   aria-hidden="false"
-                  :aria-label="translate('generated.scheduledSession.enabledIndicator')"
+                  :aria-label="translate('generated.automation.enabledIndicator')"
                 />
                 <MarIcon
                   v-else-if="pinned(session)"
@@ -780,7 +780,7 @@ function submitSessionSearch(): void {
             <div>
               <strong>{{
                 translate(
-                  serverName === 'mar_schedule'
+                  serverName === 'mar_automation' || serverName === 'mar_schedule'
                     ? 'generated.workspaceSessionList.marScheduleMcp'
                     : 'generated.workspaceSessionList.marNotificationMcp'
                 )
@@ -788,7 +788,7 @@ function submitSessionSearch(): void {
               <p>
                 {{
                   translate(
-                    serverName === 'mar_schedule'
+                    serverName === 'mar_automation' || serverName === 'mar_schedule'
                       ? 'generated.workspaceSessionList.marScheduleMcpDescription'
                       : 'generated.workspaceSessionList.marNotificationMcpDescription'
                   )

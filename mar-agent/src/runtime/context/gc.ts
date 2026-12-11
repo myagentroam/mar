@@ -3,7 +3,6 @@ import type { SessionModelMessage as ModelMessage } from '../../session/model-re
 import {
   ContextGcCheckpointCache,
   contextGcBaseFromRecords,
-  contextGcBaseSequence,
   contextGcTargetKey,
   normalizeContextGcReplacements,
   type ContextGcCheckpointDraft,
@@ -12,7 +11,6 @@ import {
 } from '../../session/context-gc-checkpoint.js';
 
 import type { SessionRecord } from '../../session/record-contract.js';
-import { gcCompactSummaryReceipt } from '../../session/prepared-compact.js';
 import { buildContextGcProtection } from '../../session/context-gc-protection.js';
 
 import {
@@ -175,17 +173,14 @@ function inspectTextGc(input: ContextGcPlannerInput): ContextGcInspection {
     web.retryAfterRollouts,
     tools.retryAfterRollouts
   );
-  if (combined) {
-    const plan = finalizePlan(input, combined);
-    return plan
-      ? {
-          plan,
-          ...(protectedCandidateTokens > 0 && Number.isFinite(retryAfterRollouts)
-            ? { retryAfterRollouts }
-            : {})
-        }
-      : {};
-  }
+  const plan = combined && finalizePlan(input, combined);
+  if (plan)
+    return {
+      plan,
+      ...(protectedCandidateTokens > 0 && Number.isFinite(retryAfterRollouts)
+        ? { retryAfterRollouts }
+        : {})
+    };
   // An already mature but sub-threshold batch can combine with newly mature
   // candidates on the next rollout; no-candidate backoff must not delay it.
   if (eligible.length > 0) return { retryAfterRollouts: 1 };
@@ -207,10 +202,8 @@ function finalizePlan(
   }
   const base = contextGcBaseFromRecords(input.records, evaluated.boundarySequence);
   if (!base) return undefined;
-  const previous = input.checkpointCache?.read(input.records)?.payload.summaryReceipts;
-  // The ready handoff travels with an eligible GC; it never votes on admission.
-  const receipt = gcCompactSummaryReceipt(input.records, contextGcBaseSequence(base), previous);
-  const summaryReceipts = receipt === undefined ? previous : [...(previous ?? []), receipt];
+  const reclaimedTokens = Math.max(0, evaluated.beforeTokens - evaluated.afterTokens);
+  if (!evaluated.mediaOnly && reclaimedTokens < evaluated.minimumReclaimedTokens) return undefined;
   const replacements = normalizeContextGcReplacements(evaluated.replacements);
   if (!replacements || (replacements.length === 0 && !inlineMedia)) return undefined;
   const metrics: ContextGcMetrics = {
@@ -218,7 +211,7 @@ function finalizePlan(
     tokenEstimator: CONTEXT_GC_TOKEN_ESTIMATOR,
     beforeTokens: evaluated.beforeTokens,
     afterTokens: evaluated.afterTokens,
-    reclaimedTokens: evaluated.reclaimedTokens,
+    reclaimedTokens,
     ...(evaluated.mediaOnly
       ? {}
       : { minimumRequiredReclaimedTokens: evaluated.minimumReclaimedTokens }),
@@ -235,7 +228,6 @@ function finalizePlan(
   };
   const draft: ContextGcCheckpointDraft = {
     ...(inlineMedia ? { inlineMedia } : {}),
-    ...(summaryReceipts === undefined ? {} : { summaryReceipts }),
     version: 1,
     base,
     boundarySequence: evaluated.boundarySequence,
@@ -294,14 +286,11 @@ function evaluateCandidateSet(
   const prefixTokens = contextGcPrefixTokens(input);
   const beforeTokens = prefixTokens + contextGcMessageTokens(input, baselineMessages);
   const afterTokens = prefixTokens + contextGcMessageTokens(input, projectedMessages);
-  const reclaimedTokens = Math.max(0, beforeTokens - afterTokens);
-  if (!state.mediaOnly && reclaimedTokens < minimumReclaimedTokens) return undefined;
   return {
     ...state,
     replacements,
     beforeTokens,
     afterTokens,
-    reclaimedTokens,
     minimumReclaimedTokens,
     boundarySequence: input.records.at(-1)?.sequence ?? state.usageRecord.sequence,
     minimumObservedRollouts: Math.min(...candidates.map((candidate) => candidate.observedRollouts)),

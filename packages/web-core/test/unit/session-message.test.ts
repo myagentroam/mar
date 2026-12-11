@@ -1236,7 +1236,7 @@ describe('Workbench Message Submission Status', () => {
     expect(sessionSubmissionContext('session-1')).toBe('session:session-1');
   });
 
-  it('Shares a five-second submission lock across messages, Runner commands, stopping, and queue execution', async () => {
+  it('Releases the shared Composer submission lock after eight seconds', async () => {
     vi.useFakeTimers();
     try {
       const submission = createWorkbenchSubmissionService();
@@ -1245,7 +1245,7 @@ describe('Workbench Message Submission Status', () => {
       expect(submission.pending.value).toBe(true);
       expect(submission.begin()).toBeUndefined();
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       expect(submission.pending.value).toBe(false);
       expect(submission.begin()).toBeTypeOf('function');
       expect(finish?.()).toBe(false);
@@ -2098,13 +2098,19 @@ describe('Workbench Message Submission Status', () => {
     expect(harness.skillTokens.value).toHaveLength(1);
   });
 
-  it('Releases the submission state after five seconds, preserves the draft, and retries with the same message ID', async () => {
+  it('Releases the submission state after eight seconds, preserves the draft, and retries with the same message ID', async () => {
     vi.useFakeTimers();
     try {
       const harness = pendingRequestHarness();
       const first = harness.service.send();
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect(harness.submission.pending.value).toBe(true);
+      expect(harness.notice).not.toHaveBeenCalled();
+      await harness.service.send();
+      expect(harness.request).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
       expect(harness.submission.pending.value).toBe(false);
       expect(harness.releaseAttachments).not.toHaveBeenCalled();
       expect(harness.inputValue.value).toBe('Immediate Message');
@@ -2132,7 +2138,7 @@ describe('Workbench Message Submission Status', () => {
     try {
       const harness = pendingRequestHarness({ draft: true });
       const first = harness.service.send();
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       expect(harness.draftOpen.value).toBe(false);
       expect(harness.selectedSessionId.value).toBe('draft:session-1');
       expect(harness.notice).toHaveBeenCalledWith(
@@ -2301,7 +2307,7 @@ describe('Workbench Message Submission Status', () => {
       try {
         const harness = pendingRequestHarness({ draft: true });
         const first = harness.service.send();
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(8_000);
         harness.rejectRequest(new ApiError(code, 'The first send did not reach the SDK.'));
         await first;
         expect(harness.sessions.value).toEqual([]);
@@ -2323,7 +2329,7 @@ describe('Workbench Message Submission Status', () => {
       harness.request.mockReturnValueOnce(original.promise).mockReturnValueOnce(retry.promise);
       try {
         const originalSend = harness.service.sendFromComposer();
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(8_000);
         const retrySend = harness.service.sendFromComposer();
         expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
 
@@ -2356,7 +2362,7 @@ describe('Workbench Message Submission Status', () => {
       harness.request.mockReturnValueOnce(original.promise).mockReturnValueOnce(retry.promise);
       try {
         const originalSend = harness.service.sendFromComposer();
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(8_000);
         const retrySend = harness.service.sendFromComposer();
         await vi.advanceTimersByTimeAsync(0);
         expect(harness.request).toHaveBeenCalledTimes(2);
@@ -2393,14 +2399,14 @@ describe('Workbench Message Submission Status', () => {
     harness.request.mockReturnValueOnce(original.promise).mockReturnValueOnce(retry.promise);
     try {
       const originalSend = harness.service.send();
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       const retrySend = harness.service.send();
       expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
       original.resolve(acceptedResult);
       await originalSend;
       harness.notice.mockClear();
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       expect(harness.notice).not.toHaveBeenCalled();
       harness.inputValue.value = 'Another message';
       const nextSend = harness.service.send();
@@ -2422,14 +2428,14 @@ describe('Workbench Message Submission Status', () => {
     try {
       const unchanged = pendingRequestHarness();
       const unchangedSending = unchanged.service.send();
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       unchanged.resolveRequest(acceptedResult);
       await unchangedSending;
       expect(unchanged.inputValue.value).toBe('');
 
       const changed = pendingRequestHarness();
       const changedSending = changed.service.send();
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(8_000);
       changed.inputValue.value = 'User-edited draft';
       changed.resolveRequest(acceptedResult);
       await changedSending;
@@ -2451,7 +2457,7 @@ describe('Workbench Message Submission Status', () => {
         if (target === 'workspace') harness.selectedWorkspaceId.value = 'other-workspace';
         if (target === 'session') harness.selectedSessionId.value = 'other-session';
         if (target === 'new draft') harness.selectedSessionId.value = undefined;
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(8_000);
         expect(harness.notice).not.toHaveBeenCalled();
         expect(harness.submission.pending.value).toBe(false);
         harness.resolveRequest(acceptedResult);

@@ -3,7 +3,8 @@ import type { ModelUsage } from '../../model/contracts.js';
 const CONTEXT_GC_START_RATIO = 0.5;
 
 export function contextGcMinimumReclaimedTokens(contextWindowTokens: number): number {
-  return Math.floor(contextWindowTokens / 10) + 1;
+  // Require a net gain strictly above 15% of the configured window to justify a prefix rewrite.
+  return Math.floor((contextWindowTokens * 3) / 20) + 1;
 }
 
 export function contextGcEligibleUsage(

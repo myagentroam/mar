@@ -815,10 +815,11 @@ describe('SDK inline media lifecycle', () => {
   ] as const;
   it.each([
     { mode: 'auto', beforeGc: false },
+    { mode: 'auto', beforeGc: true },
     { mode: 'off', beforeGc: false },
     { mode: 'off', beforeGc: true }
   ] as const)(
-    'backfills or reuses the Compact candidate across image-only GC and a mode change ($mode, ready before GC: $beforeGc)',
+    'reuses the Compact candidate across image-only GC, reopen and a mode change ($mode, ready before GC: $beforeGc)',
     async ({ mode, beforeGc }) => {
       const { home, create } = await fixture();
       const oldImage = await imagePng('compact-old');
@@ -930,9 +931,7 @@ describe('SDK inline media lifecycle', () => {
               .result()
           ).toMatchObject({ status: 'completed' });
           expect(freshImageOwners).toEqual([freshPrompt]);
-          expect(
-            adapter.requests.at(-1)!.messages.filter(({ content }) => content.includes(summary))
-          ).toHaveLength(1);
+          expect(JSON.stringify(adapter.requests.at(-1)!.messages)).not.toContain(summary);
         }
       } finally {
         ready.resolve();
@@ -942,13 +941,9 @@ describe('SDK inline media lifecycle', () => {
       const gc = records.find((record) => record.type === 'context.gc.completed')!;
       const candidate = records.find((record) => record.type === 'compact.prepared')!;
       expect(gc.payload).toMatchObject({ metrics: { stage: 'INLINE_MEDIA' } });
-      if (beforeGc) {
-        expect(candidate.sequence).toBeLessThan(gc.sequence);
-        expect(gc.payload).toMatchObject({ summaryReceipts: [candidate.sequence] });
-      } else {
-        expect(candidate.sequence).toBeGreaterThan(gc.sequence);
-        expect(gc.payload).not.toHaveProperty('summaryReceipts');
-      }
+      if (beforeGc) expect(candidate.sequence).toBeLessThan(gc.sequence);
+      else expect(candidate.sequence).toBeGreaterThan(gc.sequence);
+      expect(gc.payload).not.toHaveProperty('summaryReceipts');
       expect(candidate.payload).toMatchObject({ summary });
       expect(records.some((record) => record.type === 'compact.completed')).toBe(false);
 
@@ -961,22 +956,91 @@ describe('SDK inline media lifecycle', () => {
       try {
         const session = await reopened.openSession(sessionId);
         expect(await session.compact().result()).toMatchObject({ status: 'completed' });
-        expect(next.requests).toHaveLength(beforeGc ? 1 : 0);
-        if (beforeGc)
-          expect(
-            next.requests[0]!.messages.filter(({ content }) => content.includes(summary))
-          ).toHaveLength(1);
+        expect(next.requests).toHaveLength(0);
       } finally {
         await reopened.dispose();
       }
       const installed = (await readRecords(home, sessionId)).find(
         (record) => record.type === 'compact.completed'
       );
-      expect(installed?.payload).toMatchObject({ summary: beforeGc ? newSummary : summary });
+      expect(installed?.payload).toMatchObject({
+        summary,
+        preparedCompactId: (candidate.payload as { id: string }).id
+      });
     }
   );
+  it('preserves a running Compact snapshot through image-only GC before installation', async () => {
+    const { home, create } = await fixture();
+    const old = await imagePng('in-flight-old');
+    const fresh = await imagePng('in-flight-fresh');
+    await writeFile(join(home, 'fresh.png'), fresh);
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const usage = (tokens: number): ModelEvent => ({
+      type: 'usage',
+      usage: { inputTokens: tokens, contextInputTokens: tokens }
+    });
+    let generations = 0;
+    const adapter = new (class extends ScriptedAdapter {
+      override async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+        if (request.toolChoice === 'none') {
+          generations++;
+          started.resolve();
+          await finish.promise;
+          yield { type: 'text.completed', itemId: 'compact', text: 'Visual handoff' };
+          yield { type: 'completed', reason: 'completed' };
+          return;
+        }
+        if (this.requests.length === 2) await started.promise;
+        if (this.requests.length === 3) finish.resolve();
+        yield* super.start(request);
+      }
+    })(modelBase, [
+      { events: [{ type: 'text.completed', itemId: 'seed', text: 'Closed visual history' }] },
+      { events: [readCall('prepare'), usage(83_000)], reason: 'tool_use', noUsage: true },
+      {
+        events: [toolCall('load-image', 'view_image', { path: 'fresh.png' }), usage(83_000)],
+        reason: 'tool_use',
+        noUsage: true
+      },
+      { events: [readCall('install'), usage(91_000)], reason: 'tool_use', noUsage: true },
+      { events: [{ type: 'text.completed', itemId: 'done', text: 'Continued' }] }
+    ]);
+    const agent = await create(adapter);
+    try {
+      const session = await agent.createSession({ workspace: home });
+      expect(
+        await session
+          .run({
+            prompt: 'Seed visual history',
+            images: ['one', 'two', 'three'].map((name) => imageInput(`${name}.png`, old))
+          })
+          .result()
+      ).toMatchObject({ status: 'completed' });
+      expect(await session.run({ prompt: 'Inspect the fresh image' }).result()).toMatchObject({
+        status: 'completed',
+        finalAnswer: 'Continued'
+      });
+      expect(adapter.requests[3]!.imageHashes).toEqual([imageHash(fresh)]);
+      const records = await readRecords(home, session.id);
+      expectSingleInlineGcCheckpoint(records, 'HARD_LIMIT');
+      const gc = records.find(({ type }) => type === 'context.gc.completed')!;
+      const prepared = records.find(({ type }) => type === 'compact.prepared')!;
+      const installed = records.find(({ type }) => type === 'compact.completed')!;
+      expect(gc.sequence).toBeLessThan(prepared.sequence);
+      expect(gc.payload).not.toHaveProperty('summaryReceipts');
+      expect(installed.payload).toMatchObject({
+        summary: 'Visual handoff',
+        preparedCompactId: (prepared.payload as { id: string }).id
+      });
+      expect(generations).toBe(1);
+    } finally {
+      finish.resolve();
+      await agent.dispose();
+    }
+  });
   it.each(['auto', 'off'] as const)(
-    'waits for fresh usage after image-only GC at the Compact install watermark (%s)',
+    'installs Compact before handling hard image pressure at the install watermark (%s)',
     async (mode) => {
       const { home, create } = await fixture();
       const old = await imagePng('watermark-old');
@@ -987,8 +1051,8 @@ describe('SDK inline media lifecycle', () => {
           if (request.toolChoice === 'none') {
             yield {
               type: 'text.completed',
-              itemId: 'unexpected-compact',
-              text: 'Premature summary'
+              itemId: 'compact',
+              text: 'Visual handoff'
             };
             yield { type: 'completed', reason: 'completed' };
             return;
@@ -1025,16 +1089,9 @@ describe('SDK inline media lifecycle', () => {
         expect(adapter.requests).toHaveLength(3);
         expect(adapter.requests[2]!.imageHashes).toEqual([imageHash(fresh)]);
         const records = await readRecords(home, session.id);
-        expectSingleInlineGcCheckpoint(records, 'HARD_LIMIT');
-        expect(
-          records.find((record) => record.type === 'context.gc.completed')?.payload
-        ).toMatchObject({
-          metrics: { stage: 'INLINE_MEDIA' },
-          trigger: { contextInputTokens: 91_000 }
-        });
-        expect(
-          records.some((record) => ['compact.prepared', 'compact.completed'].includes(record.type))
-        ).toBe(false);
+        const installed = records.find((record) => record.type === 'compact.completed')!;
+        expect(installed.payload).toMatchObject({ summary: 'Visual handoff' });
+        expect(records.find((record) => record.type === 'context.gc.completed')).toBeUndefined();
       } finally {
         await agent.dispose();
       }
@@ -1042,7 +1099,7 @@ describe('SDK inline media lifecycle', () => {
   );
 
   it.each([false, true])(
-    'keeps standalone soft image GC tied to a regular trigger at the Compact install watermark (Thought=%s)',
+    'does not collect soft images at the Compact install watermark even after Thought (%s)',
     async (thought) => {
       const { home, create } = await fixture();
       const old = await imagePng('watermark-soft-old');
@@ -1090,12 +1147,9 @@ describe('SDK inline media lifecycle', () => {
           finalAnswer: 'Continued'
         });
         const records = await readRecords(home, session.id);
-        if (thought) expectSingleInlineGcCheckpoint(records, 'SOFT_LIMIT');
-        else expect(records.some((record) => record.type === 'context.gc.completed')).toBe(false);
-        expect(records.filter((record) => record.type === 'compact.completed')).toHaveLength(
-          thought ? 0 : 1
-        );
-        expect(compactRequests).toBe(thought ? 0 : 1);
+        expect(records.some((record) => record.type === 'context.gc.completed')).toBe(false);
+        expect(records.filter((record) => record.type === 'compact.completed')).toHaveLength(1);
+        expect(compactRequests).toBe(1);
       } finally {
         await agent.dispose();
       }

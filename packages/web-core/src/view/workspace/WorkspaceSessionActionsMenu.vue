@@ -94,7 +94,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
         :disabled="mutating"
         @click="emit('dialog', 'schedule')"
       >
-        <MarIcon name="calendar-check" />{{ translate('generated.scheduledSession.title') }}
+        <MarIcon name="automation" />{{ translate('generated.automation.title') }}
       </MarDropdownItem>
     </template>
     <template #destructive>

@@ -1,5 +1,5 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { connectBuiltinMcp } from '../support/builtin-mcp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeDatabase } from '../../src/database.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
@@ -59,17 +59,8 @@ function fixture() {
       workspaceId: workspace.id,
       actorUserId
     });
-    if (config.transport !== 'STDIO' || config.command === undefined || config.args === undefined)
-      throw new Error('Test requires stdio');
-    const client = new Client({ name: 'schedule-contract-test', version: '1.0.0' });
+    const client = await connectBuiltinMcp(config.url!, config.headers!['Authorization']!);
     clients.push(client);
-    await client.connect(
-      new StdioClientTransport({
-        command: config.command,
-        args: [...config.args],
-        env: { ...config.environment }
-      })
-    );
     return client;
   };
   const close = async () => {
@@ -112,39 +103,39 @@ describe('scheduled task MCP capability', () => {
       const owner = await f.open(7);
       const catalog = (await owner.listTools()).tools;
       expect(catalog.map((tool) => tool.name)).toEqual([
-        'list_scheduled_tasks',
-        'get_scheduled_task',
-        'create_scheduled_task',
-        'update_scheduled_task',
-        'list_scheduled_task_runs'
+        'list_automations',
+        'get_automation',
+        'create_automation',
+        'update_automation',
+        'list_automation_runs'
       ]);
       expect(
         Object.keys(
-          catalog.find((tool) => tool.name === 'create_scheduled_task')!.inputSchema.properties!
+          catalog.find((tool) => tool.name === 'create_automation')!.inputSchema.properties!
         )
       ).toEqual(['name', 'objective', 'triggers']);
-      expect(await call(owner, 'list_scheduled_tasks')).toEqual({ items: [] });
-      const a = await call(owner, 'create_scheduled_task', input('A', 'First'));
-      const b = await call(owner, 'create_scheduled_task', input('B', 'Second'));
+      expect(await call(owner, 'list_automations')).toEqual({ items: [] });
+      const a = await call(owner, 'create_automation', input('A', 'First'));
+      const b = await call(owner, 'create_automation', input('B', 'Second'));
       expect(a.taskId).not.toBe(b.taskId);
       expect(Object.keys(b).sort()).toEqual(['nextRunAt', 'revision', 'taskId', 'timezone']);
       const legacy = await owner.callTool({
-        name: 'create_scheduled_task',
+        name: 'create_automation',
         arguments: { ...input('Legacy', 'Must reject'), groups: dailyTriggers('11:00') }
       });
       expect(legacy.isError).toBe(true);
-      const page = await call(owner, 'list_scheduled_tasks', { limit: 1 });
+      const page = await call(owner, 'list_automations', { limit: 1 });
       expect(page.nextCursor).toEqual(expect.any(String));
       expect(page.items).toEqual([
         expect.objectContaining({ taskId: expect.any(String), name: expect.any(String) })
       ]);
-      const next = await call(owner, 'list_scheduled_tasks', { limit: 1, cursor: page.nextCursor });
+      const next = await call(owner, 'list_automations', { limit: 1, cursor: page.nextCursor });
       expect([...(page.items as object[]), ...(next.items as object[])].map(Object.keys)).toEqual([
         ['taskId', 'revision', 'nextRunAt', 'name', 'state'],
         ['taskId', 'revision', 'nextRunAt', 'name', 'state']
       ]);
       const hourly = [{ kind: 'hourly', minutes: [15, 45] }];
-      const updated = await call(owner, 'update_scheduled_task', {
+      const updated = await call(owner, 'update_automation', {
         taskId: b.taskId,
         expectedRevision: 1,
         patch: { objective: 'Updated', triggers: hourly }
@@ -155,13 +146,13 @@ describe('scheduled task MCP capability', () => {
         nextRunAt: expect.any(Number)
       });
       await expect(
-        call(owner, 'update_scheduled_task', {
+        call(owner, 'update_automation', {
           taskId: b.taskId,
           expectedRevision: 1,
           patch: { name: 'Stale' }
         })
       ).rejects.toThrow('SCHEDULE_REVISION_CONFLICT');
-      const detail = await call(owner, 'get_scheduled_task', { taskId: b.taskId });
+      const detail = await call(owner, 'get_automation', { taskId: b.taskId });
       expect(detail).toEqual({
         ...updated,
         name: 'B',
@@ -170,14 +161,14 @@ describe('scheduled task MCP capability', () => {
         triggers: hourly,
         timezone: b.timezone
       });
-      expect(await call(owner, 'get_scheduled_task', { taskId: a.taskId })).toHaveProperty(
+      expect(await call(owner, 'get_automation', { taskId: a.taskId })).toHaveProperty(
         'objective',
         'First'
       );
       const store = new ScheduledSessionStore(f.database.raw);
       const claim = store.claim(String(b.taskId), Number(updated.nextRunAt), 2)!;
       store.finish(claim, 'SUCCEEDED', undefined, 'scheduled-run');
-      expect(await call(owner, 'list_scheduled_task_runs', { taskId: b.taskId })).toEqual({
+      expect(await call(owner, 'list_automation_runs', { taskId: b.taskId })).toEqual({
         items: [{ dueAt: updated.nextRunAt, state: 'SUCCEEDED', runId: 'scheduled-run' }]
       });
       expect(f.changed).toHaveBeenCalledTimes(3);
@@ -192,31 +183,31 @@ describe('scheduled task MCP capability', () => {
       const owner = await f.open(7);
       const collaborator = await f.open(8);
       const sibling = await f.open(8, f.sibling.id);
-      const a = await call(owner, 'create_scheduled_task', input('A', 'First'));
+      const a = await call(owner, 'create_automation', input('A', 'First'));
       await expect(
-        call(owner, 'create_scheduled_task', { ...input('B', 'Second'), ownerUserId: 1 })
+        call(owner, 'create_automation', { ...input('B', 'Second'), ownerUserId: 1 })
       ).rejects.toThrow('ownerUserId');
-      await expect(call(sibling, 'get_scheduled_task', { taskId: a.taskId })).rejects.toThrow(
+      await expect(call(sibling, 'get_automation', { taskId: a.taskId })).rejects.toThrow(
         'SCHEDULE_NOT_FOUND'
       );
-      await expect(call(sibling, 'list_scheduled_task_runs', { taskId: a.taskId })).rejects.toThrow(
+      await expect(call(sibling, 'list_automation_runs', { taskId: a.taskId })).rejects.toThrow(
         'SCHEDULE_NOT_FOUND'
       );
-      const proposed = await call(collaborator, 'update_scheduled_task', {
+      const proposed = await call(collaborator, 'update_automation', {
         taskId: a.taskId,
         expectedRevision: 1,
         patch: { objective: 'Proposal' }
       });
       expect(proposed).toEqual({ proposalId: expect.any(String), baseRevision: 1 });
       expect(f.proposed).toHaveBeenCalledWith(a.taskId, proposed.proposalId);
-      expect(await call(owner, 'get_scheduled_task', { taskId: a.taskId })).toHaveProperty(
+      expect(await call(owner, 'get_automation', { taskId: a.taskId })).toHaveProperty(
         'objective',
         'First'
       );
       f.revoke();
-      await expect(
-        call(owner, 'create_scheduled_task', input('Late', 'Do not save'))
-      ).rejects.toThrow('SCHEDULE_CAPABILITY_STALE');
+      await expect(call(owner, 'create_automation', input('Late', 'Do not save'))).rejects.toThrow(
+        'SCHEDULE_CAPABILITY_STALE'
+      );
       expect(new ScheduledSessionStore(f.database.raw).list(f.workspace.id).tasks).toHaveLength(1);
     } finally {
       await f.close();

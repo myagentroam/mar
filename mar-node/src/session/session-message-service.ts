@@ -193,6 +193,7 @@ export class SessionMessageService {
   submitScheduled(input: {
     readonly sessionId: string;
     readonly occurrenceId: string;
+    readonly webhook?: boolean;
     readonly objective: string;
     readonly initiatedByUserId: number;
     readonly begin: () => void;
@@ -206,9 +207,9 @@ export class SessionMessageService {
       sessionId: input.sessionId,
       clientMessageId: input.occurrenceId,
       content: input.objective,
-      __runnerContent: serializeComposerTag('mar_schedule', { objective: input.objective }),
+      __runnerContent: serializeComposerTag('mar_automation', { objective: input.objective }),
       __requestUserId: input.initiatedByUserId,
-      deliveryIntent: 'SEND',
+      deliveryIntent: input.webhook === true ? 'QUEUE' : 'SEND',
       secretEnvironment: input.secretEnvironment,
       personalInstructions: input.personalInstructions,
       __usageGrant: input.usageGrant,
@@ -349,7 +350,11 @@ export class SessionMessageService {
       const queueBeforeCreate = this.options.runtime.sessionQueue(session.id);
       const queuePauseVersion = this.options.runtime.sessionQueuePauseVersion(session.id);
       const active = this.options.runtime.activeSessionRun(session.id);
-      if (internalSchedule && (active !== undefined || queueBeforeCreate.itemIds.length > 0))
+      if (
+        internalSchedule &&
+        intent !== 'QUEUE' &&
+        (active !== undefined || queueBeforeCreate.itemIds.length > 0)
+      )
         throw new Error('SCHEDULE_SESSION_BUSY');
       const replaceCurrentRun = intent === 'REPLACE_CURRENT' ? active : undefined;
       const userMessage =
@@ -376,7 +381,9 @@ export class SessionMessageService {
         content: publicContent,
         awaitInitialInputCommit,
         ...(internalGoal || goalMessage?.activated === true ? { goalInput: true as const } : {}),
-        ...(internalSchedule ? { source: 'SCHEDULED' as const } : {}),
+        ...(internalSchedule
+          ? { source: 'SCHEDULED' as const, queueBehindExisting: intent === 'QUEUE' }
+          : {}),
         ...(input.__suppressNotifications === true ? { suppressNotifications: true } : {}),
         ...(Number.isSafeInteger(input.__requestUserId)
           ? { initiatedByUserId: input.__requestUserId as number }

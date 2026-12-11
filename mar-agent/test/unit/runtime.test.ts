@@ -3827,7 +3827,7 @@ describe('agent runtime', () => {
     expect(compactRequest?.tools.map((tool) => tool.name)).toContain('read');
     expect(compactRequest?.system).not.toContain('Textual Continuation IR');
     expect(compactRequest?.messages.at(-1)?.content).toContain(
-      'Leave enough to continue reasoning correctly'
+      'Write a complete, self-contained handoff'
     );
     expect(compactRequest?.toolChoice).toBe('none');
     expect(compactRequest?.reasoningEffort).toBe('high');
@@ -4810,7 +4810,7 @@ describe('agent runtime', () => {
     const compactRequest = adapter.requests.at(-1)!;
     expect(compactRequest.system).not.toContain('Textual Continuation IR');
     expect(compactRequest.messages.at(-1)?.content).toContain(
-      'Leave enough to continue reasoning correctly'
+      'Write a complete, self-contained handoff'
     );
     expect(compactRequest.tools.map((tool) => tool.name)).toContain('read');
     expect(compactRequest.toolChoice).toBe('none');

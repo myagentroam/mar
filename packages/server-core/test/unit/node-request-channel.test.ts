@@ -12,6 +12,32 @@ function fixture() {
 }
 
 describe('common authorized Node request channel', () => {
+  it('cancels Webhook admission when its relay timeout expires', async () => {
+    vi.useFakeTimers();
+    const { channel, socket, request } = fixture();
+    try {
+      const result = channel.deliverAutomationWebhook('node-1', {
+        taskId: 'automation',
+        workspaceId: 'ws',
+        generation: 1,
+        channel: 'github',
+        deliveryId: 'delivery'
+      });
+      const original = request();
+      const rejected = expect(result).rejects.toMatchObject({ code: 'NODE_REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(8_000);
+      await rejected;
+      expect(socket.send).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(socket.send.mock.calls[1]![0] as string)).toMatchObject({
+        type: 'node.request.cancel',
+        payload: { requestId: original.id }
+      });
+    } finally {
+      channel.close();
+      vi.useRealTimers();
+    }
+  });
+
   it('cancels a correlated Agent wait on abort without cancelling other operations', async () => {
     const { channel, socket, request } = fixture();
     const controller = new AbortController();

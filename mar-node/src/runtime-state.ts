@@ -629,6 +629,7 @@ export class NodeRuntimeState {
     readonly clientMessageId: string;
     readonly content: string;
     readonly goalInput?: true;
+    readonly source?: 'SCHEDULED';
     readonly suppressNotifications?: boolean;
     readonly initiatedByUserId?: number;
     readonly attachments?: readonly NodeMessageAttachmentInput[];
@@ -646,7 +647,11 @@ export class NodeRuntimeState {
       .map((itemId) => this.queueItems.get(itemId)?.initiatedByUserId)
       .find((userId) => userId !== undefined);
     const expectedOwner = active?.initiatedByUserId ?? queuedOwner;
-    if (expectedOwner !== undefined && input.initiatedByUserId !== expectedOwner)
+    if (
+      input.source !== 'SCHEDULED' &&
+      expectedOwner !== undefined &&
+      input.initiatedByUserId !== expectedOwner
+    )
       throw new Error('RUN_OWNED_BY_ANOTHER_USER');
     const now = this.now();
     const item: NodeQueueItem = {
@@ -656,6 +661,7 @@ export class NodeRuntimeState {
       runner: session.runner,
       clientMessageId: input.clientMessageId,
       content: input.content,
+      ...(input.source === undefined ? {} : { source: input.source }),
       ...(input.goalInput === true ? { goalInput: true as const } : {}),
       ...(input.suppressNotifications === true ? { suppressNotifications: true } : {}),
       attachments: input.attachments ?? [],
@@ -786,6 +792,7 @@ export class NodeRuntimeState {
       clientMessageId: item.clientMessageId,
       content: content ?? item.content,
       recentUserMessage: item.content,
+      ...(item.source === undefined ? {} : { source: item.source }),
       ...(item.suppressNotifications === true ? { suppressNotifications: true } : {}),
       ...(item.attachments.length === 0 ? {} : { attachments: item.attachments }),
       ...(item.initiatedByUserId === undefined ? {} : { initiatedByUserId: item.initiatedByUserId })

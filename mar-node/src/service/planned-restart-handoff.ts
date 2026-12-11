@@ -275,6 +275,8 @@ export class PlannedRestartHandoff {
       const items = queue.itemIds.flatMap((id) => {
         if (coordinator.pending(id)?.goal !== undefined) return [];
         const item = runtime.getQueueItem(id)!;
+        // Automation receipts are recovered by the occurrence owner; never replay as manual input.
+        if (item.source === 'SCHEDULED') return [];
         const original = coordinator.pending(id)?.restartMessage;
         return [
           toMessage(
@@ -288,7 +290,9 @@ export class PlannedRestartHandoff {
         ];
       });
       const current =
-        pending?.restartMessage === undefined || pending.goal !== undefined
+        active?.source === 'SCHEDULED' ||
+        pending?.restartMessage === undefined ||
+        pending.goal !== undefined
           ? undefined
           : toMessage(
               currentId!,

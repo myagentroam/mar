@@ -1266,7 +1266,7 @@ describe('context GC planner', () => {
       })
     });
     modelContext(fixture.add, { role: 'user', content: 'retained cache filler '.repeat(2500) });
-    addSuccessfulPatchScenario(fixture, { body: `1\t${'alpha '.repeat(800)}` });
+    addSuccessfulPatchScenario(fixture, { body: `1\t${'alpha '.repeat(1200)}` });
     for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add);
     const usage = {
       inputTokens: 8000,

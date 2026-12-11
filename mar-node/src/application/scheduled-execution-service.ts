@@ -91,7 +91,8 @@ export class ScheduledExecutionService {
     task: ScheduledSessionTask,
     occurrenceId: string,
     context: ScheduledRunContext,
-    begin: BeginScheduledSubmission
+    begin: BeginScheduledSubmission,
+    webhook = false
   ): Promise<ScheduledSubmissionReceipt> => {
     const sessionId = context.sessionId ?? task.sessionId;
     if (sessionId === null) throw new Error('SCHEDULE_SESSION_NOT_FOUND');
@@ -111,6 +112,7 @@ export class ScheduledExecutionService {
         this.options.messages.submitScheduled({
           sessionId,
           occurrenceId,
+          webhook,
           objective: task.objective,
           initiatedByUserId: task.ownerUserId,
           begin: () => {
@@ -124,10 +126,10 @@ export class ScheduledExecutionService {
           ...(context.usageGrant === undefined ? {} : { usageGrant: context.usageGrant }),
           executionContext: context.executionContext
         })
-    )) as { run: { id: string } };
+    )) as { run?: { id: string }; queueItemId?: string };
     // Identity failure does not erase the Run receipt or authorize another submission.
     return {
-      runId: result.run.id,
+      ...(result.queueItemId === undefined ? { runId: result.run!.id } : {}),
       ...(identity === undefined ? {} : { sessionIdentity: identity })
     };
   };

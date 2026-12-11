@@ -8,31 +8,31 @@ import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MANAGEMENT_DEFAULT_LIMIT } from '@myagentroam/protocol';
 import { translate } from '../../service/locale-preference-service.js';
 import {
-  scheduledTaskClient,
-  type ScheduleInvalidation,
-  type ScheduleOccurrence,
-  type ScheduleScope,
-  type ScheduleTaskKey,
-  type ScheduleWorkspaceOption
-} from '../../service/scheduled-task-client.js';
+  automationClient,
+  type AutomationInvalidation,
+  type AutomationRun,
+  type AutomationScope,
+  type AutomationKey,
+  type AutomationWorkspaceOption
+} from '../../service/automation-client.js';
 import { errorSummary } from '../../util/error-presentation.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 import ManagementPagination from '../settings/ManagementPagination.vue';
-import ScheduledWorkspaceFilter from './ScheduledWorkspaceFilter.vue';
+import AutomationWorkspaceFilter from './AutomationWorkspaceFilter.vue';
 
 // Owns one paged history query. The panel owns the task scope and occurrence detail.
 const props = defineProps<{
-  client: ReturnType<typeof scheduledTaskClient>;
+  client: ReturnType<typeof automationClient>;
   mobile: boolean;
-  task?: ScheduleTaskKey;
-  invalidation?: ScheduleInvalidation | undefined;
+  task?: AutomationKey;
+  invalidation?: AutomationInvalidation | undefined;
 }>();
-const emit = defineEmits<{ open: [record: ScheduleOccurrence] }>();
+const emit = defineEmits<{ open: [record: AutomationRun] }>();
 const msg = (key: string, args?: Record<string, number>) =>
-  translate(`generated.scheduledSession.${key}`, args);
-const workspace = shallowRef<ScheduleScope>();
-const workspaces = shallowRef<ScheduleWorkspaceOption[]>([]);
-const rows = shallowRef<(ScheduleOccurrence & { key: string })[]>([]);
+  translate(`generated.automation.${key}`, args);
+const workspace = shallowRef<AutomationScope>();
+const workspaces = shallowRef<AutomationWorkspaceOption[]>([]);
+const rows = shallowRef<(AutomationRun & { key: string })[]>([]);
 const page = ref(1);
 const pageSize = ref(MANAGEMENT_DEFAULT_LIMIT);
 const total = ref(0);
@@ -107,8 +107,8 @@ const loadMore = () => {
 const retry = () => {
   if (failure.value) void load(failure.value.retryPage, false, failure.value.incremental);
 };
-const openRecord = (record: ScheduleOccurrence) => emit('open', record);
-function openRow(record: ScheduleOccurrence, _column: unknown, event: MouseEvent) {
+const openRecord = (record: AutomationRun) => emit('open', record);
+function openRow(record: AutomationRun, _column: unknown, event: MouseEvent) {
   // Give the detail view the same focus return target for pointer and keyboard entry.
   if (event.currentTarget instanceof Element) {
     event.currentTarget
@@ -139,7 +139,7 @@ defineExpose({ reload });
 
 <template>
   <div class="execution-history">
-    <ScheduledWorkspaceFilter v-if="!task" v-model="workspace" :workspaces="workspaces" />
+    <AutomationWorkspaceFilter v-if="!task" v-model="workspace" :workspaces="workspaces" />
     <div class="mar-table-actions">
       <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="reload()">{{
         msg('refresh')
@@ -179,6 +179,15 @@ defineExpose({ reload });
       <MarTableColumn v-if="!task" :label="msg('workspace')" prop="workspaceName" min-width="125" />
       <MarTableColumn v-if="!task" :label="msg('dueAt')" min-width="185">
         <template #default="{ row }">{{ managementDateTime(row.dueAt) }}</template>
+      </MarTableColumn>
+      <MarTableColumn :label="msg('triggerSource')" min-width="102">
+        <template #default="{ row }">{{
+          row.webhookChannel === 'github'
+            ? 'GitHub'
+            : row.webhookChannel === 'gitlab'
+              ? 'GitLab'
+              : msg('scheduledTrigger')
+        }}</template>
       </MarTableColumn>
       <MarTableColumn :label="msg('historyStatus')" min-width="108">
         <template #default="{ row }"

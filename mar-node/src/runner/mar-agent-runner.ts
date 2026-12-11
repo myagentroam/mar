@@ -683,6 +683,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
     for (const session of sessions)
       if (session.externalSessionId !== null) selected.set(session.externalSessionId, session);
     if (selected.size === 0) return false;
+    let partial = false;
     try {
       const store = await openJsonlSessionStore(this.homeDirectory, {
         ripgrepPath: bundledRipgrepPath(),
@@ -692,10 +693,15 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         input.signal.throwIfAborted();
         const catalog = await openAgentSessionCatalog({ sessionStore: store });
         try {
-          await catalog.scanHistory([...selected.keys()], input, async (id, message) => {
-            const session = selected.get(id);
-            if (session) await accept(session, projectMarAgentHistoryMatch(message));
-          });
+          const result = await catalog.scanHistory(
+            [...selected.keys()],
+            input,
+            async (id, message) => {
+              const session = selected.get(id);
+              if (session) await accept(session, projectMarAgentHistoryMatch(message));
+            }
+          );
+          partial = result?.partial === true;
         } finally {
           await catalog.close();
         }
@@ -708,7 +714,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       return true;
     }
     input.signal.throwIfAborted();
-    return false;
+    return partial;
   }
 
   async historyCursorAfter(

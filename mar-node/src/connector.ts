@@ -1,3 +1,4 @@
+import { nodeOperationData } from './connection/node-operation-data.js';
 import { composeWorkspaceApplication } from './application/workspace-application.js';
 import { CuaDriverAdapter } from './computer-use/cua-adapter.js';
 import { BrowserUseControl } from './browser/browser-use-control.js';
@@ -25,6 +26,7 @@ import {
   remoteDesktopDescribeInputSchema,
   scheduleInvalidationSchema,
   scheduledTasksApiVersion,
+  automationWebhookDeliverySchema,
   type NodeCapabilities,
   type NodeEnvelope,
   type WorkbenchEventCategory
@@ -538,7 +540,7 @@ export class NodeConnector {
     this.capabilitiesProvided = options.capabilities !== undefined;
     this.capabilities = {
       ...(options.capabilities ?? unavailableCapabilities()),
-      scheduledTasks: { apiVersion: scheduledTasksApiVersion },
+      scheduledTasks: { apiVersion: scheduledTasksApiVersion, webhooks: true },
       durableExecutionInput: true,
       scheduledHourly: true
     };
@@ -664,7 +666,7 @@ export class NodeConnector {
           await this.conversationHosting.project({
             ...capabilities,
             ...this.browserCapability(),
-            scheduledTasks: { apiVersion: scheduledTasksApiVersion },
+            scheduledTasks: { apiVersion: scheduledTasksApiVersion, webhooks: true },
             durableExecutionInput: true,
             scheduledHourly: true,
             metadata: projectUpgradeMetadata(capabilities.metadata)
@@ -1196,6 +1198,7 @@ export class NodeConnector {
         this.runEventBridge.emitQueue(workspaceId, sessionId);
         this.runAttachmentService.refreshSession(sessionId);
       },
+      queueItemRemoved: (item) => this.scheduledSessions.queuedInputRemoved(item),
       clearImages: (runId) => this.runAttachmentService.clear(runId),
       cleanupAttachments: (runId) => {
         this.runAttachmentService.cleanup(runId);
@@ -2030,6 +2033,11 @@ export class NodeConnector {
     this.scheduledSessions = new ScheduledSessionCoordinator({
       store: () => new ScheduledSessionStore(requireDatabase().raw),
       available: () => this.controlChannel.connected(),
+      webhookAvailable: (task) =>
+        !this.stopped &&
+        !this.upgradeCoordinator.pending() &&
+        this.controlChannel.connected() &&
+        (task.sessionId === null || !this.restartHandoff.blocks(task.sessionId)),
       busy: (task) =>
         this.stopped ||
         this.upgradeCoordinator.pending() ||
@@ -2250,6 +2258,12 @@ export class NodeConnector {
       proposed: (taskId, proposalId) => this.scheduledSessions.proposalCreated(taskId, proposalId)
     });
     this.operationRouter.registerAll(this.sessionScheduleService.operations());
+    this.operationRouter.register('automation.webhook.deliver', (data) => {
+      const delivery = automationWebhookDeliverySchema.safeParse(nodeOperationData(data));
+      if (!delivery.success) throw new Error('AUTOMATION_WEBHOOK_INVALID');
+      const { __requestAbortSignal } = data as { __requestAbortSignal?: AbortSignal };
+      return this.scheduledSessions.deliverWebhook(delivery.data, __requestAbortSignal);
+    });
     this.operationRouter.registerAll(this.sessionMessageService.operations());
     this.operationRouter.registerAll(this.sessionCatalogService.operations());
     this.operationRouter.registerAll(this.sessionCommandService.operations());

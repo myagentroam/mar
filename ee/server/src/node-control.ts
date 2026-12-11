@@ -919,6 +919,15 @@ export class NodeControl extends NodeIdentityControl {
       : undefined;
   }
 
+  deliverAutomationWebhook(
+    nodeId: string,
+    data: import('@myagentroam/protocol').AutomationWebhookDelivery
+  ) {
+    if (this.nodeCapabilities(nodeId)?.scheduledTasks?.webhooks !== true)
+      return Promise.reject(new Error('AUTOMATION_WEBHOOK_UNAVAILABLE'));
+    return this.requestBroker.deliverAutomationWebhook(nodeId, data);
+  }
+
   requestScheduledTaskIndex(
     nodeId: string,
     connection: object,

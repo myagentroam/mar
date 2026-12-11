@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   scheduleToolInputs,
+  automationWriteSchema,
+  automationPatchSchema,
   scheduledPreviewFields,
   scheduledTaskOwnerPatchSchema,
   scheduledTaskWriteSchema,
@@ -67,6 +69,9 @@ export class SessionScheduleService {
 
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
+      'automation.task.create': (data) =>
+        this.createCommand(record(data), actorId(record(data)), true),
+      'automation.task.update': (data) => this.save(record(data), true),
       'schedule.task.get': (data) => this.get(record(data)),
       'schedule.task.list': (data) => this.list(record(data)),
       'schedule.index.list': (data) => this.listIndex(record(data)),
@@ -309,12 +314,15 @@ export class SessionScheduleService {
     return result;
   }
 
-  private async save(input: Record<string, unknown>): Promise<unknown> {
+  private async save(input: Record<string, unknown>, automation = false): Promise<unknown> {
     const actor = actorId(input);
     const current = this.taskCommand(input);
     const expectedRevision = revision(input);
     if (current.revision !== expectedRevision) throw new Error('SCHEDULE_REVISION_CONFLICT');
-    const { target, ...patch } = parse(scheduledTaskOwnerPatchSchema, input.patch);
+    const { target, ...patch } = parse(
+      automation ? automationPatchSchema : scheduledTaskOwnerPatchSchema,
+      input.patch
+    );
     const binding =
       target === undefined ? undefined : await this.resolveTarget(current.workspaceId, target);
     const updated = this.store().update(current.id, expectedRevision, {
@@ -328,10 +336,17 @@ export class SessionScheduleService {
     return { task: updated };
   }
 
-  private async createCommand(input: Record<string, unknown>, actor: number): Promise<unknown> {
+  private async createCommand(
+    input: Record<string, unknown>,
+    actor: number,
+    automation = false
+  ): Promise<unknown> {
     const workspaceId = this.workspace(input);
     const target = parse(scheduledTargetSchema, input.target);
-    const fields = parse(scheduledTaskWriteSchema, input);
+    const fields = parse(
+      automation ? automationWriteSchema.omit({ webhookEnabled: true }) : scheduledTaskWriteSchema,
+      input
+    );
     if (
       typeof input.sessionId === 'string' &&
       (target.kind !== 'existing' || target.sessionId !== input.sessionId)
@@ -526,6 +541,7 @@ function taskCard(task: ScheduledSessionTask & { sessionTitle: string | null }) 
     targetKind: task.sessionId !== null ? 'existing' : task.newSession ? 'newSession' : 'unbound',
     enabled: task.enabled,
     nextRunAt: task.nextRunAt,
+    ...(task.webhookEnabled ? { webhookEnabled: true } : {}),
     objectivePreview: task.objective.slice(0, 180)
   };
 }
@@ -534,7 +550,11 @@ function summary(task: ScheduledSessionTask) {
   return {
     ...receipt(task),
     name: task.name,
-    state: !task.enabled ? 'PAUSED' : task.nextRunAt === null ? 'COMPLETE' : 'SCHEDULED'
+    state: !task.enabled
+      ? 'PAUSED'
+      : task.nextRunAt === null && !task.webhookEnabled
+        ? 'COMPLETE'
+        : 'SCHEDULED'
   };
 }
 function modelDetail(task: ScheduledSessionTask) {

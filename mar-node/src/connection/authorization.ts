@@ -36,15 +36,17 @@ export function validUserAuthorization(
   return (
     (internalNotification
       ? authorization.userId === 0 && authorization.sessionHash === 'notification-attention'
-      : internalScheduleIndex
-        ? scheduleIndexAuthorization
-        : modelResourceCapability ||
-          idleUpgradeAuthorization ||
-          (typeof authorization.userId === 'number' &&
-            Number.isSafeInteger(authorization.userId) &&
-            authorization.userId > 0 &&
-            typeof authorization.sessionHash === 'string' &&
-            /^[A-Za-z0-9_-]{43}$/.test(authorization.sessionHash))) &&
+      : operation === 'automation.webhook.deliver'
+        ? authorization.userId === 0 && authorization.sessionHash === 'automation-webhook'
+        : internalScheduleIndex
+          ? scheduleIndexAuthorization
+          : modelResourceCapability ||
+            idleUpgradeAuthorization ||
+            (typeof authorization.userId === 'number' &&
+              Number.isSafeInteger(authorization.userId) &&
+              authorization.userId > 0 &&
+              typeof authorization.sessionHash === 'string' &&
+              /^[A-Za-z0-9_-]{43}$/.test(authorization.sessionHash))) &&
     authorization.nodeId === nodeId &&
     authorization.operation === operation &&
     authorization.requestId === envelope.id &&

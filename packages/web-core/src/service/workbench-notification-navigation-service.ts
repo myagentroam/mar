@@ -8,7 +8,7 @@ import { errorMessage as message } from '../util/workbench-presentation.js';
 import { translate } from './locale-preference-service.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import type { WorkbenchNotificationTarget } from './workbench-notification-service.js';
-import type { ScheduleTaskLink } from './scheduled-task-client.js';
+import type { AutomationLink } from './automation-client.js';
 
 type SessionNotificationTarget = Exclude<
   WorkbenchNotificationTarget,
@@ -69,7 +69,7 @@ export function createWorkbenchTargetNavigation(input: {
   ) => Promise<boolean>;
   readonly syncWorkspaceSessions: (workspaceId: string, isCurrent: () => boolean) => Promise<void>;
   readonly openHostedConversationTarget: (nodeId: string, conversationId: string) => Promise<void>;
-  readonly openLinkedSchedule: (link: ScheduleTaskLink) => void;
+  readonly openLinkedSchedule: (link: AutomationLink) => void;
   readonly discovery: Pick<
     ReturnType<typeof import('./workspace-session-service.js').createWorkspaceSessionService>,
     'groupSelectionRevision' | 'selectGroup'

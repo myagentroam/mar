@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createSessionToolAnalysis } from './session-tool-analysis.mjs';
 
+// Read-only diagnostics: correlate durable lifecycle events with model usage, without exporting bodies.
 const EVENT_FILE_PATTERN = /^events-(\d+)\.jsonl$/u;
 const EXECUTION_TERMINALS = new Set([
   'execution.completed',
@@ -58,11 +59,30 @@ export async function analyzeSessionDirectory(
         'SDK checkpoint validator is unavailable; build @myagentroam/agent before --validate-checkpoints.'
       );
     });
-    checkpointValidator = module.validateContextGcCheckpoint;
-    if (typeof checkpointValidator !== 'function')
+    const { validateContextGcCheckpoint, latestValidContextGcCheckpoint } = module;
+    if (
+      typeof validateContextGcCheckpoint !== 'function' ||
+      typeof latestValidContextGcCheckpoint !== 'function'
+    )
       throw new Error(
         'SDK checkpoint validator export is unavailable; rebuild @myagentroam/agent.'
       );
+    checkpointValidator = (records, record) => {
+      // Match the store's commit-time validation, including the cumulative state of the same base.
+      const boundary = record.payload?.boundarySequence;
+      if (!Number.isSafeInteger(boundary) || boundary < 1 || boundary >= record.sequence)
+        return false;
+      const previous = latestValidContextGcCheckpoint(records, boundary)?.payload;
+      return Boolean(
+        validateContextGcCheckpoint(
+          records,
+          record,
+          undefined,
+          previous?.replacements,
+          previous?.summaryReceipts
+        )
+      );
+    };
   }
   const checkpointRecords = checkpointValidator ? [] : undefined;
   const toolAnalysis = createSessionToolAnalysis({ exampleLimit: timelineLimit });
@@ -72,6 +92,10 @@ export async function analyzeSessionDirectory(
   const timeline = [];
   const gc = [];
   const compacts = [];
+  const preparedCompacts = [];
+  const preparedSequences = new Map();
+  const pendingInstallEvents = new Map();
+  const adoptedSummaries = new Set();
   const usageCollector = createUsageCollector();
   const diagnostics = {
     malformedLines: [],
@@ -124,7 +148,43 @@ export async function analyzeSessionDirectory(
     // Retain prefix pairing context, but do not let future events correct selected usage
     // or change its request ownership at or after the half-open window's upper bound.
     const atOrAfterWindowEnd = timestampWindow && timestamp >= timestampWindow.end;
-    if (!atOrAfterWindowEnd) usageCollector.observe(record, payload, selected);
+    let adoptedSummarySequences;
+    const executionKey = record.executionId ?? payload.executionId;
+    if (!atOrAfterWindowEnd) {
+      usageCollector.observe(record, payload, selected);
+      if (record.type === 'compact.prepared' && typeof payload.id === 'string') {
+        preparedSequences.set(payload.id, record.sequence);
+        if (selected)
+          preparedCompacts.push({
+            sequence: record.sequence,
+            timestamp: record.timestamp,
+            compactionId: payload.id
+          });
+      } else if (record.type === 'context.gc.completed') {
+        // Receipts are cumulative; a carried receipt does not represent another adoption.
+        adoptedSummarySequences = [];
+        if (Array.isArray(payload.summaryReceipts))
+          for (const sequence of payload.summaryReceipts) {
+            if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence >= record.sequence)
+              continue;
+            if (!adoptedSummaries.has(sequence)) adoptedSummarySequences.push(sequence);
+            adoptedSummaries.add(sequence);
+          }
+      } else if (record.type === 'context.compacted') {
+        const install = pendingInstallEvents.get(executionKey);
+        if (install && typeof payload.compactionId === 'string') {
+          install.compactionId = payload.compactionId;
+          install.preparedSequence = preparedSequences.get(payload.compactionId);
+        }
+        pendingInstallEvents.delete(executionKey);
+      } else if (
+        record.type === 'compact.completed' ||
+        record.type === 'execution.started' ||
+        EXECUTION_TERMINALS.has(record.type)
+      ) {
+        pendingInstallEvents.delete(executionKey);
+      }
+    }
     if (!selected) continue;
 
     recordCount += 1;
@@ -191,6 +251,7 @@ export async function analyzeSessionDirectory(
         reclaimedTokens: numberValue(metrics.reclaimedTokens),
         minimumRequiredReclaimedTokens: numberValue(metrics.minimumRequiredReclaimedTokens),
         replacementCount: Array.isArray(payload.replacements) ? payload.replacements.length : 0,
+        adoptedSummarySequences,
         validation: checkpointValidator
           ? (await checkpointValidator(checkpointRecords, record))
             ? 'valid'
@@ -199,15 +260,22 @@ export async function analyzeSessionDirectory(
         evidence: toolAnalysis.gcEvidence(payload)
       });
     } else if (record.type === 'compact.completed') {
-      compacts.push({
+      const compactionId = stringValue(payload.compactionId);
+      const preparedId = stringValue(payload.preparedCompactId);
+      const install = {
         type: record.type,
         sequence: record.sequence,
         timestamp: record.timestamp,
         executionId: record.executionId,
+        compactionId,
+        preparedSequence: preparedId === undefined ? undefined : preparedSequences.get(preparedId),
         automatic: Boolean(payload.automatic),
         boundarySequence: numberValue(payload.boundarySequence),
         summaryLength: typeof payload.summary === 'string' ? [...payload.summary].length : undefined
-      });
+      };
+      compacts.push(install);
+      // Only legacy installs rely on the follow-up diagnostic for association.
+      if (compactionId === undefined) pendingInstallEvents.set(executionKey, install);
     }
 
     if (record.type === 'subagent.started') subagents.started += 1;
@@ -240,9 +308,18 @@ export async function analyzeSessionDirectory(
     }
   }
   diagnostics.duplicateRecordIds = [...duplicateRecordIds].sort();
-  const structuralEvents = [...gc, ...compacts];
-  annotateFollowingUsage(gc, structuralEvents, usageSamples);
-  annotateFollowingUsage(compacts, structuralEvents, usageSamples);
+  const structuralEvents = [...gc, ...compacts].sort((a, b) => a.sequence - b.sequence);
+  const ordinarySamples = usageSamples.filter((sample) => sample.purpose === 'execution');
+  const initialOrdinaryUsage = annotateFollowingUsage(structuralEvents, ordinarySamples);
+  const compactSummaryRequests = usageSamples
+    .filter((sample) => sample.purpose === 'compact')
+    .map((sample) => ({
+      ...usageSummary(sample),
+      timestamp: sample.timestamp,
+      compactionId: sample.compactionId,
+      outputTokens: sample.outputTokens,
+      external: Boolean(sample.externalCompact)
+    }));
   const executionList = [...executions.values()]
     .sort((left, right) => left.firstSequence - right.firstSequence)
     .map(finalizeExecution);
@@ -281,6 +358,9 @@ export async function analyzeSessionDirectory(
     continuationTransitions,
     gc,
     compacts,
+    preparedCompacts,
+    compactSummaryRequests,
+    initialOrdinaryUsage,
     checkpointValidationSource,
     subagents,
     ...toolAnalysis.finish(),
@@ -289,7 +369,7 @@ export async function analyzeSessionDirectory(
   };
 }
 
-export function formatSessionAnalysis(report, { lastExecutions = 10 } = {}) {
+export function formatSessionAnalysis(report, { lastExecutions = 10, timelineLimit = 100 } = {}) {
   const lines = [];
   lines.push(`Session directory: ${report.sessionDirectory}`);
   lines.push(
@@ -309,7 +389,7 @@ export function formatSessionAnalysis(report, { lastExecutions = 10 } = {}) {
     );
   }
   lines.push(
-    `Lifecycle: ${formatInteger(report.executions.length)} executions | ${formatInteger(report.compacts.length)} compacts | ${formatInteger(report.gc.length)} GC checkpoints`
+    `Lifecycle: ${formatInteger(report.executions.length)} executions | ${formatInteger(report.compacts.length)} Compact installs | ${formatInteger(report.preparedCompacts.length)} prepared summaries | ${formatInteger(report.compactSummaryRequests.length)} summary requests | ${formatInteger(report.gc.length)} GC checkpoints`
   );
   lines.push(
     `Subagent events: ${report.subagents.started} started | ${report.subagents.completed} completed | ${report.subagents.failed} failed | ${report.subagents.cancelled} cancelled | ${report.subagents.waitTimeouts}/${report.subagents.waitCompletions} wait timeouts`
@@ -327,25 +407,55 @@ export function formatSessionAnalysis(report, { lastExecutions = 10 } = {}) {
   if (report.gc.length > 0) {
     const reclaimed = report.gc.reduce((sum, item) => sum + (item.reclaimedTokens ?? 0), 0);
     lines.push(`GC reclaimed estimate: ${formatInteger(reclaimed)} tokens`);
+  }
 
-    lines.push('');
-    lines.push('Recent GC checkpoints:');
-    for (const checkpoint of report.gc.slice(-3)) {
+  const entries = [
+    ...report.compactSummaryRequests.map((item) => ({ ...item, label: 'Summary request' })),
+    ...report.preparedCompacts.map((item) => ({ ...item, label: 'Summary ready' })),
+    ...report.gc.map((item) => ({ ...item, label: 'GC' })),
+    ...report.compacts.map((item) => ({ ...item, label: 'Compact installed' }))
+  ].sort((a, b) => a.sequence - b.sequence);
+  if (entries.length) {
+    lines.push('', 'GC / Compact timeline:');
+    if (entries.length > timelineLimit)
       lines.push(
-        [
-          `seq=${checkpoint.sequence}`,
-          checkpoint.stage ?? 'stage=-',
-          `reclaimed=${formatInteger(checkpoint.reclaimedTokens)}`,
-          `minimumReclaimed=${formatInteger(checkpoint.minimumRequiredReclaimedTokens)}`,
-          `following=${checkpoint.followingUsageCount}`,
-          `first-cache=${formatPercent(checkpoint.firstFollowingUsage?.cacheHitRate)}`,
-          `adjacent-input-drop=${formatPercent(checkpoint.adjacentInputReductionRate)}`,
-          `second-cache=${formatPercent(checkpoint.secondFollowingUsage?.cacheHitRate)}`,
-          `validation=${checkpoint.validation}`,
-          `partial-read-items=${checkpoint.evidence.partialPatchReadItemCount}`,
-          `partial-input-targets=${checkpoint.evidence.partialPatchInputTargetCount}`
-        ].join(' | ')
+        `Showing the last ${timelineLimit} of ${entries.length} events (JSON includes all).`
       );
+    lines.push(
+      `Ordinary requests before first GC / install: ${formatWindowUsage(report.initialOrdinaryUsage)}`
+    );
+    for (const entry of entries.slice(-timelineLimit)) {
+      const fields = [entry.timestamp ?? '-', `seq=${entry.sequence}`, entry.label];
+      if (entry.compactionId) fields.push(`id=${entry.compactionId}`);
+      if (entry.label === 'Summary request') {
+        fields.push(
+          entry.external ? 'external' : 'native or unclassified',
+          `context=${formatInteger(entry.contextInputTokens)}`,
+          `output=${formatInteger(entry.outputTokens)}`,
+          `cache=${formatPercent(entry.cacheHitRate)}`
+        );
+      }
+      if (entry.followingUsage) {
+        fields.push(
+          `context=${formatInteger(entry.beforeUsage?.contextInputTokens)} -> ${formatInteger(entry.firstFollowingUsage?.contextInputTokens)}`,
+          `first-cache=${formatPercent(entry.firstFollowingUsage?.cacheHitRate)}`,
+          `second-cache=${formatPercent(entry.secondFollowingUsage?.cacheHitRate)}`,
+          `ordinary until next GC / install: ${formatWindowUsage(entry.followingUsage)}`
+        );
+      }
+      if (entry.label === 'GC') {
+        fields.push(
+          `reclaimed=${formatInteger(entry.reclaimedTokens)}`,
+          `minimumReclaimed=${formatInteger(entry.minimumRequiredReclaimedTokens)}`,
+          `adopted=${entry.adoptedSummarySequences.join(',') || '-'}`,
+          `validation=${entry.validation}`,
+          `partial-read-items=${entry.evidence.partialPatchReadItemCount}`,
+          `partial-input-targets=${entry.evidence.partialPatchInputTargetCount}`
+        );
+      } else if (entry.preparedSequence !== undefined) {
+        fields.push(`reused=seq:${entry.preparedSequence}`);
+      }
+      lines.push(fields.join(' | '));
     }
   }
 
@@ -538,7 +648,9 @@ export function createExternalCompactUsageClassifier() {
     const payload = record.payload ?? {};
     const key = record.executionId ?? payload.executionId;
     if (record.type === 'context.compacting') {
-      scopes.set(key, { id: payload.compactionId });
+      // Stage transitions of the same flight do not change the model that generated it.
+      if (scopes.get(key)?.id !== payload.compactionId)
+        scopes.set(key, { id: payload.compactionId });
     } else if (record.type === 'compact.progress' && typeof payload.compactionId === 'string') {
       let scope = scopes.get(key);
       if (scope?.id !== payload.compactionId) {
@@ -619,6 +731,7 @@ export function finalizeUsageAccounting(usage) {
 
 function createUsageCollector() {
   const classify = createExternalCompactUsageClassifier();
+  const compactIds = new Map();
   const pending = new Map();
   const samples = [];
   const fields = [
@@ -640,13 +753,25 @@ function createUsageCollector() {
     scopes.delete(purpose);
     if (scopes.size === 0) pending.delete(key);
   };
-  const flushAll = () => {
-    for (const key of pending.keys()) flush(key);
-  };
   return {
     observe(record, payload, selected) {
       const externalCompact = classify(record);
-      const key = record.executionId;
+      const key = record.executionId ?? payload.executionId;
+      if (
+        (record.type === 'context.compacting' || record.type === 'compact.progress') &&
+        typeof payload.compactionId === 'string' &&
+        compactIds.get(key) !== payload.compactionId
+      ) {
+        flush(key, 'compact');
+        compactIds.set(key, payload.compactionId);
+      } else if (
+        record.type === 'compact.completed' ||
+        record.type === 'context.compacted' ||
+        record.type === 'context.compact_failed'
+      ) {
+        flush(key, 'compact');
+        compactIds.delete(key);
+      }
       if (record.type === 'usage.updated') {
         const purpose = payload.purpose === 'compact' ? 'compact' : 'execution';
         const previous = pending.get(key)?.get(purpose);
@@ -657,9 +782,18 @@ function createUsageCollector() {
         // independent from ordinary execution snapshots.
         const continuation = Boolean(previous && complete);
         if (!continuation) flush(key, purpose);
-        const sample = continuation ? previous : { executionId: key };
+        const sample = continuation
+          ? previous
+          : {
+              executionId: key,
+              purpose,
+              compactionId: purpose === 'compact' ? compactIds.get(key) : undefined
+            };
         if (externalCompact) sample.externalCompact = externalCompact;
-        if (selected) sample.sequence ??= record.sequence;
+        if (selected && sample.sequence === undefined) {
+          sample.sequence = record.sequence;
+          sample.timestamp = record.timestamp;
+        }
         for (const field of fields) {
           const value = numberValue(payload[field]);
           if (value !== undefined) sample[field] = value;
@@ -672,9 +806,12 @@ function createUsageCollector() {
         scopes.set(purpose, sample);
         if (complete) flush(key, purpose);
       } else if (record.type === 'context.gc.completed' || record.type === 'compact.completed') {
-        flushAll();
+        // GC closes an ordinary projection, not a concurrent summary's model stream.
+        const purpose = record.type === 'context.gc.completed' ? 'execution' : undefined;
+        for (const key of pending.keys()) flush(key, purpose);
       } else if (record.type === 'execution.started' || EXECUTION_TERMINALS.has(record.type)) {
         flush(key);
+        compactIds.delete(key);
       } else if (record.type === 'model.attempt') {
         flush(key, payload.purpose === 'COMPACTION' ? 'compact' : 'execution');
       } else if (
@@ -712,18 +849,38 @@ function finalizeUsage(usage) {
   });
 }
 
-function annotateFollowingUsage(events, structuralEvents, usageSamples) {
-  const orderedStructuralEvents = [...structuralEvents].sort(
-    (left, right) => left.sequence - right.sequence
-  );
-  for (const event of events) {
-    const next = orderedStructuralEvents.find((candidate) => candidate.sequence > event.sequence);
-    const following = usageSamples.filter(
-      (sample) => sample.sequence > event.sequence && (!next || sample.sequence < next.sequence)
-    );
+function summarizeUsage(samples) {
+  const usage = emptyUsage();
+  for (const sample of samples) addUsage(usage, sample);
+  return {
+    ...finalizeUsage(usage),
+    peakContextInputTokens: samples.reduce(
+      (peak, item) => Math.max(peak, item.contextInputTokens ?? 0),
+      0
+    )
+  };
+}
+
+function formatWindowUsage(usage) {
+  return `${formatInteger(usage.requestCount)} req | input=${formatInteger(usage.contextInputTokens)} | peak=${formatInteger(usage.peakContextInputTokens)} | cache=${formatPercent(usage.cacheHitRate)}`;
+}
+
+function annotateFollowingUsage(events, usageSamples) {
+  let cursor = 0;
+  const advance = (upperBound) => {
+    const start = cursor;
+    while (cursor < usageSamples.length && usageSamples[cursor].sequence < upperBound) cursor++;
+    return usageSamples.slice(start, cursor);
+  };
+  const initialUsage = summarizeUsage(advance(events[0]?.sequence ?? Infinity));
+  for (const [index, event] of events.entries()) {
+    const next = events[index + 1];
+    const previous = usageSamples[cursor - 1];
+    while (usageSamples[cursor]?.sequence === event.sequence) cursor++;
+    const following = advance(next?.sequence ?? Infinity);
+    event.followingUsage = summarizeUsage(following);
     event.followingUsageCount = following.length;
     event.nextStructuralEvent = next ? { sequence: next.sequence, type: next.type } : undefined;
-    const previous = usageSamples.findLast((sample) => sample.sequence < event.sequence);
     if (previous) event.beforeUsage = usageSummary(previous);
     for (const [index, field] of [
       [0, 'firstFollowingUsage'],
@@ -738,6 +895,7 @@ function annotateFollowingUsage(events, structuralEvents, usageSamples) {
         1 - event.firstFollowingUsage.contextInputTokens / event.beforeUsage.contextInputTokens;
     }
   }
+  return initialUsage;
 }
 
 function usageSummary(sample) {

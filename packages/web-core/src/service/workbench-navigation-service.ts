@@ -218,7 +218,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     }[]
   >(() => [
     { id: 'nodes', label: translate('navigation.nodes'), icon: '◫' },
-    { id: 'schedules', label: translate('generated.scheduledSession.panelTitle'), icon: '▣' },
+    { id: 'automations', label: translate('generated.automation.panelTitle'), icon: '▣' },
     { id: 'conversations', label: translate('navigation.conversations'), icon: '◉' },
     { id: 'management' as const, label: translate('navigation.management'), icon: '☷' },
     { id: 'settings', label: translate('navigation.settings'), icon: '⚙' }
@@ -258,10 +258,10 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     const isSessionView = nextView === 'nodes' || nextView === 'conversations';
     const repeatsCurrentView = previousView === nextView;
     hostedConversationMobileFilesOpen.value = false;
-    if (nextView === 'schedules' && repeatsCurrentView) {
+    if (nextView === 'automations' && repeatsCurrentView) {
       if (mobileViewport.value) {
         selectMobileUtilityPanel(
-          mobileUtilityPanel.value === 'schedules' ? undefined : 'schedules'
+          mobileUtilityPanel.value === 'automations' ? undefined : 'automations'
         );
       } else sidebarCollapsed.value = false;
       return;
@@ -285,7 +285,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       !managementItems.value.some((item) => item.id === managementSection.value)
     )
       managementSection.value = managementItems.value[0]?.id ?? input.defaultManagement;
-    const enteringContent = (isSessionView || nextView === 'schedules') && !repeatsCurrentView;
+    const enteringContent = (isSessionView || nextView === 'automations') && !repeatsCurrentView;
     const restoringWork = nextView === 'nodes' && !input.canOpenWorkspaceSidebar();
     if (mobileViewport.value && (collapseSidebar || enteringContent || restoringWork)) {
       closeMobileSidebar();

@@ -4,5 +4,6 @@ export function nodeOperationData(raw: unknown): unknown {
   const data = { ...(raw as Record<string, unknown>) };
   delete data['__requestUserId'];
   delete data['__workspaceWatchSessionHash'];
+  delete data['__requestAbortSignal'];
   return data;
 }

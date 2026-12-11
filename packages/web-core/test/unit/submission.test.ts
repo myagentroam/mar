@@ -23,11 +23,11 @@ describe('shared submission gate', () => {
     const currentSlot = owner.forTarget(target);
     expect(currentSlot).not.toBe(oldSlot);
     const current = owner.bind(() => currentSlot);
-    const finishCurrent = current.begin('session:new', undefined, null)!;
+    const finishCurrent = current.beginUntilSettled('session:new')!;
     owner.transfer(oldSlot, currentSlot, 'old', 'new');
     expect(finishOld()).toBe(false);
     expect(current.pending.value).toBe(true);
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(8_000);
     expect(onTimeout).not.toHaveBeenCalled();
     expect(current.pending.value).toBe(true);
     finishCurrent();
@@ -72,7 +72,7 @@ describe('shared submission gate', () => {
       const fresh = next.begin('session:next')!;
       expect(firstFinish()).toBe(false);
       expect(next.pending.value).toBe(true);
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(8_000);
       expect(next.pending.value).toBe(false);
       expect(fresh()).toBe(false);
     }
@@ -85,10 +85,10 @@ describe('shared submission gate', () => {
       nextSlot = {};
     const old = owner.bind(() => oldSlot);
     const next = owner.bind(() => nextSlot);
-    const expired = old.begin('session:old', undefined, 1000)!;
-    const current = next.begin('session:next', undefined, null)!;
+    const expired = old.begin('session:old')!;
+    const current = next.beginUntilSettled('session:next')!;
     owner.transfer(oldSlot, nextSlot, 'old', 'next');
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(8_000);
     expect(expired()).toBe(false);
     expect(next.pending.value).toBe(true);
     expect(next.begin('session:next')).toBeUndefined();
@@ -122,7 +122,7 @@ describe('shared submission gate', () => {
     const service = createWorkbenchSubmissionService();
     const onTimeout = vi.fn();
     const old = service.begin('session:a', onTimeout)!;
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(8_000);
     expect(service.pending.value).toBe(false);
     expect(service.context.value).toBeUndefined();
     expect(onTimeout).toHaveBeenCalledOnce();
@@ -138,12 +138,12 @@ describe('shared submission gate', () => {
   it('keeps an explicitly settlement-bound transaction exclusive without changing normal timeouts', () => {
     vi.useFakeTimers();
     const service = createWorkbenchSubmissionService();
-    const finish = service.begin('session:history', undefined, null)!;
+    const finish = service.beginUntilSettled('session:history')!;
     vi.advanceTimersByTime(30_000);
     expect(service.begin('session:message')).toBeUndefined();
     expect(finish()).toBe(true);
     service.begin('session:message');
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(8_000);
     expect(service.pending.value).toBe(false);
   });
 });

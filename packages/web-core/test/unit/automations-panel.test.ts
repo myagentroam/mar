@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
-import { scheduledTaskClient } from '../../src/service/scheduled-task-client.js';
+import { automationClient } from '../../src/service/automation-client.js';
 import type {
-  ScheduleCard,
-  ScheduleInvalidation,
-  ScheduleTaskLink
-} from '../../src/service/scheduled-task-client.js';
+  AutomationCardSummary,
+  AutomationInvalidation,
+  AutomationLink
+} from '../../src/service/automation-client.js';
 import { i18n } from '../../src/service/locale-preference-service.js';
-import ScheduledTasksPanel from '../../src/view/schedule/ScheduledTasksPanel.vue?unit-render';
+import AutomationsPanel from '../../src/view/automation/AutomationsPanel.vue?unit-render';
 import {
   parseTriggerDraft,
   pickerDate,
   triggerDraft
-} from '../../src/view/schedule/scheduled-time-draft.js';
+} from '../../src/view/automation/scheduled-time-draft.js';
 import {
   flushComponent,
   renderComponent,
@@ -23,9 +23,12 @@ import {
 const originalLocale = i18n.global.locale.value;
 beforeEach(() => {
   i18n.global.locale.value = 'en-US';
+  vi.stubGlobal('Document', class {});
+  vi.stubGlobal('ShadowRoot', class {});
 });
 afterEach(() => {
   i18n.global.locale.value = originalLocale;
+  vi.unstubAllGlobals();
 });
 
 const scope = { nodeId: 'a', workspaceId: 'work' };
@@ -65,7 +68,12 @@ const historyPage = (items: (typeof history)[], page = 1, total = items.length, 
   unavailableNodeIds: []
 });
 const node = { id: 'a', name: 'Node A', connected: true, supported: true };
-const taskPage = (items: ScheduleCard[], page = 1, total = items.length, pageSize = 20) => ({
+const taskPage = (
+  items: AutomationCardSummary[],
+  page = 1,
+  total = items.length,
+  pageSize = 20
+) => ({
   items,
   nodes: [node],
   page,
@@ -88,7 +96,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-describe('Scheduled tasks workbench', () => {
+describe('Automations workbench', () => {
   it('labels task states independently of the displayed next execution time', async () => {
     const nextRunAt = new Date(2028, 1, 29, 0, 5, 42).getTime();
     const request = vi.fn().mockResolvedValue(
@@ -100,7 +108,7 @@ describe('Scheduled tasks workbench', () => {
         { ...task, id: 'offline', offline: true, nextRunAt }
       ])
     );
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
       await flushComponent();
       expect(view.findAll('MarTag').map((tag) => [textContent(tag), tag.props.type])).toEqual([
@@ -125,9 +133,9 @@ describe('Scheduled tasks workbench', () => {
     const first = deferred<ReturnType<typeof taskPage>>();
     const second = deferred<ReturnType<typeof taskPage>>();
     const request = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
-      expect(button(view, 'New schedule').props.disabled).toBe(true);
+      expect(button(view, 'New automation').props.disabled).toBe(true);
       first.resolve({
         ...taskPage([]),
         nodes: [
@@ -136,33 +144,27 @@ describe('Scheduled tasks workbench', () => {
         ]
       });
       await flushComponent();
-      expect(button(view, 'New schedule').props.disabled).toBe(true);
+      expect(button(view, 'New automation').props.disabled).toBe(true);
       const refresh = trigger(button(view, 'Refresh'), 'onClick');
       second.resolve(taskPage([]));
       await refresh;
-      expect(button(view, 'New schedule').props.disabled).toBe(false);
+      expect(button(view, 'New automation').props.disabled).toBe(false);
     } finally {
       view.unmount();
     }
   });
 
   it.each([
-    ['mine', 'owned', false, 'My schedules', 'View and manage your scheduled tasks.'],
-    ['mine', 'all', false, 'My schedules', 'View all scheduled tasks you have access to.'],
-    ['mine', 'owned', true, 'Session schedules', 'Current session: Build checks'],
-    [
-      'history',
-      'all',
-      true,
-      'Execution records',
-      'See when scheduled tasks ran and how they ended.'
-    ]
+    ['mine', 'owned', false, 'My automations', 'View and manage your automations.'],
+    ['mine', 'all', false, 'My automations', 'View all automations you have access to.'],
+    ['mine', 'owned', true, 'Session automations', 'Current session: Build checks'],
+    ['history', 'all', true, 'Execution records', 'See when automations ran and how they ended.']
   ] as const)(
     'identifies the %s section and %s ownership with a title and summary (session context: %s)',
     async (section, ownership, sessionScoped, title, summary) => {
       const request = vi.fn().mockResolvedValue(taskPage([]));
       const onBackToSchedules = vi.fn();
-      const view = renderComponent(ScheduledTasksPanel, {
+      const view = renderComponent(AutomationsPanel, {
         request,
         section,
         ownership,
@@ -184,16 +186,16 @@ describe('Scheduled tasks workbench', () => {
           const expectedQuery = sessionScoped
             ? 'nodeId=a&workspaceId=work&sessionId=session&mine=false&page=1'
             : `mine=${ownership === 'owned'}&page=1`;
-          expect(request.mock.calls[0]?.[0]).toBe(`/api/scheduled-tasks?${expectedQuery}`);
+          expect(request.mock.calls[0]?.[0]).toBe(`/api/automations?${expectedQuery}`);
         }
         if (section === 'mine' && sessionScoped) {
           const back = view
             .findAll('button')
-            .find((node) => textContent(node) === 'Back to My schedules');
+            .find((node) => textContent(node) === 'Back to My automations');
           expect(back).toBeDefined();
           await trigger(back!, 'onClick');
           expect(onBackToSchedules).toHaveBeenCalledOnce();
-          expect(textContent(view.root)).toContain('No scheduled tasks for this session.');
+          expect(textContent(view.root)).toContain('No automations for this session.');
         }
       } finally {
         view.unmount();
@@ -273,16 +275,16 @@ describe('Scheduled tasks workbench', () => {
 
   it('addresses colliding task and occurrence IDs using their originating nodes', async () => {
     const request = vi.fn().mockResolvedValue({});
-    const client = scheduledTaskClient(request);
+    const client = automationClient(request);
     const b = { ...scope, nodeId: 'b', id: 'same-id' };
     const read = new AbortController();
     await client.detail(task, read.signal);
     await client.update(b, 4, { objective: 'Only B changes' });
     await client.occurrence({ ...history, nodeId: 'b' }, read.signal);
     expect(request.mock.calls).toMatchObject([
-      ['/api/scheduled-tasks/same-id?nodeId=a&workspaceId=work', { signal: read.signal }],
-      ['/api/scheduled-tasks/same-id', { method: 'PUT' }],
-      ['/api/scheduled-occurrences/record?nodeId=b&workspaceId=work', { signal: read.signal }]
+      ['/api/automations/same-id?nodeId=a&workspaceId=work', { signal: read.signal }],
+      ['/api/automations/same-id', { method: 'PUT' }],
+      ['/api/automation-runs/record?nodeId=b&workspaceId=work', { signal: read.signal }]
     ]);
     expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({
       nodeId: 'b',
@@ -302,7 +304,7 @@ describe('Scheduled tasks workbench', () => {
         historyPage([{ ...history, occurrenceId: 'another', name: 'Older record' }], 2, 2, 1)
       )
       .mockResolvedValueOnce(historyPage([history], 1, 2, 1));
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
       await flushComponent();
       await trigger(button(view, 'Execution records'), 'onClick');
@@ -347,7 +349,7 @@ describe('Scheduled tasks workbench', () => {
       section: 'mine',
       ownership: 'owned'
     });
-    const view = renderComponent(ScheduledTasksPanel, props);
+    const view = renderComponent(AutomationsPanel, props);
     try {
       await flushComponent();
       const pager = () => view.findAll('MarPagination')[0]!;
@@ -363,10 +365,10 @@ describe('Scheduled tasks workbench', () => {
       await flushComponent();
       expect(request.mock.calls[2]?.[1].signal.aborted).toBe(true);
       expect(request.mock.calls.map(([path]) => path)).toEqual([
-        '/api/scheduled-tasks?mine=true&page=1',
-        '/api/scheduled-tasks?mine=true&page=2',
-        '/api/scheduled-tasks?mine=true&page=1',
-        '/api/scheduled-tasks?mine=false&page=1'
+        '/api/automations?mine=true&page=1',
+        '/api/automations?mine=true&page=2',
+        '/api/automations?mine=true&page=1',
+        '/api/automations?mine=false&page=1'
       ]);
       expect(cards()).toEqual([task.name]);
       expect(pager().props).toMatchObject({ currentPage: 1, total: 1 });
@@ -381,16 +383,16 @@ describe('Scheduled tasks workbench', () => {
       .fn()
       .mockReturnValueOnce(read.promise)
       .mockRejectedValueOnce(new Error('Forbidden'));
-    const first = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    const first = renderComponent(AutomationsPanel, { request, section: 'mine' });
     first.unmount();
     expect(request.mock.calls[0]?.[1].signal.aborted).toBe(true);
-    const second = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    const second = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
       read.resolve(taskPage([task]));
       await flushComponent();
       expect(textContent(second.root)).toContain('Forbidden');
       expect(textContent(second.root)).not.toContain(task.name);
-      expect(button(second, 'New schedule').props.disabled).toBe(true);
+      expect(button(second, 'New automation').props.disabled).toBe(true);
     } finally {
       second.unmount();
     }
@@ -418,7 +420,7 @@ describe('Scheduled tasks workbench', () => {
     );
     const intersect = (isIntersecting: boolean) =>
       notify?.([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine', mobile: true });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine', mobile: true });
     try {
       await flushComponent();
       intersect(true);
@@ -450,9 +452,9 @@ describe('Scheduled tasks workbench', () => {
     const props = reactive({
       request,
       section: 'history' as const,
-      invalidation: undefined as ScheduleInvalidation | undefined
+      invalidation: undefined as AutomationInvalidation | undefined
     });
-    const view = renderComponent(ScheduledTasksPanel, props);
+    const view = renderComponent(AutomationsPanel, props);
     try {
       await flushComponent();
       const pager = () => view.findAll('MarPagination')[0]!;
@@ -486,9 +488,9 @@ describe('Scheduled tasks workbench', () => {
     const props = reactive({
       request,
       section: 'history' as const,
-      invalidation: undefined as ScheduleInvalidation | undefined
+      invalidation: undefined as AutomationInvalidation | undefined
     });
-    const view = renderComponent(ScheduledTasksPanel, props);
+    const view = renderComponent(AutomationsPanel, props);
     try {
       await flushComponent();
       props.invalidation = scope;
@@ -525,7 +527,7 @@ describe('Scheduled tasks workbench', () => {
         disconnect() {}
       }
     );
-    const view = renderComponent(ScheduledTasksPanel, {
+    const view = renderComponent(AutomationsPanel, {
       request,
       section: 'history',
       mobile: true
@@ -564,10 +566,10 @@ describe('Scheduled tasks workbench', () => {
 
   it('shows a neutral task empty state without listing unavailable nodes', async () => {
     const request = vi.fn().mockResolvedValue({ ...taskPage([]), unavailableNodeIds: ['b'] });
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
       await flushComponent();
-      expect(textContent(view.root)).toContain('No scheduled tasks to show.');
+      expect(textContent(view.root)).toContain('No automations to show.');
       expect(textContent(view.root)).not.toContain('Unavailable nodes');
     } finally {
       view.unmount();
@@ -581,7 +583,7 @@ describe('Scheduled tasks workbench', () => {
       .fn()
       .mockResolvedValueOnce({ ...result, unavailableNodeIds: ['b'] })
       .mockResolvedValueOnce({ ...result, unavailableNodeIds: [] });
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'history' });
+    const view = renderComponent(AutomationsPanel, { request, section: 'history' });
     try {
       await flushComponent();
       expect(textContent(view.root)).toContain(
@@ -617,7 +619,7 @@ describe('Scheduled tasks workbench', () => {
           ])
     );
     const onOpenTarget = vi.fn();
-    const view = renderComponent(ScheduledTasksPanel, {
+    const view = renderComponent(AutomationsPanel, {
       request,
       onOpenTarget,
       section: 'mine',
@@ -638,7 +640,7 @@ describe('Scheduled tasks workbench', () => {
       expect(request).toHaveBeenCalledTimes(1);
       await trigger(controls('Task A')[0]!, 'onClick');
       expect(request.mock.calls.map(([path]) => path)).toContain(
-        '/api/scheduled-tasks/same-id?nodeId=a&workspaceId=work'
+        '/api/automations/same-id?nodeId=a&workspaceId=work'
       );
       expect(onOpenTarget).toHaveBeenCalledTimes(1);
       expect(controls('Save')).toHaveLength(1);
@@ -661,7 +663,7 @@ describe('Scheduled tasks workbench', () => {
           return { task: { ...task, sessionId, triggers: [] }, mine: true, proposals: [] };
         return taskPage([{ ...task, sessionTitle: 'Build checks' }]);
       });
-      const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+      const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
       try {
         await flushComponent();
         await trigger(button(view, 'Task A'), 'onClick');
@@ -680,7 +682,7 @@ describe('Scheduled tasks workbench', () => {
   it('keeps a scheduled refresh when a different Workspace changes and releases it on unmount', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const request = vi.fn(async (path: string) =>
-      path.startsWith('/api/scheduled-tasks') ? taskPage([task]) : historyPage([])
+      path.startsWith('/api/automations') ? taskPage([task]) : historyPage([])
     );
     const props = reactive({
       request,
@@ -688,7 +690,7 @@ describe('Scheduled tasks workbench', () => {
       session: sessionContext,
       invalidation: undefined as typeof scope | undefined
     });
-    const view = renderComponent(ScheduledTasksPanel, props);
+    const view = renderComponent(AutomationsPanel, props);
     let mounted = true;
     try {
       await flushComponent();
@@ -721,12 +723,12 @@ describe('Scheduled tasks workbench', () => {
       request,
       section: 'mine' as const,
       session: sessionContext,
-      invalidation: undefined as ScheduleInvalidation | undefined
+      invalidation: undefined as AutomationInvalidation | undefined
     });
-    const view = renderComponent(ScheduledTasksPanel, props);
+    const view = renderComponent(AutomationsPanel, props);
     try {
       await flushComponent();
-      await trigger(button(view, 'New schedule'), 'onClick');
+      await trigger(button(view, 'New automation'), 'onClick');
       expect(view.findAll('MarDialog')).toHaveLength(1);
       props.invalidation = { ...scope, workspaceId: 'other', verify: true };
       await flushComponent();
@@ -746,26 +748,24 @@ describe('Scheduled tasks workbench', () => {
     const linked = { nodeId: 'b', workspaceId: 'other', id: 'linked' };
     const detail = deferred<unknown>();
     const request = vi.fn((path: string, _init?: RequestInit) =>
-      path.startsWith('/api/scheduled-tasks?')
+      path.startsWith('/api/automations?')
         ? Promise.resolve({ ...taskPage([task]), workspaces: [task] })
         : detail.promise
     );
     const props = reactive({
       request,
       section: 'mine' as const,
-      linkedTask: undefined as ScheduleTaskLink | undefined,
-      invalidation: undefined as ScheduleInvalidation | undefined
+      linkedTask: undefined as AutomationLink | undefined,
+      invalidation: undefined as AutomationInvalidation | undefined
     });
-    const view = renderComponent(ScheduledTasksPanel, props);
+    const view = renderComponent(AutomationsPanel, props);
     try {
       await flushComponent();
       await trigger(view.findAll('MarSelect')[0]!, 'onUpdate:modelValue', '["a","work"]');
       expect(request.mock.calls[1]?.[0]).toContain('workspaceId=work');
       props.linkedTask = { ...linked, reference: { kind: 'proposal', id: 'proposal' } };
       await flushComponent();
-      expect(request.mock.calls[2]?.[0]).toBe(
-        '/api/scheduled-tasks/linked?nodeId=b&workspaceId=other'
-      );
+      expect(request.mock.calls[2]?.[0]).toBe('/api/automations/linked?nodeId=b&workspaceId=other');
       expect(view.findAll('MarDialog')).toHaveLength(1);
       props.invalidation = { ...linked, verify: true };
       await flushComponent();
@@ -785,9 +785,9 @@ describe('Scheduled tasks workbench', () => {
     const record = { ...history, nodeId: 'b', run };
     let runWorkspace = 'other-workspace';
     const request = vi.fn(async (path: string) => {
-      if (path.startsWith('/api/scheduled-occurrences?'))
+      if (path.startsWith('/api/automation-runs?'))
         return { ...historyPage([history]), items: [record] };
-      if (path.startsWith('/api/scheduled-occurrences/record?'))
+      if (path.startsWith('/api/automation-runs/record?'))
         return { ...record, snapshot: { objective: 'Frozen prompt' } };
       if (path.startsWith('/api/agent-runs/run-1?'))
         return {
@@ -801,7 +801,7 @@ describe('Scheduled tasks workbench', () => {
       throw new Error(`Unexpected request: ${path}`);
     });
     const onOpenTarget = vi.fn();
-    const view = renderComponent(ScheduledTasksPanel, {
+    const view = renderComponent(AutomationsPanel, {
       request,
       onOpenTarget,
       section: 'history',
@@ -809,7 +809,7 @@ describe('Scheduled tasks workbench', () => {
     });
     try {
       await flushComponent();
-      expect(request.mock.calls[0]?.[0]).toBe('/api/scheduled-occurrences?mine=false&page=1');
+      expect(request.mock.calls[0]?.[0]).toBe('/api/automation-runs?mine=false&page=1');
       await trigger(button(view, 'Task A'), 'onClick', new Event('click'));
       expect(textContent(view.root)).toContain('Frozen prompt');
       expect(button(view, 'Open run’s session')).toBeUndefined();
@@ -838,14 +838,14 @@ describe('Scheduled tasks workbench', () => {
       .mockResolvedValueOnce(historyPage([history]))
       .mockRejectedValueOnce(new Error('SCHEDULE_NOT_FOUND'))
       .mockResolvedValueOnce(historyPage([]));
-    const view = renderComponent(ScheduledTasksPanel, { request, section: 'history' });
+    const view = renderComponent(AutomationsPanel, { request, section: 'history' });
     try {
       await flushComponent();
       await trigger(button(view, task.name), 'onClick', new Event('click'));
       expect(request.mock.calls.map(([path]) => path)).toEqual([
-        '/api/scheduled-occurrences?mine=false&page=1',
-        '/api/scheduled-occurrences/record?nodeId=a&workspaceId=work',
-        '/api/scheduled-occurrences?mine=false&page=1'
+        '/api/automation-runs?mine=false&page=1',
+        '/api/automation-runs/record?nodeId=a&workspaceId=work',
+        '/api/automation-runs?mine=false&page=1'
       ]);
       expect(view.findAll('MarTable')[0]?.props.data).toEqual([]);
       expect(view.findAll('MarDialog')).toHaveLength(1);
@@ -856,10 +856,10 @@ describe('Scheduled tasks workbench', () => {
 
   it('opens a proposal notification by task address without falling back to creation', async () => {
     const request = vi.fn(async (path: string) => {
-      if (path.startsWith('/api/scheduled-tasks?')) return taskPage([task]);
+      if (path.startsWith('/api/automations?')) return taskPage([task]);
       throw new Error('Linked task is no longer available');
     });
-    const view = renderComponent(ScheduledTasksPanel, {
+    const view = renderComponent(AutomationsPanel, {
       request,
       section: 'mine',
       linkedTask: { ...scope, nodeId: 'b', id: task.id, reference: { kind: 'proposal', id: 'p' } }
@@ -867,10 +867,10 @@ describe('Scheduled tasks workbench', () => {
     try {
       await flushComponent();
       expect(request.mock.calls.map(([path]) => path)).toContain(
-        '/api/scheduled-tasks/same-id?nodeId=b&workspaceId=work'
+        '/api/automations/same-id?nodeId=b&workspaceId=work'
       );
       expect(textContent(view.root)).toContain('Linked task is no longer available');
-      expect(view.findAll('ScheduledTaskEditor')).toHaveLength(0);
+      expect(view.findAll('AutomationEditor')).toHaveLength(0);
     } finally {
       view.unmount();
     }
@@ -881,14 +881,14 @@ describe('Scheduled tasks workbench', () => {
     async (matches) => {
       const reference = { kind: 'occurrence', id: history.occurrenceId };
       const request = vi.fn(async (path: string) => {
-        if (path.startsWith('/api/scheduled-occurrences?')) return historyPage([]);
+        if (path.startsWith('/api/automation-runs?')) return historyPage([]);
         return {
           ...history,
           taskId: matches ? task.id : 'another-task',
           snapshot: { objective: 'Recorded prompt' }
         };
       });
-      const view = renderComponent(ScheduledTasksPanel, {
+      const view = renderComponent(AutomationsPanel, {
         request,
         section: 'history',
         linkedTask: { ...scope, nodeId: 'b', id: task.id, reference }
@@ -896,10 +896,10 @@ describe('Scheduled tasks workbench', () => {
       try {
         await flushComponent();
         expect(request.mock.calls.map(([path]) => path)).toContain(
-          '/api/scheduled-occurrences/record?nodeId=b&workspaceId=work'
+          '/api/automation-runs/record?nodeId=b&workspaceId=work'
         );
         expect(textContent(view.root).includes('Recorded prompt')).toBe(matches);
-        expect(view.findAll('ScheduledTaskEditor')).toHaveLength(0);
+        expect(view.findAll('AutomationEditor')).toHaveLength(0);
       } finally {
         view.unmount();
       }

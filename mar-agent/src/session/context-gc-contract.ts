@@ -146,8 +146,6 @@ export interface ContextGcCheckpointDraft {
   readonly base: ContextGcBase;
   readonly boundarySequence: number;
   readonly replacements: readonly ContextGcReplacement[];
-  /** Cumulative compact.prepared receipt sequences in the current Compact base. */
-  readonly summaryReceipts?: readonly number[];
   readonly trigger: {
     readonly usageSequence: number | null;
     readonly contextInputTokens: number;
@@ -163,4 +161,6 @@ export interface ContextGcCheckpointDraft {
 export interface ContextGcCheckpointPayload extends ContextGcCheckpointDraft {
   readonly checkpointId: string;
   readonly generation: number;
+  /** Cumulative legacy compact.prepared receipts, inherited by Store within this Compact base. */
+  readonly summaryReceipts?: readonly number[];
 }

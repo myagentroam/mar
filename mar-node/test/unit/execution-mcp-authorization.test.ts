@@ -116,7 +116,7 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
             domain === 'goal'
               ? 'get_goal'
               : domain === 'schedule'
-                ? 'list_scheduled_tasks'
+                ? 'list_automations'
                 : 'send_notification';
           const invoke = () =>
             client.callTool({

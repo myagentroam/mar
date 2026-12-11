@@ -51,28 +51,33 @@ export function latestPreparedCompact(
   return undefined;
 }
 
-/** Resolve the journal reference of the ready, not-yet-inserted handoff. */
-export function gcCompactSummaryReceipt(
+/** Legacy GC receipts consume the cut, including duplicate preparations of the same cut. */
+export function legacyGcAdoptedCut(
+  records: readonly SessionRecord[],
+  cut: CompactCut,
+  receipts: readonly number[] | undefined
+): boolean {
+  if (!receipts?.length) return false;
+  const selected = new Set(receipts);
+  return records.some((record) => {
+    if (!selected.has(record.sequence)) return false;
+    const earlier = parsePreparedCompact(record)?.cut;
+    return earlier?.recordId === cut.recordId && earlier.occurrence === cut.occurrence;
+  });
+}
+
+/** Reproduce the former receipt selection rule only for historical checkpoint validation. */
+export function legacyGcCompactSummaryReceipt(
   records: readonly SessionRecord[],
   baseSequence: number,
   priorReceipts: readonly number[] = []
-): number | undefined {
+) {
   const prepared = latestPreparedCompact(records, latestModelContextGeneration(records));
   if (!prepared) return undefined;
   const { cut } = prepared.value;
   const anchor = records.find((record) => record.recordId === cut.recordId);
   if (!anchor || anchor.sequence < baseSequence || anchor.sequence >= prepared.record.sequence)
     return undefined;
-  if (priorReceipts.length) {
-    const selected = new Set(priorReceipts);
-    if (
-      records.some((record) => {
-        if (!selected.has(record.sequence)) return false;
-        const earlier = parsePreparedCompact(record)?.cut;
-        return earlier?.recordId === cut.recordId && earlier.occurrence === cut.occurrence;
-      })
-    )
-      return undefined;
-  }
+  if (legacyGcAdoptedCut(records, cut, priorReceipts)) return undefined;
   return prepared.record.sequence;
 }

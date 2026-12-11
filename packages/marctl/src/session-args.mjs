@@ -168,6 +168,7 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     return { command: 'agents', help: true };
   const input = [...argv];
   let action = input.shift();
+  if (action === 'automation') action = 'schedule';
   if (['goal', 'schedule', 'prompt', 'approval'].includes(action)) action += '.' + input.shift();
   if (!Object.hasOwn(commands, action)) throw invalid();
   const args = { command: 'agents', action };

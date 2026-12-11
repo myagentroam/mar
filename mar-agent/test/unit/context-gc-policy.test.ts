@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { analyzeSessionDirectory } from '../tools/session-analysis.mjs';
 import type { ModelMessage, ModelUsage } from '../../src/model/contracts.js';
 import {
   contextGcMinimumReclaimedTokens,
@@ -22,7 +23,7 @@ import { contextGcMessageTokens } from '../../src/runtime/context/gc-tokens.js';
 import { validateContextGcCheckpoint } from '../../src/session/context-gc-checkpoint.js';
 import type { SessionRecord } from '../../src/session/store/index.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
-import { ContextGcRuntime } from '../../src/runtime/context/gc-runtime.js';
+import { ContextGcRuntime, tryCommitContextGc } from '../../src/runtime/context/gc-runtime.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
 import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
 import {
@@ -426,7 +427,7 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
     }
   });
 
-  it('does not charge a ready rolling summary to GC and restores it once across later GC', async () => {
+  it('reads legacy stage summaries and carries their receipts without adopting a new one', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-gc-rwc-receipts-'));
     const store = await JsonlSessionStore.open(home);
     try {
@@ -468,14 +469,20 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
           }
         });
       const baseline = plan(await read(), usage)!;
-      expect(baseline.metrics.reclaimedTokens).toBeGreaterThan(1_000);
-      const summary = 'Compact note with an established decision. '.repeat(1_000).trim();
+      const summary = 'Compact note with an established decision.';
       const accepted = await receipt(summary, null);
       const before = await read();
       const withSummary = plan(before, usage)!;
-      expect(withSummary.draft.summaryReceipts).toEqual([accepted.sequence]);
       expect(withSummary.metrics).toEqual(baseline.metrics);
-      const first = await store.commitContextGc(session.id, withSummary.draft, before);
+      expect(withSummary.draft).not.toHaveProperty('summaryReceipts');
+      const legacyDraft = { ...withSummary.draft, summaryReceipts: [accepted.sequence] };
+      await expect(store.commitContextGc(session.id, legacyDraft, before)).rejects.toThrow(
+        'Context GC cannot adopt a summary'
+      );
+      const first = await store.append(session.id, {
+        type: 'context.gc.completed',
+        payload: { ...legacyDraft, checkpointId: 'legacy-gc', generation: 1 }
+      });
 
       addPatchCandidate(fixture, 'next');
       mature();
@@ -484,24 +491,94 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
       await receipt('A second summary of the same cut must not be inserted.', first.recordId);
       const later = await read();
       const second = plan(later, usage)!;
-      expect(second.draft.summaryReceipts).toEqual([accepted.sequence]);
+      expect(second.draft).not.toHaveProperty('summaryReceipts');
       expect(second.metrics.reclaimedTokens).toBe(withoutDuplicate.metrics.reclaimedTokens);
-      const latestCheckpoint = await store.commitContextGc(session.id, second.draft, later);
-      expect(latestCheckpoint.payload).toMatchObject({
-        generation: 2,
-        base: withSummary.draft.base
+      const commitContextGc = vi.fn<typeof store.commitContextGc>(async (...args) => {
+        await store.commitContextGc(...args);
+        throw new Error('The caller did not receive the durable checkpoint.');
       });
+      const result = await tryCommitContextGc({
+        store: {
+          commitContextGc,
+          readExecutionState: store.readExecutionState.bind(store),
+          readPage: store.readPage.bind(store)
+        },
+        sessionId: session.id,
+        records: later,
+        modelId: 'coding',
+        modelProtocol: 'OPENAI_RESPONSES',
+        contextWindowTokens: 10_000,
+        system: 'System.',
+        tools: [],
+        usage,
+        workspace: '/workspace',
+        platform: 'linux'
+      });
+      expect(commitContextGc).toHaveBeenCalledExactlyOnceWith(session.id, second.draft, later);
+      expect(result && result.projection.checkpoint).toMatchObject({
+        generation: 2,
+        base: withSummary.draft.base,
+        summaryReceipts: [accepted.sequence]
+      });
+      const latestCheckpoint = (await read()).at(-1)!;
 
       const restored = (
         await restoreMessages(store, session.id, await read(), { includeImages: false })
       ).messages;
       const anchorIndex = restored.findIndex(({ content }) => content === 'Stable snapshot anchor');
       expect(anchorIndex).toBeGreaterThanOrEqual(0);
+      expect(restored[anchorIndex + 1]).toMatchObject({
+        contextKind: 'historical_summary',
+        content: expect.stringContaining(
+          `## Stage summary\n\nThrough ${anchor.timestamp} (session record #${anchor.sequence}, snapshot position 1).`
+        )
+      });
       expect(restored[anchorIndex + 1]?.content).toContain(summary);
       expect(restored[anchorIndex + 2]?.content).toBe('Live tail after anchor');
       expect(
-        restored.filter(({ content }) => content.startsWith('Historical session summary'))
+        restored.filter(({ content }) => content.startsWith('## Stage summary\n'))
       ).toHaveLength(1);
+
+      addPatchCandidate(fixture, 'third');
+      mature();
+      await appendFixture();
+      const laterAnchor = await store.append(session.id, {
+        type: 'message.completed',
+        payload: { text: 'A later cut' }
+      });
+      const baselineWithLegacyReceipt = plan(await read(), usage)!;
+      await store.append(session.id, {
+        type: 'compact.prepared',
+        payload: {
+          version: 1,
+          id: 'second-cut',
+          generation: latestCheckpoint.recordId,
+          summary: 'Uninstalled candidate. '.repeat(5_000),
+          worldBoundary: [],
+          cut: { recordId: laterAnchor.recordId, occurrence: 1 }
+        }
+      });
+      const recordsBeforeThird = await read();
+      const third = plan(recordsBeforeThird, usage)!;
+      expect(third.draft).not.toHaveProperty('summaryReceipts');
+      expect(third.metrics).toEqual(baselineWithLegacyReceipt.metrics);
+      const last = await store.commitContextGc(session.id, third.draft, recordsBeforeThird);
+      expect(last.payload).toMatchObject({ summaryReceipts: [accepted.sequence] });
+
+      const report = await analyzeSessionDirectory(
+        join(home, '.mar', 'agent', 'sessions', session.id),
+        {
+          sinceSequence: last.sequence,
+          validateCheckpoints: true
+        }
+      );
+      expect(report.gc).toMatchObject([
+        {
+          sequence: last.sequence,
+          validation: 'valid',
+          adoptedSummarySequences: []
+        }
+      ]);
     } finally {
       await store.close();
       await rm(home, { recursive: true, force: true });
@@ -845,11 +922,11 @@ describe('context GC high-water policy', () => {
   );
 
   it('uses the fixed window-relative threshold', () => {
-    expect(contextGcMinimumReclaimedTokens(10_000)).toBe(1_001);
-    expect(contextGcMinimumReclaimedTokens(100_003)).toBe(10_001);
+    expect(contextGcMinimumReclaimedTokens(10_000)).toBe(1_501);
+    expect(contextGcMinimumReclaimedTokens(100_003)).toBe(15_001);
   });
 
-  it('rejects exactly ten percent but admits the same net reclaim just above ten percent', () => {
+  it('rejects reclaim at or below fifteen percent and admits it just above', () => {
     const fixture = records();
     addPatchCandidate(fixture);
     for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
@@ -867,8 +944,12 @@ describe('context GC high-water policy', () => {
         }
       );
     };
-    expect(setWindow(reclaimed * 10)).toBeUndefined();
-    expect(setWindow(reclaimed * 10 - 1)?.metrics.reclaimedTokens).toBe(reclaimed);
+    const largestAdmittedWindow = Math.ceil((reclaimed * 20) / 3) - 1;
+    expect(setWindow(largestAdmittedWindow + 1)).toBeUndefined();
+    expect(setWindow(largestAdmittedWindow)?.metrics).toMatchObject({
+      reclaimedTokens: reclaimed,
+      minimumRequiredReclaimedTokens: reclaimed
+    });
   });
 
   it.each([

@@ -86,6 +86,19 @@ export class NodeRequestChannel {
     );
   }
 
+  deliverAutomationWebhook(
+    nodeId: string,
+    data: import('@myagentroam/protocol').AutomationWebhookDelivery
+  ) {
+    return this.sendRequest(
+      nodeId,
+      'automation.webhook.deliver',
+      data,
+      { userId: 0, sessionHash: 'automation-webhook' },
+      8_000
+    );
+  }
+
   requestNotificationAttention(
     nodeId: string,
     data: import('@myagentroam/protocol').NotificationAttentionRequest
@@ -157,7 +170,7 @@ export class NodeRequestChannel {
     return new Promise((resolve, reject) => {
       const cancel = () => {
         if (
-          operation === 'agent.network' &&
+          (operation === 'agent.network' || operation === 'automation.webhook.deliver') &&
           this.pending.has(id) &&
           socket.readyState === socket.OPEN
         ) {

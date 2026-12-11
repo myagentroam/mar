@@ -171,9 +171,9 @@ export function createExecutionCompaction(ports: {
         tools,
         snapshotWorld.entries.filter(
           (entry) =>
-            !entry.deliveryId ||
-            entry.index < prefix.length ||
-            (entry.index === prefix.length && !input.speculative)
+            // An anchor at the old rollout boundary belongs to the next rollout, even
+            // for dynamic prompt entries without a delivery ID.
+            entry.index < prefix.length || (entry.index === prefix.length && !input.speculative)
         )
       );
       // Freeze the ordinary projection and visual window at the same cut. A speculative
@@ -344,6 +344,9 @@ export function createExecutionCompaction(ports: {
           retainedWorld = projectCompactWorldTail(world, worldTail);
           return {
             summary: candidate.summary,
+            // Installation and generation can belong to different operations; persist both before emitting progress.
+            compactionId,
+            ...(saved === undefined ? {} : { preparedCompactId: saved.id }),
             retainedRolloutBoundaries,
             worldTail,
             pendingInputs: [...ports.pendingInputs.values()],
@@ -379,9 +382,9 @@ export function createExecutionCompaction(ports: {
   return {
     run,
     preparedId,
-    adoptGc() {
+    rebaseAfterGc() {
+      // Hard media GC can rebuild the projection during speculation without consuming the candidate.
       gcGeneration = ports.modelContext.worldState.generation;
-      prepared = undefined;
     },
     canReclaim: () => selectCut({}, false) !== undefined,
     reservePreparation: () => {

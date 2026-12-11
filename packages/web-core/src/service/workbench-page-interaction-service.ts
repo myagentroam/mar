@@ -282,14 +282,14 @@ export interface WorkbenchApplicationView<ManagementSection extends string> {
   applyWebUpdate: () => Promise<void>;
   retryWorkspaceWatch: () => Promise<void>;
   liveConnected: boolean;
-  scheduleInvalidation?: import('./scheduled-task-client.js').ScheduleInvalidation | undefined;
-  scheduleLocation: import('../view/schedule/scheduled-task-navigation.js').ScheduledTasksLocation;
+  scheduleInvalidation?: import('./automation-client.js').AutomationInvalidation | undefined;
+  scheduleLocation: import('../view/automation/automation-navigation.js').AutomationsLocation;
   openSchedules: (
-    session: import('../view/schedule/scheduled-task-navigation.js').ScheduleSessionContext
+    session: import('../view/automation/automation-navigation.js').AutomationSessionContext
   ) => void;
   selectScheduleSection: (
-    section: import('../view/schedule/scheduled-task-navigation.js').ScheduleSection,
-    ownership?: import('../view/schedule/scheduled-task-navigation.js').ScheduleOwnership
+    section: import('../view/automation/automation-navigation.js').AutomationSection,
+    ownership?: import('../view/automation/automation-navigation.js').AutomationOwnership
   ) => void;
   networkUnavailable: boolean;
   codeNavigationReady: boolean;

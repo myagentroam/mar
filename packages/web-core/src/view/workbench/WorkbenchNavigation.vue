@@ -37,7 +37,7 @@ import type { NodeSummary, Workspace, WorkspaceTarget } from '../../model/workbe
 import type { SettingsSection } from '../../model/settings.js';
 import type { WorkbenchView } from '../../util/workbench-route.js';
 import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
-import { scheduleSections, type ScheduleSection } from '../schedule/scheduled-task-navigation.js';
+import { automationSections, type AutomationSection } from '../automation/automation-navigation.js';
 
 const settingsIcons = {
   account: 'user',
@@ -55,9 +55,9 @@ const settingsIcons = {
 } as const satisfies Record<SettingsSection, MarIconName>;
 
 const scheduleIcons = {
-  mine: 'calendar-check',
+  mine: 'automation',
   history: 'clock'
-} as const satisfies Record<ScheduleSection, MarIconName>;
+} as const satisfies Record<AutomationSection, MarIconName>;
 
 const documentationAvailable = useDocumentationAvailability();
 const locale = localePreferenceService().locale;
@@ -73,7 +73,7 @@ const sidebarInset = 9;
 const props = defineProps<{
   readonly webVersion: string;
   readonly view: WorkbenchView;
-  readonly scheduleSection?: ScheduleSection | undefined;
+  readonly scheduleSection?: AutomationSection | undefined;
   readonly scheduleSessionScoped?: boolean;
   readonly navigationItems: readonly { readonly id: WorkbenchView; readonly label: string }[];
   readonly settingsSection: SettingsSection;
@@ -185,7 +185,7 @@ const emit = defineEmits<{
   moveNode: [nodeId: string, targetIndex: number];
   moveWorkspace: [nodeId: string, workspaceId: string, direction: -1 | 1];
   selectNavigation: [view: WorkbenchView];
-  selectScheduleSection: [section: ScheduleSection];
+  selectScheduleSection: [section: AutomationSection];
   selectMobileUtilityPanel: [panel: MobileUtilityPanel | undefined];
   closeMobileSidebar: [];
   selectSettings: [section: SettingsSection];
@@ -221,8 +221,8 @@ const menuLabel = computed(() =>
   translate(
     displayUtility.value === 'activity'
       ? 'activityCenter.title'
-      : displayView.value === 'schedules'
-        ? 'generated.scheduledSession.panelTitle'
+      : displayView.value === 'automations'
+        ? 'generated.automation.panelTitle'
         : displayView.value === 'settings'
           ? 'navigation.settingsCategories'
           : displayView.value === 'management'
@@ -388,18 +388,18 @@ function runBlankMenuCommand(command: string): void {
               ? sidebarView === item.id &&
                 (item.id === 'conversations'
                   ? mobileHistoryOpen === true
-                  : item.id === 'schedules'
-                    ? mobileUtilityPanel === 'schedules'
+                  : item.id === 'automations'
+                    ? mobileUtilityPanel === 'automations'
                     : mobileSidebarOpen && mobileUtilityPanel === undefined)
               : undefined
           "
-          :aria-controls="mobileViewport && item.id === 'schedules' ? sidebarId : undefined"
+          :aria-controls="mobileViewport && item.id === 'automations' ? sidebarId : undefined"
           type="button"
           @click="emit('selectNavigation', item.id)"
         >
           <span class="nav-item-content">
             <MarIcon name="workspace" aria-hidden="true" v-if="item.id === 'nodes'" />
-            <MarIcon name="calendar-check" aria-hidden="true" v-else-if="item.id === 'schedules'" />
+            <MarIcon name="automation" aria-hidden="true" v-else-if="item.id === 'automations'" />
             <MarIcon
               name="conversation"
               aria-hidden="true"
@@ -484,14 +484,14 @@ function runBlankMenuCommand(command: string): void {
       <nav
         v-if="
           displayUtility !== 'activity' &&
-          displayView === 'schedules' &&
+          displayView === 'automations' &&
           (sidebarContentVisible || mobileViewport)
         "
         class="settings-nav"
-        :aria-label="$t('generated.scheduledSession.panelTitle')"
+        :aria-label="$t('generated.automation.panelTitle')"
       >
         <button
-          v-for="section in scheduleSections"
+          v-for="section in automationSections"
           :key="section"
           :class="{ active: !scheduleSessionScoped && scheduleSection === section }"
           :aria-current="!scheduleSessionScoped && scheduleSection === section ? 'page' : undefined"
@@ -499,7 +499,7 @@ function runBlankMenuCommand(command: string): void {
           @click="emit('selectScheduleSection', section)"
         >
           <MarIcon :name="scheduleIcons[section]" size="1rem" />
-          <span>{{ $t(`generated.scheduledSession.${section}`) }}</span>
+          <span>{{ $t(`generated.automation.${section}`) }}</span>
         </button>
       </nav>
       <template v-else-if="displayUtility === undefined && displayView === 'nodes'">

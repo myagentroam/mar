@@ -181,6 +181,7 @@ export const composerTagSchemas = {
       instruction: z.string().min(1).max(512).optional()
     })
     .strict(),
+  mar_automation: z.object({ objective: z.string().min(1).max(100_000) }).strict(),
   mar_schedule: z.object({ objective: z.string().min(1).max(100_000) }).strict(),
   mar_skills: z
     .object({
@@ -319,7 +320,7 @@ function parseComposerPayload(raw: string): ComposerTagPart | undefined {
         ? ['instruction', 'message']
         : kind === 'mar_goal_start' || kind === 'mar_goal_continue'
           ? ['objective', 'instruction']
-          : kind === 'mar_schedule'
+          : kind === 'mar_automation' || kind === 'mar_schedule'
             ? ['objective']
             : kind === 'mar_skills' || kind === 'mar_session_origin' || kind === 'mar_attachments'
               ? ['instruction']
@@ -412,7 +413,8 @@ export function composerVisibleText(text: string): string {
       if (part.kind === 'text') return part.text;
       if (part.kind === 'mar_steer') return part.payload.message;
       if (part.kind === 'mar_goal_start') return part.payload.objective;
-      if (part.kind === 'mar_schedule') return part.payload.objective;
+      if (part.kind === 'mar_automation' || part.kind === 'mar_schedule')
+        return part.payload.objective;
       return '';
     })
     .join('')

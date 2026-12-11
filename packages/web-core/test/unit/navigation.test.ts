@@ -33,7 +33,7 @@ describe('Public Navigation Layout', () => {
       vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
       const navigation = createWorkbenchNavigationService<WorkbenchView, SettingsSection, 'system'>(
         {
-          initialView: 'schedules',
+          initialView: 'automations',
           initialSettingsSection: 'account',
           initialManagementSection: 'system',
           opensMobileSidebar: (next) => next !== 'conversations'
@@ -49,9 +49,9 @@ describe('Public Navigation Layout', () => {
         layout: { panelWidths: ref({}), setPanelWidth: vi.fn() }
       });
 
-      presentation.selectNavigation('schedules');
-      expect(navigation.view.value).toBe('schedules');
-      expect(navigation.mobileUtilityPanel.value).toBe('schedules');
+      presentation.selectNavigation('automations');
+      expect(navigation.view.value).toBe('automations');
+      expect(navigation.mobileUtilityPanel.value).toBe('automations');
       presentation.selectNavigation(view);
       expect(navigation.view.value).toBe(view);
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
@@ -62,8 +62,8 @@ describe('Public Navigation Layout', () => {
       expect(navigation.mobileSidebarOpen.value).toBe(view === 'nodes');
       expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(view === 'conversations');
 
-      presentation.selectNavigation('schedules');
-      expect(navigation.view.value).toBe('schedules');
+      presentation.selectNavigation('automations');
+      expect(navigation.view.value).toBe('automations');
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
       expect(navigation.mobileSidebarOpen.value).toBe(false);
       expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(false);

@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   MANAGEMENT_DEFAULT_LIMIT,
   MANAGEMENT_MAX_LIMIT,
-  scheduledTriggersSchema,
+  automationTimeTriggersSchema,
+  type AutomationWebhookDelivery,
   type RunnerName,
   type ScheduledNewSession,
   type ScheduledTaskState,
@@ -21,9 +22,9 @@ const occurrenceSession = `COALESCE(json_extract(o.task_snapshot,'$.sessionId'),
   CASE WHEN o.task_snapshot IS NULL AND EXISTS (SELECT 1 FROM agent_sessions s
     WHERE s.id=o.execution_session_id AND s.workspace_id=t.workspace_id) THEN o.execution_session_id END)`;
 const taskStateSql = {
-  scheduled: 'AND t.enabled=1 AND t.next_run_at IS NOT NULL',
+  scheduled: 'AND t.enabled=1 AND (t.next_run_at IS NOT NULL OR t.webhook_enabled=1)',
   paused: 'AND t.enabled=0 AND (t.session_id IS NOT NULL OR t.new_session IS NOT NULL)',
-  finished: 'AND t.enabled=1 AND t.next_run_at IS NULL',
+  finished: 'AND t.enabled=1 AND t.next_run_at IS NULL AND t.webhook_enabled=0',
   unbound: 'AND t.session_id IS NULL AND t.new_session IS NULL'
 } satisfies Record<ScheduledTaskState, string>;
 
@@ -69,6 +70,8 @@ export interface ScheduledSessionTask {
   readonly enabled: boolean;
   readonly revision: number;
   readonly nextRunAt: number | null;
+  readonly webhookEnabled?: boolean;
+  readonly webhookGeneration?: number;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -230,7 +233,7 @@ export class ScheduledSessionStore {
     const limit = 100;
     const rows = this.database
       .prepare(
-        `SELECT id,workspace_id,owner_user_id,name,runner,session_id,enabled,next_run_at,
+        `SELECT id,workspace_id,owner_user_id,name,runner,session_id,enabled,next_run_at,webhook_enabled,
          CASE WHEN session_id IS NOT NULL THEN 'existing'
               WHEN new_session IS NOT NULL THEN 'newSession' ELSE 'unbound' END AS target_kind
        FROM scheduled_session_tasks WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?`
@@ -243,6 +246,7 @@ export class ScheduledSessionStore {
       name: row.name as string,
       runner: row.runner as RunnerName,
       sessionId: row.session_id as string | null,
+      ...(row.webhook_enabled === 1 ? { webhookEnabled: true } : {}),
       targetKind: row.target_kind as 'existing' | 'newSession' | 'unbound',
       enabled: row.enabled === 1,
       nextRunAt: row.next_run_at === null ? null : Number(row.next_run_at)
@@ -381,22 +385,33 @@ export class ScheduledSessionStore {
         patch.triggers === undefined ? current.triggers : normalizeTriggers(patch.triggers);
       const timezone = patch.timezone ?? current.timezone;
       validate(objective, timezone);
-      const enabled = patch.enabled ?? current.enabled;
+      let enabled = patch.enabled ?? current.enabled;
       const { sessionId, runner, newSession } = patch.binding ?? current;
       if (patch.binding !== undefined || enabled)
         this.checkTarget(current.workspaceId, sessionId, runner, newSession);
       const now = this.now();
+      const ownershipChanged =
+        patch.ownerUserId !== undefined && patch.ownerUserId !== current.ownerUserId;
+      const webhookRemoved =
+        current.webhookEnabled === true &&
+        (ownershipChanged || (current.enabled && patch.webhookEnabled === false));
+      const webhookEnabled =
+        !ownershipChanged && (patch.webhookEnabled ?? current.webhookEnabled ?? false);
       const nextRunAt = enabled
         ? !current.enabled ||
           (triggers !== current.triggers &&
             scheduledRulesKey(triggers) !== scheduledRulesKey(current.triggers)) ||
           timezone !== current.timezone
-          ? requireNext(triggers, timezone, now)
+          ? requireNext(triggers, timezone, now, webhookEnabled || webhookRemoved)
           : current.nextRunAt
         : null;
+      // Removing the last viable trigger pauses the task without reopening its timed cursor.
+      if (webhookRemoved && nextRunAt === null) enabled = false;
+      if (enabled && !webhookEnabled && nextRunAt === null && triggers.length === 0)
+        throw new Error('SCHEDULE_NEXT_TIME_UNAVAILABLE');
       const result = this.database
         .prepare(
-          `UPDATE scheduled_session_tasks SET session_id=?,new_session=?,runner=?,name=?,objective=?,triggers=?,timezone=?,enabled=?,notify_on_terminal=?,grace_minutes=?,owner_user_id=?,revision=?,next_run_at=?,updated_at=?
+          `UPDATE scheduled_session_tasks SET session_id=?,new_session=?,runner=?,name=?,objective=?,triggers=?,timezone=?,enabled=?,notify_on_terminal=?,grace_minutes=?,owner_user_id=?,revision=?,next_run_at=?,updated_at=?,webhook_enabled=?,webhook_generation=webhook_generation+?
         WHERE id=? AND revision=?`
         )
         .run(
@@ -414,6 +429,8 @@ export class ScheduledSessionStore {
           expectedRevision + 1,
           nextRunAt,
           now,
+          webhookEnabled ? 1 : 0,
+          ownershipChanged ? 1 : 0,
           taskId,
           expectedRevision
         );
@@ -554,7 +571,7 @@ export class ScheduledSessionStore {
         .prepare(
           `INSERT INTO scheduled_session_occurrences
           (id,task_id,due_at,status,created_at,updated_at,task_snapshot,expires_at) VALUES (?,?,?,?,?,?,?,?)
-          ON CONFLICT(task_id,due_at) DO NOTHING`
+          ON CONFLICT(task_id,due_at) WHERE webhook_channel IS NULL DO NOTHING`
         )
         .run(
           id,
@@ -574,8 +591,78 @@ export class ScheduledSessionStore {
     }
   }
 
+  claimWebhook(
+    task: ScheduledSessionTask,
+    delivery: AutomationWebhookDelivery
+  ): string | undefined {
+    const submitted = this.database
+      .prepare(
+        'SELECT 1 FROM automation_webhook_deliveries WHERE task_id=? AND channel=? AND delivery_id=?'
+      )
+      .get(task.id, delivery.channel, delivery.deliveryId);
+    if (submitted !== undefined) return undefined;
+    const id = randomUUID();
+    const now = this.now();
+    this.database
+      .prepare(
+        `INSERT INTO scheduled_session_occurrences
+        (id,task_id,due_at,status,created_at,updated_at,task_snapshot,webhook_channel)
+        VALUES (?,?,?,'CLAIMED',?,?,?,?)`
+      )
+      .run(
+        id,
+        task.id,
+        now,
+        now,
+        now,
+        JSON.stringify({
+          name: task.name,
+          objective: task.objective,
+          revision: task.revision,
+          sessionId: task.sessionId,
+          ownerUserId: task.ownerUserId,
+          timezone: task.timezone,
+          matchedTriggers: [],
+          target: task.newSession
+        }),
+        delivery.channel
+      );
+    return id;
+  }
+
+  beginWebhookSubmission(
+    occurrenceId: string,
+    sessionId: string | null,
+    delivery: AutomationWebhookDelivery
+  ): boolean {
+    // Duplicates share one admission in the coordinator. Persist dedupe only
+    // with the submission boundary, so a crash during authorization can retry.
+    return this.write(() => {
+      if (!this.beginSubmission(occurrenceId, sessionId)) return false;
+      this.database
+        .prepare(
+          'INSERT INTO automation_webhook_deliveries (task_id,channel,delivery_id) VALUES (?,?,?)'
+        )
+        .run(delivery.taskId, delivery.channel, delivery.deliveryId);
+      return true;
+    });
+  }
+
+  releaseWebhook(occurrenceId: string): void {
+    this.database
+      .prepare("DELETE FROM scheduled_session_occurrences WHERE id=? AND status='CLAIMED'")
+      .run(occurrenceId);
+  }
+
   recoverInterrupted(): readonly { task: ScheduledSessionTask; occurrenceId: string }[] {
     return this.write(() => {
+      // Match the unfinished partial index; do not scan retained terminal history.
+      this.database
+        .prepare(
+          `DELETE FROM scheduled_session_occurrences
+          WHERE status IN ('CLAIMED','SUBMITTING','SUBMITTED') AND status='CLAIMED' AND webhook_channel IS NOT NULL`
+        )
+        .run();
       // FAILED closes scheduling bookkeeping, not the unknown execution or its side effects.
       const rows = this.database
         .prepare(
@@ -759,7 +846,7 @@ export class ScheduledSessionStore {
           ? []
           : (this.database
               .prepare(
-                `SELECT o.id,o.task_id,o.due_at,o.status,o.code,o.run_id,o.actual_started_at,o.ended_at,
+                `SELECT o.id,o.task_id,o.due_at,o.status,o.code,o.run_id,o.actual_started_at,o.ended_at,o.webhook_channel,
         o.execution_session_id,json_extract(o.task_snapshot,'$.name') AS name ${scope}
         ORDER BY o.due_at DESC,o.id DESC LIMIT ? OFFSET ?`
               )
@@ -956,6 +1043,7 @@ export interface AgentTaskPatch {
 
 interface TaskPatch extends AgentTaskPatch {
   readonly ownerUserId?: number;
+  readonly webhookEnabled?: boolean | undefined;
   readonly binding?: Pick<ScheduledSessionTask, 'sessionId' | 'runner' | 'newSession'>;
   readonly timezone?: string;
   readonly enabled?: boolean | undefined;
@@ -970,7 +1058,7 @@ function normalizeName(value: string): string {
 }
 
 function normalizeTriggers(triggers: readonly ScheduledTrigger[]): readonly ScheduledTrigger[] {
-  const parsed = scheduledTriggersSchema.safeParse(triggers);
+  const parsed = automationTimeTriggersSchema.safeParse(triggers);
   if (!parsed.success) throw new Error('SCHEDULE_INVALID');
   return parsed.data;
 }
@@ -978,11 +1066,12 @@ function normalizeTriggers(triggers: readonly ScheduledTrigger[]): readonly Sche
 function requireNext(
   triggers: readonly ScheduledTrigger[],
   timezone: string,
-  after: number
-): number {
+  after: number,
+  webhookEnabled = false
+): number | null {
   const next = scheduledTimesAfter(triggers, timezone, after, 1)[0];
-  if (next === undefined) throw new Error('SCHEDULE_NEXT_TIME_UNAVAILABLE');
-  return next.dueAt;
+  if (next === undefined && !webhookEnabled) throw new Error('SCHEDULE_NEXT_TIME_UNAVAILABLE');
+  return next?.dueAt ?? null;
 }
 
 function validate(objective: string, timezone: string): void {
@@ -1011,6 +1100,8 @@ function taskFromRow(row: SqlRow): ScheduledSessionTask {
     enabled: row['enabled'] === 1,
     revision: Number(row['revision']),
     nextRunAt: row['next_run_at'] === null ? null : Number(row['next_run_at']),
+    webhookEnabled: row.webhook_enabled === 1,
+    webhookGeneration: Number(row.webhook_generation),
     createdAt: Number(row['created_at']),
     updatedAt: Number(row['updated_at'])
   };
@@ -1023,11 +1114,15 @@ export function occurrenceSummary(row: SqlRow) {
     occurrenceId: row.id as string,
     taskId: row.task_id as string,
     dueAt: Number(row.due_at),
-    state: occurrenceState(
-      String(row.status),
-      row.code as string | null,
-      row.actual_started_at as number | null
-    ),
+    ...(row.webhook_channel ? { webhookChannel: row.webhook_channel } : {}),
+    state:
+      row.webhook_channel && row.status === 'SUBMITTED' && row.actual_started_at === null
+        ? 'QUEUED'
+        : occurrenceState(
+            String(row.status),
+            row.code as string | null,
+            row.actual_started_at as number | null
+          ),
     reason: row.code as string | null,
     name: row.name as string | null,
     startedAt: row.actual_started_at as number | null,

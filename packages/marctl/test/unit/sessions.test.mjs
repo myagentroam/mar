@@ -1760,12 +1760,12 @@ for (const locale of ['en_US.UTF-8', 'zh_CN.UTF-8']) {
       assert.ok(!output.includes('--forced'));
       assert.ok(!output.includes('--history'));
       assert.ok(!output.includes('--cron'));
-      assert.match(output, /schedule list \[--current \| --session /u);
-      assert.match(output, /schedule get --task/u);
-      assert.match(output, /schedule runs --task/u);
-      assert.match(output, /schedule create --name .* --triggers-file/u);
+      assert.match(output, /automation list \[--current \| --session /u);
+      assert.match(output, /automation get --task/u);
+      assert.match(output, /automation runs --task/u);
+      assert.match(output, /automation create --name .* --triggers-file/u);
       assert.match(output, /hourly[^\n]*minutes[^\n]*0\.\.59/u);
-      assert.match(output, /schedule update --task .* --expected-revision/u);
+      assert.match(output, /automation update --task .*\n +--expected-revision/u);
       assert.ok(!output.toLowerCase().includes('urgent'));
       for (const line of output.split('\n')) {
         // Count CJK glyphs as two columns; other help characters occupy one.

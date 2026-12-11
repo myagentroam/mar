@@ -536,12 +536,12 @@ test('Plain clipboard text uses native paste in workspace and hosted Composer', 
 });
 
 for (const [theme, locale, width, titles] of [
-  ['dark', 'zh-CN', 1280, { history: '执行记录', mine: '我的定时', all: '我的定时' }],
+  ['dark', 'zh-CN', 1280, { history: '执行记录', mine: '我的自动化', all: '我的自动化' }],
   [
     'daylight',
     'en-US',
     390,
-    { history: 'Execution records', mine: 'My schedules', all: 'My schedules' }
+    { history: 'Execution records', mine: 'My automations', all: 'My automations' }
   ]
 ] as const) {
   test(`Schedule sections use the same title and summary layout at ${width}px`, async ({

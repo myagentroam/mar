@@ -37,8 +37,8 @@ import BrowserHistoryDialog from './BrowserHistoryDialog.vue';
 import WorkspaceSessionList from '../../view/workspace/WorkspaceSessionList.vue';
 import WorkspaceSessionActionsMenu from '../workspace/WorkspaceSessionActionsMenu.vue';
 import SessionPromptDialog from '../workspace/SessionPromptDialog.vue';
-import ScheduledTasksPanel from '../schedule/ScheduledTasksPanel.vue';
-import type { ScheduleSessionScope } from '../../service/scheduled-task-client.js';
+import AutomationsPanel from '../automation/AutomationsPanel.vue';
+import type { AutomationSessionScope } from '../../service/automation-client.js';
 import SessionShareDialog from '../workspace/SessionShareDialog.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkspaceSessionCleanupDialog from '../../view/workspace/WorkspaceSessionCleanupDialog.vue';
@@ -106,9 +106,11 @@ const navigateSession: OpenSessionReference = async (target, pane) => {
   }
 };
 const schedules = computed(() =>
-  props.page.application.view === 'schedules' ? props.page.application.scheduleLocation : undefined
+  props.page.application.view === 'automations'
+    ? props.page.application.scheduleLocation
+    : undefined
 );
-function openScheduledTarget(target: ScheduleSessionScope): void {
+function openScheduledTarget(target: AutomationSessionScope): void {
   void props.page.selection.openSessionGroupTarget(target);
 }
 const browserSource = ref<AsideWorkspace & { browserId: string }>();
@@ -733,7 +735,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         />
       </template>
     </WorkbenchHeader>
-    <ScheduledTasksPanel
+    <AutomationsPanel
       v-if="schedules !== undefined"
       :key="JSON.stringify([page.identity.admin.userId, schedules.session?.scope])"
       :section="schedules.section"

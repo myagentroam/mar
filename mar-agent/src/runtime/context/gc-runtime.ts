@@ -18,7 +18,7 @@ type ContextGcStore = Pick<SessionStore, 'readExecutionState' | 'commitContextGc
 export interface ContextGcRuntimeInput {
   readonly inlineMedia?: import('../../session/inline-media.js').InlineMediaGcCandidate | undefined;
   readonly mediaOnly?: boolean;
-  readonly beforeCompact?: boolean;
+  readonly beforePrepare?: boolean;
   readonly store: ContextGcStore;
   readonly sessionId: string;
   readonly records?: readonly SessionRecord[];
@@ -83,7 +83,7 @@ export class ContextGcRuntime {
       : contextGcEligibleUsage(input.usage, input.contextWindowTokens);
     const maximumInterval = this.#observeUsage(usage, input.contextWindowTokens);
     if (maximumInterval === undefined) return false;
-    if (this.#remaining > 0 && !mediaRequired && !input.beforeCompact) {
+    if (this.#remaining > 0 && !mediaRequired && !input.beforePrepare) {
       this.#remaining--;
       return false;
     }
@@ -132,11 +132,13 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
   let deferred: ContextGcAttempt = { result: false };
   let draft: ContextGcCheckpointDraft;
   let records: readonly SessionRecord[];
+  let priorSummaryReceipts: readonly number[] | undefined;
   try {
     records =
       input.records ?? (await input.store.readExecutionState(input.sessionId)).contextRecords;
     const checkpointCache = new ContextGcCheckpointCache();
     const projection = buildContextProjection(records, checkpointCache);
+    priorSummaryReceipts = projection.checkpoint?.summaryReceipts;
     const messages = projection.entries.map((entry) => entry.message);
     const inspection = inspectContextGc({
       ...(input.inlineMedia ? { inlineMedia: input.inlineMedia } : {}),
@@ -179,6 +181,7 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
         input.sessionId,
         draft,
         records,
+        priorSummaryReceipts,
         committed
       )
     };
@@ -188,7 +191,8 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
         input.store,
         input.sessionId,
         draft,
-        records
+        records,
+        priorSummaryReceipts
       );
       if (result) return { ...deferred, result };
     } catch {
@@ -204,6 +208,7 @@ async function matchingCheckpointWasPersisted(
   sessionId: string,
   draft: ContextGcCheckpointDraft,
   records: readonly SessionRecord[],
+  priorSummaryReceipts: readonly number[] | undefined,
   committed?: SessionRecord
 ): Promise<ContextGcCommitResult | false> {
   const record =
@@ -229,7 +234,7 @@ async function matchingCheckpointWasPersisted(
     !isDeepStrictEqual(payload.base, draft.base) ||
     !isDeepStrictEqual(payload.trigger, draft.trigger) ||
     !isDeepStrictEqual(payload.inlineMedia, draft.inlineMedia) ||
-    !isDeepStrictEqual(payload.summaryReceipts, draft.summaryReceipts) ||
+    !isDeepStrictEqual(payload.summaryReceipts, priorSummaryReceipts) ||
     !isDeepStrictEqual(payload.metrics, draft.metrics)
   )
     return false;

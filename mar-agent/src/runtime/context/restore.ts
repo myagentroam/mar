@@ -285,6 +285,7 @@ export async function restoreMessages(
   }
   return {
     toolOutcomes,
+    summaryReceipts: projection.checkpoint?.summaryReceipts,
     pendingInputs,
     environmentState,
     lastReprojectedContextRecordId,

@@ -2582,10 +2582,10 @@ for (const language of [
   );
 }
 
-test('Scheduled tasks, Settings and Admin resize the shared desktop sidebar', async ({ page }) => {
+test('Automations, Settings and Admin resize the shared desktop sidebar', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) =>
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
     json(route, {
       items: [],
       nodes: [],
@@ -2610,7 +2610,7 @@ test('Scheduled tasks, Settings and Admin resize the shared desktop sidebar', as
   await expect(sidebar).toBeVisible();
   let expectedWidth = (await sidebar.boundingBox())!.width;
   for (const [name, delta] of [
-    ['定时任务', 35],
+    ['自动化', 35],
     ['设置', 40],
     ['管理', -25]
   ] as const) {

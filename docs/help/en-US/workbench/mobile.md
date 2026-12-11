@@ -1,6 +1,6 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-11
 ---
 
 # Continue on Mobile

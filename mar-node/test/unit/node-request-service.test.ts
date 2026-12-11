@@ -49,6 +49,36 @@ function fixture(
 afterEach(() => vi.restoreAllMocks());
 
 describe('Node request user authorization', () => {
+  it('supplies a relay-owned cancellation signal to Webhook admission', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
+    const operation = 'automation.webhook.deliver';
+    const f = fixture({ operation, userId: 0, sessionHash: 'automation-webhook' });
+    const forged = new AbortController();
+    const signal = Promise.withResolvers<AbortSignal>();
+    f.execute.mockImplementation(async (_operation, data) => {
+      const received = (data as { __requestAbortSignal: AbortSignal }).__requestAbortSignal;
+      const cancelled = new Promise<void>((resolve) =>
+        received.addEventListener('abort', () => resolve(), { once: true })
+      );
+      signal.resolve(received);
+      await cancelled;
+      return {};
+    });
+    const pending = f.service.handle({
+      ...f.request,
+      payload: {
+        ...(f.request.payload as object),
+        operation,
+        data: { __requestAbortSignal: forged.signal }
+      }
+    });
+    expect(await signal.promise).not.toBe(forged.signal);
+    f.service.cancelWait(REQUEST_ID);
+    await pending;
+    expect((await signal.promise).aborted).toBe(true);
+    expect(forged.signal.aborted).toBe(false);
+  });
+
   it('ignores unknown dispatch additions and rejects body-controlled resources', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
     const f = fixture({

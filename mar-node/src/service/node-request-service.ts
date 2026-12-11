@@ -24,17 +24,17 @@ interface NodeRequestServiceOptions {
 
 /** Validates and executes the closed Admin-facing Node operation envelope. */
 export class NodeRequestService {
-  private readonly waits = new Map<string, AbortController>();
+  private readonly cancellableRequests = new Map<string, AbortController>();
 
   constructor(private readonly options: NodeRequestServiceOptions) {}
 
   cancelWait(requestId: string): void {
-    this.waits.get(requestId)?.abort();
+    this.cancellableRequests.get(requestId)?.abort();
   }
 
   disconnect(): void {
-    for (const controller of this.waits.values()) controller.abort();
-    this.waits.clear();
+    for (const controller of this.cancellableRequests.values()) controller.abort();
+    this.cancellableRequests.clear();
   }
 
   async handle(
@@ -73,13 +73,14 @@ export class NodeRequestService {
       return;
     }
     const startedAt = performance.now();
-    const waiting =
-      payload.operation === 'agent.network' &&
-      payload.data !== null &&
-      typeof payload.data === 'object' &&
-      (payload.data as { action?: unknown }).action === 'wait';
-    const controller = waiting ? new AbortController() : undefined;
-    if (controller) this.waits.set(envelope.id, controller);
+    const cancellable =
+      payload.operation === 'automation.webhook.deliver' ||
+      (payload.operation === 'agent.network' &&
+        payload.data !== null &&
+        typeof payload.data === 'object' &&
+        (payload.data as { action?: unknown }).action === 'wait');
+    const controller = cancellable ? new AbortController() : undefined;
+    if (controller) this.cancellableRequests.set(envelope.id, controller);
     try {
       const authorization = payload.userAuthorization as {
         userId: number;
@@ -161,7 +162,8 @@ export class NodeRequestService {
       });
       send('node.response', nodeResponseFailure(failure), envelope.id);
     } finally {
-      if (controller && this.waits.get(envelope.id) === controller) this.waits.delete(envelope.id);
+      if (controller && this.cancellableRequests.get(envelope.id) === controller)
+        this.cancellableRequests.delete(envelope.id);
     }
   }
 

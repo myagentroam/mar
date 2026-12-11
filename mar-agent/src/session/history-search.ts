@@ -7,6 +7,11 @@ export interface SessionHistoryScanInput {
   readonly signal: AbortSignal;
 }
 
+export interface SessionHistoryScanResult {
+  /** A selected source could not be fully read; emitted matches still stand. */
+  readonly partial: boolean;
+}
+
 export interface AgentSessionKeywordMatch {
   readonly kind: 'user' | 'assistant';
   readonly recordId: string;

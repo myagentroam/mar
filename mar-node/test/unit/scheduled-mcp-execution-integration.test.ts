@@ -134,10 +134,10 @@ it('reads committed writes after lost HTTP replies without replay or capability 
     const createToken = createServer.headers!['Authorization']!;
     const createClient = await connectClient(createServer);
 
-    proxy.dropNextResponse('create_scheduled_task');
+    proxy.dropNextResponse('create_automation');
     await expect(
       createClient.callTool({
-        name: 'create_scheduled_task',
+        name: 'create_automation',
         arguments: {
           name: 'Daily check',
           objective: 'Created despite lost reply',
@@ -146,7 +146,7 @@ it('reads committed writes after lost HTTP replies without replay or capability 
       })
     ).rejects.toThrow('fixture lost response');
     expect(changed).toHaveBeenCalledTimes(1);
-    const recovered = await createClient.callTool({ name: 'list_scheduled_tasks', arguments: {} });
+    const recovered = await createClient.callTool({ name: 'list_automations', arguments: {} });
     const listed = JSON.parse(scheduleToolText(recovered)) as {
       items: { taskId: string; revision: number }[];
     };
@@ -155,7 +155,7 @@ it('reads committed writes after lost HTTP replies without replay or capability 
     expect(proxy.responses.some((response) => response.includes(createToken))).toBe(false);
     expect(proxy.requests.every((request) => request.token === createToken)).toBe(true);
 
-    proxy.dropNextResponse('update_scheduled_task');
+    proxy.dropNextResponse('update_automation');
     const patch = {
       taskId,
       expectedRevision: 1,
@@ -163,13 +163,13 @@ it('reads committed writes after lost HTTP replies without replay or capability 
     };
     await expect(
       createClient.callTool({
-        name: 'update_scheduled_task',
+        name: 'update_automation',
         arguments: patch
       })
     ).rejects.toThrow('fixture lost response');
 
     const readback = await createClient.callTool({
-      name: 'get_scheduled_task',
+      name: 'get_automation',
       arguments: { taskId }
     });
     expect(JSON.parse(scheduleToolText(readback))).toMatchObject({
@@ -178,7 +178,7 @@ it('reads committed writes after lost HTTP replies without replay or capability 
       revision: 2
     });
     expect(JSON.stringify(readback)).not.toContain(createToken);
-    const stale = await createClient.callTool({ name: 'update_scheduled_task', arguments: patch });
+    const stale = await createClient.callTool({ name: 'update_automation', arguments: patch });
     expect(stale.isError).toBe(true);
     expect(scheduleToolText(stale)).toContain('SCHEDULE_REVISION_CONFLICT');
     expect(changed).toHaveBeenCalledTimes(2);
@@ -197,8 +197,8 @@ it('reads committed writes after lost HTTP replies without replay or capability 
     });
     expect(replacement.id).not.toBe(taskId);
     for (const [name, args] of [
-      ['get_scheduled_task', { taskId }],
-      ['update_scheduled_task', patch]
+      ['get_automation', { taskId }],
+      ['update_automation', patch]
     ] as const) {
       const deleted = await createClient.callTool({ name, arguments: args });
       expect(deleted.isError).toBe(true);
@@ -209,7 +209,7 @@ it('reads committed writes after lost HTTP replies without replay or capability 
       objective: 'Replacement with new ID'
     });
     runtime.revokeExecutionMcps(createExecution.id);
-    const released = await createClient.callTool({ name: 'list_scheduled_tasks', arguments: {} });
+    const released = await createClient.callTool({ name: 'list_automations', arguments: {} });
     expect(released.isError).toBe(true);
     expect(scheduleToolText(released)).toContain('SCHEDULE_CAPABILITY_STALE');
   } finally {
@@ -310,7 +310,7 @@ it.each(
       });
       const toolCall = round === 0 || round === 2;
       const query = round === 0;
-      const action = `mcp__mar_schedule__${query ? 'list_scheduled_tasks' : 'create_scheduled_task'}`;
+      const action = `mcp__mar_automation__${query ? 'list_automations' : 'create_automation'}`;
       const toolInput = query
         ? {}
         : { name: 'Build check', objective: 'Check the build', triggers: dailyTriggers('09:00') };
@@ -437,16 +437,16 @@ it.each(
         mcpInstallations: [],
         executionMcpServers: [
           {
-            name: 'mar_schedule',
+            name: 'mar_automation',
             origin: 'BUILTIN',
             lifecycle: 'EXECUTION',
             transport: 'HTTP',
             allowedToolCallers: {
-              list_scheduled_tasks: ['direct', 'programmatic'],
-              list_scheduled_task_runs: ['direct', 'programmatic'],
-              get_scheduled_task: ['direct', 'programmatic'],
-              create_scheduled_task: ['direct', 'programmatic'],
-              update_scheduled_task: ['direct', 'programmatic']
+              list_automations: ['direct', 'programmatic'],
+              list_automation_runs: ['direct', 'programmatic'],
+              get_automation: ['direct', 'programmatic'],
+              create_automation: ['direct', 'programmatic'],
+              update_automation: ['direct', 'programmatic']
             }
           }
         ]
@@ -473,7 +473,7 @@ it.each(
       runtime.revokeExecutionMcps(firstExecution);
       coordinator.remove(firstExecution);
       host.unbindExecutionMcp(firstBinding);
-      await expect(pools[0]!.call('mcp__mar_schedule__list_scheduled_tasks', {})).rejects.toThrow(
+      await expect(pools[0]!.call('mcp__mar_automation__list_automations', {})).rejects.toThrow(
         'SCHEDULE_CAPABILITY_STALE'
       );
       await coordinator.dispatch(session.id);
@@ -494,10 +494,10 @@ it.each(
       expect(requests).toHaveLength(4);
       expect(requests[0]!.tools).toEqual(requests[2]!.tools);
       expect(
-        (await pools[1]!.call('mcp__mar_schedule__get_scheduled_task', { taskId })).content
+        (await pools[1]!.call('mcp__mar_automation__get_automation', { taskId })).content
       ).toContain('Check the build');
       for (const [index, objective] of ['Updated once', 'Updated twice'].entries()) {
-        const result = await pools[1]!.call('mcp__mar_schedule__update_scheduled_task', {
+        const result = await pools[1]!.call('mcp__mar_automation__update_automation', {
           taskId,
           expectedRevision: index + 1,
           patch: { objective }
@@ -512,12 +512,12 @@ it.each(
 
       // Client order does not waive the revision precondition on parallel writes.
       const parallel = await Promise.allSettled([
-        pools[1]!.call('mcp__mar_schedule__update_scheduled_task', {
+        pools[1]!.call('mcp__mar_automation__update_automation', {
           taskId,
           expectedRevision: 3,
           patch: { objective: 'Parallel objective' }
         }),
-        pools[1]!.call('mcp__mar_schedule__update_scheduled_task', {
+        pools[1]!.call('mcp__mar_automation__update_automation', {
           taskId,
           expectedRevision: 3,
           patch: { triggers: dailyTriggers('10:30') }
@@ -537,13 +537,13 @@ it.each(
       });
 
       expect(
-        requests[0]!.tools.some((tool) => tool.name === 'mcp__mar_schedule__create_scheduled_task')
+        requests[0]!.tools.some((tool) => tool.name === 'mcp__mar_automation__create_automation')
       ).toBe(!configuration.codeMode);
       expect(
-        requests[0]!.tools.some((tool) => tool.name === 'mcp__mar_schedule__get_scheduled_task')
+        requests[0]!.tools.some((tool) => tool.name === 'mcp__mar_automation__get_automation')
       ).toBe(!configuration.codeMode);
       for (const action of ['create', 'update']) {
-        const name = `mcp__mar_schedule__${action}_scheduled_task`;
+        const name = `mcp__mar_automation__${action}_automation`;
         const scheduledTool = configuration.codeMode
           ? pools[0]!.definitions().find((tool) => tool.name === name)
           : requests[0]!.tools.find((tool) => tool.name === name);
@@ -566,11 +566,11 @@ it.each(
       }
       if (configuration.codeMode)
         expect(requests[0]!.tools.find((tool) => tool.name === 'code_exec')!.description).toContain(
-          'mcp__mar_schedule__get_scheduled_task'
+          'mcp__mar_automation__get_automation'
         );
       runtime.revokeExecutionMcps(secondExecution);
       await expect(
-        pools[1]!.call('mcp__mar_schedule__get_scheduled_task', { taskId })
+        pools[1]!.call('mcp__mar_automation__get_automation', { taskId })
       ).rejects.toThrow('SCHEDULE_CAPABILITY_STALE');
     } finally {
       coordinator.clear();

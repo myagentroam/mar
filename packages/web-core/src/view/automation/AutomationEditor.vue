@@ -34,14 +34,14 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
-import type { ScheduleSessionContext } from './scheduled-task-navigation.js';
+import type { AutomationSessionContext } from './automation-navigation.js';
 import type {
-  ScheduleDetail,
-  ScheduleDraft,
-  ScheduleNode,
-  ScheduleTaskKey,
-  scheduledTaskClient
-} from '../../service/scheduled-task-client.js';
+  AutomationDetail,
+  AutomationDraft,
+  AutomationNode,
+  AutomationKey,
+  automationClient
+} from '../../service/automation-client.js';
 import {
   parseTriggerDraft,
   pickerDate,
@@ -49,16 +49,17 @@ import {
   type TriggerDraft
 } from './scheduled-time-draft.js';
 import '../session/runner-brand-icon.css';
+import AutomationWebhookSettings from './AutomationWebhookSettings.vue';
 
 // One dialog owns one draft and cancels its dependent reads when the scope or dialog changes.
 const props = defineProps<{
-  client: ReturnType<typeof scheduledTaskClient>;
-  nodes: ScheduleNode[];
-  lockedSession?: ScheduleSessionContext | undefined;
+  client: ReturnType<typeof automationClient>;
+  nodes: AutomationNode[];
+  lockedSession?: AutomationSessionContext | undefined;
   editing?:
     | {
-        key: ScheduleTaskKey;
-        detail: ScheduleDetail;
+        key: AutomationKey;
+        detail: AutomationDetail;
         sessionTitle?: string;
       }
     | undefined;
@@ -71,37 +72,42 @@ const graceOptions = Array.from({ length: 60 }, (_, minute) => minute + 1);
 const repeatOptions = ['once', 'hourly', 'daily', 'weekly', 'monthly'] as const;
 const minuteLabel = (minute: number) => String(minute).padStart(2, '0');
 const msg = (key: string, args?: Record<string, string | number>) =>
-  translate(`generated.scheduledSession.${key}`, args);
+  translate(`generated.automation.${key}`, args);
 const editing = props.editing;
-const saved = editing?.detail.task;
+const saved = ref(editing?.detail.task);
+const taskKey = ref(editing?.key);
 const lockedSession = editing ? undefined : props.lockedSession;
 const lockedScope = lockedSession?.scope;
 let nextId = 1;
 const form = reactive({
   nodeId: editing?.key.nodeId ?? lockedScope?.nodeId ?? '',
   workspaceId: editing?.key.workspaceId ?? lockedScope?.workspaceId ?? '',
-  targetKind: saved?.newSession ? 'newSession' : saved?.sessionId || lockedScope ? 'existing' : '',
-  sessionId: saved?.sessionId ?? lockedScope?.sessionId ?? '',
-  runner: saved?.newSession?.runner ?? '',
-  model: saved?.newSession?.model.kind === 'fixed' ? saved.newSession.model.modelId : '',
-  effort: saved?.newSession?.effort ?? '',
-  name: saved?.name ?? '',
-  objective: saved?.objective ?? '',
-  enabled: saved?.enabled ?? true,
-  notifyOnTerminal: saved?.notifyOnTerminal ?? false,
-  graceMinutes: saved?.graceMinutes ?? 0,
-  triggers: saved?.triggers.length
-    ? saved.triggers.map((trigger) => triggerDraft(nextId++, trigger))
-    : [triggerDraft(nextId++)]
+  targetKind: saved.value?.newSession
+    ? 'newSession'
+    : saved.value?.sessionId || lockedScope
+      ? 'existing'
+      : '',
+  sessionId: saved.value?.sessionId ?? lockedScope?.sessionId ?? '',
+  runner: saved.value?.newSession?.runner ?? '',
+  model:
+    saved.value?.newSession?.model.kind === 'fixed' ? saved.value.newSession.model.modelId : '',
+  effort: saved.value?.newSession?.effort ?? '',
+  name: saved.value?.name ?? '',
+  objective: saved.value?.objective ?? '',
+  enabled: saved.value?.enabled ?? true,
+  notifyOnTerminal: saved.value?.notifyOnTerminal ?? false,
+  graceMinutes: saved.value?.graceMinutes ?? 0,
+  webhookEnabled: saved.value?.webhookEnabled ?? false,
+  triggers: saved.value?.triggers.map((trigger) => triggerDraft(nextId++, trigger)) ?? []
 });
 const savedSessionTitle = computed(() =>
-  form.sessionId === saved?.sessionId ? editing?.sessionTitle : undefined
+  form.sessionId === saved.value?.sessionId ? editing?.sessionTitle : undefined
 );
 const dialog = ref<{ handleClose(): void }>();
 const taskForm = ref<FormInstance & { $el: HTMLElement }>();
 const timeForm = ref<FormInstance & { $el: HTMLElement }>();
 const tab = ref('task');
-const activeTriggerId = ref(saved?.triggers.length ? undefined : form.triggers[0]?.id);
+const activeTriggerId = ref<number>();
 const alive = ref(true);
 const pending = ref<string>();
 const error = ref<unknown>();
@@ -116,9 +122,11 @@ const loadingWorkspaces = ref(false);
 const loadingTargets = ref(false);
 const loadingPreview = ref(false);
 const preview = ref<{ timezone: string; times: { dueAt: number }[] }>();
-const timezone = ref(saved?.timezone);
+const timezone = ref(saved.value?.timezone);
 const selection = computed(() => ({ nodeId: form.nodeId, workspaceId: form.workspaceId }));
 const node = computed(() => props.nodes.find((item) => item.id === form.nodeId));
+const webhookSupported = computed(() => node.value?.webhookSupported === true);
+const canManageWebhook = computed(() => editing?.detail.mine !== false);
 const hourlySupported = computed(() => node.value?.hourlySupported === true);
 const targetReady = computed(
   () => node.value?.connected && node.value.supported !== false && form.workspaceId !== ''
@@ -127,14 +135,14 @@ const profile = computed(() => profiles.value.find((item) => item.runner === for
 const modelOptions = computed(() => runnerModelCandidates(profile.value, undefined));
 const model = computed(() => modelOptions.value.find((item) => item.id === form.model));
 const savedModel = computed(() => {
-  const config = saved?.newSession;
+  const config = saved.value?.newSession;
   if (config?.runner !== form.runner || config.model.kind !== 'fixed') return undefined;
   const id = config.model.modelId;
   return modelOptions.value.some((item) => item.id === id) ? undefined : id;
 });
 // Keep the saved target editable when its Agent has no selectable models.
 const retainedRunner = computed(() =>
-  !profile.value && form.model === savedModel.value ? saved?.newSession?.runner : undefined
+  !profile.value && form.model === savedModel.value ? saved.value?.newSession?.runner : undefined
 );
 const selectedRunnerIcon = computed(() => {
   const runner = profile.value?.runner ?? retainedRunner.value;
@@ -184,7 +192,8 @@ const allowCatchUp = computed({
 });
 const newSessionSupported = computed(() => node.value?.newSessionSupported !== false);
 const serializeDraft = () => JSON.stringify(form);
-const initialDraft = serializeDraft();
+let initialDraft = serializeDraft();
+let createdInsideEditor = false;
 
 const rules: FormRules = {
   nodeId: [
@@ -366,7 +375,7 @@ watch(
     preview.value = undefined;
     previewError.value = undefined;
     loadingPreview.value = false;
-    if (previousTarget !== target || !available) timezone.value = saved?.timezone;
+    if (previousTarget !== target || !available) timezone.value = saved.value?.timezone;
     if (!available || (!triggers && !suggestTime && timezone.value !== undefined)) return;
     const read = new AbortController();
     loadingPreview.value = true;
@@ -375,7 +384,7 @@ watch(
         try {
           const result = await props.client.preview(
             target,
-            { triggers, suggestTime, taskId: saved?.id },
+            { triggers, suggestTime, taskId: saved.value?.id },
             read.signal
           );
           if (read.signal.aborted) return;
@@ -427,7 +436,7 @@ function target(): ScheduledTarget {
         ...(form.effort ? { effort: form.effort } : {})
       };
 }
-async function submit() {
+async function submit(createDraft = false) {
   if (pending.value) return;
   pending.value = 'save';
   error.value = undefined;
@@ -447,17 +456,35 @@ async function submit() {
       return;
     }
     if (!alive.value) return;
-    const draft: ScheduleDraft = {
+    const draft: AutomationDraft = {
       name: form.name,
       objective: form.objective,
       target: target(),
       triggers: checkedTriggers(),
-      enabled: form.enabled,
+      enabled: createDraft ? false : form.enabled,
+      ...(taskKey.value &&
+      canManageWebhook.value &&
+      form.webhookEnabled !== (saved.value?.webhookEnabled ?? false)
+        ? { webhookEnabled: form.webhookEnabled }
+        : {}),
       notifyOnTerminal: form.notifyOnTerminal,
       graceMinutes: form.graceMinutes
     };
-    if (editing && saved) await props.client.update(editing.key, saved.revision, draft);
-    else await props.client.create(lockedScope ?? selection.value, draft);
+    if (taskKey.value && saved.value)
+      await props.client.update(taskKey.value, saved.value.revision, draft);
+    else {
+      const scope = lockedScope ?? selection.value;
+      const { task } = await props.client.create(scope, draft);
+      if (createDraft && alive.value) {
+        saved.value = task;
+        taskKey.value = { ...scope, id: task.id };
+        form.enabled = false;
+        initialDraft = serializeDraft();
+        createdInsideEditor = true;
+        tab.value = 'webhook';
+        return;
+      }
+    }
     if (alive.value) emit('changed');
   } catch (failure) {
     if (alive.value) error.value = failure;
@@ -480,9 +507,11 @@ async function resolve(id: string, accept: boolean) {
   }
 }
 async function remove() {
-  if (!editing || !saved || pending.value) return;
+  const key = taskKey.value;
+  const task = saved.value;
+  if (!key || !task || pending.value) return;
   try {
-    await MarMessageBox.confirm(msg('deleteConfirm', { name: saved.name }), msg('remove'), {
+    await MarMessageBox.confirm(msg('deleteConfirm', { name: task.name }), msg('remove'), {
       type: 'warning'
     });
   } catch {
@@ -492,7 +521,7 @@ async function remove() {
   pending.value = 'delete';
   error.value = undefined;
   try {
-    await props.client.remove(editing.key, saved.revision);
+    await props.client.remove(key, task.revision);
     if (alive.value) emit('changed');
   } catch (failure) {
     if (alive.value) error.value = failure;
@@ -550,7 +579,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
     :title="saved?.name ?? msg('create')"
     width="min(680px, calc(100vw - 32px))"
     :before-close="beforeClose"
-    @update:model-value="(open) => !open && emit('close')"
+    @update:model-value="(open) => !open && (createdInsideEditor ? emit('changed') : emit('close'))"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
   >
@@ -563,7 +592,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           :disabled="!!pending"
           label-position="top"
           :aria-label="msg('taskTab')"
-          @submit.prevent="submit"
+          @submit.prevent="submit()"
         >
           <div class="fields">
             <MarFormItem :label="msg('node')" prop="nodeId">
@@ -790,10 +819,10 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           :disabled="!!pending"
           label-position="top"
           :aria-label="msg('timeTab')"
-          @submit.prevent="submit"
+          @submit.prevent="submit()"
         >
           <p v-if="timezone" class="schedule-timezone">{{ msg('nodeTimezone', { timezone }) }}</p>
-          <p v-if="saved && saved.triggers.length === 0" class="schedule-timezone">
+          <p v-if="form.triggers.length === 0 && !form.webhookEnabled" class="schedule-timezone">
             {{ msg('needsRunTimes') }}
           </p>
           <div class="schedule-triggers">
@@ -834,7 +863,6 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
                     }}</MarButton
                   >
                   <MarButton
-                    v-if="form.triggers.length > 1"
                     link
                     icon="close"
                     :aria-label="msg('removeTime', { number: index + 1 })"
@@ -982,6 +1010,25 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           </section>
         </MarForm>
       </MarTabPane>
+      <MarTabPane name="webhook" label="Webhook" class="editor-section">
+        <AutomationWebhookSettings
+          v-if="tab === 'webhook'"
+          :client="client"
+          :task-key="taskKey"
+          :supported="webhookSupported"
+          :manageable="canManageWebhook"
+          :enabled="form.webhookEnabled"
+          :saving="!!pending"
+          @create-draft="submit(true)"
+          @update:enabled="
+            (enabled) => {
+              form.webhookEnabled = enabled;
+              if (enabled) form.enabled = true;
+              else if (form.triggers.length === 0) form.enabled = false;
+            }
+          "
+        />
+      </MarTabPane>
     </MarTabs>
     <p v-if="error" role="alert" class="failure">{{ errorSummary(error, msg('saveFailed')) }}</p>
     <template #footer>
@@ -1001,7 +1048,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
         type="primary"
         :loading="pending === 'save'"
         :disabled="!!pending"
-        @click="submit"
+        @click="submit()"
         >{{ msg('save') }}</MarButton
       >
     </template>

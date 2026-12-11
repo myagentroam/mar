@@ -2401,8 +2401,8 @@ describe('Workbench controller composition behavior', () => {
       { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'main' },
       { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'aside' }
     ]);
-    page.application.selectNavigation('schedules');
-    expect(page.application.view).toBe('schedules');
+    page.application.selectNavigation('automations');
+    expect(page.application.view).toBe('automations');
     expect(visible()).toEqual([]);
     page.application.selectNavigation('nodes');
     expect(page.aside.asideState?.active).toEqual({ kind: 'session', sessionId: 'aside' });
@@ -3386,7 +3386,7 @@ describe('Workbench controller composition behavior', () => {
     'leave before a failed lookup'
   ] as const)('abandons scheduled session navigation after %s', async (action) => {
     const show = vi.spyOn(feedback, 'showMessage').mockImplementation(() => {});
-    const { page } = controller(undefined, 'schedules');
+    const { page } = controller(undefined, 'automations');
     const target = { nodeId: 'node-a', workspaceId: 'workspace-a', sessionId: 'linked-session' };
     const session: Session = {
       id: target.sessionId,
@@ -3414,7 +3414,7 @@ describe('Workbench controller composition behavior', () => {
       page.selection.openNewSessionComposer();
       expect(page.selection.draftSessionOpen).toBe(true);
     } else {
-      page.application.selectNavigation('schedules');
+      page.application.selectNavigation('automations');
     }
     lookup.resolve(
       action === 'new draft'
@@ -3433,7 +3433,7 @@ describe('Workbench controller composition behavior', () => {
     expect(page.selection.selectedSessionId).toBeUndefined();
     if (action !== 'leave before a failed lookup')
       expect(page.selection.draftSessionOpen).toBe(true);
-    else expect(page.application.view).toBe('schedules');
+    else expect(page.application.view).toBe('automations');
   });
 
   it('coordinates a group change only within the same Workspace', async () => {

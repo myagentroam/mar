@@ -47,12 +47,12 @@ const menus = [
     ]
   },
   {
-    id: 'schedules',
-    entry: '定时任务',
-    label: '定时任务',
-    current: '我的定时',
+    id: 'automations',
+    entry: '自动化',
+    label: '自动化',
+    current: '我的自动化',
     items: [
-      ['我的定时', 'calendar-check'],
+      ['我的自动化', 'automation'],
       ['执行记录', 'clock']
     ]
   }
@@ -101,7 +101,7 @@ for (const theme of ['dark', 'daylight']) {
             activationAvailable: false
           })
         );
-        await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/u, (route) =>
+        await page.route(/\/api\/automations(?:\?.*)?$/u, (route) =>
           json(route, {
             items: [],
             nodes: [],

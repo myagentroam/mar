@@ -1928,6 +1928,9 @@ export class JsonlSessionStore implements SessionStore {
             'Context GC planning boundary is invalid.'
           );
         const previous = latestValidContextGcCheckpoint(records, boundarySequence);
+        // Legacy receipts may be carried forward, never newly adopted by the writer.
+        if ('summaryReceipts' in draft)
+          throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Context GC cannot adopt a summary.');
         const plannedReplacements = normalizeContextGcReplacements(draft.replacements);
         if (!plannedReplacements || (plannedReplacements.length === 0 && !draft.inlineMedia))
           throw new AgentError(
@@ -1951,7 +1954,7 @@ export class JsonlSessionStore implements SessionStore {
           );
         const payload: ContextGcCheckpointPayload = {
           ...structuredClone(draft),
-          ...(draft.summaryReceipts === undefined && previous?.payload.summaryReceipts !== undefined
+          ...(previous?.payload.summaryReceipts !== undefined
             ? { summaryReceipts: previous.payload.summaryReceipts }
             : {}),
           checkpointId: randomUUID(),
@@ -2093,6 +2096,10 @@ export class JsonlSessionStore implements SessionStore {
           type: 'compact.completed',
           payload: {
             summary: input.summary,
+            ...(input.compactionId === undefined ? {} : { compactionId: input.compactionId }),
+            ...(input.preparedCompactId === undefined
+              ? {}
+              : { preparedCompactId: input.preparedCompactId }),
             stateBaseline,
             ...(input.pendingInputs?.length ? { pendingInputs: input.pendingInputs } : {}),
             ...(input.snapshotRecordId === undefined

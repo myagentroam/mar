@@ -15,6 +15,9 @@ export const scheduledTriggerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('monthly'), time, monthDays: integers(1, 31) })
 ]);
 export const scheduledTriggerLimit = 1024;
+export const automationTimeTriggersSchema = z
+  .array(scheduledTriggerSchema)
+  .max(scheduledTriggerLimit);
 export const scheduledTriggersSchema = z
   .array(scheduledTriggerSchema)
   .min(1)
@@ -32,6 +35,21 @@ export const scheduledTaskRevisionSchema = z.number().int().positive().max(Numbe
 export const scheduledTaskTargetKindSchema = z.enum(['existing', 'newSession', 'unbound']);
 export type ScheduledTaskTargetKind = z.infer<typeof scheduledTaskTargetKindSchema>;
 export const scheduledTaskStateSchema = z.enum(['scheduled', 'paused', 'finished', 'unbound']);
+export const automationWebhookChannelSchema = z.enum(['github', 'gitlab']);
+export type AutomationWebhookChannel = z.infer<typeof automationWebhookChannelSchema>;
+export const automationWebhookDeliverySchema = z.strictObject({
+  taskId: scheduledTaskIdSchema,
+  workspaceId: scheduledTaskIdSchema,
+  generation: scheduledTaskRevisionSchema,
+  channel: automationWebhookChannelSchema,
+  verificationOnly: z.literal(true).optional(),
+  deliveryId: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[A-Za-z0-9_-]+$/)
+});
+export type AutomationWebhookDelivery = z.infer<typeof automationWebhookDeliverySchema>;
 export type ScheduledTaskState = z.infer<typeof scheduledTaskStateSchema>;
 
 /** Transport invalidation only; never carries a task or execution snapshot. */
@@ -49,7 +67,8 @@ export const scheduleInvalidationSchema = z.discriminatedUnion('topic', [
 
 export const scheduledTasksApiVersion = 2;
 export const scheduledTasksCapabilitySchema = z.object({
-  apiVersion: z.number().int().positive()
+  apiVersion: z.number().int().positive(),
+  webhooks: z.literal(true).optional()
 });
 export const scheduledTaskFields = {
   name: z.string().trim().min(1).max(160).describe('Short name for this task.'),
@@ -91,6 +110,14 @@ export const scheduledTaskWriteSchema = z.object({
   notifyOnTerminal: z.boolean().optional(),
   graceMinutes: z.number().int().min(0).max(60).optional()
 });
+export const automationWriteSchema = scheduledTaskWriteSchema.extend({
+  triggers: automationTimeTriggersSchema,
+  webhookEnabled: z.boolean().optional()
+});
+export const automationPatchSchema = automationWriteSchema
+  .extend({ target: scheduledTargetSchema })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0);
 export const scheduledTaskOwnerPatchSchema = scheduledTaskWriteSchema
   .extend({ target: scheduledTargetSchema })
   .partial()

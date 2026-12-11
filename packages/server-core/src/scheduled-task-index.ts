@@ -17,7 +17,8 @@ export const scheduledTaskIndexEntry = z.object({
   runner: runnerNameSchema,
   sessionId: z.string().min(1).max(512).nullable(),
   enabled: z.boolean(),
-  nextRunAt: timestamp.nullable()
+  nextRunAt: timestamp.nullable(),
+  webhookEnabled: z.boolean().optional()
 });
 const baselineLimit = 100;
 export const scheduledTaskCardEntry = scheduledTaskIndexEntry.extend({
@@ -30,9 +31,9 @@ const baselinePage = z.object({
 type Entry = z.infer<typeof scheduledTaskCardEntry>;
 export type IndexedScheduledTask = Entry & { readonly syncedAt: number };
 const taskStateSql = {
-  scheduled: 'AND enabled=1 AND next_run_at IS NOT NULL',
+  scheduled: 'AND enabled=1 AND (next_run_at IS NOT NULL OR webhook_enabled=1)',
   paused: "AND enabled=0 AND target_kind<>'unbound'",
-  finished: 'AND enabled=1 AND next_run_at IS NULL',
+  finished: 'AND enabled=1 AND next_run_at IS NULL AND webhook_enabled=0',
   unbound: "AND target_kind='unbound'"
 } satisfies Record<ScheduledTaskState, string>;
 
@@ -42,7 +43,7 @@ type IndexFilter = {
   state?: ScheduledTaskState;
 };
 const cardColumns =
-  'task_id,owner_user_id,name,runner,session_id,target_kind,enabled,next_run_at,synced_at';
+  'task_id,owner_user_id,name,runner,session_id,target_kind,enabled,next_run_at,webhook_enabled,synced_at';
 
 function indexListScope(nodeId: string, workspaceId: string, filter: IndexFilter) {
   return {
@@ -68,6 +69,7 @@ function indexedCard(row: RowDataPacket, workspaceId: string): IndexedScheduledT
       runner: row.runner,
       sessionId: row.session_id,
       enabled: row.enabled === 1,
+      ...(row.webhook_enabled === 1 ? { webhookEnabled: true } : {}),
       nextRunAt: row.next_run_at === null ? null : Number(row.next_run_at)
     }),
     targetKind: scheduledTaskTargetKindSchema.parse(row.target_kind),
@@ -373,8 +375,8 @@ export class MysqlScheduledTaskIndex implements ScheduledTaskIndexStore {
         if (!owners.has(task.ownerUserId)) continue;
         await connection.execute(
           `INSERT INTO scheduled_task_index
-          (node_id,workspace_id,task_id,owner_user_id,name,runner,session_id,target_kind,enabled,next_run_at,synced_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          (node_id,workspace_id,task_id,owner_user_id,name,runner,session_id,target_kind,enabled,next_run_at,webhook_enabled,synced_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             nodeId,
             workspaceId,
@@ -386,6 +388,7 @@ export class MysqlScheduledTaskIndex implements ScheduledTaskIndexStore {
             task.targetKind,
             task.enabled ? 1 : 0,
             task.nextRunAt,
+            task.webhookEnabled ? 1 : 0,
             syncedAt
           ]
         );

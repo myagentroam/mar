@@ -174,6 +174,55 @@ async function fixture(
 }
 
 describe('asynchronous Compact', () => {
+  it('replays only contextual revisions inside the earlier closed cut while a tool batch is open', async () => {
+    const releaseTool = barrier();
+    let ordinaryRounds = 0;
+    const f = await fixture(
+      (request) => {
+        if (request.toolChoice === 'none') return response('Compact handoff', 100);
+        return ++ordinaryRounds === 2
+          ? readCall('open-tool-batch', 8000)
+          : response(`ordinary-${ordinaryRounds}`, 100);
+      },
+      async () => undefined,
+      (context) => context.prompts.register({ id: 'dynamic', text: 'REVISION_INSIDE_CUT' }),
+      false,
+      { ...configuration, contextGcMode: 'off' }
+    );
+    await expect(f.session.run({ prompt: 'Old task' }).result()).resolves.toMatchObject({
+      status: 'completed'
+    });
+    const previous = f.requests[0]!;
+    expect(previous.messages.some(({ content }) => content.includes('REVISION_INSIDE_CUT'))).toBe(
+      true
+    );
+    f.context().prompts.register({ id: 'later', text: 'REVISION_AFTER_CUT' });
+    const read = vi.spyOn(f.host, 'executeTool');
+    const execute = read.getMockImplementation()!;
+    read.mockImplementation(async (...args) => {
+      await releaseTool.promise;
+      return execute.apply(f.host, args);
+    });
+    const run = f.session.run({ prompt: 'New task' }).result();
+    try {
+      await vi.waitFor(() =>
+        expect(f.requests.some(({ toolChoice }) => toolChoice === 'none')).toBe(true)
+      );
+    } finally {
+      releaseTool.release();
+      await expect(run).resolves.toMatchObject({ status: 'completed' });
+    }
+    const native = f.requests.find(({ toolChoice }) => toolChoice === 'none')!;
+    expect(
+      f.requests[1]!.messages.some(({ content }) => content.includes('REVISION_AFTER_CUT'))
+    ).toBe(true);
+    expect(native.messages).toEqual([
+      ...previous.messages,
+      { role: 'assistant', content: 'ordinary-1' },
+      expect.objectContaining({ contextKind: 'compact_control' })
+    ]);
+  });
+
   it.each([
     { count: 7, largeTail: true, backfill: true },
     { count: 8, largeTail: true, backfill: false },
@@ -325,6 +374,22 @@ describe('asynchronous Compact', () => {
     expect(messages.some(({ content }) => content.includes('MANUALLY_ADOPTED_HANDOFF'))).toBe(true);
     expect(messages.some(({ content }) => content === 'Post-snapshot answer')).toBe(true);
     expect(messages.some(({ content }) => content === 'Closed snapshot answer')).toBe(false);
+    const store = await JsonlSessionStore.open(f.home);
+    try {
+      const records = await store.read(f.session.id);
+      const prepared = records.find(({ type }) => type === 'compact.prepared')!;
+      const installed = records.find(({ type }) => type === 'compact.completed')!;
+      const progress = records.find(({ type }) => type === 'context.compacted')!;
+      const preparedId = (prepared.payload as { id: string }).id;
+      const installId = (progress.payload as { compactionId: string }).compactionId;
+      expect(installId).not.toBe(preparedId);
+      expect(installed.payload).toMatchObject({
+        compactionId: installId,
+        preparedCompactId: preparedId
+      });
+    } finally {
+      await store.close();
+    }
   });
 
   it.each([0, 1, 7, 8])(

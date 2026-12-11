@@ -27,10 +27,11 @@ describe('context GC capacity admission', () => {
   });
 
   it.each([
-    [100_000, 10_001],
-    [272_000, 27_201],
-    [101, 11]
-  ])('requires strictly more than ten percent of a %i token window', (window, minimum) =>
+    [100_000, 15_001],
+    [272_000, 40_801],
+    [101, 16],
+    [180, 28]
+  ])('requires strictly more than fifteen percent of a %i token window', (window, minimum) =>
     expect(contextGcMinimumReclaimedTokens(window)).toBe(minimum)
   );
 });

@@ -98,7 +98,8 @@ export const errorPresentationEnUS = {
     SCHEDULE_TASK_PAGE_CHANGED: 'Scheduled tasks changed while loading. Retry this page.',
     SCHEDULE_REVISION_CONFLICT:
       'This task has changed. Reopen the task before making further changes.',
-    SCHEDULE_NEXT_TIME_UNAVAILABLE: 'The time combinations have no future occurrence.',
+    SCHEDULE_NEXT_TIME_UNAVAILABLE: 'Set a future time or enable Webhook.',
+    AUTOMATION_WEBHOOK_SECRET_REQUIRED: 'Create a Secret before enabling Webhook.',
     SCHEDULE_SESSION_NOT_FOUND: 'The target session is no longer available.',
     SCHEDULE_SESSION_BUSY: 'The target session was busy at the scheduled time.',
     SCHEDULE_CONTROL_UNAVAILABLE: 'The Node could not reach the Server at the scheduled time.',

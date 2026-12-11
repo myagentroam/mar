@@ -67,7 +67,7 @@ describe('Web MCP Center Service', () => {
           : {
               targetKind: 'WORKSPACE',
               installations: path.includes('first') ? [installation] : [],
-              executionBuiltIns: ['mar_schedule', 'mar_notification']
+              executionBuiltIns: ['mar_automation', 'mar_notification']
             }
       ) as T;
     };
@@ -77,7 +77,7 @@ describe('Web MCP Center Service', () => {
     expect(service.loadedInstallations.value).toEqual([]);
     expect(service.catalog.value).toEqual([]);
     expect(service.inspection.value?.executionBuiltIns).toEqual([
-      'mar_schedule',
+      'mar_automation',
       'mar_notification'
     ]);
     expect(requests.filter((path) => path.startsWith('/api/mcp-catalog'))).toHaveLength(1);

@@ -4,6 +4,68 @@ import { NodeDatabase } from '../../src/database.js';
 import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
 
 describe('scheduled session store', () => {
+  it.each(['owner transfer', 'switch off'] as const)(
+    'removes the Webhook trigger without changing the schedule (%s)',
+    (operation) => {
+      const now = Date.parse('2026-12-11T08:00:00Z');
+      const database = new NodeDatabase(':memory:', 'automation-ownership', () => now);
+      try {
+        const workspace = database.saveWorkspace({
+          path: '/automation-ownership',
+          kind: 'DIRECTORY',
+          gitSummary: null
+        });
+        database.saveNativeSessionMetadata({
+          runner: 'codex',
+          externalSessionId: 'session',
+          workspaceId: workspace.id
+        });
+        const store = new ScheduledSessionStore(database.raw, () => now);
+        for (const triggers of [
+          [],
+          [{ kind: 'once', date: '2026-12-10', time: '09:00' }] as const,
+          dailyTriggers('09:00')
+        ]) {
+          const task = store.create({
+            name: 'Automation',
+            sessionId: 'session',
+            enabled: false,
+            workspaceId: workspace.id,
+            runner: 'codex',
+            ownerUserId: 1,
+            objective: 'Check',
+            triggers,
+            timezone: 'UTC'
+          });
+          const active = store.update(task.id, task.revision, {
+            enabled: true,
+            webhookEnabled: true
+          });
+          expect(active.webhookGeneration).toBe(1);
+          const changed =
+            operation === 'owner transfer'
+              ? store.resolveProposal(
+                  task.id,
+                  store.propose(active, 2, { objective: 'Updated' }),
+                  2,
+                  true
+                )
+              : store.update(task.id, active.revision, { webhookEnabled: false });
+          expect(changed).toMatchObject({
+            ownerUserId: operation === 'owner transfer' ? 2 : 1,
+            webhookEnabled: false,
+            webhookGeneration: operation === 'owner transfer' ? 2 : 1,
+            enabled: active.nextRunAt !== null,
+            nextRunAt: active.nextRunAt,
+            triggers
+          });
+        }
+      } finally {
+        database.close();
+      }
+    }
+  );
+
   it('filters schedule state before paging and binds the cursor to that filter', () => {
     const now = Date.parse('2026-11-25T08:00:00Z');
     const database = new NodeDatabase(':memory:', 'schedule-states', () => now);

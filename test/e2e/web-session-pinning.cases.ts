@@ -151,9 +151,9 @@ function session(id: string, runnerTitle: string, pinOrder: number | null) {
   };
 }
 
-test('Scheduled tasks use one page for both ownership filters', async ({ page }, info) => {
+test('Automations use one page for both ownership filters', async ({ page }, info) => {
   await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) =>
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
     json(route, {
       items: [],
       nodes: [],
@@ -166,20 +166,20 @@ test('Scheduled tasks use one page for both ownership filters', async ({ page },
   );
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const clock = page.getByRole('button', { name: '定时任务', exact: true });
-  const menu = page.getByRole('navigation', { name: '定时任务', exact: true });
+  const clock = page.getByRole('button', { name: '自动化', exact: true });
+  const menu = page.getByRole('navigation', { name: '自动化', exact: true });
   await clock.click();
 
-  const mine = page.getByRole('region', { name: '我的定时', exact: true });
-  const mineSummary = mine.getByText('查看和管理你拥有的定时任务。', { exact: true });
-  await expect(mine.getByRole('heading', { name: '我的定时', level: 2 })).toBeVisible();
+  const mine = page.getByRole('region', { name: '我的自动化', exact: true });
+  const mineSummary = mine.getByText('查看和管理你拥有的自动化。', { exact: true });
+  await expect(mine.getByRole('heading', { name: '我的自动化', level: 2 })).toBeVisible();
   await expect(mineSummary).toBeVisible();
 
-  await expect(menu.getByRole('button')).toHaveText(['我的定时', '执行记录']);
+  await expect(menu.getByRole('button')).toHaveText(['我的自动化', '执行记录']);
   await mine.getByRole('radio', { name: '仅我的', exact: true }).press('ArrowRight');
   await expect(mine.getByRole('radio', { name: '全部可见', exact: true })).toBeChecked();
-  const title = mine.getByRole('heading', { name: '我的定时', level: 2 });
-  const summary = mine.getByText('查看你有权访问的所有定时任务。', { exact: true });
+  const title = mine.getByRole('heading', { name: '我的自动化', level: 2 });
+  const summary = mine.getByText('查看你有权访问的所有自动化。', { exact: true });
   await expect(title).toBeVisible();
   await expect(summary).toBeVisible();
   const workspaceLabel = mine.getByText('工作区', { exact: true });
@@ -210,13 +210,13 @@ test('Scheduled tasks use one page for both ownership filters', async ({ page },
   await expect(summary).toBeInViewport();
   await expect(mine.getByRole('radiogroup', { name: '任务范围' })).toBeInViewport();
   await clock.click();
-  await menu.getByRole('button', { name: '我的定时', exact: true }).click();
+  await menu.getByRole('button', { name: '我的自动化', exact: true }).click();
   await expect(menu).toBeHidden();
   await expect(mineSummary).toBeInViewport();
   await page.screenshot({ path: info.outputPath('schedule-heading-mobile.png') });
 });
 
-test('Scheduled tasks select a node, save multiple run times, and open execution records', async ({
+test('Automations select a node, save multiple run times, and open execution records', async ({
   page
 }, info) => {
   await mockConsoleApi(
@@ -334,7 +334,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
       }))
     })
   );
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, async (route) => {
+  await page.route(/\/api\/automations(?:\?.*)?$/, async (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() === 'POST') {
       writes.push({
@@ -382,7 +382,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
     });
   });
   const previews: Record<string, unknown>[] = [];
-  await page.route('**/api/scheduled-tasks/preview', (route) => {
+  await page.route('**/api/automations/preview', (route) => {
     const body = route.request().postDataJSON();
     previews.push(body);
     return json(route, {
@@ -391,7 +391,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
       ...(body.suggestTime ? { suggestedDate: '2028-02-29' } : {})
     });
   });
-  await page.route(/\/api\/scheduled-tasks\/task(?:\?.*)?$/, async (route) => {
+  await page.route(/\/api\/automations\/task(?:\?.*)?$/, async (route) => {
     const url = new URL(route.request().url());
     const saving = route.request().method() === 'PUT';
     const body = saving ? route.request().postDataJSON() : undefined;
@@ -416,7 +416,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
       proposals: [{ id: 'proposal', baseRevision: task.revision, name: '建议名称' }]
     });
   });
-  await page.route(/\/api\/scheduled-tasks\/other-task(?:\?.*)?$/, (route) => {
+  await page.route(/\/api\/automations\/other-task(?:\?.*)?$/, (route) => {
     if (route.request().method() === 'PUT')
       writes.push({
         url: new URL(route.request().url()),
@@ -446,7 +446,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   let failTaskPage = true;
   let failMobilePage = true;
   const historyQueries: URL[] = [];
-  await page.route(/\/api\/scheduled-occurrences\?.*$/, (route) => {
+  await page.route(/\/api\/automation-runs\?.*$/, (route) => {
     const url = new URL(route.request().url());
     historyQueries.push(url);
     const scoped = url.searchParams.has('taskId');
@@ -494,16 +494,16 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
       ...(!scoped && !filtered ? { workspaces } : {})
     });
   });
-  await page.route(/\/api\/scheduled-occurrences\/record\?.*$/, (route) => {
+  await page.route(/\/api\/automation-runs\/record\?.*$/, (route) => {
     expect(new URL(route.request().url()).searchParams.get('nodeId')).toBe('node-2');
     return json(route, { ...record, snapshot: { objective: 'Historical prompt', revision: 1 } });
   });
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '定时任务', exact: true }).click();
-  const panel = page.getByRole('region', { name: '我的定时', exact: true });
-  const scheduleMenu = page.getByRole('navigation', { name: '定时任务', exact: true });
+  await page.getByRole('button', { name: '自动化', exact: true }).click();
+  const panel = page.getByRole('region', { name: '我的自动化', exact: true });
+  const scheduleMenu = page.getByRole('navigation', { name: '自动化', exact: true });
   const header = page.locator('.workbench-header');
   const toggle = header.locator('.workbench-tree-toggle');
   const filterWorkspace = async (surface: Locator, option: string) => {
@@ -524,12 +524,12 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
     ['mine', 'true'],
     ['page', '1']
   ]);
-  await expect(panel.getByRole('heading', { name: '我的定时', level: 2 })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: '我的自动化', level: 2 })).toBeVisible();
   await expect(panel.getByRole('heading', { name: /检查构建/, level: 3 })).toBeVisible();
   await expect(panel.getByRole('heading', { name: '接下来', exact: true })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
   const refreshSchedules = panel.getByRole('button', { name: '刷新', exact: true });
-  const createSchedule = panel.getByRole('button', { name: '新建定时', exact: true });
+  const createSchedule = panel.getByRole('button', { name: '新建自动化', exact: true });
   const workspaceFilter = panel.getByRole('combobox', { name: '工作区', exact: true });
   await expect(refreshSchedules).toHaveCSS('border-top-width', '1px');
   const [refreshBox, createBox, filterBox] = await Promise.all([
@@ -542,7 +542,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   expect(createBox!.x).toBeGreaterThan(refreshBox!.x);
   await expect(panel.getByText('下次执行', { exact: true })).toHaveCount(2);
   await filterWorkspace(panel, 'project · Node A');
-  await expect(panel.getByText('暂无可显示的定时任务。')).toBeVisible();
+  await expect(panel.getByText('暂无可显示的自动化。')).toBeVisible();
   expect([...listRequests.at(-1)!.searchParams]).toEqual([
     ['nodeId', 'node-1'],
     ['workspaceId', 'workspace-1'],
@@ -551,8 +551,8 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   ]);
   await clearWorkspace(panel);
   await expect(panel.locator('.card')).toHaveCount(2);
-  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
-  await expect(scheduleMenu.getByRole('button', { name: '我的定时' })).toHaveAttribute(
+  await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
+  await expect(scheduleMenu.getByRole('button', { name: '我的自动化' })).toHaveAttribute(
     'aria-current',
     'page'
   );
@@ -561,10 +561,10 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await toggle.click();
   await expect(scheduleMenu).toBeHidden();
   await expect(resizeSidebar).toBeHidden();
-  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
+  await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
   await toggle.click();
   await panel.getByRole('radio', { name: '全部可见', exact: true }).check();
-  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
+  await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
   await expect(panel.getByRole('tablist')).toHaveCount(0);
   await expect(panel.locator('.card')).toHaveCount(3);
   expect(listRequests.at(-1)?.searchParams.get('mine')).toBe('false');
@@ -578,7 +578,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
     ['page', '1']
   ]);
   await panel.getByRole('radio', { name: '仅我的', exact: true }).check();
-  await expect(panel.getByText('暂无可显示的定时任务。')).toBeVisible();
+  await expect(panel.getByText('暂无可显示的自动化。')).toBeVisible();
   expect(listRequests.at(-1)?.searchParams.get('mine')).toBe('true');
   expect(listRequests.at(-1)?.searchParams.get('nodeId')).toBe('node-1');
   await panel.getByRole('radio', { name: '全部可见', exact: true }).check();
@@ -586,9 +586,9 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await clearWorkspace(panel);
   await expect(panel.locator('.card')).toHaveCount(3);
   await page.locator('html').evaluate((element) => element.setAttribute('data-theme', 'daylight'));
-  await page.screenshot({ path: info.outputPath('scheduled-tasks-desktop.png') });
+  await page.screenshot({ path: info.outputPath('automations-desktop.png') });
   await page.locator('html').evaluate((element) => element.setAttribute('data-theme', 'dark'));
-  await page.screenshot({ path: info.outputPath('scheduled-tasks-dark-desktop.png') });
+  await page.screenshot({ path: info.outputPath('automations-dark-desktop.png') });
   const hoverCard = panel.locator('.card').filter({ hasText: '检查构建' });
   const restingBackground = await hoverCard.evaluate(
     (card) => getComputedStyle(card).backgroundColor
@@ -596,7 +596,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await hoverCard.hover({ position: { x: 8, y: 8 } });
   await expect(hoverCard).toHaveCSS('cursor', 'pointer');
   await expect(hoverCard).not.toHaveCSS('background-color', restingBackground);
-  await page.screenshot({ path: info.outputPath('scheduled-tasks-dark-hover.png') });
+  await page.screenshot({ path: info.outputPath('automations-dark-hover.png') });
   const linkedSession = hoverCard.getByRole('button', { name: '定时会话：打开会话' });
   await expect(hoverCard.getByText('所有者', { exact: true })).toBeVisible();
   await expect(linkedSession).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -616,7 +616,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await page.keyboard.press('Escape');
   await page.locator('html').evaluate((element) => element.setAttribute('data-theme', 'daylight'));
 
-  await panel.getByRole('button', { name: '新建定时', exact: true }).click();
+  await panel.getByRole('button', { name: '新建自动化', exact: true }).click();
   const editor = page.getByRole('dialog').and(page.locator('dialog'));
   const expectTargetLayout = async (stacked = false) => {
     const target = editor.getByRole('combobox', { name: '运行目标', exact: true });
@@ -647,10 +647,10 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await expect(page.getByRole('option', { name: 'Node B', exact: true })).toBeHidden();
   await expect(editor).toBeVisible();
   await select('执行节点', 'Node A');
-  await editor.getByRole('tab', { name: '执行时间', exact: true }).click();
+  await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
   await expect(editor.getByRole('radio', { name: '每小时', exact: true })).toHaveCount(0);
   await expect(editor.getByRole('radio', { name: '每天', exact: true })).toBeEnabled();
-  await editor.getByRole('tab', { name: '任务设置', exact: true }).click();
+  await editor.getByRole('tab', { name: '基本设置', exact: true }).click();
   await select('执行节点', 'Node B');
   await select('工作区', 'project');
   await select('运行目标', '已有会话');
@@ -680,10 +680,10 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   expect(mobileNotificationBox.y).toBeGreaterThan(mobileEnabledBox.y);
   await page.screenshot({ path: info.outputPath('scheduled-settings-mobile.png') });
   await page.setViewportSize(desktopViewport);
-  await editor.getByRole('tab', { name: '执行时间', exact: true }).click();
+  await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
   const active = () => editor.locator('.trigger-fields');
   const firstTime = editor.getByRole('textbox', { name: '时刻 1', exact: true });
-  const addTime = editor.getByRole('button', { name: '添加执行时间' });
+  const addTime = editor.getByRole('button', { name: '添加定时触发' });
   const catchUp = editor.getByRole('switch', { name: '错过指定时间后补跑' });
   const fillTime = async (index: number, value: string) => {
     const input = editor.getByRole('textbox', { name: `时刻 ${index}`, exact: true });
@@ -739,7 +739,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await onceDateInput.press('Enter');
   await expect(catchUp).not.toBeChecked();
   await expect(editor.locator('.preview li')).toHaveText('2027-01-01 10:00:00');
-  await editor.getByRole('button', { name: '收起执行时间 5' }).click();
+  await editor.getByRole('button', { name: '收起定时触发 5' }).click();
   await expect(editor.getByText('每周 · 周一, 周五')).toBeVisible();
   await expect(editor.getByText('每月 15, 31 日')).toBeVisible();
   await expect(editor.getByText('2028-03-01 · 仅一次')).toBeVisible();
@@ -750,7 +750,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(editor.getByText('每周 · 周一, 周五')).toBeInViewport();
   await page.screenshot({ path: info.outputPath('scheduled-clock-mobile.png') });
-  await editor.getByRole('button', { name: '编辑执行时间 3' }).click();
+  await editor.getByRole('button', { name: '编辑定时触发 3' }).click();
   await expect(active().getByRole('combobox', { name: '星期', exact: true })).toBeInViewport();
   await page.screenshot({ path: info.outputPath('scheduled-clock-weekly-mobile.png') });
   await page.setViewportSize(desktopViewport);
@@ -776,7 +776,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await minuteTags.first().scrollIntoViewIfNeeded();
   await expect(minuteTags.nth(1)).toBeInViewport();
   await page.setViewportSize(desktopViewport);
-  await editor.getByRole('button', { name: '收起执行时间 6' }).click();
+  await editor.getByRole('button', { name: '收起定时触发 6' }).click();
   await expect(editor.getByText('第 15, 45 分钟', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await expect(editor).not.toBeVisible();
@@ -799,21 +799,21 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await expect(deleteTask).toHaveText('删除任务');
   await expect(deleteTask.locator('svg')).toHaveCount(0);
   await expect(deleteTask).toHaveCSS('border-top-width', '1px');
-  await editor.getByRole('tab', { name: '执行时间', exact: true }).click();
+  await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
   await expect(editor.getByText('每月 15, 31 日')).toBeVisible();
   await expect(editor.getByRole('switch', { name: '错过指定时间后补跑' })).toHaveCount(0);
-  await editor.getByRole('tab', { name: '任务设置', exact: true }).click();
+  await editor.getByRole('tab', { name: '基本设置', exact: true }).click();
   await editor.getByRole('textbox', { name: '任务提示词' }).fill('New prompt');
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await expect(editor).not.toBeVisible();
-  expect(writes[1]?.url.pathname).toBe('/api/scheduled-tasks/task');
+  expect(writes[1]?.url.pathname).toBe('/api/automations/task');
   expect(writes[1]?.body).toMatchObject({
     ...scope,
     expectedRevision: 2,
     patch: { objective: 'New prompt', triggers, graceMinutes: 60 }
   });
 
-  await panel.getByRole('button', { name: '新建定时', exact: true }).click();
+  await panel.getByRole('button', { name: '新建自动化', exact: true }).click();
   await select('执行节点', 'Node B');
   await select('工作区', 'project');
   await select('运行目标', '每次新建会话');
@@ -878,7 +878,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   expect((await effort.boundingBox())!.y).toBeGreaterThan((await runner.boundingBox())!.y);
   await page.screenshot({ path: info.outputPath('scheduled-agent-model-mobile.png') });
   await page.setViewportSize(desktopViewport);
-  await editor.getByRole('tab', { name: '执行时间', exact: true }).click();
+  await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
   const onceDate = active().getByRole('textbox', { name: '日期 1', exact: true });
   await onceDate.fill('2028-12-01');
   await onceDate.press('Enter');
@@ -906,7 +906,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await recordsButton.click();
   const historyTable = editor.getByRole('table', { name: '执行记录列表', exact: true });
   await expect(historyTable.getByRole('row')).toHaveCount(2);
-  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
+  await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
   expect(historyQueries.at(-1)?.searchParams.get('taskId')).toBe('task');
   await page.screenshot({
     path: info.outputPath('scheduled-task-history-desktop.png'),
@@ -995,7 +995,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   });
   await editor.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(editor).not.toBeVisible();
-  const clock = page.getByRole('button', { name: '定时任务', exact: true });
+  const clock = page.getByRole('button', { name: '自动化', exact: true });
   await expect(toggle).toBeHidden();
   await expect(header.getByRole('heading', { name: '执行记录' })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1015,10 +1015,10 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await expect(scheduleMenu).toBeHidden();
   await expect.poll(() => historyQueries.at(-1)?.searchParams.has('taskId')).toBe(false);
   await clock.click();
-  await scheduleMenu.getByRole('button', { name: '我的定时' }).click();
-  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
+  await scheduleMenu.getByRole('button', { name: '我的自动化' }).click();
+  await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
   await expect(scheduleMenu).toBeHidden();
-  await page.screenshot({ path: info.outputPath('scheduled-tasks-mobile.png') });
+  await page.screenshot({ path: info.outputPath('automations-mobile.png') });
   await page.getByRole('button', { name: '工作', exact: true }).click();
   await expect(panel.or(globalHistory)).toBeHidden();
 
@@ -1036,7 +1036,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   // The existing binding can be outside the session picker's first page.
   readerSessionPage = [];
   await hoverCard.getByText('Node B · project', { exact: true }).click();
-  await expect(editor.getByRole('tablist', { name: '编辑定时任务' })).toBeVisible();
+  await expect(editor.getByRole('tablist', { name: '编辑自动化' })).toBeVisible();
   await expect(editor.getByRole('combobox', { name: '运行会话', exact: true })).toHaveAttribute(
     'placeholder',
     '定时会话'
@@ -1096,7 +1096,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await navigationCard
     .getByRole('button', { name: '另一节点的相同任务 ID', exact: true })
     .press('Enter');
-  await expect(editor.getByRole('tablist', { name: '编辑定时任务' })).toBeVisible();
+  await expect(editor.getByRole('tablist', { name: '编辑自动化' })).toBeVisible();
   await expect(editor.getByText('共享提议', { exact: true })).toBeVisible();
   await expect(editor.getByText('保存修改或接受提议后，你将成为任务的所有者。')).toBeVisible();
   await expect(editor.getByRole('button', { name: '删除任务', exact: true })).toBeVisible();
@@ -1122,8 +1122,8 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
     patch: { objective: 'Workspace member update' }
   });
   await expect(navigationCard.getByText('李四', { exact: true })).toBeVisible();
-  await scheduleMenu.getByRole('button', { name: '我的定时', exact: true }).click();
-  await expect(panel.getByRole('heading', { name: '我的定时', level: 2 })).toBeVisible();
+  await scheduleMenu.getByRole('button', { name: '我的自动化', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '我的自动化', level: 2 })).toBeVisible();
   await expect(navigationCard.getByText('李四', { exact: true })).toBeVisible();
   expect(listRequests.at(-1)?.searchParams.get('mine')).toBe('true');
   const openSession = navigationCard.getByRole('button', { name: '既有会话：打开会话' });

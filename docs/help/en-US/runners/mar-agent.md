@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 ---
 
 # Configure and Use MAR Agent

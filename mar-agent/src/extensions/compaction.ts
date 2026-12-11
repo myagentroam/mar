@@ -19,6 +19,7 @@ export interface CompactUserInput {
 export interface ExtensionCompactMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'tool_call';
   readonly content: string;
+  readonly contextKind?: 'summary' | 'historical_summary';
   readonly callId?: string;
   readonly name?: string;
   readonly arguments?: unknown;
@@ -83,6 +84,10 @@ export function compactExtensionMessages(
       .map((message) => ({
         role: message.role as ExtensionCompactMessage['role'],
         content: message.content,
+        // Preserve summary provenance so bounded evidence does not treat it as a user input.
+        ...(message.contextKind === 'summary' || message.contextKind === 'historical_summary'
+          ? { contextKind: message.contextKind }
+          : {}),
         ...(message.callId === undefined ? {} : { callId: message.callId }),
         ...(message.name === undefined ? {} : { name: message.name }),
         ...(message.arguments === undefined

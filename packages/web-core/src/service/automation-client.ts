@@ -1,4 +1,5 @@
 import type {
+  AutomationWebhookChannel,
   ManagementPageMetadata,
   NotificationTarget,
   ScheduledNewSession,
@@ -8,39 +9,40 @@ import type {
 } from '@myagentroam/protocol';
 import type { RunnerProfile, Session, Workspace } from '../model/workbench.js';
 
-export type ScheduleRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
-export interface ScheduleInvalidation {
+export type AutomationRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
+export interface AutomationInvalidation {
   nodeId?: string;
   workspaceId?: string;
   verify?: boolean;
   connectionOnly?: true;
 }
-export interface ScheduleScope {
+export interface AutomationScope {
   nodeId: string;
   workspaceId: string;
 }
-export interface ScheduleWorkspaceOption extends ScheduleScope {
+export interface AutomationWorkspaceOption extends AutomationScope {
   nodeName: string;
   workspaceName: string;
 }
-export interface ScheduleSessionScope extends ScheduleScope {
+export interface AutomationSessionScope extends AutomationScope {
   sessionId: string;
 }
-export interface ScheduleTaskKey extends ScheduleScope {
+export interface AutomationKey extends AutomationScope {
   id: string;
 }
-export interface ScheduleTaskLink extends ScheduleTaskKey {
+export interface AutomationLink extends AutomationKey {
   reference: Extract<NotificationTarget, { targetType: 'SCHEDULED_TASK' }>['reference'];
 }
-export interface ScheduleNode {
+export interface AutomationNode {
   id: string;
   name: string;
   connected: boolean;
   supported?: boolean;
   newSessionSupported?: boolean;
   hourlySupported?: boolean;
+  webhookSupported?: boolean;
 }
-export interface ScheduleCard extends ScheduleTaskKey {
+export interface AutomationCardSummary extends AutomationKey {
   name: string;
   nodeName: string;
   workspaceName: string;
@@ -50,12 +52,13 @@ export interface ScheduleCard extends ScheduleTaskKey {
   mine: boolean;
   ownerName: string | null;
   enabled: boolean;
+  webhookEnabled?: boolean;
   nextRunAt: number | null;
   objectivePreview?: string;
   syncedAt?: number;
   offline?: boolean;
 }
-export interface ScheduleTask {
+export interface Automation {
   id: string;
   name: string;
   objective: string;
@@ -65,36 +68,38 @@ export interface ScheduleTask {
   newSession: ScheduledNewSession | null;
   revision: number;
   enabled: boolean;
+  webhookEnabled?: boolean;
   notifyOnTerminal: boolean;
   graceMinutes: number;
 }
-export interface ScheduleProposal {
+export interface AutomationProposal {
   id: string;
   baseRevision: number;
   name: string | null;
   objective: string | null;
   triggers: ScheduledTrigger[] | null;
 }
-export interface ScheduleDetail {
-  task: ScheduleTask;
+export interface AutomationDetail {
+  task: Automation;
   mine: boolean;
-  proposals: ScheduleProposal[];
+  proposals: AutomationProposal[];
 }
-export interface ScheduleOccurrence extends ScheduleScope {
+export interface AutomationRun extends AutomationScope {
   nodeName: string;
   workspaceName: string;
   occurrenceId: string;
   taskId: string;
   name: string | null;
   dueAt: number;
+  webhookChannel?: AutomationWebhookChannel;
   state: string;
   reason: string | null;
   startedAt: number | null;
   endedAt: number | null;
   run: { sessionId: string; runId: string } | null;
 }
-export interface ScheduleOccurrenceDetail extends Omit<
-  ScheduleOccurrence,
+export interface AutomationRunDetail extends Omit<
+  AutomationRun,
   'nodeId' | 'workspaceId' | 'nodeName' | 'workspaceName'
 > {
   snapshot: {
@@ -104,31 +109,39 @@ export interface ScheduleOccurrenceDetail extends Omit<
     matchedTriggers?: number[];
   } | null;
 }
-export interface ScheduleRunReceipt {
+export interface AutomationRunReceipt {
   id: string;
   status: string;
 }
-export interface ScheduleDraft {
+export interface AutomationWebhookSecret {
+  id: string;
+  name: string | null;
+  createdAt: number;
+}
+export interface AutomationDraft {
   name: string;
   objective: string;
   triggers: ScheduledTrigger[];
   target: ScheduledTarget;
   enabled: boolean;
+  webhookEnabled?: boolean;
   notifyOnTerminal: boolean;
   graceMinutes: number;
 }
 /** Encodes resource addresses and keeps HTTP DTOs out of the editor and panel. */
-export function scheduledTaskClient(request: ScheduleRequest) {
-  const tasks = '/api/scheduled-tasks';
-  const occurrences = '/api/scheduled-occurrences';
+export function automationClient(request: AutomationRequest) {
+  const tasks = '/api/automations';
+  const occurrences = '/api/automation-runs';
   const query = (input: Record<string, string | boolean | undefined>) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(input))
       if (value !== undefined) params.set(key, String(value));
     return params.size ? `?${params}` : '';
   };
-  const scope = ({ nodeId, workspaceId }: ScheduleScope) => ({ nodeId, workspaceId });
+  const scope = ({ nodeId, workspaceId }: AutomationScope) => ({ nodeId, workspaceId });
   const taskPath = (id: string) => `${tasks}/${encodeURIComponent(id)}`;
+  const secretsPath = (key: AutomationKey, suffix = '') =>
+    `${taskPath(key.id)}/webhook/secrets${suffix}${query(scope(key))}`;
   const json = (method: string, body: object): RequestInit => ({
     method,
     body: JSON.stringify(body)
@@ -138,50 +151,50 @@ export function scheduledTaskClient(request: ScheduleRequest) {
       filters: {
         mine: boolean;
         page: number;
-        target?: ScheduleScope & { sessionId?: string };
+        target?: AutomationScope & { sessionId?: string };
       },
       signal: AbortSignal
     ) =>
       request<
         ManagementPageMetadata & {
-          items: ScheduleCard[];
+          items: AutomationCardSummary[];
           unavailableNodeIds: string[];
-          nodes: ScheduleNode[];
-          workspaces?: ScheduleWorkspaceOption[];
+          nodes: AutomationNode[];
+          workspaces?: AutomationWorkspaceOption[];
         }
       >(`${tasks}${query({ ...filters.target, mine: filters.mine, page: String(filters.page) })}`, {
         signal
       }),
-    detail: (key: ScheduleTaskKey, signal: AbortSignal) =>
-      request<ScheduleDetail>(`${taskPath(key.id)}${query(scope(key))}`, { signal }),
+    detail: (key: AutomationKey, signal: AbortSignal) =>
+      request<AutomationDetail>(`${taskPath(key.id)}${query(scope(key))}`, { signal }),
     history: (
       filters: {
-        task?: ScheduleTaskKey;
-        workspace?: ScheduleScope;
+        task?: AutomationKey;
+        workspace?: AutomationScope;
         page: number;
       },
       signal: AbortSignal
     ) =>
       request<
         ManagementPageMetadata & {
-          items: ScheduleOccurrence[];
+          items: AutomationRun[];
           unavailableNodeIds: string[];
-          workspaces?: ScheduleWorkspaceOption[];
+          workspaces?: AutomationWorkspaceOption[];
         }
       >(
         `${occurrences}${query({ ...(filters.task ? { ...scope(filters.task), taskId: filters.task.id } : filters.workspace ? scope(filters.workspace) : {}), mine: false, page: String(filters.page) })}`,
         { signal }
       ),
-    occurrence: (item: ScheduleScope & { occurrenceId: string }, signal: AbortSignal) =>
-      request<ScheduleOccurrenceDetail>(
+    occurrence: (item: AutomationScope & { occurrenceId: string }, signal: AbortSignal) =>
+      request<AutomationRunDetail>(
         `${occurrences}/${encodeURIComponent(item.occurrenceId)}${query(scope(item))}`,
         { signal }
       ),
     async runReceipt(
-      target: ScheduleScope,
+      target: AutomationScope,
       run: { runId: string; sessionId: string },
       signal: AbortSignal
-    ): Promise<ScheduleRunReceipt | undefined> {
+    ): Promise<AutomationRunReceipt | undefined> {
       try {
         const result = await request<{
           run: { id: string; sessionId: string; workspaceId: string; status: string };
@@ -200,17 +213,17 @@ export function scheduledTaskClient(request: ScheduleRequest) {
     },
     workspaces: (nodeId: string, signal: AbortSignal) =>
       request<{ workspaces: Workspace[] }>(`/api/workspaces${query({ nodeId })}`, { signal }),
-    sessions: (target: ScheduleScope, signal: AbortSignal, cursor?: string) =>
+    sessions: (target: AutomationScope, signal: AbortSignal, cursor?: string) =>
       request<{ sessions: Session[]; nextCursor: string | null }>(
         `/api/agent-sessions${query({ ...scope(target), registeredOnly: true, sessionGroup: 'MAIN', limit: '50', cursor })}`,
         { signal }
       ),
-    profiles: (target: ScheduleScope, signal: AbortSignal) =>
+    profiles: (target: AutomationScope, signal: AbortSignal) =>
       request<{ profiles: RunnerProfile[] }>(`/api/runner-profiles${query(scope(target))}`, {
         signal
       }),
     preview: (
-      target: ScheduleScope,
+      target: AutomationScope,
       fields: {
         triggers?: ScheduledTrigger[] | undefined;
         taskId?: string | undefined;
@@ -225,13 +238,24 @@ export function scheduledTaskClient(request: ScheduleRequest) {
           signal
         }
       ),
-    create: (target: ScheduleScope, draft: ScheduleDraft) =>
-      request(tasks, json('POST', { ...scope(target), ...draft })),
-    update: (key: ScheduleTaskKey, expectedRevision: number, patch: Partial<ScheduleDraft>) =>
+    secrets: (key: AutomationKey, signal: AbortSignal) =>
+      request<{ secrets: AutomationWebhookSecret[] }>(secretsPath(key), { signal }),
+    createSecret: (key: AutomationKey, name: string) =>
+      request<AutomationWebhookSecret>(secretsPath(key), json('POST', { name })),
+    revealSecret: (key: AutomationKey, secretId: string, signal: AbortSignal) =>
+      request<{ secret: string }>(secretsPath(key, `/${encodeURIComponent(secretId)}/reveal`), {
+        method: 'POST',
+        signal
+      }),
+    revokeSecret: (key: AutomationKey, secretId: string) =>
+      request<void>(secretsPath(key, `/${encodeURIComponent(secretId)}`), { method: 'DELETE' }),
+    create: (target: AutomationScope, draft: AutomationDraft) =>
+      request<{ task: Automation }>(tasks, json('POST', { ...scope(target), ...draft })),
+    update: (key: AutomationKey, expectedRevision: number, patch: Partial<AutomationDraft>) =>
       request(taskPath(key.id), json('PUT', { ...scope(key), expectedRevision, patch })),
-    remove: (key: ScheduleTaskKey, expectedRevision: number) =>
+    remove: (key: AutomationKey, expectedRevision: number) =>
       request(taskPath(key.id), json('DELETE', { ...scope(key), expectedRevision })),
-    resolve: (key: ScheduleTaskKey, proposalId: string, accept: boolean) =>
+    resolve: (key: AutomationKey, proposalId: string, accept: boolean) =>
       request(
         `${taskPath(key.id)}/proposals/${encodeURIComponent(proposalId)}/resolve`,
         json('POST', { ...scope(key), accept })

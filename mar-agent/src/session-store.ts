@@ -42,6 +42,7 @@ export type {
   RestoredSessionInputImage,
   SessionExecutionState,
   SessionHistoryScanInput,
+  SessionHistoryScanResult,
   SessionInputImage,
   SessionInputImageData,
   SessionInputImageMetadata,
