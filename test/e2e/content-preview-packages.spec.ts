@@ -421,7 +421,26 @@ test('A dark React preview keeps the conversation background when scrolled into 
 });
 
 test('An empty React wrapper does not count as the first visible frame', async ({ page }) => {
+  await page.addInitScript(() => {
+    const target = window as Window & { fenceRevealStarts: number };
+    target.fenceRevealStarts = 0;
+    document.addEventListener(
+      'animationstart',
+      (event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.matches('.markdown-interactive[data-fence-reveal]') &&
+          event.animationName.startsWith('agent-markdown-fence-reveal')
+        ) {
+          target.fenceRevealStarts += 1;
+        }
+      },
+      true
+    );
+  });
   await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const revealStarts = () =>
+    page.evaluate(() => (window as Window & { fenceRevealStarts: number }).fenceRevealStarts);
   const update = (text: string) =>
     page.evaluate((value) => {
       (
@@ -437,10 +456,12 @@ test('An empty React wrapper does not count as the first visible frame', async (
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
   await expect(fence).toHaveCSS('height', '0px');
+  expect(await revealStarts()).toBe(0);
 
   await update(`${prefix}<p>Dashboard content</p>`);
   await expect(app.getByText('Dashboard content')).toBeVisible();
   await expect(fence.locator('pre')).toBeHidden();
+  await expect.poll(revealStarts).toBe(1);
 });
 
 test('React reveals deferred content even when the preview height does not change', async ({
@@ -514,23 +535,46 @@ test('A React preview shrinks when interaction removes its content', async ({ pa
 test('React streams the last renderable prefix and keeps state through the final update', async ({
   page
 }) => {
+  await page.addInitScript(() => {
+    const target = window as Window & { fenceRevealStarts: number };
+    target.fenceRevealStarts = 0;
+    document.addEventListener(
+      'animationstart',
+      (event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.matches('.markdown-interactive[data-fence-reveal]') &&
+          event.animationName.startsWith('agent-markdown-fence-reveal')
+        ) {
+          target.fenceRevealStarts += 1;
+        }
+      },
+      true
+    );
+  });
   await page.goto(`${fixture.url}${entry}?react-stream`);
   const reply = page.locator('#rich');
   const outer = reply.frameLocator('.markdown-interactive > iframe');
   const view = outer.frameLocator('iframe');
   await expect(view.getByRole('button', { name: 'Increment' })).toBeVisible({ timeout: 15_000 });
   await expect(reply.locator('pre')).toBeHidden();
+  const revealStarts = () =>
+    page.evaluate(() => (window as Window & { fenceRevealStarts: number }).fenceRevealStarts);
+  await expect.poll(revealStarts).toBe(1);
   await view.getByRole('button', { name: 'Increment' }).click();
   await expect(view.locator('output')).toHaveText('1');
   await page.getByRole('button', { name: 'Incomplete React update' }).click();
   await expect(view.locator('output')).toHaveText('1');
+  await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Append React ending' }).click();
   await expect(view.getByText('Stream complete')).toBeVisible();
   await expect(view.locator('output')).toHaveText('1');
+  await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Finish reply' }).click();
   await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
   await expect(view.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(view.locator('output')).toHaveText('1');
+  await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Invalid React ending' }).click();
   await expect(reply.locator('pre')).toBeVisible();
   await expect(reply.locator('iframe')).toHaveCount(0);
@@ -798,13 +842,34 @@ test('Wide formulas are reachable and scrollable by keyboard on narrow screens',
 });
 
 test('Dark reply diagrams do not change the palette of file previews', async ({ page }) => {
+  await page.addInitScript(() => {
+    const target = window as Window & { fenceRevealStarts: number };
+    target.fenceRevealStarts = 0;
+    document.addEventListener(
+      'animationstart',
+      (event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.matches('.markdown-mermaid[data-fence-reveal]') &&
+          event.animationName.startsWith('agent-markdown-fence-reveal')
+        ) {
+          target.fenceRevealStarts += 1;
+        }
+      },
+      true
+    );
+  });
   await page.goto(fixture.url + entry);
   const documentNode = page.locator('#document .markdown-mermaid .node rect').first();
   const richNode = page.locator('#rich .markdown-mermaid .node rect').first();
   const lightFill = await documentNode.evaluate((node) => getComputedStyle(node).fill);
   await expect(richNode).toHaveCSS('fill', lightFill);
+  const revealStarts = () =>
+    page.evaluate(() => (window as Window & { fenceRevealStarts: number }).fenceRevealStarts);
+  await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
   await expect(richNode).not.toHaveCSS('fill', lightFill);
+  await expect.poll(revealStarts).toBe(1);
   await expect(documentNode).toHaveCSS('fill', lightFill);
   await expect(page.locator('#rich .markdown-mermaid')).toHaveCSS(
     'background-color',
@@ -812,18 +877,31 @@ test('Dark reply diagrams do not change the palette of file previews', async ({ 
   );
 });
 
-test('A wide Mermaid reply scrolls locally and retains author-defined colors', async ({ page }) => {
+test('A wide Mermaid reply scales to its width and retains author-defined colors', async ({
+  page
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}${entry}?wide-mermaid`);
   const diagram = page.locator('#rich .markdown-mermaid');
+  const svg = diagram.locator('svg');
   const node = diagram.locator('.node').filter({ hasText: 'Publish the approved result' });
   await expect(node.locator('> rect.basic')).toHaveCSS('fill', 'rgb(213, 242, 223)');
-  await expect(diagram).toHaveAccessibleName('Mermaid diagram');
-  await diagram.focus();
-  await expect(diagram).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expect.poll(() => diagram.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await expect(diagram).not.toHaveAttribute('tabindex');
+  await expect(diagram).not.toHaveAttribute('role');
+  const geometry = await svg.evaluate((element) => ({
+    width: element.getBoundingClientRect().width,
+    height: element.getBoundingClientRect().height,
+    viewBoxRatio: element.viewBox.baseVal.width / element.viewBox.baseVal.height,
+    containerWidth: element.parentElement!.getBoundingClientRect().width,
+    scrollWidth: element.parentElement!.scrollWidth,
+    clientWidth: element.parentElement!.clientWidth
+  }));
+  expect(geometry.width).toBeCloseTo(geometry.containerWidth, 0);
+  expect(geometry.width / geometry.height).toBeCloseTo(geometry.viewBoxRatio, 2);
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await diagram.hover();
+  await expect(page.getByRole('button', { name: 'Open preview in new tab' })).toBeVisible();
   await page.setViewportSize({ width: 1400, height: 844 });
   await expect(diagram).not.toHaveAttribute('tabindex');
 });

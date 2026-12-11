@@ -4,11 +4,91 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/conversation-style.html',
+    'test/e2e/support/visual-alignment.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
 });
+
+for (const { name, viewportWidth, narrowPane } of [
+  { name: 'desktop', viewportWidth: 1440, narrowPane: false },
+  { name: 'narrow desktop pane', viewportWidth: 1440, narrowPane: true },
+  { name: 'mobile', viewportWidth: 390, narrowPane: false }
+]) {
+  test(`Timeline uses a shared reading column on ${name}`, async ({ browser }, testInfo) => {
+    const mobile = viewportWidth < 768;
+    const context = await browser.newContext({
+      viewport: { width: viewportWidth, height: 900 },
+      isMobile: mobile,
+      hasTouch: mobile,
+      timezoneId: 'Asia/Shanghai',
+      reducedMotion: 'reduce'
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${fixture.url}conversation-style.html?timeline-width`);
+      const timeline = page.locator('.conversation-timeline');
+      await expect(timeline).toBeVisible();
+      if (narrowPane)
+        await timeline.evaluate((element) => {
+          element.parentElement!.style.maxInlineSize = '320px';
+        });
+
+      const column = await timeline.evaluate((element) => {
+        const { left, right, width } = element.parentElement!.getBoundingClientRect();
+        const style = getComputedStyle(element.parentElement!);
+        return {
+          width: Math.min(
+            900,
+            width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          ),
+          center: (left + right) / 2
+        };
+      });
+      const bounds = (await timeline.boundingBox())!;
+      expect(bounds.width).toBeCloseTo(column.width, 0);
+      expect(bounds.x + bounds.width / 2).toBeCloseTo(column.center, 0);
+
+      const user = timeline.locator('.user_message');
+      await expect(user).toHaveCount(2);
+      await expect(user.locator('time')).toHaveText(['2026-12-11 14:30:00', '2026-12-11 14:30:12']);
+      const short = await user.filter({ hasText: 'Thanks!' }).boundingBox();
+      const long = await user.filter({ hasText: 'Please review the pending tasks' }).boundingBox();
+      for (const bubble of [short!, long!]) {
+        expect(bubble.x + bubble.width).toBeCloseTo(bounds.x + bounds.width, 0);
+        expect(bubble.width).toBeLessThanOrEqual(bounds.width);
+      }
+      if (mobile) expect(short!.width).toBeCloseTo(bounds.width, 0);
+      else expect(short!.width).toBeLessThan(long!.width);
+
+      for (const selector of ['.assistant_message', '.process-heading-row']) {
+        const row = (await timeline.locator(selector).boundingBox())!;
+        expect(row.x).toBeCloseTo(bounds.x, 0);
+        expect(row.width).toBeCloseTo(bounds.width, 0);
+      }
+      await timeline.locator('.process-heading').click();
+      const tool = timeline.locator('.tool_call');
+      await expect(tool).toBeVisible();
+      const toolRow = (await tool.boundingBox())!;
+      expect(toolRow.x).toBeGreaterThan(bounds.x);
+      expect(toolRow.x + toolRow.width).toBeCloseTo(bounds.x + bounds.width, 0);
+      expect(await timeline.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+        Math.ceil(bounds.width)
+      );
+
+      if (!narrowPane)
+        await page.screenshot({
+          path: testInfo.outputPath(`timeline-${name}-full.png`),
+          animations: 'disabled'
+        });
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 for (const width of [1280, 390]) {
   test(`Empty workspace and hosted prompts center the adjacent composer only on desktop at ${width}px`, async ({
