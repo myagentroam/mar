@@ -2,7 +2,7 @@
   color: var(--mar-text-primary, CanvasText);
   color-scheme: light dark;
   font:
-    0.875rem/1.55 var(--mar-font-sans, system-ui),
+    var(--mar-font-size-body, 0.875rem) / 1.55 var(--mar-font-sans, system-ui),
     sans-serif;
   accent-color: var(--mar-control-primary-bg, AccentColor);
 }
@@ -13,12 +13,12 @@
 
 body {
   margin: 0;
+  padding: 0.35rem 0.2rem;
   background: transparent;
 }
 
 #preview {
   display: flow-root;
-  padding: 0.35rem 0.2rem;
   overflow-wrap: anywhere;
 }
 
@@ -74,7 +74,7 @@ body {
 }
 
 :where(:focus-visible) {
-  outline: 2px solid var(--mar-control-primary-bg, Highlight);
+  outline: 2px solid var(--mar-control-focus, Highlight);
   outline-offset: 2px;
 }
 
@@ -112,8 +112,7 @@ body {
   --surface-3: var(--mar-fill-row-hover, Canvas);
   --border: var(--mar-border-default, GrayText);
   --accent: var(--mar-control-primary-bg, AccentColor);
-  --accent-fg: var(--mar-control-primary-fg, AccentColorText);
-  --series-1: var(--accent);
+  --series-1: var(--mar-button-primary-bg, var(--accent));
   --series-2: #a96237;
   --series-3: #317d72;
   --series-4: #8760ac;
@@ -122,13 +121,17 @@ body {
 }
 
 :where([data-ui4a-button='primary']) {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+  background: var(--mar-button-primary-bg, var(--accent));
+  color: var(--mar-button-primary-fg, AccentColorText);
+  border-color: transparent;
 }
 
 :where([data-ui4a-button='primary']:hover:not(:disabled)) {
-  background: var(--mar-control-primary-hover, var(--accent));
+  background: var(--mar-button-primary-hover, var(--accent));
+}
+
+:where([data-ui4a-button='primary']:active:not(:disabled)) {
+  background: var(--mar-button-primary-active, var(--accent));
 }
 
 :where([data-ui4a-button='ghost']) {
@@ -161,7 +164,7 @@ body {
   background: var(--surface-2);
   color: var(--muted);
   padding: 0.125rem 0.5rem;
-  border-radius: 0.25rem;
+  border-radius: var(--mar-radius-marker, 0.25rem);
   font-size: 0.875em;
 }
 
@@ -173,10 +176,6 @@ body {
 }
 
 :where([role='tab'][aria-selected='true']) {
-  background: var(--surface-2);
+  background: var(--mar-fill-selection, var(--surface-2));
   font-weight: 600;
-}
-
-:where(.recharts-cartesian-axis-tick text) {
-  fill: var(--muted);
 }

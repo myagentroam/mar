@@ -4,16 +4,25 @@ import frameDocument from 'virtual:mar-interactive-preview-frame';
 const maxHeight = 1_200;
 const maxSource = 48_000;
 const tokenNames = [
+  '--mar-font-sans',
   '--mar-text-primary',
   '--mar-text-secondary',
+  '--mar-text-muted',
   '--mar-font-size-body',
   '--mar-bg-panel',
   '--mar-bg-subtle',
   '--mar-fill-row-hover',
+  '--mar-fill-selection',
   '--mar-border-default',
+  '--mar-border-subtle',
   '--mar-control-primary-bg',
-  '--mar-control-primary-fg',
-  '--mar-control-primary-hover',
+  '--mar-button-primary-bg',
+  '--mar-button-primary-fg',
+  '--mar-button-primary-hover',
+  '--mar-button-primary-active',
+  '--mar-control-focus',
+  '--mar-control-bg-color-overlay',
+  '--mar-radius-marker',
   '--mar-radius-control',
   '--mar-radius-surface',
   '--mar-link-text',
@@ -37,11 +46,14 @@ export function mountPreviewFrame(
     "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
   frame.style.width = '100%';
   frame.style.height = '1px';
+  frame.style.colorScheme = 'light';
   const channel = new MessageChannel();
   let latest: Revision | undefined;
   let sent = 0;
   let sequence = 0;
   let started = false;
+  let loaded = false;
+  let scheme = 'light';
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let updateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,10 +74,16 @@ export function mountPreviewFrame(
   }
   function syncTheme(dark: boolean, title: string) {
     frame.title = title;
+    const nextScheme = dark ? 'dark' : 'light';
+    if (scheme !== nextScheme) {
+      scheme = nextScheme;
+      frame.style.colorScheme = scheme;
+      if (loaded) frame.contentWindow?.postMessage(scheme, '*');
+    }
     const style = getComputedStyle(holder);
     channel.port1.postMessage({
       kind: 'theme',
-      scheme: dark ? 'dark' : 'light',
+      scheme,
       tokens: Object.fromEntries(
         tokenNames.map((name) => [name, style.getPropertyValue(name).trim()])
       )
@@ -109,7 +127,8 @@ export function mountPreviewFrame(
     'load',
     () => {
       try {
-        frame.contentWindow?.postMessage(null, '*', [channel.port2]);
+        loaded = true;
+        frame.contentWindow?.postMessage(scheme, '*', [channel.port2]);
       } catch {
         reject();
       }

@@ -12,6 +12,8 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
 // @test-covers packages/markdown-preview/src/interactive/preview-frame-client.ts
 // @test-covers packages/markdown-preview/src/interactive/preview-frame-runtime.ts
+// @test-covers packages/markdown-preview/src/interactive/ui4a-visuals.tsx
+// @test-covers packages/markdown-preview/scripts/preview-frame.ts
 
 const entry = 'package-fixtures/content-preview-packages.html';
 const requireFromConsumer = createRequire(
@@ -348,6 +350,167 @@ test('Math replies embed explicit formulas with a contextual copy action and kee
   expect(await wideMath.evaluate((node) => node.scrollLeft)).toBe(100);
 });
 
+test('A streamed ui/tsx fence stays hidden until React produces content', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const update = (text: string) =>
+    page.evaluate((value) => {
+      (
+        window as Window & {
+          updateLiveInteractiveFixture?: (s: string, streaming: boolean) => void;
+        }
+      ).updateLiveInteractiveFixture!(value, true);
+    }, text);
+  const prefix = [
+    'Before the preview',
+    '```ui/tsx',
+    'export default function App() {',
+    '  console.info("React prefix rendered");'
+  ].join('\n');
+  const compiled = page.waitForEvent('console', {
+    predicate: (message) => message.text() === 'React prefix rendered'
+  });
+  await update(prefix);
+  await compiled;
+  const fence = page.locator('#rich [data-fence-preview="interactive"]');
+  const app = fence.frameLocator('iframe').frameLocator('iframe');
+  // Let the empty commit and its iframe messages settle before asserting visibility.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
+  await expect(fence).toBeHidden();
+  await expect(fence).toHaveCSS('height', '0px');
+  await expect(fence.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
+  await update(`${prefix}\n  return <p>First visible content</p>;`);
+  await expect(app.getByText('First visible content')).toBeVisible();
+  await expect(fence).toBeVisible();
+  await expect(fence.locator('pre')).toBeHidden();
+});
+
+test('A dark React preview keeps the conversation background when scrolled into view', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(`${fixture.url}${entry}?react-stream`);
+  await page.evaluate(() => {
+    document.documentElement.style.colorScheme = 'dark';
+    document.body.style.backgroundColor = 'rgb(28, 34, 40)';
+    document.querySelector<HTMLElement>('#rich')!.style.marginBlock = '800px';
+  });
+  await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+  const frame = page.locator('#rich .markdown-interactive > iframe');
+  const view = frame.contentFrame().frameLocator('iframe');
+  await expect(view.locator('html')).toHaveAttribute('data-theme', 'dark', { timeout: 15_000 });
+  const sharp = createRequire(new URL('../../mar-node/package.json', import.meta.url))('sharp');
+  for (const start of [750, -150]) {
+    // Place the fence just outside the viewport, then re-enter it in either direction.
+    await frame.evaluate((element, y) => {
+      window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - y);
+    }, start);
+    await expect.poll(async () => (await frame.boundingBox())?.y).toBeCloseTo(start, -1);
+    await page.mouse.move(2, 350);
+    await page.mouse.wheel(0, start - 250);
+    await expect.poll(async () => (await frame.boundingBox())?.y).toBeCloseTo(250, -1);
+    const box = (await frame.boundingBox())!;
+    const image = await page.screenshot({
+      clip: { x: Math.floor(box.x + box.width - 12), y: Math.floor(box.y + 5), width: 1, height: 1 }
+    });
+    const pixel = await sharp(image).removeAlpha().raw().toBuffer();
+    expect([...pixel]).toEqual([28, 34, 40]);
+  }
+});
+
+test('An empty React wrapper does not count as the first visible frame', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const update = (text: string) =>
+    page.evaluate((value) => {
+      (
+        window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
+      ).updateLiveInteractiveFixture(value, true);
+    }, text);
+  const prefix = '```ui/tsx\nexport default function App() {\n  return <section>';
+  await update(prefix);
+  const fence = page.locator('#rich [data-fence-preview="interactive"]');
+  const app = fence.frameLocator('iframe').frameLocator('iframe');
+  await expect(app.locator('section')).toBeAttached({ timeout: 15_000 });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
+  await expect(fence).toHaveCSS('height', '0px');
+
+  await update(`${prefix}<p>Dashboard content</p>`);
+  await expect(app.getByText('Dashboard content')).toBeVisible();
+  await expect(fence.locator('pre')).toBeHidden();
+});
+
+test('React reveals deferred content even when the preview height does not change', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.evaluate(() => {
+    (
+      window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
+    ).updateLiveInteractiveFixture(
+      [
+        '```ui/tsx',
+        'import {useLayoutEffect, useState} from "react";',
+        'export default function App() {',
+        '  const [ready, setReady] = useState(false);',
+        '  useLayoutEffect(() => {',
+        '    const reveal = () => setReady(true);',
+        '    document.addEventListener("reveal-preview", reveal);',
+        '    return () => document.removeEventListener("reveal-preview", reveal);',
+        '  }, []);',
+        '  return ready',
+        '    ? <section style={{margin: 0, height: 32}}>Deferred preview</section>',
+        '    : <section style={{marginBottom: 32}}/>;',
+        '}',
+        '```'
+      ].join('\n'),
+      false
+    );
+  });
+  const fence = page.locator('#rich [data-fence-preview="interactive"]');
+  const frame = fence.frameLocator('iframe').frameLocator('iframe');
+  const space = frame.locator('section');
+  await expect(space).toBeAttached({ timeout: 10_000 });
+  await expect(fence).toHaveCSS('height', '0px');
+  await space.evaluate((element) =>
+    element.ownerDocument.dispatchEvent(new Event('reveal-preview'))
+  );
+  const content = frame.getByText('Deferred preview');
+  await expect(content).toBeVisible();
+  await expect(fence).toBeVisible();
+  await expect(fence.locator('pre')).toBeHidden();
+});
+
+test('A React preview shrinks when interaction removes its content', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.evaluate(() => {
+    (
+      window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
+    ).updateLiveInteractiveFixture(
+      [
+        '```ui/tsx',
+        'import { useState } from "react";',
+        'export default function App() {',
+        '  const [visible, setVisible] = useState(true);',
+        '  return visible ? <div style={{height: 320}}>',
+        '    <button onClick={() => setVisible(false)}>Dismiss preview content</button>',
+        '  </div> : null;',
+        '}',
+        '```'
+      ].join('\n'),
+      false
+    );
+  });
+  const frame = page.locator('#rich .markdown-interactive > iframe');
+  const content = frame.contentFrame().frameLocator('iframe');
+  await content.getByRole('button', { name: 'Dismiss preview content' }).click();
+  await expect(content.locator('#preview')).toBeEmpty();
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? Infinity).toBeLessThan(20);
+});
+
 test('React streams the last renderable prefix and keeps state through the final update', async ({
   page
 }) => {
@@ -413,6 +576,40 @@ test('An open React fence recovers from a render exception without exposing sour
   );
 });
 
+test('Closing a rejected React revision falls back instead of acknowledging the old preview', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const update = (source: string) =>
+    page.evaluate((value) => {
+      (
+        window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
+      ).updateLiveInteractiveFixture(value, true);
+    }, source);
+  const prefix = [
+    '```ui/tsx',
+    'let label = () => "Working preview";',
+    'export default function App() { return <p>{label()}</p>; }'
+  ].join('\n');
+  const reply = page.locator('#rich');
+  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const content = view.getByText('Working preview');
+  await update(prefix);
+  await expect(content).toBeVisible({ timeout: 15_000 });
+  const attempted = page.waitForEvent('console', {
+    predicate: (message) => message.text() === 'Attempted bad render'
+  });
+  const invalid = `${prefix}\nlabel = () => { console.info("Attempted bad render"); throw new Error("Invalid preview"); };`;
+  await update(invalid);
+  await attempted;
+  await expect(content).toBeVisible();
+  await expect(reply.locator('pre')).toBeHidden();
+
+  await update(`${invalid}\n\`\`\``);
+  await expect(reply.locator('pre')).toBeVisible();
+  await expect(reply.locator('iframe')).toHaveCount(0);
+});
+
 test('An oversized React update keeps the previous preview until the fence closes', async ({
   page
 }) => {
@@ -426,6 +623,42 @@ test('An oversized React update keeps the previous preview until the fence close
   await expect(view.locator('output')).toHaveText('1');
   await expect(reply.locator('pre')).toBeHidden();
   await page.getByRole('button', { name: 'Close React fence' }).click();
+  await expect(reply.locator('pre')).toBeVisible();
+  await expect(reply.locator('iframe')).toHaveCount(0);
+});
+
+test('A React render error still falls back after an incomplete streaming update', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const update = (text: string) =>
+    page.evaluate((value) => {
+      (
+        window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
+      ).updateLiveInteractiveFixture(value, true);
+    }, text);
+  const prefix = [
+    '```ui/tsx',
+    'import { useState } from "react";',
+    'export default function App() {',
+    '  const [broken, setBroken] = useState(false);',
+    '  if (broken) throw new Error("Interaction failed");',
+    '  return <button onClick={() => setBroken(true)}>Break preview</button>;',
+    '}'
+  ].join('\n');
+  const reply = page.locator('#rich');
+  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  await update(prefix);
+  const control = view.getByRole('button', { name: 'Break preview' });
+  await expect(control).toBeVisible({ timeout: 15_000 });
+
+  const rejected = page.waitForEvent('console', {
+    predicate: (message) => message.text() === 'Appended module evaluated'
+  });
+  await update(`${prefix}\nconsole.info("Appended module evaluated");\nmissingHelper();`);
+  await rejected;
+  await expect(control).toBeVisible();
+  await control.click();
   await expect(reply.locator('pre')).toBeVisible();
   await expect(reply.locator('iframe')).toHaveCount(0);
 });
@@ -469,6 +702,66 @@ test('React previews render UI4A chart and math, remain local, and fit on a narr
     390
   );
   await iframe.screenshot({ path: info.outputPath('ui4a-chart.png') });
+});
+
+test('React chart defaults follow the theme without overriding authored styles', async ({
+  page
+}, info) => {
+  for (const [theme, primary] of [
+    ['daylight', 'rgb(0, 87, 219)'],
+    ['dark', 'rgb(0, 117, 209)']
+  ]) {
+    await page.setViewportSize({ width: theme === 'dark' ? 390 : 820, height: 820 });
+    await page.goto(`${fixture.url}${entry}?react-chart&chart-style&theme=${theme}`);
+    const frame = page.locator('#rich .markdown-interactive > iframe');
+    const view = frame.contentFrame().frameLocator('iframe');
+    const bar = view.locator('.recharts-bar-rectangle path').first();
+    const authored = view.locator('.recharts-bar-rectangle path[fill="#a06047"]').first();
+    const reset = view.getByRole('button', { name: 'Reset' });
+    await expect(bar).toHaveCSS('fill', primary, { timeout: 15_000 });
+    expect(await bar.getAttribute('d')).toMatch(/A\s*4[,\s]+4/);
+    await expect(authored).toHaveCSS('fill', 'rgb(160, 96, 71)');
+    expect(await authored.getAttribute('d')).not.toMatch(/A\s*4[,\s]+4/);
+    await expect(reset).toHaveCSS('background-color', primary);
+    await expect(reset).toHaveCSS('border-top-left-radius', '6px');
+    await expect(view.getByText('Estimate', { exact: true })).toHaveCSS(
+      'border-top-left-radius',
+      '4px'
+    );
+    await expect(view.getByLabel('Chart options')).toHaveCSS('border-top-left-radius', '12px');
+    await bar.hover();
+    const tooltip = view.locator('.recharts-default-tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveCSS('border-top-left-radius', '12px');
+    await expect(tooltip).toHaveCSS(
+      'background-color',
+      theme === 'dark' ? 'rgb(43, 43, 43)' : 'rgb(255, 255, 255)'
+    );
+    await frame.scrollIntoViewIfNeeded();
+    const box = (await frame.boundingBox())!;
+    const image = await page.screenshot({
+      clip: {
+        x: Math.ceil(box.x),
+        y: Math.ceil(box.y),
+        width: Math.floor(box.width),
+        height: Math.floor(box.height)
+      },
+      path: info.outputPath(`ui4a-colors-${theme}.png`)
+    });
+    const sharp = createRequire(new URL('../../mar-node/package.json', import.meta.url))('sharp');
+    const pixel = await sharp(image)
+      .extract({ left: 1, top: 1, width: 1, height: 1 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    expect([...pixel]).toEqual(theme === 'dark' ? [22, 22, 22] : [248, 251, 255]);
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Use custom chart palette' }).click();
+      await expect(bar).toHaveCSS('fill', 'rgb(38, 107, 87)');
+      await expect(reset).toHaveCSS('background-color', 'rgb(38, 107, 87)');
+      await expect(authored).toHaveCSS('fill', 'rgb(160, 96, 71)');
+    }
+  }
 });
 
 test('Read-only or disabled interactive previews keep React as source', async ({ page }) => {
