@@ -1,0 +1,147 @@
+diff --git a/src/runtime.ts b/src/runtime.ts
+index 6ae8c2b4cfb688f76ab1a5fe9999ec7b72f59e47..e5de84d4e743782329df1c1fd4cb4a0ba89d05cb 100644
+--- a/src/runtime.ts
++++ b/src/runtime.ts
+@@ -1,5 +1,5 @@
+ import { ModuleErrors } from "./moduleErrors";
+-import { Component, createElement, useEffect, type ComponentType, type ReactNode } from "react";
++import { Component, createElement, useLayoutEffect, type ComponentType, type ReactNode } from "react";
+ import { createRoot, type Root } from "react-dom/client";
+ import { renderToString } from "react-dom/server";
+ import { createGeneratedComponentSlot, type GeneratedComponent, type GeneratedComponentSlot } from "./state";
+@@ -11,8 +11,8 @@ import { GenUIRenderContext, getGenUIRenderContextValue } from "./renderContext"
+ import { getGenUIHookSignature } from "./hookSignature";
+ import type { RendererImportMap } from "./importMap";
+ 
+-export type GenUIRenderPhase = "transform" | "compile" | "render";
+-export type GenUIRendererCallbacks = { onReady?: (component: GeneratedComponent, url?: string, code?: string) => void; onRendered?: (component: GeneratedComponent, code: string, serial?: number) => void; onError?: (error: Error, phase: GenUIRenderPhase) => void };
++export type GenUIRenderPhase = "transform" | "compile" | "render" | "interaction";
++export type GenUIRendererCallbacks = { onReady?: (component: GeneratedComponent, url?: string, code?: string) => void; onRendered?: (component: GeneratedComponent, code: string, serial?: number) => void; onError?: (error: Error, phase: GenUIRenderPhase, renderSerial?: number) => void };
+ export type GenUIRendererClearOptions = { preserveVisualState?: boolean };
+ export type GenUIRendererFlushMode = "microtask" | "immediate";
+ // `filename` is the base @esm.sh/tsx resolves relative specifiers against. Hosts that render a file from disk pass its
+@@ -78,14 +78,10 @@ class RuntimeErrorBoundary extends Component<{ resetKey?: number; onError?: (err
+ }
+ 
+ const RenderNotify = ({ onCommit, onReady }: { onCommit?: () => void; onReady?: () => void }) => {
+-  useEffect(() => {
++  // The host sizes and reveals a hidden iframe from this callback. Hidden frames may never receive rAF.
++  useLayoutEffect(() => {
+     onCommit?.();
+-    if (typeof document !== "undefined" && document.hidden) {
+-      onReady?.();
+-      return;
+-    }
+-    const frameId = requestAnimationFrame(() => onReady?.());
+-    return () => cancelAnimationFrame(frameId);
++    onReady?.();
+   }, [onCommit, onReady]);
+   return null;
+ };
+@@ -194,15 +190,19 @@ export class GenUIRenderer {
+     return this.moduleErrors.map(normalizeError(error));
+   }
+ 
+-  private reportError(error: unknown, phase: GenUIRenderPhase) {
++  private reportError(error: unknown, phase: GenUIRenderPhase, renderSerial?: number) {
+     if (!this.callbacks.onError) return;
++    if (!this.sourceMap) {
++      this.callbacks.onError(normalizeError(error), phase, renderSerial);
++      return;
++    }
+     const serial = this.compileSerial;
+     const mapped = this.moduleErrors.map(normalizeError(error));
+     if (mapped instanceof Promise)
+       void mapped.then((value) => {
+-        if (serial === this.compileSerial) this.callbacks.onError?.(value, phase);
++        if (serial === this.compileSerial) this.callbacks.onError?.(value, phase, renderSerial);
+       });
+-    else this.callbacks.onError(mapped, phase);
++    else this.callbacks.onError(mapped, phase, renderSerial);
+   }
+ 
+   setImportMap(importmap: RendererImportMap) {
+@@ -252,7 +252,7 @@ export class GenUIRenderer {
+     return getGenUIRenderContextValue(streamingPartialFrame, this.rendererScope, () => `chart-${streamingRenderKeyIndex++}`);
+   }
+ 
+-  private canRenderComponent(component: unknown, streamingPartialFrame: boolean) {
++  private canRenderComponent(component: unknown, streamingPartialFrame: boolean, renderSerial?: number) {
+     const renderContext = this.buildStreamingRenderContext(streamingPartialFrame);
+     const previousConsoleError = console.error;
+     let firstConsoleError: string | undefined;
+@@ -273,7 +273,7 @@ export class GenUIRenderer {
+     if (caughtError === undefined) return true;
+     // SSR cannot validate these client-only frames. Let the real root (and its error boundary) decide; keep partial-frame gating unchanged.
+     if (!streamingPartialFrame && isServerOnlyRenderError(caughtError)) return true;
+-    this.reportError(caughtError, "render");
++    this.reportError(caughtError, "render", renderSerial);
+     return false;
+   }
+ 
+@@ -366,7 +366,7 @@ export class GenUIRenderer {
+       // A queued follow-up means this frame is already superseded; its error is stale noise (pre-single-flight, the
+       // newer compile's serial bump suppressed it the same way).
+       if (serial !== this.compileSerial || this.compilePending) return;
+-      this.reportError(error, "transform");
++      this.reportError(error, "transform", renderSerial);
+       return;
+     }
+     if (serial !== this.compileSerial) return;
+@@ -409,7 +409,7 @@ export class GenUIRenderer {
+       this.renderComponent(component, code, renderSerial, result.source, undefined, result.inferredComponent ? { component: result.inferredComponent, epoch: entryEpoch } : undefined);
+     } catch (error) {
+       if (serial !== this.compileSerial || this.compilePending) return;
+-      this.reportError(error, "compile");
++      this.reportError(error, "compile", renderSerial);
+     }
+   }
+ 
+@@ -459,12 +459,7 @@ export class GenUIRenderer {
+     const notify = () => {
+       if (compileSerial === this.compileSerial && this.lastRenderedComponent === component) this.callbacks.onRendered?.(component, code, renderSerial);
+     };
+-    if (typeof document !== "undefined" && document.hidden) {
+-      notify();
+-      return;
+-    }
+-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(notify);
+-    else queueMicrotask(notify);
++    queueMicrotask(notify);
+   }
+ 
+   private renderComponent(component = this.slot.current(), renderedCode = this.currentBuffer, renderSerial?: number, sourceCode = renderedCode, hookSignature = getGenUIHookSignature(sourceCode), entry?: { component: string; epoch: number }) {
+@@ -480,7 +475,9 @@ export class GenUIRenderer {
+     const renderedHookSignature = hookSignature;
+     const lastGood = this.slot.lastGood();
+     // Final frames too: an edit can break a working UI, and a render error that reaches the boundary remounts it with fresh state.
+-    if (preserve && lastGood && lastGood !== renderedComponent && !this.canRenderComponent(renderedComponent, streamingPartialFrame)) {
++    if (preserve && lastGood && lastGood !== renderedComponent && !this.canRenderComponent(renderedComponent, streamingPartialFrame, renderSerial)) {
++      // The slot now contains the old component; the rejected code cannot be deduplicated.
++      this.lastCompiledCode = "";
+       this.slot.restoreLastGood();
+       return;
+     }
+@@ -492,10 +489,13 @@ export class GenUIRenderer {
+       this.lastHookSignature = renderedHookSignature;
+     }
+     const renderContext = this.buildStreamingRenderContext(streamingPartialFrame);
++    // Classify the boundary by its own commit, not by the newest queued source.
++    let committed = false;
+     const onRenderError = (error: Error) => {
+       // A failed attempt must not reach the delayed `onRendered` paths; this is the only failure signal they read.
+       this.lastRenderedComponent = null;
+-      this.reportError(error, "render");
++      if (!committed) this.lastCompiledCode = "";
++      this.reportError(error, committed || renderSerial === undefined ? "interaction" : "render", renderSerial);
+       if (!preserve) return;
+       if (this.slot.lastGood() === renderedComponent || !this.restoreLastGood()) this.errorEpoch += 1;
+     };
+@@ -509,6 +509,7 @@ export class GenUIRenderer {
+           key: `render-notify:${this.renderRound}`,
+           onCommit: () => {
+             if (this.slot.current() === renderedComponent) {
++              committed = true;
+               this.lastRenderedComponent = renderedComponent;
+               this.slot.markRendered(renderedComponent);
+               if (preserve) this.lastGoodHookSignature = renderedHookSignature;

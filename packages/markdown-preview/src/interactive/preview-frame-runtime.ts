@@ -1,15 +1,14 @@
-import { refresh } from './refresh-runtime.js';
+import { GenUIRenderer } from 'partial-react';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
-import { isValidElementType } from 'react-is';
 import * as jsx from 'react/jsx-runtime';
 import * as jsxDev from 'react/jsx-dev-runtime';
 import * as Recharts from 'recharts';
 import * as ui from './ui4a-components.js';
 import { LaTeX, MathBlock } from './ui4a-visuals.js';
 import * as visuals from './ui4a-visuals.js';
-import { compilePreview } from './preview-compiler.js';
+import { previewCompiler } from './preview-compiler.js';
 
 const { LaTeX: _latex, MathBlock: _mathBlock, ...charts } = visuals;
 const modules = new Map<string, object>([
@@ -30,87 +29,78 @@ function loadModule(name: string): object {
   return dependency;
 }
 
+// Blob modules import dependencies through this local allowlist, never through the host or network.
+Object.defineProperty(globalThis, '__marPreviewModule', { value: loadModule });
+
 /** Compile and execute only in this opaque frame. The port grants no host operations. */
-function initialize(event: MessageEvent): void {
+async function initialize(event: MessageEvent): Promise<void> {
   if (event.source !== parent || event.ports.length !== 1) return;
   removeEventListener('message', initialize);
   const port = event.ports[0]!;
   const surface = document.getElementById('preview')!;
-  let lastCode: string | undefined;
-  let live = false;
+  let requested: { id: number; final: boolean } | undefined;
+  let revision: number | undefined;
+  let reportedRevision: number | undefined;
   let failed = false;
-  let applyingRevision = false;
-  let renderError = false;
   let lastHeight = 0;
-  let attempt = 0;
-  const root = ReactDOMClient.createRoot(surface, {
-    onCaughtError: () => {},
-    onUncaughtError: fail
-  });
   const reportSize = () => {
-    const height = Math.ceil(surface.getBoundingClientRect().height);
-    if (live && height !== lastHeight) {
+    if (failed || revision === undefined) return;
+    // Measure actual boxes on first reveal, not the space left by an empty wrapper's margin.
+    if (reportedRevision === undefined) {
+      if (surface.getBoundingClientRect().height <= 0) return;
+      const content = document.createRange();
+      content.selectNodeContents(surface);
+      if (
+        !Array.from(content.getClientRects()).some(({ width, height }) => width > 0 && height > 0)
+      )
+        return;
+      firstFrameObserver.disconnect();
+    }
+    const height = Math.ceil(document.body.getBoundingClientRect().height);
+    if (reportedRevision !== revision) {
+      reportedRevision = revision;
+      lastHeight = height;
+      port.postMessage({ kind: 'rendered', height, revision });
+    } else if (height !== lastHeight) {
       lastHeight = height;
       port.postMessage({ kind: 'size', height });
     }
   };
   const observer = new ResizeObserver(reportSize);
   observer.observe(surface);
+  // An internal React update can replace whitespace with content without changing the frame size.
+  const firstFrameObserver = new MutationObserver(reportSize);
+  firstFrameObserver.observe(surface, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true
+  });
   function fail(): void {
     if (failed) return;
     failed = true;
     observer.disconnect();
+    firstFrameObserver.disconnect();
     port.postMessage({ kind: 'failed' });
     port.close();
   }
-  function render(compiled: string, reset = false) {
-    const exports: { default?: unknown } = {};
-    const registrations = new Map<string, unknown>();
-    new Function('require', 'exports', '$RefreshReg$', '$RefreshSig$', compiled)(
-      loadModule,
-      exports,
-      (type: unknown, id: string) => registrations.set(id, type),
-      refresh.createSignatureFunctionForTransform
-    );
-    if (
-      (typeof exports.default !== 'function' && typeof exports.default !== 'object') ||
-      !isValidElementType(exports.default)
-    )
-      throw new Error('Expected a React component');
-    const App = exports.default as React.ComponentType;
-    for (const [id, type] of registrations) if (type !== App) refresh.register(type, id);
-    refresh.register(App, 'preview:default');
-    if (reset) attempt++;
-    renderError = false;
-    applyingRevision = true;
-    try {
-      // Refresh preserves compatible Hook state. A tripped boundary needs a fresh subtree.
-      ReactDOM.flushSync(() => {
-        refresh.performReactRefresh();
-      });
-      ReactDOM.flushSync(() => {
-        root.render(React.createElement(Boundary, { key: attempt }, React.createElement(App)));
-      });
-    } finally {
-      applyingRevision = false;
+  const renderer = await GenUIRenderer.create(surface, {
+    compiler: previewCompiler,
+    sourceMap: false,
+    synthesizeDefaultExport: false,
+    preserveStateOnUpdate: true,
+    callbacks: {
+      onRendered(_component, _source, id) {
+        if (failed || id === undefined) return;
+        revision = id;
+        reportSize();
+      },
+      onError(_error, phase, id) {
+        // Interactions belong to the displayed component, even if a newer source failed to apply.
+        if (phase === 'interaction' || (requested?.final && requested.id === id)) fail();
+      }
     }
-    if (renderError) throw new Error('Preview render failed');
-  }
-  class Boundary extends React.Component<React.PropsWithChildren, { error: boolean }> {
-    state = { error: false };
-    static getDerivedStateFromError(): { error: boolean } {
-      return { error: true };
-    }
-    componentDidCatch(): void {
-      // Only errors reaching our boundary can fail the fence. A source revision can restore
-      // its predecessor; a later interaction error has no new revision to roll back.
-      if (applyingRevision) renderError = true;
-      else fail();
-    }
-    render() {
-      return this.state.error ? null : this.props.children;
-    }
-  }
+  });
   addEventListener('error', fail);
   addEventListener('unhandledrejection', fail);
 
@@ -127,32 +117,16 @@ function initialize(event: MessageEvent): void {
       return;
     }
     if (data?.kind !== 'source' || typeof data.source !== 'string') return;
-    try {
-      const compiled = compilePreview(data.source, data.final === true);
-      if (compiled !== lastCode) {
-        render(compiled);
-        lastCode = compiled;
-      }
-      live = true;
-      port.postMessage({
-        kind: 'rendered',
-        height: Math.ceil(surface.getBoundingClientRect().height),
-        revision: data.revision
-      });
-    } catch {
-      if (data.final === true) fail();
-      else if (renderError && lastCode !== undefined) {
-        // Refresh resolves old registered functions to the failed revision too. Re-register
-        // the last usable module before remounting the subtree that React discarded.
-        try {
-          render(lastCode, true);
-        } catch {
-          fail();
-        }
-      } else if (renderError) {
-        attempt++;
-        renderError = false;
-      }
+    requested = { id: data.revision, final: data.final === true };
+    if (requested.final) {
+      renderer.finish(data.source, requested.id);
+    } else {
+      // Markdown-it supplies a newline at the end of each open snapshot. Feed only
+      // the actual appended text to the renderer, not a synthetic line per update.
+      const source = data.source.trimEnd();
+      const previous = renderer.getCurrentBuffer();
+      if (!source.startsWith(previous)) renderer.clear({ preserveVisualState: true });
+      renderer.pushCode(source.slice(renderer.getCurrentBuffer().length), requested.id);
     }
   };
   port.postMessage({ kind: 'started' });

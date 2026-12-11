@@ -1,57 +1,27 @@
 import { transform } from '@babel/standalone';
-import refresh from 'react-refresh/babel';
-import ts from 'typescript';
+import type { TsxCompiler } from 'partial-react/compiler';
+import { completePartialTsx } from 'partial-tsx';
 
-/** Repair only missing closing delimiters at EOF. Final source is never rewritten. */
-function completeTail(source: string): string {
-  const tree = ts.createSourceFile(
-    'preview.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TSX
-  );
-  const closing: string[] = [];
-  function visit(node: ts.Node): void {
-    if (node.end !== source.length) return;
-    node.forEachChild(visit);
-    if (ts.isJsxElement(node) && node.closingElement.pos === node.closingElement.end) {
-      const opener = node.openingElement;
-      if (source[opener.end - 1] === '>') closing.push(`</${opener.tagName.getText(tree)}>`);
-    } else if (ts.isJsxFragment(node) && node.closingFragment.pos === node.closingFragment.end) {
-      closing.push('</>');
-    } else if (ts.isParenthesizedExpression(node) && source[node.end - 1] !== ')') {
-      closing.push(')');
-    } else if (ts.isBlock(node) && source[node.end - 1] !== '}') {
-      closing.push('\n}');
-    }
-  }
-  tree.forEachChild(visit);
-  return source + closing.join('');
-}
-
-export function compilePreview(source: string, final: boolean): string {
-  if (source.length > 48_000) throw new Error('Preview source exceeds its size limit');
-  const compile = (text: string) =>
-    transform(text, {
+/** Adapt partial-react to the sandbox's bundled compiler and fixed module allowlist. */
+export const previewCompiler: TsxCompiler = {
+  async compile(input, { partial, previousCode } = {}) {
+    if (input.length > 48_000) throw new Error('Preview source exceeds its size limit');
+    // Only complete an open prefix. Closed source is compiled exactly as written.
+    const source = partial ? completePartialTsx(input, { mode: 'streaming' }) : input;
+    const compiled = transform(source, {
       filename: 'preview.tsx',
-      envName: 'development',
       babelrc: false,
       configFile: false,
       presets: ['typescript', ['react', { runtime: 'automatic' }]],
-      plugins: [
-        ['transform-modules-commonjs', { allowTopLevelThis: false }],
-        [refresh, { emitFullSignatures: true }]
-      ],
+      plugins: [['transform-modules-commonjs', { allowTopLevelThis: false }]],
       sourceType: 'module',
       comments: false
     }).code!;
-  try {
-    return compile(source);
-  } catch (error) {
-    if (final) throw error;
-    const completed = completeTail(source.trimEnd());
-    if (completed === source.trimEnd()) throw error;
-    return compile(completed);
+    const code = `const exports = {};
+((require, exports) => {
+${compiled}
+})(globalThis.__marPreviewModule, exports);
+export default exports.default;`;
+    return { code, source, changed: code !== previousCode };
   }
-}
+};

@@ -31,6 +31,15 @@
       const original = 'const before = 1;';
       const updated = 'const after = 2;';
       const query = new URLSearchParams(location.search);
+      const chartStyle = query.has('chart-style');
+      if (chartStyle) {
+        await import('/packages/web-core/src/styles/theme.css');
+        document.documentElement.classList.add('console-ui');
+        document.documentElement.dataset.theme =
+          query.get('theme') === 'dark' ? 'dark' : 'daylight';
+        document.body.style.background = 'var(--mar-conversation-canvas)';
+        document.body.style.color = 'var(--mar-text-primary)';
+      }
       const minimapSample = query.get('minimap');
       const literalSample = '<b>literal</b> & text';
       const minimapFixture =
@@ -118,12 +127,20 @@
         reactStart + '<p>{(console.info("Streaming render error"), previewLabel())}</p>';
       const chart = [
         'import { useState } from "react";',
-        'import { ChartContainer, BarChart, Bar, XAxis, YAxis } from "$ui4a/ui/charts";',
+        'import { Badge, Button, Card } from "$ui4a/ui";',
+        'import { ChartContainer, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip } from "$ui4a/ui/charts";',
         'import { MathBlock } from "$ui4a/ui/katex";',
         'export default function App() {',
         ' const [v, setV] = useState(2);',
-        ' return <><label>Multiplier <input type="range" min="0" max="10" value={v} onChange={e => setV(+e.currentTarget.value)} /></label><output>{v * 5}</output>',
-        ' <MathBlock value="y=5x"/><ChartContainer height={160}><BarChart data={[{name:"A", y:v * 5}, {name:"B",y:12}]}><XAxis dataKey="name"/><YAxis/><Bar dataKey="y" /></BarChart></ChartContainer></>;',
+        ...(chartStyle
+          ? [
+              ' return <><Card aria-label="Chart options"><Badge>Estimate</Badge><h2>Review cost</h2><Button onClick={() => setV(2)}>Reset</Button></Card>',
+              ' <ChartContainer height={190}><BarChart data={[{name:"Draft", y:v * 5, other:6}, {name:"Review", y:12, other:8}]}><CartesianGrid/><XAxis dataKey="name"/><YAxis/><Tooltip/><Bar dataKey="y" name="Current"/><Bar dataKey="other" name="Previous" fill="#a06047" radius={0}/></BarChart></ChartContainer></>;'
+            ]
+          : [
+              ' return <><label>Multiplier <input type="range" min="0" max="10" value={v} onChange={e => setV(+e.currentTarget.value)} /></label><output>{v * 5}</output>',
+              ' <MathBlock value="y=5x"/><ChartContainer height={160}><BarChart data={[{name:"A", y:v * 5}, {name:"B",y:12}]}><XAxis dataKey="name"/><YAxis/><Bar dataKey="y" /></BarChart></ChartContainer></>;'
+            ]),
         '}'
       ].join('\n');
       const invalid = [
@@ -188,7 +205,8 @@
               query.has('math-reply') ||
               query.has('react-stream')
           );
-          const darkDiagrams = ref(false);
+          const darkDiagrams = ref(chartStyle && query.get('theme') === 'dark');
+          const chartPaletteKey = ref(0);
           const richContent = ref(
             query.has('markdown-diff')
               ? '```diff\n-old\n+new\n```'
@@ -374,6 +392,21 @@
               'Remove interactive preview'
             ),
             h('button', { onClick: () => (darkDiagrams.value = true) }, 'Use dark diagram palette'),
+            chartStyle
+              ? h(
+                  'button',
+                  {
+                    onClick: () => {
+                      document.documentElement.style.setProperty(
+                        '--mar-button-primary-bg',
+                        '#266b57'
+                      );
+                      chartPaletteKey.value++;
+                    }
+                  },
+                  'Use custom chart palette'
+                )
+              : null,
             h(
               'button',
               {
@@ -437,6 +470,7 @@
                   readOnlyPreview: query.has('read-only-react'),
                   streamingFences: streamingReply.value,
                   darkDiagrams: darkDiagrams.value,
+                  chartPaletteKey: chartPaletteKey.value,
                   tooltips: tooltipOwners[tooltipOwner.value],
                   labels: richLabels,
                   resolveFile: resolveRichFile,
