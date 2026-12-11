@@ -21,7 +21,8 @@ export const preparedExecutionSchema = z.object({
   dispatchHints: z
     .object({
       searchBackendAvailable: z.boolean().optional(),
-      browserUseEnabled: z.boolean().optional()
+      browserUseEnabled: z.boolean().optional(),
+      intelligentUi: z.boolean().optional()
     })
     .optional()
 });

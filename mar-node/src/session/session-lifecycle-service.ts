@@ -489,6 +489,7 @@ export class SessionLifecycleService {
               ...(input.personalInstructions === undefined
                 ? {}
                 : { personalInstructions: input.personalInstructions }),
+              __intelligentUi: input.__intelligentUi,
               [RUNNER_EXECUTION_CONTEXT]: executionContext,
               ...(input.computerUse === undefined ? {} : { computerUse: input.computerUse }),
               ...(input.attachmentIds === undefined ? {} : { attachmentIds: input.attachmentIds }),

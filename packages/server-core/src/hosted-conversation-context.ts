@@ -17,10 +17,11 @@ import { requestHostedConversationNode } from './hosted-http-support.js';
 
 interface HostedConversationContextDependencies {
   readonly searchBackendAvailable?: () => boolean;
+  readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly templates: Pick<ConversationTemplateService, 'assertCanUse' | 'runtimeContext'>;
   readonly models: Pick<MarAgentModelService, 'runtimeConfigurationsForUser' | 'runtimeForUser'>;
   readonly marAgentRuntimeModels?: Pick<MarAgentRuntimeModelService, 'prepare'>;
-  readonly nodeControl: HostedNodeControl;
+  readonly nodeControl: Pick<HostedNodeControl, 'requestHostedConversationNode'>;
 }
 
 interface ExistingConversationAuthorization {
@@ -83,7 +84,7 @@ async function authorizeHostedBinding(
 }
 
 async function readBoundHostedSnapshot(
-  nodeControl: HostedNodeControl,
+  nodeControl: HostedConversationContextDependencies['nodeControl'],
   actor: CurrentUserSession,
   { probe, template }: AuthorizedHostedBinding,
   preparedExecution: PreparedExecution
@@ -153,9 +154,16 @@ export async function prepareHostedMessageContext(
   );
   if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
     throw new Error('MAR_AGENT_MODEL_DISABLED');
+  const preparedExecution = prepareHostedRuntimeResources(runtime);
+  if (input.intelligentUiEnabled !== undefined) {
+    preparedExecution.dispatchHints = {
+      ...preparedExecution.dispatchHints,
+      intelligentUi: await input.intelligentUiEnabled(actor.userId)
+    };
+  }
   return {
     templateId: conversation.templateId,
-    preparedExecution: prepareHostedRuntimeResources(runtime)
+    preparedExecution
   };
 }
 

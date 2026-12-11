@@ -265,6 +265,8 @@ const IMAGE_MODEL_PROVIDER_V43_SCHEMA = {
 const NOTIFICATION_PREFERENCES_COLUMN =
   'ALTER TABLE users ADD COLUMN notification_preferences json DEFAULT NULL';
 const WORKBENCH_NOTES_COLUMN = 'ALTER TABLE users ADD COLUMN workbench_notes json DEFAULT NULL';
+const INTELLIGENT_UI_COLUMN =
+  'ALTER TABLE users ADD COLUMN intelligent_ui_enabled tinyint(1) NOT NULL DEFAULT 1';
 const NODE_IDLE_UPGRADE_COLUMN_SQL =
   "ALTER TABLE nodes ADD COLUMN idle_upgrade_enabled tinyint(1) NOT NULL DEFAULT '1'";
 const NODE_UPGRADE_ATTEMPTS_SQL = `CREATE TABLE \`node_upgrade_attempts\` (
@@ -289,6 +291,10 @@ const USERS_SCHEMA_V44 = CORE_MYSQL_SCHEMA_V19['users']!.replace(
 const USERS_SCHEMA_V46 = USERS_SCHEMA_V44.replace(
   '  PRIMARY KEY',
   '  `workbench_notes` json DEFAULT NULL,\n  PRIMARY KEY'
+);
+const USERS_SCHEMA_V50 = USERS_SCHEMA_V46.replace(
+  '  PRIMARY KEY',
+  "  `intelligent_ui_enabled` tinyint(1) NOT NULL DEFAULT '1',\n  PRIMARY KEY"
 );
 
 export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
@@ -320,7 +326,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
         )
     )
     .join('\n'),
-  users: USERS_SCHEMA_V46,
+  users: USERS_SCHEMA_V50,
   model_usage_records: MODEL_USAGE_CURRENT_SQL,
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
   ...MYSQL_WEB_PUSH_SCHEMA,
@@ -979,6 +985,18 @@ export const CORE_MYSQL_MIGRATIONS = [
         automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL,
         scheduled_task_index: AUTOMATION_INDEX_CURRENT_SQL
       });
+    }
+  },
+  {
+    version: 50,
+    name: 'intelligent_ui_preference',
+    checksum: createHash('sha256').update(INTELLIGENT_UI_COLUMN).digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [rows] = (await connection.execute(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='intelligent_ui_enabled'"
+      )) as [readonly Record<string, unknown>[], unknown];
+      if (rows.length === 0) await connection.execute(INTELLIGENT_UI_COLUMN);
+      await validateMysqlSchema(connection, { users: USERS_SCHEMA_V50 });
     }
   }
 ] as const;

@@ -3,6 +3,7 @@ import {
   runServerMysqlMigrations,
   SERVER_MIGRATION_LEDGER_SQL
 } from '../../src/mysql-migrations.js';
+import { CORE_MYSQL_MIGRATIONS, validateCoreMysqlDatabase } from '../../src/mysql-schema.js';
 import type {
   MysqlMigration,
   MysqlMigrationConnection,
@@ -296,6 +297,19 @@ function legacyHistory(): HistoryInput[] {
 }
 
 describe('server MySQL migration contract', () => {
+  it('accepts the shipped Core catalog at startup', async () => {
+    const stopBeforeSql = new Error('stop before SQL');
+    const getConnection = vi.fn().mockRejectedValue(stopBeforeSql);
+
+    await expect(
+      runServerMysqlMigrations(
+        { getConnection },
+        { edition: 'personal', core: CORE_MYSQL_MIGRATIONS, validate: validateCoreMysqlDatabase }
+      )
+    ).rejects.toBe(stopBeforeSql);
+    expect(getConnection).toHaveBeenCalledOnce();
+  });
+
   it('validates an invalid catalog before opening a connection', async () => {
     const database = createDatabase({ tables: [] });
     const plan = createPlan(database, { edition: 'personal', core: [] });

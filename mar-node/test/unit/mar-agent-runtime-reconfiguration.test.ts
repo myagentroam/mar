@@ -31,6 +31,7 @@ it.each([
   'catalog',
   'instructions',
   'clear instructions',
+  'Intelligent UI',
   'credential kind',
   'model update failure',
   'host environment',
@@ -113,6 +114,7 @@ it.each([
     const hosts: LocalAgentHost[] = [];
     const failures: Array<Extract<AgentEvent, { type: 'tool.failed' }>> = [];
     const hostInstructions: string[] = [];
+    const presentation: Array<{ operation: string | undefined; content: string }> = [];
     const instructionUpdates: Array<string | undefined> = [];
     const usedModels: string[] = [];
     const usedNames: string[] = [];
@@ -197,6 +199,13 @@ it.each([
                 ? ''
                 : (instruction?.content ?? '')
             );
+            const reply = request.messages
+              .filter((message) => message.contextualBlock?.id === 'mar.node.intelligent-ui')
+              .at(-1);
+            presentation.push({
+              operation: reply?.contextualBlock?.operation,
+              content: reply?.content ?? ''
+            });
             usedModels.push(model.id);
             usedNames.push(model.name);
             if (phase === 0 && round++ === 0) {
@@ -368,6 +377,7 @@ observe.text("retained fixture result");`
       model,
       models: [model],
       personalInstructions: 'ORIGINAL_HOST_INSTRUCTION',
+      intelligentUi: change === 'Intelligent UI',
       effort: '',
       mode: 'run',
       mcpServers: firstMcp,
@@ -541,7 +551,7 @@ observe.text("retained fixture result");`
             }
           : {})
       };
-      await run(continuation);
+      await run({ ...continuation, intelligentUi: false });
       if (change === 'model update failure') {
         expect(createAgent).toHaveBeenCalledOnce();
         expect(emitRun.mock.calls.filter((args) => args[1] === 'run.failed')).toHaveLength(1);
@@ -590,6 +600,20 @@ observe.text("retained fixture result");`
         expect(hostInstructions.at(-1)).not.toContain('ORIGINAL_HOST_INSTRUCTION');
       } else if (change === 'clear instructions') {
         expect(hostInstructions.at(-1)).not.toContain('ORIGINAL_HOST_INSTRUCTION');
+      } else if (change === 'Intelligent UI') {
+        expect(presentation[0]?.content).toContain('In your final reply');
+        expect(presentation.at(-1)?.operation).toBe('remove');
+        expect(presentation.at(-1)?.content).not.toContain('In your final reply');
+        await run({ ...continuation, runId: 'third', intelligentUi: true });
+        expect(presentation.at(-1)?.content).toContain('In your final reply');
+        expect(
+          hostInstructions.every(
+            (text) =>
+              text.includes('ORIGINAL_HOST_INSTRUCTION') && !text.includes('In your final reply')
+          )
+        ).toBe(true);
+        expect(instructionUpdates).toEqual([]);
+        expect(createAgent).toHaveBeenCalledOnce();
       }
       if (change === 'credential kind') {
         phase = 2;

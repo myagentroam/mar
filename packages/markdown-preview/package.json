@@ -13,6 +13,7 @@
   "dependencies": {
     "@myagentroam/mar-ui": "workspace:*",
     "dompurify": "^3.5.0",
+    "katex": "^0.19.1",
     "markdown-it": "^15.0.3",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "^11.17.1"

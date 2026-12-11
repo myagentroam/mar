@@ -52,7 +52,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (path === '/api/auth/preferences/browser-use') return { enabled: true } as T;
   if (
     path === '/api/notifications/preferences' ||
-    path === '/api/auth/preferences/browser-settings'
+    path === '/api/auth/preferences/browser-settings' ||
+    path === '/api/auth/preferences/intelligent-ui'
   )
     return browserSettingsHttp.request<T>(path, init);
   if (path.startsWith('/api/me/usage/records?'))

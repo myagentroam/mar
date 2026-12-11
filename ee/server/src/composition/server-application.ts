@@ -17,6 +17,10 @@ import { createNodeControl } from './node-control-factory.js';
 import type { NodeControl } from '../node-control.js';
 import type { NodeRequestAuthorization } from '@myagentroam/server-core/node-access-contracts';
 import { registerAuthRoutes } from '../route/auth-routes.js';
+import {
+  IntelligentUiPreferenceStore,
+  registerIntelligentUiPreferenceRoutes
+} from '@myagentroam/server-core/intelligent-ui-preference';
 import { registerManagementRoutes } from '../route/management-routes.js';
 import { registerRealtimeRoutes } from '../route/realtime-routes.js';
 import { registerNodeRoutes } from '../route/node-routes.js';
@@ -147,6 +151,8 @@ export async function composeServerApplication(
 ): Promise<ServerComposition> {
   const database = storage.database;
   const mysqlPool = storage.pool;
+  const intelligentUiPreferences = new IntelligentUiPreferenceStore(mysqlPool);
+  const intelligentUiEnabled = (userId: number) => intelligentUiPreferences.enabled(userId);
   const now = options.now ?? Date.now;
   const webSearchEndpoint = quickStart
     ? (options.webSearchEndpoint ?? null)
@@ -488,6 +494,12 @@ export async function composeServerApplication(
       browserSettings: database,
       notifications
     });
+    registerIntelligentUiPreferenceRoutes({
+      app,
+      sessions: database,
+      store: intelligentUiPreferences,
+      publicOrigin
+    });
     registerManagementRoutes({
       app,
       database,
@@ -739,6 +751,7 @@ export async function composeServerApplication(
     });
     registerSessionRunRoutes({
       ...searchProjection,
+      intelligentUiEnabled,
       app,
       database,
       nodeControl,
@@ -811,6 +824,7 @@ export async function composeServerApplication(
     {
       registerHostedConversationRoutes({
         ...searchProjection,
+        intelligentUiEnabled,
         app,
         database,
         templates: conversationTemplates,

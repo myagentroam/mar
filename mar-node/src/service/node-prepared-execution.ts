@@ -19,10 +19,11 @@ export function projectPreparedExecution(
   prepared: PreparedExecution | undefined,
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
+  const { __intelligentUi: _untrustedIntelligentUi, ...operationInput } = body;
   const workspace = isWorkspaceSessionExecution(operation);
   const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
   const network = operation === 'agent.network';
-  if (!workspace && !hosted && !network) return body;
+  if (!workspace && !hosted && !network) return operationInput;
 
   // Flat resource names belong to domain inputs, never to untrusted operation data.
   const {
@@ -40,12 +41,21 @@ export function projectPreparedExecution(
     __marAgentRuntimeScopeId: _hostedScope,
     __searchBackendAvailable: _hostedSearch,
     ...input
-  } = body;
+  } = operationInput;
   const model = prepared?.model;
   const search = prepared?.dispatchHints?.searchBackendAvailable;
+  const intelligentUi = prepared?.dispatchHints?.intelligentUi;
+  const replyGuidance =
+    intelligentUi !== undefined &&
+    (operation === 'session.start' ||
+      operation === 'session.message' ||
+      operation === 'conversation.hosted.message')
+      ? { __intelligentUi: intelligentUi }
+      : {};
   if (hosted) {
     return {
       ...input,
+      ...replyGuidance,
       ...(model?.selected === undefined ? {} : { __marAgentModel: model.selected }),
       ...(model?.catalog === undefined ? {} : { __marAgentModels: model.catalog }),
       ...(model?.compact === undefined ? {} : { __marAgentCompact: model.compact }),
@@ -81,6 +91,7 @@ export function projectPreparedExecution(
   }
   return {
     ...input,
+    ...replyGuidance,
     ...modelResources,
     ...(operation === 'session.message' && prepared?.marctl !== undefined
       ? { [PREPARED_MARCTL_CREDENTIAL]: prepared.marctl }

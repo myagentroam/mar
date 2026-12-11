@@ -19,6 +19,7 @@ import {
   platformCliInvocation,
   runRunnerProbe
 } from '../../operational.js';
+import { withIntelligentUi } from '../intelligent-ui.js';
 
 export interface ClaudeCodeProbe {
   readonly available: boolean;
@@ -40,6 +41,28 @@ export interface ClaudeQueryInput {
   readonly environment?: Readonly<Record<string, string>>;
   readonly mcpServers?: NonNullable<Options['mcpServers']>;
   readonly personalInstructions?: string;
+  readonly intelligentUi?: boolean;
+}
+
+function claudePromptOptions({
+  personalInstructions,
+  intelligentUi
+}: Pick<ClaudeQueryInput, 'personalInstructions' | 'intelligentUi'>): Pick<
+  Options,
+  'systemPrompt' | 'extraArgs'
+> {
+  // Keep the existing preset selection. Intelligent UI alone appends to the SDK's minimal base.
+  if (personalInstructions !== undefined) {
+    return {
+      systemPrompt: {
+        type: 'preset',
+        preset: 'claude_code',
+        append: withIntelligentUi(personalInstructions, intelligentUi)
+      }
+    };
+  }
+  const guidance = withIntelligentUi(undefined, intelligentUi);
+  return guidance === undefined ? {} : { extraArgs: { 'append-system-prompt': guidance } };
 }
 
 /** Image blocks accepted by the Claude Agent SDK message input. */
@@ -114,15 +137,7 @@ export class ClaudeAgentSdkAdapter {
         // This is the SDK's documented API-side public summary mode. We never
         // enable or forward raw thinking deltas to the Workbench.
         settings: { showThinkingSummaries: true },
-        ...(input.personalInstructions === undefined
-          ? {}
-          : {
-              systemPrompt: {
-                type: 'preset' as const,
-                preset: 'claude_code' as const,
-                append: input.personalInstructions
-              }
-            }),
+        ...claudePromptOptions(input),
         abortController,
         canUseTool: input.onPermission,
         ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers })

@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 ---
 
 # Conversations, Tools, and Notifications
@@ -10,6 +10,10 @@ In regular Workspace sessions, website links and authorized HTML/HTM file links 
 Local Markdown links in agent replies open the [file preview](files.md). Add `#L29` to jump to a line or a heading fragment such as `#test-results` for the heading “Test Results.” Unicode headings are supported. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in the companion file window.
 
 A fragment such as `#test-results` without a file path jumps within the current Markdown message only.
+
+**Settings → Appearance → Intelligent UI** is on by default and guides new replies in workspace and hosted conversations. Turning it off stops adding guidance to new replies without affecting existing messages or Mermaid and Math previews.
+
+In Agent replies, `mermaid` and `math` fences preview automatically when the reply stops streaming. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Diagrams and formulas appear directly in the reply without their own copy button. Copy the whole reply to get the original source. If a preview fails, the code remains visible.
 
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 

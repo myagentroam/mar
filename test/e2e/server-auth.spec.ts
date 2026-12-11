@@ -23,8 +23,10 @@ import {
 import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
 import {
   CORE_MYSQL_MIGRATIONS,
+  CORE_MYSQL_SCHEMA,
   CORE_MYSQL_SCHEMA_V9
 } from '../../packages/server-core/src/mysql-schema.js';
+import { IntelligentUiPreferenceStore } from '../../packages/server-core/src/intelligent-ui-preference.js';
 import { validateMysqlSchema } from '../../packages/server-core/src/mysql-schema-support.js';
 import { hashPassword, INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import {
@@ -44,6 +46,45 @@ import {
 } from './support/playwright-test-license.js';
 
 const HISTORICAL_INITIAL_PASSWORD = 'mar102030';
+
+test('Intelligent UI defaults on after a MySQL upgrade and persists per account', async () => {
+  const runId = process.env['MAR_TEST_RUN_ID'];
+  if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
+  const target = resolvePlaywrightTestDatabase(`${runId}-intelligent-ui`);
+  await createPlaywrightTestDatabase(target);
+  const pool = createMysqlPool({ url: target.databaseUrl });
+  try {
+    // Preserve the pre-feature users table without running unrelated historical migrations.
+    const users = CORE_MYSQL_SCHEMA['users']!.replace(/^.*`intelligent_ui_enabled`.*\n/mu, '');
+    await pool.execute(users);
+    await pool.execute(
+      `INSERT INTO users
+       (id,username,password_hash,must_change_password,enabled,is_fixed_admin,created_at,updated_at)
+       VALUES (1,'existing-user','test',FALSE,TRUE,FALSE,1,1),
+              (2,'another-user','test',FALSE,TRUE,FALSE,1,1)`
+    );
+    const migration = CORE_MYSQL_MIGRATIONS.find(
+      ({ name }) => name === 'intelligent_ui_preference'
+    )!;
+    const connection = await pool.getConnection();
+    try {
+      await migration.up(connection);
+      const store = new IntelligentUiPreferenceStore(pool);
+      expect(await store.enabled(1)).toBe(true);
+      await store.setEnabled(1, false);
+      await migration.up(connection);
+      expect(await store.enabled(1)).toBe(false);
+      expect(await store.enabled(2)).toBe(true);
+      await store.setEnabled(1, true);
+      expect(await store.enabled(1)).toBe(true);
+    } finally {
+      connection.release();
+    }
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
 
 const HISTORICAL_CORE_SCHEMA_V14 = {
   ...CORE_MYSQL_SCHEMA_V9,
@@ -808,6 +849,24 @@ test('The product stack covers authentication, License activation, and enterpris
       cookie: String(changed.headers['set-cookie']).split(';')[0]!,
       'x-csrf-token': changed.json().csrfToken as string
     };
+    const intelligentUi = '/api/auth/preferences/intelligent-ui';
+    expect((await app.inject({ url: intelligentUi, headers })).json()).toEqual({ enabled: true });
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: intelligentUi,
+          headers,
+          payload: { enabled: false }
+        })
+      ).statusCode
+    ).toBe(204);
+    expect((await app.inject({ url: intelligentUi, headers })).json()).toEqual({ enabled: false });
+    expect(
+      (await app.inject({ method: 'PUT', url: intelligentUi, headers, payload: { enabled: true } }))
+        .statusCode
+    ).toBe(204);
+    expect((await app.inject({ url: intelligentUi, headers })).json()).toEqual({ enabled: true });
     const imported = await app.inject({
       method: 'POST',
       url: '/api/license/import',

@@ -549,6 +549,9 @@ export class SessionMessageService {
             collaborationMode: planActive ? 'plan' : 'default',
             secretEnvironment,
             ...(personalInstructions === undefined ? {} : { personalInstructions }),
+            ...(typeof input.__intelligentUi === 'boolean'
+              ? { intelligentUi: input.__intelligentUi }
+              : {}),
             ...(input.computerUse === undefined ? {} : { computerUse: input.computerUse }),
             ...(goal === undefined || stoppedGuidance ? {} : { goal }),
             ...(runner.serviceTier() === 'fast' ? { serviceTier: 'fast' } : {})

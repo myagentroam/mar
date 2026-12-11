@@ -452,6 +452,7 @@ export class MarAgentManagedRunController {
       ...(typeof payload.externalSessionId === 'string'
         ? { externalSessionId: payload.externalSessionId }
         : {}),
+      intelligentUi: payload.intelligentUi,
       ...(typeof payload.personalInstructions === 'string'
         ? { personalInstructions: payload.personalInstructions }
         : {}),
@@ -497,6 +498,7 @@ export class MarAgentManagedRunController {
     secretEnvironment?: Readonly<Record<string, string>>;
     externalSessionId?: string;
     personalInstructions?: string;
+    intelligentUi?: unknown;
     mcpServers: readonly import('../../mcp/model.js').ResolvedMcpServer[];
     images: readonly { name: string; mimeType: string; dataBase64: string }[];
     clientMessageId?: string;

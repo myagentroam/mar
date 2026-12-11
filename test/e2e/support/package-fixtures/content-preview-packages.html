@@ -63,9 +63,36 @@
         '',
         '[Unsafe link](javascript:void%280%29)',
         '',
-        '```mermaid',
+        '~~~Mermaid',
         'graph TD',
         '  Start --> Finish',
+        '~~~'
+      ].join('\n');
+      const mathReply = [
+        'Plain text: $HOME and $12.50, not $x^2$.',
+        '',
+        '~~~MATH',
+        String.raw`\frac{1}{2}`,
+        '~~~',
+        '',
+        '```math',
+        String.raw`\frac{missing}`,
+        '```',
+        '',
+        '```math',
+        String.raw`$$ \begin{pmatrix} a & b \\ c & d \end{pmatrix} $$`,
+        '```',
+        '',
+        '```math',
+        String.raw`\[ \sqrt{2} \]`,
+        '```',
+        '',
+        '```math',
+        String.raw`\href{https://example.com/}{Link}`,
+        '```',
+        '',
+        '```math',
+        String.raw`\rule{40em}{0.2em}`,
         '```'
       ].join('\n');
       createApp({
@@ -80,6 +107,15 @@
           const tooltipOwner = ref('first');
           const tooltipRemoved = ref('');
           const imageOwner = ref('first');
+          const streamingReply = ref(query.has('streaming-mermaid') || query.has('math-reply'));
+          const darkDiagrams = ref(false);
+          const richContent = ref(
+            query.has('markdown-diff')
+              ? '```diff\n-old\n+new\n```'
+              : query.has('math-reply')
+                ? `${content}\n\n${mathReply}`
+                : content
+          );
           let finishOriginalImage;
           const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;
           const model = projectCodeDiff({ text, afterText: updated });
@@ -120,6 +156,8 @@
             codeBlock: 'Code block',
             copyCode: 'Copy code',
             copiedCode: 'Copied',
+            diagramPreview: 'Mermaid diagram',
+            mathPreview: 'Math formula',
             imageAttachment: 'Image',
             enlarge: (name) => `Enlarge ${name}`
           };
@@ -146,6 +184,16 @@
             h('button', { onClick: () => (imageOwner.value = 'second') }, 'Switch image observer'),
             h('button', { onClick: () => finishOriginalImage?.() }, 'Finish original image'),
             h('button', { onClick: () => (imageOwner.value = 'none') }, 'Remove image observer'),
+            h('button', { onClick: () => (streamingReply.value = false) }, 'Finish reply'),
+            h('button', { onClick: () => (darkDiagrams.value = true) }, 'Use dark diagram palette'),
+            h(
+              'button',
+              {
+                onClick: () =>
+                  (richContent.value = `\`\`\`mermaid\nInvalid diagram\n\`\`\`\n\n${content.replace('Finish', 'Next')}`)
+              },
+              'Replace diagrams'
+            ),
             h('output', { id: 'tooltip-removed' }, tooltipRemoved.value),
             h('output', { id: 'source-value' }, code.value),
             h('div', { id: 'editor' }, [
@@ -190,7 +238,9 @@
             ]),
             h('section', { id: 'rich' }, [
               h(RichMarkdownPreview, {
-                content: query.has('markdown-diff') ? '```diff\n-old\n+new\n```' : content,
+                content: richContent.value,
+                previewFences: !streamingReply.value,
+                darkDiagrams: darkDiagrams.value,
                 tooltips: tooltipOwners[tooltipOwner.value],
                 labels: richLabels,
                 resolveFile: resolveRichFile,

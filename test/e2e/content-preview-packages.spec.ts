@@ -7,6 +7,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/code-editor/src/util/code-diff.ts
 // @test-covers packages/markdown-preview/src/MarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+// @test-covers packages/markdown-preview/src/util/markdown-math.ts
 
 const entry = 'package-fixtures/content-preview-packages.html';
 const requireFromConsumer = createRequire(
@@ -172,5 +173,106 @@ test('Both Markdown views share safe rendering and leave file activation to the 
   }
   await expect(page.locator('#render-status')).toHaveText('ready');
   await expect(document.locator('.markdown-mermaid svg')).toBeVisible();
-  await expect(rich.locator('pre > code')).toContainText('Start --> Finish');
+  await expect(rich.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(rich.locator('pre > code')).toBeHidden();
+});
+
+test('Mermaid replies keep source during streaming and when rendering fails', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?streaming-mermaid`);
+  const rich = page.locator('#rich');
+  await expect(rich.locator('pre > code')).toBeVisible();
+  await expect(rich.getByRole('button', { name: 'Copy code' })).toBeVisible();
+  await expect(rich.locator('.markdown-mermaid svg')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Finish reply' }).click();
+  await expect(rich.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
+  await expect(rich.locator('[data-code-block]')).toHaveCSS('border-top-width', '0px');
+
+  await page.getByRole('button', { name: 'Replace diagrams' }).click();
+  await expect(rich.locator('.markdown-mermaid svg')).toHaveCount(1);
+  await expect(rich.locator('.markdown-mermaid svg')).toContainText('Next');
+  await expect(rich.locator('pre > code').filter({ hasText: 'Invalid diagram' })).toBeVisible();
+});
+
+test('Math replies embed explicit formulas without code controls and keep invalid source readable', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}${entry}?math-reply`);
+  const reply = page.locator('#rich');
+  const fraction = reply.locator('[data-code-block]').filter({ hasText: String.raw`\frac{1}{2}` });
+  const source = fraction.locator('pre');
+  await expect(source).toBeVisible();
+  await expect(reply.locator('math')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Finish reply' }).click();
+  await expect(fraction.locator('math mfrac')).toHaveCount(1);
+  await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(fraction.locator('.markdown-math')).toBeVisible();
+  await expect(source).toBeHidden();
+  await expect(fraction.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
+  await expect(fraction).toHaveCSS('border-top-width', '0px');
+  await expect(fraction).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(reply.locator('math mtable')).toHaveCount(1);
+  await expect(reply.locator('math msqrt')).toHaveCount(1);
+  const invalid = reply
+    .locator('[data-code-block]')
+    .filter({ hasText: String.raw`\frac{missing}` });
+  await expect(invalid.locator('pre')).toBeVisible();
+  await expect(invalid.getByRole('button', { name: 'Copy code' })).toBeVisible();
+  await expect(reply.locator('a[href="https://example.com/"]')).toHaveCount(0);
+  await expect(reply.getByText('Plain text: $HOME and $12.50, not $x^2$.')).toBeVisible();
+  const wideMath = reply
+    .locator('[data-code-block]')
+    .filter({ hasText: String.raw`\rule{40em}{0.2em}` })
+    .locator('.markdown-math');
+  expect(await wideMath.evaluate((node) => node.scrollWidth)).toBeGreaterThan(390);
+  expect(await wideMath.evaluate((node) => node.clientWidth)).toBeLessThan(390);
+  await wideMath.evaluate((node) => (node.scrollLeft = 100));
+  const diagram = reply.locator('.markdown-mermaid .node rect').first();
+  const lightFill = await diagram.evaluate((node) => getComputedStyle(node).fill);
+  await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+  await expect(diagram).not.toHaveCSS('fill', lightFill);
+  expect(await wideMath.evaluate((node) => node.scrollLeft)).toBe(100);
+});
+
+test('Wide formulas are reachable and scrollable by keyboard on narrow screens', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}${entry}?math-reply`);
+  await page.getByRole('button', { name: 'Finish reply' }).click();
+  const reply = page.locator('#rich');
+  const wide = reply
+    .locator('[data-code-block]')
+    .filter({ hasText: String.raw`\rule{40em}{0.2em}` })
+    .locator('.markdown-math');
+  await expect(wide).toBeVisible();
+  const invalid = reply
+    .locator('[data-code-block]')
+    .filter({ hasText: String.raw`\frac{missing}` });
+  await invalid.getByRole('button', { name: 'Copy code' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(wide).toBeFocused();
+  await expect(wide).toHaveAccessibleName('Math formula');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => wide.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1400, height: 844 });
+  await expect(reply.getByRole('group', { name: 'Math formula' })).toHaveCount(0);
+});
+
+test('Dark reply diagrams do not change the palette of file previews', async ({ page }) => {
+  await page.goto(fixture.url + entry);
+  const documentNode = page.locator('#document .markdown-mermaid .node rect').first();
+  const richNode = page.locator('#rich .markdown-mermaid .node rect').first();
+  const lightFill = await documentNode.evaluate((node) => getComputedStyle(node).fill);
+  await expect(richNode).toHaveCSS('fill', lightFill);
+  await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+  await expect(richNode).not.toHaveCSS('fill', lightFill);
+  await expect(documentNode).toHaveCSS('fill', lightFill);
+  await expect(page.locator('#rich .markdown-mermaid')).toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)'
+  );
 });

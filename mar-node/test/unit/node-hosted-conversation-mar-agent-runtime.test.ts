@@ -213,6 +213,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       modelId: 'model-1',
       models: [model],
       systemInstruction: 'Use the hosted template.',
+      intelligentUi: true,
       homeDirectory: '/private/home',
       workspaceDirectory: '/private/work',
       temporaryDirectory: '/private/tmp/run-1',
@@ -245,6 +246,7 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(createAgent).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
+        systemInstruction: 'Use the hosted template.',
         models: [
           expect.objectContaining({
             id: 'model-1',
@@ -259,7 +261,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         (await source.resolve({ signal: new AbortController().signal })).extensions.map(
           (extension) => extension.id
         )
-      ).toContain('mar.node.file-links');
+      ).toEqual(expect.arrayContaining(['mar.node.file-links', 'mar.node.intelligent-ui']));
     }
     expect(reopenedSession.run).toHaveBeenCalledWith({
       prompt: 'Create a report.',

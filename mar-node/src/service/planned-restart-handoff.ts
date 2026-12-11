@@ -32,6 +32,7 @@ const messageSchema = z
     attachments: z.array(attachmentSchema).max(5),
     execution: restartExecutionSchema.optional(),
     immediate: z.boolean(),
+    intelligentUi: z.boolean().optional(),
     suppressNotifications: z.boolean().optional()
   })
   .strict();
@@ -260,18 +261,25 @@ export class PlannedRestartHandoff {
         originatingUser: number | undefined,
         suppressNotifications: boolean | undefined,
         activeInput = false
-      ): RestartMessage => ({
-        id,
-        clientMessageId,
-        content: withoutAttachmentTags(content),
-        attachments,
-        execution: checkpoint(
-          captureRestartExecution(coordinator.pending(id), originatingUser),
-          activeInput
-        ),
-        immediate: coordinator.isImmediate(id),
-        ...(suppressNotifications === true ? { suppressNotifications: true } : {})
-      });
+      ): RestartMessage => {
+        const pendingInput = coordinator.pending(id);
+        return {
+          id,
+          clientMessageId,
+          content: withoutAttachmentTags(content),
+          attachments,
+          execution: checkpoint(
+            captureRestartExecution(pendingInput, originatingUser),
+            activeInput
+          ),
+          immediate: coordinator.isImmediate(id),
+          // Accepted inputs keep their preference snapshot across a planned restart.
+          ...(pendingInput?.intelligentUi === undefined
+            ? {}
+            : { intelligentUi: pendingInput.intelligentUi }),
+          ...(suppressNotifications === true ? { suppressNotifications: true } : {})
+        };
+      };
       const items = queue.itemIds.flatMap((id) => {
         if (coordinator.pending(id)?.goal !== undefined) return [];
         const item = runtime.getQueueItem(id)!;

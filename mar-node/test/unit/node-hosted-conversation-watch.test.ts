@@ -558,6 +558,37 @@ describe('Node hosted conversation watch', () => {
     expect(runInstruction).toContain('/generated_images');
   });
 
+  it.each([true, false])(
+    'uses Intelligent UI only on the hosted Run with preference %s',
+    async (enabled) => {
+      const fixture = await watchFixture();
+      try {
+        const conversationId = await createConversation(fixture);
+        expect(fixture.runtime.createSession.mock.calls[0]![0].systemInstruction).not.toContain(
+          'In your final reply'
+        );
+        await fixture.service.operations()['conversation.hosted.message']!({
+          conversationId,
+          clientMessageId: 'intelligent-ui',
+          prompt: 'Original user input.',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model],
+          __intelligentUi: enabled
+        });
+        const input = fixture.runtime.startRun.mock.calls[0]![0];
+        fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+        expect(input.userPrompt).toBe('Original user input.');
+        expect(input.systemInstruction).toContain('/generated_images');
+        expect(input.systemInstruction).not.toContain('In your final reply');
+        expect(input.intelligentUi === true).toBe(enabled);
+      } finally {
+        await fixture.service.dispose();
+        fixture.database.close();
+      }
+    }
+  );
+
   it('keeps snapshots, Watch and deletion available when the current model catalog is empty', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);

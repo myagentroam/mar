@@ -510,6 +510,11 @@
       "types": "./dist/notification-delivery-service.d.ts",
       "import": "./dist/notification-delivery-service.js"
     },
+    "./intelligent-ui-preference": {
+      "development": "./src/intelligent-ui-preference.ts",
+      "types": "./dist/intelligent-ui-preference.d.ts",
+      "import": "./dist/intelligent-ui-preference.js"
+    },
     "./notification-preferences": {
       "development": "./src/notification-preferences.ts",
       "types": "./dist/notification-preferences.d.ts",

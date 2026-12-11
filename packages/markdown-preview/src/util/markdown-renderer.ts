@@ -118,7 +118,3 @@ export function openMarkdownHeadingLink(event: MouseEvent, root: HTMLElement | u
   }
   return true;
 }
-
-export function sanitizeMarkdownDiagram(svg: string) {
-  return DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } });
-}

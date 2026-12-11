@@ -2,8 +2,9 @@
 import '@myagentroam/mar-ui/icon.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
-import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, watch } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
+import { loadMarkdownDiagramRenderer, mermaidCodeSelector } from './util/markdown-diagram.js';
 import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
@@ -22,6 +23,8 @@ defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   readonly content: string;
   readonly labels: RichMarkdownLabels;
+  readonly previewFences?: boolean;
+  readonly darkDiagrams?: boolean;
   readonly readOnlyPreview?: boolean;
   readonly resolveFile?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
   readonly resolveLink?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
@@ -331,6 +334,101 @@ const html = computed(() => {
     );
   return props.renderCached ? props.renderCached(render) : render();
 });
+
+// Owns the mounted previews and source visibility; format modules only return sanitized fragments.
+function watchFencePreviews(
+  selector: string,
+  previewClass: string,
+  label: 'diagramPreview' | 'mathPreview',
+  load: (
+    dark: boolean
+  ) => Promise<(source: string) => DocumentFragment | Promise<DocumentFragment>>,
+  palette = () => false
+): void {
+  watch(
+    [markdownRoot, html, () => props.previewFences, palette],
+    async ([root, , enabled, dark], _previous, onCleanup) => {
+      if (!root || !enabled) return;
+      const fences = root.querySelectorAll<HTMLElement>(selector);
+      if (fences.length === 0) return;
+      let current = true;
+      const previews: { holder: HTMLElement; source: HTMLElement }[] = [];
+      let overflowObserver: ResizeObserver | undefined;
+      onCleanup(() => {
+        current = false;
+        overflowObserver?.disconnect();
+        for (const { holder, source } of previews) {
+          holder.remove();
+          source.hidden = false;
+        }
+      });
+
+      try {
+        const render = await load(dark);
+        for (const fence of fences) {
+          if (!current) return;
+          const source = fence.parentElement;
+          if (!source) continue;
+          try {
+            const preview = await render(fence.textContent ?? '');
+            if (!current) return;
+            if (!root.contains(source)) continue;
+            const holder = document.createElement('div');
+            holder.className = previewClass;
+            holder.append(preview);
+            // Keep the original code node as a reversible fallback, outside the preview.
+            source.before(holder);
+            source.hidden = true;
+            previews.push({ holder, source });
+            // Only actual scroll areas join the tab order, including after resize or font load.
+            overflowObserver ??= new ResizeObserver((entries) => {
+              for (const { target } of entries) {
+                const node = target.closest<HTMLElement>(`.${previewClass}`);
+                if (!node) continue;
+                if (node.scrollWidth > node.clientWidth) {
+                  node.tabIndex = 0;
+                  node.setAttribute('role', 'group');
+                  node.setAttribute('aria-label', props.labels[label]);
+                } else {
+                  node.removeAttribute('tabindex');
+                  node.removeAttribute('role');
+                  node.removeAttribute('aria-label');
+                }
+              }
+            });
+            overflowObserver.observe(holder);
+            if (holder.firstElementChild) overflowObserver.observe(holder.firstElementChild);
+          } catch {
+            // Invalid source affects only this fence.
+          }
+        }
+      } catch {
+        // Unavailable renderer: the original code blocks are already visible.
+      }
+    },
+    { flush: 'post' }
+  );
+}
+
+watchFencePreviews(
+  mermaidCodeSelector,
+  'markdown-mermaid',
+  'diagramPreview',
+  async (dark) => {
+    const render = await loadMarkdownDiagramRenderer();
+    return (source) => render(source, dark);
+  },
+  () => props.darkDiagrams
+);
+// Math inherits text color; changing the diagram palette must not reset its scroll position.
+watchFencePreviews(
+  'pre > code[class~="language-math" i]',
+  'markdown-math',
+  'mathPreview',
+  async () => {
+    return (await import('./util/markdown-math.js')).renderMarkdownMath;
+  }
+);
 
 async function onCopyClick(event: MouseEvent): Promise<void> {
   const target = event.target;
@@ -699,6 +797,32 @@ function onLinkClick(event: MouseEvent): void {
   border: 0;
   border-radius: 0 0 var(--mar-radius-control) var(--mar-radius-control);
   background: transparent;
+}
+
+.agent-markdown :deep(.agent-markdown-code:has(> :is(.markdown-mermaid, .markdown-math))) {
+  border: 0;
+  background: transparent;
+}
+
+.agent-markdown
+  :deep(
+    .agent-markdown-code:has(> :is(.markdown-mermaid, .markdown-math)) > .agent-markdown-code-header
+  ) {
+  display: none;
+}
+
+.agent-markdown :deep(.agent-markdown-code > :is(.markdown-mermaid, .markdown-math)) {
+  overflow: auto;
+}
+
+.agent-markdown :deep(.agent-markdown-code > .markdown-mermaid) {
+  text-align: center;
+}
+
+.agent-markdown :deep(.markdown-math > .katex-display) {
+  /* Center short formulas without clipping the start of a wide formula on narrow screens. */
+  inline-size: max-content;
+  min-inline-size: 100%;
 }
 
 .agent-markdown :deep(.agent-markdown-code-copy) {

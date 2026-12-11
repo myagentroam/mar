@@ -160,6 +160,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
       secretEnvironment?: unknown;
       executionMcpServers?: readonly import('../../mcp/model.js').ResolvedMcpServer[];
       personalInstructions?: unknown;
+      intelligentUi?: unknown;
       mcpInstallations?: unknown;
     };
     if (
@@ -333,6 +334,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
         ...(typeof payload.personalInstructions === 'string'
           ? { personalInstructions: payload.personalInstructions }
           : {}),
+        intelligentUi: payload.intelligentUi === true,
         mcpServers: this.runner.mcpConfiguration(
           payload.mcpInstallations,
           {

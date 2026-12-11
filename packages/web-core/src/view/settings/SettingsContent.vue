@@ -57,6 +57,7 @@ import logoIcon from '../../assets/logo-icon.png';
 import QuickPromptSettings from './QuickPromptSettings.vue';
 import PersonalInstructionsSettings from './PersonalInstructionsSettings.vue';
 import PromptCompletionPreferences from './PromptCompletionPreferences.vue';
+import IntelligentUiPreference from './IntelligentUiPreference.vue';
 import PersonalGitSettings from './PersonalGitSettings.vue';
 import UsageStatisticsSettings from './UsageStatisticsSettings.vue';
 import NotificationPreferenceSettings from './NotificationPreferenceSettings.vue';
@@ -489,6 +490,7 @@ async function confirmLogout(): Promise<void> {
           </MarSelect>
         </div>
         <PromptCompletionPreferences />
+        <IntelligentUiPreference :request="request" />
       </div>
     </section>
     <section

@@ -48,6 +48,7 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly secretEnvironment: Readonly<Record<string, string>>;
   readonly marctl?: NonNullable<PreparedExecution['marctl']>;
   readonly personalInstructions?: string;
+  readonly intelligentUi?: boolean;
   readonly goal?: { readonly id: string; readonly revision: number; readonly epoch: number };
   readonly executionContext: RunnerExecutionContext;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
@@ -1176,6 +1177,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         ...(pending.serviceTier === undefined ? {} : { serviceTier: pending.serviceTier }),
         secretEnvironment,
         ...(personalInstructions === undefined ? {} : { personalInstructions }),
+        ...(pending.intelligentUi === undefined ? {} : { intelligentUi: pending.intelligentUi }),
         ...(pending.computerUse === undefined ? {} : { computerUse: pending.computerUse }),
         mcpInstallations: this.options.mcps(pending.workspaceId),
         executionMcpServers: [goalMcp, scheduleMcp, notificationMcp, cliMcp].filter(

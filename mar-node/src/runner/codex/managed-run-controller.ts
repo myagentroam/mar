@@ -1,3 +1,4 @@
+import { withIntelligentUi } from '../intelligent-ui.js';
 import { NODE_MCP } from '../../mcp/naming.js';
 import type {
   NodeEnvelope,
@@ -807,6 +808,7 @@ export class CodexManagedRunController<TAttachment> {
       secretEnvironment?: unknown;
       executionMcpServers?: readonly import('../../mcp/model.js').ResolvedMcpServer[];
       personalInstructions?: unknown;
+      intelligentUi?: unknown;
       mcpInstallations?: unknown;
     };
     if (
@@ -887,6 +889,7 @@ export class CodexManagedRunController<TAttachment> {
         access: payload.access,
         collaborationMode: payload.collaborationMode,
         serviceTier: payload.serviceTier,
+        intelligentUi: payload.intelligentUi,
         ...(typeof payload.personalInstructions === 'string'
           ? { personalInstructions: payload.personalInstructions }
           : {}),
@@ -916,6 +919,7 @@ export class CodexManagedRunController<TAttachment> {
       collaborationMode?: unknown;
       serviceTier?: unknown;
       personalInstructions?: string;
+      intelligentUi?: unknown;
       mcpServers?: unknown;
     },
     attachments: readonly TAttachment[]
@@ -928,13 +932,15 @@ export class CodexManagedRunController<TAttachment> {
         return;
       }
       this.host.emit(runId, 'run.started', {}, 'STARTING');
+      const developerInstructions = withIntelligentUi(
+        payload.personalInstructions,
+        payload.intelligentUi
+      );
       const configuration = {
         ...(typeof payload.model === 'string' ? { model: payload.model } : {}),
         ...(typeof payload.effort === 'string' ? { effort: payload.effort } : {}),
         ...(typeof payload.access === 'string' ? { access: payload.access } : {}),
-        ...(payload.personalInstructions === undefined
-          ? {}
-          : { developerInstructions: payload.personalInstructions }),
+        ...(developerInstructions === undefined ? {} : { developerInstructions }),
         ...(payload.mcpServers === undefined ? {} : { mcpServers: payload.mcpServers })
       };
       const collaborationMode =

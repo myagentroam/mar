@@ -123,6 +123,7 @@ function prepareCurrent(
     collaborationMode: 'default',
     secretEnvironment,
     personalInstructions: 'private instructions ' + secret,
+    intelligentUi: false,
     usageGrant: {
       scopeId: '00000000-0000-4000-8000-000000000001',
       token: 'usage-grant-' + secret
@@ -257,6 +258,8 @@ describe('PlannedRestartHandoff', () => {
     f.runtime.updateAgentSessionConfiguration({ sessionId: session.id, ...activeConfiguration });
     const saved = handoff(f, await temporaryDirectory()).capture()!.sessions[0]!;
 
+    expect(saved.current!.intelligentUi).toBe(false);
+    expect(saved.queue[0]).not.toHaveProperty('intelligentUi');
     expect(saved.current!.execution!.configuration).toEqual(activeConfiguration);
     expect(saved.queue[0]!.execution!.configuration).toEqual({
       modelId: 'model-under-test',

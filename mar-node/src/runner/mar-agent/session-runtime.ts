@@ -55,6 +55,7 @@ export interface MarAgentSessionRuntime {
   models: MarAgentRuntimeModel[];
   modelFingerprint: string;
   compactState: MarAgentCompactState;
+  readonly replyPresentation: { intelligentUi: boolean };
   personalInstructions: string;
 }
 
@@ -85,6 +86,7 @@ export interface MarAgentRuntimeRequest {
   secretEnvironment?: Readonly<Record<string, string>>;
   externalSessionId?: string;
   personalInstructions?: string;
+  intelligentUi?: unknown;
   mcpServers: readonly ResolvedMcpServer[];
 }
 
@@ -202,7 +204,12 @@ export async function createSessionRuntime(
       models,
       input.models.map((model) => model.id)
     );
-    const runtimeSource = marAgentRuntimeExtensionSource(compactState);
+    const replyPresentation = { intelligentUi: input.intelligentUi === true };
+    let rootSessionId = input.externalSessionId;
+    const runtimeSource = marAgentRuntimeExtensionSource(
+      compactState,
+      (sessionId) => sessionId === rootSessionId && replyPresentation.intelligentUi
+    );
     const orchestrationProvider = orchestrationContext;
     agent = await dependencies.createAgent({
       mode: 'node',
@@ -250,6 +257,7 @@ export async function createSessionRuntime(
           workspace: input.cwd,
           ...(customTitle === undefined ? {} : { title: customTitle })
         });
+    rootSessionId = session.id;
     const runtime: MarAgentSessionRuntime = {
       runtimeId: randomUUID(),
       fingerprint,
@@ -267,6 +275,7 @@ export async function createSessionRuntime(
       automaticTitleEnabled: input.externalSessionId === undefined,
       models,
       compactState,
+      replyPresentation,
       modelFingerprint: sessionModelFingerprint(input),
       personalInstructions: input.personalInstructions ?? ''
     };
@@ -334,6 +343,7 @@ export async function reconfigureSessionRuntime(
     existing.agent.setSystemInstruction(personalInstructions || undefined);
     existing.personalInstructions = personalInstructions;
   }
+  existing.replyPresentation.intelligentUi = input.intelligentUi === true;
   updateMarAgentCompactState(
     existing.compactState,
     input.compact,

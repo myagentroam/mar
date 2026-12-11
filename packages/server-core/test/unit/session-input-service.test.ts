@@ -13,6 +13,7 @@ function fixture(
     readonly publicOrigin?: string;
     readonly marctlServerUrlForNode?: MarctlServerUrlForNode;
     readonly userCredentials?: MarctlUserCredentials;
+    readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   } = {}
 ) {
   const requestNode = vi.fn().mockResolvedValue({
@@ -33,6 +34,9 @@ function fixture(
       ? {}
       : { userCredentials: overrides.userCredentials }),
     marAgentRuntimeModels: { prepare },
+    ...(overrides.intelligentUiEnabled === undefined
+      ? {}
+      : { intelligentUiEnabled: overrides.intelligentUiEnabled }),
     audits: { recordSharedConversation }
   });
   const context = {
@@ -44,6 +48,42 @@ function fixture(
 }
 
 describe('SessionInputService execution entry', () => {
+  it('takes an account snapshot on new and resumed Workspace inputs, without touching their content', async () => {
+    const enabled = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const f = fixture({ intelligentUiEnabled: enabled });
+    await f.service.startSession(f.context, {
+      content: 'original',
+      runner: 'codex',
+      cwd: '/fixture',
+      clientMessageId: 'start'
+    });
+    await f.service.submitMessage(
+      { ...f.context, sessionId: 'session' },
+      { content: 'follow-up', clientMessageId: 'message' }
+    );
+    expect(enabled.mock.calls).toEqual([[7], [7]]);
+    expect(f.requestNode).toHaveBeenNthCalledWith(
+      1,
+      'node',
+      'session.start',
+      expect.objectContaining({ content: 'original' }),
+      expect.objectContaining({
+        preparedExecution: expect.objectContaining({ dispatchHints: { intelligentUi: true } })
+      }),
+      undefined
+    );
+    expect(f.requestNode).toHaveBeenNthCalledWith(
+      2,
+      'node',
+      'session.message',
+      expect.objectContaining({ content: 'follow-up' }),
+      expect.objectContaining({
+        preparedExecution: expect.objectContaining({ dispatchHints: { intelligentUi: false } })
+      }),
+      undefined
+    );
+  });
+
   it.each(['start', 'message'] as const)(
     'distinguishes a lost %s receipt from a pre-dispatch or Node rejection',
     async (entry) => {
@@ -103,7 +143,12 @@ describe('SessionInputService execution entry', () => {
       const runtimeModels = new MarAgentRuntimeModelService({
         models: { storedConfigurationsForUser: vi.fn(async () => [model]) },
         tickets: { issue: vi.fn() },
-        capability: () => ({ apiVersion: 1, websocket: true, httpVersions: ['1.1'] })
+        capability: () => ({
+          apiVersion: 1,
+          websocket: true,
+          httpVersions: ['1.1'],
+          contextGcWithThought: true
+        })
       });
       const requestNode = vi.fn().mockResolvedValue({ accepted: true });
       const service = new SessionInputService({

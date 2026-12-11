@@ -85,6 +85,7 @@ export interface HostedConversationRuntimeRunInput {
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
+  readonly intelligentUi?: boolean;
   readonly homeDirectory: string;
   readonly workspaceDirectory: string;
   readonly temporaryDirectory: string;
