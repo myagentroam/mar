@@ -68,7 +68,7 @@ files.tree.root.value.children = scrollFeedback
   ? Array.from({ length: 60 }, (_, index) => treeNode(`file-${index}.ts`, 'FILE'))
   : rowStyles
     ? [
-        { ...treeNode('scripts', 'DIRECTORY'), expanded: false },
+        { ...treeNode('scripts', 'DIRECTORY'), expanded: false, loaded: false },
         source,
         treeNode('README.md', 'FILE'),
         treeNode('package.json', 'FILE')
@@ -95,6 +95,7 @@ void git.loadChanges(scrollFeedback);
 void git.loadHistory(true, scrollFeedback);
 const commitFiles = gitService();
 const openedCommitFile = ref('');
+const openedWorkspaceFile = ref('');
 commitFiles.restore({
   changes: {
     repositories: [
@@ -135,6 +136,7 @@ createTooltipApp({
           mobileViewport: innerWidth < 768,
           watchStatus: watchStatus.value,
           onRefresh: files.requestRefresh,
+          onOpen: (path: string) => (openedWorkspaceFile.value = path),
           onRetryWatch: () => {
             watchStatus.value = 'ready';
           }
@@ -154,6 +156,11 @@ createTooltipApp({
             openedCommitFile.value = JSON.stringify({ hash: commit.hash, file, external });
           }
         })
+      ),
+      h(
+        'output',
+        { 'data-testid': 'opened-workspace-file', hidden: true },
+        openedWorkspaceFile.value
       ),
       h('output', { 'data-testid': 'opened-commit-file', hidden: true }, openedCommitFile.value),
       scrollFeedback

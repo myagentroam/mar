@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 ---
 
 # Browse, Search, and Manage Files
@@ -11,7 +11,7 @@ Use **File view** in the Files toolbar to switch between **Directory tree** (def
 
 If a name or combined path is too long to fit, swipe across the file tree or use its horizontal scrollbar to read it in full. The toolbar stays in place. If **More** is offscreen, scroll horizontally to the end of the row. The arrow keys bring the selected segment into view as you move along the path.
 
-To move a file to `src/main`, drag it over the `main` segment and release when that segment alone is highlighted. Refreshing the Files list keeps selection and focus on the same paths when they still exist, even if a combined row splits.
+To move a file to `src/main`, drag it over the `main` segment and release when that segment alone is highlighted. While the tree refreshes, you can still open existing files and expand or collapse folders. After the refresh, selection and focus stay on paths that still exist, even if a combined row splits.
 
 ## Prerequisites
 

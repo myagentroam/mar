@@ -803,6 +803,76 @@ describe('Workspace file tree state', () => {
     expect(tree.root.value.children.map((node) => node.path)).toEqual(['before.ts']);
   });
 
+  it.each([false, true])(
+    'includes pagination started on the visible tree while its replacement is loading (Watch follows: %s)',
+    async (watchFollows) => {
+      const rootRefresh = Promise.withResolvers<WorkspaceFileTreePage>();
+      const livePage = Promise.withResolvers<WorkspaceFileTreePage>();
+      const initial = { entries: [file('visible-first.ts')], nextCursor: 'visible-cursor' };
+      const refreshed = { entries: [file('fresh-first.ts')], nextCursor: 'fresh-cursor' };
+      const list = vi.fn((_path: string, cursor?: string) => {
+        if (cursor === 'visible-cursor') return livePage.promise;
+        if (cursor === 'fresh-cursor')
+          return Promise.resolve({ entries: [file('fresh-next.ts')], nextCursor: null });
+        return rootRefresh.promise;
+      });
+      const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+      tree.applyRootPage(initial);
+
+      const refreshing = tree.refresh();
+      const loadingMore = tree.loadMore(tree.root.value);
+      if (!watchFollows) rootRefresh.resolve(refreshed);
+      livePage.resolve({ entries: [file('visible-next.ts')], nextCursor: null });
+      await loadingMore;
+      if (watchFollows) {
+        tree.applyRootPage(initial);
+        rootRefresh.resolve(refreshed);
+      }
+      await refreshing;
+
+      expect(tree.root.value.children.map(({ path }) => path)).toEqual([
+        'fresh-first.ts',
+        'fresh-next.ts'
+      ]);
+      expect(tree.root.value.nextCursor).toBeNull();
+    }
+  );
+
+  it.each(['watch', 'reset', 'restore'] as const)(
+    'does not wait for an obsolete directory read after %s',
+    async (replacement) => {
+      const refreshPage = { entries: [file('current.ts')], nextCursor: null };
+      const oldPage = Promise.withResolvers<WorkspaceFileTreePage>();
+      const list = vi.fn(async (_path: string, cursor?: string) =>
+        cursor === 'old-cursor' ? oldPage.promise : refreshPage
+      );
+      const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+      const empty = tree.snapshot();
+      tree.applyRootPage({ entries: [file('visible.ts')], nextCursor: 'old-cursor' });
+      const completed = vi.fn();
+      const refreshing = tree.refresh().then(completed);
+      const paging = tree.loadMore(tree.root.value);
+
+      try {
+        // Drain the staged root read while the foreground page is still in flight.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(completed).not.toHaveBeenCalled();
+        if (replacement === 'watch') tree.applyRootPage(refreshPage);
+        else if (replacement === 'reset') tree.reset();
+        else tree.restore(empty);
+        await vi.waitFor(() =>
+          expect(completed).toHaveBeenCalledWith(replacement === 'watch' ? refreshPage : undefined)
+        );
+      } finally {
+        oldPage.resolve({ entries: [file('obsolete.ts')], nextCursor: null });
+        await Promise.all([paging, refreshing]);
+      }
+      expect(tree.root.value.children.map(({ path }) => path)).toEqual(
+        replacement === 'watch' ? ['current.ts'] : []
+      );
+    }
+  );
+
   it('allows retrying an in-flight compact expansion invalidated by a failed refresh', async () => {
     let failRefresh = false;
     let finishExpansion!: (page: WorkspaceFileTreePage) => void;
