@@ -13,6 +13,7 @@ import { PLAYWRIGHT_LICENSE_PRODUCT_UUID } from '../test/e2e/support/playwright-
 const root = resolve(import.meta.dirname, '..');
 process.chdir(root);
 const options = e2eOptions(process.argv.slice(2));
+const compiledArtifacts = options.mode === 'smoke' || options.mode === 'artifact-regression';
 process.env.MAR_E2E_MODE = options.mode;
 process.env.MAR_E2E_LIST = options.list ? '1' : '0';
 const testRunId = (process.env.MAR_TEST_RUN_ID ?? `e2e-${Date.now()}-${process.pid}`).replace(
@@ -21,7 +22,7 @@ const testRunId = (process.env.MAR_TEST_RUN_ID ?? `e2e-${Date.now()}-${process.p
 );
 process.env.MAR_TEST_RUN_ID = testRunId;
 const prebuiltWeb = options.mode === 'full' && process.env.MAR_E2E_PREBUILT_WEB === '1';
-if (!options.list && options.mode === 'smoke') {
+if (!options.list && compiledArtifacts) {
   for (const file of smokeBuildFiles) {
     try {
       await access(resolve(root, file));
@@ -32,7 +33,7 @@ if (!options.list && options.mode === 'smoke') {
 }
 if (
   !options.list &&
-  (options.mode === 'smoke' || prebuiltWeb) &&
+  (compiledArtifacts || prebuiltWeb) &&
   process.env.MAR_E2E_WEB_PORT === undefined
 ) {
   const listener = createServer();
@@ -60,8 +61,8 @@ process.once('SIGTERM', onTerminate);
 async function run(command, arguments_) {
   child = spawn(command, arguments_, {
     cwd: root,
-    // Compiled-artifact smoke must not inherit source loaders or development exports.
-    env: { ...process.env, ...(options.mode === 'smoke' ? { NODE_OPTIONS: '' } : {}) },
+    // Compiled-artifact checks must not inherit source loaders or development exports.
+    env: { ...process.env, ...(compiledArtifacts ? { NODE_OPTIONS: '' } : {}) },
     stdio: 'inherit',
     shell: process.platform === 'win32' && command === 'pnpm'
   });
@@ -103,7 +104,7 @@ try {
   if (interrupted) throw new Error('E2E_INTERRUPTED');
   if (!options.list) await rm(reportPath, { force: true });
   exitCode = await run(process.execPath, [
-    ...(options.mode === 'smoke' ? [] : ['--conditions=development']),
+    ...(compiledArtifacts ? [] : ['--conditions=development']),
     'node_modules/@playwright/test/cli.js',
     'test',
     '--config',

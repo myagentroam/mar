@@ -237,14 +237,19 @@ test('browser modes select the correct Web host and report the release Web build
   }
 });
 
-test('optional Windows smoke requires its supported journeys without Linux-only hosting', () => {
-  assert.deepEqual(smokeTitlesForPlatform('win32'), smokeTestTitles.slice(0, 2));
-  assert.doesNotThrow(() => assertSmokeReport(report('expected', 'win32'), 'win32'));
-  assert.throws(
-    () => assertSmokeReport(report('expected', 'win32'), 'linux'),
-    /SMOKE_REQUIRED_TEST_MISSING/
+test('Linux and Windows both require the same single smoke; artifact regressions are separate', () => {
+  assert.equal(smokeTestTitles.length, 1);
+  assert.deepEqual(smokeTitlesForPlatform('win32'), smokeTitlesForPlatform('linux'));
+  assert.doesNotThrow(() => assertSmokeReport(report(), 'win32'));
+  assert.equal(e2eOptions(['--artifact-regression'], 'linux').mode, 'artifact-regression');
+  assert.equal(
+    e2eOptions(['--artifact-regression', '--windows'], 'win32').mode,
+    'artifact-regression'
   );
-  assert.throws(() => assertSmokeReport(report(), 'win32'), /SMOKE_REQUIRED_TEST_MISSING/);
+  assert.throws(
+    () => e2eOptions(['--smoke', '--artifact-regression'], 'linux'),
+    /E2E_MODE_INVALID/
+  );
 });
 
 test('listing pure integration tests does not require database credentials or generate fixtures', () => {
@@ -318,7 +323,7 @@ test(
         ],
         { cwd: root, env, encoding: 'utf8', timeout: 30_000 }
       );
-      assert.match(output, new RegExp(`Total: ${smokeTitlesForPlatform().length} tests in 1 file`));
+      assert.match(output, /Total: 1 test in 1 file/);
       assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse), [
         resolve(root, 'scripts/test-e2e.mjs')
       ]);

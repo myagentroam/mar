@@ -197,7 +197,7 @@ export function parseCases(text, path) {
   };
 }
 
-export async function discoverTests(root) {
+export async function discoverTests(root, { platform = process.platform } = {}) {
   root = resolve(root);
   const listed = execFileSync(
     'git',
@@ -319,29 +319,35 @@ export async function discoverTests(root) {
       // The wrapper owns database/build isolation; listing is not execution evidence.
       const integrationFiles =
         records.get('scripts/test-e2e-policy.mjs')?.arrays.integrationTestFiles ?? [];
-      return entries.map((entry) => ({
-        kind: 'discover',
-        cwd: '.',
-        command: 'pnpm',
-        args: [
-          integrationFiles.includes(entry.replace(/^test\/e2e\//u, ''))
-            ? 'test:integration'
-            : entry.endsWith('/release-smoke.spec.ts')
-              ? 'test:smoke'
+      const compiledListArgs = platform === 'win32' ? ['--windows', '--list'] : ['--list'];
+      return entries.map((entry) => {
+        const artifactArgs = entry.endsWith('/release-smoke.spec.ts')
+          ? ['test:smoke', ...compiledListArgs]
+          : entry.endsWith('/release-artifact-regression.spec.ts')
+            ? ['test:e2e', '--artifact-regression', ...compiledListArgs]
+            : null;
+        return {
+          kind: 'discover',
+          cwd: '.',
+          command: 'pnpm',
+          args: artifactArgs ?? [
+            integrationFiles.includes(entry.replace(/^test\/e2e\//u, ''))
+              ? 'test:integration'
               : 'test:e2e',
-          '--list',
-          entry,
-          ...(!item.dynamic
-            ? [
-                '--grep',
-                item.title
-                  .split(' > ')
-                  .at(-1)
-                  .replace(/[.*+?^$()|[\]\\]/gu, '\\$&')
-              ]
-            : [])
-        ]
-      }));
+            '--list',
+            entry,
+            ...(!item.dynamic
+              ? [
+                  '--grep',
+                  item.title
+                    .split(' > ')
+                    .at(-1)
+                    .replace(/[.*+?^$()|[\]\\]/gu, '\\$&')
+                ]
+              : [])
+          ]
+        };
+      });
     }
     return [];
   }

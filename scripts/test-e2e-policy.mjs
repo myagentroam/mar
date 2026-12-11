@@ -33,14 +33,11 @@ export const integrationTestFiles = [
 export const fixtureBrowserProjects = /** @type {const} */ (['chromium', 'firefox', 'webkit']);
 
 export const smokeTestTitles = [
-  'Release artifacts serve the Console and enforce authentication',
-  'Release Node completes a model turn, file access, and Terminal relay',
-  'Release Node publishes and runs an isolated hosted conversation'
+  'Release artifacts serve the authenticated Console and complete one Workspace turn'
 ];
 
 export function smokeTitlesForPlatform(platform = process.platform) {
-  if (platform === 'linux') return smokeTestTitles;
-  if (platform === 'win32') return smokeTestTitles.slice(0, 2);
+  if (platform === 'linux' || platform === 'win32') return smokeTestTitles;
   throw new Error('SMOKE_PLATFORM_INVALID');
 }
 
@@ -54,16 +51,23 @@ export const smokeBuildFiles = [
 
 export function e2eOptions(arguments_, platform = process.platform) {
   const smoke = arguments_.includes('--smoke');
+  const artifactRegression = arguments_.includes('--artifact-regression');
   const integration = arguments_.includes('--integration');
   const fixtures = arguments_.includes('--fixtures');
   const windows = arguments_.includes('--windows');
-  if (Number(smoke) + Number(integration) + Number(fixtures) > 1 || (windows && !smoke))
+  if (
+    [smoke, artifactRegression, integration, fixtures].filter(Boolean).length > 1 ||
+    (windows && !smoke && !artifactRegression)
+  )
     throw new Error('E2E_MODE_INVALID');
   const argumentsToForward = arguments_.filter(
-    (argument) => !['--smoke', '--integration', '--fixtures', '--windows'].includes(argument)
+    (argument) =>
+      !['--smoke', '--artifact-regression', '--integration', '--fixtures', '--windows'].includes(
+        argument
+      )
   );
   const list = argumentsToForward.includes('--list');
-  if (smoke) {
+  if (smoke || artifactRegression) {
     if (platform !== (windows ? 'win32' : 'linux')) throw new Error('SMOKE_PLATFORM_INVALID');
     if (argumentsToForward.some((argument) => argument !== '--list'))
       throw new Error('SMOKE_SELECTION_FIXED');
@@ -96,7 +100,15 @@ export function e2eOptions(arguments_, platform = process.platform) {
       throw new Error('E2E_FIXTURE_SELECTION_REQUIRED');
   }
   return {
-    mode: smoke ? 'smoke' : fixtures ? 'fixtures' : integrationOnly ? 'integration' : 'full',
+    mode: smoke
+      ? 'smoke'
+      : artifactRegression
+        ? 'artifact-regression'
+        : fixtures
+          ? 'fixtures'
+          : integrationOnly
+            ? 'integration'
+            : 'full',
     list,
     arguments:
       fixtures && projects.length === 0

@@ -7,7 +7,7 @@ export function e2eOptions(
   arguments_: string[],
   platform?: NodeJS.Platform
 ): {
-  mode: 'smoke' | 'integration' | 'fixtures' | 'full';
+  mode: 'smoke' | 'artifact-regression' | 'integration' | 'fixtures' | 'full';
   list: boolean;
   arguments: string[];
 };
