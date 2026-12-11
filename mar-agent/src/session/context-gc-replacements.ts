@@ -92,6 +92,7 @@ export interface ContextGcPatchResult {
 }
 
 interface ContextGcExecMetadata {
+  readonly cached?: true;
   readonly waitOutcome?: 'timeout' | 'interrupted';
   readonly reason?: 'steer' | 'superseded';
   readonly processId?: string;
@@ -319,17 +320,19 @@ export function contextGcExecInputReplacement(
 
 export function contextGcExecOutputReplacement(
   result: ContextGcExecResult,
-  format: 'current' | 'legacy' = 'current'
+  maximumVersion: 3 | 4 | 5 = 5
 ): string {
+  const cached = maximumVersion >= 5 && result.cached === true;
   const wait =
-    format === 'current' && result.waitOutcome !== undefined
+    maximumVersion >= 4 && result.waitOutcome !== undefined
       ? { waitOutcome: result.waitOutcome, reason: result.reason }
       : undefined;
-  const contextGcFormatVersion = wait === undefined ? 3 : 4;
+  const contextGcFormatVersion = cached ? 5 : wait === undefined ? 3 : 4;
   if (result.source === 'MODEL_CONTEXT_TRUNCATED')
     return JSON.stringify({
       status: result.status,
       ...wait,
+      ...(cached ? { cached: true } : {}),
       ...(result.processId === undefined ? {} : { processId: result.processId }),
       ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
       truncated: result.truncated,
@@ -354,6 +357,7 @@ export function contextGcExecOutputReplacement(
   return JSON.stringify({
     status: result.status,
     ...wait,
+    ...(cached ? { cached: true } : {}),
     ...(result.processId === undefined ? {} : { processId: result.processId }),
     ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
     truncated: result.truncated === true,
@@ -379,6 +383,21 @@ export function contextGcExecOutputReplacement(
     contextGc:
       'Detailed terminal input/output was reclaimed after the process reached a stable terminal state. An incomplete preview is not the complete result.'
   });
+}
+
+/** Match the exact projection saved by any supported exec output format. */
+export function matchesContextGcExecOutputReplacement(
+  result: ContextGcExecResult,
+  content: string
+): boolean {
+  return (
+    content === contextGcExecOutputReplacement(result) ||
+    // Version 4 retained exceptional wait metadata, but not the cached replay marker.
+    (result.cached === true &&
+      result.waitOutcome !== undefined &&
+      content === contextGcExecOutputReplacement(result, 4)) ||
+    content === contextGcExecOutputReplacement(result, 3)
+  );
 }
 
 export function normalizeContextGcExecResult(
@@ -467,6 +486,8 @@ function parseContextGcExecMetadata(
   )
     return undefined;
   return {
+    // A cached terminal result is a replay, not newly produced output.
+    ...(value.cached === true ? { cached: true } : {}),
     // A wait outcome is distinct from process status. Keep only explicitly recorded exceptions.
     ...(value.waitOutcome === 'timeout' || value.waitOutcome === 'interrupted'
       ? { waitOutcome: value.waitOutcome }

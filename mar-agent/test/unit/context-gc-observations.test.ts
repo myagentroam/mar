@@ -2124,7 +2124,7 @@ describe('Code Mode observation GC parity', () => {
     ).not.toBe(true);
   });
   it.each(
-    ['exec', 'web_fetch', 'value'].flatMap((kind) =>
+    ['exec', 'exec_wait', 'web_fetch', 'value'].flatMap((kind) =>
       [undefined, 'code_exec'].map((resultName) => ({ kind, resultName }))
     )
   )(
@@ -2139,22 +2139,28 @@ describe('Code Mode observation GC parity', () => {
         arguments: '// ' + 'large source '.repeat(6000),
         inputMode: 'freeform'
       });
-      const input = kind === 'exec' ? { command: 'echo fixture' } : { url: 'https://example.test' };
-      const data =
+      const isExec = kind === 'exec' || kind === 'exec_wait';
+      const input =
         kind === 'exec'
-          ? {
-              processId: 'process',
-              status: 'completed',
-              stdout: 'large stdout '.repeat(7000),
-              stderr: '',
-              exitCode: 0,
-              truncated: false,
-              stdoutBytes: 91000,
-              stderrBytes: 0,
-              stdoutDroppedBytes: 0,
-              stderrDroppedBytes: 0
-            }
-          : undefined;
+          ? { command: 'echo fixture' }
+          : kind === 'exec_wait'
+            ? { processId: 'process' }
+            : { url: 'https://example.test' };
+      const data = isExec
+        ? {
+            processId: 'process',
+            status: 'completed',
+            ...(kind === 'exec_wait' ? { cached: true, waitOutcome: 'completion' } : {}),
+            stdout: 'large stdout '.repeat(7000),
+            stderr: '',
+            exitCode: 0,
+            truncated: false,
+            stdoutBytes: 91000,
+            stderrBytes: 0,
+            stdoutDroppedBytes: 0,
+            stderrDroppedBytes: 0
+          }
+        : undefined;
       fixture.add('tool.started', {
         type: 'tool.started',
         toolName: kind,
@@ -2201,12 +2207,7 @@ describe('Code Mode observation GC parity', () => {
       expect(planned?.draft.replacements).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            kind:
-              kind === 'exec'
-                ? 'EXEC_OUTPUT'
-                : kind === 'value'
-                  ? 'CODE_MODE_OUTPUT'
-                  : 'WEB_OUTPUT',
+            kind: isExec ? 'EXEC_OUTPUT' : kind === 'value' ? 'CODE_MODE_OUTPUT' : 'WEB_OUTPUT',
             target: expect.objectContaining({ observationId: 'large' })
           })
         ])
@@ -2218,6 +2219,12 @@ describe('Code Mode observation GC parity', () => {
         planned!.draft.replacements
       );
       expect(projected.messages).not.toEqual(original.messages);
+      if (kind === 'exec_wait') {
+        const replacement = planned!.draft.replacements.find(
+          (item) => item.kind === 'EXEC_OUTPUT' && item.target.observationId === 'large'
+        )!;
+        expect(JSON.parse(replacement.replacementContent)).toHaveProperty('cached', true);
+      }
       const checkpoint = fixture.add('context.gc.completed', {
         ...planned!.draft,
         checkpointId: 'recovered',

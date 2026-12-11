@@ -7,6 +7,7 @@ import {
   contextGcStaleReadReplacement,
   contextGcToolOutputReplacement,
   contextGcWebOutputReplacement,
+  matchesContextGcExecOutputReplacement,
   normalizeContextGcExecResult,
   type ContextGcExecResult
 } from '../../src/session/context-gc-replacements.js';
@@ -155,6 +156,36 @@ describe('context GC structured records and message placeholders', () => {
     expect(value).not.toHaveProperty('stderrSha256');
     expect(value).not.toHaveProperty('waitOutcome');
     expect(value).not.toHaveProperty('reason');
+    expect(value).not.toHaveProperty('cached');
+  });
+
+  it.each([true, false, 'true'])('keeps only an explicit cached replay marker: %j', (cached) => {
+    const data = { ...exec, cached, waitOutcome: 'completion' };
+    const normalized = normalizeContextGcExecResult(JSON.stringify(data), undefined)!;
+    const value = JSON.parse(contextGcExecOutputReplacement(normalized));
+    if (cached === true) expect(value).toHaveProperty('cached', true);
+    else expect(value).not.toHaveProperty('cached');
+    expect(value).not.toHaveProperty('waitOutcome');
+  });
+
+  it('still validates a previous wait-only replacement for a cached Host result', () => {
+    const result = normalizeContextGcExecResult(
+      JSON.stringify({ ...exec, cached: true, waitOutcome: 'interrupted', reason: 'superseded' }),
+      undefined
+    )!;
+    const current = contextGcExecOutputReplacement(result);
+    const { cached, ...previous } = JSON.parse(current);
+    expect(cached).toBe(true);
+    expect(previous).toMatchObject({ waitOutcome: 'interrupted', reason: 'superseded' });
+    const waitOnly = { ...previous, contextGcFormatVersion: 4 };
+    expect(matchesContextGcExecOutputReplacement(result, current)).toBe(true);
+    expect(matchesContextGcExecOutputReplacement(result, JSON.stringify(waitOnly))).toBe(true);
+    expect(
+      matchesContextGcExecOutputReplacement(
+        result,
+        JSON.stringify({ ...waitOnly, reason: 'steer' })
+      )
+    ).toBe(false);
   });
 
   it.each([
@@ -209,6 +240,22 @@ describe('context GC structured records and message placeholders', () => {
       modelContextTruncated: true,
       contextGcFormatVersion: 4
     });
+  });
+
+  it('retains the cached replay marker from a truncated exec_wait result', () => {
+    const value = normalizeContextGcExecResult('truncated JSON', {
+      type: 'tool.completed',
+      toolName: 'exec_wait',
+      truncated: true,
+      data: { ...exec, cached: true, waitOutcome: 'completion' }
+    });
+    const replacement = JSON.parse(contextGcExecOutputReplacement(value!));
+    expect(replacement).toMatchObject({
+      status: 'completed',
+      cached: true,
+      modelContextTruncated: true
+    });
+    expect(replacement).not.toHaveProperty('waitOutcome');
   });
 
   it('keeps nested Subagent receipt fields in current JSON', () => {

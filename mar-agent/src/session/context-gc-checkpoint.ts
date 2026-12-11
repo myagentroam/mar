@@ -28,7 +28,6 @@ import {
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
   contextGcExecInputReplacement,
-  contextGcExecOutputReplacement,
   contextGcPatchResultFromCompletedPayload,
   contextGcPatchResultFromFailedPayload,
   contextGcStaleReadReplacement,
@@ -38,6 +37,7 @@ import {
   contextGcToolOutputReplacement,
   contextGcWebOutputReplacement,
   isGenericContextGcTool,
+  matchesContextGcExecOutputReplacement,
   normalizeContextGcCodeModeInput,
   normalizeContextGcExecResult
 } from './context-gc-replacements.js';
@@ -1054,10 +1054,7 @@ function replacementMatchesRecords(
       )
     );
   }
-  return (
-    replacement.replacementContent === contextGcExecOutputReplacement(result) ||
-    replacement.replacementContent === contextGcExecOutputReplacement(result, 'legacy')
-  );
+  return matchesContextGcExecOutputReplacement(result, replacement.replacementContent);
 }
 
 function toolNameForCallId(

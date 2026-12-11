@@ -1555,6 +1555,7 @@ describe('context GC planner', () => {
       const stdout = Array.from({ length: 6_000 }, (_, index) => `token-${index}`).join(' ');
       const result = {
         status,
+        ...(status === 'completed' ? { cached: true, waitOutcome: 'completion' } : {}),
         processId,
         stdout,
         stderr: '',
@@ -1595,6 +1596,31 @@ describe('context GC planner', () => {
         generation: 1
       });
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
+      const replacement = selected!.draft.replacements.find(
+        (item) => item.kind === 'EXEC_OUTPUT' && item.target.sequence === output.sequence
+      )!;
+      const { cached, ...legacy } = JSON.parse(replacement.replacementContent);
+      if (status === 'completed') expect(cached).toBe(true);
+      else expect(cached).toBeUndefined();
+      expect(legacy).not.toHaveProperty('waitOutcome');
+      expect(
+        validateContextGcCheckpoint(fixture.values, {
+          ...checkpoint,
+          payload: {
+            ...selected!.draft,
+            checkpointId: 'legacy-standalone-wait',
+            generation: 1,
+            replacements: selected!.draft.replacements.map((item) =>
+              item === replacement
+                ? {
+                    ...item,
+                    replacementContent: JSON.stringify({ ...legacy, contextGcFormatVersion: 3 })
+                  }
+                : item
+            )
+          }
+        })
+      ).toBeDefined();
     }
   );
 
