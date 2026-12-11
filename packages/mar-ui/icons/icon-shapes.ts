@@ -1,6 +1,7 @@
 // Reviewed static SVG geometry. Shared by Vue and trusted Markdown controls.
 export const iconShapes = {
   subtract: '<path d="M5.25 12h13.5"/>',
+  play: '<path d="M8 5.6a.75.75 0 0 1 1.14-.64l10.04 6.4a.75.75 0 0 1 0 1.28l-10.04 6.4A.75.75 0 0 1 8 18.4Z"/>',
   // Keep the established outer bolt; its lighter stroke is secondary to the calendar frame.
   automation:
     '<path d="M14.2 19.7H6.1a3 3 0 0 1-3-3V7.8a3 3 0 0 1 3-3h10.6a3 3 0 0 1 3 3v4.35M7.5 3.2v3.2m7.8-3.2v3.2M3.1 9.25h16.6"/><path d="m17.65 11.7-4.85 5.15h4l-.85 4.65 5.35-6.4h-4Z" stroke-width="1.55"/>',

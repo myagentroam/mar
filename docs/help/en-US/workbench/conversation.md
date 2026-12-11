@@ -17,6 +17,8 @@ In Agent replies, `mermaid`, `math`, and `ui4a/tsx` fences display as soon as a 
 
 Use `ui4a/tsx` (or `ui/tsx`) for an interactive React preview, such as a calculator, a filter, or a chart with adjustable inputs. Controls affect only the current preview. Preview code cannot call conversation or workspace functions. Older `vega-lite` fences stay available as source code; ordinary `jsx` and `tsx` examples do not execute.
 
+Select the play icon to the left of Copy on a Mermaid or React fence to preview it in a new tab. The tab shows a snapshot of the fence, and React controls start fresh without affecting the original reply.
+
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 
 Conversation groups your messages, Agent replies, reasoning summaries, plans, commands, tools, file changes, approvals, and questions in execution order. Expand supporting cards when details are needed; Agent Markdown is sanitized before display.

@@ -331,6 +331,42 @@ const previewReply = [
   '```ui4a/tsx\nexport default function App() { return ('
 ].join('\n\n');
 
+const standaloneFenceFixture = new URL(location.href).searchParams.has('standalone-fences');
+if (standaloneFenceFixture) {
+  localePreferenceService().setLocale('zh-CN');
+  turns.value = [
+    {
+      ...turns.value[0]!,
+      items: [
+        {
+          id: 'standalone-fence-reply',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: {
+            phase: 'final_answer',
+            text: [
+              '## 缓存命中率与处理成本',
+              '点击预览右上角的播放按钮，可以在新标签页查看流程或试算。',
+              '```mermaid\nflowchart LR\n A[接收请求] --> B{命中缓存?}\n B -->|是| C[读取缓存]\n B -->|否| D[重新计算]\n```',
+              '```ui/tsx',
+              'import { useState } from "react";',
+              'export default function Cost() {',
+              '  const [rate, setRate] = useState(50);',
+              '  return <section style={{ maxWidth: 480, padding: 16 }}><label>缓存命中率 {rate}%<input style={{ display: "block", width: "100%", margin: "8px 0 16px" }} type="range" value={rate} onChange={e => setRate(Number(e.target.value))} /></label><output>预计成本：{100 - rate * 0.8} 单位</output></section>;',
+              '}',
+              '```',
+              '',
+              '```math\nE = 100 - 0.8r\n```',
+              '',
+              '```tsx\nconst ordinary = <div>Only source</div>;\n```'
+            ].join('\n')
+          }
+        }
+      ]
+    }
+  ];
+}
+
 if (streamingPreviewsFixture) {
   localePreferenceService().setLocale('zh-CN');
   turns.value = [

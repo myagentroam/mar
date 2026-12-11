@@ -292,6 +292,14 @@ test('Preview copy stays available without hover on a touch viewport', async ({ 
       const button = await copy.boundingBox();
       expect(button!.x + button!.width).toBeCloseTo(bounds!.x + bounds!.width, 0);
       expect(button!.y).toBeCloseTo(bounds!.y, 0);
+      const play = block.getByRole('button', { name: 'Open preview in new tab' });
+      if (selector === '.markdown-math') {
+        await expect(play).toHaveCount(0);
+      } else {
+        await expect(play).toHaveCSS('opacity', '1');
+        const playBounds = await play.boundingBox();
+        expect(playBounds!.x + playBounds!.width).toBeLessThanOrEqual(button!.x);
+      }
     }
   } finally {
     await page.close();
@@ -470,6 +478,7 @@ test('Read-only or disabled interactive previews keep React as source', async ({
     await expect(reply.locator('pre')).toContainText('ChartContainer');
     await expect(reply.locator('pre')).toBeVisible();
     await expect(reply.locator('iframe')).toHaveCount(0);
+    await expect(reply.getByRole('button', { name: 'Open preview in new tab' })).toHaveCount(0);
   }
 });
 

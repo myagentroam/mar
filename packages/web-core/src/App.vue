@@ -23,6 +23,9 @@ const SessionSharePage = defineAsyncComponent(
 const RemoteDesktopPage = defineAsyncComponent(
   () => import('./view/remote-desktop/RemoteDesktopPage.vue')
 );
+const StandaloneFencePreviewPage = defineAsyncComponent(
+  () => import('./view/conversation/StandaloneFencePreviewPage.vue')
+);
 
 const props = defineProps<{
   readonly documentationAvailable?: boolean;
@@ -37,6 +40,8 @@ const remoteDesktopNode = query.get('remoteDesktop') === '1' ? query.get('nodeId
 const standaloneDesktop =
   remoteDesktopNode !== null && remoteDesktopNode.length > 0 && remoteDesktopNode.length <= 512;
 const shareId = /^[/]share[/]([A-Za-z0-9_-]{1,128})$/u.exec(location.pathname)?.[1];
+const standaloneFencePreview =
+  location.pathname === '/console' && query.get('fencePreview') === '1';
 const renderedFilePreview =
   query.get('markdownPreview') === '1' || query.get('htmlPreview') === '1';
 const standaloneFilePreview =
@@ -62,7 +67,7 @@ onMounted(() => {
       `/console${location.search}${location.hash}`
     );
   // Context menus belong to the local work surface, never the application shell.
-  if (!standaloneDesktop)
+  if (!standaloneDesktop && !standaloneFencePreview)
     document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 });
 onBeforeUnmount(() => {
@@ -77,6 +82,7 @@ onBeforeUnmount(() => {
   <Suspense @resolve="revealApplication">
     <SessionSharePage v-if="shareId" :share-id="shareId" />
     <RemoteDesktopPage v-else-if="standaloneDesktop" :node-id="remoteDesktopNode!" />
+    <StandaloneFencePreviewPage v-else-if="standaloneFencePreview" />
     <component :is="filePreview" v-else-if="standaloneFilePreview" />
     <component :is="workbench" v-else />
   </Suspense>

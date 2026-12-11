@@ -12,6 +12,8 @@ import { observeGifThumbnail } from '../../service/conversation-image-preview-lo
 import { CONVERSATION_MARKDOWN_CACHE_KEY } from '../../util/conversation-markdown-cache.js';
 import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
 import { parseSessionReference, type OpenSessionReference } from '../../util/session-reference.js';
+import { openStandaloneFencePreview } from '../../service/standalone-fence-preview.js';
+import { conversationMarkdownLabels } from './conversation-markdown-labels.js';
 
 // Conversation owns HTML cache scope, workspace links and authorized image loading, not Markdown rendering.
 const props = defineProps<{
@@ -61,14 +63,8 @@ function isSessionReferenceFence(language: string, source: string): boolean {
 }
 
 const labels = computed(() => ({
-  copyCode: translate('generated.conversationTimeline.copyCode'),
-  copiedCode: translate('generated.conversationTimeline.copiedCode'),
-  codeBlock: translate('generated.conversationTimeline.codeBlock'),
-  diagramPreview: translate('generated.conversationTimeline.diagramPreview'),
-  mathPreview: translate('generated.conversationTimeline.mathPreview'),
-  chartPreview: translate('generated.conversationTimeline.chartPreview'),
-  imageAttachment: translate('generated.conversationTimeline.imageAttachment'),
-  enlarge: (name: string) => translate('generated.conversationTimeline.enlarge', { value0: name })
+  ...conversationMarkdownLabels(),
+  openFencePreview: translate('generated.conversationTimeline.openFencePreview')
 }));
 
 function resolveFile(target: string) {
@@ -139,6 +135,18 @@ function renderCached(render: () => string): string {
         emit('open-file', path, line, column, external, heading)
     "
     @open-image="emit('open-image', $event)"
+    @open-fence-preview="
+      (snapshot) => {
+        const outcome = openStandaloneFencePreview(snapshot);
+        if (outcome === 'blocked')
+          showMessage(
+            translate('generated.conversationTimeline.fencePreviewPopupBlocked'),
+            'error'
+          );
+        else if (outcome === 'handoff-failed')
+          showMessage(translate('generated.conversationTimeline.fencePreviewOpenFailed'), 'error');
+      }
+    "
     @copy-failed="showMessage(translate('generated.conversationTimeline.copyCodeFailed'), 'error')"
   >
     <template #fence="{ source }">

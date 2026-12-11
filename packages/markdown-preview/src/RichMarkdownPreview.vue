@@ -14,6 +14,7 @@ import {
   renderMarkdown
 } from './util/markdown-renderer.js';
 import type {
+  MarkdownFencePreview,
   MarkdownFileTarget,
   MarkdownImagePreview,
   RichMarkdownLabels,
@@ -54,6 +55,7 @@ const emit = defineEmits<{
     heading?: string
   ];
   'copy-failed': [];
+  'open-fence-preview': [preview: MarkdownFencePreview];
 }>();
 
 const renderer = createMarkdownRenderer((source, language) => {
@@ -70,6 +72,7 @@ const checkIconSvg = marIconSvg('check').replace(
   'class="mar-icon"',
   'class="mar-icon agent-markdown-code-icon agent-markdown-code-icon--check"'
 );
+const playIconSvg = marIconSvg('play');
 
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
 const interactiveFence = /^(?:ui(?:4a)?\/tsx)(?:\s|$)/iu;
@@ -101,7 +104,12 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
     const closed = end - start > 1 + bodyLines;
     previewAttrs = ` data-fence-preview="${previewKind}" data-fence-key="${start}:${kind}:${token.markup}"${closed ? ' data-fence-closed' : ''}`;
   }
-  return `<div class="agent-markdown-code" data-code-block${previewAttrs}><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><button type="button" class="agent-markdown-code-copy mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div>${rendered}</div>`;
+  // Keep both button nodes stable when a streamed closing marker makes Play available.
+  const openPreview =
+    props.labels.openFencePreview && (previewKind === 'mermaid' || previewKind === 'interactive')
+      ? `<button type="button" class="agent-markdown-code-action mar-icon-button mar-icon-action" data-code-preview aria-label="${renderer.utils.escapeHtml(props.labels.openFencePreview)}">${playIconSvg}</button>`
+      : '';
+  return `<div class="agent-markdown-code" data-code-block${previewAttrs}><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><div class="agent-markdown-code-actions">${openPreview}<button type="button" class="agent-markdown-code-copy agent-markdown-code-action mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div></div>${rendered}</div>`;
 };
 
 renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
@@ -242,7 +250,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
 };
 
 const markdownRoot = ref<HTMLElement>();
-let codeCopyButtons = new Set<HTMLButtonElement>();
+let codeActionButtons = new Set<HTMLButtonElement>();
 let tooltipOwner: MarkdownTooltips | undefined;
 const copyResetTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 const gifThumbnails = new Map<HTMLImageElement, () => void>();
@@ -280,18 +288,20 @@ function syncGifThumbnails(): void {
 function syncCodeTooltips(): void {
   const nextOwner = props.tooltips;
   const nextButtons = new Set(
-    markdownRoot.value?.querySelectorAll<HTMLButtonElement>('[data-code-copy]') ?? []
+    markdownRoot.value?.querySelectorAll<HTMLButtonElement>(
+      '[data-code-copy], [data-code-preview]'
+    ) ?? []
   );
-  for (const button of codeCopyButtons) {
+  for (const button of codeActionButtons) {
     if (tooltipOwner !== nextOwner || !nextButtons.has(button)) tooltipOwner?.remove(button);
     if (nextButtons.has(button)) continue;
     const timer = copyResetTimers.get(button);
     if (timer !== undefined) clearTimeout(timer);
     copyResetTimers.delete(button);
   }
-  codeCopyButtons = nextButtons;
+  codeActionButtons = nextButtons;
   tooltipOwner = nextOwner;
-  for (const button of codeCopyButtons)
+  for (const button of codeActionButtons)
     tooltipOwner?.update(button, button.getAttribute('aria-label'));
 }
 
@@ -327,8 +337,8 @@ onUpdated(syncCustomFences);
 onBeforeUnmount(() => {
   for (const release of gifThumbnails.values()) release();
   gifThumbnails.clear();
-  for (const button of codeCopyButtons) tooltipOwner?.remove(button);
-  codeCopyButtons.clear();
+  for (const button of codeActionButtons) tooltipOwner?.remove(button);
+  codeActionButtons.clear();
   for (const timer of copyResetTimers.values()) clearTimeout(timer);
   copyResetTimers.clear();
 });
@@ -341,6 +351,7 @@ const html = computed(() => {
       [
         'data-code-block',
         'data-code-copy',
+        'data-code-preview',
         'data-fence-preview',
         'data-fence-key',
         'data-fence-closed',
@@ -555,7 +566,7 @@ async function onCopyClick(event: MouseEvent): Promise<void> {
   try {
     if (navigator.clipboard?.writeText === undefined) throw new Error('CLIPBOARD_UNAVAILABLE');
     await navigator.clipboard.writeText(text);
-    if (!codeCopyButtons.has(button)) return;
+    if (!codeActionButtons.has(button)) return;
     const previous = copyResetTimers.get(button);
     if (previous !== undefined) clearTimeout(previous);
     button.dataset.copied = 'true';
@@ -578,6 +589,24 @@ async function onCopyClick(event: MouseEvent): Promise<void> {
 function onMarkdownClick(event: MouseEvent): void {
   if (openMarkdownHeadingLink(event, markdownRoot.value)) return;
   if (event.target instanceof Element) {
+    const preview = event.target
+      .closest('[data-code-preview]')
+      ?.closest<HTMLElement>('[data-code-block]');
+    if (preview) {
+      const kind = preview.dataset.fencePreview;
+      const closed = preview.hasAttribute('data-fence-closed');
+      const source = preview.querySelector('pre code')?.textContent;
+      if (
+        props.previewFences &&
+        !props.readOnlyPreview &&
+        closed &&
+        (kind === 'mermaid' || (kind === 'interactive' && props.interactiveFences !== false)) &&
+        source !== null &&
+        source !== undefined
+      )
+        emit('open-fence-preview', { kind, source });
+      return;
+    }
     const image = event.target.closest('[data-image-preview]')?.querySelector('img');
     const source = image?.getAttribute('data-image-source');
     if (source) {
@@ -631,6 +660,7 @@ function onLinkClick(event: MouseEvent): void {
     class="agent-markdown mar-code-syntax"
     :data-fence-previews="previewFences ? '' : undefined"
     :data-interactive-disabled="interactiveFences === false || readOnlyPreview ? '' : undefined"
+    :data-fence-page-enabled="previewFences && !readOnlyPreview ? '' : undefined"
     v-bind="$attrs"
     v-markdown="html"
     @click="onMarkdownClick"
@@ -908,6 +938,18 @@ function onLinkClick(event: MouseEvent): void {
   white-space: nowrap;
 }
 
+.agent-markdown :deep(.agent-markdown-code-actions) {
+  display: flex;
+  gap: 0.125rem;
+}
+
+.agent-markdown:not([data-fence-page-enabled]) :deep([data-code-preview]),
+.agent-markdown :deep([data-code-block]:not([data-fence-closed]) [data-code-preview]),
+.agent-markdown[data-interactive-disabled]
+  :deep([data-fence-preview='interactive'] [data-code-preview]) {
+  display: none;
+}
+
 .agent-markdown :deep(.agent-markdown-code > pre) {
   margin: 0;
   padding: 0.75rem;
@@ -958,7 +1000,7 @@ function onLinkClick(event: MouseEvent): void {
   display: none;
 }
 
-.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-copy) {
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-action) {
   pointer-events: auto;
   background: var(--mar-fill-subtle);
 }
@@ -970,7 +1012,7 @@ function onLinkClick(event: MouseEvent): void {
 @media (hover: hover) and (pointer: fine) {
   .agent-markdown
     :deep(
-      .agent-markdown-code:has(> pre[hidden]):not(:hover, :focus-within) .agent-markdown-code-copy
+      .agent-markdown-code:has(> pre[hidden]):not(:hover, :focus-within) .agent-markdown-code-action
     ) {
     opacity: 0;
     pointer-events: none;
@@ -988,7 +1030,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep([data-fence-ready] > .markdown-interactive) {
-  /* Keep the overlaid copy action outside the chart's interactive surface. */
+  /* Keep the overlaid actions outside the chart's interactive surface. */
   padding-block-start: var(--markdown-copy-size);
 }
 
@@ -1006,7 +1048,7 @@ function onLinkClick(event: MouseEvent): void {
   min-inline-size: 100%;
 }
 
-.agent-markdown :deep(.agent-markdown-code-copy) {
+.agent-markdown :deep(.agent-markdown-code-action) {
   display: inline-flex;
   flex: none;
   width: var(--markdown-copy-size);
@@ -1019,7 +1061,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-markdown :deep(.agent-markdown-code-copy) {
+  .agent-markdown :deep(.agent-markdown-code-action) {
     transition: none;
   }
 }
