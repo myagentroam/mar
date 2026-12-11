@@ -72,20 +72,37 @@ async function showChart(input: ChartInput, port: MessagePort): Promise<void> {
       text: { color: input.foreground }
     };
     const spec = compile(inputSpec, { config }).spec;
-    const resources = loader({
-      http: { credentials: 'omit', referrerPolicy: 'no-referrer' },
-      target: '_blank'
-    });
-    const load = resources.load.bind(resources);
+    const requestOptions = { credentials: 'omit', referrerPolicy: 'no-referrer' } as const;
+    const resources = loader({ http: requestOptions, target: '_blank' });
     let loadFailed = false;
-    resources.load = async (uri, options) => {
+    async function trackLoad<T>(load: Promise<T>): Promise<T> {
       try {
-        return await load(uri, options);
+        return await load;
       } catch (error) {
         loadFailed = true;
         throw error;
       }
+    }
+    const sanitize = resources.sanitize.bind(resources);
+    const images = new Map<string, Promise<string>>();
+    resources.sanitize = async (uri, options) => {
+      const target = await sanitize(uri, options);
+      if (options.context !== 'image') return target;
+      // Vega preloads images, then reuses their URL in SVG. Give both paths a local URL
+      // so the SVG element never repeats the network request outside the fetch policy.
+      let image = images.get(target.href);
+      if (!image) {
+        image = fetch(target.href, requestOptions).then(async (response) => {
+          if (!response.ok) throw new Error('Chart image unavailable');
+          return URL.createObjectURL(await response.blob());
+        });
+        // The frame owns these object URLs until its document is discarded.
+        images.set(target.href, image);
+      }
+      return { href: await trackLoad(image) };
     };
+    const load = resources.load.bind(resources);
+    resources.load = (uri, options) => trackLoad(load(uri, options));
     view = new View(parse(spec, undefined, { ast: true }), {
       container,
       bind: controls,
@@ -107,8 +124,8 @@ async function showChart(input: ChartInput, port: MessagePort): Promise<void> {
       }
     });
     await view.runAsync();
-    // Vega warns and renders an empty chart on a failed data request; keep the source visible instead.
-    if (loadFailed) throw new Error('Chart data unavailable');
+    // Vega can finish the first render after a resource request failed; keep the source instead.
+    if (loadFailed) throw new Error('Chart resource unavailable');
     function reportSize(): void {
       port.postMessage({
         width: fitWidth ? null : layout.offsetWidth,

@@ -11,7 +11,6 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
 // @test-covers packages/markdown-preview/src/chart/chart-frame-client.ts
 // @test-covers packages/markdown-preview/src/chart/chart-frame-runtime.ts
-// @test-covers packages/markdown-preview/src/chart/chart-spec.ts
 
 const entry = 'package-fixtures/content-preview-packages.html';
 const requireFromConsumer = createRequire(
@@ -468,6 +467,71 @@ test('Standard Vega-Lite calculations, config and composition render; responsive
   await expect(popup).toHaveURL(new URL('/chart-link', fixture.url).href);
   await expect(page.locator('#rich')).toBeVisible();
   await popup.close();
+});
+
+test('Vega-Lite image marks fetch once without credentials or referrer', async ({
+  page,
+  context
+}) => {
+  await context.addCookies([{ url: fixture.url, name: 'workbench-auth', value: 'fixture-only' }]);
+  const requests: Record<string, string>[] = [];
+  await page.route('**/chart-mark.svg', async (route) => {
+    requests.push(await route.request().allHeaders());
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="green"/></svg>'
+    });
+  });
+  await page.goto(`${fixture.url}${entry}?chart-image`);
+  const image = page.locator('#rich').frameLocator('iframe').locator('svg image');
+  await expect(image).toHaveAttribute('href', /^blob:/u);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.cookie).toBeUndefined();
+  expect(requests[0]!.referer).toBeUndefined();
+});
+
+test('A failed Vega-Lite image request leaves the original source visible', async ({ page }) => {
+  await page.route('**/chart-mark.svg', (route) =>
+    route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } })
+  );
+  const requested = page.waitForRequest('**/chart-mark.svg');
+  await page.goto(`${fixture.url}${entry}?chart-image`);
+  await requested;
+  const rich = page.locator('#rich');
+  await expect(rich.locator('iframe')).toHaveCount(0);
+  const source = rich.locator('pre');
+  await expect(source).toBeVisible();
+  await expect(source).toContainText('chart-mark.svg');
+});
+
+test('Vega-Lite slow or oversized previews keep their source without blocking other charts', async ({
+  page
+}) => {
+  await page.clock.install();
+  let release!: () => void;
+  const suspended = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/slow-chart-data.json', async () => {
+    await suspended;
+  });
+  try {
+    const requested = page.waitForRequest('**/slow-chart-data.json');
+    await page.goto(`${fixture.url}${entry}?chart-boundary`);
+    await requested;
+    const blocks = page.locator('#rich [data-code-block]');
+    await expect(blocks.nth(2).frameLocator('iframe').locator('svg.marks')).toBeVisible();
+    await expect(blocks.nth(1).locator('pre')).toBeVisible();
+    await expect(blocks.nth(1).locator('iframe')).toHaveCount(0);
+    await expect(blocks.nth(0).locator('iframe')).toHaveCount(1);
+    await page.clock.fastForward(30_000);
+    await expect(blocks.nth(0).locator('iframe')).toHaveCount(0);
+    await expect(blocks.nth(0).locator('pre')).toBeVisible();
+    await expect(blocks.nth(2).frameLocator('iframe').locator('svg.marks')).toBeVisible();
+  } finally {
+    release();
+  }
 });
 
 test('Wide formulas are reachable and scrollable by keyboard on narrow screens', async ({

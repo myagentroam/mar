@@ -204,6 +204,20 @@
           encoding: { ...axes, href: { value: `${location.origin}/chart-link` } }
         })
       ].join('\n\n');
+      const imageChart = fence('vega-lite', {
+        data: { values: [{ url: `${location.origin}/chart-mark.svg` }] },
+        mark: { type: 'image', width: 64, height: 32 },
+        encoding: { url: { field: 'url', type: 'nominal' } }
+      });
+      const boundaryReply = [
+        fence('vega-lite', {
+          data: { url: `${location.origin}/slow-chart-data.json` },
+          mark: 'point',
+          encoding: axes
+        }),
+        fence('vega-lite', { ...legendChart, width: 20000, height: 12000 }),
+        fence('vega-lite', legendChart)
+      ].join('\n\n');
       createApp({
         setup() {
           const code = ref(original);
@@ -231,7 +245,11 @@
                     ? controlReply
                     : query.has('chart-advanced')
                       ? advancedReply
-                      : content
+                      : query.has('chart-image')
+                        ? imageChart
+                        : query.has('chart-boundary')
+                          ? boundaryReply
+                          : content
           );
           let finishOriginalImage;
           const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;

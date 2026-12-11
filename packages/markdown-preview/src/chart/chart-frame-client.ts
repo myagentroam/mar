@@ -1,6 +1,13 @@
 /// <reference path="./chart-frame.d.ts" />
 import frameDocument from 'virtual:mar-vega-chart-frame';
 
+// Bound the embedded surface, not the Vega-Lite specification or its data.
+const MAX_FRAME_DIMENSION = 8_192;
+
+function validDimension(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+}
+
 /** Owns the bootstrap channel and layout of a single opaque Vega-Lite frame. */
 export function mountChartFrame(
   holder: HTMLElement,
@@ -31,7 +38,7 @@ export function mountChartFrame(
   const ready = new Promise<boolean>((resolve) => {
     finish = resolve;
   });
-  const timer = setTimeout(() => dispose(), 5_000);
+  let timer = setTimeout(dispose, 5_000);
   function dispose(): void {
     clearTimeout(timer);
     channel.port1.close();
@@ -40,22 +47,25 @@ export function mountChartFrame(
     finish(false);
   }
   channel.port1.onmessage = ({ data }) => {
-    // The timeout covers frame startup, not Vega's compilation or external data requests.
+    // Start a separate, longer deadline for the first render and its external data.
     if (data?.started === true) {
       clearTimeout(timer);
+      timer = setTimeout(dispose, 30_000);
       return;
     }
-    if (
-      (data?.height !== null && (!Number.isFinite(data?.height) || data.height < 0)) ||
-      (data?.width !== null && (!Number.isFinite(data?.width) || data.width < 0))
-    ) {
+    const { width, height } = data ?? {};
+    if (!validDimension(width) || !validDimension(height)) {
       if (!mounted) dispose();
+      return;
+    }
+    if (!mounted && ((width ?? 0) > MAX_FRAME_DIMENSION || (height ?? 0) > MAX_FRAME_DIMENSION)) {
+      dispose();
       return;
     }
     clearTimeout(timer);
     mounted = true;
-    frame.style.width = data.width === null ? '100%' : `${data.width}px`;
-    if (data.height !== null) frame.style.height = `${data.height}px`;
+    frame.style.width = width === null ? '100%' : `${Math.min(width, MAX_FRAME_DIMENSION)}px`;
+    if (height !== null) frame.style.height = `${Math.min(height, MAX_FRAME_DIMENSION)}px`;
     finish(true);
   };
   frame.addEventListener(
