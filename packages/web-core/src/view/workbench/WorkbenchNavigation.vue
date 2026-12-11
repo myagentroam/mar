@@ -401,7 +401,7 @@ function runBlankMenuCommand(command: string): void {
             <MarIcon name="workspace" aria-hidden="true" v-if="item.id === 'nodes'" />
             <MarIcon name="automation" aria-hidden="true" v-else-if="item.id === 'automations'" />
             <MarIcon
-              name="conversation"
+              name="conversation-mode"
               aria-hidden="true"
               v-else-if="item.id === 'conversations'"
             />

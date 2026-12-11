@@ -299,7 +299,10 @@ for (const theme of ['daylight', 'midnight']) {
       await activity.click();
       const panel = page.locator('.workbench-activity-panel');
       await expect(panel).toBeVisible();
-      await expect(panel.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true');
+      await expect(panel.getByRole('tab', { name: 'Notifications', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
       await expect(activity).toHaveAttribute('aria-expanded', 'true');
       await expect(activity).toHaveCSS('color', colors.hover);
       const markAll = page.getByRole('button', { name: 'Mark all as read', exact: true });
@@ -575,8 +578,13 @@ for (const scenario of [
     await expect(panel).toBeVisible();
     const tabs = panel.getByRole('tab');
     await expect(tabs).toHaveCount(2);
-    const recentTab = tabs.nth(0);
-    const notificationTab = tabs.nth(1);
+    const notificationLabel = scenario.locale === 'zh-CN' ? '通知' : 'Notifications';
+    await expect(tabs.first()).toHaveAccessibleName(notificationLabel);
+    const recentTab = panel.getByRole('tab', {
+      name: scenario.locale === 'zh-CN' ? '最近会话' : 'Recent Sessions',
+      exact: true
+    });
+    const notificationTab = panel.getByRole('tab', { name: notificationLabel, exact: true });
     const notificationContent = panel.locator('.workbench-notification-content');
     const notificationSection = notificationContent.locator('.workbench-notification-section');
     await expect(notificationTab).toHaveAttribute('aria-selected', 'true');
@@ -694,14 +702,17 @@ test('Mobile menus preserve shared tokens, reduced motion, focus and transient p
   await expect(drawer).toHaveCount(0);
   await trigger.click();
   const notificationContent = panel.locator('.workbench-notification-content');
-  await expect(panel.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('tab', { name: 'Notifications', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
   await expect(notificationContent.locator('.workbench-notification-list > li')).toHaveCount(31);
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(drawer).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => history.state?.__marTemporaryLayer)).toBeUndefined();
   await trigger.click();
   await expect(panel).toBeVisible();
-  await panel.getByRole('tab').nth(0).click();
+  await panel.getByRole('tab', { name: 'Recent Sessions', exact: true }).click();
   await expect(panel.locator('.recent-sessions-list > li')).toHaveCount(30);
 });
 
@@ -981,7 +992,7 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
 }) => {
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html`);
-  await page.locator('.nav-menu-button:has([data-mar-icon="conversation"])').click();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   const activity = page.getByRole('button', {
     name: 'Sessions & notifications',
     exact: true
@@ -1016,7 +1027,7 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
   });
   expect(await notificationSection.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   expect(await drawer.evaluate((element) => element.scrollTop)).toBe(0);
-  const recentTab = panel.getByRole('tab').nth(0);
+  const recentTab = panel.getByRole('tab', { name: 'Recent Sessions', exact: true });
   const historyLength = await page.evaluate(() => history.length);
   await recentTab.click();
   await expect(recentTab).toHaveAttribute('aria-selected', 'true');

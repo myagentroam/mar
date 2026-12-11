@@ -22,6 +22,9 @@ export const iconShapes = {
   node: '<rect x="3.5" y="4" width="17" height="12.5" rx="2.5"/><path d="M12 16.5v4M8 20.5h8"/>',
   conversation:
     '<path d="M9 4h6a6 6 0 0 1 6 6v3a6 6 0 0 1-6 6H9l-5 2v-5.5A6 6 0 0 1 3 12v-2a6 6 0 0 1 6-6Z" /><circle cx="8" cy="11.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="12" cy="11.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="16" cy="11.5" r="0.9" fill="currentColor" stroke="none"/>',
+  // The mode entry uses message lines rather than the generic conversation glyph's typing dots.
+  'conversation-mode':
+    '<path d="M8.35 4.25h7.3c3.18 0 5.1 1.92 5.1 5.1v3.05c0 3.18-1.92 5.1-5.1 5.1h-5.4L5.6 20.15v-3.36c-1.55-.72-2.35-2.2-2.35-4.39V9.35c0-3.18 1.92-5.1 5.1-5.1Z"/><path d="M8.05 9.4h7.9m-7.9 3.65h5"/>',
   administration:
     '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M10.75 8h6.75M6.5 16h6.75"/><circle cx="8.5" cy="8" r="2.25"/><circle cx="15.5" cy="16" r="2.25"/>',
   settings:

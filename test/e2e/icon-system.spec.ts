@@ -1135,6 +1135,35 @@ for (const mobile of [false, true]) {
   });
 }
 
+for (const width of [390, 1280]) {
+  for (const theme of ['dark', 'light']) {
+    test(`Conversation navigation uses a dedicated themed icon: ${theme} ${width}`, async ({
+      page
+    }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(
+        `${fixture.url}icon-system.html?navigation=1&theme=${theme}${width === 390 ? '&mobile=1' : ''}`
+      );
+      const rail = page.locator('.activity-rail nav');
+      const chat = rail.getByRole('button', { name: 'Conversations', exact: true });
+      const icon = chat.locator('svg[data-mar-icon="conversation-mode"]');
+      await expect(chat).toHaveAttribute('aria-current', 'page');
+      await expect(icon).toBeVisible();
+      await expect(icon).toHaveAttribute('aria-hidden', 'true');
+      const workIcon = rail.getByRole('button', { name: 'Work', exact: true }).locator('svg');
+      await expect(icon).toHaveCSS(
+        'width',
+        await workIcon.evaluate((el) => getComputedStyle(el).width)
+      );
+      await expect(icon).toHaveCSS(
+        'stroke',
+        await chat.evaluate((el) => getComputedStyle(el).color)
+      );
+      await chat.screenshot({ path: testInfo.outputPath('conversation-icon.png') });
+    });
+  }
+}
+
 test('Activity rail keeps separate hover surfaces for icon actions and navigation', async ({
   page
 }) => {
