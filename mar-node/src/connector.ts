@@ -1296,8 +1296,12 @@ export class NodeConnector {
       },
       notificationMcp: async (input) => {
         const run = this.runtime.getRun(input.runId);
+        const session = this.runtime.getAgentSession(input.sessionId);
         if (
           run?.initiatedByUserId === undefined ||
+          session === undefined ||
+          // Use the target session's ancestry, including when a user resumes a child directly.
+          (session.runner === 'mar-agent' && session.parentSessionId != null) ||
           !this.notificationChannelControl.supportsChannels()
         )
           return undefined;
