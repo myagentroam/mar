@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # Create and Manage Sessions
@@ -120,6 +120,8 @@ Automation runs automatically approve tool permission requests, including third-
 ### Webhook triggers
 
 For a Webhook-only automation, open **Webhook** and save the basic settings as disabled without adding a schedule. Add one or more Secrets, then enable Webhook and save. The current owner can reveal, copy, and revoke Secrets individually in this tab. Revocation applies to requests verified afterward; a request that already passed verification may still run. Revoking the last Secret blocks new Webhook deliveries without changing the schedule. Turning off Webhook disables the automation if it has no upcoming scheduled run. Transferring ownership also turns off Webhook and invalidates the old Secrets.
+
+If you revoke the last Secret while an automation is paused and it has no upcoming scheduled run, create a Secret in **Webhook** or add a future scheduled trigger before resuming it.
 
 - **GitHub:** use **Copy GitHub URL**, select `application/json`, and paste a Secret into **Secret**. The initial `ping` verifies the connection without running the automation. Identical GitHub request bodies trigger the same automation only once.
 - **GitLab:** use **Copy GitLab URL** and paste a Secret into **Signing token**. Instances that only offer the older **Secret token** are not supported.

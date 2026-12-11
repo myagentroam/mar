@@ -24,12 +24,13 @@ interface AutomationAdmissionOptions {
   readonly notifyTerminal?: (notification: AutomationTerminalNotification) => void;
 }
 
-/** Owns durable once-only admission for Server dispatches. Session owns queueing and Runs. */
+/** Owns durable once-only admission and Webhook arrival order. Session owns queueing and Runs. */
 export class AutomationExecutionAdmission {
   readonly #pending = new Map<
     string,
     { readonly signal: AbortSignal; readonly result: Promise<AutomationReceipt> }
   >();
+  readonly #webhookTails = new Map<string, Promise<void>>();
 
   constructor(private readonly options: AutomationAdmissionOptions) {}
 
@@ -39,7 +40,7 @@ export class AutomationExecutionAdmission {
       signal.throwIfAborted();
       const pending = this.#pending.get(executionId);
       if (pending === undefined) {
-        const result = this.#execute(dispatch, signal).finally(() =>
+        const result = this.#admit(dispatch, signal).finally(() =>
           this.#pending.delete(executionId)
         );
         this.#pending.set(executionId, { signal, result });
@@ -144,7 +145,42 @@ export class AutomationExecutionAdmission {
     );
   }
 
-  async #execute(dispatch: AutomationDispatch, signal: AbortSignal): Promise<AutomationReceipt> {
+  async #admit(dispatch: AutomationDispatch, signal: AbortSignal): Promise<AutomationReceipt> {
+    const { source, target, workspaceId } = dispatch;
+    if (source !== 'webhook' || target.kind !== 'existing') return this.#execute(dispatch, signal);
+    // Register before asynchronous preparation. The Session's FIFO starts only at admission.
+    const key = JSON.stringify([workspaceId, target.sessionId]);
+    const previous = this.#webhookTails.get(key);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    // A cancelled waiter can finish immediately, but its successor still depends on its predecessor.
+    const tail = previous === undefined ? promise : previous.then(() => promise);
+    this.#webhookTails.set(key, tail);
+    void tail.then(() => {
+      if (this.#webhookTails.get(key) === tail) this.#webhookTails.delete(key);
+    });
+    try {
+      if (previous !== undefined) {
+        const cancelled = Promise.withResolvers<never>();
+        const onAbort = () => cancelled.reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        try {
+          await Promise.race([previous, cancelled.promise]);
+        } finally {
+          signal.removeEventListener('abort', onAbort);
+        }
+      }
+      signal.throwIfAborted();
+      return await this.#execute(dispatch, signal, resolve);
+    } finally {
+      resolve();
+    }
+  }
+
+  async #execute(
+    dispatch: AutomationDispatch,
+    signal: AbortSignal,
+    onAccepted?: () => void
+  ): Promise<AutomationReceipt> {
     const { executionId, target } = dispatch;
     const database = this.options.database();
     const previous = database
@@ -217,6 +253,8 @@ export class AutomationExecutionAdmission {
             database
               .prepare('UPDATE automation_execution_receipts SET receipt=? WHERE id=?')
               .run(JSON.stringify(receipt), executionId);
+            // A durable admission is enough to let the next Webhook reach the Session.
+            onAccepted?.();
           }
         }
       );

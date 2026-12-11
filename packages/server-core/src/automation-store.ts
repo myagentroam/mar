@@ -726,7 +726,10 @@ export class AutomationStore {
     )
       throw new Error('SCHEDULE_NEXT_TIME_UNAVAILABLE');
 
-    if (next.webhookEnabled && patch.webhookEnabled === true) {
+    // Resuming without a timed occurrence relies on a usable Webhook even when the patch
+    // leaves the Webhook flag unchanged. Revocation itself still only affects new verification.
+    const reliesOnWebhookToResume = !previous.enabled && next.enabled && next.nextRunAt === null;
+    if (next.webhookEnabled && (patch.webhookEnabled === true || reliesOnWebhookToResume)) {
       const [secrets] = await connection.execute<RowDataPacket[]>(
         `SELECT id FROM automation_webhook_secrets WHERE task_id=? AND node_id=? AND workspace_id=?
            AND owner_user_id=? AND generation=? LIMIT 1 FOR SHARE`,

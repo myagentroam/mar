@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import type { AutomationRunsBefore } from '@myagentroam/protocol';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
+import type { AutomationRunsBefore } from '../../packages/protocol/src/index.js';
 import type { AuditEvent } from '../../packages/server-core/src/audit.js';
 import { AutomationCommands } from '../../packages/server-core/src/automation-commands.js';
 import { AUTOMATION_SCHEMA_MIGRATION } from '../../packages/server-core/src/automation-schema.js';
@@ -19,6 +19,8 @@ import {
 } from './support/playwright-test-database.js';
 
 test('Server automation owns the cursor, revision and deletion without a Node connection', async () => {
+  // The isolated MySQL schema, transaction scenarios and database teardown share this budget.
+  test.setTimeout(60_000);
   const database = resolvePlaywrightTestDatabase(`${process.env.MAR_TEST_RUN_ID}-${randomUUID()}`);
   await createPlaywrightTestDatabase(database);
   const pool = mysql.createPool(database.databaseUrl);
@@ -210,10 +212,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       triggers: []
     });
     const secrets = new AutomationWebhookStore(pool, Buffer.alloc(32, 1));
-    await secrets.create(
-      { ...scope, taskId: hookOnly.id, generation: hookOnly.webhookGeneration, ownerUserId: 1 },
-      null
-    );
+    const hookScope = {
+      ...scope,
+      taskId: hookOnly.id,
+      generation: hookOnly.webhookGeneration,
+      ownerUserId: 1
+    };
+    const hookSecret = await secrets.create(hookScope, null);
     const liveHook = await store.update(scope, hookOnly.id, hookOnly.revision, {
       enabled: true,
       webhookEnabled: true
@@ -227,7 +232,31 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       sessionIds: [],
       automationSessionIds: []
     });
-    await store.remove(scope, liveHook.id, liveHook.revision);
+    const pausedHook = await store.update(scope, liveHook.id, liveHook.revision, {
+      enabled: false
+    });
+    const resumedHook = await store.update(scope, pausedHook.id, pausedHook.revision, {
+      enabled: true
+    });
+    expect(resumedHook).toMatchObject({ enabled: true, webhookEnabled: true, nextRunAt: null });
+    const pausedAgain = await store.update(scope, resumedHook.id, resumedHook.revision, {
+      enabled: false
+    });
+    await secrets.revoke(hookScope, hookSecret.id);
+    await expect(
+      store.update(scope, pausedAgain.id, pausedAgain.revision, { enabled: true })
+    ).rejects.toThrow('AUTOMATION_WEBHOOK_SECRET_REQUIRED');
+    expect(await store.get(scope, pausedAgain.id)).toEqual(pausedAgain);
+    const timedFallback = await store.update(scope, pausedAgain.id, pausedAgain.revision, {
+      enabled: true,
+      triggers: [{ kind: 'hourly', minutes: [0] }]
+    });
+    expect(timedFallback).toMatchObject({ enabled: true, webhookEnabled: true });
+    expect(timedFallback.nextRunAt).toBeGreaterThan(now);
+    const [hookPin] = await store.dueSessionPins(now);
+    expect(hookPin).toMatchObject({ ...scope, sessionId: 'hook-session' });
+    await store.settleSessionPin(hookPin!);
+    await store.remove(scope, timedFallback.id, timedFallback.revision);
     expect(await store.sessionIndicators(scope, ['hook-session'])).toEqual({
       sessionIds: [],
       automationSessionIds: []

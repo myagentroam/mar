@@ -389,11 +389,11 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
         data: { ...scope, expectedRevision: a.revision, patch: { name: 'Later task renamed' } }
       })
     );
+    // Execution history follows the ordered Node projection queue and MySQL transactions.
+    // Use the same bounded convergence check for timed and queued Run facts.
+    const historyProjection = { timeout: 15_000, intervals: [250, 1000] };
     await expect
-      .poll(async () => (await history()).items.map((item) => item.state), {
-        timeout: 15_000,
-        intervals: [250, 1000]
-      })
+      .poll(async () => (await history()).items.map((item) => item.state), historyProjection)
       .toEqual(['SUCCEEDED']);
     const historyPage = await history();
     expect(historyPage).toMatchObject({ page: 1, pageSize: 1, total: 1, hasMore: false });
@@ -532,8 +532,10 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
         ).status()
       )
       .toBe(200);
+    // The Node must drain both queue items promptly, independently of history projection.
+    await expect.poll(() => inputs.length).toBe(5);
     await expect
-      .poll(async () => (await webhookRuns()).map(({ state }) => state))
+      .poll(async () => (await webhookRuns()).map(({ state }) => state), historyProjection)
       .toEqual(['SUCCEEDED', 'SUCCEEDED']);
     const records = await webhookRuns();
     expect(records.map(({ webhookChannel }) => webhookChannel).sort()).toEqual([
@@ -626,7 +628,8 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       })
     );
     // No edit or reconnect after the manual Run finishes: its release must wake the scheduler.
-    await expect.poll(delayedRuns).toMatchObject([{ state: 'SUCCEEDED' }]);
+    await expect.poll(() => inputs.length).toBe(7);
+    await expect.poll(delayedRuns, historyProjection).toMatchObject([{ state: 'SUCCEEDED' }]);
     expect(inputs).toHaveLength(7);
     expect(JSON.stringify(inputs[6])).toContain('Run when the session is free');
     await read(

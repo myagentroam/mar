@@ -1,6 +1,6 @@
 ---
 title: 创建、查找与管理会话
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # 创建、查找与管理会话
@@ -139,6 +139,8 @@ Agent 向已结束或正在停止的父、祖父等祖先会话发送消息或�
 ### Webhook 触发
 
 仅使用 Webhook 时，可以在 **Webhook** 页签先将基本设置保存为停用配置，不填定时时间。新建一条或多条 Secret，再启用 Webhook 并保存。当前所有者可在列表逐条查看、复制或撤销 Secret；撤销只影响随后验签的请求；此前已通过验签的请求仍可能执行。最后一条被撤销后，Webhook 不再接收新触发，已有定时规则不变。关闭 Webhook 后，没有后续排期的自动化会停用。转移所有权也会关闭 Webhook，并使旧 Secret 失效。
+
+如果在暂停期间撤销了最后一条 Secret，恢复没有未来排期的任务前，请在 **Webhook** 页签新建 Secret，或添加未来的定时触发。
 
 - **GitHub**：点击「复制 GitHub URL」，选择 `application/json`，将一条 Secret 填到 **Secret**。初次配置的 `ping` 只验证连接，不执行自动化。同一条自动化收到完全相同的 GitHub 请求正文时，只执行一次。
 - **GitLab**：点击「复制 GitLab URL」，将一条 Secret 填到 **Signing token**；仅提供旧版 **Secret token** 的实例不支持。

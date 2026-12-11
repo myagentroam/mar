@@ -20,7 +20,7 @@
   <body>
     <div id="app"></div>
     <script type="module">
-      import { createApp, h, ref } from 'vue';
+      import { createApp, h, nextTick, ref } from 'vue';
       import CodeFileEditor from '@myagentroam/code-editor/editor';
       import CodeDiffView from '@myagentroam/code-editor/diff';
       import { projectCodeDiff } from '@myagentroam/code-editor/diff-model';
@@ -229,23 +229,25 @@
           if (query.has('live-interactive')) {
             richContent.value = '';
             streamingReply.value = true;
+            const fence = '#rich [data-fence-preview="interactive"]';
             let start;
             let firstRender;
             const observer = new MutationObserver(() => {
-              if (
-                streamingReply.value &&
-                document.querySelector('#rich [data-fence-preview="interactive"][data-fence-ready]')
-              ) {
+              if (!streamingReply.value) return;
+              if (start === undefined && document.querySelector(fence)) start = performance.now();
+              if (start !== undefined && document.querySelector(`${fence}[data-fence-ready]`)) {
                 firstRender = Math.round(performance.now() - start);
                 observer.disconnect();
               }
             });
             window.liveInteractiveFirstRender = () => firstRender;
+            let observing = false;
             window.updateLiveInteractiveFixture = (text, streaming) => {
-              if (start === undefined) {
-                start = performance.now();
+              if (streaming && !observing) {
+                observing = true;
                 observer.observe(document.getElementById('rich'), {
                   subtree: true,
+                  childList: true,
                   attributes: true,
                   attributeFilter: ['data-fence-ready']
                 });
@@ -253,6 +255,7 @@
               if (!streaming) observer.disconnect();
               richContent.value = text;
               streamingReply.value = streaming;
+              return nextTick();
             };
           }
           let finishOriginalImage;
