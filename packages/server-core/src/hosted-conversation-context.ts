@@ -47,7 +47,11 @@ export async function hostedConversationOwnerSnapshot(
   const probe = hostedConversationSnapshotSchema.parse(
     await requestHostedConversationNode(
       nodeControl,
-      { ...actor, preparedExecution: { model: { catalog: [] } } },
+      // Never forward this lightweight authorization read as a conversation snapshot.
+      {
+        ...actor,
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } }
+      },
       identifiers.nodeId,
       'conversation.hosted.get',
       conversation

@@ -51,7 +51,7 @@ export interface MarAgentSessionRuntime {
   readonly normalizer: MarAgentConversationNormalizer;
   readonly releaseEnvironment: (() => void) | undefined;
   readonly releaseOrchestrationContext?: () => void;
-  readonly automaticTitleEnabled: boolean;
+  automaticTitleEnabled: boolean;
   models: MarAgentRuntimeModel[];
   modelFingerprint: string;
   compactState: MarAgentCompactState;

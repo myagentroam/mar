@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return {
     ...actual,
+    lstat: vi.fn(actual.lstat),
     open: vi.fn(actual.open),
     readdir: vi.fn(actual.readdir),
     readFile: vi.fn(actual.readFile),
@@ -49,6 +51,39 @@ afterEach(async () => {
 });
 
 describe('Session append and directory index concurrency', () => {
+  it.each(['resume', 'create'])('skips indexed publication probes on cold %s', async (action) => {
+    const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-cold-publication-'));
+    homes.push(home);
+    const store = await openStore(home);
+    const target = await store.createSession({ workspace: home });
+    const other = await store.createSession({ workspace: home });
+    await store.close();
+
+    const directory = join(home, '.mar', 'agent', 'sessions');
+    const retained = join(directory, other.id, 'publication-pending');
+    await fs.writeFile(retained, '1');
+    const abandoned = join(directory, randomUUID());
+    const unmarked = join(directory, randomUUID());
+    await fs.mkdir(abandoned);
+    await fs.writeFile(join(abandoned, 'publication-pending'), '1');
+    await fs.mkdir(unmarked);
+
+    const probes = vi.mocked(fs.lstat).mockClear();
+    const reopened = await openStore(home);
+    if (action === 'resume') {
+      const release = await reopened.acquireSessionLease(target.id);
+      await release();
+    } else await reopened.createSession({ workspace: home });
+
+    const paths = probes.mock.calls.map(([path]) => path);
+    expect(paths).not.toContain(join(directory, other.id));
+    expect(paths).not.toContain(retained);
+    expect(paths).not.toContain(join(directory, target.id, 'publication-pending'));
+    expect(await fs.readFile(retained, 'utf8')).toBe('1');
+    expect(await fs.readdir(unmarked)).toEqual([]);
+    await expect(fs.readdir(abandoned)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('recovers from a failed publication scan without closing the shared Store', async () => {
     const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-publication-scan-'));
     homes.push(home);
@@ -104,30 +139,90 @@ describe('Session append and directory index concurrency', () => {
     expect(await store.read(session.id)).toContainEqual(record);
   });
 
-  it('does not reload the directory index during recovery after writer admission', async () => {
-    const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-writer-index-'));
+  it.each(['cold', 'warm'])(
+    'uses one locked index read plus any cold format fence on %s writer admission',
+    async (kind) => {
+      const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-writer-index-'));
+      homes.push(home);
+      const initial = await openStore(home);
+      const session = await initial.createSession({ workspace: home });
+      if (kind === 'cold') await initial.close();
+      const store = kind === 'cold' ? await openStore(home) : initial;
+      const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+      const locks: boolean[] = [];
+      vi.mocked(fs.readFile).mockImplementation(async (...args) => {
+        if (args[0] === indexPath) {
+          const lock = join(home, '.mar', 'agent', 'sessions', session.id, 'lock');
+          locks.push(
+            await actualFs.stat(lock).then(
+              (item) => item.isDirectory(),
+              () => false
+            )
+          );
+        }
+        return actualFs.readFile(...args);
+      });
+
+      const release = await store.acquireSessionLease(session.id);
+      try {
+        expect(locks).toEqual(kind === 'cold' ? [true, true] : [true]);
+        const record = await store.append(session.id, {
+          type: 'turn.user',
+          payload: { prompt: 'Continue.' },
+          executionId: 'e1',
+          turnId: 't1'
+        });
+        expect(record.sequence).toBe(2);
+      } finally {
+        await release();
+      }
+    }
+  );
+
+  it('uses the generation selected by a same-revision replacement before writer admission', async () => {
+    const home = await fs.mkdtemp(join(tmpdir(), 'mar-writer-selection-'));
     homes.push(home);
     const store = await openStore(home);
     const session = await store.createSession({ workspace: home });
-    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
-    vi.mocked(fs.readFile).mockClear();
-
-    const release = await store.acquireSessionLease(session.id);
-    try {
-      expect(
-        vi.mocked(fs.readFile).mock.calls.filter(([path]) => path === indexPath).length
-      ).toBeLessThanOrEqual(3);
-      const record = await store.append(session.id, {
-        type: 'turn.user',
-        payload: { prompt: 'Continue.' },
-        executionId: 'e1',
-        turnId: 't1'
-      });
-      expect(record.sequence).toBe(2);
-    } finally {
-      await release();
-    }
+    const previous = await activeSessionDirectory(home, session.id);
+    const path = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    const disk = JSON.parse(await fs.readFile(path, 'utf8'));
+    const generation = randomUUID();
+    const next = join(home, '.mar', 'agent', 'sessions', session.id, 'v2', generation);
+    await fs.cp(previous, next, { recursive: true });
+    disk.sessions[0].storage.generation = generation;
+    await fs.writeFile(`${path}.tmp`, JSON.stringify(disk));
+    await fs.rename(`${path}.tmp`, path);
+    const segment = 'events-000001.jsonl';
+    const original = await fs.readFile(join(previous, segment), 'utf8');
+    const appended = await store.append(session.id, {
+      type: 'turn.user',
+      payload: { prompt: 'Next' }
+    });
+    expect(await fs.readFile(join(previous, segment), 'utf8')).toBe(original);
+    expect(await fs.readFile(join(next, segment), 'utf8')).toContain(appended.recordId);
   });
+
+  it.each([true, false])(
+    'rejects an externally removed Session (directory retained: %s)',
+    async (retained) => {
+      const home = await fs.mkdtemp(join(tmpdir(), 'mar-writer-membership-'));
+      homes.push(home);
+      const store = await openStore(home);
+      const session = await store.createSession({ workspace: home });
+      const directory = join(home, '.mar', 'agent', 'sessions');
+      const path = join(directory, 'index.json');
+      const disk = JSON.parse(await fs.readFile(path, 'utf8'));
+      await fs.writeFile(path, JSON.stringify({ ...disk, sessions: [] }));
+      const root = join(directory, session.id);
+      if (!retained) await fs.rm(root, { recursive: true });
+      await expect(store.acquireSessionLease(session.id)).rejects.toMatchObject({
+        code: 'MAR_AGENT_SESSION_NOT_FOUND'
+      });
+      if (retained) expect(await fs.readdir(root)).not.toContain('lock');
+      else await expect(fs.stat(root)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  );
 
   it.each(['clear', 'rollback'] as const)(
     'restores current metadata when %s index commit fails after another index save',

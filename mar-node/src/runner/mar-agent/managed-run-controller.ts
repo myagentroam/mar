@@ -796,6 +796,9 @@ export class MarAgentManagedRunController {
       let titleStarted = false;
       const consumeEvents = async () => {
         for await (const event of handle) {
+          // The SDK consumes title eligibility with the first committed input. Do not
+          // reread the whole catalog on later warm Runs, or consume it on a failed send.
+          if (event.type === 'input.committed') runtimeUse.runtime.automaticTitleEnabled = false;
           if (
             event.type === 'input.committed' &&
             metadata?.automaticTitlePending &&

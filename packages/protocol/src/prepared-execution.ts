@@ -22,6 +22,7 @@ export const preparedExecutionSchema = z.object({
     .object({
       searchBackendAvailable: z.boolean().optional(),
       browserUseEnabled: z.boolean().optional(),
+      hostedOwnerProbe: z.boolean().optional(),
       intelligentUi: z.boolean().optional()
     })
     .optional()

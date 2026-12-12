@@ -18,6 +18,7 @@ import {
 } from '../../src/hosting/hosted-conversation-node-service.js';
 import { HostedConversationStore } from '../../src/hosting/hosted-conversation-store.js';
 import { WorkbenchEventService } from '../../src/service/workbench-event-service.js';
+import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 
 const directories: string[] = [];
 
@@ -31,6 +32,43 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it('skips history and file loading only for the trusted owner probe, not an empty model catalog', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const get = f.service.operations()['conversation.hosted.get']!;
+      const read = (probe: boolean, userId = 7) =>
+        get({
+          ...projectPreparedExecution(
+            'conversation.hosted.get',
+            { conversationId, __hostedOwnerProbe: true },
+            {
+              model: { catalog: [] },
+              ...(probe ? { dispatchHints: { hostedOwnerProbe: true } } : {})
+            },
+            undefined
+          ),
+          __requestUserId: userId
+        });
+      f.runtime.history.mockClear();
+      const files = vi.spyOn(f.store, 'listFiles');
+      await expect(read(true, 8)).rejects.toThrow();
+      await expect(read(true)).resolves.toMatchObject({
+        conversation: { id: conversationId },
+        turns: [],
+        files: [],
+        historyNextCursor: null
+      });
+      expect(f.runtime.history).not.toHaveBeenCalled();
+      expect(files).not.toHaveBeenCalled();
+      await read(false);
+      expect(f.runtime.history).toHaveBeenCalledOnce();
+      expect(files).toHaveBeenCalledOnce();
+    } finally {
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
   it('uses the shared ordinary sequence without redispatching hosted Watch events', async () => {
     const f = await watchFixture();
     try {

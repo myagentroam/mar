@@ -348,10 +348,12 @@ export class JsonlSessionStore implements SessionStore {
     );
   }
   /** Fence new opens of the legacy SDK without waiting on any Session while holding the index lock. */
-  async #ensureRootV2(): Promise<void> {
+  async #ensureRootV2(admittedVersion?: SessionIndex['version']): Promise<void> {
     if (this.#shared.rootFailure) throw this.#shared.rootFailure.error;
     if (this.#shared.rootConfirmed && this.#shared.index.version === 2) {
-      await this.#refreshIndex();
+      // An admitted writer just refreshed membership under its Session lock. Creations
+      // and forks still need their own refresh before using the confirmed root.
+      if (admittedVersion !== 2) await this.#refreshIndex();
       if (this.#shared.index.version === 2) {
         await this.#recoverPublications();
         return;
@@ -365,8 +367,9 @@ export class JsonlSessionStore implements SessionStore {
       try {
         const disk = await readSessionIndex(path);
         if (!disk) throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session index is missing.');
+        const selected = upgradeSessionIndex(disk);
         try {
-          if (disk.version === 1) await persistFormatSelection(path, upgradeSessionIndex(disk));
+          if (disk.version === 1) await persistFormatSelection(path, selected);
           else await syncJsonlDirectory(join(this.#shared.root, 'sessions'));
         } catch (error) {
           // A failed rename or directory sync is not proof that the fence is absent.
@@ -374,6 +377,7 @@ export class JsonlSessionStore implements SessionStore {
           this.#shared.rootFailure = { error };
           throw error;
         }
+        this.#installIndex(selected);
         this.#shared.rootConfirmed = true;
       } catch (error) {
         failure = error;
@@ -382,19 +386,20 @@ export class JsonlSessionStore implements SessionStore {
         if (failure !== undefined) await release().catch(() => undefined);
         else await release();
       }
-      await this.#readCurrentIndex();
     });
     await this.#recoverPublications();
   }
   async #recoverPublications(): Promise<void> {
-    this.#shared.publicationRecovery ??= reclaimUnpublishedSessions(this.#shared.root).catch(
-      (error: unknown) => {
-        // Share the scan, but do not pin a failed scan to a long-lived Store.
-        delete this.#shared.publicationRecovery;
-        throw error;
-      }
-    );
-    await this.#shared.publicationRecovery;
+    const shared = this.#shared;
+    shared.publicationRecovery ??= reclaimUnpublishedSessions(
+      shared.root,
+      shared.index.sessions
+    ).catch((error: unknown) => {
+      // Share the scan, but do not pin a failed scan to a long-lived Store.
+      delete shared.publicationRecovery;
+      throw error;
+    });
+    await shared.publicationRecovery;
   }
   async #refreshIndex() {
     return this.#serializeIndexOperation(() => this.#readCurrentIndex());
@@ -402,16 +407,22 @@ export class JsonlSessionStore implements SessionStore {
   async #readCurrentIndex() {
     const disk = await readSessionIndex(join(this.#shared.root, 'sessions', 'index.json'));
     if (!disk) throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session index is missing.');
+    this.#installIndex(disk);
+    return disk;
+  }
+  /** Only install a disk selection inside the index operation queue. */
+  #installIndex(disk: SessionIndex) {
+    if (!this.#shared.indexDirty && this.#shared.pendingPublishIds.size === 0) {
+      this.#shared.index = disk;
+      return;
+    }
     // A local unflushed revision may exceed another writer's committed revision.
     // Always refresh membership from disk, then overlay only our pending changes.
     const local = new Map(this.#shared.index.sessions.map((session) => [session.id, session]));
     const published = new Set(disk.sessions.map((session) => session.id));
     this.#shared.index = {
       ...disk,
-      revision:
-        this.#shared.indexDirty || this.#shared.pendingPublishIds.size > 0
-          ? Math.max(disk.revision, this.#shared.index.revision)
-          : disk.revision,
+      revision: Math.max(disk.revision, this.#shared.index.revision),
       sessions: disk.sessions
         .map((session) => {
           const current = local.get(session.id);
@@ -2318,38 +2329,54 @@ export class JsonlSessionStore implements SessionStore {
     const priorFailure = this.#shared.migrationFailures.get(sessionId);
     if (priorFailure && (mode === 'write' || (mode === 'clear' && priorFailure.unreadable)))
       throw priorFailure.error;
-    await this.#refreshIndex();
+    // A cached entry only permits trying the lock. The locked disk read below decides
+    // membership and generation, even when another process replaced the index.
+    const confirmMembership = async () => {
+      const disk = await this.#refreshIndex();
+      if (!disk.sessions.some((item) => item.id === sessionId))
+        throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+    };
     if (!this.#shared.index.sessions.some((item) => item.id === sessionId))
-      throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
-    const path = join(this.#shared.root, 'sessions', sessionId, 'lock');
-    const release = await acquireFileLock(path, 'Session already has a writer.', 0);
+      await confirmMembership();
+    const sessionRoot = this.#sessionRoot(sessionId);
+    const release = await acquireFileLock(
+      join(sessionRoot, 'lock'),
+      'Session already has a writer.',
+      0
+    ).catch(async (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') await confirmMembership();
+      throw error;
+    });
     try {
-      const disk = await readSessionIndex(join(this.#shared.root, 'sessions', 'index.json'));
-      if (!disk) throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session index is missing.');
+      const disk = await this.#refreshIndex();
       const current = disk.sessions.find((item) => item.id === sessionId);
       if (!current) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+      let appendCandidate: string | undefined;
       if (mode !== 'delete') {
-        const sessionRoot = join(this.#shared.root, 'sessions', sessionId);
         if ((current.storage?.encoding ?? 1) === 1) {
           await preflightV1Session(sessionRoot);
           await preflightRetiredRecovery(sessionRoot, sessionRoot);
         } else {
-          if (await sessionDirectoryExists(join(sessionRoot, 'storage-transaction.json'))) {
+          const restoringRoot = await sessionDirectoryExists(
+            join(sessionRoot, 'storage-transaction.json')
+          );
+          if (restoringRoot) {
             await preflightV1Session(sessionRoot);
             await preflightRetiredRecovery(sessionRoot, sessionRoot);
           }
           const activeDirectory = this.#directoryForMeta(sessionId, current);
-          await preflightV2Recovery(activeDirectory);
-          await preflightRetiredRecovery(sessionRoot, activeDirectory);
+          const tail = await preflightV2Recovery(activeDirectory);
+          if (mode === 'write' && !restoringRoot) appendCandidate = tail;
+          if (!tail) await preflightRetiredRecovery(sessionRoot, activeDirectory);
         }
       }
-      await this.#ensureRootV2();
-      await rm(join(this.#sessionRoot(sessionId), 'publication-pending'), { force: true });
-      if (mode !== 'delete') {
-        await withSessionReadDrain(this.#sessionRoot(sessionId), async () => {
+      await this.#ensureRootV2(disk.version);
+      await rm(join(sessionRoot, 'publication-pending'), { force: true });
+      const clean = appendCandidate && (await this.#admitCleanTail(sessionId, appendCandidate));
+      if (mode !== 'delete' && !clean) {
+        await withSessionReadDrain(sessionRoot, async () => {
           // Root admission refreshed the index; the writer lock keeps the selected generation
           // stable while recovery repairs its files.
-          const sessionRoot = this.#sessionRoot(sessionId);
           const activeDirectory = this.#sessionDirectory(sessionId);
           if (
             activeDirectory !== sessionRoot &&
@@ -3218,6 +3245,24 @@ export class JsonlSessionStore implements SessionStore {
     const segment = Number(match?.[1] ?? 1);
     this.#shared.segments.set(sessionId, segment);
     return segment;
+  }
+  /** The writer excludes rotation and retirement. Readers may coexist only if no bytes
+   * need repair and preflight found no other recovery work in this exact generation. */
+  async #admitCleanTail(sessionId: string, path: string): Promise<boolean> {
+    const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
+    const tail = meta?.segments?.at(-1);
+    if (
+      meta?.stateFormat !== 1 ||
+      !meta.resume?.state ||
+      !tail ||
+      tail.lastSequence + 1 !== meta.nextSequence ||
+      path !== this.#segmentPath(sessionId, tail.number, meta) ||
+      (await stat(path)).size !== tail.bytes ||
+      !(await hasTerminatedTail(path, tail.bytes))
+    )
+      return false;
+    this.#shared.segments.set(sessionId, tail.number);
+    return true;
   }
   /** Repair the last segment and pending images under the lease, then sync sequence metadata. */
   async #reconcileTail(sessionId: string) {

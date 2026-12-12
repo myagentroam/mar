@@ -28,6 +28,7 @@ describe('MAR native steer integration', () => {
     const cancel = vi.fn();
     const handle = {
       executionId: 'sdk-execution',
+      initialInputCommit: async () => true,
       async *[Symbol.asyncIterator]() {
         await release.promise;
         yield* [];

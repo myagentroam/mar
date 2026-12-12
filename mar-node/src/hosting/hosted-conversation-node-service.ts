@@ -16,7 +16,6 @@ import { HostedConversationRuns } from './hosted-conversation-runs.js';
 import { HostedConversationFileOperations } from './hosted-conversation-file-operations.js';
 import type {
   HostedConversationRuntimeEvent,
-  HostedConversationRuntimeHistoryPage,
   HostedConversationRuntime
 } from './runtime-contracts.js';
 export type {
@@ -453,10 +452,7 @@ export class HostedConversationNodeService {
       payload.userId,
       input.conversationId,
       runtimeModels(payload.models),
-      payload.templateDeleted,
-      false,
-      undefined,
-      payload.sourceTemplateId
+      payload
     );
   }
 
@@ -483,20 +479,11 @@ export class HostedConversationNodeService {
     userId: number,
     conversationId: string,
     availableModels: readonly MarAgentRuntimeModelConfiguration[],
-    templateDeleted = false,
-    includeActiveHistoryMutation = false,
-    historyOverride?: HostedConversationRuntimeHistoryPage,
-    sourceTemplateId?: string
+    context: SnapshotContext = {},
+    includeActiveHistoryMutation = false
   ): Promise<unknown> {
     if (includeActiveHistoryMutation)
-      return this.readSnapshot(
-        userId,
-        conversationId,
-        availableModels,
-        templateDeleted,
-        historyOverride,
-        sourceTemplateId
-      );
+      return this.readSnapshot(userId, conversationId, availableModels, context);
     while (true) {
       const version = this.historyVersions.get(conversationId) ?? 0;
       const mutation = this.historyMutations.get(conversationId);
@@ -504,14 +491,7 @@ export class HostedConversationNodeService {
         await mutation.catch(() => undefined);
         continue;
       }
-      const snapshot = await this.readSnapshot(
-        userId,
-        conversationId,
-        availableModels,
-        templateDeleted,
-        undefined,
-        sourceTemplateId
-      );
+      const snapshot = await this.readSnapshot(userId, conversationId, availableModels, context);
       if (
         !this.historyMutations.has(conversationId) &&
         (this.historyVersions.get(conversationId) ?? 0) === version
@@ -524,9 +504,7 @@ export class HostedConversationNodeService {
     userId: number,
     conversationId: string,
     availableModels: readonly MarAgentRuntimeModelConfiguration[],
-    templateDeleted: boolean,
-    historyOverride?: HostedConversationRuntimeHistoryPage,
-    sourceTemplateId?: string
+    { templateDeleted, sourceTemplateId, ownerProbe }: SnapshotContext
   ): Promise<unknown> {
     let conversation = this.options.store.requireConversation(userId, conversationId);
     if (sourceTemplateId !== undefined && conversation.templateId !== sourceTemplateId)
@@ -569,15 +547,16 @@ export class HostedConversationNodeService {
         );
     }
     const paths = this.options.store.pathsForConversation(userId, conversation.id);
-    const history =
-      historyOverride ??
-      (await this.options.runtime.history({
-        conversationId: conversation.id,
-        sessionId: conversation.sessionId,
-        homeDirectory: paths.homeDirectory,
-        modelId: conversation.modelId,
-        limit: RECENT_HISTORY_TURN_LIMIT
-      }));
+    // The trusted probe still validates the owner and template, but never supplies page content.
+    const history = ownerProbe
+      ? { turns: [], nextCursor: null }
+      : await this.options.runtime.history({
+          conversationId: conversation.id,
+          sessionId: conversation.sessionId,
+          homeDirectory: paths.homeDirectory,
+          modelId: conversation.modelId,
+          limit: RECENT_HISTORY_TURN_LIMIT
+        });
     const current = this.options.store.requireConversation(userId, conversationId);
     if (current.templateId !== templateId || current.activeVersionId !== activeVersionId)
       throw new Error('HOSTED_CONVERSATION_TEMPLATE_CONFLICT');
@@ -590,7 +569,7 @@ export class HostedConversationNodeService {
       turns: history.turns,
       historyNextCursor: history.nextCursor,
       historyVersion: `${this.historyEpoch}:${this.historyVersions.get(conversationId) ?? 0}`,
-      files: this.options.store.listFiles(userId, conversation.id),
+      files: ownerProbe ? [] : this.options.store.listFiles(userId, conversation.id),
       models: models.map(modelSummary),
       error: null,
       snapshotSequence: 0
@@ -912,7 +891,7 @@ export class HostedConversationNodeService {
       payload.userId,
       conversation.id,
       runtimeModels(payload.models),
-      payload.templateDeleted,
+      payload,
       true
     );
     this.hostedWatch.publishSnapshot(conversation.id, snapshot);
@@ -1340,7 +1319,13 @@ export class HostedConversationNodeService {
   }
 }
 
-interface HostedRequestPayload {
+interface SnapshotContext {
+  readonly ownerProbe?: boolean;
+  readonly templateDeleted?: boolean;
+  readonly sourceTemplateId?: string;
+}
+
+interface HostedRequestPayload extends SnapshotContext {
   readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
@@ -1352,8 +1337,6 @@ interface HostedRequestPayload {
   readonly models?: unknown;
   readonly runtimeScopeId?: string;
   readonly sessionHash?: unknown;
-  readonly templateDeleted?: boolean;
-  readonly sourceTemplateId?: string;
 }
 
 function hostedRequest(raw: unknown): HostedRequestPayload {
@@ -1369,6 +1352,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __searchBackendAvailable,
     __intelligentUi,
     __workspaceWatchSessionHash,
+    __hostedOwnerProbe,
     __templateDeleted,
     __sourceTemplateId,
     ...data
@@ -1395,6 +1379,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
   return {
     data,
+    ...(__hostedOwnerProbe === true ? { ownerProbe: true } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__searchBackendAvailable === undefined
       ? {}

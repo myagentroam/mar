@@ -69,14 +69,21 @@ export async function openJsonlIndex(root: string): Promise<SessionIndex> {
 }
 
 /** Reclaim only marked unpublished creations, never published Session history. */
-export async function reclaimUnpublishedSessions(root: string): Promise<void> {
+export async function reclaimUnpublishedSessions(
+  root: string,
+  sessions: readonly SessionMeta[]
+): Promise<void> {
   const directory = join(root, 'sessions');
   const path = join(directory, 'index.json');
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/iu.test(entry.name)) continue;
-    const candidate = join(directory, entry.name);
+  // A names-only listing avoids per-Session stat calls even on filesystems without entry types.
+  // The refreshed snapshot can exclude candidates, never authorize deletion across processes.
+  const indexed = new Set(sessions.map(({ id }) => id));
+  for (const id of await readdir(directory)) {
+    if (indexed.has(id) || !/^[0-9a-f-]{36}$/iu.test(id)) continue;
+    const candidate = join(directory, id);
     const marker = join(candidate, 'publication-pending');
     try {
+      if (!(await lstat(candidate)).isDirectory()) continue;
       if (!(await lstat(marker)).isFile()) continue;
     } catch {
       continue;
@@ -91,7 +98,7 @@ export async function reclaimUnpublishedSessions(root: string): Promise<void> {
       const index = await readSessionIndex(path);
       if (!index) throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session index is missing.');
       try {
-        if (!index.sessions.some((session) => session.id === entry.name))
+        if (!index.sessions.some((session) => session.id === id))
           await withSessionReadDrain(candidate, () =>
             rm(candidate, { recursive: true, force: true })
           );

@@ -19,7 +19,11 @@ export function projectPreparedExecution(
   prepared: PreparedExecution | undefined,
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
-  const { __intelligentUi: _untrustedIntelligentUi, ...operationInput } = body;
+  const {
+    __hostedOwnerProbe: _untrustedProbe,
+    __intelligentUi: _untrustedIntelligentUi,
+    ...operationInput
+  } = body;
   const workspace = isWorkspaceSessionExecution(operation);
   const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
   const network = operation === 'agent.network';
@@ -56,6 +60,10 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.hosted.get' &&
+      prepared?.dispatchHints?.hostedOwnerProbe === true
+        ? { __hostedOwnerProbe: true }
+        : {}),
       ...(model?.selected === undefined ? {} : { __marAgentModel: model.selected }),
       ...(model?.catalog === undefined ? {} : { __marAgentModels: model.catalog }),
       ...(model?.compact === undefined ? {} : { __marAgentCompact: model.compact }),
