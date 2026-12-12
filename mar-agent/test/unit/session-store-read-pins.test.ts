@@ -4,14 +4,72 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { withSessionReadDrain } from '../../src/session/store/jsonl/read-pins.js';
+import {
+  withSessionReadDrain,
+  withSessionReadPin
+} from '../../src/session/store/jsonl/read-pins.js';
 import { JsonlSessionStore } from '../../src/session/store/jsonl/jsonl-store.js';
+import { activeSessionDirectory } from '../support/jsonl-session-path.js';
 
 function gatePath(root: string): string {
   return join(dirname(root), '.read-pins', `${basename(root)}.lock`);
 }
 
 describe('Session generation read pins', () => {
+  it.each(['clean', 'torn', 'resource', 'tool'] as const)(
+    'admits only a clean append alongside an existing history reader (%s)',
+    async (state) => {
+      const home = await mkdtemp(join(tmpdir(), 'mar-append-pin-'));
+      const store = await JsonlSessionStore.open(home);
+      const session = await store.createSession({ workspace: home });
+      const root = join(home, '.mar/agent/sessions', session.id);
+      const active = await activeSessionDirectory(home, session.id);
+      const events = join(active, 'events-000001.jsonl');
+      const before = await readFile(events, 'utf8');
+      if (state === 'torn') await writeFile(events, before + '{"partial":');
+      const resources = join(active, 'resources');
+      const tools = join(active, 'tool_results');
+      await mkdir(resources, { recursive: true });
+      await mkdir(tools, { recursive: true });
+      if (state === 'resource') await writeFile(join(resources, `.${'a'.repeat(64)}.pending`), '');
+      if (state === 'tool')
+        await writeFile(join(tools, '.bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb.pending'), '');
+      const entered = Promise.withResolvers<void>();
+      const leave = Promise.withResolvers<void>();
+      const reading = withSessionReadPin(root, () => {
+        entered.resolve();
+        return leave.promise;
+      });
+      await entered.promise;
+      let written = false;
+      const pending = store.append(
+        session.id,
+        { type: 'turn.user', payload: { prompt: 'Next' } },
+        {
+          onWritten: () => {
+            written = true;
+          }
+        }
+      );
+      try {
+        if (state === 'clean') await vi.waitFor(() => expect(written).toBe(true));
+        else {
+          await vi.waitFor(async () =>
+            expect((await stat(gatePath(root))).isDirectory()).toBe(true)
+          );
+          expect(written).toBe(false);
+        }
+      } finally {
+        leave.resolve();
+        await Promise.allSettled([reading, pending]);
+        await store.close();
+        await rm(home, { recursive: true, force: true });
+      }
+      await expect(pending).resolves.toMatchObject({ sequence: 2 });
+      await reading;
+    }
+  );
+
   it('reports the public missing-session error without creating a session directory', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-missing-pin-'));
     const store = await JsonlSessionStore.open(home);

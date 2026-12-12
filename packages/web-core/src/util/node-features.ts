@@ -9,6 +9,7 @@ export interface NodeFeatureVersionRange {
 export const FEATURE_DEMO = '__feature-demo__';
 export const SESSION_ASIDE = 'sessionAside';
 export const BROWSER_ELEMENT_PICK = 'browserElementPick';
+export const QUICK_OPEN_SESSION_SEARCH = 'quickOpenSessionSearch';
 export const SESSION_HISTORY_SEARCH = 'sessionHistorySearch';
 export const SCOPED_SESSION_HISTORY_SEARCH = 'scopedSessionHistorySearch';
 
@@ -16,6 +17,7 @@ export const NODE_FEATURES: Readonly<Record<string, NodeFeatureVersionRange>> = 
   [FEATURE_DEMO]: { introducedIn: '0.9.119' },
   [SESSION_ASIDE]: { introducedIn: '0.11.69' },
   [BROWSER_ELEMENT_PICK]: { introducedIn: '0.15.36' },
+  [QUICK_OPEN_SESSION_SEARCH]: { introducedIn: '0.16.37' },
   [SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.25' },
   [SCOPED_SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.28' }
 };

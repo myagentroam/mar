@@ -1,8 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { runtimeModelPayload } from '../../src/run-model-payload.js';
 import { hostedRuntimeModels } from '../../src/hosted-conversation-context.js';
+import { preparedSessionResources } from '../../src/session-execution-context.js';
 
 describe('legacy model delivery without Node capability evidence', () => {
+  it('threads connector selections through ordinary prepared execution resources', async () => {
+    const connectors = [
+      {
+        packageId: 'voice-asr',
+        version: '1.0.0',
+        configVersion: 1,
+        instanceId: 'instance-1',
+        bindingRevision: 1,
+        config: {},
+        scenes: ['RUN']
+      }
+    ];
+    const payload = await runtimeModelPayload({
+      userId: 1,
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      selectedModelId: 'model',
+      marAgentRuntimeModels: {
+        prepare: async () => ({ runtimeScopeId: 'scope', models: [], connectors })
+      } as never
+    });
+    expect(payload).toMatchObject({ connectors });
+    expect(preparedSessionResources(payload)).toMatchObject({ connectors });
+  });
+
   it.each(['selected', 'catalog'])(
     'refuses a SOCKS5 proxy on the %s model without capability evidence',
     async (location) => {

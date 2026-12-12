@@ -351,6 +351,14 @@ for (const theme of ['dark', 'daylight'] as const) {
     await expect(tooltip).toHaveText(
       'Latency: 420 ms · TPS: 42.0\nInput: 24,000 · Output: 1,280 · Cache Hit Rate: 80.0%'
     );
+    await emitMockSessionEvent(page, 'conversation', {
+      sessionId: 'session-1',
+      visibleResponse: { runId: initialRun!.id, lastVisibleResponseAt: Date.now() - 35000 }
+    });
+    await expect(tooltip).toContainText(/Last Visible Response: 3[4-9]s ago/u);
+    const observed = await tooltip.innerText();
+    await expect(tooltip).not.toHaveText(observed);
+    await expect(inline).toHaveText('· Latency: 420 ms · TPS: 42.0');
     await page.screenshot({
       path: testInfo.outputPath(`session-performance-${theme}.png`),
       animations: 'disabled'
@@ -420,6 +428,11 @@ for (const theme of ['dark', 'daylight'] as const) {
     await expect(newestTooltip).toHaveText(
       'Latency: 700 ms · TPS: 24.0\nInput: 30,000 · Output: — · Cache Hit Rate: —'
     );
+    await emitMockSessionEvent(page, 'conversation', {
+      sessionId: 'session-1',
+      performance: { runId: newerRun.id, lastVisibleResponseAt: null }
+    });
+    await expect(newestTooltip).toContainText('Waiting for First Response:');
     const completedRun = {
       ...newerRun,
       status: 'SUCCEEDED',
@@ -483,7 +496,7 @@ for (const theme of ['dark', 'daylight'] as const) {
         await publishRun(mobilePage, 'session-1', mobileRun, [mobileRun]);
         await emitMockSessionEvent(mobilePage, 'conversation', {
           sessionId: 'session-1',
-          performance: initialPerformance
+          performance: { ...initialPerformance, lastVisibleResponseAt: Date.now() - 65000 }
         });
         const mobileBlock = mobilePage.locator('.conversation-process.is-group').last();
         const mobileHeading = mobileBlock.locator('.process-heading');
@@ -511,6 +524,7 @@ for (const theme of ['dark', 'daylight'] as const) {
           .getByRole('tooltip')
           .filter({ hasText: 'Cache Hit Rate: 80.0%' });
         await expect(mobileTooltip).toBeVisible();
+        await expect(mobileTooltip).toContainText(/Last Visible Response: 1m \d+s ago/u);
         await expect(mobileHeading).toHaveAttribute('aria-expanded', 'false');
         await mobilePage.screenshot({
           path: testInfo.outputPath(`session-performance-mobile-${theme}.png`),

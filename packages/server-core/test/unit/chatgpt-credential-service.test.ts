@@ -63,13 +63,23 @@ function fixture(earliestRefreshAt?: number) {
   const execute = vi.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.startsWith('SELECT setting_value'))
       return [[{ setting_value: JSON.stringify(document) }], []];
-    if (sql.startsWith('INSERT INTO system_settings')) {
+    if (sql.startsWith('INSERT INTO system_settings')) return [{ affectedRows: 1 }, []];
+    if (sql.startsWith('UPDATE system_settings')) {
       document = JSON.parse(String(params[0]));
       return [{ affectedRows: 1 }, []];
     }
-    if (sql.includes('AS credential_id')) return [[], []];
+    if (sql.includes('AS credential_id') || sql.includes('FROM mar_agent_image_models'))
+      return [[], []];
     throw new Error(`Unexpected SQL: ${sql}`);
   });
+  const connection = {
+    execute,
+    beginTransaction: vi.fn(async () => {}),
+    commit: vi.fn(async () => {}),
+    rollback: vi.fn(async () => {}),
+    release: vi.fn()
+  };
+  const database = { execute, getConnection: vi.fn(async () => connection) };
   const request = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url === CHATGPT_JWKS_ENDPOINT) return Response.json({ keys: [key] });
@@ -111,13 +121,13 @@ function fixture(earliestRefreshAt?: number) {
     assertModelCredentialBinding: vi.fn(async () => {})
   };
   const service = new CodexCredentialService(
-    { raw: { execute } as unknown as Pool },
+    { raw: database as unknown as Pool },
     {
       request: request as typeof fetch,
       now: () => now,
       id: randomUUID,
       scopePolicy: policy,
-      documentStore: new CredentialDocumentStore({ execute } as unknown as Pool, () => now),
+      documentStore: new CredentialDocumentStore(database as unknown as Pool, () => now),
       chatgptNodeRequest: (...args) => node(...args)
     }
   );

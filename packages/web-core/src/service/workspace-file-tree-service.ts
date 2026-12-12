@@ -82,6 +82,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
   let generation = 0;
   let rootRevision = 0;
   const pendingLoads = new WeakMap<WorkspaceFileTreeNode, DirectoryRead>();
+  const firstPageGeneration = new WeakMap<WorkspaceFileTreeNode, number>();
   let activeRefreshReads: Map<WorkspaceFileTreeNode, DirectoryReadCompletion> | undefined;
 
   function advanceGeneration(): number {
@@ -134,7 +135,8 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
       node.failedAppend = undefined;
       node.failure = undefined;
       node.placeholder = false;
-      if (chain) applyDirectoryChain(node, page.descendantPages ?? [], chain);
+      if (!append) firstPageGeneration.set(toRaw(node), current);
+      if (chain) applyDirectoryChain(node, page.descendantPages ?? [], chain, current);
       return page;
     } catch (error) {
       if (valid()) {
@@ -152,7 +154,8 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
   function applyDirectoryChain(
     start: WorkspaceFileTreeNode,
     pages: NonNullable<WorkspaceFileTreePage['descendantPages']>,
-    scope: DirectoryChainScope
+    scope: DirectoryChainScope,
+    current: number
   ): void {
     let parent = start;
     for (const page of pages) {
@@ -170,6 +173,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
       child.nextCursor = page.nextCursor;
       child.loaded = true;
       child.expanded = true;
+      firstPageGeneration.set(toRaw(child), current);
       parent = child;
     }
   }
@@ -192,7 +196,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
     mode: FileTreeViewMode = 'tree'
   ): Promise<WorkspaceFileTreePage | undefined> {
     const visibleRoot = root.value;
-    const expanded = new Set(expandedPaths(visibleRoot));
+    const expanded = new Set(expandedDirectories(visibleRoot).map(({ path }) => path));
     const chainStarts = new Set<string>();
     if (mode === 'compact') {
       // Request a chain only when it could satisfy at least one previously expanded child.
@@ -203,6 +207,8 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
     }
     const loadedCounts = directoryChildCounts(visibleRoot);
     const current = advanceGeneration();
+    const readFirstPageDuringRefresh = (node: WorkspaceFileTreeNode) =>
+      firstPageGeneration.get(toRaw(node)) === current;
     const visibleReads = new Map<WorkspaceFileTreeNode, DirectoryReadCompletion>();
     activeRefreshReads = visibleReads;
     const nextRoot = createRoot(options.workspaceName());
@@ -226,11 +232,11 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
         if (!(await loadToCount(node, loadedCounts.get(path) ?? 0, current))) return failed(node);
       }
 
-      // Foreground reads can extend the visible range. Backfill it with fresh cursors before
-      // swapping trees, then recheck for reads that started while the backfill was running.
-      while (current === generation && visibleReads.size > 0) {
+      // Foreground reads can extend the visible range, and reopening a cached directory may
+      // start no read at all. Reconcile both before committing, with the replacement's cursors.
+      while (current === generation) {
         const reads = [...visibleReads];
-        await Promise.all(reads.map(([, completion]) => completion.promise));
+        if (reads.length > 0) await Promise.all(reads.map(([, completion]) => completion.promise));
         if (current !== generation) return undefined;
         for (const [visible, completion] of reads) {
           if (visibleReads.get(visible) !== completion) continue;
@@ -243,9 +249,23 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
             if (!(await loadToCount(staged, count, current))) return failed(staged);
           }
         }
+
+        let backfilled = false;
+        for (const visible of expandedDirectories(visibleRoot)) {
+          if (!visible.expanded || !visible.loaded || readFirstPageDuringRefresh(visible)) continue;
+          const staged = findNode(nextRoot, visible.path);
+          if (staged?.kind !== 'DIRECTORY' || staged.loaded) continue;
+          const count = visible.children.length;
+          if ((await loadPage(staged, false, undefined, current)) === undefined)
+            return failed(staged);
+          loadedCounts.set(visible.path, count);
+          if (!(await loadToCount(staged, count, current))) return failed(staged);
+          backfilled = true;
+        }
+        if (!backfilled && visibleReads.size === 0) break;
       }
       if (current !== generation) return undefined;
-      preserveDirectoryView(nextRoot, visibleRoot);
+      preserveDirectoryView(nextRoot, visibleRoot, readFirstPageDuringRefresh);
       const selected = selectedPath.value;
       // Workspace metadata can arrive while the replacement tree is loading.
       nextRoot.name = options.workspaceName();
@@ -560,11 +580,15 @@ function findNode(node: WorkspaceFileTreeNode, path: string): WorkspaceFileTreeN
   return undefined;
 }
 
-function expandedPaths(node: WorkspaceFileTreeNode): string[] {
-  return [
-    ...(node.expanded ? [node.path] : []),
-    ...node.children.flatMap((child) => expandedPaths(child))
-  ];
+function expandedDirectories(root: WorkspaceFileTreeNode): WorkspaceFileTreeNode[] {
+  const directories: WorkspaceFileTreeNode[] = [];
+  const visit = (node: WorkspaceFileTreeNode) => {
+    if (node.kind !== 'DIRECTORY') return;
+    if (node.expanded) directories.push(node);
+    node.children.forEach(visit);
+  };
+  visit(root);
+  return directories;
 }
 
 function directoryChildCounts(node: WorkspaceFileTreeNode): Map<string, number> {
@@ -580,16 +604,18 @@ function directoryChildCounts(node: WorkspaceFileTreeNode): Map<string, number> 
 
 function preserveDirectoryView(
   staged: WorkspaceFileTreeNode,
-  visible: WorkspaceFileTreeNode
+  visible: WorkspaceFileTreeNode,
+  readFirstPageDuringRefresh: (node: WorkspaceFileTreeNode) => boolean
 ): void {
   staged.expanded = visible.expanded;
   if (!staged.loaded) {
-    // This surviving directory was opened after the refresh started. Its own read is already
-    // settled; keep that result without replacing the refreshed parent listing or re-reading it.
     if (visible.expanded) {
-      staged.children = toRaw(visible.children);
-      staged.loaded = visible.loaded;
-      staged.nextCursor = visible.nextCursor;
+      // A settled foreground first page is already fresh. An append to an old cache isn't.
+      if (readFirstPageDuringRefresh(visible)) {
+        staged.children = toRaw(visible.children);
+        staged.loaded = visible.loaded;
+        staged.nextCursor = visible.nextCursor;
+      }
       staged.failedAppend = visible.failedAppend;
       staged.failure = visible.failure;
     }
@@ -603,7 +629,7 @@ function preserveDirectoryView(
   for (const child of staged.children) {
     if (child.kind !== 'DIRECTORY') continue;
     const previous = visibleDirectories.get(child.path);
-    if (previous !== undefined) preserveDirectoryView(child, previous);
+    if (previous !== undefined) preserveDirectoryView(child, previous, readFirstPageDuringRefresh);
   }
 }
 

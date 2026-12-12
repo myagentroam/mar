@@ -101,9 +101,13 @@ describe('Web session sharing', () => {
     ).toBe('Alice');
   });
 
-  it.each([false, true])(
-    'recovers once on Node recovery or takeover without losing the draft (initially offline: %s)',
-    async (initiallyOffline) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true]
+  ])(
+    'recovers once without losing the draft (initially offline: %s, history-only snapshot: %s)',
+    async (initiallyOffline, historyOnly) => {
       class Socket extends EventTarget {
         static readonly OPEN = 1;
         static current: Socket;
@@ -124,24 +128,25 @@ describe('Web session sharing', () => {
       vi.stubGlobal('window', { location: { origin: 'https://share.example' } });
       vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
       const watches: { watchId: string; mode: string }[] = [];
+      const session = {
+        id: share.sessionId,
+        workspaceId: share.workspaceId,
+        runner: 'mar-agent',
+        activity: 'IDLE'
+      };
+      let sessionReads = 0;
+      const lateRead = Promise.withResolvers<Response>();
       let nodeOnline = !initiallyOffline;
       const transport = vi.fn<typeof fetch>(async (url, init) => {
         const path = String(url);
         if (path.endsWith('/auth')) return json(auth);
         if (path.endsWith('/profiles')) return json({ profiles: [] });
         if (path.endsWith('/session'))
-          return nodeOnline
-            ? json({
-                session: {
-                  id: share.sessionId,
-                  workspaceId: share.workspaceId,
-                  runner: 'mar-agent',
-                  activity: 'IDLE'
-                }
-              })
-            : json({ error: { code: 'NODE_OFFLINE', message: 'The node is offline.' } }, 503);
+          return ++sessionReads === 1 ? lateRead.promise : json({ session });
         if (path.endsWith('/watch')) {
           if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+          if (!nodeOnline)
+            return json({ error: { code: 'NODE_OFFLINE', message: 'The node is offline.' } }, 503);
           watches.push(JSON.parse(String(init?.body)));
           return json({ nodeGeneration: 'generation' });
         }
@@ -159,6 +164,7 @@ describe('Web session sharing', () => {
         notice
       });
       const initial = () => watches.filter((watch) => watch.mode === 'initial');
+      const conversation = { unit: 'SEGMENT', segments: [], nextCursor: null, source: 'runtime' };
       const snapshot = () =>
         Socket.current.emit({
           type: 'watch.event',
@@ -170,7 +176,9 @@ describe('Web session sharing', () => {
             workspaceId: share.workspaceId,
             sessionId: share.sessionId,
             watchId: initial().at(-1)!.watchId,
-            payload: { unit: 'SEGMENT', segments: [], nextCursor: null, source: 'runtime' }
+            payload: historyOnly
+              ? conversation
+              : { kind: 'session-watch-snapshot', session, sequence: 1, runs: [], conversation }
           }
         });
       try {
@@ -190,8 +198,23 @@ describe('Web session sharing', () => {
           Socket.current.emit({ type: 'node', nodeId: share.nodeId, connected: true });
         }
         await vi.waitFor(() => expect(initial()).toHaveLength(1));
+        expect(sessionReads).toBe(0);
         snapshot();
+        if (historyOnly) {
+          await vi.waitFor(() => expect(sessionReads).toBe(1));
+          expect(chat.ready.value).toBe(false);
+          Socket.current.emit({
+            type: 'node',
+            nodeId: share.nodeId,
+            connected: true,
+            reason: 'CONNECTION_REPLACED'
+          });
+          await vi.waitFor(() => expect(initial()).toHaveLength(2));
+          snapshot();
+        }
         await vi.waitFor(() => expect(chat.ready.value).toBe(true));
+        const baseline = initial().length;
+        lateRead.resolve(json({ session: { ...session, runnerTitle: 'Superseded' } }));
         const quote = {
           type: 'quote',
           source: 'assistant',
@@ -208,7 +231,8 @@ describe('Web session sharing', () => {
         beforeDisconnect(quote);
         expect(chat.references.value).toHaveLength(1);
         Socket.current.emit({ type: 'node', nodeId: share.nodeId, connected: true });
-        await vi.waitFor(() => expect(initial()).toHaveLength(2));
+        await vi.waitFor(() => expect(initial()).toHaveLength(baseline + 1));
+        expect(chat.selectedSession.value?.runnerTitle).not.toBe('Superseded');
         // Replace a recovering watch before its snapshot arrives.
         Socket.current.emit({
           type: 'node',
@@ -216,7 +240,7 @@ describe('Web session sharing', () => {
           connected: true,
           reason: 'CONNECTION_REPLACED'
         });
-        await vi.waitFor(() => expect(initial()).toHaveLength(3));
+        await vi.waitFor(() => expect(initial()).toHaveLength(baseline + 2));
         expect(chat.state.initialLoadFailed.value).toBe(false);
         expect(chat.state.loadingInitial.value).toBe(true);
         snapshot();
@@ -230,10 +254,11 @@ describe('Web session sharing', () => {
           workbenchResumeToken: 'resume',
           resumed: true
         });
-        await vi.waitFor(() => expect(initial()).toHaveLength(4));
+        await vi.waitFor(() => expect(initial()).toHaveLength(baseline + 3));
         snapshot();
         await vi.waitFor(() => expect(chat.ready.value).toBe(true));
         expect(chat.input.value).toBe('Preserved during Node recovery');
+        expect(sessionReads).toBe(historyOnly ? 2 : 0);
         expect(chat.references.value).toMatchObject([quote]);
         expect(chat.state.initialLoadFailed.value).toBe(false);
         expect(notice).not.toHaveBeenCalled();

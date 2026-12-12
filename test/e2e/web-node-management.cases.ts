@@ -1982,6 +1982,38 @@ test('Node details enable Usage only for official OAuth Runners and show normali
       }
     })
   );
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, {
+      overrides: [
+        {
+          instanceId: 'imagegen-personal',
+          packageId: 'imagegen',
+          ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+          enabled: true,
+          mode: 'INHERIT',
+          effectiveEnabled: true,
+          source: 'DEFAULT',
+          revision: null,
+          syncStatus: 'READY',
+          targetVersion: '1.0.0',
+          installedVersion: '1.0.0'
+        },
+        {
+          instanceId: 'imagegen-organization',
+          packageId: 'imagegen',
+          ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 17 },
+          enabled: true,
+          mode: 'ON',
+          effectiveEnabled: true,
+          source: 'NODE',
+          revision: 'r1',
+          syncStatus: 'PENDING',
+          targetVersion: '1.0.0',
+          conflictCode: 'CONNECTOR_SOURCE_CONFLICT'
+        }
+      ]
+    })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -1989,6 +2021,13 @@ test('Node details enable Usage only for official OAuth Runners and show normali
   await page.getByRole('button', { name: '节点管理' }).click();
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
   const details = page.getByRole('dialog', { name: '节点详情' });
+  await expect(details.getByRole('heading', { name: '连接器目标设置' })).toBeVisible();
+  const connectorRows = details.locator('.connector-override-row');
+  await expect(connectorRows).toHaveCount(2);
+  await expect(connectorRows.nth(0)).toContainText('imagegen');
+  await expect(connectorRows.nth(1)).toContainText('17');
+  await expect(connectorRows.nth(1)).toContainText('同步中');
+  await expect(connectorRows.nth(1)).toContainText('多个开启来源');
   const usageButtons = details.getByRole('button', { name: '用量' });
   await expect(usageButtons).toHaveCount(2);
   await expect(usageButtons.nth(0)).toBeEnabled();

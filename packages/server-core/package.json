@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.16.36",
+  "version": "0.16.37",
   "private": true,
   "type": "module",
   "files": [
@@ -380,10 +380,45 @@
       "types": "./dist/mar-agent-runtime-model-service.d.ts",
       "import": "./dist/mar-agent-runtime-model-service.js"
     },
-    "./image-generation-configuration-service": {
-      "development": "./src/image-generation-configuration-service.ts",
-      "types": "./dist/image-generation-configuration-service.d.ts",
-      "import": "./dist/image-generation-configuration-service.js"
+    "./user-api-key-routes": {
+      "development": "./src/user-api-key-routes.ts",
+      "types": "./dist/user-api-key-routes.d.ts",
+      "import": "./dist/user-api-key-routes.js"
+    },
+    "./user-api-key-service": {
+      "development": "./src/user-api-key-service.ts",
+      "types": "./dist/user-api-key-service.d.ts",
+      "import": "./dist/user-api-key-service.js"
+    },
+    "./connector-upload-service": {
+      "development": "./src/connector-upload-service.ts",
+      "types": "./dist/connector-upload-service.d.ts",
+      "import": "./dist/connector-upload-service.js"
+    },
+    "./connector-package-status": {
+      "development": "./src/connector-package-status.ts",
+      "types": "./dist/connector-package-status.d.ts",
+      "import": "./dist/connector-package-status.js"
+    },
+    "./connector-routes": {
+      "development": "./src/connector-routes.ts",
+      "types": "./dist/connector-routes.d.ts",
+      "import": "./dist/connector-routes.js"
+    },
+    "./connector-catalog": {
+      "development": "./src/connector-catalog.ts",
+      "types": "./dist/connector-catalog.d.ts",
+      "import": "./dist/connector-catalog.js"
+    },
+    "./connector-credential-references": {
+      "development": "./src/connector-credential-references.ts",
+      "types": "./dist/connector-credential-references.d.ts",
+      "import": "./dist/connector-credential-references.js"
+    },
+    "./connector-configuration-service": {
+      "development": "./src/connector-configuration-service.ts",
+      "types": "./dist/connector-configuration-service.d.ts",
+      "import": "./dist/connector-configuration-service.js"
     },
     "./credential-document": {
       "development": "./src/credential-document.ts",
@@ -737,6 +772,7 @@
     }
   },
   "dependencies": {
+    "@myagentroam/connectors": "workspace:*",
     "@fastify/websocket": "^11.3.0",
     "@myagentroam/protocol": "workspace:*",
     "fastify": "^5.12.8",

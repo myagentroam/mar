@@ -4,6 +4,7 @@ import {
   scheduledTaskPatchSchema,
   scheduledRulesKey,
   scheduledTimesAfter,
+  type AutomationDispatch,
   type AutomationWebhookDelivery,
   type AutomationFenceResult,
   type AutomationRunsBefore,
@@ -99,6 +100,7 @@ async function recordSessionPin(connection: PoolConnection, task: AutomationTask
 }
 
 export interface AutomationConfiguration {
+  readonly webhookContextEnabled?: boolean;
   readonly name: string;
   readonly objective: string;
   readonly timezone: string;
@@ -150,7 +152,9 @@ type HistoryRow = RowDataPacket & {
   status: string;
   code: string | null;
   webhook_channel: AutomationWebhookDelivery['channel'] | null;
-  snapshot: { name: string; sessionId: string | null } | string;
+  snapshot:
+    | ({ name: string; sessionId: string | null } & Pick<AutomationDispatch, 'webhookContext'>)
+    | string;
   session_id: string | null;
   run_id: string | null;
   started_at: number | null;
@@ -231,6 +235,16 @@ export interface AutomationClaim {
   readonly delivery?: AutomationWebhookDelivery;
 }
 
+// History and dispatch must use the same opt-in decision from the claimed revision.
+export function claimedWebhookContext({
+  task,
+  delivery
+}: Pick<AutomationClaim, 'task' | 'delivery'>): Pick<AutomationDispatch, 'webhookContext'> {
+  return delivery && task.webhookContextEnabled
+    ? { webhookContext: { provider: delivery.channel, target: delivery.target } }
+    : {};
+}
+
 export type AutomationSubmissionReceipt =
   | { readonly runId: string; readonly sessionId?: string }
   | { readonly queueItemId: string; readonly sessionId?: string };
@@ -293,6 +307,7 @@ function configuration(input: AutomationConfiguration): AutomationConfiguration 
     runner,
     newSession,
     graceMinutes,
+    webhookContextEnabled = false,
     notifyOnTerminal
   } = input;
   return {
@@ -303,6 +318,7 @@ function configuration(input: AutomationConfiguration): AutomationConfiguration 
     runner,
     newSession,
     graceMinutes,
+    webhookContextEnabled,
     notifyOnTerminal
   };
 }
@@ -646,6 +662,7 @@ export class AutomationStore {
     const now = this.now();
     const task: AutomationTask = {
       ...input,
+      webhookContextEnabled: input.webhookContextEnabled ?? false,
       id: randomUUID(),
       webhookEnabled: false,
       webhookGeneration: 1,
@@ -703,6 +720,7 @@ export class AutomationStore {
     if (ownerChanged) {
       next.webhookGeneration += 1;
       next.webhookEnabled = false;
+      next.webhookContextEnabled = false;
     }
     const removedWebhook = previous.webhookEnabled && !next.webhookEnabled;
     const rescheduled =
@@ -726,7 +744,10 @@ export class AutomationStore {
     )
       throw new Error('SCHEDULE_NEXT_TIME_UNAVAILABLE');
 
-    if (next.webhookEnabled && patch.webhookEnabled === true) {
+    // Resuming without a timed occurrence relies on a usable Webhook even when the patch
+    // leaves the Webhook flag unchanged. Revocation itself still only affects new verification.
+    const reliesOnWebhookToResume = !previous.enabled && next.enabled && next.nextRunAt === null;
+    if (next.webhookEnabled && (patch.webhookEnabled === true || reliesOnWebhookToResume)) {
       const [secrets] = await connection.execute<RowDataPacket[]>(
         `SELECT id FROM automation_webhook_secrets WHERE task_id=? AND node_id=? AND workspace_id=?
            AND owner_user_id=? AND generation=? LIMIT 1 FOR SHARE`,
@@ -1140,7 +1161,8 @@ export class AutomationStore {
       ownerUserId: task.ownerUserId,
       timezone: task.timezone,
       matchedTriggers,
-      target: task.newSession
+      target: task.newSession,
+      ...claimedWebhookContext(occurrence)
     };
     await connection.execute(
       `INSERT INTO workspace_automation_runs (id,task_id,revision,due_at,trigger_key,expires_at,webhook_channel,delivery_id,snapshot,status)

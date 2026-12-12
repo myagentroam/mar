@@ -503,6 +503,7 @@ for (const { width, theme, locale, messages } of [
       searching: '符号: 正在查找…',
       empty: '未找到匹配的符号。',
       files: '文件: 正在查找…',
+      limited: '符号: 符号索引已达到容量上限，导航结果可能不完整。',
       incomplete: '结果不完整，请缩小查询范围。'
     }
   },
@@ -517,6 +518,8 @@ for (const { width, theme, locale, messages } of [
       searching: 'Symbol: Searching…',
       empty: 'No matching symbols found.',
       files: 'File: Searching…',
+      limited:
+        'Symbol: The symbol index has reached its size limit. Navigation results may be incomplete.',
       incomplete: 'Results are incomplete. Refine your query.'
     }
   }
@@ -528,7 +531,7 @@ for (const { width, theme, locale, messages } of [
     const firstDefinition = Promise.withResolvers<void>();
     const readyQuery = Promise.withResolvers<void>();
     const allQuery = Promise.withResolvers<void>();
-    let state: 'BUILDING' | 'STALE' | 'READY' = 'BUILDING';
+    let state: 'BUILDING' | 'STALE' | 'READY' | 'FAILED' = 'BUILDING';
     let includeTargets = true;
     let truncated = false;
     await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
@@ -542,6 +545,7 @@ for (const { width, theme, locale, messages } of [
         json: {
           definition: {
             state,
+            failureCode: state === 'FAILED' ? 'SYMBOL_INDEX_LIMIT_EXCEEDED' : undefined,
             targets:
               state === 'BUILDING' || !includeTargets
                 ? []
@@ -629,6 +633,13 @@ for (const { width, theme, locale, messages } of [
       await expect(
         dialog.getByRole('option').filter({ hasText: 'src/import.py:9:8' })
       ).toBeVisible();
+
+      state = 'FAILED';
+      truncated = true;
+      await dialog.getByRole('button', { name: messages.symbol, exact: true }).click();
+      await expect(status).toHaveText(messages.limited);
+      await expect(result.getByRole('button')).toBeEnabled();
+      await expectBounded(dialog);
     } finally {
       firstDefinition.resolve();
       readyQuery.resolve();

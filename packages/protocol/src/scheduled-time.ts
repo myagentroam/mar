@@ -37,11 +37,70 @@ export type ScheduledTaskTargetKind = z.infer<typeof scheduledTaskTargetKindSche
 export const scheduledTaskStateSchema = z.enum(['scheduled', 'paused', 'finished', 'unbound']);
 export const automationWebhookChannelSchema = z.enum(['github', 'gitlab']);
 export type AutomationWebhookChannel = z.infer<typeof automationWebhookChannelSchema>;
+// A delivery may carry a complete locator, never fragments that invite guessing a revision.
+const webhookRevision = {
+  repository: z
+    .string()
+    .max(255)
+    .regex(/^[\w.-]+(?:\/[\w.-]+)+$/)
+    .refine((path) => !path.split('/').some((segment) => segment === '.' || segment === '..')),
+  sha: z.string().regex(/^(?!0+$)[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?$/)
+};
+const requestNumber = z.number().int().positive().safe();
+export const webhookTargetSchema = z.discriminatedUnion('event', [
+  z.strictObject({ ...webhookRevision, event: z.literal('push') }),
+  z.strictObject({
+    ...webhookRevision,
+    event: z.literal('pull_request'),
+    number: requestNumber,
+    action: z.enum([
+      'opened',
+      'synchronize',
+      'reopened',
+      'closed',
+      'edited',
+      'ready_for_review',
+      'converted_to_draft',
+      'review_requested',
+      'review_request_removed',
+      'assigned',
+      'unassigned',
+      'labeled',
+      'unlabeled',
+      'locked',
+      'unlocked',
+      'milestoned',
+      'demilestoned',
+      'auto_merge_enabled',
+      'auto_merge_disabled',
+      'enqueued',
+      'dequeued'
+    ])
+  }),
+  z.strictObject({
+    ...webhookRevision,
+    event: z.literal('merge_request'),
+    number: requestNumber,
+    action: z.enum([
+      'open',
+      'update',
+      'reopen',
+      'close',
+      'merge',
+      'approved',
+      'unapproved',
+      'approval',
+      'unapproval'
+    ])
+  })
+]);
+export type WebhookTarget = z.infer<typeof webhookTargetSchema>;
 export const automationWebhookDeliverySchema = z.strictObject({
   taskId: scheduledTaskIdSchema,
   workspaceId: scheduledTaskIdSchema,
   generation: scheduledTaskRevisionSchema,
   channel: automationWebhookChannelSchema,
+  target: webhookTargetSchema.optional(),
   verificationOnly: z.literal(true).optional(),
   deliveryId: z
     .string()
@@ -92,6 +151,7 @@ export const automationWriteSchema = z.object({
   enabled: z.boolean().optional(),
   notifyOnTerminal: z.boolean().optional(),
   graceMinutes: z.number().int().min(0).max(60).optional(),
+  webhookContextEnabled: z.boolean().optional(),
   webhookEnabled: z.boolean().optional()
 });
 export const automationPatchSchema = automationWriteSchema

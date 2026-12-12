@@ -3,9 +3,37 @@ import { describe, expect, it, vi } from 'vitest';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import type { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
 import { AUDIT_PAGE_SIZE, AuditService } from '../../ee/server/src/audit/audit-service.js';
-import { scopedAuditEvent } from '../../ee/server/src/audit/audit-policy.js';
+import {
+  auditsPersonalServerEvent,
+  scopedAuditEvent
+} from '../../ee/server/src/audit/audit-policy.js';
 
 describe('Server structured audit', () => {
+  it('keeps user key lifecycle and deleted connector ownership without reading deleted data', async () => {
+    const pool = { execute: vi.fn() } as never;
+    for (const action of ['created', 'rotated', 'revoked']) {
+      const eventType = `user.api_key.${action}`;
+      expect(auditsPersonalServerEvent(eventType)).toBe(true);
+      expect(
+        await scopedAuditEvent(pool, {
+          actorUserId: 1,
+          eventType,
+          targetType: 'USER_API_KEY',
+          targetId: 'key-id'
+        })
+      ).toMatchObject({ eventType, targetId: 'key-id' });
+    }
+    expect(
+      await scopedAuditEvent(pool, {
+        actorUserId: 1,
+        eventType: 'connector.deleted',
+        targetType: 'CONNECTOR',
+        targetId: 'instance',
+        targetName: 'logs',
+        organizationId: 2
+      })
+    ).toMatchObject({ organizationId: 2, targetName: 'logs' });
+  });
   it('keeps external notification delivery results in system audit without resource disclosure', async () => {
     const execute = vi.fn();
     const event = await scopedAuditEvent({ execute } as never, {
@@ -65,7 +93,7 @@ describe('Server structured audit', () => {
     expect(execute.mock.calls.some(([sql]) => sql.includes('FROM nodes'))).toBe(false);
   });
 
-  it.each(['MODEL', 'IMAGE_MODEL', 'TEMPLATE', 'USER', 'SKILL_SOURCE', 'MCP_SOURCE'])(
+  it.each(['MODEL', 'IMAGE_MODEL', 'CONNECTOR', 'TEMPLATE', 'USER', 'SKILL_SOURCE', 'MCP_SOURCE'])(
     'fills a missing %s target name without changing frozen ownership',
     async (targetType) => {
       const execute = vi.fn(async (_sql: string) => [

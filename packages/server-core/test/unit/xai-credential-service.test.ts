@@ -22,6 +22,7 @@ function fixture(proxy = false) {
     version: 3,
     credentials: []
   };
+  let connectorCredentialId: string | undefined;
   const tokens = {
     access_token: 'access-private',
     refresh_token: 'refresh-private',
@@ -68,13 +69,26 @@ function fixture(proxy = false) {
   const execute = vi.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.startsWith('SELECT setting_value'))
       return [[{ setting_value: JSON.stringify(document) }], []];
-    if (sql.startsWith('INSERT INTO system_settings')) {
+    if (sql.startsWith('INSERT INTO system_settings')) return [{ affectedRows: 1 }, []];
+    if (sql.startsWith('UPDATE system_settings')) {
       document = JSON.parse(String(params[0]));
       return [{ affectedRows: 1 }, []];
     }
+    if (sql.includes('FROM mar_agent_image_models'))
+      return connectorCredentialId === undefined
+        ? [[], []]
+        : [[{ credential_id: connectorCredentialId, connector_count: 1 }], []];
     if (sql.includes('AS credential_id')) return [[], []];
     throw new Error('Unexpected fixture SQL');
   });
+  const connection = {
+    execute,
+    beginTransaction: vi.fn(async () => {}),
+    commit: vi.fn(async () => {}),
+    rollback: vi.fn(async () => {}),
+    release: vi.fn()
+  };
+  const database = { execute, getConnection: vi.fn(async () => connection) };
   const policy: CredentialScopePolicy = {
     canActorManageOwnership: vi.fn(async () => true),
     assertActorCanSelectOwnership: vi.fn(async () => {}),
@@ -83,13 +97,13 @@ function fixture(proxy = false) {
     assertModelCredentialBinding: vi.fn(async () => {})
   };
   const service = new CodexCredentialService(
-    { raw: { execute } as unknown as Pool },
+    { raw: database as unknown as Pool },
     {
       request: request as typeof fetch,
       now: () => now,
       id: randomUUID,
       scopePolicy: policy,
-      documentStore: new CredentialDocumentStore({ execute } as unknown as Pool, () => now),
+      documentStore: new CredentialDocumentStore(database as unknown as Pool, () => now),
       projectVersion: '0.10.9'
     }
   );
@@ -109,6 +123,9 @@ function fixture(proxy = false) {
     policy,
     draft,
     document: () => document,
+    setConnectorReference: (credentialId: string) => {
+      connectorCredentialId = credentialId;
+    },
     advance: (ms: number) => {
       now += ms;
     },
@@ -254,6 +271,19 @@ describe('Grok subscription credential lifecycle', () => {
     );
     expect((await f.service.loginAttempt(actor, attempt.id)).pollIntervalMs).toBe(10_000);
     expect(f.request).toHaveBeenCalledTimes(3);
+  });
+
+  it('refuses to delete a credential referenced by a disabled connector', async () => {
+    const f = fixture();
+    const id = await f.login();
+    f.setConnectorReference(id);
+
+    await expect(f.service.remove(1, id)).rejects.toThrow('CODEX_CREDENTIAL_IN_USE');
+    expect(f.document().credentials).toHaveLength(1);
+    expect(f.request).not.toHaveBeenCalledWith(
+      'https://auth.x.ai/oauth2/revoke',
+      expect.anything()
+    );
   });
 
   it.each(['cancel', 'expire', 'session'] as const)(

@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # Configure and Use MAR Agent
@@ -207,23 +207,51 @@ Node injects Web tools for the current Execution; they are not built-in Agent SD
 
 Node prepares Chromium during installation/upgrades, never during startup or fetching. If it cannot start, check the service account cache and Linux system libraries. See [Install and Register a Node](../deployment/node-installation.md#web-fetch-browser-preparation).
 
-## Image generation configuration and use
+## Connector configuration and image generation
 
-### Configure image models
+Configure Server-built connectors under **Admin → MAR Agent models → Connectors**. ImageGen, VoiceASR, and VoiceTTS each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
 
-In the separate **Image generation** tab, every user can add, edit, remove, and enable personal image models. Authorized administrators manage and grant organization image models.
+Configure parameters and credentials using the fields provided by the page. Write-only secrets are never returned when reading an instance. When editing, leave a secret blank to keep its saved value; use the field's clear action to remove an optional proxy. Set **Allow use** and **Enabled by default** independently; a default-on setting never grants access to a personal or organization instance.
 
-Select **Adjust order**, drag the order handles, then select **Save order** to apply the priority. **Cancel** restores the original order; other configuration changes are disabled while sorting.
+**ImageGen** uses exactly one of OpenAI API Key, Codex OAuth, or Volcengine Ark. OpenAI API Key and Ark can use a SOCKS5 proxy; Ark also requires a valid image-generation endpoint URL, and changing that URL requires entering a new API key. Codex OAuth selects an existing Codex credential. Changing the authentication type discards values and validation state from the inactive branch; multiple ImageGen providers cannot be configured together.
 
-**OpenAI** image models offer two authentication modes: choose **Codex OAuth** to use a Codex OAuth credential, or **API Key** to call the official OpenAI Images API. Both require a supported image model ID and are independent of the conversation’s text model. The API-key mode optionally accepts `socks5://[username:password@]host:port`. The executing Node must reach the proxy; failure never falls back to a direct connection. When editing a model you manage, the saved proxy address appears in the proxy field. Clear the address and save to connect directly. The saved API key is never shown; leave that field blank to keep it. Older Nodes skip API-key entries; Codex OAuth still works.
+In Node or Workspace details, choose **Inherit**, **On**, or **Off** for each instance you can manage and use. Workspace inherits the Node setting. These target overrides do not change instance parameters or grants. The page shows the final switch, its source, and Node synchronization status. An explicit off can override a default-on setting; a disabled, unauthorized, incompatible, or unsynchronized connector remains unavailable.
 
-**Volcengine Ark** requires an API key, model ID, and full image-generation endpoint URL shared by generation and editing. Enter the URL explicitly and use HTTPS without embedded credentials, a query, or a fragment. Saved keys are not shown again; leaving the key blank when editing preserves it.
-
-### Request generation or editing
-
-Each Run selects the first enabled image model available to both the user and the Node. If none is available, text tasks still work. Changes apply to the next Run; failed requests do not switch providers. Both OpenAI modes use `openai_imagegen`; Ark uses `ark_imagegen`. They share the built-in `imagegen` Skill. Only the root Agent can use the selected tool and its supported controls. Request an image or edit directly: there is no Skill to install and no need to name a tool. The Agent loads the guidance on demand and only acts when asked or explicitly authorized; it does not fall back to a separate CLI or credentials.
+Run preparation resolves connectors by user authorization, target scope, and overrides. If multiple sources conflict at the most-specific enabled layer, MAR Agent does not guess which instance to use. An unavailable connector or failed tool call never falls back to another owner, provider, or API; other available connectors and text tasks can continue. The built-in `imagegen` Skill guides image generation and editing, which the Agent performs only when requested or explicitly authorized.
 
 Each call generates or edits one still PNG. GIF generation and editing are not supported; previously saved GIFs remain viewable. OpenAI can request a transparent background when the selected model supports it. Ark returns one 2K PNG and does not support image groups.
+
+### Custom ZIPs and user API keys
+
+In **Settings → Account → User API keys**, create a key and select the single **Connector management** permission to view, upload, publish updates, edit configuration and delete instances. Set an expiry or keep it valid indefinitely. Save the value in a secret manager when creating or rotating it; it is shown once. Rotation invalidates the previous value. Revoke exposed keys. Each key can work with multiple packages you currently manage. It cannot manage keys, read runtime secrets or register a Node.
+
+Choose an owner in **Connectors** and upload a ZIP. It appears immediately, pending configuration. Alternatively, give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR_USER_KEY`. Never put the key in a package, prompt or log. Save this as `connector.json` in an empty directory:
+
+```json
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "configVersion": 1,
+  "manifestVersion": 1,
+  "runtimeApiVersion": 1,
+  "scenes": ["RUN"],
+  "scripts": [{ "name": "custom-hello", "file": "scripts/hello.sh" }]
+}
+```
+
+```sh
+mkdir -p scripts
+printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
+zip hello.zip connector.json scripts/hello.sh
+base="$MAR_SERVER/api/connectors/uploads"
+curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
+curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
+```
+
+Uploads default to personal ownership. Append `?organizationId=17` to the POST URL for an organization you manage, substituting its ID. To update, increase the three-part numeric version, rebuild the ZIP and run `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"` using the instance ID from the receipt or list. Upload publishes immediately. Updates replace only the package, preserving settings, credentials, grants and target overrides. Incompatible configuration contracts are rejected. If credentials or active targets exist, sign in and trust the reviewed version without re-entering credentials. With the same key, GET `/api/connectors/instances` for the revision and PATCH `/api/connectors/instances/:id` with `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}` using current values. Omit credentials to keep them. Neither credentials nor proxies are returned. DELETE `/api/connectors/instances/:id` with `{"expectedRevision":1}` to remove the instance, its custom package, grants and overrides. Review the source and scripts, configure and allow use, explicitly enable on a Node or workspace, then wait for sync. Upload does not imply activation. Only regular root sessions can use these packages.
+
+Limit ZIPs to 2 MiB, 128 entries and 4 MiB expanded. Include only the manifest and declared files. Prefix script and skill names with `custom-`. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias. Use the command handle (here `NODE_CONNECTOR_CUSTOM_HELLO_HANDLE`) as Bearer for GET `/config` and `/credentials/<name>` at `NODE_CONNECTOR_ENDPOINT`. Other commands in the same execution may read raw values. Enable only trusted code.
 
 ## Code Mode tool orchestration
 

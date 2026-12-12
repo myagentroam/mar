@@ -36,6 +36,8 @@ const props = defineProps<{
   readonly symbolsReady: boolean;
   readonly nodes: readonly NodeSummary[];
   readonly sessions: readonly Session[];
+  readonly sessionSearchReady?: boolean;
+  readonly sessionGroup?: import('@myagentroam/protocol').SessionGroup | undefined;
   readonly sessionTitle: (session: Session) => string;
   readonly openSession: (sessionId: string) => Promise<void>;
   readonly openWorkspace: (nodeId: string, workspaceId: string) => Promise<boolean>;
@@ -54,7 +56,13 @@ const activeKey = ref<string>();
 const selectionCommitted = ref(false);
 const dismissing = ref(false);
 const http = inject(WORKBENCH_HTTP_KEY, undefined) ?? createScopedHttpService();
+const sessionSearch = computed(() =>
+  props.sessionSearchReady
+    ? { group: props.sessionGroup, untitled: translate('generated.sessionPresentation.newSession') }
+    : undefined
+);
 const queryService = createQuickOpenQueryService({
+  sessionSearch: () => sessionSearch.value,
   // The visibility listener cancels existing work; this gate also blocks reactive restarts.
   canSearch: () => props.open && !dismissing.value && document.visibilityState === 'visible',
   query: () => query.value,
@@ -68,7 +76,16 @@ const queryService = createQuickOpenQueryService({
   origin: () => (typeof window === 'undefined' ? 'http://localhost' : window.location.origin),
   http
 });
-const { workspaces, files, symbols, workspaceStatus, fileStatus, symbolStatus } = queryService;
+const {
+  workspaces,
+  sessions: matchedSessions,
+  sessionStatus,
+  files,
+  symbols,
+  workspaceStatus,
+  fileStatus,
+  symbolStatus
+} = queryService;
 const scheduleSearch = () => {
   if (!dismissing.value) queryService.scheduleSearch();
 };
@@ -82,18 +99,30 @@ const fileSearchText = computed(() => {
   );
   return location?.path ?? searchText.value;
 });
-const sessionEntries = computed<QuickOpenSessionCandidate[]>(() =>
-  props.sessions.map((session, index) => ({
-    kind: 'SESSION',
-    key: `session\0${session.id}`,
-    sessionId: session.id,
-    title: props.sessionTitle(session),
-    runner: session.runner,
-    stableIndex: index
-  }))
+// The shared projection may retain the open Session outside the active group.
+// Apply the same scope while waiting for the Node and on legacy Nodes.
+const sessionEntries = computed<QuickOpenSessionCandidate[]>(
+  () =>
+    matchedSessions.value ??
+    props.sessions
+      .filter(
+        (session) =>
+          session.workspaceId === props.workspaceId &&
+          (props.sessionGroup === undefined ||
+            (session.sessionGroup ?? 'MAIN') === props.sessionGroup)
+      )
+      .map((session, index) => ({
+        kind: 'SESSION',
+        key: `session\0${session.id}`,
+        sessionId: session.id,
+        title: props.sessionTitle(session),
+        runner: session.runner,
+        stableIndex: index
+      }))
 );
 
 const entries = computed<QuickOpenCandidate[]>(() => {
+  if (!props.open) return [];
   const text = searchText.value;
   switch (tab.value) {
     case 'WORKSPACE':
@@ -118,7 +147,7 @@ const activeIndex = computed(() => {
 });
 const statusNotices = computed(() => {
   const values: Array<{
-    readonly kind: 'WORKSPACE' | 'FILE' | 'SYMBOL';
+    readonly kind: 'WORKSPACE' | 'SESSION' | 'FILE' | 'SYMBOL';
     readonly label: string;
     readonly status: QuickOpenSourceStatus;
   }> = [];
@@ -127,6 +156,12 @@ const statusNotices = computed(() => {
       kind: 'WORKSPACE',
       label: 'generated.quickOpenDialog.workspace',
       status: workspaceStatus
+    });
+  if (tab.value === 'ALL' || tab.value === 'SESSION')
+    values.push({
+      kind: 'SESSION',
+      label: 'generated.quickOpenDialog.session',
+      status: sessionStatus
     });
   if (tab.value === 'ALL' || tab.value === 'FILE')
     values.push({ kind: 'FILE', label: 'generated.quickOpenDialog.file', status: fileStatus });
@@ -138,6 +173,7 @@ const statusNotices = computed(() => {
     });
   return values.flatMap((notice) => {
     const hasCandidates =
+      (notice.kind === 'SESSION' && entries.value.some((entry) => entry.kind === 'SESSION')) ||
       (notice.kind === 'SYMBOL' && symbols.value.length > 0) ||
       (notice.kind === 'FILE' && files.value.length > 0);
     const { status } = notice;
@@ -196,6 +232,7 @@ watch(
     query.value = '';
     selectionCommitted.value = false;
     dismissing.value = false;
+    matchedSessions.value = undefined;
     files.value = [];
     symbols.value = [];
     activeKey.value = undefined;
@@ -208,7 +245,13 @@ watch(tab, () => {
   scheduleSearch();
 });
 watch(
-  [() => props.nodeId, () => props.workspaceId, () => props.filesReady, () => props.symbolsReady],
+  [
+    () => props.nodeId,
+    () => props.workspaceId,
+    () => props.filesReady,
+    () => props.symbolsReady,
+    sessionSearch
+  ],
   scheduleSearch
 );
 
@@ -497,7 +540,12 @@ function onKeydown(event: KeyboardEvent): void {
           <span>{{ translate(notice.label) }}: {{ statusText(notice) }}</span>
         </span>
         <span
-          v-if="notice.status.truncated && notice.phase !== 'READY' && notice.phase !== 'SEARCHING'"
+          v-if="
+            notice.status.truncated &&
+            notice.phase !== 'READY' &&
+            notice.phase !== 'SEARCHING' &&
+            notice.phase !== 'LIMITED'
+          "
         >
           {{ translate('generated.quickOpenDialog.incomplete') }}
         </span>

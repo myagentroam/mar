@@ -17,6 +17,7 @@ const props = defineProps<{
   synchronized: boolean;
   retainKnownActivity?: boolean;
   performance?: RunPerformance | undefined;
+  responseSince?: number | undefined;
   historyHitId?: string | undefined;
 }>();
 const root = ref<HTMLElement>();
@@ -24,9 +25,7 @@ const manualOpen = ref<boolean>();
 // Restore cached disclosure without treating cached activity as confirmed live progress.
 const defaultOpen = ref(props.block.active);
 const open = computed(
-  () =>
-    !props.block.groupId ||
-    (manualOpen.value ?? (props.historyHitId !== undefined || defaultOpen.value))
+  () => manualOpen.value ?? (props.historyHitId !== undefined || defaultOpen.value)
 );
 // A search hit inside a folded process must be mounted before the reader positions it.
 watch(
@@ -78,18 +77,14 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
 <template>
   <section
     ref="root"
-    class="conversation-process"
-    :class="{ 'is-group': block.groupId }"
+    class="conversation-process is-group"
     :data-process-id="block.groupId"
     @focusout="nextTick(updateDefault)"
   >
-    <p
-      v-if="block.groupId && block.active && synchronized && block.preview"
-      class="process-summary"
-    >
+    <p v-if="block.active && synchronized && block.preview" class="process-summary">
       {{ block.preview.text }}
     </p>
-    <div v-if="block.groupId" class="process-heading-row">
+    <div class="process-heading-row">
       <button
         type="button"
         class="process-heading"
@@ -112,11 +107,17 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
           translate('conversationProcess.partial')
         }}</span>
       </button>
-      <div v-if="observedPerformance" class="process-metrics">
+      <div
+        v-if="performanceDetails || observedPerformance?.usage || responseSince !== undefined"
+        class="process-metrics"
+      >
         <span v-if="performanceDetails" class="process-performance"
           >· {{ performanceDetails }}</span
         >
-        <SessionPerformanceInfo :performance="observedPerformance" />
+        <SessionPerformanceInfo
+          :performance="observedPerformance"
+          :response-since="responseSince"
+        />
       </div>
     </div>
     <div

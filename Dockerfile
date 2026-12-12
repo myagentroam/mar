@@ -12,6 +12,9 @@ RUN corepack enable \
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches patches
 COPY packages/protocol/package.json packages/protocol/package.json
+COPY packages/connectors/package.json packages/connectors/package.json
+COPY mar-agent/package.json mar-agent/package.json
+COPY mar-agent/extensions/subagent/package.json mar-agent/extensions/subagent/package.json
 COPY packages/code-navigation/package.json packages/code-navigation/package.json
 COPY packages/server-core/package.json packages/server-core/package.json
 COPY packages/web-core/package.json packages/web-core/package.json
@@ -28,7 +31,7 @@ COPY ee/web/package.json ee/web/package.json
 RUN --mount=type=cache,id=myagentroam-pnpm-store-v11,target=/root/.local/share/pnpm/store,sharing=locked \
   --mount=type=cache,id=myagentroam-node-gyp,target=/root/.cache/node-gyp,sharing=locked \
   --mount=type=cache,id=myagentroam-pnpm-cache,target=/root/.cache/pnpm,sharing=locked \
-  pnpm --trust-lockfile --filter @myagentroam/server... --filter @myagentroam/web-console... install --frozen-lockfile --prefer-offline
+  pnpm --trust-lockfile --filter @myagentroam/server... --filter @myagentroam/web-console... --filter @myagentroam/agent-extension-subagent install --frozen-lockfile --prefer-offline
 
 FROM dependencies AS web-build
 
@@ -52,12 +55,15 @@ RUN pnpm --filter @myagentroam/web-console... build
 FROM dependencies AS server-build
 
 COPY packages/protocol packages/protocol
+COPY packages/connectors packages/connectors
+COPY mar-agent mar-agent
 COPY packages/server-core packages/server-core
 COPY mar-server mar-server
 COPY ee/server ee/server
 COPY --from=web-build /workspace/mar-web-console/dist mar-web-console/dist
 COPY scripts/clean-build-output.mjs scripts/clean-build-output.mjs
 
+RUN pnpm --filter @myagentroam/agent... build
 RUN pnpm --filter-prod @myagentroam/server... build
 RUN --mount=type=cache,id=myagentroam-pnpm-store-v11,target=/root/.local/share/pnpm/store,sharing=locked \
   --mount=type=cache,id=myagentroam-pnpm-cache,target=/root/.cache/pnpm,sharing=locked \

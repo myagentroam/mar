@@ -803,6 +803,46 @@ describe('Workspace file tree state', () => {
     expect(tree.root.value.children.map((node) => node.path)).toEqual(['before.ts']);
   });
 
+  it('refreshes a reopened cached directory through its latest page range and clears a removed selection', async () => {
+    const rootRead = Promise.withResolvers<WorkspaceFileTreePage>();
+    const oldRoot = { entries: [directory('src'), directory('scripts')], nextCursor: null };
+    const list = vi.fn(async (path: string, cursor?: string): Promise<WorkspaceFileTreePage> => {
+      if (path === '.') return rootRead.promise;
+      if (path === 'scripts') return { entries: [file('scripts/build.ts')], nextCursor: null };
+      if (cursor === 'old') return { entries: [file('src/also-removed.ts')], nextCursor: null };
+      if (cursor === 'new') return { entries: [file('src/new-next.ts')], nextCursor: null };
+      if (list.mock.calls.filter(([dir]) => dir === 'src').length === 1)
+        return { entries: [file('src/removed.ts')], nextCursor: 'old' };
+      return { entries: [file('src/new-first.ts')], nextCursor: 'new' };
+    });
+    const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+    tree.applyRootPage(oldRoot);
+    const [scripts, src] = tree.root.value.children;
+    await tree.toggle(src!);
+    await tree.toggle(src!);
+
+    const refresh = tree.refresh();
+    await tree.toggle(src!);
+    await tree.loadMore(src!);
+    tree.selectPath('src/removed.ts');
+    await tree.toggle(scripts!);
+    rootRead.resolve(oldRoot);
+    await refresh;
+
+    expect(
+      tree.root.value.children.map(({ path, expanded, children }) => ({
+        path,
+        expanded,
+        children: children.map((child) => child.path)
+      }))
+    ).toEqual([
+      { path: 'scripts', expanded: true, children: ['scripts/build.ts'] },
+      { path: 'src', expanded: true, children: ['src/new-first.ts', 'src/new-next.ts'] }
+    ]);
+    expect(tree.selectedPath.value).toBeUndefined();
+    expect(list.mock.calls.filter(([path]) => path === 'scripts')).toHaveLength(1);
+  });
+
   it.each([false, true])(
     'includes pagination started on the visible tree while its replacement is loading (Watch follows: %s)',
     async (watchFollows) => {

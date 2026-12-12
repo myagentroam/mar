@@ -2,6 +2,7 @@ import type { Ref } from 'vue';
 import type { NodeSummary, Session, WorkspaceTarget } from '../model/workbench.js';
 import { errorCode } from '../util/api-error.js';
 import { sessionHasNativeIdentity } from '../util/session-presentation.js';
+import type { WorkspacePaneOpenOptions } from './workspace-session-pane-controller.js';
 
 interface StoredWorkbenchSelection {
   readonly workspace: WorkspaceTarget;
@@ -20,7 +21,7 @@ export interface WorkbenchSelectionPersistenceOptions {
   readonly activateWorkspace: (target: WorkspaceTarget) => Promise<boolean>;
   readonly openSession: (
     sessionId: string,
-    openOptions?: import('./workspace-session-pane-controller.js').WorkspacePaneOpenOptions
+    openOptions?: WorkspacePaneOpenOptions
   ) => Promise<void>;
   readonly lookupSession: (nodeId: string, sessionId: string) => Promise<Session | undefined>;
   readonly openDraft: () => void;
@@ -74,7 +75,7 @@ export function createWorkbenchSelectionPersistenceService(
   async function restoreSession(
     workspaceId: string,
     preferredId?: string,
-    openOptions?: import('./workspace-session-pane-controller.js').WorkspacePaneOpenOptions
+    openOptions?: Omit<WorkspacePaneOpenOptions, 'restoredDetail'>
   ): Promise<void> {
     const owner = storage;
     const targetWorkspace = options.workspaceTarget.value;
@@ -118,8 +119,13 @@ export function createWorkbenchSelectionPersistenceService(
       }
       if (current()) {
         if (target === undefined) options.openDraft();
-        else if (openOptions === undefined) await options.openSession(target.id);
-        else await options.openSession(target.id, openOptions);
+        // A native alias can resolve to another ID. Keep the normal read for that identity.
+        else if (target.id !== preferredId) await options.openSession(target.id, openOptions);
+        else
+          await options.openSession(target.id, {
+            ...openOptions,
+            restoredDetail: { nodeId, session: target }
+          });
       }
     } catch (error) {
       if (current()) {

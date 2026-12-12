@@ -1,0 +1,881 @@
+import { ConnectorUploadService } from '../../src/connector-upload-service.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { Pool } from 'mysql2/promise';
+import type { ConnectorManifest } from '@myagentroam/protocol';
+import {
+  ConnectorConfigurationService,
+  type ConnectorExecutionScope
+} from '../../src/connector-configuration-service.js';
+
+const manifest: ConnectorManifest = {
+  id: 'imagegen',
+  name: 'ImageGen',
+  version: '1.0.0',
+  configVersion: 1,
+  manifestVersion: 1,
+  runtimeApiVersion: 1,
+  scenes: ['RUN', 'HOSTED'],
+  tools: ['imagegen'],
+  configSchema: {
+    type: 'object',
+    additionalProperties: false,
+    oneOf: [
+      {
+        properties: {
+          provider: { type: 'string', const: 'OPENAI', 'x-labelKey': 'connectors.provider' },
+          authType: { type: 'string', const: 'API_KEY', 'x-labelKey': 'connectors.authType' },
+          modelId: { type: 'string', 'x-labelKey': 'connectors.model' },
+          apiKey: {
+            type: 'string',
+            writeOnly: true,
+            minLength: 1,
+            'x-labelKey': 'connectors.apiKey'
+          },
+          socks5Url: {
+            type: 'string',
+            format: 'socks5-url',
+            writeOnly: true,
+            'x-labelKey': 'connectors.proxy'
+          }
+        },
+        required: ['provider', 'authType', 'modelId', 'apiKey']
+      },
+      {
+        properties: {
+          provider: { type: 'string', const: 'OPENAI', 'x-labelKey': 'connectors.provider' },
+          authType: { type: 'string', const: 'CODEX_OAUTH', 'x-labelKey': 'connectors.authType' },
+          modelId: { type: 'string', 'x-labelKey': 'connectors.model' },
+          credentialId: {
+            type: 'string',
+            format: 'codex-credential',
+            'x-labelKey': 'connectors.credential'
+          }
+        },
+        required: ['provider', 'authType', 'modelId', 'credentialId']
+      },
+      {
+        properties: {
+          provider: { type: 'string', const: 'BYTED_ARK', 'x-labelKey': 'connectors.provider' },
+          modelId: { type: 'string', 'x-labelKey': 'connectors.model' },
+          url: { type: 'string', format: 'ark-url', 'x-labelKey': 'connectors.url' },
+          apiKey: {
+            type: 'string',
+            writeOnly: true,
+            minLength: 1,
+            'x-labelKey': 'connectors.apiKey'
+          },
+          socks5Url: {
+            type: 'string',
+            format: 'socks5-url',
+            writeOnly: true,
+            'x-labelKey': 'connectors.proxy'
+          }
+        },
+        required: ['provider', 'modelId', 'url', 'apiKey']
+      }
+    ]
+  },
+  credentials: {
+    auth: { type: 'API_KEY', field: 'apiKey' },
+    proxy: { type: 'SOCKS5_URL', field: 'socks5Url' },
+    codex: { type: 'CODEX_OAUTH', field: 'credentialId' }
+  }
+};
+
+function setup(input?: {
+  instances?: Array<Record<string, unknown>>;
+  node?: Array<Record<string, unknown>>;
+  workspace?: Array<Record<string, unknown>>;
+  allow?: boolean;
+}) {
+  const instances = input?.instances ?? [];
+  const node = input?.node ?? [];
+  const workspace = input?.workspace ?? [];
+  const execute = vi.fn(async (sql: string, args?: readonly unknown[]) => {
+    if (sql.includes('FROM mar_agent_image_models')) {
+      if (sql.includes('WHERE id=?'))
+        return [instances.filter((row) => row['id'] === args?.[0]), []];
+      if (sql.includes("m.owner_user_id=? OR m.owner_type='ORGANIZATION'")) {
+        const rows = instances.filter(
+          (row) => row['owner_user_id'] === args?.at(-1) || row['owner_type'] === 'ORGANIZATION'
+        );
+        return [
+          rows.map((row) => {
+            const n = sql.includes('JOIN connector_node_overrides')
+              ? node.find((o) => o['instance_id'] === row['id'] && o['node_id'] === args?.[0])
+              : undefined;
+            const w = sql.includes('JOIN connector_workspace_overrides')
+              ? workspace.find(
+                  (o) =>
+                    o['instance_id'] === row['id'] &&
+                    o['node_id'] === args?.[1] &&
+                    o['workspace_id'] === args?.[2]
+                )
+              : undefined;
+            return {
+              ...row,
+              node_mode: n?.['mode'],
+              node_revision: n?.['revision'],
+              workspace_mode: w?.['mode'],
+              workspace_revision: w?.['revision']
+            };
+          }),
+          []
+        ];
+      }
+      return [instances, []];
+    }
+    if (sql.includes('FROM connector_node_overrides'))
+      return [
+        node.filter((row) => row['instance_id'] === args?.[0] && row['node_id'] === args?.[1]),
+        []
+      ];
+    if (sql.includes('FROM connector_workspace_overrides'))
+      return [
+        workspace.filter(
+          (row) =>
+            row['instance_id'] === args?.[0] &&
+            row['node_id'] === args?.[1] &&
+            row['workspace_id'] === args?.[2]
+        ),
+        []
+      ];
+    throw new Error(`Unexpected SQL: ${sql}`);
+  });
+  const access = {
+    canManageInstance: vi.fn(async () => input?.allow ?? true),
+    canUseInstance: vi.fn(async () => input?.allow ?? true),
+    assertOwnershipSelection: vi.fn(async () => undefined),
+    assertTargetAccess: vi.fn(async () => undefined),
+    canManageTarget: vi.fn(async () => input?.allow ?? true),
+    lockOverrideTarget: vi.fn(async () => undefined),
+    lockConnectorCredentialDocument: vi.fn(async () => undefined),
+    lockOwnership: vi.fn(async () => undefined),
+    cleanupInstance: vi.fn(async () => undefined),
+    isPersonalTarget: vi.fn(async () => true),
+    assertCodexBinding: vi.fn(async () => undefined)
+  };
+  const connection = {
+    beginTransaction: vi.fn(async () => undefined),
+    commit: vi.fn(async () => undefined),
+    rollback: vi.fn(async () => undefined),
+    release: vi.fn(),
+    execute: vi.fn(async (sql: string, args?: readonly unknown[]) => {
+      if (sql.includes('FROM mar_agent_image_models')) {
+        if (sql.includes('WHERE id=?'))
+          return [instances.filter((row) => row['id'] === args?.[0]), []];
+        return [instances, []];
+      }
+      if (sql.includes('FROM connector_node_overrides'))
+        return [
+          node.filter((row) => row['instance_id'] === args?.[0] && row['node_id'] === args?.[1]),
+          []
+        ];
+      if (sql.includes('FROM connector_workspace_overrides'))
+        return [
+          workspace.filter(
+            (row) =>
+              row['instance_id'] === args?.[0] &&
+              row['node_id'] === args?.[1] &&
+              row['workspace_id'] === args?.[2]
+          ),
+          []
+        ];
+      if (sql.startsWith('INSERT INTO connector_node_overrides')) {
+        const [instanceId, nodeId, mode, revision] = args ?? [];
+        const existing = node.find(
+          (row) => row['instance_id'] === instanceId && row['node_id'] === nodeId
+        );
+        const saved = { instance_id: instanceId, node_id: nodeId, mode, revision };
+        if (existing) Object.assign(existing, saved);
+        else node.push(saved);
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.startsWith('INSERT INTO connector_workspace_overrides')) {
+        const [instanceId, nodeId, workspaceId, mode, revision] = args ?? [];
+        const existing = workspace.find(
+          (row) =>
+            row['instance_id'] === instanceId &&
+            row['node_id'] === nodeId &&
+            row['workspace_id'] === workspaceId
+        );
+        const saved = {
+          instance_id: instanceId,
+          node_id: nodeId,
+          workspace_id: workspaceId,
+          mode,
+          revision
+        };
+        if (existing) Object.assign(existing, saved);
+        else workspace.push(saved);
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.startsWith('UPDATE mar_agent_image_models')) {
+        const [packageId, configVersion, config, enabled, defaultEnabled, bindingBump, , id] =
+          args ?? [];
+        const existing = instances.find((row) => row['id'] === id);
+        if (existing)
+          Object.assign(existing, {
+            package_id: packageId,
+            config_version: configVersion,
+            config: String(config),
+            enabled: enabled ? 1 : 0,
+            default_enabled: defaultEnabled ? 1 : 0,
+            revision: Number(existing['revision']) + 1,
+            binding_revision: Number(existing['binding_revision']) + Number(bindingBump)
+          });
+        return [{ affectedRows: existing ? 1 : 0 }, []];
+      }
+      throw new Error(`Unexpected connection SQL: ${sql}`);
+    })
+  };
+  const raw = { execute, getConnection: async () => connection } as unknown as Pool;
+  const service = new ConnectorConfigurationService({ raw }, { catalog: [manifest], access });
+  return { service, access, execute, raw };
+}
+
+function storedRow(
+  id: string,
+  config: Record<string, string | boolean>,
+  options: Record<string, unknown> = {}
+) {
+  return {
+    id,
+    name: 'ImageGen',
+    owner_type: 'PERSONAL',
+    owner_user_id: 7,
+    owner_organization_id: null,
+    package_id: 'imagegen',
+    config_version: 1,
+    config: JSON.stringify(config),
+    enabled: 1,
+    default_enabled: 1,
+    revision: 1,
+    binding_revision: 1,
+    created_by: 7,
+    created_at: 1,
+    updated_at: 1,
+    ...options
+  };
+}
+
+const scope: ConnectorExecutionScope = {
+  userId: 7,
+  nodeId: 'node-a',
+  workspaceId: 'ws-a',
+  scene: 'RUN'
+};
+
+describe('ConnectorConfigurationService', () => {
+  const valid = { provider: 'OPENAI', authType: 'API_KEY', modelId: 'image', apiKey: 'secret' };
+  it('locks creator and personal owner before built-in and ZIP writes after admission', async () => {
+    const { service, access, raw } = setup();
+    const upload = new ConnectorUploadService(raw, access);
+    const connection = await raw.getConnection();
+    const execute = vi.mocked(connection.execute);
+    for (const ownership of [
+      { ownerType: 'PERSONAL', ownerUserId: 7 },
+      { ownerType: 'ORGANIZATION', ownerOrganizationId: 9 }
+    ] as const) {
+      for (const create of [
+        () =>
+          service.create(7, {
+            ownership,
+            packageId: 'imagegen',
+            configVersion: 1,
+            enabled: true,
+            defaultEnabled: true,
+            config: valid
+          }),
+        () => upload.publish(7, Buffer.alloc(0), ownership)
+      ]) {
+        execute.mockResolvedValueOnce([[], []]);
+        await expect(create()).rejects.toThrow('USER_NOT_FOUND');
+        expect(execute).toHaveBeenLastCalledWith(
+          expect.stringMatching(/SELECT id FROM users .*FOR SHARE/u),
+          [7]
+        );
+      }
+    }
+    expect(connection.rollback).toHaveBeenCalledTimes(4);
+    expect(connection.commit).not.toHaveBeenCalled();
+  });
+  it('prefilters unrelated personal rows before parsing and still lists disabled candidates', async () => {
+    const { service, access } = setup({
+      instances: [
+        storedRow('my', valid, { enabled: 0 }),
+        storedRow('other', {}, { owner_user_id: 8, config: '[]' }),
+        storedRow('org', valid, {
+          owner_type: 'ORGANIZATION',
+          owner_user_id: null,
+          owner_organization_id: 9
+        })
+      ]
+    });
+    expect((await service.getInstances(7)).map((x) => x.id)).toEqual(['my', 'org']);
+    expect((await service.getOverrides(7, { nodeId: 'node-a' })).map((x) => x.instanceId)).toEqual([
+      'my',
+      'org'
+    ]);
+    expect(access.canManageInstance).toHaveBeenCalledTimes(2);
+    await expect(service.getInstances(8)).rejects.toThrow('CONNECTOR_CONFIG_STORED_INVALID');
+  });
+  it.each([{ modelId: '' }, { apiKey: '  ' }, { socks5Url: 'socks5://proxy.example:0' }])(
+    'rejects invalid fields %j on writes and skips stale rows',
+    async (patch) => {
+      const { service } = setup({ instances: [storedRow('i1', { ...valid, ...patch })] });
+      await expect(
+        service.update(7, 'i1', { configVersion: 1, expectedRevision: 1, config: patch })
+      ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
+      expect(await service.selectForExecution(scope)).toEqual([]);
+    }
+  );
+  it('isolates unavailable templates and checks permissions before merging a patch', async () => {
+    const instances = [storedRow('i1', valid, { config_version: 2 }), storedRow('ok', valid)];
+    const { service } = setup({ instances });
+    expect((await service.getInstances(7))[0]).toMatchObject({
+      unavailable: true,
+      config: {},
+      configured: {}
+    });
+    expect((await service.selectForExecution(scope)).map((s) => s.instanceId)).toEqual(['ok']);
+    await expect(
+      setup({ instances, allow: false }).service.update(8, 'ok', {
+        configVersion: 1,
+        expectedRevision: 1,
+        config: { bad: 'field' }
+      })
+    ).rejects.toThrow('CONNECTOR_INSTANCE_NOT_FOUND');
+  });
+  it('projects catalog capabilities and hides write-only fields and static credentials from instance reads', async () => {
+    const { service } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'key-sentinel',
+          socks5Url: 'socks5://proxy.example:1080'
+        })
+      ]
+    });
+    expect(service.getCatalog()).toEqual([
+      expect.objectContaining({ id: 'imagegen', capabilities: ['TOOL'] })
+    ]);
+    const instance = await service.getInstance(7, 'i1');
+    expect(instance.config).toEqual({
+      provider: 'OPENAI',
+      authType: 'API_KEY',
+      modelId: 'gpt-image-1'
+    });
+    expect(instance.configured).toEqual({ auth: true, proxy: true, codex: false });
+    expect(JSON.stringify(instance)).not.toContain('key-sentinel');
+  });
+
+  it('reads target state once per request without caching instance grants or personal eligibility', async () => {
+    const instances = Array.from({ length: 64 }, (_, index) =>
+      storedRow(`script-${index}`, valid, { package_id: `script-${index}`, default_enabled: 0 })
+    );
+    const catalog = instances.map(({ id }) => ({
+      ...manifest,
+      id,
+      scripts: [{ name: 'run', file: 'run.sh', credentials: [] }]
+    }));
+    const { raw, access, execute } = setup({
+      instances,
+      node: [{ instance_id: 'script-0', node_id: 'node-a', mode: 'ON', revision: 'n0' }],
+      workspace: [
+        {
+          instance_id: 'script-1',
+          node_id: 'node-a',
+          workspace_id: 'other',
+          mode: 'ON',
+          revision: 'other'
+        }
+      ]
+    });
+    const service = new ConnectorConfigurationService({ raw }, { catalog, access });
+    const target = { nodeId: 'node-a', workspaceId: 'ws-a' };
+    const rows = await service.getOverrides(7, target);
+    expect(rows).toHaveLength(64);
+    expect(rows[0]).toMatchObject({
+      mode: 'INHERIT',
+      source: 'NODE',
+      revision: null,
+      effectiveEnabled: true
+    });
+    expect(access.canManageTarget).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(await service.selectForExecution(scope)).toMatchObject([{ instanceId: 'script-0' }]);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(access.canUseInstance).toHaveBeenCalledTimes(128);
+    expect(access.isPersonalTarget).toHaveBeenCalledTimes(2);
+    access.isPersonalTarget.mockResolvedValue(false);
+    expect(await service.selectForExecution(scope)).toEqual([]);
+    expect(await service.getOverrides(7, target)).toEqual([]);
+    expect(access.isPersonalTarget).toHaveBeenCalledTimes(4);
+    access.canManageTarget.mockResolvedValue(false);
+    expect(await service.getOverrides(7, target)).toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps shared instances visible on managed non-personal targets and rechecks their grants', async () => {
+    const { service, access } = setup({
+      instances: [
+        storedRow('private', valid),
+        storedRow('shared', valid, {
+          owner_type: 'ORGANIZATION',
+          owner_user_id: null,
+          owner_organization_id: 17
+        })
+      ]
+    });
+    access.isPersonalTarget.mockResolvedValue(false);
+    const target = { nodeId: 'node-a' };
+    expect(await service.getOverrides(7, target)).toMatchObject([{ instanceId: 'shared' }]);
+    access.canUseInstance.mockResolvedValue(false);
+    expect(await service.getOverrides(7, target)).toEqual([]);
+  });
+
+  it('uses the most specific explicit override and sends only public config plus binding descriptions', async () => {
+    const { service } = setup({
+      instances: [
+        storedRow('default', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'secret-a'
+        }),
+        storedRow('node', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'secret-b'
+        })
+      ],
+      node: [{ instance_id: 'node', node_id: 'node-a', mode: 'ON', revision: 'node-r' }],
+      workspace: [
+        {
+          instance_id: 'default',
+          node_id: 'node-a',
+          workspace_id: 'ws-a',
+          mode: 'ON',
+          revision: 'ws-r'
+        }
+      ]
+    });
+    const selected = await service.selectForExecution(scope);
+    expect(selected.map(({ instanceId }) => instanceId)).toEqual(['default']);
+    expect(JSON.stringify(selected)).not.toContain('secret');
+  });
+
+  it('chooses workspace over node and ignores all overrides for hosted execution', async () => {
+    const { service } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'secret-a'
+        })
+      ],
+      node: [{ instance_id: 'i1', node_id: 'node-a', mode: 'OFF', revision: 'n-1' }],
+      workspace: [
+        { instance_id: 'i1', node_id: 'node-a', workspace_id: 'ws-a', mode: 'ON', revision: 'w-1' }
+      ]
+    });
+    const run = await service.selectForExecution(scope);
+    expect(run).toHaveLength(1);
+    expect(run[0]).toMatchObject({
+      instanceId: 'i1',
+      config: { modelId: 'gpt-image-1' },
+      bindings: [{ name: 'auth', type: 'API_KEY' }]
+    });
+    expect(run[0]?.config).not.toHaveProperty('apiKey');
+    expect(await service.selectForExecution({ ...scope, scene: 'HOSTED' })).toHaveLength(1);
+  });
+
+  it('resolves exactly one static binding only for an authorized, enabled, unchanged instance', async () => {
+    const { service, access } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'key-sentinel'
+        })
+      ]
+    });
+    const resolved = await service.resolveCredentialBinding({
+      ...scope,
+      instanceId: 'i1',
+      bindingRevision: 1,
+      name: 'auth',
+      type: 'API_KEY'
+    });
+    expect(resolved).toEqual({ type: 'API_KEY', value: 'key-sentinel' });
+    expect(access.assertTargetAccess).toHaveBeenCalledOnce();
+    await expect(
+      service.resolveCredentialBinding({
+        ...scope,
+        instanceId: 'i1',
+        bindingRevision: 2,
+        name: 'auth',
+        type: 'API_KEY'
+      })
+    ).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+    await expect(
+      service.resolveCredentialBinding({
+        ...scope,
+        name: 'auth',
+        instanceId: 'i1',
+        bindingRevision: 1,
+        type: 'SOCKS5_URL'
+      })
+    ).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+  });
+
+  it('does not use a Codex management scope check for runtime binding revalidation', async () => {
+    const credentials = {
+      assertUserInScope: vi.fn(async () => undefined),
+      type: vi.fn(async () => 'CODEX_OAUTH'),
+      status: vi.fn(async () => 'ACTIVE' as const)
+    };
+    const { access } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'CODEX_OAUTH',
+          modelId: 'gpt-image-1',
+          credentialId: 'cred-1'
+        })
+      ]
+    });
+    const serviceWithCredentials = new ConnectorConfigurationService(
+      {
+        raw: {
+          execute: vi.fn(async (sql: string) => {
+            if (sql.includes('FROM mar_agent_image_models'))
+              return [
+                [
+                  storedRow('i1', {
+                    provider: 'OPENAI',
+                    authType: 'CODEX_OAUTH',
+                    modelId: 'gpt-image-1',
+                    credentialId: 'cred-1'
+                  })
+                ],
+                []
+              ];
+            throw new Error(`Unexpected SQL: ${sql}`);
+          })
+        } as unknown as Pool
+      },
+      { catalog: [manifest], access, credentials }
+    );
+    await serviceWithCredentials.assertCredentialBindingCurrent({
+      ...scope,
+      instanceId: 'i1',
+      bindingRevision: 1,
+      name: 'codex',
+      type: 'CODEX_OAUTH',
+      credentialId: 'cred-1'
+    });
+    expect(credentials.assertUserInScope).toHaveBeenCalledWith(7, 'cred-1');
+    expect(credentials.type).toHaveBeenCalledWith('cred-1');
+  });
+
+  it('filters a selected Codex connector whose credential is out of scope or requires reauthentication', async () => {
+    const credentials = {
+      assertUserInScope: vi.fn(async () => undefined),
+      type: vi.fn(async () => 'CODEX_OAUTH'),
+      status: vi.fn(async () => 'ACTIVE' as 'ACTIVE' | 'REAUTH_REQUIRED')
+    };
+    const { access, execute } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'CODEX_OAUTH',
+          modelId: 'gpt-image-1',
+          credentialId: 'cred-1'
+        })
+      ]
+    });
+    const service = new ConnectorConfigurationService(
+      { raw: { execute } as unknown as Pool },
+      { catalog: [manifest], access, credentials }
+    );
+    expect(await service.selectForExecution(scope)).toHaveLength(1);
+    credentials.status.mockResolvedValue('REAUTH_REQUIRED');
+    expect(await service.selectForExecution(scope)).toHaveLength(0);
+  });
+
+  it('selects each supported ImageGen branch and omits incomplete or legacy-incompatible Ark config', async () => {
+    const api = setup({
+      instances: [
+        storedRow('api', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'key'
+        })
+      ]
+    }).service;
+    const codexCredentials = {
+      type: vi.fn(async () => 'CODEX_OAUTH'),
+      assertUserInScope: vi.fn(async () => undefined),
+      status: vi.fn(async () => 'ACTIVE' as const)
+    };
+    const codexSetup = setup({
+      instances: [
+        storedRow('codex', {
+          provider: 'OPENAI',
+          authType: 'CODEX_OAUTH',
+          modelId: 'gpt-image-1',
+          credentialId: 'cred-1'
+        })
+      ]
+    });
+    const codex = new ConnectorConfigurationService(
+      { raw: { execute: codexSetup.execute } as unknown as Pool },
+      { catalog: [manifest], access: codexSetup.access, credentials: codexCredentials }
+    );
+    const arkSetup = setup({
+      instances: [
+        storedRow('ark', {
+          provider: 'BYTED_ARK',
+          modelId: 'seedream',
+          url: 'https://ark.example/v1/images',
+          apiKey: 'ark-key'
+        })
+      ]
+    });
+    const ark = new ConnectorConfigurationService(
+      { raw: { execute: arkSetup.execute } as unknown as Pool },
+      { catalog: [manifest], access: arkSetup.access }
+    );
+    expect(await api.selectForExecution(scope)).toHaveLength(1);
+    expect((await codex.selectForExecution(scope))[0]?.bindings).toEqual([
+      { name: 'codex', type: 'CODEX_OAUTH', credentialId: 'cred-1' }
+    ]);
+    expect(await ark.selectForExecution(scope)).toHaveLength(1);
+    const proxiedArkSetup = setup({
+      instances: [
+        storedRow('ark', {
+          provider: 'BYTED_ARK',
+          modelId: 'seedream',
+          url: 'https://ark.example/v1/images',
+          apiKey: 'ark-key',
+          socks5Url: 'socks5://proxy.example:1080'
+        })
+      ]
+    });
+    const proxiedArk = new ConnectorConfigurationService(
+      { raw: { execute: proxiedArkSetup.execute } as unknown as Pool },
+      { catalog: [manifest], access: proxiedArkSetup.access }
+    );
+    expect(await proxiedArk.forLegacyExecution(scope, true, true)).toBeNull();
+  });
+
+  it('identifies custom sources without catalog access and only reports sync for eligible targets', async () => {
+    const instances = ['alpha', 'beta', 'gamma'].map((source, index) => {
+      const id = `custom-${index}`;
+      return storedRow(
+        source,
+        {},
+        {
+          package_id: id,
+          default_enabled: 0,
+          source_id: source,
+          trusted: index !== 2,
+          manifest: {
+            id,
+            name: `Package ${source}`,
+            version: '1.0.0',
+            manifestVersion: 1,
+            configVersion: 1,
+            runtimeApiVersion: 1,
+            scenes: ['RUN']
+          },
+          descriptor: {
+            id,
+            version: '1.0.0',
+            size: 5,
+            configVersion: 1,
+            runtimeApiVersion: 1,
+            contentHash: 'a'.repeat(64)
+          }
+        }
+      );
+    });
+    const { raw, access } = setup({
+      instances,
+      node: ['beta', 'gamma'].map((instance_id) => ({
+        instance_id,
+        node_id: 'node-a',
+        mode: 'ON',
+        revision: '1'
+      }))
+    });
+    const service = new ConnectorConfigurationService(
+      { raw },
+      {
+        access,
+        catalog: [],
+        packageStatus: () => ({ syncStatus: 'PENDING', targetVersion: '1.0.0' })
+      }
+    );
+    const rows = await service.getOverrides(7, { nodeId: 'node-a' });
+    expect(rows).toMatchObject([
+      { name: 'Package alpha', sourceId: 'alpha', syncStatus: 'NOT_DISTRIBUTED' },
+      { name: 'Package beta', sourceId: 'beta', syncStatus: 'PENDING' },
+      { name: 'Package gamma', sourceId: 'gamma', syncStatus: 'NOT_DISTRIBUTED' }
+    ]);
+    expect(access.canManageInstance).not.toHaveBeenCalled();
+  });
+
+  it('projects requested override state independently from the hard enabled switch', async () => {
+    const { service } = setup({
+      instances: [
+        storedRow(
+          'i1',
+          {
+            provider: 'OPENAI',
+            authType: 'API_KEY',
+            modelId: 'gpt-image-1',
+            apiKey: 'secret'
+          },
+          { enabled: 0, default_enabled: 1 }
+        )
+      ],
+      node: [{ instance_id: 'i1', node_id: 'node-a', mode: 'ON', revision: 'revision-id-1' }]
+    });
+    const [item] = await service.getOverrides(7, { nodeId: 'node-a' });
+    expect(item).toMatchObject({
+      enabled: false,
+      effectiveEnabled: true,
+      source: 'NODE',
+      revision: 'revision-id-1'
+    });
+  });
+
+  it('returns the correct Node source and opaque revision after a Node override PUT', async () => {
+    const { service } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'secret'
+        })
+      ]
+    });
+    const override = await service.putOverride(
+      7,
+      'i1',
+      { nodeId: 'node-a' },
+      {
+        mode: 'OFF',
+        expectedRevision: null
+      }
+    );
+    expect(override).toMatchObject({ mode: 'OFF', effectiveEnabled: false, source: 'NODE' });
+    expect(override.revision).toMatch(/^[0-9a-f-]{36}$/u);
+  });
+
+  it('reports only visible same-layer package conflicts in override projections', async () => {
+    const { service } = setup({
+      instances: [
+        storedRow('i1', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'a'
+        }),
+        storedRow('i2', {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'gpt-image-1',
+          apiKey: 'b'
+        })
+      ],
+      node: [
+        { instance_id: 'i1', node_id: 'node-a', mode: 'ON', revision: 'rev-1' },
+        { instance_id: 'i2', node_id: 'node-a', mode: 'ON', revision: 'rev-2' }
+      ]
+    });
+    const rows = await service.getOverrides(7, { nodeId: 'node-a' });
+    expect(rows).toHaveLength(2);
+    expect(rows.map((item) => item.conflictCode)).toEqual([
+      'CONNECTOR_SOURCE_CONFLICT',
+      'CONNECTOR_SOURCE_CONFLICT'
+    ]);
+  });
+
+  it('clears an explicit null proxy and invalidates binding revisions for config changes', async () => {
+    const initial = storedRow('i1', {
+      provider: 'OPENAI',
+      authType: 'API_KEY',
+      modelId: 'gpt-image-1',
+      apiKey: 'key',
+      socks5Url: 'socks5://proxy.example:1080'
+    });
+    const { service } = setup({ instances: [initial] });
+    const updated = await service.update(7, 'i1', {
+      expectedRevision: 1,
+      configVersion: 1,
+      config: { provider: 'OPENAI', authType: 'API_KEY', modelId: 'gpt-image-2', socks5Url: null }
+    });
+    expect(updated.config).toMatchObject({ modelId: 'gpt-image-2' });
+    expect(updated.config).not.toHaveProperty('socks5Url');
+    expect(updated.configured.proxy).toBe(false);
+    expect((initial as Record<string, unknown>)['binding_revision']).toBe(2);
+  });
+
+  it('does not carry API keys across a branch change and requires a new Ark key for URL changes', async () => {
+    const initial = storedRow('i1', {
+      provider: 'OPENAI',
+      authType: 'API_KEY',
+      modelId: 'gpt-image-1',
+      apiKey: 'old-key'
+    });
+    const fixture = setup({ instances: [initial] });
+    const service = new ConnectorConfigurationService(
+      { raw: fixture.raw },
+      {
+        catalog: [manifest],
+        access: fixture.access,
+        credentials: { type: vi.fn(async () => 'CODEX_OAUTH') }
+      }
+    );
+    await expect(
+      service.update(7, 'i1', {
+        expectedRevision: 1,
+        configVersion: 1,
+        config: {
+          provider: 'OPENAI',
+          authType: 'CODEX_OAUTH',
+          modelId: 'gpt-image-1',
+          credentialId: 'cred-1'
+        }
+      })
+    ).resolves.toMatchObject({ configured: { auth: false, codex: true } });
+    expect(JSON.parse(String((initial as Record<string, unknown>)['config']))).not.toHaveProperty(
+      'apiKey'
+    );
+    const ark = storedRow('ark', {
+      provider: 'BYTED_ARK',
+      modelId: 'seedream',
+      url: 'https://ark.example/v1/images',
+      apiKey: 'ark-key'
+    });
+    const second = setup({ instances: [ark] }).service;
+    await expect(
+      second.update(7, 'ark', {
+        expectedRevision: 1,
+        configVersion: 1,
+        config: { provider: 'BYTED_ARK', modelId: 'seedream', url: 'https://new.example/v1/images' }
+      })
+    ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
+  });
+});

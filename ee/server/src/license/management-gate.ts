@@ -19,6 +19,9 @@ export function managementRequirement(method: string, route: string): Management
     return 'ENTERPRISE_WRITABLE';
   }
   if (
+    route.startsWith('/api/connectors/uploads') ||
+    route.startsWith('/api/connectors/instances') ||
+    route.startsWith('/api/connectors/nodes/') ||
     route === '/api/node-registration-tokens' ||
     route === '/api/admin/mar-agent/compact' ||
     route.startsWith('/api/management/nodes') ||

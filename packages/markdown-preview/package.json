@@ -1,13 +1,13 @@
 {
   "name": "@myagentroam/markdown-preview",
-  "version": "0.16.36",
+  "version": "0.16.37",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./document": "./src/MarkdownPreview.vue",
     "./rich": "./src/RichMarkdownPreview.vue",
-    "./build/preview-frame": "./scripts/preview-frame.ts",
+    "./build/preview-runtime": "./scripts/preview-runtime.ts",
     "./heading": "./src/util/markdown-heading.ts",
     "./url-segments": "./src/util/http-url-segments.ts"
   },

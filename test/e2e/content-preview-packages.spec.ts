@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { grantClipboardPermissions } from './support/clipboard.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -10,10 +10,16 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/util/markdown-diagram.ts
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
-// @test-covers packages/markdown-preview/src/interactive/preview-frame-client.ts
-// @test-covers packages/markdown-preview/src/interactive/preview-frame-runtime.ts
+// @test-covers packages/markdown-preview/src/interactive/preview.css
+// @test-covers packages/markdown-preview/src/interactive/preview-runtime.ts
+// @test-covers packages/markdown-preview/src/interactive/preview-compiler.ts
 // @test-covers packages/markdown-preview/src/interactive/ui4a-visuals.tsx
-// @test-covers packages/markdown-preview/scripts/preview-frame.ts
+// @test-covers packages/markdown-preview/scripts/preview-runtime.ts
+
+declare const window: Window & {
+  fenceRevealStarts: number;
+  updateLiveInteractiveFixture: (text: string, streaming: boolean) => void;
+};
 
 const entry = 'package-fixtures/content-preview-packages.html';
 const requireFromConsumer = createRequire(
@@ -183,6 +189,25 @@ test('Both Markdown views share safe rendering and leave file activation to the 
   await expect(rich.locator('pre > code')).toBeHidden();
 });
 
+async function trackReveals(page: Page, kind: 'math' | 'mermaid' | 'interactive') {
+  await page.addInitScript((kind) => {
+    window.fenceRevealStarts = 0;
+    document.addEventListener(
+      'animationstart',
+      (event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.matches(`.markdown-${kind}`) &&
+          event.animationName.startsWith('agent-markdown-fence-reveal')
+        )
+          window.fenceRevealStarts++;
+      },
+      true
+    );
+  }, kind);
+  return () => page.evaluate(() => window.fenceRevealStarts);
+}
+
 test('Mermaid replies show the first valid open prefix and source on final failure', async ({
   page
 }) => {
@@ -215,11 +240,13 @@ test('Mermaid replies show the first valid open prefix and source on final failu
 test('A streaming formula retains its last preview until another renders or the fence fails', async ({
   page
 }) => {
+  const revealStarts = await trackReveals(page, 'math');
   await page.goto(`${fixture.url}${entry}?streaming-math`);
   const rich = page.locator('#rich');
   const fractions = rich.locator('math mfrac');
   const incomplete = page.getByRole('button', { name: 'Stream incomplete formula' });
   await expect(fractions).toHaveCount(1);
+  await expect.poll(revealStarts).toBe(1);
   await incomplete.click();
   await expect(fractions).toHaveCount(1);
   await expect(rich.locator('.markdown-math')).toBeVisible();
@@ -227,6 +254,11 @@ test('A streaming formula retains its last preview until another renders or the 
 
   await page.getByRole('button', { name: 'Complete streamed formula' }).click();
   await expect(fractions).toHaveCount(2);
+  // Let a restarted animation dispatch its start event before checking the count.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
+  expect(await revealStarts()).toBe(1);
   await incomplete.click();
   await page.getByRole('button', { name: 'Close formula fence' }).click();
   await expect(rich.locator('pre')).toBeVisible();
@@ -354,11 +386,7 @@ test('A streamed ui/tsx fence stays hidden until React produces content', async 
   await page.goto(`${fixture.url}${entry}?live-interactive`);
   const update = (text: string) =>
     page.evaluate((value) => {
-      (
-        window as Window & {
-          updateLiveInteractiveFixture?: (s: string, streaming: boolean) => void;
-        }
-      ).updateLiveInteractiveFixture!(value, true);
+      window.updateLiveInteractiveFixture(value, true);
     }, text);
   const prefix = [
     'Before the preview',
@@ -372,8 +400,8 @@ test('A streamed ui/tsx fence stays hidden until React produces content', async 
   await update(prefix);
   await compiled;
   const fence = page.locator('#rich [data-fence-preview="interactive"]');
-  const app = fence.frameLocator('iframe').frameLocator('iframe');
-  // Let the empty commit and its iframe messages settle before asserting visibility.
+  const app = fence.locator('.markdown-interactive');
+  // Let the empty commit settle before asserting visibility.
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
@@ -398,9 +426,9 @@ test('A dark React preview keeps the conversation background when scrolled into 
     document.querySelector<HTMLElement>('#rich')!.style.marginBlock = '800px';
   });
   await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
-  const frame = page.locator('#rich .markdown-interactive > iframe');
-  const view = frame.contentFrame().frameLocator('iframe');
-  await expect(view.locator('html')).toHaveAttribute('data-theme', 'dark', { timeout: 15_000 });
+  const view = page.locator('#rich .markdown-interactive');
+  const frame = view.locator('#preview');
+  await expect(view.locator('#preview')).toHaveCSS('color-scheme', 'dark', { timeout: 15_000 });
   const sharp = createRequire(new URL('../../mar-node/package.json', import.meta.url))('sharp');
   for (const start of [750, -150]) {
     // Place the fence just outside the viewport, then re-enter it in either direction.
@@ -420,37 +448,100 @@ test('A dark React preview keeps the conversation background when scrolled into 
   }
 });
 
-test('An empty React wrapper does not count as the first visible frame', async ({ page }) => {
-  await page.addInitScript(() => {
-    const target = window as Window & { fenceRevealStarts: number };
-    target.fenceRevealStarts = 0;
-    document.addEventListener(
-      'animationstart',
-      (event) => {
-        if (
-          event.target instanceof HTMLElement &&
-          event.target.matches('.markdown-interactive[data-fence-reveal]') &&
-          event.animationName.startsWith('agent-markdown-fence-reveal')
-        ) {
-          target.fenceRevealStarts += 1;
-        }
-      },
-      true
-    );
-  });
+test('React previews accept a render entry and keep module bindings local', async ({ page }) => {
   await page.goto(`${fixture.url}${entry}?live-interactive`);
-  const revealStarts = () =>
-    page.evaluate(() => (window as Window & { fenceRevealStarts: number }).fenceRevealStarts);
+  const update = (text: string, streaming: boolean) =>
+    page.evaluate(([value, open]) => window.updateLiveInteractiveFixture(value, open), [
+      text,
+      streaming
+    ] as const);
+  const source = [
+    '~~~ui4a/tsx',
+    'function GymCompare({ start, label }: { start: number; label?: string }) {',
+    '  const [visits, setVisits] = React.useState(start);',
+    '  return <button onClick={() => setVisits(visits + 1)}>{label}{visits}</button>;',
+    '}',
+    'render(<GymCompare start={8} />);'
+  ].join('\n');
+  await update(source, true);
+  const views = page.locator('#rich .markdown-interactive #preview');
+  const counter = views.first().getByRole('button');
+  await expect(counter).toHaveText('8', { timeout: 15_000 });
+  await counter.click();
+  await expect(counter).toHaveText('9');
+  await update(
+    [
+      source,
+      'render(<GymCompare start={8} label="Visits: " />);',
+      '~~~',
+      '',
+      '~~~ui/tsx',
+      'render(<p>Ignored</p>);',
+      'export default function App() { return <p>Default entry</p>; }',
+      '~~~',
+      '',
+      '~~~ui4a/tsx',
+      'const React = { label: "Local binding" };',
+      'const render = () => <p>{React.label}</p>;',
+      'export default render;',
+      '~~~',
+      '',
+      '~~~tsx',
+      'render(<p>Example only</p>);',
+      '~~~'
+    ].join('\n'),
+    false
+  );
+  await expect(views).toHaveCount(3);
+  await expect(counter).toHaveText('Visits: 9');
+  await expect(views.nth(1)).toHaveText('Default entry');
+  await expect(views.nth(2)).toHaveText('Local binding');
+  await expect(page.locator('#rich pre:visible')).toHaveText('render(<p>Example only</p>);');
+});
+
+test('React preview forms handle Enter locally without navigating the host', async ({ page }) => {
+  const url = `${fixture.url}${entry}?live-interactive`;
+  await page.goto(url);
+  await page.evaluate(() =>
+    window.updateLiveInteractiveFixture(
+      [
+        '~~~ui4a/tsx',
+        'export default function App() {',
+        '  const [count, setCount] = React.useState(0);',
+        '  return <><form onSubmit={event => {',
+        '    if (count) event.stopPropagation();',
+        '    setCount(count + 1);',
+        '  }}>',
+        '    <input name="amount" defaultValue="8"/><button>Calculate</button><output>{count}</output>',
+        '  </form>',
+        '  <dialog open><form><button formMethod="dialog">Dismiss</button></form></dialog></>;',
+        '}',
+        '~~~'
+      ].join('\n'),
+      false
+    )
+  );
+  const view = page.locator('#rich .markdown-interactive');
+  await view.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(view.getByRole('dialog')).toHaveCount(0);
+  await view.getByRole('textbox').press('Enter');
+  await expect(view.locator('output')).toHaveText('1');
+  await view.getByRole('button').click();
+  await expect(view.locator('output')).toHaveText('2');
+  await expect(page).toHaveURL(url);
+});
+
+test('An empty React wrapper does not count as the first visible frame', async ({ page }) => {
+  const revealStarts = await trackReveals(page, 'interactive');
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
   const update = (text: string) =>
     page.evaluate((value) => {
-      (
-        window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
-      ).updateLiveInteractiveFixture(value, true);
+      window.updateLiveInteractiveFixture(value, true);
     }, text);
   const prefix = '```ui/tsx\nexport default function App() {\n  return <section>';
   await update(prefix);
   const fence = page.locator('#rich [data-fence-preview="interactive"]');
-  const app = fence.frameLocator('iframe').frameLocator('iframe');
+  const app = fence.locator('.markdown-interactive');
   await expect(app.locator('section')).toBeAttached({ timeout: 15_000 });
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -469,9 +560,7 @@ test('React reveals deferred content even when the preview height does not chang
 }) => {
   await page.goto(`${fixture.url}${entry}?live-interactive`);
   await page.evaluate(() => {
-    (
-      window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
-    ).updateLiveInteractiveFixture(
+    window.updateLiveInteractiveFixture(
       [
         '```ui/tsx',
         'import {useLayoutEffect, useState} from "react";',
@@ -492,7 +581,7 @@ test('React reveals deferred content even when the preview height does not chang
     );
   });
   const fence = page.locator('#rich [data-fence-preview="interactive"]');
-  const frame = fence.frameLocator('iframe').frameLocator('iframe');
+  const frame = fence.locator('.markdown-interactive');
   const space = frame.locator('section');
   await expect(space).toBeAttached({ timeout: 10_000 });
   await expect(fence).toHaveCSS('height', '0px');
@@ -508,9 +597,7 @@ test('React reveals deferred content even when the preview height does not chang
 test('A React preview shrinks when interaction removes its content', async ({ page }) => {
   await page.goto(`${fixture.url}${entry}?live-interactive`);
   await page.evaluate(() => {
-    (
-      window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
-    ).updateLiveInteractiveFixture(
+    window.updateLiveInteractiveFixture(
       [
         '```ui/tsx',
         'import { useState } from "react";',
@@ -525,41 +612,44 @@ test('A React preview shrinks when interaction removes its content', async ({ pa
       false
     );
   });
-  const frame = page.locator('#rich .markdown-interactive > iframe');
-  const content = frame.contentFrame().frameLocator('iframe');
+  const content = page.locator('#rich .markdown-interactive');
+  const frame = content.locator('#preview');
   await content.getByRole('button', { name: 'Dismiss preview content' }).click();
   await expect(content.locator('#preview')).toBeEmpty();
   await expect.poll(async () => (await frame.boundingBox())?.height ?? Infinity).toBeLessThan(20);
 });
 
+test('Markdown appends and theme changes do not rerender a closed React preview', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const renderCount = () =>
+    page.evaluate(() => performance.getEntriesByName('preview-render').length);
+  const fence =
+    '~~~ui4a/tsx\nexport default function App() { performance.mark("preview-render"); return <p>Ready</p>; }\n~~~';
+  const update = (text: string) =>
+    page.evaluate((value) => window.updateLiveInteractiveFixture(value, true), text);
+  await update(fence);
+  const view = page.locator('#rich .markdown-interactive');
+  await expect(view.getByText('Ready')).toBeVisible({ timeout: 15_000 });
+  await update(`${fence}\n\nFirst paragraph`);
+  await update(`${fence}\n\nFirst paragraph\n\nSecond paragraph`);
+  await expect(page.locator('#rich')).toContainText('Second paragraph');
+  expect(await renderCount()).toBe(1);
+  await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+  await expect(view.locator('#preview')).toHaveCSS('color-scheme', 'dark');
+  expect(await renderCount()).toBe(1);
+});
+
 test('React streams the last renderable prefix and keeps state through the final update', async ({
   page
 }) => {
-  await page.addInitScript(() => {
-    const target = window as Window & { fenceRevealStarts: number };
-    target.fenceRevealStarts = 0;
-    document.addEventListener(
-      'animationstart',
-      (event) => {
-        if (
-          event.target instanceof HTMLElement &&
-          event.target.matches('.markdown-interactive[data-fence-reveal]') &&
-          event.animationName.startsWith('agent-markdown-fence-reveal')
-        ) {
-          target.fenceRevealStarts += 1;
-        }
-      },
-      true
-    );
-  });
+  const revealStarts = await trackReveals(page, 'interactive');
   await page.goto(`${fixture.url}${entry}?react-stream`);
   const reply = page.locator('#rich');
-  const outer = reply.frameLocator('.markdown-interactive > iframe');
-  const view = outer.frameLocator('iframe');
+  const view = reply.locator('.markdown-interactive');
   await expect(view.getByRole('button', { name: 'Increment' })).toBeVisible({ timeout: 15_000 });
   await expect(reply.locator('pre')).toBeHidden();
-  const revealStarts = () =>
-    page.evaluate(() => (window as Window & { fenceRevealStarts: number }).fenceRevealStarts);
   await expect.poll(revealStarts).toBe(1);
   await view.getByRole('button', { name: 'Increment' }).click();
   await expect(view.locator('output')).toHaveText('1');
@@ -572,12 +662,12 @@ test('React streams the last renderable prefix and keeps state through the final
   await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Finish reply' }).click();
   await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
-  await expect(view.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(view.locator('#preview')).toHaveCSS('color-scheme', 'dark');
   await expect(view.locator('output')).toHaveText('1');
   await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Invalid React ending' }).click();
   await expect(reply.locator('pre')).toBeVisible();
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
 });
 
 test('React aliases execute only in the intended preview; failures and legacy charts stay copyable', async ({
@@ -587,13 +677,13 @@ test('React aliases execute only in the intended preview; failures and legacy ch
   const reply = page.locator('#rich');
   await expect(reply.locator('pre:visible')).toHaveCount(6, { timeout: 15_000 });
   await expect(reply.getByRole('button', { name: 'Copy code' })).toHaveCount(7);
-  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const view = reply.locator('.markdown-interactive');
   await expect(view.locator('output')).toHaveText('0');
   await view.getByRole('button').click();
   await expect(view.locator('output')).toHaveText('1');
-  await expect(reply.locator('iframe')).toHaveCount(1);
+  await expect(reply.locator('.markdown-interactive')).toHaveCount(1);
   await page.getByRole('button', { name: 'Remove interactive preview' }).click();
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
 });
 
 test('An open React fence recovers from a render exception without exposing source', async ({
@@ -601,11 +691,10 @@ test('An open React fence recovers from a render exception without exposing sour
 }) => {
   await page.goto(`${fixture.url}${entry}?react-stream`);
   const reply = page.locator('#rich');
-  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const view = reply.locator('.markdown-interactive');
   const increment = view.getByRole('button', { name: 'Increment' });
   await expect(increment).toBeVisible({ timeout: 15_000 });
-  const frame = reply.locator('.markdown-interactive > iframe');
-  const originalFrame = await frame.elementHandle();
+  const originalHost = await view.elementHandle();
   const error = page.waitForEvent('console', {
     predicate: (message) => message.text() === 'Streaming render error'
   });
@@ -615,9 +704,7 @@ test('An open React fence recovers from a render exception without exposing sour
   await expect(reply.locator('pre')).toBeHidden();
   await page.getByRole('button', { name: 'Append React helper' }).click();
   await expect(view.getByText('Recovered in the same frame')).toBeVisible();
-  expect(await frame.evaluate((current, original) => current === original, originalFrame)).toBe(
-    true
-  );
+  expect(await view.evaluate((current, original) => current === original, originalHost)).toBe(true);
 });
 
 test('Closing a rejected React revision falls back instead of acknowledging the old preview', async ({
@@ -626,9 +713,7 @@ test('Closing a rejected React revision falls back instead of acknowledging the 
   await page.goto(`${fixture.url}${entry}?live-interactive`);
   const update = (source: string) =>
     page.evaluate((value) => {
-      (
-        window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
-      ).updateLiveInteractiveFixture(value, true);
+      window.updateLiveInteractiveFixture(value, true);
     }, source);
   const prefix = [
     '```ui/tsx',
@@ -636,7 +721,7 @@ test('Closing a rejected React revision falls back instead of acknowledging the 
     'export default function App() { return <p>{label()}</p>; }'
   ].join('\n');
   const reply = page.locator('#rich');
-  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const view = reply.locator('.markdown-interactive');
   const content = view.getByText('Working preview');
   await update(prefix);
   await expect(content).toBeVisible({ timeout: 15_000 });
@@ -651,7 +736,7 @@ test('Closing a rejected React revision falls back instead of acknowledging the 
 
   await update(`${invalid}\n\`\`\``);
   await expect(reply.locator('pre')).toBeVisible();
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
 });
 
 test('An oversized React update keeps the previous preview until the fence closes', async ({
@@ -659,7 +744,7 @@ test('An oversized React update keeps the previous preview until the fence close
 }) => {
   await page.goto(`${fixture.url}${entry}?react-stream`);
   const reply = page.locator('#rich');
-  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const view = reply.locator('.markdown-interactive');
   const increment = view.getByRole('button', { name: 'Increment' });
   await expect(increment).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Exceed React preview limit' }).click();
@@ -668,7 +753,7 @@ test('An oversized React update keeps the previous preview until the fence close
   await expect(reply.locator('pre')).toBeHidden();
   await page.getByRole('button', { name: 'Close React fence' }).click();
   await expect(reply.locator('pre')).toBeVisible();
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
 });
 
 test('A React render error still falls back after an incomplete streaming update', async ({
@@ -677,9 +762,7 @@ test('A React render error still falls back after an incomplete streaming update
   await page.goto(`${fixture.url}${entry}?live-interactive`);
   const update = (text: string) =>
     page.evaluate((value) => {
-      (
-        window as Window & { updateLiveInteractiveFixture: (s: string, streaming: boolean) => void }
-      ).updateLiveInteractiveFixture(value, true);
+      window.updateLiveInteractiveFixture(value, true);
     }, text);
   const prefix = [
     '```ui/tsx',
@@ -691,7 +774,7 @@ test('A React render error still falls back after an incomplete streaming update
     '}'
   ].join('\n');
   const reply = page.locator('#rich');
-  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const view = reply.locator('.markdown-interactive');
   await update(prefix);
   const control = view.getByRole('button', { name: 'Break preview' });
   await expect(control).toBeVisible({ timeout: 15_000 });
@@ -704,7 +787,7 @@ test('A React render error still falls back after an incomplete streaming update
   await expect(control).toBeVisible();
   await control.click();
   await expect(reply.locator('pre')).toBeVisible();
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
 });
 
 test('A React render error after interaction restores only that fence’s source', async ({
@@ -713,39 +796,44 @@ test('A React render error after interaction restores only that fence’s source
   await page.goto(`${fixture.url}${entry}?react-interaction-error`);
   const blocks = page.locator('#rich [data-code-block]');
   const broken = blocks.first();
-  const other = blocks.nth(1).frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const other = blocks.nth(1).locator('.markdown-interactive');
   const control = broken
-    .frameLocator('.markdown-interactive > iframe')
-    .frameLocator('iframe')
+    .locator('.markdown-interactive')
     .getByRole('button', { name: 'Trigger render error' });
   await expect(control).toBeVisible({ timeout: 15_000 });
   await other.getByRole('button', { name: 'Increment' }).click();
   await control.click();
   await expect(broken.locator('pre')).toBeVisible();
-  await expect(broken.locator('iframe')).toHaveCount(0);
+  await expect(broken.locator('.markdown-interactive')).toHaveCount(0);
   await expect(other.locator('output')).toHaveText('1');
   await other.getByRole('button', { name: 'Trigger handled error' }).click();
   await expect(other.getByText('Handled inside preview')).toBeVisible();
   await expect(other.locator('output')).toHaveText('1');
 });
 
-test('React previews render UI4A chart and math, remain local, and fit on a narrow screen', async ({
+test('React previews render UI4A chart and math, share the page, and fit on a narrow screen', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 390, height: 820 });
   await page.goto(`${fixture.url}${entry}?react-chart`);
-  const iframe = page.locator('#rich .markdown-interactive > iframe');
-  const inner = iframe.contentFrame().frameLocator('iframe');
-  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+  const inner = page.locator('#rich .markdown-interactive');
   await expect(inner.locator('math')).toBeVisible();
+  await expect(inner.locator('iframe')).toHaveCount(0);
+  expect(
+    await inner
+      .locator('math')
+      .evaluate(
+        (node) => node.getRootNode() instanceof ShadowRoot && node.ownerDocument === document
+      )
+  ).toBe(true);
   await expect(inner.locator('.recharts-bar-rectangle')).toHaveCount(2);
   await expect(inner.locator('output')).toHaveText('10');
   await inner.getByRole('slider', { name: 'Multiplier' }).press('ArrowRight');
   await expect(inner.locator('output')).toHaveText('15');
-  expect(await iframe.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(
+  expect(await inner.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(
     390
   );
-  await iframe.screenshot({ path: info.outputPath('ui4a-chart.png') });
+  await inner.screenshot({ path: info.outputPath('ui4a-chart.png') });
 });
 
 test('React chart defaults follow the theme without overriding authored styles', async ({
@@ -754,11 +842,11 @@ test('React chart defaults follow the theme without overriding authored styles',
   for (const [theme, primary] of [
     ['daylight', 'rgb(0, 87, 219)'],
     ['dark', 'rgb(0, 117, 209)']
-  ]) {
+  ] as const) {
     await page.setViewportSize({ width: theme === 'dark' ? 390 : 820, height: 820 });
     await page.goto(`${fixture.url}${entry}?react-chart&chart-style&theme=${theme}`);
-    const frame = page.locator('#rich .markdown-interactive > iframe');
-    const view = frame.contentFrame().frameLocator('iframe');
+    const frame = page.locator('#rich .markdown-interactive #preview');
+    const view = frame;
     const bar = view.locator('.recharts-bar-rectangle path').first();
     const authored = view.locator('.recharts-bar-rectangle path[fill="#a06047"]').first();
     const reset = view.getByRole('button', { name: 'Reset' });
@@ -773,6 +861,12 @@ test('React chart defaults follow the theme without overriding authored styles',
       '4px'
     );
     await expect(view.getByLabel('Chart options')).toHaveCSS('border-top-left-radius', '12px');
+    const badge = view.getByText('Estimate', { exact: true });
+    expect(await badge.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe(
+      await view
+        .getByLabel('Chart options')
+        .evaluate((node) => getComputedStyle(node).backgroundColor)
+    );
     await bar.hover();
     const tooltip = view.locator('.recharts-default-tooltip');
     await expect(tooltip).toBeVisible();
@@ -808,13 +902,58 @@ test('React chart defaults follow the theme without overriding authored styles',
   }
 });
 
+test('UI4A distinguishes unstyled series and pie slices across theme changes', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.evaluate(() =>
+    window.updateLiveInteractiveFixture(
+      [
+        '~~~ui4a/tsx',
+        'import {ChartContainer, BarChart, Bar, PieChart, Pie, Legend, ComposedChart, Area, Line} from "$ui4a/ui/charts";',
+        'const data = [{a: 40, b: 60}, {a: 60, b: 40}];',
+        'export default function App(){ return <>',
+        '<ChartContainer><BarChart data={data}><Legend/><Bar dataKey="a"/><Bar dataKey="b"/></BarChart></ChartContainer>',
+        '<ChartContainer><PieChart><Pie data={data} dataKey="a"/></PieChart></ChartContainer>',
+        '<ChartContainer><ComposedChart data={data}><Area dataKey="a"/><Line dataKey="b"/></ComposedChart></ChartContainer>',
+        '</> }',
+        '~~~'
+      ].join('\n'),
+      false
+    )
+  );
+  const view = page.locator('#rich .markdown-interactive');
+  const bars = view.locator('.recharts-bar-rectangle path');
+  const slices = view.locator('.recharts-pie-sector path');
+  const line = view.locator('.recharts-line-curve');
+  const legend = view.locator('.recharts-legend-item-text').first();
+  await expect(bars).toHaveCount(4, { timeout: 15_000 });
+  await expect(slices).toHaveCount(2);
+  for (const shape of [bars.first(), slices.first(), view.locator('.recharts-area-area')])
+    await expect(shape).toHaveCSS('fill', 'rgb(0, 87, 219)');
+  await expect(line).toHaveCSS('stroke', 'rgb(165, 96, 0)');
+  for (const shape of [bars.last(), slices.last()])
+    await expect(shape).toHaveCSS('fill', 'rgb(165, 96, 0)');
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await expect(legend).toHaveCSS(
+    'color',
+    await view.evaluate((node) => getComputedStyle(node).color)
+  );
+  for (const shape of [bars.last(), slices.last()])
+    await expect(shape).toHaveCSS('fill', 'rgb(255, 193, 77)');
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty('--mar-color-warning-accent', '#af75d0')
+  );
+  for (const shape of [bars.last(), slices.last()])
+    await expect(shape).toHaveCSS('fill', 'rgb(175, 117, 208)');
+  await expect(line).toHaveCSS('stroke', 'rgb(175, 117, 208)');
+});
+
 test('Read-only or disabled interactive previews keep React as source', async ({ page }) => {
   for (const policy of ['read-only-react', 'disable-react']) {
     await page.goto(`${fixture.url}${entry}?react-chart&${policy}`);
     const reply = page.locator('#rich');
     await expect(reply.locator('pre')).toContainText('ChartContainer');
     await expect(reply.locator('pre')).toBeVisible();
-    await expect(reply.locator('iframe')).toHaveCount(0);
+    await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
     await expect(reply.getByRole('button', { name: 'Open preview in new tab' })).toHaveCount(0);
   }
 });
@@ -842,30 +981,12 @@ test('Wide formulas are reachable and scrollable by keyboard on narrow screens',
 });
 
 test('Dark reply diagrams do not change the palette of file previews', async ({ page }) => {
-  await page.addInitScript(() => {
-    const target = window as Window & { fenceRevealStarts: number };
-    target.fenceRevealStarts = 0;
-    document.addEventListener(
-      'animationstart',
-      (event) => {
-        if (
-          event.target instanceof HTMLElement &&
-          event.target.matches('.markdown-mermaid[data-fence-reveal]') &&
-          event.animationName.startsWith('agent-markdown-fence-reveal')
-        ) {
-          target.fenceRevealStarts += 1;
-        }
-      },
-      true
-    );
-  });
+  const revealStarts = await trackReveals(page, 'mermaid');
   await page.goto(fixture.url + entry);
   const documentNode = page.locator('#document .markdown-mermaid .node rect').first();
   const richNode = page.locator('#rich .markdown-mermaid .node rect').first();
   const lightFill = await documentNode.evaluate((node) => getComputedStyle(node).fill);
   await expect(richNode).toHaveCSS('fill', lightFill);
-  const revealStarts = () =>
-    page.evaluate(() => (window as Window & { fenceRevealStarts: number }).fenceRevealStarts);
   await expect.poll(revealStarts).toBe(1);
   await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
   await expect(richNode).not.toHaveCSS('fill', lightFill);
@@ -888,7 +1009,7 @@ test('A wide Mermaid reply scales to its width and retains author-defined colors
   await expect(node.locator('> rect.basic')).toHaveCSS('fill', 'rgb(213, 242, 223)');
   await expect(diagram).not.toHaveAttribute('tabindex');
   await expect(diagram).not.toHaveAttribute('role');
-  const geometry = await svg.evaluate((element) => ({
+  const geometry = await svg.evaluate((element: SVGSVGElement) => ({
     width: element.getBoundingClientRect().width,
     height: element.getBoundingClientRect().height,
     viewBoxRatio: element.viewBox.baseVal.width / element.viewBox.baseVal.height,
@@ -904,4 +1025,52 @@ test('A wide Mermaid reply scales to its width and retains author-defined colors
   await expect(page.getByRole('button', { name: 'Open preview in new tab' })).toBeVisible();
   await page.setViewportSize({ width: 1400, height: 844 });
   await expect(diagram).not.toHaveAttribute('tabindex');
+});
+
+test('React previews share dependencies but isolate styles, module state and cleanup', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  const update = (text: string) =>
+    page.evaluate((value) => window.updateLiveInteractiveFixture(value, true), text);
+  const fence = [
+    '~~~ui4a/tsx',
+    'import { useEffect, useState } from "react";',
+    'let value = 0;',
+    'export default function Counter() {',
+    ' const [count, setCount] = useState(value);',
+    ' useEffect(() => { performance.mark("counter-mounted"); return () => performance.mark("counter-unmounted"); }, []);',
+    ' return <><style>{"button { color: rgb(1, 2, 3) }"}</style><button onClick={() => setCount(++value)}>Count {count}</button></>;',
+    '}',
+    '~~~'
+  ].join('\n');
+  const pair = `${fence}\n\n${fence}`;
+  await page.addStyleTag({ content: '#rich button {color: rgb(4, 5, 6) !important}' });
+  await update(pair);
+  const views = page.locator('#rich .markdown-interactive');
+  const counters = views.getByRole('button');
+  await expect(counters).toHaveText(['Count 0', 'Count 0'], { timeout: 15000 });
+  await expect(views.locator('iframe')).toHaveCount(0);
+  expect(
+    await views.evaluateAll(
+      (nodes) =>
+        nodes[0]!.shadowRoot!.adoptedStyleSheets[0] === nodes[1]!.shadowRoot!.adoptedStyleSheets[0]
+    )
+  ).toBe(true);
+  await expect(counters.first()).toHaveCSS('color', 'rgb(1, 2, 3)');
+  await expect(page.locator('#rich [data-code-copy]').first()).toHaveCSS('color', 'rgb(4, 5, 6)');
+  await counters.first().click();
+  await update(`${pair}\n\nMore text`);
+  await expect(counters).toHaveText(['Count 1', 'Count 0']);
+  await counters.last().press('Enter');
+  await expect(counters).toHaveText(['Count 1', 'Count 1']);
+  await update('Done');
+  await expect(views).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        ['mounted', 'unmounted'].map((key) => performance.getEntriesByName(`counter-${key}`).length)
+      )
+    )
+    .toEqual([2, 2]);
 });

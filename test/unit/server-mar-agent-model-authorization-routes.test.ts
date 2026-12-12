@@ -38,6 +38,7 @@ describe('Server MAR Agent model authorization routes', () => {
       capabilities: {} as ServerWorkbenchCapabilities,
       secrets: fixture.secrets,
       resources: {
+        canUseNode: vi.fn(async () => false),
         canAccessNodeContainer: vi.fn(async () => false),
         nodeOwnership: vi.fn(async () => ({ ownerType: 'PERSONAL' as const, ownerUserId: 8 })),
         canManageNode: vi.fn(async () => false),
@@ -382,6 +383,7 @@ describe('Server MAR Agent model authorization routes', () => {
 
     expect(command.statusCode).toBe(202);
     expect(runtimeModels.prepare).toHaveBeenCalledWith({
+      connectorsEnabled: false,
       userId: 8,
       nodeId: 'node-1',
       workspaceId: 'workspace-1',

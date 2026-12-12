@@ -3,28 +3,33 @@ import {
   terminalConversationStatus
 } from '../service/session-rollback-target.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
-import type {
-  WorkspaceSessionCleanupResult,
-  WorkspaceSessionNavigationQuery,
-  SessionGroup
+import {
+  QUICK_OPEN_SESSION_LIMIT,
+  quickOpenScorer,
+  quickOpenSessionQuerySchema,
+  sessionDisplayTitle,
+  type QuickOpenSessionResult,
+  type WorkspaceSessionCleanupResult,
+  type WorkspaceSessionNavigationQuery,
+  type SessionGroup
 } from '@myagentroam/protocol';
-import { sessionGroup } from './session-presentation-service.js';
+import { latestSessionActivityAt, sessionGroup } from './session-presentation-service.js';
 import {
   collectSessionCollaborationScope,
   runningCollaborators
 } from './session-collaboration-scope.js';
-import type { NodeAgentSession } from './contracts.js';
+import type { NativeSessionRecord, NodeAgentSession } from './contracts.js';
 import type { NodeDatabase } from '../database.js';
 import type { NodeConversationTurn } from '../runtime-model.js';
 import { removeNativeSession } from '../native-session-history.js';
 import { nodeLog } from '../operational.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
 import { isTerminalRunStatus } from './runtime/type-guards.js';
-import { sessionPage } from './pagination.js';
+import { compareSessionPageEntries, sessionPage } from './pagination.js';
+import { nodeOperationData } from '../connection/node-operation-data.js';
 import type { NativeSessionProjectionService } from './native-session-projection-service.js';
 import type { WhiteboardService } from '../orchestration/whiteboard/whiteboard-service.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
-import { latestSessionActivityAt } from './session-presentation-service.js';
 import {
   sessionActivitySummary,
   sessionActivityStatus
@@ -33,6 +38,11 @@ import {
   WorkspaceSessionCleanupBudget,
   WorkspaceSessionCleanupDeadline
 } from '../service/workspace-session-cleanup-budget.js';
+
+type PresentSession = (
+  session: NodeAgentSession,
+  records?: ReadonlyMap<string, NativeSessionRecord>
+) => NodeAgentSession;
 
 interface SessionCatalogServiceOptions {
   readonly resolveExecutionDirectory?: (session: NodeAgentSession) => Promise<string>;
@@ -43,13 +53,20 @@ interface SessionCatalogServiceOptions {
   readonly runnerAvailable: (runner: NodeAgentSession['runner']) => boolean;
   readonly projection: NativeSessionProjectionService;
   readonly cachedNative: () => readonly NodeAgentSession[];
+  readonly quickOpen?: {
+    readonly snapshot: (
+      workspaceId: string,
+      settle: boolean
+    ) => Promise<{ sessions: readonly NodeAgentSession[]; partial: boolean; pending?: true }>;
+    readonly present: PresentSession;
+  };
   readonly cachedWorkspace: (workspaceId: string) => Promise<readonly NodeAgentSession[]>;
   readonly discoveryPending: (workspaceId: string) => boolean;
   readonly discoverWorkspace: (
     workspaceId: string,
     cleanup?: boolean
   ) => Promise<readonly NodeAgentSession[]>;
-  readonly present: (session: NodeAgentSession) => NodeAgentSession;
+  readonly present: PresentSession;
   readonly nativeIds: (session: NodeAgentSession) => ReadonlySet<string>;
   readonly forget: (session: NodeAgentSession, nativeIds: ReadonlySet<string>) => void;
   readonly refreshActivity: (session: NodeAgentSession) => Promise<void>;
@@ -116,7 +133,7 @@ export class SessionCatalogService {
     native: { readonly sessions: readonly NodeAgentSession[]; readonly partial: boolean }
   ) {
     return {
-      sessions: await this.collect({ workspaceId }, native.sessions),
+      sessions: await this.collect({ workspaceId }, native),
       partial: native.partial
     };
   }
@@ -146,8 +163,49 @@ export class SessionCatalogService {
   }
 
   private async list(input: Record<string, unknown>): Promise<unknown> {
+    if (input.view === 'quick-open') return this.quickOpen(input);
     const page = await this.queryPage(input);
     return input.view === 'marctl' ? { view: 'marctl', ...this.summarizePage(page) } : page;
+  }
+
+  /** Rank the entire merged directory, never the visible page. Reuse search discovery;
+   * a title lookup must not restart every Runner or read conversation history. */
+  private async quickOpen(input: Record<string, unknown>): Promise<QuickOpenSessionResult> {
+    const parsed = quickOpenSessionQuerySchema.safeParse(nodeOperationData(input));
+    const source = this.options.quickOpen;
+    if (!parsed.success || !source) throw new Error('SESSION_INVALID');
+    const { workspaceId, sessionGroup: group, query, untitled } = parsed.data;
+    const snapshot = await source.snapshot(workspaceId, parsed.data.discovery === 'settle');
+    const sessions = await this.collect(
+      { workspaceId },
+      {
+        sessions: snapshot.sessions,
+        present: source.present,
+        // An evicted discovery no longer has a pending flag, but a partial
+        // snapshot still cannot establish native identity from metadata alone.
+        discoveryPending: snapshot.partial || this.options.discoveryPending(workspaceId)
+      }
+    );
+    const scoreTitle = quickOpenScorer(query);
+    const ranked = [];
+    for (const session of sessions) {
+      if (group !== undefined && sessionGroup(session) !== group) continue;
+      const title = sessionDisplayTitle(session) ?? untitled;
+      const score = scoreTitle([title]);
+      if (score !== undefined) ranked.push({ session, title, score });
+    }
+    ranked.sort((a, b) => b.score - a.score || compareSessionPageEntries(a.session, b.session));
+    return {
+      matches: ranked.slice(0, QUICK_OPEN_SESSION_LIMIT).map(({ session, title, score }) => ({
+        id: session.id,
+        runner: session.runner,
+        title,
+        score
+      })),
+      partial: snapshot.partial,
+      ...(snapshot.pending ? { pending: true as const } : {}),
+      truncated: ranked.length > QUICK_OPEN_SESSION_LIMIT
+    };
   }
 
   private summarizePage(page: SessionCatalogPage): SessionActivityPage {
@@ -507,7 +565,11 @@ export class SessionCatalogService {
 
   private async collect(
     input: Record<string, unknown>,
-    workspaceSnapshot?: readonly NodeAgentSession[]
+    snapshot?: {
+      readonly sessions: readonly NodeAgentSession[];
+      readonly present?: PresentSession;
+      readonly discoveryPending?: boolean;
+    }
   ): Promise<NodeAgentSession[]> {
     const workspaceId = typeof input.workspaceId === 'string' ? input.workspaceId : undefined;
     const registeredOnly = input.registeredOnly === true;
@@ -517,7 +579,7 @@ export class SessionCatalogService {
         ? input.query.trim().normalize('NFKC').toLocaleLowerCase()
         : undefined;
     const nativeSessions =
-      workspaceSnapshot ??
+      snapshot?.sessions ??
       (registeredOnly || workspaceId === undefined
         ? this.options.cachedNative()
         : query === undefined
@@ -535,6 +597,19 @@ export class SessionCatalogService {
       if (projection !== undefined && !sources.has(projection.id))
         sources.set(projection.id, candidate);
     }
+    // The merge already needs every persisted row. Use that same request-local view for
+    // parent and pin metadata rather than preparing an extra SQLite query for each Session.
+    const records =
+      workspaceId === undefined
+        ? undefined
+        : new Map(
+            this.options
+              .database()
+              .listSessionRecords(workspaceId)
+              .map((record) => [record.id, record])
+          );
+    const project = snapshot?.present ?? this.options.present;
+    const present = (session: NodeAgentSession) => project(session, records);
     const projected = this.options.runtime
       .listAgentSessions()
       .filter(inWorkspace)
@@ -553,7 +628,7 @@ export class SessionCatalogService {
             : source.titleSource === 'AUTO'
               ? this.options.runtime.setTemporaryTitleIfMissing(session.id, source.runnerTitle)
               : this.options.runtime.setRunnerTitleFromNative(session.id, source.runnerTitle);
-        return this.options.present(
+        return present(
           source === undefined
             ? synchronized
             : {
@@ -576,17 +651,18 @@ export class SessionCatalogService {
             (candidate) =>
               candidate.externalSessionId === null || projections.get(candidate) === undefined
           )
-          .map((session) => this.options.present(session))
+          .map((session) => present(session))
       ].map((session) => [session.id, session] as const)
     );
     if (workspaceId !== undefined)
       this.mergePersisted(
         merged,
         workspaceId,
-        workspaceSnapshot === undefined &&
-          !registeredOnly &&
-          query === undefined &&
-          this.options.discoveryPending(workspaceId)
+        snapshot === undefined
+          ? !registeredOnly && query === undefined && this.options.discoveryPending(workspaceId)
+          : snapshot.discoveryPending === true,
+        present,
+        records
       );
     const sessions = [...merged.values()];
     return workspaceId === undefined
@@ -597,18 +673,20 @@ export class SessionCatalogService {
   private mergePersisted(
     merged: Map<string, NodeAgentSession>,
     workspaceId: string,
-    discoveryPending: boolean
+    discoveryPending: boolean,
+    present: (session: NodeAgentSession) => NodeAgentSession = this.options.present,
+    records?: ReadonlyMap<string, NativeSessionRecord>
   ): void {
     const database = this.options.database();
     const workspace = database.getWorkspace(workspaceId);
     if (workspace === undefined) throw new Error('WORKSPACE_NOT_FOUND');
-    for (const persisted of database.listSessionRecords(workspaceId)) {
+    for (const persisted of records?.values() ?? database.listSessionRecords(workspaceId)) {
       if (merged.has(persisted.id)) continue;
       // A metadata record alone does not establish a discovered native Session.
       if (discoveryPending) continue;
       merged.set(
         persisted.id,
-        this.options.present({
+        present({
           id: persisted.id,
           nodeId: this.options.nodeId(),
           workspaceId,

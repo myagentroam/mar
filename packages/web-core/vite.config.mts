@@ -1,12 +1,12 @@
 import { resolve } from 'node:path';
 import { thirdPartyNoticesPlugin } from './scripts/third-party-notices.js';
-import { markdownPreviewFramePlugin } from '@myagentroam/markdown-preview/build/preview-frame';
+import { markdownPreviewRuntimePlugin } from '@myagentroam/markdown-preview/build/preview-runtime';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 export default defineConfig({
   plugins: [
     vue(),
-    markdownPreviewFramePlugin(),
+    markdownPreviewRuntimePlugin(),
     thirdPartyNoticesPlugin({ outputDirectory: resolve(import.meta.dirname, 'dist') })
   ],
   build: {

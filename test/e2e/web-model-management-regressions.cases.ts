@@ -5,6 +5,7 @@ type Locale = {
   readonly openConsole: string;
   readonly modelTab: string;
   readonly credentialsTab: string;
+  readonly connectorsTab: string;
   readonly add: string;
   readonly edit: string;
   readonly remove: string;
@@ -36,6 +37,7 @@ function locale(english: boolean): Locale {
         openConsole: 'Open console',
         modelTab: 'Models',
         credentialsTab: 'OAuth credentials',
+        connectorsTab: 'Connectors',
         add: 'Add model',
         edit: 'Edit',
         remove: 'Remove',
@@ -64,6 +66,7 @@ function locale(english: boolean): Locale {
         openConsole: '进入控制台',
         modelTab: '模型',
         credentialsTab: 'OAuth 凭据',
+        connectorsTab: '连接器管理',
         add: '添加模型',
         edit: '编辑',
         remove: '删除',
@@ -171,9 +174,6 @@ async function mockEnterpriseConsole(page: Page, english: boolean): Promise<void
   await page.route('**/api/admin/mar-agent/models/*/connection', (route) =>
     json(route, { details: { socks5Url: null } })
   );
-  await page.route('**/api/admin/mar-agent/image-generation', (route) =>
-    json(route, { configuration: [] })
-  );
 }
 
 async function openModels(page: Page, strings: Locale): Promise<void> {
@@ -182,6 +182,8 @@ async function openModels(page: Page, strings: Locale): Promise<void> {
   const tab = page.getByRole('tab', { name: strings.modelTab, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: strings.connectorsTab, exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /image generation|图片生成/iu })).toHaveCount(0);
 }
 
 async function selectOrganization(page: Page, form: Locator, strings: Locale): Promise<void> {

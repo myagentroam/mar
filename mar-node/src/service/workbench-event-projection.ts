@@ -61,6 +61,8 @@ export function projectWorkbenchPayload(
     isPlainRecord(payload.event) &&
     payload.event.eventType !== 'notification'
   ) {
+    const response =
+      payload.visibleResponse === undefined ? {} : { visibleResponse: payload.visibleResponse };
     const runId = typeof payload.event.runId === 'string' ? payload.event.runId : undefined;
     const sequence =
       typeof payload.event.sequence === 'number' ? payload.event.sequence : undefined;
@@ -98,6 +100,7 @@ export function projectWorkbenchPayload(
       const segment = conversationSegmentIdentityForItem(turn, item.id, item.kind);
       payload = {
         sessionId: turn.sessionId,
+        ...response,
         delta: {
           turnId: turn.id,
           segmentId: segment.id,
@@ -116,6 +119,7 @@ export function projectWorkbenchPayload(
       payload = {
         sessionId: turn.sessionId,
         runId: turn.runId,
+        ...response,
         ...([
           'assistant_message',
           'tool_call',
@@ -143,7 +147,7 @@ export function projectWorkbenchPayload(
     } else {
       if (payload.event.eventType !== 'run.started' && payload.event.eventType !== 'run.running')
         return;
-      payload = { turn };
+      payload = { turn, ...response };
     }
   }
   if (

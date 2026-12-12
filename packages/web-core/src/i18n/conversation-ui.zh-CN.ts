@@ -276,6 +276,8 @@ export const conversationUiZhCN = {
       performanceInput: 'Input: {value}',
       performanceOutput: 'Output: {value}',
       performanceCacheHitRate: 'Cache Hit Rate: {value}',
+      lastVisibleResponse: 'Last Visible Response: {value} ago',
+      waitingForFirstResponse: 'Waiting for First Response: {value}',
       outputTokens: '输出 Token：{value}',
       copyCode: '复制代码',
       openFencePreview: '在新标签页打开预览',

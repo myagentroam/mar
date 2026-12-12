@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-12
 ---
 
 # Manage Nodes and Workspaces
@@ -30,6 +30,10 @@ In the Community state, Admin can enable or disable hosted conversations on an o
 Choose an inactivity threshold from 1 to 365 days and preview the aggregate candidate count and reclaimable bytes before confirming permanent cleanup. Node re-evaluates candidates during execution and skips conversations with an active run, settlement, watch, upload, or permanent-deletion move; a preview is not a deletion list. Automatic cleanup runs every 24 hours with a default 60-day threshold. A user-confirmed conversation deletion is immediately permanent and has no recovery window.
 
 When you can manage the owning Node, both its Node details and Workspace details provide access to the same Node environment secrets. Workspace management permission alone does not reveal or grant control of Node secrets.
+
+In Node or Workspace details, a user who can manage the target and use the connector can set each instance to **Inherit / On / Off**. Workspace **Inherit** returns to the Node setting; Node **Inherit** uses the instance default. Details show the final switch, its source, and package synchronization status, but never connector parameters or credentials. Explicitly turning a connector on does not make it executable when an administrator disabled the instance, the user lacks a grant, or the Node is incompatible or has not synchronized the package.
+
+Match custom packages by name and source ID in Connectors. “Not distributed to this target” means the target is off, the instance is disabled, or the new version needs review. It does not mean a sync is in progress.
 
 Before deleting a Node registration, stop active Agents and close terminals. Deletion removes Server credentials and grants; the host must use a new registration key to register again.
 

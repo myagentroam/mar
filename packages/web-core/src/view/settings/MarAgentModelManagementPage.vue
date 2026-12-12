@@ -74,14 +74,14 @@ import {
   orderMarAgentReasoningEfforts
 } from '../../util/mar-agent-reasoning-effort.js';
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
-import ImageGenerationManagement from './ImageGenerationManagement.vue';
+import ConnectorManagement from './ConnectorManagement.vue';
 import MarAgentCompactSettings from './MarAgentCompactSettings.vue';
 import PromptCompletionSettings from './PromptCompletionSettings.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
 
 type ProtocolChoice = ReturnType<typeof modelProtocolChoice>;
 type TransportChoice = 'WEBSOCKET' | 'HTTP_2' | 'HTTP_1_1';
-type ActiveTab = 'modelOrder' | 'models' | 'codexCredentials' | 'imageGeneration' | 'compact';
+type ActiveTab = 'modelOrder' | 'models' | 'codexCredentials' | 'connectors' | 'compact';
 type CredentialAction = 'EDIT' | 'TEST' | 'REMOVE' | 'REFRESH';
 
 interface ModelDraft {
@@ -159,6 +159,10 @@ const props = defineProps<{
   readonly credentialOwnership?: () =>
     CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
   readonly credentialScopeLabel?: (ownership: CodexCredentialOwnership) => string;
+  readonly connectorContext?: Readonly<Record<string, unknown>>;
+  readonly validateConnectorOwnership?: () => Promise<boolean>;
+  readonly connectorOwnership?: () => ResourceOwnership | undefined;
+  readonly connectorOwnershipLabel?: (ownership: ResourceOwnership) => string;
 }>();
 const credentialService = createCodexCredentialManagementService(props.request);
 const canManageModels = computed(() => props.canManageModels !== false);
@@ -169,7 +173,7 @@ const activeTab = ref<ActiveTab>(canManageModels.value ? 'models' : 'modelOrder'
 // Model, personal-order, and OAuth credential tabs render the server response as-is.
 // Those reads already return the full authorized set with no page or limit, and the
 // expected volume is small, so the shared 20-item management page would only hide rows.
-// Image generation and Compact are not these list tabs. Other management lists keep paging.
+// Connector management and Compact are not these list tabs. Other management lists keep paging.
 const managedModels = createModelManagementCollectionService(
   props.request,
   '/api/admin/mar-agent/models',
@@ -1776,14 +1780,26 @@ onBeforeUnmount(() => {
       </MarTabPane>
       <MarTabPane
         v-if="canManageModels"
-        :label="translate('marAgentModels.imageGenerationTab')"
-        name="imageGeneration"
+        :label="translate('marAgentModels.connectorsTab')"
+        name="connectors"
       >
-        <ImageGenerationManagement
-          v-if="activeTab === 'imageGeneration'"
+        <ConnectorManagement
+          v-if="activeTab === 'connectors'"
           :request="request"
           :writable="writable"
-        />
+          :ownership="connectorOwnership"
+          :ownership-context="connectorContext"
+          :validate-ownership="validateConnectorOwnership"
+          :ownership-label="connectorOwnershipLabel"
+        >
+          <template #owner-picker>
+            <slot name="connector-owner-picker" />
+          </template>
+          <template #actions="{ instance, template }">
+            <slot name="connector-actions" :instance="instance" :template="template" />
+          </template>
+        </ConnectorManagement>
+        <slot name="connector-extensions" />
       </MarTabPane>
       <MarTabPane
         v-if="canManageCompact !== false"

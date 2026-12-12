@@ -16,7 +16,11 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
-import { recoverJsonlTail } from '../../src/session/store/jsonl/open-recovery.js';
+import { acquireFileLock } from '../../src/storage/file-lock.js';
+import {
+  reclaimUnpublishedSessions,
+  recoverJsonlTail
+} from '../../src/session/store/jsonl/open-recovery.js';
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
 import {
   beginSessionStorageTransaction,
@@ -227,6 +231,8 @@ describe('session storage recovery', () => {
     const directory = join(home, '.mar', 'agent', 'sessions', session.id);
     await writeFile(join(directory, 'publication-pending'), '1');
     await store.close();
+    // A concurrent creator can commit the index after the recovery snapshot was taken.
+    await reclaimUnpublishedSessions(join(home, '.mar', 'agent'), []);
     const reopened = await JsonlSessionStore.open(home);
     expect((await reopened.read(session.id)).map((entry) => entry.type)).toEqual([
       'session.created'
@@ -245,12 +251,14 @@ describe('session storage recovery', () => {
     await mkdir(directory);
     await writeFile(join(directory, 'publication-pending'), '1');
     const lock = join(directory, 'lock');
-    await writeFile(lock, JSON.stringify({ pid: process.pid }));
+    const releaseCreator = await acquireFileLock(lock);
     const observer = await JsonlSessionStore.open(home);
+    const releaseObserver = await observer.acquireSessionLease(session.id);
+    await releaseObserver();
     expect(await readdir(directory)).toContain('publication-pending');
     expect((await observer.list()).sessions.map((entry) => entry.id)).toEqual([session.id]);
     await observer.close();
-    await rm(lock);
+    await releaseCreator();
     const recovered = await JsonlSessionStore.open(home);
     const release = await recovered.acquireSessionLease(session.id);
     await release();
@@ -402,8 +410,7 @@ describe('session storage recovery', () => {
     const initial = await store.createSession({ workspace: home });
     const directory = join(home, '.mar', 'agent', 'sessions');
     const lockPath = join(directory, 'index.lock');
-    const lock = await open(lockPath, 'wx', 0o600);
-    await lock.writeFile(JSON.stringify({ pid: process.pid }));
+    const releaseIndex = await acquireFileLock(lockPath);
     const creations = [
       store.createSession({ workspace: home }),
       store.createSession({ workspace: home })
@@ -435,8 +442,7 @@ describe('session storage recovery', () => {
         await delay(10);
       }
     } finally {
-      await lock.close();
-      await rm(lockPath, { force: true });
+      await releaseIndex();
     }
     try {
       expect(durable).toBe(2);

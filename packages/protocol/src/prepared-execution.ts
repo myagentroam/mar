@@ -1,3 +1,4 @@
+import { preparedConnectorsSchema } from './connectors.js';
 import { z } from 'zod';
 import { marctlUserTokenSchema } from './marctl-execution-credential.js';
 import { modelUsageGrantSchema } from './model-usage.js';
@@ -12,6 +13,7 @@ const preparedModelSchema = z.object({
 });
 
 export const preparedExecutionSchema = z.object({
+  connectors: preparedConnectorsSchema.optional(),
   model: preparedModelSchema.optional(),
   environment: z.record(z.string(), z.string()).optional(),
   personalInstructions: z.unknown().optional(),
@@ -22,6 +24,7 @@ export const preparedExecutionSchema = z.object({
     .object({
       searchBackendAvailable: z.boolean().optional(),
       browserUseEnabled: z.boolean().optional(),
+      hostedOwnerProbe: z.boolean().optional(),
       intelligentUi: z.boolean().optional()
     })
     .optional()

@@ -485,6 +485,10 @@ export class ResourceMutationService {
         "DELETE FROM resource_grants WHERE resource_type='WORKSPACE' AND node_id=? AND workspace_id=?",
         [nodeId, workspaceId]
       );
+      await connection.execute(
+        'DELETE FROM connector_workspace_overrides WHERE node_id=? AND workspace_id=?',
+        [nodeId, workspaceId]
+      );
       await connection.execute('DELETE FROM session_shares WHERE workspace_id=? AND node_id=?', [
         workspaceId,
         nodeId

@@ -67,6 +67,45 @@ test('Files keeps the existing tree interactive during refresh', async ({ page }
   }
 });
 
+test('Files replaces cached entries in a directory reopened during refresh', async ({ page }) => {
+  const rootRead = Promise.withResolvers<void>();
+  await page.route('**/api/fixture/files?*', async (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path');
+    if (path === '.') await rootRead.promise;
+    await route.fulfill({
+      json: {
+        entries:
+          path === '.'
+            ? [{ path: 'src', name: 'src', kind: 'DIRECTORY', size: null }]
+            : [{ path: 'src/new.ts', name: 'new.ts', kind: 'FILE', size: null }],
+        nextCursor: null
+      }
+    });
+  });
+
+  try {
+    await page.goto(`${fixture.url}inspector-read-state.html?row-styles`);
+    const panel = page.getByTestId('Files');
+    const src = panel.getByRole('treeitem', { name: 'src', exact: true });
+    const oldFile = panel.getByRole('treeitem', { name: 'src/existing.ts', exact: true });
+    const refresh = panel.getByRole('button', { name: 'Refresh files', exact: true });
+    await oldFile.click();
+    await expect(page.getByTestId('opened-workspace-file')).toHaveText('src/existing.ts');
+    await src.press('Enter');
+    await expect(oldFile).toHaveCount(0);
+    await refresh.click();
+    await expect(refresh).toBeDisabled();
+    await src.press('Enter');
+    await expect(oldFile).toBeVisible();
+    rootRead.resolve();
+    await expect(refresh).toBeEnabled();
+    await expect(panel.getByRole('treeitem', { name: 'src/new.ts', exact: true })).toBeVisible();
+    await expect(oldFile).toHaveCount(0);
+  } finally {
+    rootRead.resolve();
+  }
+});
+
 for (const { device, width, theme } of [
   { device: 'desktop', width: 1440, theme: 'daylight' },
   { device: 'mobile', width: 390, theme: 'dark' }

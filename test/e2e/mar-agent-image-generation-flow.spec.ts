@@ -1,3 +1,17 @@
+import {
+  PLAYWRIGHT_LICENSE_PRODUCT_UUID,
+  createPlaywrightTestLicenseDocument,
+  getPlaywrightTestLicensePublicKey
+} from './support/playwright-test-license.js';
+import { startVoiceUpstream } from '../../packages/connectors/test/support/voice-upstream.js';
+import { ResourceGrantService } from '../../ee/server/src/rbac/resource-grant-service.js';
+import { ConnectorUploadService } from '../../packages/server-core/src/connector-upload-service.js';
+import { UserApiKeyService } from '../../packages/server-core/src/user-api-key-service.js';
+import { connectorAccess } from '../../ee/server/src/rbac/connector-access.js';
+import { CodexCredentialService } from '../../ee/server/src/service/codex-credential-service.js';
+import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
+import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
+import { ENTERPRISE_MYSQL_MIGRATIONS } from '../../ee/server/src/mysql/enterprise-migrations.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -20,7 +34,8 @@ import {
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
-import { ImageGenerationConfigurationService } from '../../packages/server-core/src/image-generation-configuration-service.js';
+import { ConnectorConfigurationService } from '../../packages/server-core/src/connector-configuration-service.js';
+import { connectorCatalog } from '../../packages/server-core/src/connector-catalog.js';
 import { ModelSettingsStore } from '../../packages/server-core/src/model-settings.js';
 
 const executeFile = promisify(execFile);
@@ -45,9 +60,17 @@ test('runtime image selection rejects a new organization grant for an old config
     const insertModel = (owner: number, apiKey: string) =>
       pool.execute(
         `INSERT INTO mar_agent_image_models
-           (id,name,normalized_name,owner_type,owner_organization_id,provider,config,created_by,created_at,updated_at)
-         VALUES ('shared-image','Shared image','shared image','ORGANIZATION',?,'OPENAI',?,1,1,1)`,
-        [owner, JSON.stringify({ authType: 'API_KEY', modelId: 'fixture-image', apiKey })]
+           (id,name,owner_type,owner_organization_id,package_id,config_version,config,created_by,created_at,updated_at)
+         VALUES ('shared-image','Shared image','ORGANIZATION',?,'imagegen',1,?,1,1,1)`,
+        [
+          owner,
+          JSON.stringify({
+            provider: 'OPENAI',
+            authType: 'API_KEY',
+            modelId: 'fixture-image',
+            apiKey
+          })
+        ]
       );
     await insertModel(2, 'old-fixture-key');
     const authorization = new AuthorizationService(database);
@@ -60,25 +83,25 @@ test('runtime image selection rejects a new organization grant for an old config
         await pool.execute("DELETE FROM mar_agent_image_models WHERE id='shared-image'");
         await insertModel(3, 'new-fixture-key');
         await pool.execute(`INSERT INTO resource_grants
-          (id,resource_type,image_model_id,target_type,target_user_id,grant_scope_organization_id,
+          (id,resource_type,connector_id,target_type,target_user_id,grant_scope_organization_id,
            created_by_user_id,created_by_role,created_at,resource_key,target_key)
-          VALUES ('image-grant','IMAGE_MODEL','shared-image','USER',2,1,1,'ADMIN',1,'IMAGE_MODEL:shared-image','USER:2')`);
+          VALUES ('image-grant','CONNECTOR','shared-image','USER',2,1,1,'ADMIN',1,'CONNECTOR:shared-image','USER:2')`);
       }
       return isPersonalAdmin(userId);
     };
-    const catalog = new ImageGenerationConfigurationService(
-      database,
-      {
-        assertUserInScope: async () => undefined,
-        details: async () => undefined,
-        status: async () => 'ACTIVE'
-      },
-      Date.now,
-      new ResourceAccessService(database, authorization)
-    );
-
-    await expect(catalog.forUser(2)).resolves.toBeNull();
-    await expect(catalog.forUser(2)).resolves.toMatchObject({
+    const access = new ResourceAccessService(database, authorization);
+    const catalog = new ConnectorConfigurationService(database, {
+      catalog: connectorCatalog.manifests,
+      access: connectorAccess(
+        database,
+        access,
+        new CodexCredentialService(database, { authorization })
+      )
+    });
+    const select = () =>
+      catalog.forLegacyExecution({ userId: 2, scene: 'RUN', nodeId: 'node' }, true);
+    await expect(select()).resolves.toBeNull();
+    await expect(select()).resolves.toMatchObject({
       id: 'shared-image',
       config: { apiKey: 'new-fixture-key' }
     });
@@ -108,10 +131,12 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
     await createPlaywrightTestDatabase(testDatabase);
     let serverApp: Awaited<ReturnType<typeof createServerApp>>['app'] | undefined;
     const originalFetch = globalThis.fetch;
+    let voice: Awaited<ReturnType<typeof startVoiceUpstream>> | undefined;
     const imageRequests: CapturedImageRequest[] = [];
     let connector: NodeConnector | undefined;
 
     try {
+      if (provider === 'API_KEY') await seedPreviousImageInstallation(testDatabase.databaseUrl);
       const { app } = await createServerApp({
         databaseUrl: testDatabase.databaseUrl,
         dataDirectory: join(directory, 'server-data'),
@@ -128,57 +153,58 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       const admin = await adminHeaders(app);
       const credentialId = `image-credential-${randomUUID()}`;
       await saveCredentialDocument(testDatabase.databaseUrl, credentialId);
-      const catalog = [
-        {
-          id: 'selected',
-          name: 'Selected image',
-          enabled: true,
-          provider: provider === 'BYTED_ARK' ? 'BYTED_ARK' : 'OPENAI',
-          config:
-            provider === 'CODEX_OAUTH'
-              ? { authType: provider, credentialId, modelId: imageModelId }
-              : provider === 'API_KEY'
-                ? { authType: provider, apiKey: 'openai-test-key', modelId: imageModelId }
-                : {
-                    url: 'https://images.example.test/custom/generate',
-                    apiKey: 'ark-test-key',
-                    modelId: imageModelId
-                  }
-        }
-      ];
-      const imageConfiguration = await app.inject({
-        method: 'PUT',
-        url: '/api/admin/mar-agent/image-generation',
-        headers: admin.headers,
-        payload: catalog
-      });
-      expect(imageConfiguration.statusCode, imageConfiguration.body).toBe(200);
+      const config = {
+        provider: provider === 'BYTED_ARK' ? 'BYTED_ARK' : 'OPENAI',
+        modelId: imageModelId,
+        ...(provider === 'CODEX_OAUTH'
+          ? { authType: provider, credentialId }
+          : provider === 'API_KEY'
+            ? { authType: provider, apiKey: 'openai-test-key' }
+            : { url: 'https://images.example.test/custom/generate', apiKey: 'ark-test-key' })
+      };
+      const create = () =>
+        app.inject({
+          method: 'POST',
+          url: '/api/connectors/instances',
+          headers: admin.headers,
+          payload: {
+            packageId: 'imagegen',
+            configVersion: 1,
+            config,
+            enabled: true,
+            defaultEnabled: true
+          }
+        });
+      if (provider !== 'API_KEY') {
+        const imageConfiguration = await create();
+        expect(imageConfiguration.statusCode, imageConfiguration.body).toBe(201);
+      }
+      expect((await create()).statusCode).toBe(409);
       const readBack = await app.inject({
         method: 'GET',
-        url: '/api/admin/mar-agent/image-generation',
+        url: '/api/connectors/instances',
         headers: admin.headers
       });
-      expect(readBack.json().configuration[0]).toMatchObject({
-        provider: provider === 'BYTED_ARK' ? 'BYTED_ARK' : 'OPENAI',
-        id: 'selected',
-        enabled: true
-      });
-      expect(readBack.json().configuration[0].config).not.toHaveProperty('apiKey');
+      const instance = readBack.json().instances[0];
+      if (provider === 'API_KEY') expect(instance.id).toBe('legacy-api');
+      expect(readBack.json().instances).toMatchObject([
+        {
+          id: instance.id,
+          packageId: 'imagegen',
+          enabled: true,
+          config: { provider: config.provider }
+        }
+      ]);
+      expect(readBack.json().instances[0].config).not.toHaveProperty('apiKey');
       const updated = await app.inject({
-        method: 'PUT',
-        url: '/api/admin/mar-agent/image-generation',
+        method: 'PATCH',
+        url: `/api/connectors/instances/${instance.id}`,
         headers: admin.headers,
-        payload: readBack.json().configuration.map((model: Record<string, unknown>) => ({
-          ...model,
-          name: 'Renamed image'
-        }))
+        payload: { expectedRevision: instance.revision, configVersion: 1, defaultEnabled: false }
       });
       expect(updated.statusCode, updated.body).toBe(200);
-      expect(updated.json().configuration[0]).toMatchObject({
-        id: 'selected',
-        name: 'Renamed image'
-      });
-      expect(updated.json().configuration[0].config).not.toHaveProperty('apiKey');
+      expect(updated.json().instance).toMatchObject({ id: instance.id, defaultEnabled: false });
+      expect(updated.json().instance.config).not.toHaveProperty('apiKey');
       const modelId = await provisionStaticTextModel(testDatabase.databaseUrl, modelBaseUrl);
 
       globalThis.fetch = async (input, init) => {
@@ -235,6 +261,39 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       const nodeId = await waitForConnectedNode(app, admin.headers.cookie, nodeDisplayName);
       const workspaceId = await createWorkspace(app, admin.headers, nodeId, workspacePath);
 
+      const nodeTarget = `/api/connectors/nodes/${nodeId}`;
+      const workspaceTarget = `${nodeTarget}/workspaces/${workspaceId}`;
+      async function setMode(target: string, mode: 'ON' | 'OFF') {
+        const changed = await app.inject({
+          method: 'PUT',
+          url: `${target}/overrides/${instance.id}`,
+          headers: admin.headers,
+          payload: { mode, expectedRevision: null }
+        });
+        expect(changed.statusCode, changed.body).toBe(200);
+        return changed.json().override;
+      }
+      expect(await setMode(nodeTarget, 'OFF')).toMatchObject({
+        source: 'NODE',
+        effectiveEnabled: false
+      });
+      expect(await setMode(workspaceTarget, 'ON')).toMatchObject({
+        source: 'WORKSPACE',
+        effectiveEnabled: true
+      });
+      await expect
+        .poll(
+          async () => {
+            const list = await app.inject({
+              method: 'GET',
+              url: `${workspaceTarget}/overrides`,
+              headers: admin.headers
+            });
+            return list.json().overrides[0]?.syncStatus;
+          },
+          { timeout: 15000 }
+        )
+        .toBe('READY');
       const started = await app.inject({
         method: 'POST',
         url: '/api/agent-sessions/start',
@@ -245,6 +304,9 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
           runner: 'mar-agent',
           cwd: workspacePath,
           clientMessageId: 'image-generation-real-flow',
+          ...(provider === 'CODEX_OAUTH'
+            ? { deferredCommands: [{ commandId: 'plan', input: '/plan' }] }
+            : {}),
           content: `Load the imagegen skill, then call ${toolPrefix}_imagegen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
           modelId: modelId,
           effort: '',
@@ -313,7 +375,71 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       expect(imageRequests[1]?.body[provider === 'BYTED_ARK' ? 'image' : 'images']).toBeDefined();
       if (provider === 'API_KEY')
         expect(imageRequests[1]?.url).toBe('https://api.openai.com/v1/images/edits');
+      if (provider === 'API_KEY' && process.platform === 'linux') {
+        voice = await startVoiceUpstream(workspacePath);
+        const instances = [];
+        for (const kind of ['asr', 'tts'] as const) {
+          const created = await app.inject({
+            method: 'POST',
+            url: '/api/connectors/instances',
+            headers: admin.headers,
+            payload: {
+              packageId: `voice-${kind}`,
+              configVersion: 1,
+              enabled: true,
+              defaultEnabled: true,
+              config: { apiKey: `test-${kind}`, socks5Url: voice[kind].url }
+            }
+          });
+          expect(created.statusCode, created.body).toBe(201);
+          expect(created.body.includes('test-' + kind)).toBe(false);
+          expect(created.body.includes(voice[kind].url)).toBe(false);
+          instances.push(created.json().instance);
+        }
+        const runVoice = async (phase: 'synthesize' | 'disabled') => {
+          modelServer.voicePhase = phase;
+          const message = await app.inject({
+            method: 'POST',
+            url: `/api/agent-sessions/${result.session.id}/messages`,
+            headers: admin.headers,
+            payload: {
+              nodeId,
+              workspaceId,
+              clientMessageId: 'voice-' + phase,
+              modelId,
+              content:
+                phase === 'synthesize'
+                  ? 'Load both voice skills. Transcribe source.wav and synthesize the transcript.'
+                  : 'Check that both voice commands are absent.'
+            }
+          });
+          expect(message.statusCode, message.body).toBe(202);
+          await expectRunReleased(app, admin.headers.cookie, nodeId, message.json().run.id);
+          expect(modelServer.toolResult()).toContain('voice-ok-' + phase);
+        };
+        await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
+        await runVoice('synthesize');
+        expect(voice.calls).toEqual(['asr', 'tts']);
+        for (const proxy of [voice.asr, voice.tts])
+          expect(proxy.destinations).toEqual([{ host: 'api.openai.com', port: 443 }]);
+        expect(await readFile(join(workspacePath, 'transcript.txt'), 'utf8')).toBe('Hello fixture');
+        const wav = await readFile(join(workspacePath, 'out.wav'));
+        expect(wav.toString('ascii', 0, 4)).toBe('RIFF');
+        expect(wav.subarray(44)).toEqual(Buffer.from([1, 2, 3, 4]));
+        for (const item of instances) {
+          const changed = await app.inject({
+            method: 'PATCH',
+            url: `/api/connectors/instances/${item.id}`,
+            headers: admin.headers,
+            payload: { expectedRevision: item.revision, configVersion: 1, enabled: false }
+          });
+          expect(changed.statusCode, changed.body).toBe(200);
+        }
+        await runVoice('disabled');
+        expect(voice.calls).toEqual(['asr', 'tts']);
+      }
     } finally {
+      await voice?.close();
       globalThis.fetch = originalFetch;
       await connector?.stop();
       if (previousHome === undefined) delete process.env['HOME'];
@@ -348,6 +474,7 @@ class ImageToolAnthropicServer {
   #sawImageSkillGuidance = false;
   #toolResult = '';
   #sequence = 0;
+  voicePhase?: 'synthesize' | 'disabled';
   constructor(private readonly prefix: string) {}
 
   async listen(): Promise<string> {
@@ -387,6 +514,43 @@ class ImageToolAnthropicServer {
         return;
       }
       const body = JSON.parse(await readRequest(request)) as AnthropicRequest;
+      if (this.voicePhase) {
+        const phase = this.voicePhase;
+        if (phase === 'synthesize')
+          for (const kind of ['asr', 'tts']) {
+            const id = 'load-' + kind;
+            const result = toolResult(body.messages, id);
+            if (result === undefined)
+              return sendTools(response, this.#nextId(), [
+                { id, name: 'skill_load', input: { name: 'voice-' + kind } }
+              ]);
+            if (result !== '{"success":true}') {
+              this.#toolResult = 'skill failed: ' + kind;
+              return sendText(response, this.#nextId(), 'Skill unavailable.');
+            }
+          }
+        const id = 'voice-' + phase;
+        const output = toolResult(body.messages, id);
+        if (output === undefined) {
+          const command =
+            phase === 'synthesize'
+              ? 'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"; mar-voice-asr --input source.wav --output transcript.txt && mar-voice-tts --input transcript.txt --output out.wav'
+              : '! command -v mar-voice-asr && ! command -v mar-voice-tts && test -z "$NODE_CONNECTOR_ENDPOINT"';
+          return sendTools(response, this.#nextId(), [
+            {
+              id,
+              name: 'exec',
+              input: {
+                command: command + ' && echo voice-ok-' + phase,
+                yieldMs: 10000,
+                timeoutMs: 12000
+              }
+            }
+          ]);
+        }
+        this.#toolResult = /test-asr|test-tts|socks5:/u.test(output) ? 'unexpected secret' : output;
+        return sendText(response, this.#nextId(), 'Voice check finished.');
+      }
       const tools = Array.isArray(body.tools) ? body.tools : [];
       this.#sawImageTool ||= tools.some(
         (tool) =>
@@ -734,3 +898,457 @@ function requiredEnvironment(name: string): string {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
+// Start on the immediately preceding product schema, then let the real app upgrade it.
+async function seedPreviousImageInstallation(url: string) {
+  const pool = mysql.createPool(url);
+  try {
+    await runServerMysqlMigrations(pool, {
+      edition: 'enterprise',
+      core: CORE_MYSQL_MIGRATIONS.filter((m) => m.version < 52),
+      enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter((m) => m.version < 10),
+      validate: async () => {}
+    });
+    await new MysqlServerDatabase(pool).initialize();
+    await pool.execute(
+      `INSERT INTO mar_agent_image_models (id,name,normalized_name,owner_type,owner_user_id,provider,config,sort_order,created_by,created_at,updated_at) VALUES ('legacy-api','Legacy','legacy','PERSONAL',1,'OPENAI',JSON_OBJECT('modelId','gpt-image-2','authType','API_KEY','apiKey','openai-test-key'),0,1,1,1)`
+    );
+  } finally {
+    await pool.end();
+  }
+}
+
+test('user API key connector CRUD preserves configuration across ZIP releases and installs only trusted code', async () => {
+  test.setTimeout(240000);
+  const db = resolvePlaywrightTestDatabase(`${requiredEnvironment('MAR_TEST_RUN_ID')}-zip`);
+  const directory = await mkdtemp(join(tmpdir(), 'mar-upload-'));
+  await createPlaywrightTestDatabase(db);
+  let app: Awaited<ReturnType<typeof createServerApp>>['app'] | undefined;
+  let node: NodeConnector | undefined;
+  const pool = mysql.createPool(db.databaseUrl);
+  const previousLicenseKey = process.env['MAR_LICENSE_PUBLIC_KEY'];
+  try {
+    process.env['MAR_LICENSE_PUBLIC_KEY'] = getPlaywrightTestLicensePublicKey();
+    const server = await createServerApp({
+      productUuid: PLAYWRIGHT_LICENSE_PRODUCT_UUID,
+      databaseUrl: db.databaseUrl,
+      dataDirectory: join(directory, 'server'),
+      secureCookies: false
+    });
+    app = server.app;
+    const url = await app.listen({ host: '127.0.0.1', port: 0 });
+    await prepareAdminAuthentication(db.databaseUrl);
+    const { headers } = await adminHeaders(app);
+    const keys = '/api/user-api-keys',
+      root = '/api/connectors',
+      instances = root + '/instances',
+      uploads = root + '/uploads';
+    const issue = async (connectors: string[]) => {
+      const res = await server.app.inject({
+        method: 'POST',
+        url: keys,
+        headers,
+        payload: { name: 'automation', metadata: { connectors }, expiresAt: null }
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['cache-control']).toContain('no-store');
+      return res.json<{ key: { id: string }; secret: string }>();
+    };
+    const inactive = await issue([]),
+      active = await issue(['manage']);
+    const bearer = { authorization: `Bearer ${active.secret}` };
+    const inactiveHeaders = { ...headers, authorization: `Bearer ${inactive.secret}` };
+    expect((await app.inject({ url: instances, headers: inactiveHeaders })).statusCode).toBe(403);
+    expect((await app.inject({ url: keys, headers: bearer })).statusCode).toBe(403);
+    const list = await app.inject({ url: keys, headers });
+    expect(list.json().keys.length).toBe(2);
+    expect(list.body.includes(active.secret)).toBe(false);
+    const keyUrl = keys + '/' + active.key.id;
+    const original = bearer.authorization;
+    const rotate = await app.inject({ method: 'POST', url: keyUrl + '/rotate', headers });
+    expect(rotate.statusCode).toBe(200);
+    bearer.authorization = 'Bearer ' + rotate.json().secret;
+    expect(
+      (await app.inject({ url: instances, headers: { authorization: original } })).statusCode
+    ).toBe(401);
+    // Account state and expiry are checked on each request, not just at issuance.
+    await pool.execute(`INSERT INTO users(id,username,role,organization_id,must_change_password,created_at,updated_at)
+      VALUES (2,'zip-member','MEMBER',1,0,1,1)`);
+    const keyService = new UserApiKeyService(pool);
+    const member = await keyService.create(2, {
+      name: 'member',
+      metadata: { connectors: ['manage'] },
+      expiresAt: null
+    });
+    const memberHeaders = { authorization: 'Bearer ' + member.secret };
+    const memberStatus = async () =>
+      (await server.app.inject({ url: instances, headers: memberHeaders })).statusCode;
+    expect(await memberStatus()).toBe(401);
+    const activation = await app.inject({
+      method: 'POST',
+      url: '/api/license/import',
+      headers,
+      payload: { document: createPlaywrightTestLicenseDocument() }
+    });
+    expect(activation.statusCode).toBe(200);
+    expect(await memberStatus()).toBe(200);
+    await pool.execute('UPDATE users SET enabled=0 WHERE id=2');
+    expect(await memberStatus()).toBe(401);
+    await pool.execute('UPDATE users SET enabled=1,must_change_password=1 WHERE id=2');
+    expect(await memberStatus()).toBe(401);
+    await pool.execute('UPDATE users SET must_change_password=0 WHERE id=2');
+    expect(await memberStatus()).toBe(200);
+    const credential = 'fixture-secret';
+    const built = await app.inject({
+      method: 'POST',
+      url: instances,
+      headers: bearer,
+      payload: {
+        packageId: 'voice-asr',
+        enabled: false,
+        defaultEnabled: false,
+        configVersion: 1,
+        config: { apiKey: credential }
+      }
+    });
+    expect(built.statusCode).toBe(201);
+    expect(built.body.includes(credential)).toBe(false);
+    await mkdir(join(directory, 'scripts'));
+    async function archive(id: string, version: string, configVersion = 1) {
+      const manifest = {
+        id,
+        name: id,
+        version,
+        manifestVersion: 1,
+        configVersion,
+        runtimeApiVersion: 1,
+        scenes: ['RUN'],
+        scripts: [{ name: 'custom-' + id, file: 'scripts/hello.sh', credentials: ['auth'] }],
+        credentials: { auth: { type: 'API_KEY', field: 'apiKey' } },
+        configSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: id === 'world' ? [] : ['apiKey'],
+          properties: {
+            apiKey: { type: 'string', writeOnly: true, 'x-labelKey': 'connectors.fields.apiKey' },
+            label: { type: 'string', 'x-labelKey': 'label' }
+          }
+        }
+      };
+      await writeFile(join(directory, 'connector.json'), JSON.stringify(manifest));
+      await writeFile(join(directory, 'scripts/hello.sh'), `#!/bin/sh\necho hello-${version}\n`);
+      const path = join(directory, `${id}-${version}.zip`);
+      await executeFile(
+        'python3',
+        [
+          '-c',
+          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json','scripts/hello.sh']: z.write(f)`,
+          path
+        ],
+        { cwd: directory }
+      );
+      return readFile(path);
+    }
+    const zipHeaders = { ...bearer, 'content-type': 'application/zip' };
+    const upload = async (id: string) => {
+      const result = await server.app.inject({
+        method: 'POST',
+        url: uploads,
+        headers: zipHeaders,
+        payload: await archive(id, '1.0.0')
+      });
+      expect(result.statusCode, result.body).toBe(201);
+      expect(result.json().upload).toMatchObject({
+        sourceId: id,
+        pendingConfiguration: true,
+        enabled: false
+      });
+      return result.json().upload;
+    };
+    const first = await upload('hello');
+    const second = await upload('world');
+    expect((await app.inject({ url: uploads, headers: memberHeaders })).json().uploads).toEqual([]);
+    expect(
+      (await app.inject({ url: instances + '/' + first.instanceId, headers: memberHeaders }))
+        .statusCode
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: uploads + '/' + first.instanceId,
+          headers: { ...zipHeaders, ...memberHeaders },
+          payload: await archive('hello', '1.1.0')
+        })
+      ).statusCode
+    ).toBe(404);
+    await pool.execute('UPDATE user_api_keys SET expires_at=1 WHERE id=?', [member.key.id]);
+    expect(await memberStatus()).toBe(401);
+    await expect(keyService.rotate(2, member.key.id)).rejects.toThrow('USER_API_KEY_NOT_FOUND');
+    const publicOnly = instances + '/' + second.instanceId;
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: publicOnly,
+          headers: bearer,
+          payload: {
+            expectedRevision: 1,
+            expectedVersion: '1.0.0',
+            configVersion: 1,
+            config: { label: 'public' }
+          }
+        })
+      ).statusCode
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: uploads + '/' + second.instanceId,
+          headers: zipHeaders,
+          payload: await archive('world', '1.1.0')
+        })
+      ).statusCode
+    ).toBe(200);
+    expect((await app.inject({ url: publicOnly, headers: bearer })).json().instance).toMatchObject({
+      requiresTrust: false,
+      revision: 2,
+      config: { label: 'public' }
+    });
+    expect((await app.inject({ url: uploads, headers: bearer })).json().uploads.length).toBe(2);
+    const resource = instances + '/' + first.instanceId;
+    const update = {
+      expectedRevision: 1,
+      expectedVersion: '1.0.0',
+      configVersion: 1,
+      enabled: true,
+      config: { label: 'keep', apiKey: credential }
+    };
+    const saved = await app.inject({
+      method: 'PATCH',
+      url: resource,
+      headers: bearer,
+      payload: update
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body.includes(credential)).toBe(false);
+    for (const payload of [
+      await archive('hello', '1.0.0'),
+      await archive('hello', '1.1.0', 2),
+      await archive('world', '1.1.0')
+    ]) {
+      const rejected = await app.inject({
+        method: 'PUT',
+        url: uploads + '/' + first.instanceId,
+        headers: zipHeaders,
+        payload
+      });
+      expect(rejected.statusCode).toBe(409);
+      expect(rejected.body.includes(credential)).toBe(false);
+    }
+    const registration = await app.inject({
+      method: 'POST',
+      url: '/api/node-registration-tokens',
+      headers,
+      payload: { displayName: 'ZIP Node' }
+    });
+    node = new NodeConnector({
+      configPath: join(directory, 'node.json'),
+      config: {
+        serverUrl: url,
+        allowedRoots: [directory],
+        dataDirectory: join(directory, 'data'),
+        registrationToken: registration.json().token
+      },
+      capabilities: unavailableCapabilities()
+    });
+    await node.start();
+    const nodeId = await waitForConnectedNode(app, headers.cookie, 'ZIP Node');
+    const overrides = `${root}/nodes/${nodeId}/overrides`;
+    expect((await app.inject({ url: overrides, headers: bearer })).statusCode).toBe(403);
+    const before = await app.inject({ url: overrides, headers });
+    expect(before.json().overrides).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'hello',
+          sourceId: 'hello',
+          syncStatus: 'NOT_DISTRIBUTED'
+        }),
+        expect.objectContaining({ name: 'world', sourceId: 'world', syncStatus: 'NOT_DISTRIBUTED' })
+      ])
+    );
+    const on = await app.inject({
+      method: 'PUT',
+      url: overrides + '/' + first.instanceId,
+      headers,
+      payload: { mode: 'ON', expectedRevision: null, expectedVersion: '1.0.0' }
+    });
+    expect(on.statusCode, on.body).toBe(200);
+    const publish = await app.inject({
+      method: 'PUT',
+      url: uploads + '/' + first.instanceId,
+      headers: zipHeaders,
+      payload: await archive('hello', '1.1.0')
+    });
+    expect(publish.statusCode, publish.body).toBe(200);
+    const detail = await app.inject({ url: resource, headers: bearer });
+    expect(detail.body.includes(credential)).toBe(false);
+    expect(detail.json().instance).toMatchObject({
+      enabled: true,
+      revision: 2,
+      config: { label: 'keep' },
+      configured: { auth: true },
+      requiresTrust: true
+    });
+    const stale = await app.inject({
+      method: 'PATCH',
+      url: resource,
+      headers: bearer,
+      payload: { ...update, expectedRevision: 2 }
+    });
+    expect(stale.statusCode).toBe(409);
+    const trust = {
+      configVersion: 1,
+      expectedVersion: '1.1.0',
+      expectedRevision: 2,
+      trustVersion: true
+    };
+    expect(
+      (await app.inject({ method: 'PATCH', url: resource, headers: bearer, payload: trust }))
+        .statusCode
+    ).toBe(403);
+    expect(
+      (await app.inject({ method: 'PATCH', url: resource, headers, payload: trust })).statusCode
+    ).toBe(200);
+    const sync = (
+      node as unknown as {
+        connectorSync: import('../../mar-node/src/connectors/sync.js').ConnectorSyncService;
+      }
+    ).connectorSync;
+    await sync.syncNow();
+    await expect
+      .poll(
+        async () => {
+          const response = await server.app.inject({ url: overrides, headers });
+          return response
+            .json()
+            .overrides.find((row: { instanceId: string }) => row.instanceId === first.instanceId);
+        },
+        { timeout: 15000 }
+      )
+      .toMatchObject({ mode: 'ON', installedVersion: '1.1.0', syncStatus: 'READY' });
+    const pin = await sync.acquire(first.packageId, '1.1.0');
+    try {
+      expect(
+        (await executeFile('sh', [join(pin.directory, 'scripts/hello.sh')])).stdout.trim()
+      ).toBe('hello-1.1.0');
+    } finally {
+      await pin.release();
+    }
+    // A Node-level selection and 62 Workspace selections must coexist across batches.
+    const workspacePath = join(directory, 'workspace');
+    await mkdir(workspacePath);
+    const workspace = await createWorkspace(app, headers, nodeId, workspacePath);
+    const workspaceOverrides = `${root}/nodes/${nodeId}/workspaces/${workspace}/overrides`;
+    for (let i = 0; i < 62; i++) {
+      const next = await upload('batch-' + i);
+      const configured = await server.app.inject({
+        method: 'PATCH',
+        url: instances + '/' + next.instanceId,
+        headers: bearer,
+        payload: update
+      });
+      expect(configured.statusCode).toBe(200);
+      const enabled = await server.app.inject({
+        method: 'PUT',
+        url: workspaceOverrides + '/' + next.instanceId,
+        headers,
+        payload: { mode: 'ON', expectedVersion: '1.0.0', expectedRevision: null }
+      });
+      expect(enabled.statusCode).toBe(200);
+    }
+    await sync.syncNow();
+    expect(sync.capability().packages).toHaveLength(66);
+    await expect
+      .poll(
+        async () => {
+          const res = await server.app.inject({ url: workspaceOverrides, headers });
+          return res
+            .json()
+            .overrides.filter(
+              (row: { custom: boolean; syncStatus: string }) =>
+                row.custom && row.syncStatus === 'READY'
+            ).length;
+        },
+        { timeout: 15000 }
+      )
+      .toBe(63);
+    await (await sync.acquire(first.packageId, '1.1.0')).release();
+    // Exercise EE grant transactions independently of the HTTP management projection.
+    const database = new MysqlServerDatabase(pool);
+    const authorization = new AuthorizationService(database);
+    const resources = new ResourceAccessService(database, authorization);
+    const credentials = new CodexCredentialService(database, { authorization });
+    const access = connectorAccess(database, resources, credentials);
+    const grants = new ResourceGrantService(database, authorization, credentials);
+    const publisher = new ConnectorUploadService(pool, access);
+    const owner = { ownerType: 'ORGANIZATION' as const, ownerOrganizationId: 1 };
+    const v1 = await archive('hello', '1.0.0');
+    await expect(publisher.publish(2, v1, owner)).rejects.toThrow(/RBAC_/u);
+    const team = await publisher.publish(1, v1, owner);
+    expect(team.packageId).not.toBe(first.packageId);
+    const teamId = team.instanceId;
+    const grant = await grants.createGrant(1, 'CONNECTOR', teamId, null, {
+      targetType: 'USER',
+      targetUserId: 2
+    });
+    expect(await resources.canUseConnector(2, teamId, owner)).toBe(true);
+    const teamV2 = await archive('hello', '1.1.0');
+    await expect(publisher.publish(2, teamV2, teamId)).rejects.toThrow(
+      'CONNECTOR_INSTANCE_NOT_FOUND'
+    );
+    expect((await publisher.publish(1, teamV2, teamId)).instanceId).toBe(teamId);
+    expect(await resources.canUseConnector(2, teamId, owner)).toBe(true);
+    await grants.removeGrant(1, grant);
+    expect(await resources.canUseConnector(2, teamId, owner)).toBe(false);
+    const migration = CORE_MYSQL_MIGRATIONS.find((m) => m.version === 53)!;
+    const connection = await pool.getConnection();
+    try {
+      await migration.up(connection);
+    } finally {
+      connection.release();
+    }
+    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
+      'SELECT config FROM mar_agent_image_models WHERE id=?',
+      [first.instanceId]
+    );
+    expect(rows[0]?.['config'].apiKey === credential).toBe(true);
+    expect(
+      (
+        await app.inject({
+          method: 'DELETE',
+          url: resource,
+          headers: bearer,
+          payload: { expectedRevision: 3 }
+        })
+      ).statusCode
+    ).toBe(200);
+    expect((await app.inject({ url: resource, headers: bearer })).statusCode).toBe(404);
+    const [leftovers] = await pool.execute<mysql.RowDataPacket[]>(
+      `SELECT instance_id FROM connector_uploads WHERE instance_id=? UNION ALL SELECT instance_id FROM connector_node_overrides WHERE instance_id=?`,
+      [first.instanceId, first.instanceId]
+    );
+    expect(leftovers).toEqual([]);
+    expect((await app.inject({ method: 'DELETE', url: keyUrl, headers })).statusCode).toBe(200);
+    expect((await app.inject({ url: uploads, headers: bearer })).statusCode).toBe(401);
+  } finally {
+    if (previousLicenseKey === undefined) delete process.env['MAR_LICENSE_PUBLIC_KEY'];
+    else process.env['MAR_LICENSE_PUBLIC_KEY'] = previousLicenseKey;
+    await node?.stop();
+    await app?.close();
+    await pool.end();
+    await dropPlaywrightTestDatabase(db);
+    await rm(directory, { recursive: true, force: true });
+  }
+});

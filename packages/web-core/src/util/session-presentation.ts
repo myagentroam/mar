@@ -1,16 +1,9 @@
+import { sessionDisplayTitle } from '@myagentroam/protocol';
 import type { Session } from '../model/workbench.js';
 import { translate } from '../service/locale-preference-service.js';
 
 export function sessionTitle(session: Session): string {
-  const customTitle = session.customTitle?.trim();
-  if (customTitle) return customTitle;
-  const title = session.runnerTitle?.trim();
-  return title === undefined ||
-    title === '' ||
-    title === 'Untitled session' ||
-    title.toLocaleLowerCase() === 'new session'
-    ? translate('generated.sessionPresentation.newSession')
-    : title;
+  return sessionDisplayTitle(session) ?? translate('generated.sessionPresentation.newSession');
 }
 
 /** A session becomes safely restorable only after Node exposes its Runner-native identity. */

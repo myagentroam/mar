@@ -32,7 +32,7 @@ test('Shared conversation can Stop while a send is waiting for its receipt', asy
   await pending;
   await expect(composer).toHaveValue('Keep this draft');
   const status = page.locator('.composer-working');
-  const sending = status.getByRole('status').filter({ hasText: /^Sending\.\.\.$/u });
+  const sending = status.getByRole('status').filter({ hasText: /^Sending…$/u });
   await expect(sending).toBeVisible();
   await expect(status.locator('.composer-busy-indicator')).toBeVisible();
   const cancelled = page.waitForResponse(

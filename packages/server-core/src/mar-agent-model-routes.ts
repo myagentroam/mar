@@ -11,7 +11,6 @@ import type { Pool } from 'mysql2/promise';
 import type { SessionRunNodeControl } from './session-run-contracts.js';
 import type { MarAgentModelService } from './mar-agent-model-service.js';
 import type { MarAgentRuntimeModelService } from './mar-agent-runtime-model-service.js';
-import type { ImageGenerationConfigurationService } from './image-generation-configuration-service.js';
 import { protectedAdmin, validCsrf } from './session.js';
 import { protectedManagementAdmin } from './session.js';
 import { MarAgentCompactService } from './mar-agent-compact-service.js';
@@ -29,23 +28,10 @@ export function registerMarAgentModelRoutes(input: {
   authorizeNodeRequest: NodeRequestAuthorization;
   models: MarAgentModelService;
   runtimeModels: Pick<MarAgentRuntimeModelService, 'prepareTest'>;
-  imageGeneration?: Pick<
-    ImageGenerationConfigurationService,
-    'get' | 'update' | 'connectionDetails'
-  >;
   nodeControl: Pick<SessionRunNodeControl, 'requestNode'>;
   publicOrigin?: string;
 }) {
-  const {
-    app,
-    database,
-    models,
-    runtimeModels,
-    imageGeneration,
-    nodeControl,
-    publicOrigin,
-    databaseError
-  } = input;
+  const { app, database, models, runtimeModels, nodeControl, publicOrigin, databaseError } = input;
   const compact = new MarAgentCompactService(database, models);
   registerPromptCompletionSettingsRoutes({
     app,
@@ -111,47 +97,6 @@ export function registerMarAgentModelRoutes(input: {
       return reply
         .header('Cache-Control', 'private, no-store')
         .send({ models: await models.listForUser(actor.userId) });
-    } catch (error) {
-      return databaseError(reply, error);
-    }
-  });
-  app.get('/api/admin/mar-agent/image-generation', async (request, reply) => {
-    const actor = protectedAdmin(database, request, reply);
-    if (!actor) return;
-    try {
-      return reply
-        .header('Cache-Control', 'no-store')
-        .send({ configuration: (await imageGeneration?.get(actor.userId)) ?? [] });
-    } catch (error) {
-      return databaseError(reply, error);
-    }
-  });
-  app.get<{ Params: { modelId: string } }>(
-    '/api/admin/mar-agent/image-generation/:modelId/connection',
-    async (request, reply) => {
-      const actor = protectedAdmin(database, request, reply);
-      if (!actor) return;
-      reply.header('Cache-Control', 'private, no-store');
-      if (imageGeneration === undefined)
-        return sendError(reply, 503, 'MAR_AGENT_IMAGE_GENERATION_CONFIGURATION_UNAVAILABLE');
-      try {
-        return reply.send({
-          details: await imageGeneration.connectionDetails(actor.userId, request.params.modelId)
-        });
-      } catch (error) {
-        return databaseError(reply, error);
-      }
-    }
-  );
-  app.put<{ Body: unknown }>('/api/admin/mar-agent/image-generation', async (request, reply) => {
-    const actor = writable(database, request, reply, publicOrigin);
-    if (!actor) return;
-    if (imageGeneration === undefined)
-      return sendError(reply, 503, 'MAR_AGENT_IMAGE_GENERATION_CONFIGURATION_UNAVAILABLE');
-    try {
-      return reply.send({
-        configuration: await imageGeneration.update(actor.userId, request.body)
-      });
     } catch (error) {
       return databaseError(reply, error);
     }

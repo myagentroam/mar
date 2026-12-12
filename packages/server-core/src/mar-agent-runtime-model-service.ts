@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  preparedConnectorLimits,
   CHATGPT_RESOURCE,
   OPENAI_IMAGE_EDIT_ENDPOINT,
   OPENAI_IMAGE_GENERATION_ENDPOINT,
@@ -10,12 +11,17 @@ import {
   type MarAgentRuntimeCredentialCapability,
   type MarAgentRuntimeModelConfiguration,
   type MarAgentStoredModelConfiguration,
+  type NodeCapabilities,
+  type PreparedConnector,
+  type ConnectorScene,
+  type ConnectorPackage,
   type RuntimeCredentialTicket
 } from '@myagentroam/protocol';
 import type { MarAgentModelService } from './mar-agent-model-service.js';
 import type { RuntimeCredentialService } from './runtime-credential-service.js';
-import type { ImageGenerationConfigurationService } from './image-generation-configuration-service.js';
 import type { MarAgentCompactService } from './mar-agent-compact-service.js';
+import type { ConnectorConfigurationService } from './connector-configuration-service.js';
+import { connectorPackageStatus } from './connector-package-status.js';
 export { MarAgentCompactService } from './mar-agent-compact-service.js';
 import type { MarAgentRuntimeCompactConfiguration } from '@myagentroam/protocol';
 
@@ -23,9 +29,16 @@ interface MarAgentRuntimeModelServiceOptions {
   readonly compact?: Pick<MarAgentCompactService, 'runtime'>;
   readonly models: Pick<MarAgentModelService, 'storedConfigurationsForUser'> &
     Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled'>>;
-  readonly imageGeneration?: Pick<ImageGenerationConfigurationService, 'forUser'>;
-  readonly tickets: Pick<RuntimeCredentialService, 'issue'>;
+  readonly connectors?: Pick<
+    ConnectorConfigurationService,
+    'selectForExecution' | 'forLegacyExecution'
+  >;
+  readonly tickets: Pick<RuntimeCredentialService, 'issue'> &
+    Partial<Pick<RuntimeCredentialService, 'issueConnectorStaticCredential'>>;
   readonly capability: (nodeId: string) => MarAgentRuntimeCredentialCapability | undefined;
+  readonly nodeCapabilities?: (nodeId: string) => NodeCapabilities | undefined;
+  readonly onConnectorBudgetExceeded?: (packageId: string, version: string) => void;
+  readonly packages?: readonly ConnectorPackage[];
   readonly supportsOpenAiImages?: (nodeId: string) => boolean;
   readonly id?: () => string;
 }
@@ -36,6 +49,10 @@ interface RuntimeModelContext {
   readonly workspaceId: string;
   readonly sessionId?: string;
   readonly selectedModelId?: string;
+  readonly scene?: ConnectorScene;
+  readonly conversationId?: string;
+  readonly templateId?: string;
+  readonly connectorsEnabled?: boolean;
 }
 
 interface ModelTransportTestContext {
@@ -50,6 +67,7 @@ export interface PreparedMarAgentRuntimeModels {
   readonly runtimeScopeId: string;
   readonly model?: MarAgentRuntimeModelConfiguration;
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
+  readonly connectors?: readonly PreparedConnector[];
 }
 
 /** Projects authorized models and deployment settings into one execution snapshot.
@@ -58,21 +76,27 @@ export interface PreparedMarAgentRuntimeModels {
 export class MarAgentRuntimeModelService {
   readonly compact: MarAgentRuntimeModelServiceOptions['compact'];
   readonly #models: MarAgentRuntimeModelServiceOptions['models'];
-  readonly #imageGeneration: MarAgentRuntimeModelServiceOptions['imageGeneration'];
+  readonly #connectors: MarAgentRuntimeModelServiceOptions['connectors'];
   readonly #supportsOpenAiImages: NonNullable<
     MarAgentRuntimeModelServiceOptions['supportsOpenAiImages']
   >;
   readonly #tickets: MarAgentRuntimeModelServiceOptions['tickets'];
   readonly #capability: MarAgentRuntimeModelServiceOptions['capability'];
+  readonly #nodeCapabilities: MarAgentRuntimeModelServiceOptions['nodeCapabilities'];
+  readonly #onConnectorBudgetExceeded: MarAgentRuntimeModelServiceOptions['onConnectorBudgetExceeded'];
+  readonly #packages: NonNullable<MarAgentRuntimeModelServiceOptions['packages']>;
   readonly #id: () => string;
 
   constructor(options: MarAgentRuntimeModelServiceOptions) {
     this.compact = options.compact;
     this.#models = options.models;
-    this.#imageGeneration = options.imageGeneration;
+    this.#connectors = options.connectors;
     this.#supportsOpenAiImages = options.supportsOpenAiImages ?? (() => false);
     this.#tickets = options.tickets;
     this.#capability = options.capability;
+    this.#nodeCapabilities = options.nodeCapabilities;
+    this.#onConnectorBudgetExceeded = options.onConnectorBudgetExceeded;
+    this.#packages = options.packages ?? [];
     this.#id = options.id ?? randomUUID;
   }
 
@@ -117,7 +141,22 @@ export class MarAgentRuntimeModelService {
         })
       );
     }
-    const imageGeneration = await this.#prepareImageGeneration(context, runtimeScopeId);
+    const scene = context.scene ?? 'RUN';
+    const nodeCapabilities = this.#nodeCapabilities?.(context.nodeId);
+    const connectorApiAvailable = nodeCapabilities?.connectors?.apiVersion === 1;
+    const legacyImageProjection =
+      context.connectorsEnabled !== false &&
+      !connectorApiAvailable &&
+      this.#nodeCapabilities !== undefined &&
+      nodeCapabilities !== undefined &&
+      nodeCapabilities.connectors === undefined;
+    const connectors =
+      context.connectorsEnabled === false || !connectorApiAvailable
+        ? undefined
+        : await this.#prepareConnectors({ ...context, scene }, runtimeScopeId, nodeCapabilities);
+    const imageGeneration = legacyImageProjection
+      ? await this.#prepareImageGeneration({ ...context, scene }, runtimeScopeId)
+      : undefined;
     const models = stored.map((model) =>
       runtimeModel(
         model,
@@ -137,11 +176,123 @@ export class MarAgentRuntimeModelService {
     return {
       runtimeScopeId,
       ...(compact === undefined ? {} : { compact }),
+      ...(connectors === undefined || connectors.length === 0 ? {} : { connectors }),
       ...(selected === undefined
         ? {}
         : { model: models.find((model) => model.id === selected.id)! }),
       models
     };
+  }
+
+  async #prepareConnectors(
+    context: RuntimeModelContext & { readonly scene: ConnectorScene },
+    runtimeScopeId: string,
+    nodeCapabilities: NodeCapabilities | undefined
+  ): Promise<PreparedConnector[] | undefined> {
+    if (this.#connectors === undefined) return undefined;
+    const selections = await this.#connectors.selectForExecution({
+      userId: context.userId,
+      nodeId: context.nodeId,
+      workspaceId: context.workspaceId,
+      scene: context.scene,
+      ...(context.conversationId === undefined ? {} : { conversationId: context.conversationId }),
+      ...(context.templateId === undefined ? {} : { templateId: context.templateId })
+    });
+    const result: PreparedConnector[] = [];
+    let bytes = 2; // Array brackets; measure each signed entry once, including the comma.
+    for (const selection of selections) {
+      if (
+        (context.scene === 'HOSTED' || context.scene === 'PLAN') &&
+        selection.packageId !== 'imagegen'
+      )
+        continue;
+      const descriptor =
+        selection.descriptor ??
+        this.#packages.find(
+          (candidate) =>
+            candidate.id === selection.packageId && candidate.version === selection.version
+        );
+      const status =
+        descriptor === undefined ? undefined : connectorPackageStatus(descriptor, nodeCapabilities);
+      if (status?.syncStatus !== 'READY') continue;
+      try {
+        const credentialBindings: NonNullable<PreparedConnector['credentialBindings']> = {};
+        for (const binding of selection.bindings) {
+          if (binding.type === 'CODEX_OAUTH') {
+            if (binding.credentialId === undefined)
+              throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+            const ticket = await this.#tickets.issue({
+              userId: context.userId,
+              credentialId: binding.credentialId,
+              nodeId: context.nodeId,
+              workspaceId: context.workspaceId,
+              ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
+              runtimeScopeId,
+              allowedModelIds: ['image-generation'],
+              purpose: 'IMAGE_GENERATION',
+              connector: {
+                instanceId: selection.instanceId,
+                bindingRevision: selection.bindingRevision,
+                scene: context.scene,
+                ...(context.conversationId === undefined
+                  ? {}
+                  : { conversationId: context.conversationId }),
+                ...(context.templateId === undefined ? {} : { templateId: context.templateId })
+              }
+            });
+            credentialBindings[binding.name] = { type: 'CODEX_OAUTH', ticket };
+            continue;
+          }
+          if (this.#tickets.issueConnectorStaticCredential === undefined)
+            throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+          credentialBindings[binding.name] = {
+            type: binding.type,
+            ticket: await this.#tickets.issueConnectorStaticCredential({
+              userId: context.userId,
+              nodeId: context.nodeId,
+              workspaceId: context.workspaceId,
+              runtimeScopeId,
+              packageId: selection.packageId,
+              packageVersion: selection.version,
+              instanceId: selection.instanceId,
+              bindingRevision: selection.bindingRevision,
+              name: binding.name,
+              type: binding.type,
+              scene: context.scene,
+              ...(context.conversationId === undefined
+                ? {}
+                : { conversationId: context.conversationId }),
+              ...(context.templateId === undefined ? {} : { templateId: context.templateId })
+            })
+          };
+        }
+        const entry: PreparedConnector = {
+          packageId: selection.packageId,
+          version: selection.version,
+          configVersion: selection.configVersion,
+          instanceId: selection.instanceId,
+          bindingRevision: selection.bindingRevision,
+          config: { ...selection.config },
+          scenes: [...selection.scenes],
+          ...(Object.keys(credentialBindings).length === 0 ? {} : { credentialBindings })
+        };
+        const size = Buffer.byteLength(JSON.stringify(entry)) + (result.length ? 1 : 0);
+        if (
+          result.length >= preparedConnectorLimits.count ||
+          bytes + size > preparedConnectorLimits.bytes
+        ) {
+          this.#onConnectorBudgetExceeded?.(entry.packageId, entry.version);
+          continue;
+        }
+        result.push(entry);
+        bytes += size;
+      } catch (error) {
+        // One unavailable selected connector must not remove unrelated packages or models.
+        if (isKnownCredentialUnavailable(error)) continue;
+        throw error;
+      }
+    }
+    return result;
   }
 
   async preparePromptCompletion(
@@ -208,17 +359,28 @@ export class MarAgentRuntimeModelService {
     };
   }
 
-  async #prepareImageGeneration(context: RuntimeModelContext, runtimeScopeId: string) {
+  async #prepareImageGeneration(
+    context: RuntimeModelContext & { readonly scene: ConnectorScene },
+    runtimeScopeId: string
+  ) {
+    if (this.#connectors === undefined || context.connectorsEnabled === false) return undefined;
     const supportsOpenAi = this.#supportsOpenAiImages(context.nodeId);
-    const configuration = await this.#imageGeneration?.forUser(
-      context.userId,
-      (model) =>
-        model.provider !== 'OPENAI' || model.config.authType !== 'API_KEY' || supportsOpenAi
+    const configuration = await this.#connectors.forLegacyExecution(
+      {
+        userId: context.userId,
+        nodeId: context.nodeId,
+        workspaceId: context.workspaceId,
+        scene: context.scene,
+        ...(context.conversationId === undefined ? {} : { conversationId: context.conversationId }),
+        ...(context.templateId === undefined ? {} : { templateId: context.templateId })
+      },
+      supportsOpenAi,
+      this.#capability(context.nodeId)?.modelSocks5Proxy === true
     );
     if (configuration === undefined || configuration === null) return undefined;
     if (configuration.provider === 'OPENAI' && configuration.config.authType === 'API_KEY') {
       const { apiKey, modelId, socks5Url } = configuration.config;
-      if (!apiKey) throw new Error('MAR_AGENT_IMAGE_GENERATION_API_KEY_REQUIRED');
+      if (!apiKey) return undefined;
       return {
         provider: configuration.provider,
         generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
@@ -231,8 +393,7 @@ export class MarAgentRuntimeModelService {
     }
     if (configuration.provider === 'BYTED_ARK') {
       if (!configuration.config.url) return undefined;
-      if (!configuration.config.apiKey)
-        throw new Error('MAR_AGENT_IMAGE_GENERATION_API_KEY_REQUIRED');
+      if (!configuration.config.apiKey) return undefined;
       return {
         provider: configuration.provider,
         config: { modelId: configuration.config.modelId },
@@ -286,6 +447,18 @@ function groupCredentialModels(
     grouped.set(model.credential.credentialId, group);
   }
   return grouped;
+}
+
+function isKnownCredentialUnavailable(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    [
+      'CONNECTOR_CREDENTIAL_UNAVAILABLE',
+      'CODEX_CREDENTIAL_UNAVAILABLE',
+      'CODEX_CREDENTIAL_REAUTH_REQUIRED',
+      'CODEX_CREDENTIAL_SCOPE_CONFLICT'
+    ].includes(error.message)
+  );
 }
 
 function assertTransportAvailable(

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -23,9 +24,15 @@ const props = defineProps<{
   supported: boolean;
   manageable: boolean;
   enabled: boolean;
+  contextEnabled: boolean;
+  contextSupported: boolean;
   saving: boolean;
 }>();
-const emit = defineEmits<{ createDraft: []; 'update:enabled': [enabled: boolean] }>();
+const emit = defineEmits<{
+  createDraft: [];
+  'update:contextEnabled': [enabled: boolean];
+  'update:enabled': [enabled: boolean];
+}>();
 const msg = (key: string) => translate(`generated.automation.${key}`);
 const channels = ['github', 'gitlab'] as const;
 const items = ref<AutomationWebhookSecret[]>();
@@ -166,6 +173,29 @@ function copyUrl(channel: AutomationWebhookChannel) {
             @update:model-value="emit('update:enabled', $event === true)"
           />
         </label>
+        <div v-if="contextSupported || contextEnabled" class="webhook-context">
+          <label
+            >{{ msg('webhookContext') }}
+            <MarSwitch
+              :model-value="contextEnabled"
+              :disabled="
+                !manageable ||
+                saving ||
+                !!pending ||
+                (!contextEnabled && (!enabled || !contextSupported))
+              "
+              @update:model-value="emit('update:contextEnabled', $event === true)"
+            />
+          </label>
+          <button
+            v-tooltip="{ content: msg('webhookContextHint'), touch: true }"
+            class="mar-icon-button mar-icon-action mar-icon-action--inline"
+            type="button"
+            :aria-label="msg('webhookContextExample')"
+          >
+            <MarIcon name="info" />
+          </button>
+        </div>
         <p v-if="!manageable">{{ msg('webhookOwnerOnly') }}</p>
       </div>
       <template v-if="manageable">
@@ -263,10 +293,16 @@ function copyUrl(channel: AutomationWebhookChannel) {
   gap: 6px;
   color: var(--mar-text-secondary);
 }
+.webhook-context,
 .webhook-toggle label {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.webhook-toggle label {
+  justify-content: space-between;
+  width: 15em;
+  max-width: 100%;
 }
 .webhook-create {
   display: flex;

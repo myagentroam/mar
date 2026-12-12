@@ -10,10 +10,7 @@ import { sendError } from '../../src/http-errors.js';
 import { NodeRequestError } from '../../src/node-request-error.js';
 import type { ConversationAuditObserver } from '../../src/conversation-audit.js';
 import type { MarAgentRuntimeModelService } from '../../src/session-run-contracts.js';
-import type {
-  MarctlServerUrlForNode,
-  MarctlUserCredentials
-} from '../../src/marctl-user-credentials.js';
+import type { MarctlUserCredentials } from '../../src/marctl-user-credentials.js';
 import {
   runnerDefaultConfigurationSchema,
   type MarAgentRuntimeModelConfiguration
@@ -517,6 +514,35 @@ describe('shared ordinary Session and Run routes', () => {
       expect(requestNode.mock.calls[1]).toContainEqual({ sessionId: session.id });
     }
   );
+
+  it('scopes Quick Open to the requested Workspace without changing the ordinary list', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url =
+      '/api/agent-sessions?nodeId=node-one&view=quick-open&query=alpha&untitled=New+session';
+    for (const suffix of [
+      '',
+      '&workspaceId=w&cursor=c',
+      '&workspaceId=w&registeredOnly=true',
+      '&workspaceId=w&discovery=restart'
+    ]) {
+      expect((await app.inject({ url: url + suffix, headers })).statusCode).toBe(400);
+    }
+    expect(requestNode).not.toHaveBeenCalled();
+    expect(
+      (await app.inject({ url: url + '&workspaceId=w&sessionGroup=CHILD', headers })).statusCode
+    ).toBe(200);
+    expect(requestNode.mock.calls[0]?.[2]).toEqual({
+      workspaceId: 'w',
+      view: 'quick-open',
+      query: 'alpha',
+      untitled: 'New session',
+      sessionGroup: 'CHILD'
+    });
+    expect(
+      (await app.inject({ url: url + '&workspaceId=w&discovery=settle', headers })).statusCode
+    ).toBe(200);
+    expect(requestNode.mock.calls[1]?.[2]).toMatchObject({ workspaceId: 'w', discovery: 'settle' });
+  });
 
   it('forwards only strict MAIN or CHILD session-list filters and preserves the unfiltered default', async () => {
     const { app, requestNode, headers } = fixture();
@@ -1300,6 +1326,7 @@ describe('shared ordinary Session and Run routes', () => {
     });
     expect(withWorkspace.statusCode).toBe(202);
     expect(prepare).toHaveBeenCalledWith({
+      connectorsEnabled: false,
       userId: 1,
       nodeId: 'node-one',
       workspaceId: 'workspace-one',

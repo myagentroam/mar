@@ -4,9 +4,25 @@ import type { RunPerformance } from '@myagentroam/protocol';
 import { translate } from '../../service/locale-preference-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { sessionPerformanceDetails } from '../../util/session-performance-presentation.js';
+import { createWorkbenchSecondClock } from '../../service/workbench-clock-service.js';
+import { preciseElapsedDurationLabel } from '../../util/time-presentation.js';
 
-const props = defineProps<{ readonly performance: RunPerformance | undefined }>();
-const details = computed(() => sessionPerformanceDetails(props.performance));
+const props = defineProps<{
+  readonly performance: RunPerformance | undefined;
+  readonly responseSince?: number | undefined;
+}>();
+// Keep second ticks local to the Info control, independent of the process duration.
+const now = createWorkbenchSecondClock(computed(() => props.responseSince !== undefined));
+const metrics = computed(() => sessionPerformanceDetails(props.performance));
+const details = computed(() => {
+  if (props.responseSince === undefined) return metrics.value;
+  const value = preciseElapsedDurationLabel(now.value - props.responseSince);
+  const response =
+    props.performance?.lastVisibleResponseAt === null
+      ? translate('generated.conversationTimeline.waitingForFirstResponse', { value })
+      : translate('generated.conversationTimeline.lastVisibleResponse', { value });
+  return [metrics.value, response].filter(Boolean).join('\n');
+});
 </script>
 
 <template>

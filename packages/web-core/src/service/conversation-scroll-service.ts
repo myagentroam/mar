@@ -299,9 +299,8 @@ export function createConversationScrollService() {
     scrollToLatest();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     if (element.value !== target || !following.value || !isCurrent()) return;
-    scrollToLatest();
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
-    if (element.value !== target || !following.value || !isCurrent()) return;
+    // Release the initial render after this frame. ResizeObserver handles later
+    // content growth while the reader is still following the tail.
     scrollToLatest();
   }
 

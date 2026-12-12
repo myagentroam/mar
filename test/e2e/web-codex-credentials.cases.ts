@@ -1,8 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import {
-  XAI_SUBSCRIPTION_BASE_URL,
-  type ImageGenerationModel
-} from '../../packages/protocol/src/index.js';
+import { XAI_SUBSCRIPTION_BASE_URL } from '../../packages/protocol/src/index.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 const credentialId = 'credential-1';
@@ -309,7 +306,6 @@ test('Codex credentials appear only after device login and support refresh, test
   const modelUpdateBodies: unknown[] = [];
   const loginBodies: unknown[] = [];
   const credentialUpdateBodies: unknown[] = [];
-  const imageConfigurationBodies: unknown[] = [];
   let finishCredentialTest!: () => void;
   const credentialTestPending = new Promise<void>((resolve) => {
     finishCredentialTest = resolve;
@@ -339,11 +335,6 @@ test('Codex credentials appear only after device login and support refresh, test
   await page.route(/\/api\/admin\/mar-agent\/codex-credentials$/, (route) =>
     json(route, { credentials })
   );
-  await page.route(/\/api\/admin\/mar-agent\/image-generation$/, (route) => {
-    if (route.request().method() === 'GET') return json(route, { configuration: [] });
-    imageConfigurationBodies.push(route.request().postDataJSON());
-    return json(route, { configuration: route.request().postDataJSON() });
-  });
   await page.route(
     new RegExp(`/api/admin/mar-agent/codex-credentials/${credentialId}$`),
     async (route) => {
@@ -500,15 +491,6 @@ test('Codex credentials appear only after device login and support refresh, test
   await saveCredential.click();
   await expect(page.getByText('OAuth 凭据已更新。', { exact: true })).toBeVisible();
 
-  await page.getByRole('tab', { name: '图片生成', exact: true }).click();
-  await page.getByRole('button', { name: '添加图片模型', exact: true }).click();
-  await page.getByRole('dialog').getByRole('textbox', { name: /名称$/u }).fill('Codex image');
-  await page.getByRole('combobox', { name: /Codex 凭据/u }).click();
-  await page.getByRole('option', { name: 'Team Codex', exact: true }).click();
-  const imageModelInput = page.getByRole('textbox', { name: /图片生成模型 ID/u });
-  await imageModelInput.fill('gpt-image-2.1');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(page.getByText('图片生成配置已保存。', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'OAuth 凭据', exact: true }).click();
 
   const editButton = row.getByRole('button', { name: '编辑', exact: true });
@@ -673,17 +655,6 @@ test('Codex credentials appear only after device login and support refresh, test
       ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
       socks5Url: 'socks5://next-user:next-password@proxy.example.test:2080'
     }
-  ]);
-  expect(imageConfigurationBodies).toEqual([
-    [
-      {
-        id: expect.any(String),
-        name: 'Codex image',
-        enabled: true,
-        provider: 'OPENAI',
-        config: { authType: 'CODEX_OAUTH', credentialId, modelId: 'gpt-image-2.1' }
-      }
-    ]
   ]);
 });
 
@@ -964,23 +935,6 @@ test('Grok subscription OAuth keeps provider-specific login, usage, proxy, and m
     responsesTransport: { transport: 'HTTP', httpVersion: '1.1' },
     responsesPreviousResponseId: true
   });
-  credentials = [
-    grokCredential(),
-    credential({ id: 'image-codex', name: 'Image Codex', type: 'CODEX_OAUTH' }),
-    credential({ id: 'image-chatgpt', name: 'Image ChatGPT', type: 'CHATGPT_OAUTH' })
-  ];
-  await page.route(/\/api\/admin\/mar-agent\/image-generation$/, (route) =>
-    json(route, { configuration: [] })
-  );
-  await page.getByRole('tab', { name: '图片生成', exact: true }).click();
-  await page.getByRole('button', { name: '添加图片模型', exact: true }).click();
-  const imageDialog = page.getByRole('dialog');
-  await imageDialog
-    .getByRole('combobox', { name: 'Codex 凭据', exact: true })
-    .click({ force: true });
-  await expect(page.getByRole('option', { name: 'Image Codex', exact: true })).toBeVisible();
-  await expect(page.getByRole('option', { name: 'Grok subscription', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('option', { name: 'Image ChatGPT', exact: true })).toHaveCount(0);
 });
 
 test('Grok subscription catalog and model tests use only compatible Nodes', async ({ page }) => {
@@ -1352,330 +1306,6 @@ test('Grok connection failures are shown as network errors instead of device aut
     page.getByText('无法连接 X订阅服务，请检查网络连接和 SOCKS5 代理。', { exact: true })
   ).toBeVisible();
   await expect(page.getByText('X订阅设备授权服务暂时不可用。', { exact: true })).toHaveCount(0);
-});
-
-for (const english of [false, true]) {
-  test(`Image model catalog preserves write-only Ark keys, ordering, enablement, and edits ${english ? 'en-US' : 'zh-CN'}`, async ({
-    page
-  }, testInfo) => {
-    test.setTimeout(60_000);
-    if (english) await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
-    else await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
-    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-    await mockManagementShell(page);
-    let catalog: ImageGenerationModel[] = [
-      {
-        id: 'codex-image',
-        name: 'Codex image',
-        enabled: true,
-        provider: 'OPENAI',
-        config: { authType: 'CODEX_OAUTH', credentialId, modelId: 'gpt-image-2' }
-      }
-    ];
-    const writes: Array<ImageGenerationModel[]> = [];
-    let failNextOrderSave = false;
-    await page.route('**/api/admin/mar-agent/models', (route) => json(route, { models: [] }));
-    await page.route('**/api/admin/mar-agent/codex-credentials', (route) =>
-      json(route, { credentials: [credential()] })
-    );
-    await page.route(/\/api\/admin\/mar-agent\/image-generation$/, (route) => {
-      if (route.request().method() === 'PUT') {
-        const body = route.request().postDataJSON();
-        writes.push(body);
-        if (failNextOrderSave) {
-          failNextOrderSave = false;
-          return json(
-            route,
-            { error: { code: 'IMAGE_ORDER_SAVE_FAILED', message: 'Image order save failed.' } },
-            503
-          );
-        }
-        catalog = body.map((item: ImageGenerationModel) =>
-          item.provider === 'BYTED_ARK'
-            ? {
-                ...item,
-                config: { url: item.config.url, modelId: item.config.modelId, hasApiKey: true }
-              }
-            : item
-        );
-      }
-      return json(route, { configuration: catalog });
-    });
-    await openManagement(page, english);
-    await page
-      .getByRole('tab', { name: english ? 'Image generation' : '图片生成', exact: true })
-      .click();
-    const toolbar = page.locator('.image-generation-management .mar-table-actions');
-    await expect(toolbar.getByRole('button')).toHaveText(
-      english
-        ? ['Refresh', 'Adjust order', 'Add image model']
-        : ['刷新', '调整排序', '添加图片模型']
-    );
-    await expect(toolbar.getByRole('button').last()).toHaveClass(/mar-ui-button--primary/u);
-    await page
-      .getByRole('button', { name: english ? 'Add image model' : '添加图片模型', exact: true })
-      .click();
-    const dialog = page.getByRole('dialog', {
-      name: english ? 'Image model configuration' : '图片模型配置',
-      exact: true
-    });
-    await dialog
-      .getByRole('textbox', { name: english ? /Model name$/u : /名称$/u })
-      .fill('Ark image');
-    await expect(
-      dialog.getByRole('textbox', {
-        name: english ? /Image generation model ID$/u : /图片生成模型 ID$/u
-      })
-    ).toHaveValue('');
-    await dialog.getByRole('combobox', { name: 'Provider', exact: true }).press('Enter');
-    await page
-      .getByRole('option', {
-        name: english ? 'Volcengine Ark' : '火山方舟',
-        exact: true
-      })
-      .click();
-    await expect(
-      dialog.getByRole('textbox', {
-        name: english ? /Image generation model ID$/u : /图片生成模型 ID$/u
-      })
-    ).toHaveValue('');
-    await dialog
-      .getByRole('textbox', { name: english ? /Image generation model ID$/u : /图片生成模型 ID$/u })
-      .fill('explicit-image-model');
-    const urlInput = dialog.getByRole('textbox', {
-      name: english ? /Image generation URL$/u : /图片生成 URL$/u
-    });
-    await expect(urlInput).toHaveValue('');
-    await dialog.locator('input[type=password]').fill('fixture-ark-api-key');
-    await dialog.getByRole('button', { name: english ? 'Save' : '保存', exact: true }).click();
-    await expect(dialog.locator('.mar-ui-form-item__error')).toBeVisible();
-    expect(writes).toHaveLength(0);
-    await urlInput.fill('https://images.example.test/custom/generate');
-    await dialog.getByRole('button', { name: english ? 'Save' : '保存', exact: true }).click();
-    await expect(dialog).not.toBeVisible();
-    expect((writes[0]?.[1]?.config as { apiKey?: string })?.apiKey).toBe('fixture-ark-api-key');
-    const rows = page.locator('.image-generation-management .mar-ui-table__row');
-    await expect(rows.first().locator('td').nth(2)).toHaveText('OpenAI');
-    await expect(rows.last().locator('td').nth(2)).toHaveText(
-      english ? 'Volcengine Ark' : '火山方舟'
-    );
-    await expect(
-      rows.first().getByRole('button', { name: english ? 'Edit' : '编辑', exact: true })
-    ).toHaveClass(/mar-ui-button--inline/u);
-    await expect(
-      rows.first().getByRole('button', { name: english ? 'Remove' : '删除', exact: true })
-    ).toHaveClass(/mar-ui-button--danger/u);
-    await rows.first().locator('td').nth(1).click();
-    const details = page.getByRole('dialog', { name: english ? 'Details' : '详情', exact: true });
-    await expect(details).toBeVisible();
-    await expect(details.locator('code').first()).toHaveText('codex-image');
-    await details.getByRole('button', { name: english ? 'Close' : '关闭', exact: true }).click();
-    await expect(details).toHaveCount(0);
-    const adjustOrder = toolbar.getByRole('button', {
-      name: english ? 'Adjust order' : '调整排序',
-      exact: true
-    });
-    const saveOrder = toolbar.getByRole('button', {
-      name: english ? 'Save order' : '保存排序',
-      exact: true
-    });
-    await adjustOrder.click();
-    await expect(toolbar.getByRole('button').first()).toBeDisabled();
-    await expect(
-      rows.first().getByRole('button', { name: english ? 'Edit' : '编辑', exact: true })
-    ).toHaveCount(0);
-    await rows
-      .filter({ hasText: 'Ark image' })
-      .locator('.order-handle')
-      .dragTo(rows.filter({ hasText: 'Codex image' }).locator('.order-handle'));
-    await expect(rows.first()).toContainText('Ark image');
-    expect(writes).toHaveLength(1);
-    await toolbar.getByRole('button', { name: english ? 'Cancel' : '取消', exact: true }).click();
-    await expect(rows.first()).toContainText('Codex image');
-    expect(writes).toHaveLength(1);
-    await adjustOrder.click();
-    await rows
-      .filter({ hasText: 'Ark image' })
-      .locator('.order-handle')
-      .dragTo(rows.filter({ hasText: 'Codex image' }).locator('.order-handle'));
-    failNextOrderSave = true;
-    await saveOrder.click();
-    await expect(page.getByText('Image order save failed.', { exact: false })).toBeVisible();
-    await expect(saveOrder).toBeVisible();
-    await expect(rows.first()).toContainText('Ark image');
-    await saveOrder.click();
-    await expect(adjustOrder).toBeVisible();
-    await expect(rows.first()).toContainText('Ark image');
-    expect(writes.at(-1)?.[0]?.provider).toBe('BYTED_ARK');
-    expect(writes.at(-1)?.[0]?.config).toMatchObject({
-      url: 'https://images.example.test/custom/generate',
-      modelId: 'explicit-image-model'
-    });
-    expect(writes.at(-1)?.[0]?.config).not.toHaveProperty('apiKey');
-    await rows.first().getByRole('switch').click();
-    await expect(rows.first().getByRole('switch')).not.toBeChecked();
-    await expect(details).toHaveCount(0);
-    await rows
-      .first()
-      .getByRole('button', { name: english ? 'Edit' : '编辑', exact: true })
-      .click();
-    await expect(dialog.locator('input[type=password]')).toHaveValue('');
-    await expect(urlInput).toHaveValue('https://images.example.test/custom/generate');
-    await expect(dialog).toBeVisible();
-    await page.mouse.move(0, 0);
-    await expect(page.locator('.mar-message')).toHaveCount(0, { timeout: 10_000 });
-    await page.screenshot({
-      path: testInfo.outputPath('image-models-ark-config.png'),
-      animations: 'disabled'
-    });
-    await dialog
-      .getByRole('textbox', { name: english ? /Model name$/u : /名称$/u })
-      .fill('Ark renamed');
-    await dialog.getByRole('button', { name: english ? 'Save' : '保存', exact: true }).click();
-    await expect(dialog).not.toBeVisible();
-    expect(writes.at(-1)?.[0]?.config).not.toHaveProperty('apiKey');
-    await expect(page.locator('.image-generation-management .mar-ui-loading')).not.toBeVisible();
-    await page.mouse.move(0, 0);
-    await expect(page.locator('.mar-message')).toHaveCount(0, { timeout: 10_000 });
-    await page.screenshot({
-      path: testInfo.outputPath('image-models-desktop.png'),
-      animations: 'disabled'
-    });
-    await adjustOrder.click();
-    await expect(rows.first().locator('.order-handle')).toBeVisible();
-    await page.screenshot({
-      path: testInfo.outputPath('image-models-sorting.png'),
-      animations: 'disabled'
-    });
-    await toolbar.getByRole('button', { name: english ? 'Cancel' : '取消', exact: true }).click();
-    await page
-      .getByRole('button', { name: english ? 'Collapse sidebar' : '收起侧栏', exact: true })
-      .click();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(rows.first()).toContainText('Ark renamed');
-    await page.mouse.move(0, 843);
-    await expect(page.locator('.mar-message')).toHaveCount(0, { timeout: 10_000 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true
-    );
-    await page.screenshot({
-      path: testInfo.outputPath('image-models-mobile.png'),
-      fullPage: true,
-      animations: 'disabled'
-    });
-  });
-}
-
-test('OpenAI image model displays the saved SOCKS5 proxy but keeps the API Key write-only', async ({
-  page
-}) => {
-  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
-  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-  await mockManagementShell(page);
-  await page.route('**/api/admin/mar-agent/models', (route) => json(route, { models: [] }));
-  await page.route('**/api/admin/mar-agent/codex-credentials', (route) =>
-    json(route, { credentials: [credential()] })
-  );
-  let catalog: ImageGenerationModel[] = [];
-  let savedProxy: string | null = null;
-  let connectionReads = 0;
-  let denyConnectionRead = false;
-  const writes: ImageGenerationModel[][] = [];
-  await page.route('**/api/admin/mar-agent/image-generation/*/connection', (route) => {
-    connectionReads++;
-    expect(route.request().url()).toMatch(`/image-generation/${catalog[0]?.id}/connection`);
-    if (denyConnectionRead)
-      return json(
-        route,
-        { error: { code: 'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED', message: 'Access denied.' } },
-        403
-      );
-    return json(route, { details: { socks5Url: savedProxy } });
-  });
-  await page.route(/\/api\/admin\/mar-agent\/image-generation$/u, (route) => {
-    if (route.request().method() === 'PUT') {
-      const request = route.request().postDataJSON() as ImageGenerationModel[];
-      writes.push(request);
-      catalog = request.map((model) => {
-        if (model.provider !== 'OPENAI' || model.config.authType !== 'API_KEY') return model;
-        if (model.config.socks5Url !== undefined) savedProxy = model.config.socks5Url;
-        return {
-          ...model,
-          config: {
-            authType: 'API_KEY',
-            modelId: model.config.modelId,
-            hasApiKey: true,
-            hasSocks5Url: savedProxy !== null
-          }
-        };
-      });
-    }
-    return json(route, { configuration: catalog });
-  });
-  await openManagement(page, true);
-  await page.getByRole('tab', { name: 'Image generation', exact: true }).click();
-  await page.getByRole('button', { name: 'Add image model', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Image model configuration' });
-  await expect(dialog.getByRole('combobox', { name: 'Provider' })).toHaveText('OpenAI');
-  await expect(dialog.getByRole('combobox', { name: 'Authentication' })).toHaveText('Codex OAuth');
-  await dialog.getByRole('combobox', { name: 'Authentication' }).press('Enter');
-  await page.getByRole('option', { name: 'API Key', exact: true }).click();
-  await dialog.getByRole('textbox', { name: /Model name$/u }).fill('OpenAI PNG');
-  await dialog.getByRole('textbox', { name: /Image generation model ID$/u }).fill('gpt-image-2');
-  const key = dialog.locator('input[name="imageApiKey"]');
-  const proxy = dialog.locator('input[name="imageSocks5Url"]');
-  await key.fill('fixture-key');
-  await proxy.fill('https://proxy.test:1080');
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(dialog.getByText('Enter a valid socks5:// proxy URL.')).toBeVisible();
-  expect(writes).toHaveLength(0);
-  await proxy.fill('socks5://user:password@proxy.test:1080');
-  await expect(dialog.getByText('Enter a valid socks5:// proxy URL.')).not.toBeVisible();
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1);
-  await expect(dialog).not.toBeVisible();
-  expect(writes[0]?.[0]?.config).toEqual({
-    authType: 'API_KEY',
-    modelId: 'gpt-image-2',
-    apiKey: 'fixture-key',
-    socks5Url: 'socks5://user:password@proxy.test:1080'
-  });
-  expect(connectionReads).toBe(0);
-  const table = page.locator('.image-generation-management');
-  denyConnectionRead = true;
-  await table.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(page.locator('.mar-message--error')).toContainText(
-    'You do not have permission to manage this image model.'
-  );
-  await expect(dialog).not.toBeVisible();
-  expect(writes).toHaveLength(1);
-  denyConnectionRead = false;
-  await table.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(key).toHaveValue('');
-  await expect(proxy).toHaveValue('socks5://user:password@proxy.test:1080');
-  await expect(proxy).toHaveAttribute('type', 'text');
-  await expect(dialog.getByRole('button', { name: 'Show password', exact: true })).toHaveCount(0);
-  await proxy.fill('socks5://unsaved.test:1080');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(dialog).not.toBeVisible();
-  await table.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(proxy).toHaveValue('socks5://user:password@proxy.test:1080');
-  await expect(proxy).toHaveAttribute('type', 'text');
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(dialog).not.toBeVisible();
-  expect(writes[1]?.[0]?.config).toEqual({ authType: 'API_KEY', modelId: 'gpt-image-2' });
-  await table.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(proxy).toHaveValue('socks5://user:password@proxy.test:1080');
-  await proxy.fill('');
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => writes.length).toBe(3);
-  await expect(dialog).not.toBeVisible();
-  expect(writes[2]?.[0]?.config).toEqual({
-    authType: 'API_KEY',
-    modelId: 'gpt-image-2',
-    socks5Url: null
-  });
-  expect(connectionReads).toBe(4);
 });
 
 test('Model tabs support saving and cancelling drag ordering', async ({ page }) => {

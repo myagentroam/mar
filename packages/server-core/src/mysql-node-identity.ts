@@ -621,6 +621,8 @@ export class MysqlNodeIdentityStorage {
     await connection.execute('DELETE FROM session_shares WHERE node_id=?', [nodeId]);
     await removeResourceAutomations(connection, { nodeId });
     await connection.execute('DELETE FROM node_upgrade_attempts WHERE node_id=?', [nodeId]);
+    await connection.execute('DELETE FROM connector_workspace_overrides WHERE node_id=?', [nodeId]);
+    await connection.execute('DELETE FROM connector_node_overrides WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM workspaces WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM node_credentials WHERE node_id=?', [nodeId]);
     const [result] = await connection.execute<ResultSetHeader>('DELETE FROM nodes WHERE id=?', [

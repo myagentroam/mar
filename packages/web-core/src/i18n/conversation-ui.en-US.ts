@@ -284,6 +284,8 @@ export const conversationUiEnUS = {
       performanceInput: 'Input: {value}',
       performanceOutput: 'Output: {value}',
       performanceCacheHitRate: 'Cache Hit Rate: {value}',
+      lastVisibleResponse: 'Last Visible Response: {value} ago',
+      waitingForFirstResponse: 'Waiting for First Response: {value}',
       outputTokens: 'Output tokens: {value}',
       copyCode: 'Copy code',
       openFencePreview: 'Open preview in new tab',

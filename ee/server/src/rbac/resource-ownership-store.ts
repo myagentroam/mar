@@ -50,15 +50,15 @@ export class ResourceOwnershipStore {
     return storedOwnership(rows[0]);
   }
 
-  async imageModel(
-    modelId: string,
+  async connector(
+    connectorId: string,
     query: Pick<PoolConnection, 'execute'> = this.database.raw,
     lock = false
   ): Promise<ResourceOwnershipSnapshot | undefined> {
     const [rows] = await query.execute<RowDataPacket[]>(
       `SELECT name AS display_name,owner_type,owner_user_id,owner_organization_id
        FROM mar_agent_image_models WHERE id=?${lock ? ' FOR SHARE' : ''}`,
-      [modelId]
+      [connectorId]
     );
     return storedOwnership(rows[0]);
   }

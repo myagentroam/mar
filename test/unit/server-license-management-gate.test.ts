@@ -35,6 +35,15 @@ describe('Server License management gate', () => {
     expect(managementRequirement('PUT', '/api/admin/mar-agent/compact')).toBe('WRITABLE');
     expect(managementRequirement('DELETE', '/api/admin/mar-agent/compact')).toBe('WRITABLE');
     expect(managementRequirement('GET', '/api/admin/mar-agent/compact')).toBe('NONE');
+    expect(managementRequirement('POST', '/api/connectors/uploads')).toBe('WRITABLE');
+    expect(managementRequirement('PUT', '/api/connectors/uploads/:id')).toBe('WRITABLE');
+    expect(managementRequirement('POST', '/api/connectors/instances')).toBe('WRITABLE');
+    expect(
+      managementRequirement('PUT', '/api/connectors/nodes/:nodeId/overrides/:instanceId')
+    ).toBe('WRITABLE');
+    expect(managementRequirement('POST', '/api/connectors/runtime/credentials/resolve')).toBe(
+      'NONE'
+    );
     expect(managementRequirement('POST', '/api/license/import')).toBe('NONE');
     expect(managementRequirement('POST', '/api/runner-commands')).toBe('NONE');
     expect(managementRequirement('POST', '/api/agent-sessions/:sessionId/messages')).toBe('NONE');

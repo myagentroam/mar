@@ -14,39 +14,30 @@ import {
   type RuntimeCredentialTicket
 } from '@myagentroam/protocol';
 import type { RuntimeCredentialControlService } from '../../service/runtime-credential-control-service.js';
-import type { ImageGenerationConfiguration } from './image-generation.js';
 
 export interface MarAgentRuntimeModel extends AgentModelConfiguration {
   readonly unifiedCompact?: boolean;
-  readonly imageGeneration?: ImageGenerationConfiguration;
 }
 
 export function sdkModelConfigurations(
   models: readonly MarAgentRuntimeModel[]
 ): AgentModelConfiguration[] {
-  return models.map(
-    ({ imageGeneration: _imageGeneration, unifiedCompact: _unifiedCompact, ...model }) => model
-  );
-}
-
-export async function closeImageCredentialProviders(
-  models: readonly MarAgentRuntimeModel[]
-): Promise<void> {
-  const textProviders = new Set(models.map((model) => model.credentialProvider));
-  const imageProviders = new Set(
-    models.flatMap((model) =>
-      model.imageGeneration === undefined ||
-      textProviders.has(model.imageGeneration.credentialProvider)
-        ? []
-        : [model.imageGeneration.credentialProvider]
-    )
-  );
-  await Promise.allSettled([...imageProviders].map((provider) => provider.close()));
+  return models.map(({ unifiedCompact: _unifiedCompact, ...model }) => model);
 }
 
 interface RuntimeModelContext {
   readonly runtimeScopeId?: string;
   readonly executionId: string;
+}
+
+export interface ConnectorCredentialProviderContext {
+  readonly runtimeScopeId: string;
+  readonly executionId: string;
+  readonly scene: import('@myagentroam/protocol').ConnectorScene;
+  readonly instanceId: string;
+  readonly bindingRevision: number;
+  readonly conversationId?: string;
+  readonly templateId?: string;
 }
 
 class PendingCredentialResolution {
@@ -86,38 +77,6 @@ export class MarAgentRuntimeModelFactory {
     try {
       return configurations.map((raw) => {
         const configuration = marAgentRuntimeModelConfigurationSchema.parse(raw);
-        const imageGeneration =
-          configuration.imageGeneration === undefined ||
-          configuration.imageGeneration.credential === undefined
-            ? undefined
-            : {
-                provider:
-                  configuration.imageGeneration.provider === 'OPENAI'
-                    ? configuration.imageGeneration.credential.type === 'INLINE_API_KEY'
-                      ? 'OPENAI_API'
-                      : 'CODEX'
-                    : configuration.imageGeneration.provider,
-                config: configuration.imageGeneration.config,
-                generateEndpoint: configuration.imageGeneration.generateEndpoint,
-                editEndpoint: configuration.imageGeneration.editEndpoint,
-                imageModelId: configuration.imageGeneration.imageModelId,
-                httpVersion: configuration.imageGeneration.httpVersion,
-                credentialProvider:
-                  configuration.imageGeneration.credential.type === 'INLINE_API_KEY'
-                    ? staticImageProvider(
-                        configuration.imageGeneration.credential.value,
-                        configuration.imageGeneration.socks5Url
-                      )
-                    : runtimeProvider(
-                        configuration.imageGeneration.credential,
-                        'image-generation',
-                        context,
-                        tickets,
-                        providers,
-                        this.control,
-                        this.now
-                      )
-              };
         const model = {
           id: configuration.id,
           name: configuration.name,
@@ -144,7 +103,6 @@ export class MarAgentRuntimeModelFactory {
             : { serviceTier: configuration.serviceTier }),
           hostedWebSearch: configuration.hostedWebSearch,
           useResourceUrl: configuration.useResourceUrl,
-          ...(imageGeneration === undefined ? {} : { imageGeneration }),
           ...(configuration.responsesTransport === undefined
             ? {}
             : { responsesTransport: configuration.responsesTransport }),
@@ -194,20 +152,6 @@ export class MarAgentRuntimeModelFactory {
         );
         return {
           ...model,
-          ...(configuration.imageGeneration !== undefined &&
-          configuration.imageGeneration.credential === undefined
-            ? {
-                imageGeneration: {
-                  provider: configuration.imageGeneration.provider ?? 'CODEX',
-                  config: configuration.imageGeneration.config ?? {},
-                  generateEndpoint: configuration.imageGeneration.generateEndpoint,
-                  editEndpoint: configuration.imageGeneration.editEndpoint,
-                  imageModelId: configuration.imageGeneration.imageModelId,
-                  httpVersion: configuration.imageGeneration.httpVersion,
-                  credentialProvider: provider
-                }
-              }
-            : {}),
           credentialProvider: provider
         } satisfies MarAgentRuntimeModel;
       });
@@ -216,29 +160,43 @@ export class MarAgentRuntimeModelFactory {
       throw error;
     }
   }
-}
 
-function staticImageProvider(value: string, proxy?: string): ModelCredentialProvider {
-  const bearer = new SecretValue(value);
-  const socks5Url = proxy === undefined ? undefined : new SecretValue(proxy);
-  return {
-    acquire: async () => ({
-      revision: 0,
-      expiresAt: Number.MAX_SAFE_INTEGER,
-      bearer,
-      headers: {},
-      ...(socks5Url === undefined ? {} : { socks5Url })
-    }),
-    invalidate: () => undefined,
-    close: async () => undefined
-  };
+  createConnectorCredentialProvider(
+    ticket: RuntimeCredentialTicket,
+    context: ConnectorCredentialProviderContext
+  ): ModelCredentialProvider {
+    const binding = ticket.connector;
+    if (
+      ticket.purpose !== 'IMAGE_GENERATION' ||
+      binding === undefined ||
+      binding.instanceId !== context.instanceId ||
+      binding.bindingRevision !== context.bindingRevision ||
+      // The Node can narrow a workspace message to Plan after Server preparation.
+      // The loader already matched both the prepared and installed scene sets.
+      (binding.scene !== context.scene && !(binding.scene === 'RUN' && context.scene === 'PLAN')) ||
+      binding.conversationId !== context.conversationId ||
+      binding.templateId !== context.templateId ||
+      ticket.runtimeScopeId !== context.runtimeScopeId ||
+      !ticket.allowedModelIds.includes('image-generation')
+    )
+      throw new AgentError(
+        'MAR_AGENT_RUNTIME_CREDENTIAL_SCOPE_INVALID',
+        'The connector credential does not authorize this execution.'
+      );
+    return runtimeProvider(
+      { credentialId: ticket.credentialId, ticket },
+      'image-generation',
+      { runtimeScopeId: context.runtimeScopeId, executionId: context.executionId },
+      new Map(),
+      [],
+      this.control,
+      this.now
+    );
+  }
 }
 
 function runtimeProvider(
-  credential: Extract<
-    MarAgentRuntimeModelConfiguration['credential'],
-    { readonly type: 'RUNTIME_TICKET' }
-  >,
+  credential: { readonly credentialId: string; readonly ticket: RuntimeCredentialTicket },
   consumerId: string,
   context: RuntimeModelContext,
   tickets: Map<string, TicketState>,

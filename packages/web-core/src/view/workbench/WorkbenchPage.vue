@@ -279,6 +279,8 @@ function closeStandaloneFileWindow(): void {
       @conversation-error="page.interactions.handleConversationImagePreviewError"
     />
     <QuickOpenDialog
+      :session-search-ready="page.sessionList.quickOpenSessionSearchReady"
+      :session-group="page.sessionList.workspaceSessionGroup"
       :open="page.interactions.quickOpenFileVisible"
       :node-id="page.selection.workspaceTarget?.nodeId"
       :workspace-id="page.selection.workspaceTarget?.workspaceId"

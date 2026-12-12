@@ -976,9 +976,18 @@ export class NodeRuntimeState {
     const run = this.performanceRun(id);
     if (run === undefined || performance.runId !== run.id) return false;
     const state = this.runPerformance.get(run.id) ?? {};
+    // Another Execution starting within the Run must not restart its first-response wait.
+    if (
+      performance.lastVisibleResponseAt === null &&
+      state.value?.lastVisibleResponseAt !== undefined
+    )
+      return false;
     state.value = {
       ...state.value,
       runId: performance.runId,
+      ...(performance.lastVisibleResponseAt === undefined
+        ? {}
+        : { lastVisibleResponseAt: performance.lastVisibleResponseAt }),
       ...(performance.latencyMs === undefined ? {} : { latencyMs: performance.latencyMs }),
       ...(performance.tokensPerSecond === undefined
         ? {}

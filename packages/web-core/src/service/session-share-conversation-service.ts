@@ -42,7 +42,6 @@ import { createRunnerInteractionService } from './runner-interaction-service.js'
 import { createComposerReferenceService } from './composer-reference-service.js';
 import { createComposerSkillService } from './composer-skill-service.js';
 import { createComposerSkillTokenService } from './composer-skill-token-service.js';
-import type { EffectiveWorkspaceSkill } from './effective-workspace-skill-service.js';
 import { createWorkbenchApprovalService } from './workbench-approval-service.js';
 
 /**
@@ -122,7 +121,9 @@ export function createSessionShareConversationService(options: {
   );
   const projection = state.projection;
   const mergeSessions = (values: readonly Session[]) => {
-    sessions.value = values.filter((value) => value.id === target.sessionId);
+    sessions.value = values.filter(
+      (value) => value.id === target.sessionId && value.workspaceId === target.workspaceId
+    );
   };
   const applySnapshot = (
     _id: string,
@@ -191,19 +192,36 @@ export function createSessionShareConversationService(options: {
     refreshSnapshot: () => live.reconnect(),
     openSession: async () => restartWatch()
   });
+  let restartId = 0;
   async function restartWatch(): Promise<void> {
     if (!connected.value || !nodeConnected.value) return;
+    const id = ++restartId;
     state.loadingInitial.value = true;
     state.initialLoadFailed.value = false;
     try {
-      if (selectedSession.value === undefined) {
-        const result = await access.request<{ session: unknown }>('/session');
-        if (!isSession(result.session)) throw new Error('SESSION_NOT_FOUND');
-        mergeSessions([result.session]);
-      }
       await sessionWatch.restartSelectedSessionWatch(target.sessionId);
+      // Current snapshots already project the Session. A history-only lease needs one
+      // supplemental read, which must not supersede a replacement lease or live update.
+      const needsSession = () =>
+        id === restartId &&
+        sessionWatch.hasInitialSessionSnapshot(target.sessionId) &&
+        selectedSession.value === undefined;
+      if (!needsSession()) return;
+      try {
+        const { session } = await access.request<{ session: unknown }>('/session');
+        if (!needsSession()) return;
+        if (
+          !isSession(session) ||
+          session.id !== target.sessionId ||
+          session.workspaceId !== target.workspaceId
+        )
+          throw new Error('SESSION_NOT_FOUND');
+        mergeSessions([session]);
+      } catch (error) {
+        if (needsSession()) throw error;
+      }
     } catch (error) {
-      if (errorCode(error) === 'WATCH_CANCELLED') return;
+      if (id !== restartId || errorCode(error) === 'WATCH_CANCELLED') return;
       state.loadingInitial.value = false;
       state.initialLoadFailed.value = true;
       options.notice(errorMessage(error), 'error', error);

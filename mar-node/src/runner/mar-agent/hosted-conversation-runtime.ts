@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import {
   LocalAgentHost,
   type LocalProcessExecutor,
   type AgentHost,
+  type ToolExecutionContext,
   type WorkspacePathMount
 } from '@myagentroam/agent/host';
 import {
@@ -45,10 +47,8 @@ import { LocalMcpClient, MarAgentMcpClientCache } from '@myagentroam/agent/host/
 import {
   MarAgentRuntimeModelFactory,
   sdkModelConfigurations,
-  closeImageCredentialProviders,
   type MarAgentRuntimeModel
 } from './runtime-model-factory.js';
-import { createImageGenerationExtensions } from './image-generation-extensions.js';
 import { createWebToolsExtensions } from './web-tools-extensions.js';
 import { combineExecutionExtensions } from './execution-extensions.js';
 import {
@@ -58,6 +58,12 @@ import {
 } from './compact-extensions.js';
 import { marAgentRuntimeExtensionSource } from './runtime-extensions.js';
 import { webSessionScope, type WebFetchHandler } from '../../service/web-fetch-contracts.js';
+import {
+  connectorBindingsForScene,
+  sameConnectorBindings
+} from '../../connectors/version-reference.js';
+import { ConnectorExecutionLoader } from '../../connectors/execution-loader.js';
+import type { LoadedConnectorExecution } from '../../connectors/execution-loader.js';
 
 export interface HostedLocalAgentHostInput {
   readonly publishModelResource?: AgentHost['publishModelResource'];
@@ -100,6 +106,8 @@ interface MarAgentHostedConversationRuntimeOptions {
   readonly webFetch?: WebFetchHandler;
   readonly invalidateWebSession?: (homeDirectory: string, sessionId?: string) => void;
   readonly modelFactory?: Pick<MarAgentRuntimeModelFactory, 'create'>;
+  readonly connectorLoader?: ConnectorExecutionLoader;
+  readonly connectorCommandNames?: readonly string[];
   readonly registerNativeImages?: (
     runId: string,
     roots: readonly string[],
@@ -136,6 +144,8 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
   readonly #active = new Map<string, ActiveExecution>();
   readonly #mcpClients = new MarAgentMcpClientCache();
   readonly #modelFactory: Pick<MarAgentRuntimeModelFactory, 'create'>;
+  readonly #connectorLoader: ConnectorExecutionLoader | undefined;
+  readonly #connectorCommandNames: readonly string[];
   readonly #registerNativeImages:
     | ((
         runId: string,
@@ -163,6 +173,8 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
           throw new Error('MAR_AGENT_RUNTIME_CREDENTIALS_UNSUPPORTED');
         }
       });
+    this.#connectorLoader = options.connectorLoader;
+    this.#connectorCommandNames = options.connectorCommandNames ?? [];
   }
 
   async createSession(
@@ -391,6 +403,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         await mcp?.close().catch(() => undefined);
       }
     })();
+    const bindings = connectorBindingsForScene(input.connectors ?? [], 'HOSTED');
     const handle: HostedConversationRuntimeHandle = {
       run: {
         id: execution.executionId,
@@ -404,6 +417,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         if (
           settled ||
           this.#active.get(input.sessionId)?.handle !== handle ||
+          !sameConnectorBindings(bindings, request.connectorBindings) ||
           (request.modelId !== undefined && request.modelId !== input.modelId) ||
           (request.runtimeScopeId !== undefined && request.runtimeScopeId !== input.runtimeScopeId)
         )
@@ -510,9 +524,18 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         : undefined;
     let host: AgentHost;
     let models: MarAgentRuntimeModel[] = [];
+    const runInput = 'connectors' in input ? input : undefined;
+    let connectorExecution: LoadedConnectorExecution | undefined;
+    let connectorResourcesTransferred = false;
     const compact = 'compact' in input ? input.compact : undefined;
     const compactState: MarAgentCompactState = { revision: 0 };
-    const closeImages = () => closeImageCredentialProviders(models);
+    const closeImages = async () => {
+      if (connectorExecution !== undefined) await connectorExecution.dispose();
+      else if (runInput?.connectorReferences !== undefined && !connectorResourcesTransferred)
+        await Promise.allSettled(
+          runInput.connectorReferences.map((reference) => reference.release())
+        );
+    };
     try {
       signal?.throwIfAborted();
       models = this.#modelFactory.create(compactRuntimeConfigurations(input.models, compact), {
@@ -526,17 +549,41 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         input.models.map((model) => model.id)
       );
       const selectedModelId = 'defaultModelId' in input ? input.defaultModelId : input.modelId;
-      const imageExtensions = createImageGenerationExtensions({
-        configuration: models.find((model) => model.id === selectedModelId)?.imageGeneration,
-        homeDirectory: input.homeDirectory,
-        ...(generatedImageDisplayDirectory === undefined
-          ? {}
-          : { displayDirectory: generatedImageDisplayDirectory }),
-        host: () => host
-      });
+      if ((runInput?.connectors?.length ?? 0) > 0) {
+        if (!this.#connectorLoader || !runInput?.runtimeScopeId)
+          throw new Error('CONNECTOR_EXECUTION_UNAVAILABLE');
+        const imageDirectory = marAgentGeneratedImagesDirectory(
+          input.homeDirectory,
+          runInput!.sessionId
+        );
+        if (imageDirectory === undefined) throw new Error('CONNECTOR_EXECUTION_UNAVAILABLE');
+        connectorResourcesTransferred = true;
+        connectorExecution = await this.#connectorLoader.load(runInput.connectors!, {
+          scene: 'HOSTED',
+          runtimeScopeId: runInput.runtimeScopeId,
+          executionId: runInput.clientMessageId,
+          references: runInput.connectorReferences ?? [],
+          signal: signal ?? new AbortController().signal,
+          sessionDirectory: path.dirname(imageDirectory),
+          ...(generatedImageDisplayDirectory === undefined
+            ? {}
+            : { displayDirectory: generatedImageDisplayDirectory }),
+          readImage: async (imagePath, executionContext: ToolExecutionContext) => {
+            const result = await host.executeTool(
+              { name: 'view_image', arguments: { path: imagePath } },
+              executionContext
+            );
+            const image = result.images?.length === 1 ? result.images[0] : undefined;
+            if (image?.dataBase64 === undefined) throw new Error('MAR_AGENT_TOOL_OUTPUT_INVALID');
+            return { mimeType: image.mimeType, data: Buffer.from(image.dataBase64, 'base64') };
+          },
+          commandEnvironment: { PATH: hostedEnvironment().PATH ?? '' },
+          reservedCommandNames: this.#connectorCommandNames
+        });
+      }
       const webAccess = 'webAccess' in input && input.webAccess;
-      const extensions = combineExecutionExtensions(
-        imageExtensions,
+      const combinedExtensions = combineExecutionExtensions(
+        ...(connectorExecution === undefined ? [] : [connectorExecution.extensions]),
         createWebToolsExtensions({
           enabled: webAccess,
           ...('searchBackendAvailable' in input && input.searchBackendAvailable !== undefined
@@ -560,6 +607,17 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
               })
         })
       );
+      const extensions = {
+        ...combinedExtensions,
+        ...(connectorExecution === undefined
+          ? {}
+          : {
+              environment: {
+                ...combinedExtensions.environment,
+                ...connectorExecution.environment
+              }
+            })
+      };
       host = this.#createHost({
         ...(this.#publishModelResource === undefined
           ? {}

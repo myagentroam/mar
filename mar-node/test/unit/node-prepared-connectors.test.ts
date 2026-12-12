@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { preparedExecutionSchema, type PreparedExecution } from '@myagentroam/protocol';
+import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
+
+const connector = {
+  packageId: 'imagegen',
+  version: '1.2.0',
+  configVersion: 1,
+  instanceId: 'instance-1',
+  bindingRevision: 3,
+  config: { provider: 'OPENAI' },
+  scenes: ['RUN', 'PLAN', 'HOSTED']
+};
+
+describe('prepared connector projection', () => {
+  it('projects only Server-prepared connector resources to eligible operation inputs', () => {
+    const prepared = preparedExecutionSchema.parse({ connectors: [connector] });
+    expect(
+      projectPreparedExecution('session.message', { content: 'hello' }, prepared, undefined)
+    ).toEqual({ content: 'hello', marAgentConnectors: [connector] });
+    expect(
+      projectPreparedExecution(
+        'conversation.hosted.message',
+        { prompt: 'hello' },
+        prepared,
+        undefined
+      )
+    ).toEqual({ prompt: 'hello', __marAgentConnectors: [connector] });
+  });
+
+  it('strips caller-supplied resources and never projects connectors to Watch or non-Goal commands', () => {
+    const prepared = preparedExecutionSchema.parse({ connectors: [connector] });
+    expect(
+      projectPreparedExecution(
+        'session.message',
+        {
+          content: 'hello',
+          marAgentConnectors: [connector],
+          __marAgentConnectors: [connector],
+          connectors: [connector]
+        },
+        undefined,
+        undefined
+      )
+    ).toEqual({ content: 'hello' });
+    expect(
+      projectPreparedExecution(
+        'conversation.hosted.watch',
+        { connectors: [connector] },
+        prepared,
+        undefined
+      )
+    ).toEqual({});
+    expect(
+      projectPreparedExecution(
+        'session.command.execute',
+        {
+          connectors: [connector],
+          marAgentConnectors: [connector],
+          __marAgentConnectors: [connector]
+        },
+        prepared,
+        undefined
+      )
+    ).toEqual({});
+  });
+
+  it('projects connectors to Goal commands only when Server prepared the execution', () => {
+    const prepared = preparedExecutionSchema.parse({ connectors: [connector] });
+    expect(
+      projectPreparedExecution(
+        'session.command.execute',
+        { commandId: 'goal', connectors: [connector] },
+        prepared,
+        undefined
+      )
+    ).toMatchObject({ marAgentConnectors: [connector] });
+    expect(
+      projectPreparedExecution(
+        'session.command.execute',
+        { commandId: 'plan', connectors: [connector] },
+        prepared,
+        undefined
+      )
+    ).toEqual({ commandId: 'plan' });
+  });
+
+  it('passes only explicitly prepared resources to Agent Network execution', () => {
+    const prepared = { connectors: [connector] } as PreparedExecution;
+    const child = projectPreparedExecution('agent.network', { action: 'start' }, prepared, {
+      type: 'execution'
+    });
+    expect(child.__marctlExecutionResources).toEqual({ marAgentConnectors: [connector] });
+    const independentRoot = projectPreparedExecution(
+      'agent.network',
+      { action: 'start' },
+      prepared,
+      { type: 'terminal' }
+    );
+    expect(independentRoot.marAgentConnectors).toEqual([connector]);
+  });
+
+  it('does not carry connectors into an Agent Network action without prepared resources', () => {
+    const prepared = preparedExecutionSchema.parse({});
+    expect(
+      projectPreparedExecution('agent.network', { action: 'start' }, prepared, {
+        type: 'execution'
+      })
+    ).toEqual({ action: 'start' });
+    expect(
+      projectPreparedExecution('agent.network', { action: 'list' }, prepared, { type: 'execution' })
+    ).toEqual({ action: 'list' });
+  });
+});

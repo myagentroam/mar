@@ -506,6 +506,7 @@ describe('Workbench Event Projection', () => {
     };
     const mergeItem = vi.fn();
     const mergeTextDelta = vi.fn();
+    const receivePerformance = vi.fn();
     const service = createWorkbenchEventProjectionService({
       nodes: { value: [] },
       sessions,
@@ -528,6 +529,7 @@ describe('Workbench Event Projection', () => {
       applyConversationSnapshot: () => false,
       mergeItem,
       mergeTextDelta,
+      receivePerformance,
       invalidateWorkspace: vi.fn()
     } as never);
 
@@ -581,6 +583,7 @@ describe('Workbench Event Projection', () => {
       category: 'conversation',
       payload: {
         sessionId: 'session-1',
+        visibleResponse: { runId: 'run-1', lastVisibleResponseAt: 4 },
         delta: {
           runId: 'run-1',
           itemId: 'run-1:codex:item-1',
@@ -590,6 +593,10 @@ describe('Workbench Event Projection', () => {
       }
     });
 
+    expect(receivePerformance).toHaveBeenCalledWith('session-1', {
+      runId: 'run-1',
+      lastVisibleResponseAt: 4
+    });
     expect(mergeTextDelta).toHaveBeenCalledWith(
       'run-1',
       expect.objectContaining({ itemId: 'run-1:codex:item-1', text: 'normalized' }),

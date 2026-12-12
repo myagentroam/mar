@@ -67,6 +67,7 @@ input {
 }
 label {
   font-size: inherit;
+  font-weight: 400;
 }
 input:disabled,
 input:disabled + label {
@@ -100,7 +101,6 @@ input:disabled + label {
 }
 .mar-ui-radio--button input:checked + label {
   background: var(--mar-ui-fill-selection);
-  font-weight: 600;
 }
 .mar-ui-radio--button input:focus-visible + label {
   outline: 2px solid var(--mar-ui-control-focus);

@@ -14,6 +14,7 @@ export interface WorkspaceSessionPaneLoadInput {
   readonly isCurrent: () => boolean;
   readonly onResolved: (session: Session) => void;
   readonly useCachedSession?: boolean;
+  readonly restoredDetail?: { readonly nodeId: string; readonly session: Session } | undefined;
   readonly scopeSessionDetail?: boolean;
 }
 
@@ -102,6 +103,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     readonly requestId: number;
     readonly isCurrent: () => boolean;
     readonly restored: boolean;
+    readonly restoredDetail?: WorkspaceSessionPaneLoadInput['restoredDetail'];
     readonly hasAcceptedHistory: boolean;
     readonly switching: boolean;
     readonly deferInitialScroll: boolean;
@@ -131,6 +133,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
       onResolved: input.onResolved,
       scopeSessionDetail: input.positionAtHistoryAnchor === true,
       useCachedSession: restoredView,
+      restoredDetail: input.restoredDetail,
       loading: options.loading,
       failed: options.failed,
       failureCause: options.failureCause,
@@ -226,9 +229,16 @@ export function createWorkspaceSessionPaneLoader(options: {
       options.saveCurrent();
       return { session, changed: false };
     }
+    // Restoration already fetched the full detail. Reuse it for this opening only,
+    // never for a scoped lookup or as a substitute for the initial Watch snapshot.
+    const detail = input.restoredDetail;
     const result = input.scopeSessionDetail
       ? await options.readSession(input.nodeId, input.sessionId, input.workspaceId)
-      : await options.readSession(input.nodeId, input.sessionId);
+      : detail?.nodeId === input.nodeId &&
+          detail.session.id === input.sessionId &&
+          detail.session.workspaceId === input.workspaceId
+        ? detail
+        : await options.readSession(input.nodeId, input.sessionId);
     if (!input.isCurrent()) return undefined;
     if (input.workspaceId !== undefined && result.session.workspaceId !== input.workspaceId)
       throw new ApiError(

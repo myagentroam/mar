@@ -206,13 +206,13 @@ for (const [width, theme, locale] of [
         localStorage.setItem('mar.theme', theme);
         localStorage.setItem('mar.locale.v2', locale);
       },
-      [theme, locale]
+      [theme, locale] as const
     );
     await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
     await page.route(/\/api\/automations\?.*$/, (route) =>
       json(route, {
         items: [card],
-        nodes: [{ ...onlineNode, webhookSupported: true }],
+        nodes: [{ ...onlineNode, webhookSupported: true, webhookContextSupported: true }],
         workspaces: [],
         unavailableNodeIds: [],
         page: 1,
@@ -265,6 +265,23 @@ for (const [width, theme, locale] of [
         /持有任[一意]有效|运行中的工具请求|Anyone with a valid Secret|Tool requests are approved automatically/u
       )
     ).toHaveCount(0);
+    const attach = dialog.getByRole('switch', { name: /附加事件上下文|Attach event context/u });
+    await expect(attach).not.toBeChecked();
+    await attach.click();
+    await expect(attach).toBeChecked();
+    const info = dialog.getByRole('button', { name: /事件上下文示例|Event context example/u });
+    await attach.press('Tab');
+    await expect(info).toBeFocused();
+    const tip = page.getByRole('tooltip').filter({ hasText: 'pull_request.synchronize' });
+    await expect(tip).toBeVisible();
+    await expect(tip).toContainText('myagentroam/mar');
+    await page.screenshot({
+      path: testInfo.outputPath('context-' + width + '-' + locale + '.png'),
+      animations: 'disabled'
+    });
+    await page.keyboard.press('Escape');
+    await expect(tip).toBeHidden();
+    await expect(attach).toBeChecked();
     const standardButton = dialog.getByRole('button', { name: /^(取消|Cancel)$/u, exact: true });
     const padding = (element: HTMLElement) => {
       const style = getComputedStyle(element);

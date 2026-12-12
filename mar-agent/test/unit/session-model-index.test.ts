@@ -164,28 +164,40 @@ describe('Session execution model index', () => {
     expect(index.sessions[0].resume.modelId).toBe('model-0');
   });
 
-  it('indexes the absence of a model without fabricating complete resume state', async () => {
-    const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-model-index-empty-'));
-    homes.push(home);
-    const writer = await openStore(home);
-    const session = await writer.createSession({ workspace: home });
-    await writer.close();
-    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
-    const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
-    delete index.sessions[0].resume;
-    await fs.writeFile(indexPath, JSON.stringify(index));
-    const store = await openStore(home);
-    await expect(store.executionConfiguration(session.id)).resolves.toBeUndefined();
-    await store.close();
-    const reopened = await openStore(home);
-    const segmentOpen = vi.mocked(fs.open).mockClear();
-    await expect(reopened.executionConfiguration(session.id)).resolves.toBeUndefined();
-    expect(segmentOpen.mock.calls.filter(([path]) => String(path).endsWith('.jsonl'))).toEqual([]);
-    await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
-      automaticTitlePending: true,
-      todo: { revision: 0, items: [] }
-    });
-  });
+  it.each(['legacy', 'current'])(
+    'indexes the absence of a model without fabricating complete %s resume state',
+    async (format) => {
+      const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-model-index-empty-'));
+      homes.push(home);
+      const writer = await openStore(home);
+      const session = await writer.createSession({ workspace: home });
+      await writer.close();
+      const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+      const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
+      if (format === 'legacy') delete index.sessions[0].stateFormat;
+      delete index.sessions[0].resume;
+      await fs.writeFile(indexPath, JSON.stringify(index));
+      const store = await openStore(home);
+      await expect(store.executionConfiguration(session.id)).resolves.toBeUndefined();
+      await store.close();
+      const reopened = await openStore(home);
+      const segmentOpen = vi.mocked(fs.open).mockClear();
+      await expect(reopened.executionConfiguration(session.id)).resolves.toBeUndefined();
+      expect(segmentOpen.mock.calls.filter(([path]) => String(path).endsWith('.jsonl'))).toEqual(
+        []
+      );
+      if (format === 'current') {
+        await expect(reopened.readExecutionState(session.id)).rejects.toMatchObject({
+          code: 'MAR_AGENT_SESSION_CORRUPT'
+        });
+        return;
+      }
+      await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
+        automaticTitlePending: true,
+        todo: { revision: 0, items: [] }
+      });
+    }
+  );
 
   it('propagates tail corruption, releases failed reads, and retries after repair', async () => {
     const { home, ids } = await legacySessions(1);
@@ -246,7 +258,7 @@ describe('Session execution model index', () => {
           });
           void maintenance.catch(() => undefined);
           const gate = join(home, '.mar', 'agent', 'sessions', '.read-pins', `${ids[0]}.lock`);
-          await vi.waitFor(async () => expect((await fs.stat(gate)).isFile()).toBe(true));
+          await vi.waitFor(async () => expect((await fs.stat(gate)).isDirectory()).toBe(true));
           expect(settled).toBe(false);
         }
         release.resolve();

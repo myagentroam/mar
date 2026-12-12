@@ -47,7 +47,11 @@ export async function hostedConversationOwnerSnapshot(
   const probe = hostedConversationSnapshotSchema.parse(
     await requestHostedConversationNode(
       nodeControl,
-      { ...actor, preparedExecution: { model: { catalog: [] } } },
+      // Never forward this lightweight authorization read as a conversation snapshot.
+      {
+        ...actor,
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } }
+      },
       identifiers.nodeId,
       'conversation.hosted.get',
       conversation
@@ -148,7 +152,12 @@ export async function prepareHostedMessageContext(
   identifiers: { readonly nodeId: string; readonly conversationId: string },
   modelId: string | undefined
 ) {
-  const { conversation, runtime } = await prepareHostedSessionContext(input, actor, identifiers);
+  const { conversation, runtime } = await prepareHostedSessionContext(
+    input,
+    actor,
+    identifiers,
+    true
+  );
   const requested = runtime.modelCatalog.find(
     (model) => model.id === (modelId ?? conversation.modelId)
   );
@@ -182,7 +191,8 @@ export async function prepareHostedWatchContext(
 async function prepareHostedSessionContext(
   input: HostedConversationContextDependencies,
   actor: CurrentUserSession,
-  identifiers: { readonly nodeId: string; readonly conversationId: string }
+  identifiers: { readonly nodeId: string; readonly conversationId: string },
+  includeConnectors = false
 ) {
   const binding = await authorizeHostedBinding(input, actor, identifiers);
   // Message and Watch each recheck owner and template in Node, so neither needs a hydrated GET.
@@ -190,7 +200,13 @@ async function prepareHostedSessionContext(
     binding.template.status === 'DELETED' && binding.probe.template.status !== 'DELETED'
       ? await readBoundHostedSnapshot(input.nodeControl, actor, binding, { model: { catalog: [] } })
       : binding.probe;
-  const runtime = await prepareBoundHostedModels(input, actor, binding, conversation.sessionId);
+  const runtime = await prepareBoundHostedModels(
+    input,
+    actor,
+    binding,
+    conversation.sessionId,
+    includeConnectors
+  );
   return { conversation, runtime };
 }
 
@@ -198,7 +214,8 @@ function prepareBoundHostedModels(
   input: HostedConversationContextDependencies,
   actor: CurrentUserSession,
   binding: AuthorizedHostedBinding,
-  sessionId?: string
+  sessionId?: string,
+  includeConnectors = false
 ) {
   return hostedRuntimeModels({
     ...(input.searchBackendAvailable === undefined
@@ -208,6 +225,13 @@ function prepareBoundHostedModels(
     nodeId: binding.probe.conversation.nodeId,
     ...(binding.workspaceId === undefined ? {} : { workspaceId: binding.workspaceId }),
     ...(sessionId === undefined ? {} : { sessionId }),
+    ...(includeConnectors
+      ? {
+          scene: 'HOSTED' as const,
+          conversationId: binding.probe.conversation.id,
+          templateId: binding.probe.conversation.templateId
+        }
+      : {}),
     models: input.models,
     ...(input.marAgentRuntimeModels === undefined
       ? {}
@@ -234,6 +258,9 @@ export async function hostedRuntimeModels(input: {
   readonly nodeId: string;
   readonly workspaceId?: string;
   readonly sessionId?: string;
+  readonly scene?: import('@myagentroam/protocol').ConnectorScene;
+  readonly conversationId?: string;
+  readonly templateId?: string;
   readonly selectedModelId?: string;
   readonly models: Pick<MarAgentModelService, 'runtimeConfigurationsForUser' | 'runtimeForUser'>;
   readonly marAgentRuntimeModels?: Pick<MarAgentRuntimeModelService, 'prepare'>;
@@ -241,6 +268,7 @@ export async function hostedRuntimeModels(input: {
   readonly searchBackendAvailable?: boolean;
   readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
   readonly runtimeScopeId?: string;
+  readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
   readonly model?: MarAgentRuntimeModelConfiguration;
   readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
 }> {
@@ -251,6 +279,11 @@ export async function hostedRuntimeModels(input: {
       nodeId: input.nodeId,
       workspaceId: input.workspaceId,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      ...(input.scene === undefined ? {} : { scene: input.scene }),
+      // Only a bound message can prepare hosted connectors. Creation, switching and Watch are catalog operations.
+      connectorsEnabled: input.scene === 'HOSTED',
+      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+      ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
       ...(input.selectedModelId === undefined ? {} : { selectedModelId: input.selectedModelId })
     });
     return {
@@ -258,6 +291,7 @@ export async function hostedRuntimeModels(input: {
         ? {}
         : { searchBackendAvailable: input.searchBackendAvailable }),
       runtimeScopeId: prepared.runtimeScopeId,
+      ...(prepared.connectors === undefined ? {} : { connectors: prepared.connectors }),
       ...(prepared.compact === undefined ? {} : { compact: prepared.compact }),
       ...(prepared.model === undefined ? {} : { model: prepared.model }),
       modelCatalog: prepared.models
@@ -283,6 +317,7 @@ export function prepareHostedRuntimeResources(runtime: {
   readonly searchBackendAvailable?: boolean;
   readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
   readonly runtimeScopeId?: string;
+  readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
   readonly model?: MarAgentRuntimeModelConfiguration;
   readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
 }): PreparedExecution {
@@ -295,6 +330,7 @@ export function prepareHostedRuntimeResources(runtime: {
     },
     ...(runtime.searchBackendAvailable === undefined
       ? {}
-      : { dispatchHints: { searchBackendAvailable: runtime.searchBackendAvailable } })
+      : { dispatchHints: { searchBackendAvailable: runtime.searchBackendAvailable } }),
+    ...(runtime.connectors === undefined ? {} : { connectors: [...runtime.connectors] })
   };
 }

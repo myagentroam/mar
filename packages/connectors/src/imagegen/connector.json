@@ -1,0 +1,115 @@
+{
+  "id": "imagegen",
+  "name": "connectors.imagegen.name",
+  "version": "1.0.2",
+  "configVersion": 1,
+  "manifestVersion": 1,
+  "runtimeApiVersion": 1,
+  "entry": "entry.mjs",
+  "scenes": ["RUN", "PLAN", "HOSTED"],
+  "tools": ["openai_imagegen", "ark_imagegen"],
+  "skills": [{ "name": "imagegen", "requiredTools": [] }],
+  "credentials": {
+    "apiKey": { "type": "API_KEY", "field": "apiKey" },
+    "codex": { "type": "CODEX_OAUTH", "field": "credentialId" },
+    "proxy": { "type": "SOCKS5_URL", "field": "socks5Url" }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "oneOf": [
+      {
+        "required": ["provider", "authType", "modelId", "apiKey"],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "OPENAI",
+            "x-labelKey": "connectors.fields.provider"
+          },
+          "authType": {
+            "type": "string",
+            "const": "API_KEY",
+            "x-labelKey": "connectors.fields.authType"
+          },
+          "modelId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-labelKey": "connectors.fields.model"
+          },
+          "apiKey": {
+            "type": "string",
+            "writeOnly": true,
+            "minLength": 1,
+            "x-labelKey": "connectors.fields.apiKey"
+          },
+          "socks5Url": {
+            "type": "string",
+            "format": "socks5-url",
+            "writeOnly": true,
+            "x-labelKey": "connectors.fields.socks5Url"
+          }
+        }
+      },
+      {
+        "required": ["provider", "authType", "modelId", "credentialId"],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "OPENAI",
+            "x-labelKey": "connectors.fields.provider"
+          },
+          "authType": {
+            "type": "string",
+            "const": "CODEX_OAUTH",
+            "x-labelKey": "connectors.fields.authType"
+          },
+          "modelId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-labelKey": "connectors.fields.model"
+          },
+          "credentialId": {
+            "type": "string",
+            "format": "codex-credential",
+            "x-labelKey": "connectors.fields.codexCredential"
+          }
+        }
+      },
+      {
+        "required": ["provider", "modelId", "url", "apiKey"],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "BYTED_ARK",
+            "x-labelKey": "connectors.fields.provider"
+          },
+          "modelId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-labelKey": "connectors.fields.model"
+          },
+          "url": {
+            "type": "string",
+            "format": "ark-url",
+            "x-labelKey": "connectors.fields.endpoint"
+          },
+          "apiKey": {
+            "type": "string",
+            "writeOnly": true,
+            "minLength": 1,
+            "x-labelKey": "connectors.fields.apiKey"
+          },
+          "socks5Url": {
+            "type": "string",
+            "format": "socks5-url",
+            "writeOnly": true,
+            "x-labelKey": "connectors.fields.socks5Url"
+          }
+        }
+      }
+    ]
+  }
+}

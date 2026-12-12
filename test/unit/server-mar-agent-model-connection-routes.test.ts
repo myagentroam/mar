@@ -75,49 +75,6 @@ describe('Server MAR Agent model connection route', () => {
   });
 });
 
-describe('Server image model connection route', () => {
-  it('returns only the targeted proxy with private no-store caching', async () => {
-    const fixture = routeFixture();
-    const app = Fastify();
-    try {
-      registerMarAgentModelRoutes({ app, ...fixture });
-      const response = await app.inject({
-        url: '/api/admin/mar-agent/image-generation/image-1/connection',
-        headers
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.headers['cache-control']).toBe('private, no-store');
-      expect(response.json()).toEqual({ details: { socks5Url } });
-      expect(fixture.imageGeneration.connectionDetails).toHaveBeenCalledWith(7, 'image-1');
-      expect(fixture.imageGeneration.get).not.toHaveBeenCalled();
-    } finally {
-      await app.close();
-    }
-  });
-
-  it.each([
-    ['IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED', 403],
-    ['IMAGE_MODEL_NOT_FOUND', 404]
-  ])('returns %s without connection data', async (code, status) => {
-    const fixture = routeFixture();
-    fixture.imageGeneration.connectionDetails.mockRejectedValueOnce(new Error(code));
-    const app = Fastify();
-    try {
-      registerMarAgentModelRoutes({ app, ...fixture });
-      const url = '/api/admin/mar-agent/image-generation/image-1/connection';
-      expect((await app.inject({ url })).statusCode).toBe(401);
-      expect(fixture.imageGeneration.connectionDetails).not.toHaveBeenCalled();
-      const response = await app.inject({ url, headers });
-      expect(response.statusCode).toBe(status);
-      expect(response.headers['cache-control']).toBe('private, no-store');
-      expect(response.json()).toMatchObject({ error: { code } });
-      expect(response.json()).not.toHaveProperty('details');
-    } finally {
-      await app.close();
-    }
-  });
-});
-
 function routeFixture() {
   const database = {
     findCurrentUserSession: vi.fn(() => ({
@@ -142,11 +99,6 @@ function routeFixture() {
   return {
     database,
     models,
-    imageGeneration: {
-      get: vi.fn(async () => []),
-      update: vi.fn(async () => []),
-      connectionDetails: vi.fn(async () => ({ socks5Url }))
-    },
     runtimeModels,
     nodeControl,
     authorizeNodeRequest: vi.fn()

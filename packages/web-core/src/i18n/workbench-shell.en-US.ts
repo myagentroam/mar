@@ -102,6 +102,10 @@ export const workbenchShellEnUS = {
     automation: {
       webhookCopyGithub: 'Copy GitHub URL',
       webhookCopyGitlab: 'Copy GitLab URL',
+      webhookContext: 'Attach event context',
+      webhookContextExample: 'Event context example',
+      webhookContextHint:
+        'Only event identifiers are attached, not the request body.\nGitHub example (shortened SHA):\nEvent: pull_request.synchronize\nRepository: myagentroam/mar\nPull request: #128\nHead SHA: 3676eb11…',
       webhookEnabled: 'Enable Webhook',
       webhookOwnerOnly: 'Only the current owner with workspace access can manage Secrets.',
       webhookSaveFirst:

@@ -1185,19 +1185,6 @@ describe('MAR Agent managed run projection', () => {
     ).run.bind(controller);
     const firstModel = runtimeTicketModel('scope-1', 'ticket-1');
     const secondModel = runtimeTicketModel('scope-2', 'ticket-2');
-    for (const model of [firstModel, secondModel]) {
-      Object.assign(model, {
-        imageGeneration: {
-          provider: 'CODEX',
-          config: { modelId: 'gpt-image-2' },
-          imageModelId: 'gpt-image-2',
-          generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
-          editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
-          httpVersion: '1.1',
-          credential: model.credential
-        }
-      });
-    }
     const input = {
       sessionId: 'native-session',
       input: 'continue',
@@ -1244,7 +1231,6 @@ describe('MAR Agent managed run projection', () => {
       invalidate: vi.fn(),
       close: vi.fn(async () => undefined)
     };
-    const rejectedImageProvider = { ...rejectedProvider, close: vi.fn(async () => undefined) };
     const replacementModels: import('../../src/runner/mar-agent/runtime-model-factory.js').MarAgentRuntimeModel[] =
       [
         {
@@ -1253,15 +1239,6 @@ describe('MAR Agent managed run projection', () => {
           protocol: 'OPENAI_RESPONSES',
           baseUrl: 'https://models.example.test/v1',
           credentialProvider: rejectedProvider,
-          imageGeneration: {
-            provider: 'CODEX',
-            config: {},
-            imageModelId: 'gpt-image-2',
-            generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
-            editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
-            httpVersion: '1.1',
-            credentialProvider: rejectedImageProvider
-          },
           modelId: 'gpt-5.6',
           contextWindowTokens: 200_000,
           maxOutputTokens: 4_096,
@@ -1380,7 +1357,6 @@ describe('MAR Agent managed run projection', () => {
 
     expect(reconfigureModels).toHaveBeenCalledOnce();
     expect(rejectedProvider.close).toHaveBeenCalledOnce();
-    expect(rejectedImageProvider.close).toHaveBeenCalledOnce();
     await controller.dispose();
     expect(dispose).toHaveBeenCalledOnce();
   });
@@ -1611,13 +1587,6 @@ describe('MAR Agent managed run projection', () => {
       let finishCreateAgent: (() => void) | undefined;
       const createAgentGate = new Promise<void>((resolve) => (finishCreateAgent = resolve));
       const dispose = vi.fn();
-      const imageProvider = {
-        acquire: vi.fn(async () => {
-          throw new Error('unused');
-        }),
-        invalidate: vi.fn(),
-        close: vi.fn(async () => undefined)
-      };
       const factory = new MarAgentRuntimeModelFactory({
         resolve: async () => {
           throw new Error('unused');
@@ -1693,19 +1662,7 @@ describe('MAR Agent managed run projection', () => {
         {
           createAgent,
           modelFactory: {
-            create: (configurations, context) =>
-              factory.create(configurations, context).map((model) => ({
-                ...model,
-                imageGeneration: {
-                  provider: 'BYTED_ARK',
-                  config: {},
-                  imageModelId: 'test-image',
-                  generateEndpoint: 'https://example.test/images/generations',
-                  editEndpoint: 'https://example.test/images/generations',
-                  httpVersion: '1.1' as const,
-                  credentialProvider: imageProvider
-                }
-              }))
+            create: (configurations, context) => factory.create(configurations, context)
           }
         }
       );
@@ -1759,7 +1716,6 @@ describe('MAR Agent managed run projection', () => {
       finishCreateAgent?.();
       await Promise.all([releasePromise, runPromise]);
       expect(dispose).toHaveBeenCalledTimes(1);
-      expect(imageProvider.close).toHaveBeenCalledTimes(1);
       if (operation === 'releaseSession') await controller.dispose();
     }
   );

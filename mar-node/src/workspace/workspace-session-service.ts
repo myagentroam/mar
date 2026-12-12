@@ -6,6 +6,7 @@ import { settleWithin } from '../session/runner-native-session-parsers.js';
 const WATCH_INTERVAL_MS = 30_000;
 const CACHE_TTL_MS = 15_000;
 const SEARCH_DISCOVERY_BUDGET_MS = 5_000;
+const QUICK_OPEN_PREVIEW_MS = 250;
 
 export interface WorkspaceSessionServiceOptions {
   discover: (
@@ -35,7 +36,9 @@ export class WorkspaceSessionService {
   private readonly cacheGenerations = new Map<string, symbol>();
   private readonly initialReads = new Map<string, Promise<readonly NodeAgentSession[]>>();
   private readonly incompleteDiscoveries = new Set<string>();
-  private readonly partialDiscoveries = new Set<string>();
+  // Presence marks incomplete coverage. The deadline only throttles incremental
+  // title queries: ordinary refreshes and fresh history searches may retry now.
+  private readonly partialDiscoveries = new Map<string, number>();
   private readonly staleDiscoveries = new Set<string>();
 
   private readonly sessionWatchTimers = new Map<string, NodeJS.Timeout>();
@@ -81,19 +84,48 @@ export class WorkspaceSessionService {
   /** Search needs coverage status, not the early snapshot used to render the catalog. */
   async searchSnapshot(
     workspaceId: string,
-    mode: 'start' | 'continue' = 'start'
+    mode: 'start' | 'continue' | 'quick-open' | 'quick-open-settle' = 'start'
   ): Promise<{
     sessions: readonly NodeAgentSession[];
     partial: boolean;
+    pending?: true;
   }> {
     if (!this.accepting) throw new Error('NODE_STOPPED');
+    // The follow-up may race completion, failure or invalidation. It can join an
+    // existing read or use its published result, but must never start a scan.
+    const settling = mode === 'quick-open-settle';
+    if (settling && !this.sessionCacheReads.has(workspaceId)) {
+      const cached = this.sessionCache.get(workspaceId);
+      return {
+        sessions: cached?.sessions ?? [],
+        partial:
+          !cached || cached.expiresAt <= Date.now() || this.partialDiscoveries.has(workspaceId)
+      };
+    }
+    if (
+      mode === 'quick-open' &&
+      !this.sessionCacheReads.has(workspaceId) &&
+      (this.partialDiscoveries.get(workspaceId) ?? 0) > Date.now()
+    )
+      return { sessions: this.cachedSnapshot(workspaceId), partial: true };
     try {
       const read = this.readCache(workspaceId, 'complete', mode === 'start');
       const generation = this.cacheGenerations.get(workspaceId);
-      const sessions = await settleWithin(read, SEARCH_DISCOVERY_BUDGET_MS);
+      // Split the existing wait budget only for interactive title searches.
+      const budget =
+        mode === 'quick-open'
+          ? QUICK_OPEN_PREVIEW_MS
+          : settling
+            ? SEARCH_DISCOVERY_BUDGET_MS - QUICK_OPEN_PREVIEW_MS
+            : SEARCH_DISCOVERY_BUDGET_MS;
+      const sessions = await settleWithin(read, budget);
       // An invalidated read cannot borrow the replacement generation's coverage.
-      if (sessions !== undefined && this.cacheGenerations.get(workspaceId) === generation)
-        return { sessions, partial: this.partialDiscoveries.has(workspaceId) };
+      if (this.cacheGenerations.get(workspaceId) === generation) {
+        if (sessions !== undefined)
+          return { sessions, partial: this.partialDiscoveries.has(workspaceId) };
+        if (mode === 'quick-open' && this.sessionCacheReads.has(workspaceId))
+          return { sessions: this.cachedSnapshot(workspaceId), partial: true, pending: true };
+      }
     } catch {
       // A Runner can fail discovery after another Runner has published a usable batch.
     }
@@ -203,7 +235,7 @@ export class WorkspaceSessionService {
           if (this.cacheGenerations.get(workspaceId) === generation) {
             // Cold discovery has settled; a coverage failure is only a search concern now.
             this.incompleteDiscoveries.delete(workspaceId);
-            if (incomplete) this.partialDiscoveries.add(workspaceId);
+            if (incomplete) this.partialDiscoveries.set(workspaceId, Date.now() + CACHE_TTL_MS);
             else this.partialDiscoveries.delete(workspaceId);
           }
           const previous = this.sessionCache.get(workspaceId)?.sessions;
@@ -218,6 +250,7 @@ export class WorkspaceSessionService {
           rejectInitial(error);
           if (!signal.aborted && this.cacheGenerations.get(workspaceId) === generation) {
             nodeLog('native.session.discovery.failed', { workspaceId });
+            this.partialDiscoveries.set(workspaceId, Date.now() + CACHE_TTL_MS);
             const partial = this.sessionCache.get(workspaceId);
             if (partial !== undefined)
               this.sessionCache.set(workspaceId, { ...partial, expiresAt: 0 });
@@ -230,7 +263,11 @@ export class WorkspaceSessionService {
           if (this.sessionCacheReads.get(workspaceId) === read) {
             this.sessionCacheReads.delete(workspaceId);
             // Events during discovery require a trailing refresh, even if its result is unchanged.
-            if (this.staleDiscoveries.delete(workspaceId)) notifyCompletion = true;
+            if (this.staleDiscoveries.delete(workspaceId)) {
+              if (this.partialDiscoveries.has(workspaceId))
+                this.partialDiscoveries.set(workspaceId, 0);
+              notifyCompletion = true;
+            }
           }
           if (this.initialReads.get(workspaceId) === initial) this.initialReads.delete(workspaceId);
           if (
@@ -279,6 +316,7 @@ export class WorkspaceSessionService {
   }
 
   markCacheStale(workspaceId: string): void {
+    if (this.partialDiscoveries.has(workspaceId)) this.partialDiscoveries.set(workspaceId, 0);
     const cached = this.sessionCache.get(workspaceId);
     if (cached !== undefined) this.sessionCache.set(workspaceId, { ...cached, expiresAt: 0 });
     if (this.sessionCacheReads.has(workspaceId)) this.staleDiscoveries.add(workspaceId);

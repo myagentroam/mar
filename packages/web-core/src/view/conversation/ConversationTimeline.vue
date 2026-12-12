@@ -45,7 +45,8 @@ import {
   conversationWorkProcessProjection,
   conversationWorkProcessVisibleBlocks,
   conversationFileChangeResultBlocks,
-  nextConversationRenderItemCount
+  nextConversationRenderItemCount,
+  type ConversationProcessBlock
 } from '../../util/conversation-work-process.js';
 import RunnerApprovalCard from './RunnerApprovalCard.vue';
 import type { ComposerAttachmentFile, RunPerformance } from '@myagentroam/protocol';
@@ -88,6 +89,7 @@ import { userInputOtherAnswerId } from '../../service/conversation-user-input-se
 import { absoluteMessageTime } from '../../util/conversation-presentation.js';
 import type { AgentRun } from '../../model/workbench.js';
 import {
+  conversationActivityState,
   completedStepDuration,
   completedConversationDurations
 } from '../../util/conversation-activity.js';
@@ -265,10 +267,6 @@ const processMetadata = computed(
     ).metadataBlocks
 );
 const processViews = new Map<string, InstanceType<typeof ConversationWorkProcess>>();
-function setProcessView(id: string, instance: Element | ComponentPublicInstance | null): void {
-  if (instance) processViews.set(id, instance as InstanceType<typeof ConversationWorkProcess>);
-  else processViews.delete(id);
-}
 const copiedMessage = ref<string>();
 const copyResetTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -664,6 +662,43 @@ const performanceBlockId = computed(
       .at(-1)?.id
 );
 
+// The most recent process can already be sealed while the Run streams a reply.
+const responseSince = computed(() => {
+  const performance = props.performance;
+  if (!synchronized.value || performance?.lastVisibleResponseAt === undefined) return;
+  const run = props.runs?.find((candidate) => candidate.id === performance.runId);
+  if (run?.status !== 'RUNNING' || conversationActivityState(run, props.turns) !== 'running')
+    return;
+  return performance.lastVisibleResponseAt ?? run.startedAt ?? undefined;
+});
+
+// Only real process groups own disclosure state. Plain entries and round footers
+// use a native section so restoring a timeline does not mount transitions for them.
+function processBindings(block: ConversationProcessBlock) {
+  if (!block.groupId) return;
+  const showPerformance = block.id === performanceBlockId.value;
+  const historyHit =
+    props.historyAnchor &&
+    block.entries.some(({ turn, displayItem }) =>
+      displayItem.type === 'item'
+        ? isHistoryHit(turn, displayItem.item.id)
+        : displayItem.id === collaborationHitGroup.value
+    );
+  return {
+    ref(instance: Element | ComponentPublicInstance | null) {
+      if (instance)
+        processViews.set(block.id, instance as InstanceType<typeof ConversationWorkProcess>);
+      else processViews.delete(block.id);
+    },
+    block,
+    synchronized: synchronized.value,
+    retainKnownActivity: props.retainKnownActivity ?? false,
+    performance: showPerformance ? props.performance : undefined,
+    responseSince: showPerformance ? responseSince.value : undefined,
+    historyHitId: historyHit ? props.historyAnchor?.itemId : undefined
+  };
+}
+
 function stepDuration(item: ConversationItem): string | undefined {
   const duration = completedStepDuration(item);
   return duration === undefined
@@ -689,24 +724,11 @@ function stepDuration(item: ConversationItem): string | undefined {
       :context-key="props.turns[0]?.sessionId"
       @copy="emit('copy', $event, () => {})"
     />
-    <ConversationWorkProcess
+    <component
       v-for="block in processBlocks"
+      :is="block.groupId ? ConversationWorkProcess : 'section'"
       :key="block.id"
-      :ref="(instance) => setProcessView(block.id, instance)"
-      :block="block"
-      :synchronized="synchronized"
-      :retain-known-activity="retainKnownActivity"
-      :performance="block.id === performanceBlockId ? performance : undefined"
-      :history-hit-id="
-        historyAnchor &&
-        block.entries.some(({ turn, displayItem }) =>
-          displayItem.type === 'item'
-            ? isHistoryHit(turn, displayItem.item.id)
-            : displayItem.id === collaborationHitGroup
-        )
-          ? historyAnchor.itemId
-          : undefined
-      "
+      v-bind="processBindings(block)"
       class="conversation-turn"
     >
       <article
@@ -1701,7 +1723,7 @@ function stepDuration(item: ConversationItem): string | undefined {
       <p v-if="block.footerTurnId" class="conversation-run-duration">
         {{ runDurations.get(block.footerTurnId) }}
       </p>
-    </ConversationWorkProcess>
+    </component>
   </div>
 </template>
 
@@ -1782,7 +1804,10 @@ function stepDuration(item: ConversationItem): string | undefined {
 .conversation-turn {
   display: grid;
   min-width: 0;
-  gap: 0;
+}
+
+.conversation-turn:not(.is-group) {
+  gap: var(--conversation-record-gap);
 }
 
 .conversation-turn:not(.is-group):has(.assistant_message:last-child) + .conversation-turn.is-group {

@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # Conversations, Tools, and Notifications
@@ -15,7 +15,9 @@ A fragment such as `#test-results` without a file path jumps within the current 
 
 In Agent replies, `mermaid`, `math`, and `ui4a/tsx` fences display as soon as a preview can render, without a loading placeholder or waiting for the reply to finish. If a streaming update cannot render yet, the last working preview stays visible. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Hover over a preview or focus its copy button to copy its source from the top right. The copy button stays visible on touch screens. You can also copy the whole reply. If a preview fails, the code remains visible.
 
-Use `ui4a/tsx` (or `ui/tsx`) for an interactive React preview, such as a calculator, a filter, or a chart with adjustable inputs. Controls affect only the current preview. Preview code cannot call conversation or workspace functions. Older `vega-lite` fences stay available as source code; ordinary `jsx` and `tsx` examples do not execute.
+Use `ui4a/tsx` (or `ui/tsx`) for an interactive React preview, such as a calculator, a filter, or a chart with adjustable inputs. Each preview has its own control state. Older `vega-lite` fences stay available as source code; ordinary `jsx` and `tsx` examples do not execute.
+
+**Use interactive previews only when you trust both the work environment and model replies.** In Work, shared sessions, Chat and standalone previews, generated code runs automatically with the privileges of the current page, including while streaming and when reopening history. Previews share a runtime for faster loading. Shadow DOM scopes styles, not permissions: code can access page content, browser storage and same-origin resources.
 
 Select the play icon to the left of Copy on a Mermaid or React fence to preview it in a new tab. The tab shows a snapshot of the fence, and React controls start fresh without affecting the original reply.
 
@@ -104,6 +106,8 @@ Rolling back a steer message added during a MAR Agent run preserves ordinary mes
 ## Live performance
 
 A session segment heading shows available **Latency** and **TPS** after its duration. Hover, focus, or tap the trailing **Info** icon for details; there is no separate bottom-right entry or message-card Info. Labels remain English in both interface languages, separated by `·`: the first line contains `Latency` and `TPS`; the second contains `Input`, `Output`, and `Cache Hit Rate`. All four Agents report usage for one model request, not a turn or session total. Input includes cached tokens. Cache Hit Rate is that request’s cache-read tokens divided by total input, shown to one decimal place. The second line appears when usage arrives. Unknown fields show `—`, not confirmed zero; known zero input shows a 0.0% hit rate.
+
+While a Run is active, `Last Visible Response` shows the time since visible progress such as text, reasoning, command output, or a tool result. Before the first response, `Waiting for First Response` counts from the start of the Run. This line is hidden while awaiting approval or an answer, when disconnected, and after the Run ends. A long gap does not necessarily mean the model is stuck.
 
 Latency measures input or the most recent batch of Tool Results to the first valid model response, excluding observed client-tool execution and approval waits. MAR Agent measures it at the SDK model-request boundary. Claude Code, Codex, and OpenCode observations include Agent runtime, IPC, and network overhead. TPS uses final output tokens from that request. [MAR Agent](../runners/mar-agent.md) uses end-to-end model request time, counting positive durations under one second as one second. The other three use their observed generation intervals. None estimate from text length or an entire tool chain, or claim pure server-side inference speed.
 

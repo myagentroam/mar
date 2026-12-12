@@ -2,114 +2,74 @@ import type { FileHandle } from 'node:fs/promises';
 import type { NavigationTagRecord } from './navigation-target-validator.js';
 
 const MAX_TAG_LINE_BYTES = 16 * 1024;
-const READ_BLOCK_BYTES = 4096;
+/** Query-local byte window for binary probes and adjacent equal-name rows. Only
+ * complete lines are decoded, so a window boundary cannot split a UTF-8 tag. */
+export class TagReader {
+  private readonly buffer: Buffer;
+  private start = 0;
+  private end = 0;
 
-export async function firstTagOffset(
-  handle: FileHandle,
-  size: number,
-  symbol: string
-): Promise<number> {
-  let low = 0;
-  let high = size;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    const start = await findTagLineStart(handle, middle);
-    if (start === undefined) {
-      high = middle;
-      continue;
-    }
-    const line = await readTagLine(handle, start, size);
-    if (line === undefined) {
-      high = middle;
-      continue;
-    }
-    const tag = parseTag(line.text);
-    if (tag === undefined || compareTagNames(tag.name, symbol) < 0) low = line.nextOffset;
-    else high = line.start;
+  constructor(
+    private readonly handle: FileHandle,
+    private readonly size: number
+  ) {
+    this.buffer = Buffer.allocUnsafe(Math.min(size, 2 * (MAX_TAG_LINE_BYTES + 1)));
   }
-  return low;
-}
 
-async function findTagLineStart(handle: FileHandle, offset: number): Promise<number | undefined> {
-  let cursor = offset;
-  let scanned = 0;
-  while (cursor > 0 && scanned < MAX_TAG_LINE_BYTES) {
-    const start = Math.max(0, cursor - Math.min(READ_BLOCK_BYTES, MAX_TAG_LINE_BYTES - scanned));
-    const chunk = Buffer.alloc(cursor - start);
-    const { bytesRead } = await handle.read(chunk, 0, chunk.length, start);
-    if (bytesRead === 0) return undefined;
-    const newline = chunk.subarray(0, bytesRead).lastIndexOf(0x0a);
-    if (newline >= 0) return start + newline + 1;
-    cursor = start;
-    scanned += bytesRead;
-  }
-  return cursor === 0 ? 0 : undefined;
-}
-
-export async function readTagLine(
-  handle: FileHandle,
-  offset: number,
-  size: number
-): Promise<
-  { readonly start: number; readonly nextOffset: number; readonly text: string } | undefined
-> {
-  if (offset >= size) return undefined;
-  let start = offset;
-  if (start > 0) {
-    const before = Buffer.alloc(1);
-    await handle.read(before, 0, 1, start - 1);
-    if (before[0] !== 0x0a) {
-      const aligned = await findNewline(handle, start, size, MAX_TAG_LINE_BYTES);
-      if (aligned === undefined) return undefined;
-      start = aligned + 1;
+  async firstOffset(symbol: string): Promise<number> {
+    let low = 0;
+    let high = this.size;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      const line = await this.lineAt(middle);
+      if (!line) {
+        high = middle;
+        continue;
+      }
+      const tag = parseTag(line.text);
+      if (!tag || compareTagNames(tag.name, symbol) < 0) low = line.nextOffset;
+      else high = line.start;
     }
+    return low;
   }
-  if (start >= size) return undefined;
-  const bytes: Buffer[] = [];
-  let total = 0;
-  let cursor = start;
-  while (cursor < size && total <= MAX_TAG_LINE_BYTES) {
-    const chunk = Buffer.alloc(Math.min(READ_BLOCK_BYTES, size - cursor));
-    const { bytesRead } = await handle.read(chunk, 0, chunk.length, cursor);
-    if (bytesRead === 0) break;
-    const content = chunk.subarray(0, bytesRead);
-    const newline = content.indexOf(0x0a);
-    const part = newline >= 0 ? content.subarray(0, newline) : content;
-    total += part.length;
-    if (total > MAX_TAG_LINE_BYTES) return undefined;
-    bytes.push(part);
-    if (newline >= 0) {
-      // Windows Ctags writes CRLF; the CR is not part of the last tag field.
-      const text = Buffer.concat(bytes, total).toString('utf8');
-      return {
-        start,
-        nextOffset: cursor + newline + 1,
-        text: text.endsWith('\r') ? text.slice(0, -1) : text
-      };
-    }
-    cursor += bytesRead;
-  }
-  return undefined;
-}
 
-async function findNewline(
-  handle: FileHandle,
-  offset: number,
-  size: number,
-  limit: number
-): Promise<number | undefined> {
-  let cursor = offset;
-  let remaining = limit;
-  while (cursor < size && remaining > 0) {
-    const chunk = Buffer.alloc(Math.min(READ_BLOCK_BYTES, size - cursor, remaining));
-    const { bytesRead } = await handle.read(chunk, 0, chunk.length, cursor);
-    if (bytesRead === 0) return undefined;
-    const newline = chunk.subarray(0, bytesRead).indexOf(0x0a);
-    if (newline >= 0) return cursor + newline;
-    cursor += bytesRead;
-    remaining -= bytesRead;
+  private bufferedLine(offset: number) {
+    if (offset < this.start || offset >= this.end) return undefined;
+    const content = this.buffer.subarray(0, this.end - this.start);
+    const index = offset - this.start;
+    const start = content.subarray(0, index).lastIndexOf(0x0a) + 1;
+    if (start === 0 && this.start !== 0) return undefined;
+    const newline = content.indexOf(0x0a, index);
+    if (newline < 0 || newline - start > MAX_TAG_LINE_BYTES) return undefined;
+    const end = content[newline - 1] === 0x0d ? newline - 1 : newline;
+    return {
+      start: this.start + start,
+      nextOffset: this.start + newline + 1,
+      text: content.toString('utf8', start, end)
+    };
   }
-  return undefined;
+
+  async lineAt(offset: number) {
+    const hit = this.bufferedLine(offset);
+    if (hit || offset >= this.size) return hit;
+    this.start = Math.max(
+      0,
+      Math.min(offset - MAX_TAG_LINE_BYTES - 1, this.size - this.buffer.length)
+    );
+    this.end = this.start;
+    while (this.end - this.start < this.buffer.length) {
+      const used = this.end - this.start;
+      const { bytesRead } = await this.handle.read(
+        this.buffer,
+        used,
+        this.buffer.length - used,
+        this.end
+      );
+      if (bytesRead === 0) break;
+      this.end += bytesRead;
+    }
+    return this.bufferedLine(offset);
+  }
 }
 
 export function parseTag(text: string): NavigationTagRecord | undefined {

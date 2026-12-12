@@ -3,6 +3,7 @@ import {
   CORE_MYSQL_SCHEMA,
   CORE_MYSQL_SCHEMA_V9,
   CORE_MYSQL_SCHEMA_V17,
+  validateMysqlConnectorReferences,
   validateMysqlSessionShareReferences
 } from '@myagentroam/server-core/mysql-schema';
 import { projectCredentialDocument } from '@myagentroam/server-core/credential-document';
@@ -46,13 +47,26 @@ const resourceGrantV6 = ENTERPRISE_MYSQL_SCHEMA_V4.resource_grants!.replace(
     '`grant_scope_organization_id` bigint unsigned DEFAULT NULL',
     '`grant_scope_organization_id` bigint unsigned NOT NULL'
   );
+const resourceGrantV10 = resourceGrantV6
+  .replace(
+    "enum('NODE','WORKSPACE','MODEL','IMAGE_MODEL','TEMPLATE')",
+    "enum('NODE','WORKSPACE','MODEL','CONNECTOR','TEMPLATE')"
+  )
+  .replaceAll('image_model_id', 'connector_id')
+  .replaceAll('image_model_idx', 'connector_idx')
+  .replaceAll('image_model_fk', 'connector_fk')
+  .replaceAll("'IMAGE_MODEL'", "'CONNECTOR'");
 
 export const ENTERPRISE_MYSQL_SCHEMA_V6: MysqlSchema = {
   ...ENTERPRISE_MYSQL_SCHEMA_V4,
   resource_grants: resourceGrantV6
 };
+export const ENTERPRISE_MYSQL_SCHEMA_V10: MysqlSchema = {
+  ...ENTERPRISE_MYSQL_SCHEMA_V6,
+  resource_grants: resourceGrantV10
+};
 export const ENTERPRISE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
-  ...ENTERPRISE_MYSQL_SCHEMA_V6
+  ...ENTERPRISE_MYSQL_SCHEMA_V10
 });
 export const ENTERPRISE_MYSQL_BASELINE_VERSION = 4;
 const dataMigrationName = 'root_organization_scope_data';
@@ -117,8 +131,96 @@ export const ENTERPRISE_MYSQL_MIGRATIONS = [
     checksum: createHash('sha256').update('remove_server_managed_node:v1').digest('hex'),
     minimumCoreVersion: 19,
     up: removeServerManagedNode
+  },
+  {
+    version: 10,
+    name: 'connector_resource_grants',
+    checksum: createHash('sha256').update(resourceGrantV10).digest('hex'),
+    minimumCoreVersion: 52,
+    up: migrateConnectorGrantSchema
   }
 ] as const;
+
+async function migrateConnectorGrantSchema(connection: MysqlMigrationConnection): Promise<void> {
+  const [columns] = (await connection.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants'`
+  )) as [readonly Record<string, unknown>[], unknown];
+  const present = new Set(columns.map((row) => String(row['COLUMN_NAME'])));
+  if (!present.has('id')) throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+  const [checks] = (await connection.execute(
+    `SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
+     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants' AND CONSTRAINT_TYPE='CHECK'`
+  )) as [readonly Record<string, unknown>[], unknown];
+  if (checks.some((row) => String(row['CONSTRAINT_NAME']) === 'resource_grants_exact_resource'))
+    await connection.execute(
+      'ALTER TABLE resource_grants DROP CHECK resource_grants_exact_resource'
+    );
+
+  const [typeRows] = (await connection.execute(
+    `SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants' AND COLUMN_NAME='resource_type'`
+  )) as [readonly Record<string, unknown>[], unknown];
+  const columnType = String(typeRows[0]?.['COLUMN_TYPE'] ?? '');
+  if (columnType.includes("'IMAGE_MODEL'") && !columnType.includes("'CONNECTOR'"))
+    await connection.execute(
+      "ALTER TABLE resource_grants MODIFY resource_type enum('NODE','WORKSPACE','MODEL','IMAGE_MODEL','CONNECTOR','TEMPLATE') NOT NULL"
+    );
+
+  if (!present.has('connector_id'))
+    await connection.execute(
+      'ALTER TABLE resource_grants ADD COLUMN connector_id varchar(128) DEFAULT NULL AFTER model_id'
+    );
+  if (present.has('image_model_id'))
+    await connection.execute(
+      `UPDATE resource_grants SET connector_id=image_model_id,
+         resource_type='CONNECTOR',resource_key=CONCAT('CONNECTOR:',image_model_id)
+       WHERE resource_type='IMAGE_MODEL'`
+    );
+  const [indexes] = (await connection.execute(
+    `SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants'`
+  )) as [readonly Record<string, unknown>[], unknown];
+  const indexNames = new Set(indexes.map((row) => String(row['INDEX_NAME'])));
+  if (indexNames.has('resource_grants_image_model_idx'))
+    await connection.execute(
+      'ALTER TABLE resource_grants DROP INDEX resource_grants_image_model_idx'
+    );
+  const [foreignKeys] = (await connection.execute(
+    `SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS
+     WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants'`
+  )) as [readonly Record<string, unknown>[], unknown];
+  for (const row of foreignKeys)
+    if (String(row['CONSTRAINT_NAME']) === 'resource_grants_image_model_fk')
+      await connection.execute(
+        'ALTER TABLE resource_grants DROP FOREIGN KEY resource_grants_image_model_fk'
+      );
+  if (present.has('image_model_id'))
+    await connection.execute('ALTER TABLE resource_grants DROP COLUMN image_model_id');
+  if (!indexNames.has('resource_grants_connector_idx'))
+    await connection.execute(
+      'ALTER TABLE resource_grants ADD KEY resource_grants_connector_idx (connector_id)'
+    );
+  await connection.execute(
+    "ALTER TABLE resource_grants MODIFY resource_type enum('NODE','WORKSPACE','MODEL','CONNECTOR','TEMPLATE') NOT NULL"
+  );
+  const exactResource = resourceGrantV10.match(
+    /CONSTRAINT `resource_grants_exact_resource` CHECK \([\s\S]*?\)(?=\n\))/u
+  )?.[0];
+  if (!exactResource) throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+  const [finalChecks] = (await connection.execute(
+    `SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
+     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants' AND CONSTRAINT_TYPE='CHECK'`
+  )) as [readonly Record<string, unknown>[], unknown];
+  if (
+    !finalChecks.some((row) => String(row['CONSTRAINT_NAME']) === 'resource_grants_exact_resource')
+  )
+    await connection.execute(`ALTER TABLE resource_grants ADD ${exactResource}`);
+  await validateMysqlSchema(
+    connection,
+    mysqlSchemaWithoutForeignKeys({ resource_grants: resourceGrantV10 })
+  );
+}
 
 async function removeServerManagedNode(connection: MysqlMigrationConnection): Promise<void> {
   const [rows] = (await connection.execute(
@@ -333,9 +435,10 @@ export async function validateEnterpriseMysqlDatabase(
 ): Promise<void> {
   await validateMysqlSchema(connection, CORE_MYSQL_SCHEMA);
   await validateMysqlSchema(connection, ENTERPRISE_MYSQL_SCHEMA);
-  await validateMysqlReferences(connection, ENTERPRISE_MYSQL_SCHEMA_V6);
+  await validateMysqlReferences(connection, ENTERPRISE_MYSQL_SCHEMA_V10);
   await validateMysqlReferences(connection, CORE_MYSQL_SCHEMA_V17);
   await validateMysqlSessionShareReferences(connection);
+  await validateMysqlConnectorReferences(connection);
   await assertMysqlNoForeignKeys(connection);
   for (const { table, column } of organizationReferences) {
     const [rows] = await connection.query(
@@ -346,4 +449,11 @@ export async function validateEnterpriseMysqlDatabase(
     if (!Array.isArray(rows) || rows.length !== 0)
       throw new Error('SERVER_DATABASE_ORGANIZATION_REFERENCE_INVALID');
   }
+  const [connectorOrphans] = await connection.query(
+    `SELECT 1 AS orphan FROM resource_grants grant_record
+     LEFT JOIN mar_agent_image_models instance ON instance.id=grant_record.connector_id
+     WHERE grant_record.resource_type='CONNECTOR' AND instance.id IS NULL LIMIT 1`
+  );
+  if (!Array.isArray(connectorOrphans) || connectorOrphans.length !== 0)
+    throw new Error('SERVER_DATABASE_CONNECTOR_REFERENCE_INVALID');
 }

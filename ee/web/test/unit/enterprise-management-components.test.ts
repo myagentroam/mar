@@ -6,6 +6,7 @@ import { renderToString } from 'vue/server-renderer';
 import { createResourceHostingService } from '../../src/service/resource-hosting-service.js';
 import ResourceGrantExtension from '../../src/view/settings/ResourceGrantExtension.vue?unit-render';
 import ModelGrantExtension from '../../src/view/settings/ModelGrantExtension.vue?unit-render';
+import ConnectorGrantExtension from '../../src/view/settings/ConnectorGrantExtension.vue?unit-render';
 import EnvironmentSecretManager from '../../src/view/settings/EnvironmentSecretManager.vue?unit-render';
 import OAuthManagementPage from '../../src/view/settings/OAuthManagementPage.vue?unit-render';
 import EnterpriseNodeDetails from '../../src/view/settings/NodeDetailsDialogs.vue?unit-render';
@@ -193,8 +194,10 @@ describe('Enterprise management components', () => {
         await trigger(view.findAll('MarDialog')[0]!, 'onUpdate:modelValue', false);
         const tabs = view.findAll('MarTabPane').map((node) => node.props['name']);
         expect(tabs).toEqual(
-          expect.arrayContaining(['modelOrder', 'models', 'codexCredentials', 'imageGeneration'])
+          expect.arrayContaining(['modelOrder', 'models', 'codexCredentials', 'connectors'])
         );
+        expect(tabs).not.toContain('imageGeneration');
+        expect(tabs.includes('compact')).toBe(role === 'ADMIN');
         await trigger(button(view, i18n.global.t('marAgentModels.add')), 'onClick');
         const ownership = view
           .findAll('div')
@@ -533,6 +536,59 @@ describe('Enterprise management components', () => {
           targetOrganizationId: 3
         })
       });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('warns about raw script credentials only for SCRIPT-capable connector grants', async () => {
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/api/resource-grants?')) return { grants: [] };
+      if (path === '/api/resource-grants' && init?.method === 'POST') return {};
+      if (path === '/api/organizations') return { organizations };
+      if (path === '/api/enterprise/users') return { users: [] };
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    const exposed = ref<{
+      open: (instance: never, scriptCapability?: boolean) => Promise<void>;
+    }>();
+    const view = renderComponent(
+      defineComponent({
+        setup: () => () =>
+          h(ConnectorGrantExtension, {
+            ref: exposed,
+            request: request as never,
+            writable: true
+          })
+      })
+    );
+    const instance = {
+      id: 'connector-1',
+      packageId: 'imagegen',
+      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 3 }
+    } as never;
+    try {
+      await exposed.value!.open(instance, true);
+      await flushComponent();
+      expect(textContent(view.root)).toContain('Credential handles are not a security sandbox');
+      expect(request).toHaveBeenCalledWith(
+        '/api/resource-grants?resourceType=CONNECTOR&connectorId=connector-1'
+      );
+      await trigger(view.findAll('MarCascader')[0]!, 'onUpdate:modelValue', 3);
+      await trigger(button(view, 'Grant Access'), 'onClick');
+      await flushComponent();
+      expect(request).toHaveBeenCalledWith('/api/resource-grants', {
+        method: 'POST',
+        body: JSON.stringify({
+          resourceType: 'CONNECTOR',
+          connectorId: 'connector-1',
+          targetType: 'ORGANIZATION',
+          targetOrganizationId: 3
+        })
+      });
+      await exposed.value!.open(instance, false);
+      await flushComponent();
+      expect(textContent(view.root)).not.toContain('Credential handles are not a security sandbox');
     } finally {
       view.unmount();
     }

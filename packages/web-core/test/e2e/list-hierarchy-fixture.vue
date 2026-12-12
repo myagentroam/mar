@@ -67,6 +67,17 @@ const sessions: Session[] = ['Review first', 'Review second'].map((id) => ({
   runner: 'mar-agent',
   externalSessionId: id
 }));
+// A selected Session can be retained after switching groups or Workspaces.
+const quickSessions: Session[] = [
+  ...sessions,
+  {
+    id: 'Review retained child',
+    workspaceId: 'workspace',
+    runner: 'mar-agent',
+    sessionGroup: 'CHILD'
+  },
+  { id: 'Review other workspace', workspaceId: 'other', runner: 'mar-agent' }
+];
 const runs: RecentRun[] = sessions.map((session, index) => ({
   nodeId: 'node',
   runId: session.id,
@@ -182,12 +193,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     <QuickOpenDialog
       v-if="view === 'quick' && open"
       :open="open"
-      :node-id="undefined"
-      :workspace-id="undefined"
+      node-id="node"
+      workspace-id="workspace"
+      session-group="MAIN"
       :files-ready="false"
       :symbols-ready="false"
       :nodes="[]"
-      :sessions="sessions"
+      :sessions="quickSessions"
       :session-title="(session) => session.id"
       :open-session="
         async (id) => {

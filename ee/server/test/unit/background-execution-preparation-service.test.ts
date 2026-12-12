@@ -5,7 +5,21 @@ function fixture(searchBackendAvailable?: () => boolean) {
   const authorize = vi.fn(async () => true);
   const resolve = vi.fn(async () => ({ FRESH: 'current', MAR_USERNAME: 'member' }));
   const getInstructions = vi.fn(async () => ({ text: 'personal' }));
-  const prepareModel = vi.fn(async () => ({ runtimeScopeId: 'scope', models: [] }));
+  const prepareModel = vi.fn(async () => ({
+    runtimeScopeId: 'scope',
+    models: [],
+    connectors: [
+      {
+        packageId: 'imagegen',
+        instanceId: 'image',
+        configVersion: 1,
+        bindingRevision: 2,
+        version: '1.0.0',
+        config: {},
+        scenes: ['RUN' as const]
+      }
+    ]
+  }));
   const issue = vi.fn(() => ({
     scopeId: '11111111-1111-4111-8111-111111111111',
     token: 'usage-token'
@@ -80,6 +94,7 @@ describe('background execution preparation', () => {
     const execution = await f.service.prepare('node', f.request);
     const schedule = await f.service.prepareSchedule('node', f.schedule);
     expect(schedule).toEqual(execution);
+    expect(execution.connectors).toMatchObject([{ instanceId: 'image', bindingRevision: 2 }]);
     expect(execution).toMatchObject({
       secretEnvironment: { FRESH: 'current', MAR_USERNAME: '' },
       personalInstructions: { text: 'personal' },

@@ -67,7 +67,15 @@ describe('Shared workbench lifecycle', () => {
         'clearNewSessionAttachments',
         'releaseRunImagePreviews'
       ]);
-      expect(document.removeEventListener.mock.calls).toEqual(document.addEventListener.mock.calls);
+      // Passive is a registration option. Removal matches the event, listener and capture flag.
+      const activity = document.addEventListener.mock.calls.slice(1);
+      expect(activity.map(([name]) => name)).toEqual(['pointerdown', 'keydown', 'wheel', 'click']);
+      for (const [, , options] of activity)
+        expect(options).toEqual({ capture: true, passive: true });
+      expect(document.removeEventListener.mock.calls).toEqual([
+        ['visibilitychange', options.handleSessionWatchVisibility],
+        ...activity.map(([name, listener]) => [name, listener, true])
+      ]);
       expect(window.removeEventListener.mock.calls).toEqual(window.addEventListener.mock.calls);
       const selection = hooks.watchers.find((entry) => entry.source === options.selectedSessionId)!;
       calls.length = 0;

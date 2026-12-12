@@ -1,6 +1,9 @@
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
 import type { ResolvedMcpServer } from '../mcp/model.js';
+import type { PreparedConnector } from '@myagentroam/protocol';
+import type { ConnectorBindingIdentity } from '../runner/contracts.js';
+import type { ConnectorVersionReference } from '../connectors/sync.js';
 
 export interface HostedConversationRuntimeEvent {
   readonly kind: 'RUN' | 'ITEM' | 'DELTA';
@@ -25,6 +28,7 @@ export interface HostedConversationRuntimeHandle {
     readonly clientMessageId: string;
     readonly modelId?: string;
     readonly runtimeScopeId?: string;
+    readonly connectorBindings?: readonly ConnectorBindingIdentity[];
   }) => Promise<import('@myagentroam/agent').SteerResult>;
   readonly run: HostedConversationRuntimeRun;
   /** Resolves with the durable SDK title independently of the Run's terminal result. */
@@ -74,6 +78,9 @@ export interface HostedConversationRuntimeRunInput {
   readonly searchBackendAvailable?: boolean;
   readonly onModelUsage?: import('@myagentroam/agent').ModelUsageObserver;
   readonly compact?: unknown;
+  readonly connectors?: readonly PreparedConnector[];
+  /** Node-local admission refs; never serialized into protocol/history. */
+  readonly connectorReferences?: readonly ConnectorVersionReference[];
   readonly conversationId: string;
   readonly sessionId: string;
   readonly clientMessageId: string;

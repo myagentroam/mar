@@ -77,7 +77,7 @@ export function registerResourceGrantRoutes(input: {
       nodeId?: string;
       workspaceId?: string;
       modelId?: string;
-      imageModelId?: string;
+      connectorId?: string;
       templateId?: string;
     };
   }>('/api/resource-grants', async (request, reply) => {
@@ -104,7 +104,7 @@ export function registerResourceGrantRoutes(input: {
       nodeId?: unknown;
       workspaceId?: unknown;
       modelId?: unknown;
-      imageModelId?: unknown;
+      connectorId?: unknown;
       templateId?: unknown;
       targetType?: unknown;
       targetUserId?: unknown;
@@ -164,11 +164,11 @@ function resourceQuery(input: {
   readonly nodeId?: unknown;
   readonly workspaceId?: unknown;
   readonly modelId?: unknown;
-  readonly imageModelId?: unknown;
+  readonly connectorId?: unknown;
   readonly templateId?: unknown;
 }):
   | {
-      readonly resourceType: 'NODE' | 'WORKSPACE' | 'MODEL' | 'IMAGE_MODEL' | 'TEMPLATE';
+      readonly resourceType: 'NODE' | 'WORKSPACE' | 'MODEL' | 'CONNECTOR' | 'TEMPLATE';
       readonly resourceId: string;
       readonly workspaceId: string | null;
     }
@@ -180,7 +180,7 @@ function resourceQuery(input: {
     input.nodeId === undefined &&
     input.workspaceId === undefined &&
     input.modelId === undefined &&
-    input.imageModelId === undefined
+    input.connectorId === undefined
   ) {
     return {
       resourceType: input.resourceType,
@@ -195,7 +195,7 @@ function resourceQuery(input: {
     input.nodeId === undefined &&
     input.workspaceId === undefined &&
     input.templateId === undefined &&
-    input.imageModelId === undefined
+    input.connectorId === undefined
   ) {
     return {
       resourceType: input.resourceType,
@@ -204,9 +204,9 @@ function resourceQuery(input: {
     };
   }
   if (
-    input.resourceType === 'IMAGE_MODEL' &&
-    typeof input.imageModelId === 'string' &&
-    input.imageModelId.length > 0 &&
+    input.resourceType === 'CONNECTOR' &&
+    typeof input.connectorId === 'string' &&
+    input.connectorId.length > 0 &&
     input.nodeId === undefined &&
     input.workspaceId === undefined &&
     input.modelId === undefined &&
@@ -214,7 +214,7 @@ function resourceQuery(input: {
   ) {
     return {
       resourceType: input.resourceType,
-      resourceId: input.imageModelId,
+      resourceId: input.connectorId,
       workspaceId: null
     };
   }
@@ -223,7 +223,7 @@ function resourceQuery(input: {
     typeof input.nodeId !== 'string' ||
     input.nodeId.length === 0 ||
     input.modelId !== undefined ||
-    input.imageModelId !== undefined ||
+    input.connectorId !== undefined ||
     input.templateId !== undefined ||
     (input.resourceType === 'WORKSPACE' &&
       (typeof input.workspaceId !== 'string' || input.workspaceId.length === 0))

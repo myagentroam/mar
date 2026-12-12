@@ -10,6 +10,6 @@ import { supportsSymbolNavigationPath } from './symbol-matcher.js';
  * document anchors rather than code definitions.
  */
 export function contributesDeclarations(path: string): boolean {
-  if (path.toLowerCase().endsWith('.md') || path.toLowerCase().endsWith('.markdown')) return false;
+  if (/\.(?:md|markdown)$/iu.test(path)) return false;
   return supportsSymbolNavigationPath(path);
 }

@@ -350,6 +350,26 @@ export function createWorkbenchSessionWatchController(options: {
     );
   }
 
+  // Runtime observations cover the whole Run, even when the history page omits a Segment.
+  // Replay its content without rolling the snapshot's response clock back.
+  let performanceSnapshotSequence: number | undefined;
+  function applyRealtime(event: WorkbenchLiveEvent): void {
+    if (
+      event.category === 'conversation' &&
+      performanceSnapshotSequence !== undefined &&
+      event.sequence <= performanceSnapshotSequence
+    ) {
+      const payload = conversationPayload(event.payload);
+      if (payload?.performance !== undefined) return;
+      if (payload?.visibleResponse !== undefined) {
+        const { visibleResponse: _covered, ...content } = payload;
+        options.applyEvent?.({ ...event, payload: content });
+        return;
+      }
+    }
+    options.applyEvent?.(event);
+  }
+
   function handleEvent(value: unknown): boolean {
     if (typeof value !== 'object' || value === null) return false;
     const event = value as Record<string, unknown>;
@@ -403,7 +423,7 @@ export function createWorkbenchSessionWatchController(options: {
             generation: event.nodeGeneration,
             predecessor: previous
           });
-        else options.applyEvent?.(projected);
+        else applyRealtime(projected);
       }
       return true;
     }
@@ -426,6 +446,8 @@ export function createWorkbenchSessionWatchController(options: {
     const page = parseConversationSegmentPage(payload) ?? segmentPageAsTurnPage(payload);
     nodeGeneration ??= event.nodeGeneration;
     failureRetries = 0;
+    if (initial || runtimeSnapshot)
+      performanceSnapshotSequence = runtimeSnapshot?.sequence as number | undefined;
     if (runtimeSnapshot !== undefined) {
       options.applyEvent?.({
         nodeId: event.nodeId as string,
@@ -525,7 +547,7 @@ export function createWorkbenchSessionWatchController(options: {
           const payload = conversationPayload(realtime.payload);
           const content = conversationPayload(payload?.item ?? payload?.delta);
           if (typeof content?.segmentId === 'string') {
-            if (!snapshotIds.has(content.segmentId)) options.applyEvent?.(realtime);
+            if (!snapshotIds.has(content.segmentId)) applyRealtime(realtime);
             continue;
           }
           // A bounded initial covers only its own Segments. Reapply the rest as targeted
@@ -538,7 +560,7 @@ export function createWorkbenchSessionWatchController(options: {
             options.applyEvent?.({ ...realtime, payload: { sessionId, segments: uncovered } });
           continue;
         }
-        options.applyEvent?.(realtime);
+        applyRealtime(realtime);
       }
       pending.resolve();
       return true;

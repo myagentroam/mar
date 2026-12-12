@@ -24,6 +24,9 @@ export function createWorkbenchPerformanceService(options: {
       current.value = {
         ...(current.value?.runId === parsed.data.runId ? current.value : {}),
         runId: parsed.data.runId,
+        ...(parsed.data.lastVisibleResponseAt === undefined
+          ? {}
+          : { lastVisibleResponseAt: parsed.data.lastVisibleResponseAt }),
         ...(parsed.data.latencyMs === undefined ? {} : { latencyMs: parsed.data.latencyMs }),
         ...(parsed.data.tokensPerSecond === undefined
           ? {}

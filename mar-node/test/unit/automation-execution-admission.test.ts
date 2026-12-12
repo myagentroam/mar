@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AutomationDispatch } from '@myagentroam/protocol';
+import type { AutomationDispatch, AutomationPrepare } from '@myagentroam/protocol';
 import { AutomationExecutionAdmission } from '../../src/application/automation-execution-admission.js';
 import type { ScheduledExecutionService } from '../../src/application/scheduled-execution-service.js';
 import { NodeDatabase } from '../../src/database.js';
@@ -25,7 +25,7 @@ function fixture(database: NodeDatabase) {
     modelId: 'model'
   } as NodeAgentSession;
   const release = vi.fn();
-  const prepare = vi.fn(async () => ({ secretEnvironment: {} }));
+  const prepare = vi.fn(async (_request: AutomationPrepare) => ({ secretEnvironment: {} }));
   const permit = vi.fn(async () => {});
   const authorize = vi.fn<ScheduledExecutionService['prepare']>(async (_task, resolve) => {
     await resolve({ runner: 'mar-agent', sessionId: 'session', modelId: 'model' });
@@ -86,6 +86,81 @@ describe('Node automation execution admission', () => {
     expect(admission.fence(f.dispatch.executionId)).toEqual(expected);
     expect(f.release).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    'admits existing-session Webhooks in arrival order even when the first prepare stalls (fails: %s)',
+    async (fails) => {
+      const f = fixture(database);
+      const first = f.dispatch;
+      const second = { ...first, executionId: randomUUID(), taskId: randomUUID() };
+      const cancelled = { ...first, executionId: randomUUID() };
+      const independent: AutomationDispatch = {
+        ...first,
+        executionId: randomUUID(),
+        target: { kind: 'existing', sessionId: 'independent', runner: 'mar-agent' }
+      };
+      const prepared: string[] = [];
+      const accepted: string[] = [];
+      const preparing = Promise.withResolvers<void>();
+      const firstPreparation = Promise.withResolvers<void>();
+      const firstAfterAdmission = Promise.withResolvers<void>();
+      f.options.prepare.mockImplementation(async ({ executionId }) => {
+        prepared.push(executionId);
+        if (executionId === first.executionId) {
+          preparing.resolve();
+          await firstPreparation.promise;
+          if (fails) throw new Error('PREPARATION_FAILED');
+        }
+        return { secretEnvironment: {} };
+      });
+      f.submit.mockImplementation(async (_task, id, _context, begin, _webhook, check) => {
+        await check!.permit();
+        check!.check(f.session);
+        begin();
+        accepted.push(id);
+        const receipt = { queueItemId: randomUUID() };
+        check!.accepted(receipt);
+        if (id === first.executionId) await firstAfterAdmission.promise;
+        return receipt;
+      });
+      const admission = new AutomationExecutionAdmission(f.options);
+      const signal = new AbortController().signal;
+      const controller = new AbortController();
+      const firstResult = admission.execute(first, signal);
+      await preparing.promise;
+      const cancelledWhileWaiting = vi.fn();
+      const cancelledResult = expect(admission.execute(cancelled, controller.signal))
+        .rejects.toThrow('CANCELLED')
+        .then(cancelledWhileWaiting);
+      controller.abort(new Error('CANCELLED'));
+      const secondResult = cancelledResult.then(() => admission.execute(second, signal));
+      try {
+        await expect(admission.execute(independent, signal)).resolves.toMatchObject({
+          state: 'QUEUED'
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(cancelledWhileWaiting).toHaveBeenCalledOnce();
+        expect(prepared).toEqual([first.executionId, independent.executionId]);
+        expect(accepted).toEqual([independent.executionId]);
+        const firstFailure = fails
+          ? expect(firstResult).rejects.toThrow('PREPARATION_FAILED')
+          : undefined;
+        firstPreparation.resolve();
+        await firstFailure;
+        await cancelledResult;
+        await expect(secondResult).resolves.toMatchObject({ state: 'QUEUED' });
+        expect(accepted).toEqual([
+          independent.executionId,
+          ...(fails ? [] : [first.executionId]),
+          second.executionId
+        ]);
+      } finally {
+        firstPreparation.resolve();
+        firstAfterAdmission.resolve();
+        await Promise.allSettled([firstResult, cancelledResult, secondResult]);
+      }
+    }
+  );
 
   it.each([false, true])(
     're-enters admission after cancellation and honors fencing (%s)',

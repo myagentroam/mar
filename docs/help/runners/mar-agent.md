@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # 配置和使用 MAR Agent
@@ -205,23 +205,51 @@ Web 工具由 Node 宿主按本次执行注入，不是 Agent SDK 的内置网�
 
 Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏览器不可用时检查服务账号的缓存与 Linux 系统库，详见[安装与注册 Node](../deployment/node-installation.md#web-fetch-浏览器准备)。
 
-## 图片生成配置与使用
+## 连接器配置与图片生成
 
-### 配置图片模型
+在 **管理 → MAR Agent 模型 → 连接器管理** 配置 Server 内置连接器。ImageGen、VoiceASR 和 VoiceTTS 分别最多配置一个实例；实例可属于个人或组织。组织实例由有权管理员管理，并通过连接器授权授予使用权。脚本连接器获授权后，凭据句柄并非安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。连接器配置与 MAR Agent 文本模型、OAuth 凭据目录、Compact、Skill 安装及 MCP 配置相互独立。
 
-每个用户都可在独立的“图片生成”Tab 添加、启停、编辑或删除自己的个人图片模型；组织图片模型由有权管理员维护和授权。
+创建或编辑实例时按页面提供的字段配置参数和凭据。只写入的秘密不会在读取页面时回显；编辑时留空表示保留原值，清除可选代理字段需使用对应的清除操作。可分别设置“允许使用”和“默认开启”；默认开启不代替个人或组织实例的授权。
 
-选择“调整排序”后拖动排序手柄改变优先级，点击“保存排序”后生效；“取消”会恢复原顺序，排序期间不编辑其他配置。
+**ImageGen** 使用 OpenAI API Key、Codex OAuth 或火山方舟 Ark 三者之一。OpenAI API Key 与 Ark 可配置 SOCKS5 代理；Ark 还需提供有效的图片生成接口 URL，修改该 URL 时必须重新输入 API Key。Codex OAuth 选择已登记的 Codex 凭据。切换认证类型会丢弃不适用分支的草稿；不能同时配置多个 ImageGen Provider。
 
-**OpenAI** 图片模型提供两种认证方式：选 **Codex OAuth** 使用已有 Codex OAuth 凭据；选 **API Key** 使用 OpenAI API Key 访问官方 Images API。两种方式都需填写支持的图片模型 ID，与会话的文本模型配置独立。API Key 方式可选 `socks5://[username:password@]host:port`；代理从执行 Node 连接，失败不回退直连。编辑有管理权限的图片模型时，已保存的代理地址会直接显示在代理输入框中；清空地址并保存即可直连。已保存的 API Key 不回显，编辑时留空即可保留。旧 Node 会跳过 API Key 方式；Codex OAuth 不受影响。
+在 Node 或 Workspace 详情中，可对有权管理且可用的实例选择“继承”“开启”或“关闭”。Workspace 继承 Node 设置；Node 与 Workspace 覆盖只影响对应目标，不修改实例参数或授权。页面同时显示最终开关、来源及 Node 同步状态。显式关闭可覆盖默认开启；连接器被管理者禁用、未授权或目标 Node 不兼容/未同步时仍不可执行。
 
-**火山方舟**需填写 API Key、模型 ID 和完整的图片生成接口 URL（文生图及编辑共用）。URL 无默认值，使用 HTTPS，不包含认证信息、查询参数或片段。保存后不回显 Key，编辑留空保留。
-
-### 请求生成或编辑图片
-
-每个 Run 按顺序选首个已启用且当前用户和 Node 可用的图片模型；全部不可用时仍可进行文本任务。配置变化从下一 Run 生效，请求失败不会切换供应商。两种 OpenAI 认证方式共用 `openai_imagegen`；火山方舟使用 `ark_imagegen`。它们共用内置 `imagegen` Skill，只有根 Agent 能使用当前选中的工具和该工具支持的参数。你可直接请求生成或编辑图片，无需安装 Skill，也无需指定工具名。Agent 仅在你请求或明确授权时执行，指引按需加载，不提供额外 CLI 或凭据备用流程。
+运行准备按用户授权、目标范围和覆盖解析每个连接器；同一连接器若多个来源在最具体的开启层冲突，不会猜测使用哪份配置。目标连接器不可用或工具调用失败时，不会改用另一个归属、Provider 或 API；其他可用连接器和文本任务仍可继续。ImageGen 的 `imagegen` Skill 提供使用指引，Agent 只在用户请求或明确授权时生成或编辑图片。
 
 每次生成或编辑只输出一张静态 PNG，不支持生成或编辑 GIF；已保存的 GIF 仍可查看。OpenAI 可请求透明背景，实际支持取决于模型。火山方舟固定输出一张 2K PNG，不支持组图。
+
+### 自定义 ZIP 与用户 API Key
+
+在 **设置 → 账号 → 用户 API Key** 创建一把 Key，按需勾选唯一的「连接器管理」权限（查看、上传、更新发布、修改配置和删除），设置有效期或长期使用。创建和轮换时仅显示一次，请保存到秘密管理器；轮换立即替换旧值，泄露时撤销。每把 Key 可操作本人当前有权管理的多个包，不能管理其他 Key、读取运行密钥或代替 Node 注册令牌。
+
+在 **连接器管理** 选归属，上传 ZIP 后即可看到待配置的实例。也可让 Agent 使用 HTTPS Server 地址 `MAR_SERVER` 和安全注入的 `MAR_USER_KEY`，不要把 Key 写入包、提示词或日志。将下列内容保存为 `connector.json`，在同一空目录打包：
+
+```json
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "configVersion": 1,
+  "manifestVersion": 1,
+  "runtimeApiVersion": 1,
+  "scenes": ["RUN"],
+  "scripts": [{ "name": "custom-hello", "file": "scripts/hello.sh" }]
+}
+```
+
+```sh
+mkdir -p scripts
+printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
+zip hello.zip connector.json scripts/hello.sh
+base="$MAR_SERVER/api/connectors/uploads"
+curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
+curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
+```
+
+默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。已有密钥或运行目标时，登录后核对新版代码并确认信任，无需重录密钥。使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。省略已有凭据字段表示保留，不提供读回，包括代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。确认来源和脚本后编辑配置、允许使用，在节点或工作区显式开启并等待同步。仅普通根会话可用；上传成功不代表已启用。
+
+ZIP 不超过 2 MiB、128 项、解压后 4 MiB，只放清单和声明文件。脚本和技能名以 `custom-` 开头，不允许宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。用命令句柄（示例 `NODE_CONNECTOR_CUSTOM_HELLO_HANDLE`）作 Bearer，对 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发 GET。同次执行其他命令也可能读到原始值，只启用可信代码。
 
 ## Code Mode 工具编排
 

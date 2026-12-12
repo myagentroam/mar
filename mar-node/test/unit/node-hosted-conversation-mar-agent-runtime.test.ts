@@ -33,8 +33,9 @@ describe('MAR Agent hosted conversation runtime', () => {
           type: 'input.committed'
         }
       ]);
+      const activeSession = session('session-1', sessionExecution);
       const hostedAgent = agent({
-        openSession: async () => session('session-1', sessionExecution)
+        openSession: async () => activeSession
       });
       hostedAgent.getSession.mockResolvedValueOnce({
         id: 'session-1',
@@ -83,6 +84,21 @@ describe('MAR Agent hosted conversation runtime', () => {
         webAccess: false
       });
       await started;
+      const steer = { prompt: 'next', modelText: 'next', clientMessageId: 'next' };
+      await expect(
+        handle.steer?.({
+          ...steer,
+          connectorBindings: [
+            { packageId: 'imagegen', version: '1.0.0', instanceId: 'new', bindingRevision: 1 }
+          ]
+        })
+      ).resolves.toEqual({ status: 'notAccepted' });
+      await expect(handle.steer?.({ ...steer, runtimeScopeId: 'other' })).resolves.toEqual({
+        status: 'notAccepted'
+      });
+      expect(activeSession.steer).not.toHaveBeenCalled();
+      await handle.steer?.(steer);
+      expect(activeSession.steer).toHaveBeenCalledOnce();
       expect(handle.cancel()).toBe(true);
       expect(generateTitle.mock.calls[0]![0].signal?.aborted).toBe(false);
       if (closing === 'shutdown') expect(handle.cancel('shutdown')).toBe(true);

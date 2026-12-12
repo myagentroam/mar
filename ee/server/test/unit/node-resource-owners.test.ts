@@ -126,6 +126,18 @@ describe('Node resource scope owner', () => {
     ]);
     expect(graph.runs).toEqual([]);
 
+    const hits = {
+      matches: [{ id: 'unpaged', workspaceId: 'other', title: 'Client fallback', runId: 'ignored' }]
+    };
+    expect(
+      projectRelayResources('session.list', { workspaceId: 'w', view: 'quick-open' }, hits)
+    ).toEqual({
+      sessions: [{ id: 'unpaged', workspaceId: 'w', complete: false }],
+      runs: [],
+      terminals: []
+    });
+    expect(projectRelayResources('session.list', { workspaceId: 'w' }, hits).sessions).toEqual([]);
+
     expect(
       projectRelayResources(
         'terminal.list',

@@ -10,6 +10,20 @@ import type { NodeWorkspace } from '../workspace/contracts.js';
 import type { NodeConversationTurn } from '../runtime-model.js';
 import type { NativeTranscriptImageAttachment } from '../native-transcript-model.js';
 import type { RunnerExecutionContext } from './execution-context.js';
+import type { ConnectorVersionReference } from '../connectors/sync.js';
+import type { ConnectorBindingIdentity } from '../connectors/version-reference.js';
+export type { ConnectorBindingIdentity } from '../connectors/version-reference.js';
+
+/** Node-local package leases travel to the Runner out of band from protocol payloads. */
+export const CONNECTOR_EXECUTION_RESOURCES = Symbol('connector-execution-resources');
+
+export interface ConnectorExecutionResources {
+  readonly references: readonly ConnectorVersionReference[];
+}
+
+export type ConnectorExecutionResourceCarrier = {
+  readonly [CONNECTOR_EXECUTION_RESOURCES]?: ConnectorExecutionResources;
+};
 
 export type RunnerExecutionStatus =
   'STARTING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED';
@@ -36,7 +50,9 @@ export interface RunnerSteerInput {
     readonly mimeType: string;
     readonly dataBase64: string;
   }[];
+  readonly connectorBindings?: readonly ConnectorBindingIdentity[];
 }
+
 export type RunnerSteerResult =
   | {
       readonly status: 'accepted';

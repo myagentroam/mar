@@ -16,7 +16,6 @@ import { HostedConversationRuns } from './hosted-conversation-runs.js';
 import { HostedConversationFileOperations } from './hosted-conversation-file-operations.js';
 import type {
   HostedConversationRuntimeEvent,
-  HostedConversationRuntimeHistoryPage,
   HostedConversationRuntime
 } from './runtime-contracts.js';
 export type {
@@ -74,6 +73,9 @@ import {
   hostedConversationWatchInputSchema,
   resolveMarAgentDefaultReasoningEffort,
   type ConversationFileProjection,
+  preparedConnectorsSchema,
+  type ConnectorScene,
+  type PreparedConnector,
   type ConversationTemplateSummary,
   type HostedConversationManifest,
   type MarAgentNodeModelSummary,
@@ -90,11 +92,17 @@ import type {
   HostedConversationPaths,
   HostedConversationStore
 } from './hosted-conversation-store.js';
+import type { ConnectorVersionReference } from '../connectors/sync.js';
+import { connectorReferencesMatch, connectorsForScene } from '../connectors/version-reference.js';
 
 const DEFAULT_HOSTED_CONVERSATION_TITLE = 'New conversation';
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface HostedConversationNodeServiceOptions {
+  readonly acquireConnectors?: (
+    connectors: readonly PreparedConnector[],
+    scene: ConnectorScene
+  ) => Promise<readonly ConnectorVersionReference[]>;
   readonly modelUsage?: (
     grant: import('@myagentroam/protocol').ModelUsageGrant,
     usage: import('@myagentroam/agent').ModelUsageObservation
@@ -453,10 +461,7 @@ export class HostedConversationNodeService {
       payload.userId,
       input.conversationId,
       runtimeModels(payload.models),
-      payload.templateDeleted,
-      false,
-      undefined,
-      payload.sourceTemplateId
+      payload
     );
   }
 
@@ -483,20 +488,11 @@ export class HostedConversationNodeService {
     userId: number,
     conversationId: string,
     availableModels: readonly MarAgentRuntimeModelConfiguration[],
-    templateDeleted = false,
-    includeActiveHistoryMutation = false,
-    historyOverride?: HostedConversationRuntimeHistoryPage,
-    sourceTemplateId?: string
+    context: SnapshotContext = {},
+    includeActiveHistoryMutation = false
   ): Promise<unknown> {
     if (includeActiveHistoryMutation)
-      return this.readSnapshot(
-        userId,
-        conversationId,
-        availableModels,
-        templateDeleted,
-        historyOverride,
-        sourceTemplateId
-      );
+      return this.readSnapshot(userId, conversationId, availableModels, context);
     while (true) {
       const version = this.historyVersions.get(conversationId) ?? 0;
       const mutation = this.historyMutations.get(conversationId);
@@ -504,14 +500,7 @@ export class HostedConversationNodeService {
         await mutation.catch(() => undefined);
         continue;
       }
-      const snapshot = await this.readSnapshot(
-        userId,
-        conversationId,
-        availableModels,
-        templateDeleted,
-        undefined,
-        sourceTemplateId
-      );
+      const snapshot = await this.readSnapshot(userId, conversationId, availableModels, context);
       if (
         !this.historyMutations.has(conversationId) &&
         (this.historyVersions.get(conversationId) ?? 0) === version
@@ -524,9 +513,7 @@ export class HostedConversationNodeService {
     userId: number,
     conversationId: string,
     availableModels: readonly MarAgentRuntimeModelConfiguration[],
-    templateDeleted: boolean,
-    historyOverride?: HostedConversationRuntimeHistoryPage,
-    sourceTemplateId?: string
+    { templateDeleted, sourceTemplateId, ownerProbe }: SnapshotContext
   ): Promise<unknown> {
     let conversation = this.options.store.requireConversation(userId, conversationId);
     if (sourceTemplateId !== undefined && conversation.templateId !== sourceTemplateId)
@@ -569,15 +556,16 @@ export class HostedConversationNodeService {
         );
     }
     const paths = this.options.store.pathsForConversation(userId, conversation.id);
-    const history =
-      historyOverride ??
-      (await this.options.runtime.history({
-        conversationId: conversation.id,
-        sessionId: conversation.sessionId,
-        homeDirectory: paths.homeDirectory,
-        modelId: conversation.modelId,
-        limit: RECENT_HISTORY_TURN_LIMIT
-      }));
+    // The trusted probe still validates the owner and template, but never supplies page content.
+    const history = ownerProbe
+      ? { turns: [], nextCursor: null }
+      : await this.options.runtime.history({
+          conversationId: conversation.id,
+          sessionId: conversation.sessionId,
+          homeDirectory: paths.homeDirectory,
+          modelId: conversation.modelId,
+          limit: RECENT_HISTORY_TURN_LIMIT
+        });
     const current = this.options.store.requireConversation(userId, conversationId);
     if (current.templateId !== templateId || current.activeVersionId !== activeVersionId)
       throw new Error('HOSTED_CONVERSATION_TEMPLATE_CONFLICT');
@@ -590,7 +578,7 @@ export class HostedConversationNodeService {
       turns: history.turns,
       historyNextCursor: history.nextCursor,
       historyVersion: `${this.historyEpoch}:${this.historyVersions.get(conversationId) ?? 0}`,
-      files: this.options.store.listFiles(userId, conversation.id),
+      files: ownerProbe ? [] : this.options.store.listFiles(userId, conversation.id),
       models: models.map(modelSummary),
       error: null,
       snapshotSequence: 0
@@ -779,12 +767,31 @@ export class HostedConversationNodeService {
       payload.userId,
       input.conversationId,
       input.clientMessageId,
-      () => {
+      async () => {
         // Runs.admitMessage registers this promise in the same tick; rejecting here leaves no work.
         this.options.assertCanStartWork?.();
-        return input.deliveryIntent === 'REPLACE_CURRENT'
-          ? this.replaceCurrentMessage(payload, input)
-          : this.startMessage(payload, input);
+        const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED').filter(
+          (connector) => connector.packageId === 'imagegen'
+        );
+        if (connectors.length > 0 && this.options.acquireConnectors === undefined)
+          throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
+        const connectorReferences =
+          connectors.length === 0
+            ? []
+            : await this.options.acquireConnectors!(connectors, 'HOSTED');
+        if (!connectorReferencesMatch(connectors, connectorReferences)) {
+          await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
+          throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
+        }
+        const admittedPayload = { ...payload, connectors, connectorReferences };
+        try {
+          return input.deliveryIntent === 'REPLACE_CURRENT'
+            ? await this.replaceCurrentMessage(admittedPayload, input)
+            : await this.startMessage(admittedPayload, input);
+        } catch (error) {
+          await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
+          throw error;
+        }
       }
     );
   }
@@ -912,7 +919,7 @@ export class HostedConversationNodeService {
       payload.userId,
       conversation.id,
       runtimeModels(payload.models),
-      payload.templateDeleted,
+      payload,
       true
     );
     this.hostedWatch.publishSnapshot(conversation.id, snapshot);
@@ -1340,7 +1347,13 @@ export class HostedConversationNodeService {
   }
 }
 
-interface HostedRequestPayload {
+interface SnapshotContext {
+  readonly ownerProbe?: boolean;
+  readonly templateDeleted?: boolean;
+  readonly sourceTemplateId?: string;
+}
+
+interface HostedRequestPayload extends SnapshotContext {
   readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
@@ -1351,9 +1364,9 @@ interface HostedRequestPayload {
   readonly model?: unknown;
   readonly models?: unknown;
   readonly runtimeScopeId?: string;
+  readonly connectors?: readonly PreparedConnector[];
+  readonly connectorReferences?: readonly ConnectorVersionReference[];
   readonly sessionHash?: unknown;
-  readonly templateDeleted?: boolean;
-  readonly sourceTemplateId?: string;
 }
 
 function hostedRequest(raw: unknown): HostedRequestPayload {
@@ -1366,9 +1379,11 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __marAgentModels,
     __marAgentCompact,
     __marAgentRuntimeScopeId,
+    __marAgentConnectors,
     __searchBackendAvailable,
     __intelligentUi,
     __workspaceWatchSessionHash,
+    __hostedOwnerProbe,
     __templateDeleted,
     __sourceTemplateId,
     ...data
@@ -1379,6 +1394,10 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __requestUserId <= 0
   )
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
+  const connectors =
+    __marAgentConnectors === undefined
+      ? undefined
+      : preparedConnectorsSchema.parse(__marAgentConnectors);
   if (__templateDeleted !== undefined && __templateDeleted !== true)
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
   if (__searchBackendAvailable !== undefined && typeof __searchBackendAvailable !== 'boolean')
@@ -1395,6 +1414,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
   return {
     data,
+    ...(__hostedOwnerProbe === true ? { ownerProbe: true } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__searchBackendAvailable === undefined
       ? {}
@@ -1408,6 +1428,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     ...(__marAgentModel === undefined ? {} : { model: __marAgentModel }),
     ...(__marAgentModels === undefined ? {} : { models: __marAgentModels }),
     ...(__marAgentCompact === undefined ? {} : { compact: __marAgentCompact }),
+    ...(connectors === undefined ? {} : { connectors }),
     ...(__marAgentRuntimeScopeId === undefined ? {} : { runtimeScopeId: __marAgentRuntimeScopeId }),
     ...(__workspaceWatchSessionHash === undefined
       ? {}

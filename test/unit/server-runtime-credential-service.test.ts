@@ -40,6 +40,7 @@ function service(
     readonly key?: Buffer;
     readonly now?: () => number;
     readonly credentialId?: string;
+    readonly connectors?: ConstructorParameters<typeof RuntimeCredentialService>[0]['connectors'];
   } = {}
 ) {
   const resolveCredential = vi.fn(async () => ({
@@ -59,6 +60,7 @@ function service(
     readModel,
     canUseModel,
     canUseCredential,
+    ...(options.connectors === undefined ? {} : { connectors: options.connectors }),
     now: options.now ?? (() => NOW),
     nonce: (() => {
       let next = 0;
@@ -337,6 +339,137 @@ describe('Server MAR Agent runtime credential service', () => {
       })
     ).resolves.toMatchObject({ credential: { bearer: 'access-secret' } });
     expect(fixture.canUseCredential).toHaveBeenCalledTimes(2);
+  });
+
+  it('signs one static connector binding and rechecks it when resolving by name', async () => {
+    const resolveCredentialBinding = vi.fn(async (input: { type: 'API_KEY' | 'SOCKS5_URL' }) => ({
+      type: input.type,
+      value: 'static-key-secret'
+    }));
+    const assertCredentialBindingCurrent = vi.fn(async () => undefined);
+    const fixture = service({
+      connectors: { resolveCredentialBinding, assertCredentialBindingCurrent }
+    });
+    fixture.runtimeCredentials.activateNodeConnection('node-1');
+    const ticket = await fixture.runtimeCredentials.issueConnectorStaticCredential({
+      userId: 7,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      runtimeScopeId: 'scope-connector',
+      packageId: 'voice-asr',
+      packageVersion: '1.0.0',
+      instanceId: 'instance-1',
+      bindingRevision: 3,
+      name: 'apiKey',
+      type: 'API_KEY',
+      scene: 'RUN'
+    });
+    expect(assertCredentialBindingCurrent).not.toHaveBeenCalled();
+    await expect(
+      fixture.runtimeCredentials.resolveConnectorStaticCredential('node-1', {
+        name: 'apiKey',
+        ticket,
+        runtimeScopeId: 'scope-connector',
+        executionId: 'execution-1'
+      })
+    ).resolves.toEqual({ type: 'API_KEY', value: 'static-key-secret' });
+    expect(resolveCredentialBinding).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 7,
+        nodeId: 'node-1',
+        instanceId: 'instance-1',
+        bindingRevision: 3,
+        name: 'apiKey',
+        type: 'API_KEY',
+        scene: 'RUN'
+      })
+    );
+    await expect(
+      fixture.runtimeCredentials.resolveConnectorStaticCredential('node-1', {
+        name: 'proxy',
+        ticket,
+        runtimeScopeId: 'scope-connector',
+        executionId: 'execution-1'
+      })
+    ).rejects.toThrow('MAR_AGENT_RUNTIME_CREDENTIAL_TICKET_INVALID');
+  });
+
+  it('binds Codex connector tickets into the signature and rechecks binding before credential resolution', async () => {
+    const assertCredentialBindingCurrent = vi.fn(async () => undefined);
+    const fixture = service({
+      connectors: {
+        resolveCredentialBinding: vi.fn(),
+        assertCredentialBindingCurrent
+      }
+    });
+    fixture.runtimeCredentials.activateNodeConnection('node-1');
+    const ticket = await fixture.runtimeCredentials.issue({
+      userId: 7,
+      credentialId: 'credential-1',
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      runtimeScopeId: 'scope-codex-connector',
+      allowedModelIds: ['image-generation'],
+      purpose: 'IMAGE_GENERATION',
+      connector: {
+        instanceId: 'instance-1',
+        bindingRevision: 5,
+        scene: 'HOSTED',
+        conversationId: 'conversation-1',
+        templateId: 'template-1'
+      }
+    });
+    expect(ticket.connector).toEqual({
+      instanceId: 'instance-1',
+      bindingRevision: 5,
+      scene: 'HOSTED',
+      conversationId: 'conversation-1',
+      templateId: 'template-1'
+    });
+    expect(assertCredentialBindingCurrent).not.toHaveBeenCalled();
+    const result = await fixture.runtimeCredentials.resolve('node-1', {
+      ticket,
+      modelId: 'image-generation',
+      runtimeScopeId: 'scope-codex-connector',
+      executionId: 'execution-1',
+      reason: 'REQUEST'
+    });
+    expect(result).toHaveProperty('nextTicket.connector', ticket.connector);
+    expect(assertCredentialBindingCurrent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 7,
+        instanceId: 'instance-1',
+        bindingRevision: 5,
+        name: 'codex',
+        type: 'CODEX_OAUTH',
+        credentialId: 'credential-1',
+        scene: 'HOSTED',
+        conversationId: 'conversation-1',
+        templateId: 'template-1'
+      })
+    );
+    expect(assertCredentialBindingCurrent).toHaveBeenCalledTimes(2);
+    assertCredentialBindingCurrent.mockRejectedValueOnce(
+      new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE')
+    );
+    await expect(
+      fixture.runtimeCredentials.resolve('node-1', {
+        ticket,
+        modelId: 'image-generation',
+        runtimeScopeId: 'scope-codex-connector',
+        executionId: 'execution-1',
+        reason: 'REQUEST'
+      })
+    ).resolves.toMatchObject({ error: { code: 'CONNECTOR_CREDENTIAL_UNAVAILABLE' } });
+    await expect(
+      fixture.runtimeCredentials.resolve('node-1', {
+        ticket: { ...ticket, connector: { ...ticket.connector!, bindingRevision: 6 } },
+        modelId: 'image-generation',
+        runtimeScopeId: 'scope-codex-connector',
+        executionId: 'execution-1',
+        reason: 'REQUEST'
+      })
+    ).resolves.toMatchObject({ error: { code: 'MAR_AGENT_RUNTIME_CREDENTIAL_TICKET_INVALID' } });
   });
 
   it('keeps an unexpired 24-hour ticket across Server restart and Node reconnection, then rejects it after expiry', async () => {

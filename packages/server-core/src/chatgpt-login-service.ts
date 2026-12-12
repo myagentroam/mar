@@ -11,6 +11,7 @@ import {
   CODEX_MAX_CREDENTIALS as MAX_CREDENTIALS,
   normalizeCredentialName as normalizeName,
   type CredentialRecord,
+  type CredentialTransaction,
   type CredentialDocument
 } from './credential-document.js';
 import type { CredentialScopePolicy } from './credential-scope-policy.js';
@@ -65,7 +66,7 @@ export class ChatgptLoginService {
       headers: Record<string, string>
     ) => Promise<Response>,
     private readonly mutate: <T>(
-      fn: (document: CredentialDocument) => T | Promise<T>
+      fn: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>
     ) => Promise<T>,
     private readonly recordAudit: (
       userId: number,
@@ -270,7 +271,7 @@ export class ChatgptLoginService {
         })
       );
       if (currentStatus.status !== 'SUCCEEDED') throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
-      const saved = await this.mutate(async (document) => {
+      const saved = await this.mutate(async (document, connection) => {
         if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
           throw new Error('CHATGPT_LOGIN_EXPIRED');
         const index = document.credentials.findIndex((c) => c.id === candidate.id);
@@ -289,7 +290,11 @@ export class ChatgptLoginService {
           throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
         await this.scopes.assertActorCanSelectOwnership(attempt.actor.userId, candidate.ownership);
         if (existing && !sameOwnership(existing.ownership, candidate.ownership))
-          await this.scopes.assertCredentialScopeChangeAllowed(existing.id, candidate.ownership);
+          await this.scopes.assertCredentialScopeChangeAllowed(
+            existing.id,
+            candidate.ownership,
+            connection
+          );
         validateCommit?.();
         if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
           throw new Error('CHATGPT_LOGIN_EXPIRED');

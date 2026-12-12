@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MarAgentStoredModelConfiguration } from '../../packages/protocol/src/index.js';
+import type {
+  NodeCapabilities,
+  MarAgentStoredModelConfiguration
+} from '../../packages/protocol/src/index.js';
 import { MarAgentRuntimeModelService } from '../../ee/server/src/service/mar-agent-runtime-model-service.js';
 
 function model(
@@ -116,7 +119,7 @@ describe('Server MAR Agent runtime model service', () => {
         websocket: true,
         httpVersions: ['1.1', '2']
       }),
-      imageGeneration: { forUser: image },
+      connectors: { selectForExecution: image, forLegacyExecution: image },
       compact: { runtime: compact },
       id: () => 'completion-scope'
     });
@@ -162,8 +165,10 @@ describe('Server MAR Agent runtime model service', () => {
           model('static-model', { type: 'INLINE_API_KEY', value: 'text-key' })
         ])
       },
-      imageGeneration: {
-        forUser: vi.fn(async () => ({
+      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
+      connectors: {
+        selectForExecution: vi.fn(async () => []),
+        forLegacyExecution: vi.fn(async () => ({
           id: 'ark-image',
           name: 'Ark image',
           enabled: true,
@@ -172,7 +177,12 @@ describe('Server MAR Agent runtime model service', () => {
         }))
       },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1, contextGcWithThought: true }),
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1'],
+        contextGcWithThought: true
+      }),
       id: () => 'scope-1'
     });
     const result = await service.prepare({
@@ -217,8 +227,10 @@ describe('Server MAR Agent runtime model service', () => {
       models: {
         storedConfigurationsForUser: vi.fn(async () => values)
       },
-      imageGeneration: {
-        forUser: vi.fn(async () => ({
+      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
+      connectors: {
+        selectForExecution: vi.fn(async () => []),
+        forLegacyExecution: vi.fn(async () => ({
           id: 'image-1',
           name: 'Image',
           enabled: true,
@@ -303,7 +315,12 @@ describe('Server MAR Agent runtime model service', () => {
     const service = new MarAgentRuntimeModelService({
       models: { storedConfigurationsForUser: vi.fn(async () => [configured]) },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1, contextGcWithThought: true }),
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1'],
+        contextGcWithThought: true
+      }),
       id: () => 'scope-1'
     });
 
@@ -393,7 +410,7 @@ describe('Server MAR Agent runtime model service', () => {
         ])
       },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1 })
+      capability: () => ({ apiVersion: 1, websocket: true, httpVersions: ['1.1'] })
     });
 
     await expect(

@@ -4,6 +4,7 @@ import type {
   MarAgentModelSummary,
   MarAgentRuntimeModelConfiguration
 } from '@myagentroam/protocol';
+import type { ConnectorScene, PreparedConnector } from '@myagentroam/protocol';
 
 export type SessionRunNodeControl = Pick<
   WorkspaceNodeControl,
@@ -37,10 +38,15 @@ export interface MarAgentRuntimeModelService {
     workspaceId: string;
     sessionId?: string;
     selectedModelId: string;
+    scene?: ConnectorScene;
+    connectorsEnabled?: boolean;
+    conversationId?: string;
+    templateId?: string;
   }): Promise<{
     runtimeScopeId: string;
     model?: MarAgentRuntimeModelConfiguration;
     models: readonly MarAgentRuntimeModelConfiguration[];
     compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
+    connectors?: readonly PreparedConnector[];
   }>;
 }

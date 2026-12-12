@@ -4,7 +4,7 @@ import type {
   RunnerCommandState
 } from '@myagentroam/protocol';
 import type { RunnerSessionControl } from '../runner/contracts.js';
-import type { NodeAgentSession } from './contracts.js';
+import type { NativeSessionRecord, NodeAgentSession } from './contracts.js';
 import type { NodeDatabase } from '../database.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
 import type { CommandStateStore } from '../runner-command-engine.js';
@@ -39,7 +39,11 @@ interface SessionPresentationServiceOptions {
 export class SessionPresentationService {
   constructor(private readonly options: SessionPresentationServiceOptions) {}
 
-  present(session: NodeAgentSession): PresentedSession {
+  /** Resolve catalog fields without computing commands or Runner capabilities for search hits. */
+  catalogEntry(
+    session: NodeAgentSession,
+    records?: ReadonlyMap<string, NativeSessionRecord>
+  ): NodeAgentSession {
     // Observers can retain pre-activation objects; Runtime owns current Session state.
     const current = this.options.runtime.getAgentSession(session.id);
     if (current !== undefined)
@@ -55,13 +59,20 @@ export class SessionPresentationService {
         this.options.cachedNativeActivityAt(session)
       )
     };
-    const database = this.options.database();
-    if (session.externalSessionId !== null && database !== undefined) {
-      const metadata = database.getNativeSessionMetadata(
-        session.runner,
-        session.externalSessionId,
-        session.workspaceId
-      );
+    if (session.externalSessionId !== null) {
+      const record = records?.get(session.externalSessionId);
+      const metadata =
+        records === undefined
+          ? this.options
+              .database()
+              ?.getNativeSessionMetadata(
+                session.runner,
+                session.externalSessionId,
+                session.workspaceId
+              )
+          : record?.workspaceId === session.workspaceId && record.runner === session.runner
+            ? record.metadata
+            : undefined;
       if (metadata !== undefined)
         session = {
           ...session,
@@ -71,6 +82,15 @@ export class SessionPresentationService {
           pinOrder: metadata.pinOrder
         };
     }
+    return session;
+  }
+
+  present(
+    input: NodeAgentSession,
+    records?: ReadonlyMap<string, NativeSessionRecord>
+  ): PresentedSession {
+    const session = this.catalogEntry(input, records);
+    const database = this.options.database();
     const presentation = this.options.runners
       .require(session.runner)
       .presentSession(session, this.options.capabilities(), {

@@ -394,6 +394,37 @@ importers:
 
   packages/computer-runtime-win32-x64: {}
 
+  packages/connectors:
+    dependencies:
+      '@myagentroam/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@myagentroam/agent':
+        specifier: workspace:*
+        version: link:../../mar-agent
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.13.3
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
+      vitest:
+        specifier: ^4.0.14
+        version: 4.1.10(@types/node@24.13.3)(vite@7.3.8(@types/node@24.13.3)(terser@5.51.2)(tsx@4.23.12))
+      ws:
+        specifier: 8.23.1
+        version: 8.23.1
+
   packages/file-preview:
     dependencies:
       '@file-viewer/pptx':
@@ -524,6 +555,9 @@ importers:
       '@fastify/websocket':
         specifier: ^11.3.0
         version: 11.3.0
+      '@myagentroam/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@myagentroam/protocol':
         specifier: workspace:*
         version: link:../protocol

@@ -5,6 +5,9 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/mar-ui/components/button/MarButton.vue
 // @test-covers packages/mar-ui/components/checkbox/MarCheckbox.vue
 // @test-covers packages/mar-ui/components/date-picker/MarDatePicker.vue
+// @test-covers packages/mar-ui/components/form/field-frame.css
+// @test-covers packages/mar-ui/components/input-number/MarInputNumber.vue
+// @test-covers packages/mar-ui/components/radio/MarRadio.vue
 // @test-covers packages/mar-ui/components/segmented/MarSegmented.vue
 // @test-covers packages/mar-ui/components/time-picker/MarTimePicker.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -200,12 +203,39 @@ for (const [theme, width] of [
     await checkbox.check();
     await expect(page.getByRole('checkbox', { name: 'Write' })).toBeDisabled();
     await expect(page.getByLabel('Permissions value')).toHaveText('read');
-    await expect(page.getByText('Requests', { exact: true })).toHaveCSS('font-size', '12px');
+    const scope = page.getByRole('radiogroup', { name: 'Search scope' });
+    const sessionLabel = scope.getByText('Current session');
+    await expect(sessionLabel).toHaveCSS('font-weight', '400');
+    await sessionLabel.click();
+    await expect(scope.getByRole('radio', { name: 'Current session' })).toBeChecked();
+    await expect(sessionLabel).toHaveCSS('font-weight', '400');
+    const requests = page.getByText('Requests', { exact: true });
+    await expect(requests).toHaveCSS('font-size', '12px');
+    await expect(requests).toHaveCSS('font-weight', '400');
+    const restingBackground = await requests.evaluate((el) => getComputedStyle(el).backgroundColor);
     await page.getByRole('radio', { name: 'Requests' }).check();
     await expect(page.getByLabel('Metric value')).toHaveText('b');
+    await expect(requests).toHaveCSS('font-weight', '400');
+    await expect(requests).not.toHaveCSS('background-color', restingBackground);
     const quantity = page.getByRole('spinbutton', { name: 'Quantity' });
+    const expiration = page.getByRole('textbox', { name: 'Expires at' });
     await expect(quantity).toHaveCSS('font-size', '12px');
-    await expect(page.getByRole('textbox', { name: 'Expires at' })).toHaveCSS('font-size', '12px');
+    await expect(expiration).toHaveCSS('font-size', '12px');
+    // A bold field label must not set the weight of the editable value or placeholder.
+    const emphasis = await page.addStyleTag({ content: 'section { font-weight: 600; }' });
+    for (const field of [
+      quantity,
+      expiration,
+      page.getByRole('textbox', { name: 'Time', exact: true }),
+      page.getByRole('combobox', { name: 'Owner' })
+    ]) {
+      await expect(field).toHaveCSS('font-weight', '400');
+      await expect(field).toHaveAttribute('placeholder', /\S/);
+      expect(await field.evaluate((el) => getComputedStyle(el, '::placeholder').fontWeight)).toBe(
+        '400'
+      );
+    }
+    await emphasis.evaluate((el) => el.remove());
     await quantity.press('ArrowUp');
     await expect(quantity).toHaveValue('3');
     await expect(page.getByRole('button', { name: /increase/i })).toBeDisabled();

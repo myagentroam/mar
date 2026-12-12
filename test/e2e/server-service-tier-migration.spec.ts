@@ -1,10 +1,9 @@
+import legacyModels from '../../packages/server-core/src/mysql-model-resources-schema-v8.json' with { type: 'json' };
+import { mysqlSchemaWithoutForeignKeys } from '../../packages/server-core/src/mysql-schema-support.js';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
-import {
-  CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA
-} from '../../packages/server-core/src/mysql-schema.js';
+import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
   dropPlaywrightTestDatabase,
@@ -14,14 +13,10 @@ import {
 test('OpenAI image provider migration preserves Codex bindings and leaves Ark unchanged on retry', async () => {
   const database = resolvePlaywrightTestDatabase(`image_provider_${randomUUID()}`);
   await createPlaywrightTestDatabase(database);
-  const connection = await mysql.createConnection(database.databaseUrl);
+  const pool = mysql.createPool(database.databaseUrl);
+  const connection = await pool.getConnection();
   try {
-    await connection.execute(
-      CORE_MYSQL_SCHEMA.mar_agent_image_models!.replace(
-        "enum('CODEX','BYTED_ARK','OPENAI')",
-        "enum('CODEX','BYTED_ARK')"
-      )
-    );
+    await connection.execute(mysqlSchemaWithoutForeignKeys(legacyModels).mar_agent_image_models!);
     await connection.execute(
       `INSERT INTO mar_agent_image_models
         (id,name,normalized_name,owner_type,owner_user_id,provider,config,sort_order,created_by,created_at,updated_at)
@@ -49,8 +44,42 @@ test('OpenAI image provider migration preserves Codex bindings and leaves Ark un
         config: { modelId: 'ark-1', url: 'https://images.example.test' }
       }
     ]);
+    const connectors = CORE_MYSQL_MIGRATIONS.find((entry) => entry.version === 52)!;
+    await connection.execute("UPDATE mar_agent_image_models SET enabled=0 WHERE id='ark'");
+    await expect(connectors.up(connection)).rejects.toThrow(
+      'CONNECTOR_MIGRATION_SELECTION_REQUIRED'
+    );
+    await connection.execute("UPDATE mar_agent_image_models SET owner_user_id=2 WHERE id='ark'");
+    await connectors.up(connection);
+    await connection.execute(`INSERT INTO mar_agent_image_models
+      (id,name,owner_type,owner_user_id,package_id,config_version,config,created_by,created_at,updated_at)
+      VALUES ('voice','Voice','PERSONAL',1,'voice-asr',1,JSON_OBJECT(),1,1,1)`);
+    await connectors.up(connection);
+    const [converted] = await connection.query<RowDataPacket[]>(
+      "SELECT id,enabled,default_enabled,config FROM mar_agent_image_models WHERE package_id='imagegen' ORDER BY id"
+    );
+    expect(converted).toEqual([
+      {
+        id: 'ark',
+        enabled: 0,
+        default_enabled: 1,
+        config: { provider: 'BYTED_ARK', modelId: 'ark-1', url: 'https://images.example.test' }
+      },
+      {
+        id: 'codex',
+        enabled: 1,
+        default_enabled: 1,
+        config: {
+          provider: 'OPENAI',
+          authType: 'CODEX_OAUTH',
+          modelId: 'gpt-image-2',
+          credentialId: 'oauth-1'
+        }
+      }
+    ]);
   } finally {
-    await connection.end();
+    connection.release();
+    await pool.end();
     await dropPlaywrightTestDatabase(database);
   }
 });

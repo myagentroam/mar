@@ -149,6 +149,17 @@ export function createWorkbenchEventProjectionService(options: {
       return;
     }
     if (event.category !== 'conversation' || payload === undefined) return;
+    // A progress observation accompanies, rather than replaces, a delta, item or Turn.
+    if (
+      payload.visibleResponse !== undefined &&
+      event.nodeId === options.workspaceTarget.value?.nodeId
+    ) {
+      const sessionId = isConversationTurn(payload.turn)
+        ? payload.turn.sessionId
+        : payload.sessionId;
+      if (typeof sessionId === 'string' && sessionId === options.selectedSessionId.value)
+        options.receivePerformance?.(sessionId, payload.visibleResponse);
+    }
     if (payload.performance !== undefined) {
       if (
         event.nodeId === options.workspaceTarget.value?.nodeId &&

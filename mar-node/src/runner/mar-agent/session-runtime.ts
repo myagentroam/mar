@@ -51,7 +51,7 @@ export interface MarAgentSessionRuntime {
   readonly normalizer: MarAgentConversationNormalizer;
   readonly releaseEnvironment: (() => void) | undefined;
   readonly releaseOrchestrationContext?: () => void;
-  readonly automaticTitleEnabled: boolean;
+  automaticTitleEnabled: boolean;
   models: MarAgentRuntimeModel[];
   modelFingerprint: string;
   compactState: MarAgentCompactState;
@@ -312,11 +312,7 @@ export async function reconfigureSessionRuntime(
   const configurations = compactRuntimeConfigurations(input.models, input.compact);
   if (
     existing.modelFingerprint !== modelFingerprint ||
-    configurations.some(
-      (model) =>
-        model.credential?.type === 'RUNTIME_TICKET' ||
-        model.imageGeneration?.credential?.type === 'RUNTIME_TICKET'
-    )
+    configurations.some((model) => model.credential?.type === 'RUNTIME_TICKET')
   ) {
     const models = modelFactory.create(configurations, {
       ...(input.runtimeScopeId === undefined ? {} : { runtimeScopeId: input.runtimeScopeId }),
@@ -473,17 +469,9 @@ async function availableBundledRipgrep(): Promise<string | undefined> {
 }
 
 function runtimeModelFingerprint(model: MarAgentRuntimeModelConfiguration): object {
-  const { apiKey, credential, imageGeneration, ...configuration } = model;
+  const { apiKey, credential, imageGeneration: _imageGeneration, ...configuration } = model;
   return {
     ...configuration,
-    ...(imageGeneration === undefined
-      ? {}
-      : {
-          imageGeneration: {
-            ...imageGeneration,
-            credential: runtimeCredentialFingerprint(imageGeneration.credential)
-          }
-        }),
     ...(apiKey === undefined
       ? {}
       : { apiKeyHash: createHash('sha256').update(apiKey).digest('hex') }),
@@ -512,19 +500,13 @@ async function closeModelCredentialProviders(
     readonly credentialProvider?: {
       close(): Promise<void>;
     };
-    readonly imageGeneration?: {
-      readonly credentialProvider?: { close(): Promise<void> };
-    };
   }[]
 ): Promise<void> {
   await Promise.allSettled(
     [
       ...new Set(
         models.flatMap((model) => [
-          ...(model.credentialProvider === undefined ? [] : [model.credentialProvider]),
-          ...(model.imageGeneration?.credentialProvider === undefined
-            ? []
-            : [model.imageGeneration.credentialProvider])
+          ...(model.credentialProvider === undefined ? [] : [model.credentialProvider])
         ])
       )
     ].map((provider) => provider.close())

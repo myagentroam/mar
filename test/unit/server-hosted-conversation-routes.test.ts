@@ -524,10 +524,14 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source',
@@ -587,7 +591,10 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
   });
@@ -670,6 +677,7 @@ describe('Server hosted conversation routes', () => {
     expect(response.statusCode).toBe(201);
     expect(fixture.templates.runtimeContext).toHaveBeenCalledWith(7, 'template-1');
     expect(prepare).toHaveBeenCalledWith({
+      connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source'
@@ -721,11 +729,15 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.templates.runtimeContext).toHaveBeenCalledWith(7, 'template-1');
     expect(prepare).toHaveBeenCalledWith({
+      connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source'
@@ -785,11 +797,13 @@ describe('Server hosted conversation routes', () => {
     expect(fixture.templates.requireForCreate).toHaveBeenCalledWith(7, target.id);
     expect(fixture.templates.runtimeContext).toHaveBeenCalledWith(7, target.id);
     expect(prepare).toHaveBeenNthCalledWith(1, {
+      connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source'
     });
     expect(prepare).toHaveBeenCalledWith({
+      connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-target'
@@ -799,7 +813,10 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
@@ -873,7 +890,7 @@ describe('Server hosted conversation routes', () => {
           const actor = authorization as {
             userId: number;
             sessionHash: string;
-            preparedExecution?: import('@myagentroam/protocol').PreparedExecution;
+            preparedExecution?: import('../../packages/protocol/src/index.js').PreparedExecution;
           };
           return handler({
             ...projectPreparedExecution(
@@ -1209,11 +1226,18 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.templates.runtimeContext).toHaveBeenCalledExactlyOnceWith(7, 'template-1');
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      connectorsEnabled: true,
+      scene: 'HOSTED',
+      conversationId: 'conversation-1',
+      templateId: 'template-1',
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source',
@@ -1373,7 +1397,10 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.templates.assertCanUse).toHaveBeenCalledWith(7, 'template-1');
@@ -1703,7 +1730,10 @@ describe('Server hosted conversation routes', () => {
       'node-1',
       'conversation.hosted.get',
       { conversationId: 'conversation-1' },
-      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [] }, dispatchHints: { hostedOwnerProbe: true } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(

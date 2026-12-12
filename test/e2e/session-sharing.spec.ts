@@ -193,6 +193,7 @@ test('Work session shares preserve the original conversation, readonly previews 
     const b = await guest2.newPage();
     const errors: string[] = [];
     const forbidden: string[] = [];
+    const sessionReads: string[] = [];
     const fileRelays = new Map<Page, WebSocket[]>([
       [a, []],
       [b, []]
@@ -205,6 +206,7 @@ test('Work session shares preserve the original conversation, readonly previews 
       page.on('pageerror', (error) => errors.push(error.message));
       page.on('request', (request) => {
         const path = new URL(request.url()).pathname;
+        if (path === `/api/session-shares/${first.share.id}/session`) sessionReads.push(path);
         if (
           (path.startsWith('/api/') &&
             !path.startsWith('/api/session-shares/') &&
@@ -220,6 +222,7 @@ test('Work session shares preserve the original conversation, readonly previews 
     await expect(a.locator('.share-people')).toContainText(/Anonymous#[0-9a-f]{6}/u);
     await expect(a.locator('.conversation-scroll-region')).toContainText('Existing conversation');
     await expect(a.locator('.conversation-scroll-region')).toContainText('Shared reply:');
+    expect(sessionReads).toEqual([]);
     await expect(a.locator('.workspace-tree')).toHaveCount(0);
     await expect(a.locator('[data-completion-action]')).toHaveCount(0);
     await expect(a.locator('.composer-model-slot')).toHaveCount(0);

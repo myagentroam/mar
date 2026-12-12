@@ -1,0 +1,4 @@
+{
+  "user_api_keys": "CREATE TABLE `user_api_keys` (\n  `id` varchar(36) NOT NULL,\n  `user_id` bigint unsigned NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `digest` binary(32) NOT NULL,\n  `metadata` json NOT NULL,\n  `created_at` bigint NOT NULL,\n  `expires_at` bigint DEFAULT NULL,\n  `revoked_at` bigint DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `user_api_key_digest` (`digest`),\n  KEY `user_api_key_owner` (`user_id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+  "connector_uploads": "CREATE TABLE `connector_uploads` (\n  `instance_id` varchar(128) NOT NULL,\n  `source_id` varchar(64) NOT NULL,\n  `owner_key` varchar(64) NOT NULL,\n  `manifest` json NOT NULL,\n  `descriptor` json NOT NULL,\n  `archive` mediumblob NOT NULL,\n  `trusted` tinyint(1) NOT NULL,\n  PRIMARY KEY (`instance_id`),\n  UNIQUE KEY `connector_upload_owner` (`owner_key`,`source_id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+}

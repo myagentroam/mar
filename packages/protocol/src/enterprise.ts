@@ -46,11 +46,11 @@ export type ResourceOwnership = z.infer<typeof resourceOwnershipSchema>;
 export const resourceGrantSchema = z
   .object({
     id: z.string().min(1).max(128),
-    resourceType: z.enum(['NODE', 'WORKSPACE', 'MODEL', 'IMAGE_MODEL', 'TEMPLATE']),
+    resourceType: z.enum(['NODE', 'WORKSPACE', 'MODEL', 'CONNECTOR', 'TEMPLATE']),
     nodeId: z.string().min(1).max(128).optional(),
     workspaceId: z.string().min(1).max(128).optional(),
     modelId: z.string().min(1).max(128).optional(),
-    imageModelId: z.string().min(1).max(128).optional(),
+    connectorId: z.string().min(1).max(128).optional(),
     templateId: z.string().min(1).max(128).optional(),
     targetType: z.enum(['USER', 'ORGANIZATION']),
     targetUserId: z.number().int().positive().optional(),
@@ -66,31 +66,31 @@ export const resourceGrantSchema = z
         grant.nodeId !== undefined &&
         grant.workspaceId === undefined &&
         grant.modelId === undefined &&
-        grant.imageModelId === undefined &&
+        grant.connectorId === undefined &&
         grant.templateId === undefined) ||
       (grant.resourceType === 'WORKSPACE' &&
         grant.nodeId !== undefined &&
         grant.workspaceId !== undefined &&
         grant.modelId === undefined &&
-        grant.imageModelId === undefined &&
+        grant.connectorId === undefined &&
         grant.templateId === undefined) ||
       (grant.resourceType === 'MODEL' &&
         grant.nodeId === undefined &&
         grant.workspaceId === undefined &&
         grant.modelId !== undefined &&
-        grant.imageModelId === undefined &&
+        grant.connectorId === undefined &&
         grant.templateId === undefined) ||
-      (grant.resourceType === 'IMAGE_MODEL' &&
+      (grant.resourceType === 'CONNECTOR' &&
         grant.nodeId === undefined &&
         grant.workspaceId === undefined &&
         grant.modelId === undefined &&
-        grant.imageModelId !== undefined &&
+        grant.connectorId !== undefined &&
         grant.templateId === undefined) ||
       (grant.resourceType === 'TEMPLATE' &&
         grant.nodeId === undefined &&
         grant.workspaceId === undefined &&
         grant.modelId === undefined &&
-        grant.imageModelId === undefined &&
+        grant.connectorId === undefined &&
         grant.templateId !== undefined);
     if (!validResource) {
       context.addIssue({ code: 'custom', message: 'resource identifiers must match resourceType' });

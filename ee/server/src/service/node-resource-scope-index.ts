@@ -349,6 +349,18 @@ export function projectRelayResources(
   const runs: RelayRunFact[] = [];
   const terminals: RelayTerminalFact[] = [];
   if (value === undefined) return { sessions, runs, terminals };
+  if (operation === 'session.list' && input?.view === 'quick-open') {
+    // Hits can precede the first full page. Their display title may be a client-supplied
+    // placeholder, so only bind the IDs to the authorized Workspace, not an audit name.
+    const workspaceId = text(input.workspaceId);
+    if (workspaceId !== undefined && Array.isArray(value.matches)) {
+      for (const match of value.matches) {
+        const id = text(record(match)?.id);
+        if (id !== undefined) sessions.push({ id, workspaceId, complete: false });
+      }
+    }
+    return { sessions, runs, terminals };
+  }
   const session = (
     candidate: unknown,
     view: 'full' | 'marctl' | 'graph' = 'full',

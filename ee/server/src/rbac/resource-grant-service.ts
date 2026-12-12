@@ -29,6 +29,12 @@ export class ResourceGrantService {
     private readonly authorization: AuthorizationProvider,
     private readonly credentialScopes: {
       assertModelGrantWithinScope(modelId: string, target: GrantTarget): Promise<void>;
+      lockConnectorCredentialDocument(connection: Pick<PoolConnection, 'execute'>): Promise<void>;
+      assertConnectorGrantWithinScope(
+        connectorId: string,
+        target: GrantTarget,
+        connection: Pick<PoolConnection, 'execute'>
+      ): Promise<void>;
     },
     private readonly now: () => number = Date.now
   ) {
@@ -54,6 +60,8 @@ export class ResourceGrantService {
       await lockOrganizationReference(connection, 1);
       const scope = await this.authorization.grantScope(actorUserId, connection);
       if (scope === undefined) throw new Error('RBAC_DENIED');
+      if (resourceType === 'CONNECTOR')
+        await this.credentialScopes.lockConnectorCredentialDocument(connection);
       const resource = await this.grantResource(resourceType, resourceId, workspaceId, connection);
       if (resource === undefined) throw new Error('RESOURCE_NOT_FOUND');
       if (resource.ownerType !== 'ORGANIZATION')
@@ -98,6 +106,12 @@ export class ResourceGrantService {
         if (!allowed.allowed) throw new Error(allowed.reason ?? 'RBAC_DENIED');
         if (resourceType === 'MODEL')
           await this.credentialScopes.assertModelGrantWithinScope(resourceId, target);
+        if (resourceType === 'CONNECTOR')
+          await this.credentialScopes.assertConnectorGrantWithinScope(
+            resourceId,
+            target,
+            connection
+          );
       }
       const id = randomUUID();
       await this.insertGrant(
@@ -106,7 +120,7 @@ export class ResourceGrantService {
         resourceType === 'NODE' || resourceType === 'WORKSPACE' ? resourceId : null,
         workspaceId,
         resourceType === 'MODEL' ? resourceId : null,
-        resourceType === 'IMAGE_MODEL' ? resourceId : null,
+        resourceType === 'CONNECTOR' ? resourceId : null,
         resourceType === 'TEMPLATE' ? resourceId : null,
         target,
         scope.organizationId,
@@ -153,7 +167,7 @@ export class ResourceGrantService {
     if (type === 'WORKSPACE')
       return this.ownership.workspace(id, workspaceId ?? '', connection, true);
     if (type === 'MODEL') return this.ownership.model(id, connection, true);
-    if (type === 'IMAGE_MODEL') return this.ownership.imageModel(id, connection, true);
+    if (type === 'CONNECTOR') return this.ownership.connector(id, connection, true);
     return this.ownership.templateHostingNode(id, connection, true);
   }
 
@@ -163,12 +177,12 @@ export class ResourceGrantService {
     resourceId: string,
     workspaceId: string | null
   ): Promise<readonly object[]> {
-    if (resourceType === 'MODEL' || resourceType === 'IMAGE_MODEL' || resourceType === 'TEMPLATE') {
-      if (resourceType === 'MODEL' || resourceType === 'IMAGE_MODEL') {
+    if (resourceType === 'MODEL' || resourceType === 'CONNECTOR' || resourceType === 'TEMPLATE') {
+      if (resourceType === 'MODEL' || resourceType === 'CONNECTOR') {
         const model =
           resourceType === 'MODEL'
             ? await this.ownership.model(resourceId)
-            : await this.ownership.imageModel(resourceId);
+            : await this.ownership.connector(resourceId);
         if (model === undefined) throw new Error('RESOURCE_NOT_FOUND');
         if (model.ownerType === 'PERSONAL') throw new Error('PERSONAL_RESOURCE_NOT_SHAREABLE');
         await requireOwnershipManagement(
@@ -181,18 +195,18 @@ export class ResourceGrantService {
       const exists =
         resourceType === 'MODEL'
           ? await this.modelExists(resourceId)
-          : resourceType === 'IMAGE_MODEL'
-            ? (await this.ownership.imageModel(resourceId)) !== undefined
+          : resourceType === 'CONNECTOR'
+            ? (await this.ownership.connector(resourceId)) !== undefined
             : await this.templateExists(resourceId);
       if (!exists) throw new Error('RESOURCE_NOT_FOUND');
     }
     const resource =
-      resourceType === 'MODEL' || resourceType === 'IMAGE_MODEL' || resourceType === 'TEMPLATE'
+      resourceType === 'MODEL' || resourceType === 'CONNECTOR' || resourceType === 'TEMPLATE'
         ? undefined
         : resourceType === 'NODE'
           ? await this.ownership.node(resourceId)
           : await this.ownership.workspace(resourceId, workspaceId ?? '');
-    if (resourceType !== 'MODEL' && resourceType !== 'IMAGE_MODEL' && resourceType !== 'TEMPLATE') {
+    if (resourceType !== 'MODEL' && resourceType !== 'CONNECTOR' && resourceType !== 'TEMPLATE') {
       if (resource === undefined) throw new Error('RESOURCE_NOT_FOUND');
       await requireOwnershipManagement(
         this.authorization,
@@ -213,7 +227,7 @@ export class ResourceGrantService {
       ...(resourceType === 'NODE' || resourceType === 'WORKSPACE' ? { nodeId: resourceId } : {}),
       ...(resourceType === 'WORKSPACE' ? { workspaceId: workspaceId as string } : {}),
       ...(resourceType === 'MODEL' ? { modelId: resourceId } : {}),
-      ...(resourceType === 'IMAGE_MODEL' ? { imageModelId: resourceId } : {}),
+      ...(resourceType === 'CONNECTOR' ? { connectorId: resourceId } : {}),
       ...(resourceType === 'TEMPLATE' ? { templateId: resourceId } : {}),
       targetType: row['target_type'],
       ...(row['target_user_id'] === null ? {} : { targetUserId: Number(row['target_user_id']) }),
@@ -241,7 +255,7 @@ export class ResourceGrantService {
       await connection.beginTransaction();
       await lockOrganizationReference(connection, 1);
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT resource_type,node_id,workspace_id,model_id,image_model_id,template_id,target_type,target_user_id,target_organization_id
+        `SELECT resource_type,node_id,workspace_id,model_id,connector_id,template_id,target_type,target_user_id,target_organization_id
          FROM resource_grants WHERE id=? FOR UPDATE`,
         [grantId]
       );
@@ -249,7 +263,7 @@ export class ResourceGrantService {
       if (grant === undefined) throw new Error('RESOURCE_GRANT_NOT_FOUND');
       const type = grant['resource_type'] as GrantResourceType;
       const id = String(
-        grant['template_id'] ?? grant['image_model_id'] ?? grant['model_id'] ?? grant['node_id']
+        grant['template_id'] ?? grant['connector_id'] ?? grant['model_id'] ?? grant['node_id']
       );
       const resource = await this.grantResource(
         type,
@@ -355,7 +369,7 @@ export class ResourceGrantService {
     nodeId: string | null,
     workspaceId: string | null,
     modelId: string | null,
-    imageModelId: string | null,
+    connectorId: string | null,
     templateId: string | null,
     target: GrantTarget,
     grantScopeOrganizationId: number,
@@ -365,7 +379,7 @@ export class ResourceGrantService {
   ): Promise<void> {
     await connection.execute(
       `INSERT INTO resource_grants
-       (id,resource_type,node_id,workspace_id,model_id,image_model_id,template_id,target_type,target_user_id,
+       (id,resource_type,node_id,workspace_id,model_id,connector_id,template_id,target_type,target_user_id,
         target_organization_id,grant_scope_organization_id,created_by_user_id,
         created_by_role,created_at,resource_key,target_key)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -375,7 +389,7 @@ export class ResourceGrantService {
         nodeId,
         workspaceId,
         modelId,
-        imageModelId,
+        connectorId,
         templateId,
         target.targetType,
         target.targetType === 'USER' ? target.targetUserId : null,
@@ -386,7 +400,7 @@ export class ResourceGrantService {
         this.now(),
         resourceKey(
           resourceType,
-          templateId ?? imageModelId ?? modelId ?? nodeId ?? '',
+          templateId ?? connectorId ?? modelId ?? nodeId ?? '',
           workspaceId
         ),
         target.targetType === 'USER'

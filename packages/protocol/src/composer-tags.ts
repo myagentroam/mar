@@ -181,7 +181,12 @@ export const composerTagSchemas = {
       instruction: z.string().min(1).max(512).optional()
     })
     .strict(),
-  mar_automation: z.object({ objective: z.string().min(1).max(100_000) }).strict(),
+  mar_automation: z
+    .object({
+      webhook_context: z.string().max(1024).optional(),
+      objective: z.string().min(1).max(100_000)
+    })
+    .strict(),
   mar_schedule: z.object({ objective: z.string().min(1).max(100_000) }).strict(),
   mar_skills: z
     .object({
@@ -320,11 +325,13 @@ function parseComposerPayload(raw: string): ComposerTagPart | undefined {
         ? ['instruction', 'message']
         : kind === 'mar_goal_start' || kind === 'mar_goal_continue'
           ? ['objective', 'instruction']
-          : kind === 'mar_automation' || kind === 'mar_schedule'
-            ? ['objective']
-            : kind === 'mar_skills' || kind === 'mar_session_origin' || kind === 'mar_attachments'
-              ? ['instruction']
-              : [];
+          : kind === 'mar_automation'
+            ? ['objective', 'webhook_context']
+            : kind === 'mar_schedule'
+              ? ['objective']
+              : kind === 'mar_skills' || kind === 'mar_session_origin' || kind === 'mar_attachments'
+                ? ['instruction']
+                : [];
     for (const field of root.fields) {
       if (list && field.name === list[0]) {
         const quote = kind === 'mar_references' && field.attributes.type === 'quote';

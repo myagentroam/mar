@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ExecutionPrepareResponse } from '@myagentroam/protocol';
+import type { AutomationDispatch, ExecutionPrepareResponse } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { AutomationDispatchBridge } from '../../src/automation-dispatch-bridge.js';
 import type { AutomationDispatchInput } from '../../src/automation-scheduler.js';
@@ -44,7 +44,7 @@ function setup() {
   };
   const tap = Promise.withResolvers<void>();
   const response = Promise.withResolvers<unknown>();
-  const send = vi.fn(() => {
+  const send = vi.fn((_node: string, _connection: object, _payload: AutomationDispatch) => {
     tap.resolve();
     return response.promise;
   });
@@ -125,3 +125,36 @@ describe('Server automation dispatch bridge', () => {
     );
   });
 });
+
+it.each([
+  [false, true],
+  [true, false],
+  [true, true]
+] as const)(
+  'gates context on the claimed setting (%s) and webhook source (%s)',
+  async (enabled, webhook) => {
+    const f = setup();
+    const task = { ...f.input.claim.task, webhookEnabled: true, webhookContextEnabled: enabled };
+    const target = { event: 'push' as const, repository: 'org/repo', sha: 'a'.repeat(40) };
+    const delivery = {
+      channel: 'github' as const,
+      deliveryId: 'id',
+      taskId: task.id,
+      workspaceId: task.workspaceId,
+      generation: 1,
+      target
+    };
+    const dispatch = f.bridge.dispatch({
+      ...f.input,
+      claim: { ...f.input.claim, task, ...(webhook ? { delivery } : {}) }
+    });
+    await f.tap.promise;
+    const payload = f.send.mock.calls[0]![2];
+    expect(payload).toMatchObject({ objective: task.objective });
+    if (enabled && webhook)
+      expect(payload).toMatchObject({ webhookContext: { provider: 'github', target } });
+    else expect(payload).not.toHaveProperty('webhookContext');
+    f.response.resolve(undefined);
+    await expect(dispatch).rejects.toThrow('SCHEDULE_RECEIPT_INVALID');
+  }
+);

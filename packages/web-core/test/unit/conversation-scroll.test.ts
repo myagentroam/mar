@@ -455,6 +455,38 @@ describe('Web session scrolling status', () => {
     }
   );
 
+  it('settles on the layout frame and follows later growth without a fixed timer', async () => {
+    vi.useFakeTimers();
+    let frame = Promise.withResolvers<FrameRequestCallback>();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frame.resolve(callback);
+      return 1;
+    });
+    try {
+      const state = createConversationScrollService();
+      const element = scrollElement({ scrollHeight: 900, scrollTop: 0, clientHeight: 200 });
+      state.setElement(element);
+      const positioning = state.scrollToLatestAfterLayout();
+      const render = await frame.promise;
+      Object.assign(element, { scrollHeight: 1100 });
+      render(0);
+      await Promise.resolve();
+      expect(vi.getTimerCount()).toBe(0);
+      await positioning;
+      expect(element.scrollTop).toBe(1100);
+      frame = Promise.withResolvers<FrameRequestCallback>();
+      Object.assign(element, { scrollHeight: 1300 });
+      state.handleResize();
+      (await frame.promise)(16);
+      await Promise.resolve();
+      expect(element.scrollTop).toBe(1300);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('Cancel a pending bottom-follow after the user scrolls up', async () => {
     vi.useFakeTimers();
     const animationFrames: FrameRequestCallback[] = [];

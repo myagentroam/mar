@@ -6,7 +6,7 @@ import type {
   PermissionStop,
   PreparedExecution
 } from '@myagentroam/protocol';
-import type { RunnerExecutionStatus } from '../runner/contracts.js';
+import type { ConnectorBindingIdentity, RunnerExecutionStatus } from '../runner/contracts.js';
 import type { GoalState } from './goal-runtime.js';
 import type { NodeMcpInstallation, ResolvedMcpServer } from '../mcp/model.js';
 import type { NodeAgentRun, NodeMessageAttachmentInput, NodeQueueItem } from '../runtime-model.js';
@@ -17,6 +17,12 @@ import { safeErrorCode } from '../util/safe-error.js';
 import { withSessionPrompt } from '../runner/personal-instructions.js';
 import { prepareComposerResourceInput } from './composer-message-input.js';
 import { nodeLog } from '../operational.js';
+import type { ConnectorVersionReference } from '../connectors/sync.js';
+import { CONNECTOR_EXECUTION_RESOURCES } from '../runner/contracts.js';
+
+function releaseConnectorReferences(references: readonly ConnectorVersionReference[]): void {
+  void Promise.allSettled(references.map((reference) => reference.release()));
+}
 
 export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly orchestrationSource?: OrchestrationInputSource;
@@ -51,6 +57,7 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly intelligentUi?: boolean;
   readonly goal?: { readonly id: string; readonly revision: number; readonly epoch: number };
   readonly executionContext: RunnerExecutionContext;
+  readonly connectorBindings?: readonly ConnectorBindingIdentity[];
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
   readonly computerUse?: unknown;
 }
@@ -200,6 +207,7 @@ export class ContinuousRunCoordinator<TAttachment> {
   >();
   private readonly preparedInputs = new Map<string, PreparedExecutionInput<TAttachment>>();
   private readonly environmentLeases = new Map<string, () => void>();
+  private readonly connectorLeases = new Map<string, readonly ConnectorVersionReference[]>();
   // A completed handoff needs no wait; the entry still prevents duplicate dispatch.
   private readonly executionDispatches = new Map<string, PromiseWithResolvers<boolean> | null>();
   private readonly startedExecutions = new Set<string>();
@@ -376,18 +384,25 @@ export class ContinuousRunCoordinator<TAttachment> {
 
   accept(
     message: AcceptedMessage & { queueBehindExisting?: false },
-    environment?: Readonly<Record<string, string>>
+    environment?: Readonly<Record<string, string>>,
+    connectorReferences?: readonly ConnectorVersionReference[],
+    accepted?: () => void
   ): AcceptedSubmission & { readonly run: NodeAgentRun };
   accept(
     message: AcceptedMessage,
-    environment?: Readonly<Record<string, string>>
+    environment?: Readonly<Record<string, string>>,
+    connectorReferences?: readonly ConnectorVersionReference[],
+    accepted?: () => void
   ): AcceptedSubmission;
   accept(
     message: AcceptedMessage,
-    environment: Readonly<Record<string, string>> = {}
+    environment: Readonly<Record<string, string>> = {},
+    connectorReferences: readonly ConnectorVersionReference[] = [],
+    accepted?: () => void
   ): AcceptedSubmission {
     const release = this.options.retainEnvironment?.(environment);
     let retained = false;
+    let connectorReferencesRetained = false;
     try {
       const active = this.options.runtime.activeSessionRun(message.sessionId);
       const queue = this.options.runtime.sessionQueue(message.sessionId);
@@ -400,6 +415,11 @@ export class ContinuousRunCoordinator<TAttachment> {
           this.environmentLeases.set(created.run.id, release);
           retained = true;
         }
+        if (created.created && connectorReferences.length > 0) {
+          this.connectorLeases.set(created.run.id, connectorReferences);
+          connectorReferencesRetained = true;
+        }
+        accepted?.();
         return created;
       }
       const created = this.options.runtime.createQueueItem({
@@ -419,6 +439,11 @@ export class ContinuousRunCoordinator<TAttachment> {
         this.environmentLeases.set(created.item.id, release);
         retained = true;
       }
+      if (created.created && connectorReferences.length > 0) {
+        this.connectorLeases.set(created.item.id, connectorReferences);
+        connectorReferencesRetained = true;
+      }
+      if (created.created) accepted?.();
       if (created.created) this.options.emitQueue(created.item.workspaceId, created.item.sessionId);
       return {
         ...(active === undefined ? {} : { run: active }),
@@ -427,7 +452,29 @@ export class ContinuousRunCoordinator<TAttachment> {
       };
     } finally {
       if (!retained) release?.();
+      if (connectorReferences.length > 0 && !connectorReferencesRetained)
+        releaseConnectorReferences(connectorReferences);
     }
+  }
+
+  /** Attach fresh, re-prepared leases to a restored queue item without promoting it to a Run. */
+  attachConnectorReferencesToQueueItem(
+    queueItemId: string,
+    connectorReferences: readonly ConnectorVersionReference[],
+    accepted?: () => void
+  ): boolean {
+    if (this.options.runtime.getQueueItem(queueItemId) === undefined) {
+      releaseConnectorReferences(connectorReferences);
+      throw new Error('MESSAGE_NOT_FOUND');
+    }
+    if (this.connectorLeases.has(queueItemId)) {
+      releaseConnectorReferences(connectorReferences);
+      accepted?.();
+      return false;
+    }
+    if (connectorReferences.length > 0) this.connectorLeases.set(queueItemId, connectorReferences);
+    accepted?.();
+    return true;
   }
 
   prepare(submissionId: string, input: PreparedExecutionInput<TAttachment>): void {
@@ -1056,6 +1103,7 @@ export class ContinuousRunCoordinator<TAttachment> {
       this.immediateQueueItems.delete(itemId);
       this.preparedInputs.delete(itemId);
       this.moveEnvironmentLease(itemId, execution.id);
+      this.moveConnectorLease(itemId, execution.id);
       this.preparedInputs.set(execution.id, { ...pending, runId: execution.id });
       this.options.migrateAssets(itemId, execution.id);
       this.publish(sessionId);
@@ -1071,6 +1119,7 @@ export class ContinuousRunCoordinator<TAttachment> {
       executionId = execution.id;
       this.preparedInputs.delete(active.id);
       this.moveEnvironmentLease(active.id, execution.id);
+      this.moveConnectorLease(active.id, execution.id);
       this.preparedInputs.set(execution.id, { ...pending, runId: execution.id });
       this.options.migrateAssets(active.id, execution.id);
     }
@@ -1155,6 +1204,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         this.options.runtime.getAgentSession(pending.sessionId)?.sessionPrompt
       );
       this.options.prepareOrchestrationInput?.(active, executionInput);
+      const connectorReferences = this.connectorLeases.get(executionId);
       this.options.control('run.start', {
         ...(pending.usageGrant === undefined ? {} : { usageGrant: pending.usageGrant }),
         runId: executionId,
@@ -1182,8 +1232,15 @@ export class ContinuousRunCoordinator<TAttachment> {
         mcpInstallations: this.options.mcps(pending.workspaceId),
         executionMcpServers: [goalMcp, scheduleMcp, notificationMcp, cliMcp].filter(
           (server): server is ResolvedMcpServer => server !== undefined
-        )
-      });
+        ),
+        ...(connectorReferences === undefined || connectorReferences.length === 0
+          ? {}
+          : {
+              [CONNECTOR_EXECUTION_RESOURCES]: { references: connectorReferences }
+            })
+      } as Record<string | symbol, unknown>);
+      // run.start is local: the Runner loader synchronously assumes ownership of this sidecar.
+      this.connectorLeases.delete(executionId);
       dispatched = true;
     } catch (error) {
       this.options.emitRun(
@@ -1235,6 +1292,9 @@ export class ContinuousRunCoordinator<TAttachment> {
     this.immediateQueueItems.delete(id);
     this.environmentLeases.get(id)?.();
     this.environmentLeases.delete(id);
+    const connectorReferences = this.connectorLeases.get(id);
+    if (connectorReferences !== undefined) releaseConnectorReferences(connectorReferences);
+    this.connectorLeases.delete(id);
     this.preparedInputs.delete(id);
     this.executionDispatches.get(id)?.resolve(false);
     this.executionDispatches.delete(id);
@@ -1245,6 +1305,12 @@ export class ContinuousRunCoordinator<TAttachment> {
     const lease = this.environmentLeases.get(previousId);
     this.environmentLeases.delete(previousId);
     if (lease !== undefined) this.environmentLeases.set(nextId, lease);
+  }
+
+  private moveConnectorLease(previousId: string, nextId: string): void {
+    const references = this.connectorLeases.get(previousId);
+    this.connectorLeases.delete(previousId);
+    if (references !== undefined) this.connectorLeases.set(nextId, references);
   }
 
   removeGoalQueue(
@@ -1298,6 +1364,8 @@ export class ContinuousRunCoordinator<TAttachment> {
       this.settleInitialInput(runId, 'MESSAGE_INPUT_NOT_CONFIRMED');
     for (const release of this.environmentLeases.values()) release();
     this.environmentLeases.clear();
+    for (const references of this.connectorLeases.values()) releaseConnectorReferences(references);
+    this.connectorLeases.clear();
     this.preparedInputs.clear();
     for (const dispatch of this.executionDispatches.values()) dispatch?.resolve(false);
     this.executionDispatches.clear();

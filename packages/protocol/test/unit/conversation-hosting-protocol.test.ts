@@ -53,6 +53,21 @@ import {
   workbenchNodeOperationSchema
 } from '../../src/index.js';
 import { resourceGrantSchema } from '../../src/enterprise.js';
+import { preparedExecutionSchema } from '../../src/prepared-execution.js';
+
+it('validates the hosted owner probe only as a trusted dispatch hint', () => {
+  const dispatchHints = { hostedOwnerProbe: true };
+  expect(
+    preparedExecutionSchema.parse({ dispatchHints: { ...dispatchHints, future: true } })
+  ).toEqual({ dispatchHints });
+  expect(
+    preparedExecutionSchema.safeParse({ dispatchHints: { hostedOwnerProbe: 'yes' } }).success
+  ).toBe(false);
+  expect(
+    hostedConversationIdInputSchema.safeParse({ conversationId: 'c', __hostedOwnerProbe: true })
+      .success
+  ).toBe(false);
+});
 
 const model = {
   id: 'model-1',

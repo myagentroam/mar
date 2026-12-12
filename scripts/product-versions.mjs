@@ -21,6 +21,7 @@ const productPaths = [
   'mar-web-console',
   marctlPath,
   'packages/server-core',
+  'packages/connectors',
   'packages/web-core',
   'packages/file-preview',
   'packages/code-editor',
@@ -72,6 +73,8 @@ export async function readReleaseVersions(directory = root) {
   const marctl = products[productPaths.indexOf(marctlPath)];
   check(marctl.name === '@myagentroam/marctl', 'RELEASE_PACKAGE_NAME_INVALID');
   check(marctl.private === true, 'RELEASE_MARCTL_PACKAGE_PUBLIC');
+  const connectors = products.find((pkg) => pkg.name === '@myagentroam/connectors');
+  check(connectors?.private === true, 'RELEASE_CONNECTORS_PACKAGE_PUBLIC');
   check(codeNavigation.private === true, 'RELEASE_CODE_NAVIGATION_PUBLIC');
   const filePreview = products.find((pkg) => pkg.name === '@myagentroam/file-preview');
   check(filePreview?.private === true, 'RELEASE_FILE_PREVIEW_PUBLIC');

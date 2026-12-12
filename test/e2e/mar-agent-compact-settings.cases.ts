@@ -13,6 +13,7 @@ type Locale = {
   readonly openConsole: string;
   readonly modelTab: string;
   readonly credentialsTab: string;
+  readonly connectorsTab: string;
   readonly personalOrderTab: string;
   readonly systemConfiguration: string;
   readonly compactTab: string;
@@ -31,6 +32,7 @@ function locale(english: boolean): Locale {
         openConsole: 'Open console',
         modelTab: 'Models',
         credentialsTab: 'OAuth credentials',
+        connectorsTab: 'Connectors',
         personalOrderTab: 'My model order',
         systemConfiguration: 'System Configuration',
         compactTab: 'Advanced',
@@ -46,6 +48,7 @@ function locale(english: boolean): Locale {
         openConsole: '进入控制台',
         modelTab: '模型',
         credentialsTab: 'OAuth 凭据',
+        connectorsTab: '连接器管理',
         personalOrderTab: '我的模型顺序',
         systemConfiguration: '系统配置',
         compactTab: '高级',
@@ -260,6 +263,7 @@ async function openCompactTab(
   strings: Locale,
   writable = true
 ): Promise<{ readonly panel: Locator; readonly items: ReturnType<typeof compactFormItems> }> {
+  await expect(page.getByRole('tab', { name: strings.connectorsTab, exact: true })).toBeVisible();
   const tab = page.getByRole('tab', { name: strings.compactTab, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');

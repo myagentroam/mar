@@ -13,7 +13,7 @@ import { MarInputNumber } from '@myagentroam/mar-ui/input-number';
 import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import en from '@myagentroam/mar-ui/locale/en';
 import zhCn from '@myagentroam/mar-ui/locale/zh-cn';
-import { MarRadioButton, MarRadioGroup } from '@myagentroam/mar-ui/radio';
+import { MarRadio, MarRadioButton, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarSelect } from '@myagentroam/mar-ui/select';
 import { MarTabs, MarTabPane } from '@myagentroam/mar-ui/tabs';
@@ -26,6 +26,7 @@ provide(marUiLocaleKey, locale);
 const selected = ref<string[]>([]);
 const checked = ref(false);
 const radio = ref('a');
+const scope = ref('workspace');
 const quantity = ref<number | undefined>(2);
 const quantityChanges = ref<string[]>([]);
 const tab = ref('first');
@@ -141,6 +142,10 @@ const organizations = [
         ><MarCheckbox value="read">Read</MarCheckbox
         ><MarCheckbox value="write" disabled>Write</MarCheckbox></MarCheckboxGroup
       >
+      <MarRadioGroup v-model="scope" aria-label="Search scope">
+        <MarRadio value="session">Current session</MarRadio>
+        <MarRadio value="workspace">Entire workspace</MarRadio>
+      </MarRadioGroup>
       <MarRadioGroup v-model="radio" aria-label="Metric"
         ><MarRadioButton value="a">Tokens</MarRadioButton
         ><MarRadioButton value="b">Requests</MarRadioButton></MarRadioGroup
@@ -150,6 +155,7 @@ const organizations = [
         :min="1"
         :max="3"
         aria-label="Quantity"
+        placeholder="Enter quantity"
         @change="(value, previous) => quantityChanges.push(`${previous}->${value}`)"
         ><template #decrease-icon
           ><span aria-hidden="true" data-test-icon>−</span></template
@@ -192,6 +198,7 @@ const organizations = [
         <MarFormItem label="Time" prop="time"
           ><MarTimePicker
             v-model="controls.time"
+            placeholder="Select time"
             format="HH:mm"
             value-format="HH:mm"
             @change="timeChanges++"
@@ -216,7 +223,13 @@ const organizations = [
       <button type="button" @click="locale = zhCn">Chinese controls</button>
     </section>
     <section aria-label="Expiration field">
-      <MarDatePicker v-model="expiration" type="datetime" aria-label="Expires at" clearable />
+      <MarDatePicker
+        v-model="expiration"
+        type="datetime"
+        aria-label="Expires at"
+        placeholder="Select date and time"
+        clearable
+      />
       <output aria-label="Expiration value">{{
         expiration ? expiration.toISOString() : ''
       }}</output>

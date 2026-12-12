@@ -144,6 +144,7 @@ describe('Node capability version reporting', () => {
           automationExecution: {
             apiVersion: 1,
             sessionPin: true,
+            webhookContext: true,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           }
         }
@@ -164,6 +165,7 @@ describe('Node capability version reporting', () => {
         automationExecution: {
           apiVersion: 1,
           sessionPin: true,
+          webhookContext: true,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         }
       });
@@ -181,6 +183,7 @@ describe('Node capability version reporting', () => {
             automationExecution: {
               apiVersion: 1,
               sessionPin: true,
+              webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
             codex: current.codex
@@ -245,6 +248,7 @@ describe('Node capability version reporting', () => {
           automationExecution: {
             apiVersion: 1,
             sessionPin: true,
+            webhookContext: true,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           },
           metadata: {

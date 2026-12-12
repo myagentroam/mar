@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   FEATURE_DEMO,
+  QUICK_OPEN_SESSION_SEARCH,
   SCOPED_SESSION_HISTORY_SEARCH,
   SESSION_ASIDE,
   SESSION_HISTORY_SEARCH,
@@ -33,6 +34,12 @@ describe('Public Node Feature Gating', () => {
     expect(supportsNodeFeature('unknown', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.120-beta.1', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', 'unknown-feature')).toBe(false);
+  });
+
+  it('only sends Quick Open session requests to Nodes supporting the compact view', () => {
+    expect(supportsNodeFeature('0.16.37', QUICK_OPEN_SESSION_SEARCH)).toBe(true);
+    for (const version of ['0.16.36', '0.16.37-beta', 'unknown', 'invalid'])
+      expect(supportsNodeFeature(version, QUICK_OPEN_SESSION_SEARCH)).toBe(false);
   });
 
   it('requires both a supported version and the complete session Aside capability', () => {

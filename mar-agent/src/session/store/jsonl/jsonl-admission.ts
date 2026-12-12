@@ -15,9 +15,21 @@ export async function preflightV1Session(directory: string): Promise<void> {
   await preflightSession(directory, 1, false);
 }
 
-/** Inspect history only when an existing v2 recovery may replace or remove it. */
-export async function preflightV2Recovery(directory: string): Promise<void> {
-  await preflightSession(directory, 2, true);
+/** Under the writer lock, only a plain generation can be appended to without draining
+ * readers. Any staging, pending or unfamiliar entry leaves recovery in charge. */
+export async function preflightV2Recovery(directory: string): Promise<string | undefined> {
+  const names = await preflightSession(directory, 2, true);
+  if (!names) return;
+  let latest: string | undefined;
+  for (const name of names) {
+    if (name === 'resources' || name === 'context-world-state.json') continue;
+    if (name === 'tool_results') {
+      if ((await readdir(join(directory, name))).some((file) => file.startsWith('.'))) return;
+    } else if (/^events-\d{6}\.jsonl$/u.test(name)) {
+      if (!latest || name > latest) latest = name;
+    } else return;
+  }
+  return latest && join(directory, latest);
 }
 
 /** Retired paths may be restored or deleted by the same journal, including other generations. */
@@ -86,7 +98,7 @@ async function preflightSession(
   directory: string,
   encoding: 1 | 2,
   recoveryOnly: boolean
-): Promise<void> {
+): Promise<string[] | undefined> {
   let names: string[];
   try {
     names = await readdir(directory);
@@ -115,19 +127,19 @@ async function preflightSession(
     }
   }
   if (recoveryOnly && !journalPresent) {
-    await admitPendingResources(join(directory, 'resources'));
-    return;
+    const pending = await admitPendingResources(join(directory, 'resources'));
+    return pending ? undefined : names;
   }
   await admitResourceDirectory(join(directory, 'resources'));
   await admitPendingResources(join(directory, 'resources'));
 }
 
-async function admitPendingResources(directory: string): Promise<void> {
+async function admitPendingResources(directory: string): Promise<boolean> {
   let names: string[];
   try {
     names = await readdir(directory);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
   const metadata = new Set<string>();
@@ -143,6 +155,7 @@ async function admitPendingResources(directory: string): Promise<void> {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
+  return names.some((name) => name.startsWith('.'));
 }
 
 async function admitResourceDirectory(resources: string): Promise<void> {

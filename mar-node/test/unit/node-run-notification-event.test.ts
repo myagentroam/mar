@@ -384,6 +384,48 @@ describe('Node Run notification attachment events', () => {
     expect(emit).toHaveBeenCalledWith(ready, event);
   });
 
+  it('tracks only changed public output across deltas, tool results and repeated observations', () => {
+    const { runtime, service, createRun, startExecution, events } = fixture();
+    const run = createRun('visible-progress');
+    const execution = startExecution(run.id);
+    const progress = () => runtime.sessionPerformance(run.sessionId)?.lastVisibleResponseAt;
+    try {
+      service.emit(execution.id, 'run.started', {}, 'RUNNING');
+      expect(progress()).toBeNull();
+      service.emit(execution.id, 'text.delta', { text: 'Hello' });
+      service.flushPendingText(execution.id);
+      const first = runtime.conversationTurnForRun(run.id)!.items.at(-1)!.updatedAt!;
+      expect(progress()).toBe(first);
+      expect(events.at(-1)?.payload).toMatchObject({
+        visibleResponse: { runId: run.id, lastVisibleResponseAt: first }
+      });
+      service.emit(execution.id, 'run.performance', { latencyMs: 25, lastVisibleResponseAt: 1 });
+      service.emit(execution.id, 'run.running', {}, 'RUNNING');
+      const item = (kind: string, payload: unknown) =>
+        service.emit(execution.id, 'conversation.item', {
+          itemId: kind,
+          kind,
+          status: 'IN_PROGRESS',
+          payload
+        });
+      item('user_message', { text: 'follow up' });
+      item('reasoning', { sections: [{ index: 0, text: ' ' }] });
+      expect(progress()).toBe(first);
+      item('reasoning', { sections: [{ index: 0, text: 'Checking' }] });
+      expect(progress()).toBeGreaterThan(first);
+      item('command_execution', { command: 'test', output: '' });
+      const started = runtime.conversationTurnForRun(run.id)!.items.at(-1)!.updatedAt!;
+      expect(progress()).toBe(started);
+      item('command_execution', { command: 'test', output: '' });
+      expect(progress()).toBe(started);
+      item('command_execution', { command: 'test', output: 'passed' });
+      expect(progress()).toBeGreaterThan(started);
+      expect(runtime.sessionPerformance(run.sessionId)?.latencyMs).toBe(25);
+    } finally {
+      service.clear();
+    }
+  });
+
   it('pushes performance once without recording Run events, items, or replayable history', () => {
     const { runtime, service, createRun, startExecution, events } = fixture();
     const run = createRun('performance-message');
@@ -517,6 +559,7 @@ describe('Node Run notification attachment events', () => {
         {
           category: 'conversation',
           payload: {
+            visibleResponse: { runId: run.id, lastVisibleResponseAt: expect.any(Number) },
             event: expect.objectContaining({
               eventType: 'text.delta',
               payload: {

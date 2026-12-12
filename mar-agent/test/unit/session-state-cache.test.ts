@@ -474,6 +474,57 @@ describe('Session writer state cache', () => {
     ]);
   });
 
+  it('discards both state caches when the same writer stays warm across clear', async () => {
+    const { store, id, owner, release } = await fixture();
+    await store.commitCodeModeState(id, set(1), execution);
+    await store.writeExtensionCheckpoint(id, 'extension', 'key', 1, 0, {
+      owner,
+      signal: new AbortController().signal
+    });
+    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 1 }]);
+    expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
+      revision: 1,
+      value: 1
+    });
+    releases.push(await store.retainSessionLease(id, owner));
+    await release();
+
+    const holding = await store.acquireSessionMaintenance(id, 'clear', owner);
+    try {
+      await store.clearSession(id, holding);
+    } finally {
+      await holding.release();
+    }
+    expect(store.hasRetainedSessionLease(id, owner)).toBe(true);
+    expect(await store.readCodeModeState(id)).toEqual([]);
+    expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({ revision: 0 });
+  });
+
+  it('clears from recovered metadata without reading discarded history after admission', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.append(id, { type: 'test.history', payload: { text: 'x'.repeat(1024 * 1024) } });
+    await release();
+    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    const beforeTitle = await actualFs.readFile(indexPath);
+    await store.updateTitle(id, 'Recovered title');
+    await store.close();
+    // Simulate a durable title update whose index flush was interrupted.
+    await actualFs.writeFile(indexPath, beforeTitle);
+
+    const reopened = await openStore(home);
+    const holding = await reopened.acquireSessionMaintenance(id, 'clear');
+    try {
+      resetReads();
+      await reopened.clearSession(id, holding);
+      expect(historyReadPaths()).toEqual([]);
+    } finally {
+      await holding.release();
+    }
+    expect(await reopened.read(id)).toMatchObject([
+      { type: 'session.created', sequence: 1, payload: { title: 'Recovered title' } }
+    ]);
+  });
+
   it('does not read the full segment on normal Execution admission after Compact', async () => {
     const { home, store, id, release, owner } = await fixture();
     const large = 'x'.repeat(1024 * 1024);

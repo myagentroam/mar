@@ -1,7 +1,5 @@
-import { opendir, readFile } from 'node:fs/promises';
-import { platform as hostPlatform } from 'node:os';
-import { posix, relative, resolve, sep } from 'node:path';
-import { Minimatch } from 'minimatch';
+import { opendir } from 'node:fs/promises';
+import { posix, relative, sep } from 'node:path';
 import type { WorkspaceFileEntry, WorkspaceFileSearchPage } from './contracts.js';
 import {
   resolveRegisteredWorkspaceRoot,
@@ -9,6 +7,7 @@ import {
   resolveWorkspaceEntryMetadata
 } from './path-access.js';
 import { compareWorkspacePaths } from './path-order.js';
+import { workspaceSearchExcludes } from './workspace-search-excludes.js';
 
 const SEARCH_RESULT_LIMIT = 200;
 const FILE_INDEX_IDLE_TTL_MS = 60 * 60 * 1_000;
@@ -16,33 +15,6 @@ const FILE_INDEX_FRESHNESS_TTL_MS = 30_000;
 const FILE_INDEX_ENTRY_LIMIT = 100_000;
 const FILE_INDEX_METADATA_CONCURRENCY = 32;
 const FILE_INDEX_BYTE_LIMIT = 64 * 1024 * 1024;
-const DEFAULT_QUICK_OPEN_EXCLUDES = [
-  '**/.git/**',
-  '**/node_modules/**',
-  '**/bower_components/**',
-  '**/.pnpm/**',
-  '**/.yarn/**',
-  '**/.cache/**',
-  '**/.parcel-cache/**',
-  '**/.turbo/**',
-  '**/dist/**',
-  '**/build/**',
-  '**/out/**',
-  '**/coverage/**',
-  '**/test/runs/**',
-  '**/.next/**',
-  '**/.nuxt/**',
-  '**/.svelte-kit/**',
-  '**/.angular/**',
-  '**/target/**',
-  '**/.gradle/**',
-  '**/bin/**',
-  '**/obj/**',
-  '**/vendor/**',
-  '**/__pycache__/**',
-  '**/.venv/**',
-  '**/venv/**'
-];
 
 /**
  * The single shared per-workspace, process-local candidate snapshot.
@@ -222,7 +194,11 @@ export class WorkspaceFileIndex {
     if (generation !== this.lifecycleGeneration || this.root === undefined)
       throw new Error('FILE_INDEX_INVALIDATED');
     this.touch();
-    const terms = query.trim().toLocaleLowerCase().split(/\s+/u);
+    const terms = query
+      .trim()
+      .toLocaleLowerCase()
+      .split(/\s+/u)
+      .map((text) => ({ text, suffix: `/${text}`, segment: `/${text}/` }));
     const source = includeDirectories ? this.searchEntries : this.searchFileEntries;
     const afterEntry =
       after === undefined ? undefined : source.find((candidate) => candidate.entry.path === after);
@@ -322,19 +298,7 @@ export class WorkspaceFileIndex {
     const generation = this.lifecycleGeneration;
     const root = await resolveRegisteredWorkspaceRoot(this.workspaceRoot);
     if (generation !== this.lifecycleGeneration) return;
-    const excludeOptions = { dot: true, nocase: hostPlatform() !== 'linux' };
-    const excludes = [
-      // Fixed directory globs can use their compiled regex without splitting every path.
-      ...DEFAULT_QUICK_OPEN_EXCLUDES.map((pattern) => {
-        const matcher = new Minimatch(pattern, excludeOptions);
-        const regex = matcher.makeRe();
-        // Globstar also matches line terminators in valid filesystem names.
-        return regex ? new RegExp(regex.source, `${regex.flags}s`) : matcher;
-      }),
-      ...(await workspaceExcludePatterns(root)).map(
-        (pattern) => new Minimatch(pattern, excludeOptions)
-      )
-    ];
+    const excludes = await workspaceSearchExcludes(root);
     if (generation !== this.lifecycleGeneration) return;
     const indexed: WorkspaceFileEntry[] = [];
     const searchable: SearchableEntry[] = [];
@@ -351,11 +315,15 @@ export class WorkspaceFileIndex {
     ) {
       const relativeDirectory = directories[directoryCursor] as string;
       directoryCursor += 1;
-      const directory = await resolveWorkspaceEntryFromCanonicalRoot(
-        root,
-        relativeDirectory,
-        true
-      ).catch(() => undefined);
+      // Config reads validate their own paths. Overlap the common missing-file
+      // lookup with directory validation without queuing other directories.
+      const [directory, excluded] = await Promise.all([
+        resolveWorkspaceEntryFromCanonicalRoot(root, relativeDirectory, true).catch(
+          () => undefined
+        ),
+        excludes.forDirectory(relativeDirectory)
+      ]);
+      if (generation !== this.lifecycleGeneration) return;
       if (directory === undefined) continue;
       const stream = await opendir(directory).catch(() => undefined);
       if (stream === undefined) continue;
@@ -394,13 +362,11 @@ export class WorkspaceFileIndex {
           relativeDirectory === '.'
             ? child.name
             : posix.join(relativeDirectory.replaceAll('\\', '/'), child.name);
-        if (
-          candidatePath === '.git' ||
-          candidatePath.startsWith('.git/') ||
-          isExcluded(candidatePath, excludes)
-        )
-          continue;
-        pending.push(inspectWorkspaceIndexEntry(root, candidatePath, child.name, excludes));
+        // Prune before metadata reads and before charging the shared index budget.
+        if (!child.isSymbolicLink() && excluded(candidatePath, child.isDirectory())) continue;
+        pending.push(
+          inspectWorkspaceIndexEntry(root, candidatePath, child.name, excludes.excludesPath)
+        );
         if (pending.length >= FILE_INDEX_METADATA_CONCURRENCY) await appendPending();
         if (truncated) break;
       }
@@ -428,26 +394,10 @@ export class WorkspaceFileIndex {
   }
 }
 
-async function workspaceExcludePatterns(root: string): Promise<string[]> {
-  const settingsPath = resolve(root, '.vscode/settings.json');
-  const settings = (await readFile(settingsPath, 'utf8')
-    .then(JSON.parse)
-    .catch(() => undefined)) as unknown;
-  if (typeof settings !== 'object' || settings === null) return [];
-  return ['files.exclude', 'search.exclude'].flatMap((key) => {
-    const value = (settings as Record<string, unknown>)[key];
-    return typeof value === 'object' && value !== null
-      ? Object.entries(value).flatMap(([pattern, enabled]) => (enabled === true ? [pattern] : []))
-      : [];
-  });
-}
-
-function isExcluded(path: string, patterns: readonly (Minimatch | RegExp)[]): boolean {
-  return patterns.some((pattern) =>
-    pattern instanceof RegExp
-      ? pattern.test(path) || pattern.test(`${path}/`)
-      : pattern.match(path) || pattern.match(`${path}/`)
-  );
+interface FileTerm {
+  readonly text: string;
+  readonly suffix: string;
+  readonly segment: string;
 }
 
 interface SearchableEntry {
@@ -551,7 +501,7 @@ function searchableEntry(entry: WorkspaceFileEntry): SearchableEntry {
  * length, not the locale-lowercased projection, so Unicode case expansion does
  * not change ranking.
  */
-function searchScore(entry: SearchableEntry, terms: readonly string[]): number {
+function searchScore(entry: SearchableEntry, terms: readonly FileTerm[]): number {
   let total = 0;
   for (const needle of terms) {
     const score = fuzzyTermScore(entry.source, entry.nameOffset, needle);
@@ -565,12 +515,16 @@ function searchScore(entry: SearchableEntry, terms: readonly string[]): number {
  * Same ranking as the original name-based form, evaluated against `source`
  * plus the name offset so no second string has to be retained or rebuilt.
  */
-function fuzzyTermScore(source: string, nameOffset: number, needle: string): number {
+function fuzzyTermScore(
+  source: string,
+  nameOffset: number,
+  { text: needle, suffix, segment }: FileTerm
+): number {
   const nameIsNeedle = source.length - nameOffset === needle.length && source.endsWith(needle);
   if (nameIsNeedle || source === needle) return 1_000;
   if (source.startsWith(needle, nameOffset) || source.startsWith(needle)) return 700;
-  if (source.endsWith(`/${needle}`) || source.includes(`/${needle}/`)) return 600;
-  if (source.indexOf(needle, nameOffset) >= 0 || source.includes(needle)) return 500;
+  if (source.endsWith(suffix) || source.includes(segment)) return 600;
+  if (source.includes(needle)) return 500;
   let cursor = 0;
   let score = 0;
   let previous = -2;
@@ -589,14 +543,20 @@ async function inspectWorkspaceIndexEntry(
   root: string,
   requestedPath: string,
   name: string,
-  excludes: readonly (Minimatch | RegExp)[]
+  excludesPath: (path: string, directory: boolean) => Promise<boolean>
 ): Promise<WorkspaceFileEntry | undefined> {
   try {
     const entry = await resolveWorkspaceEntryMetadata(root, requestedPath);
     if (!entry.metadata.isFile() && !entry.metadata.isDirectory()) return undefined;
     const safePath = relative(root, entry.path).split(sep).join('/');
-    // The requested path was already checked; aliases need the canonical-path check too.
-    if (safePath !== requestedPath && isExcluded(safePath, excludes)) return undefined;
+    // Alias names need the resolved type for directory-only rules. Neither the
+    // alias nor its canonical target may bypass a pruned parent directory.
+    if (
+      safePath !== requestedPath &&
+      ((await excludesPath(requestedPath, entry.metadata.isDirectory())) ||
+        (await excludesPath(safePath, entry.metadata.isDirectory())))
+    )
+      return undefined;
     return entry.metadata.isDirectory()
       ? {
           path: safePath,

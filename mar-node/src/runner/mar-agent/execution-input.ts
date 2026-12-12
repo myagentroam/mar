@@ -1,6 +1,8 @@
 import {
   marAgentRuntimeModelConfigurationSchema,
-  type MarAgentRuntimeModelConfiguration
+  preparedConnectorsSchema,
+  type MarAgentRuntimeModelConfiguration,
+  type PreparedConnector
 } from '@myagentroam/protocol';
 
 /** Unparsed values stay opaque until the existing run/command acceptance boundary. */
@@ -9,6 +11,8 @@ export interface MarAgentExecutionInput {
   readonly models?: unknown;
   readonly compact?: unknown;
   readonly runtimeScopeId?: unknown;
+  /** Prepared connector snapshots are plain data; Node-only version leases travel separately. */
+  readonly connectors?: unknown;
   readonly searchBackendAvailable?: unknown;
   /** Goal continuations inherit the dispatch hint, not authorization to use the shared browser. */
   readonly browserUseEnabled?: boolean;
@@ -23,6 +27,7 @@ export function captureMarAgentExecutionInput(
     models: input.marAgentModels,
     compact: input.marAgentCompact,
     runtimeScopeId: input.marAgentRuntimeScopeId,
+    connectors: input.marAgentConnectors,
     searchBackendAvailable: input.searchBackendAvailable,
     browserUseEnabled
   });
@@ -44,12 +49,17 @@ export function resolveMarAgentExecutionInput(
 ) {
   const parsed = marAgentRuntimeModelConfigurationSchema.safeParse(input?.model);
   if (!parsed.success || parsed.data.id !== modelId) return undefined;
+  const connectors = preparedConnectorsSchema.safeParse(input?.connectors);
+  if (input?.connectors !== undefined && !connectors.success) return undefined;
   return {
     model: parsed.data,
     models: resolveRunModels(parsed.data, input?.models),
     compact: input?.compact,
     searchBackendAvailable: input?.searchBackendAvailable !== false,
     browserUseEnabled: input?.browserUseEnabled === true,
+    ...(connectors.success && input?.connectors !== undefined
+      ? { connectors: connectors.data as readonly PreparedConnector[] }
+      : {}),
     ...(typeof input?.runtimeScopeId === 'string' ? { runtimeScopeId: input.runtimeScopeId } : {})
   };
 }

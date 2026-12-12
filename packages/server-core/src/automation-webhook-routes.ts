@@ -179,6 +179,7 @@ export function registerAutomationWebhookRoutes(options: Options): void {
             workspaceId: scope.workspaceId,
             generation: scope.generation,
             deliveryId: delivery.id,
+            ...(delivery.target ? { target: delivery.target } : {}),
             ...(delivery.ping ? { verificationOnly: true } : {})
           });
           if (!resultSchema.safeParse(result).success)

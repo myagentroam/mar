@@ -29,6 +29,10 @@ test('Parent Git repositories preserve child Workspace files and support disabli
   try {
     await writeFile(join(repository, 'same.txt'), 'parent before\n');
     await writeFile(join(workspacePath, 'same.txt'), 'child unchanged\n');
+    await writeFile(join(repository, '.gitignore'), 'child/from-parent.txt\n');
+    await writeFile(join(workspacePath, '.gitignore'), 'from-child.txt\n');
+    await writeFile(join(workspacePath, 'from-parent.txt'), 'scopedneedle\n');
+    await writeFile(join(workspacePath, 'from-child.txt'), 'scopedneedle\n');
     for (const args of [
       ['init', '-b', 'main'],
       ['config', 'user.name', 'Test'],
@@ -113,7 +117,28 @@ test('Parent Git repositories preserve child Workspace files and support disabli
     const tree = page.locator('.workspace-tree');
     await tree.getByRole('button', { name: 'Parent Git fixture', exact: true }).click();
     await tree.getByRole('button', { name: 'child', exact: true }).click();
+    await page.getByRole('tab', { name: '文件', exact: true }).click();
     await expect(page.getByRole('treeitem', { name: 'same.txt', exact: true })).toBeVisible();
+    await test.step('Search follows only Workspace ignore files even with parent Git enabled', async () => {
+      await expect(
+        page.getByRole('treeitem', { name: 'from-child.txt', exact: true })
+      ).toBeVisible();
+      await page.keyboard.press('Control+Shift+O');
+      const dialog = page.getByRole('dialog', { name: '快速打开' });
+      await dialog.getByRole('button', { name: '文件', exact: true }).click();
+      await dialog.getByRole('textbox').fill('from-');
+      const hits = dialog.getByRole('option');
+      await expect(hits).toHaveCount(1);
+      await expect(hits).toContainText('from-parent.txt');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      const result = await page.request.get(
+        `${base}/content/search?nodeId=${nodeId}&q=scopedneedle`
+      );
+      expect(await result.json()).toMatchObject({
+        search: { matches: [{ path: 'from-parent.txt' }], truncated: false }
+      });
+    });
     await page.getByRole('tab', { name: 'Git 变更', exact: true }).click();
     await page.getByRole('button', { name: '查看 same.txt 的 Diff', exact: true }).click();
     await page.getByRole('button', { name: '打开源文件', exact: true }).click();

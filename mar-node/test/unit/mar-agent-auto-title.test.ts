@@ -895,6 +895,7 @@ describe('Node host auto title', () => {
           externalSessionId: 'native-session'
         });
         expect(f.generateTitle).toHaveBeenCalledOnce();
+        expect(f.agent.getSession).toHaveBeenCalledOnce();
       } finally {
         await controller.dispose();
       }

@@ -28,6 +28,7 @@ describe('MAR native steer integration', () => {
     const cancel = vi.fn();
     const handle = {
       executionId: 'sdk-execution',
+      initialInputCommit: async () => true,
       async *[Symbol.asyncIterator]() {
         await release.promise;
         yield* [];
@@ -159,7 +160,12 @@ describe('MAR native steer integration', () => {
         { modelId: 'other' },
         { effort: 'high' },
         { access: 'auto' },
-        { collaborationMode: 'plan' as const }
+        { collaborationMode: 'plan' as const },
+        {
+          connectorBindings: [
+            { packageId: 'imagegen', version: '1.0.0', instanceId: 'new', bindingRevision: 1 }
+          ]
+        }
       ])
         expect(await controller.steer({ ...request, ...override })).toEqual({
           status: 'notAccepted'
