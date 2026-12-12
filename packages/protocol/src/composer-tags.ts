@@ -128,11 +128,15 @@ export const sessionMessageOriginSchema = z
   .object({
     sessionId: z.string().min(1).max(512).optional(),
     name: name.optional(),
+    sendId: z.string().uuid().optional(),
     relation: z.enum(['parent', 'child', 'descendant', 'other']).optional()
   })
   .strict()
   .refine((value) => (value.sessionId === undefined) === (value.name === undefined))
-  .refine((value) => value.relation === undefined || value.sessionId !== undefined);
+  .refine(
+    (value) =>
+      value.sessionId !== undefined || (value.relation === undefined && value.sendId === undefined)
+  );
 export type SessionMessageOrigin = z.infer<typeof sessionMessageOriginSchema>;
 const relativePath = path.refine((value) => !/^(?:[\\/]|[A-Za-z]:)/u.test(value));
 const workspacePath = relativePath.refine((value) => !value.split(/[\\/]/u).includes('..'));

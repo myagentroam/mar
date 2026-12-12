@@ -1,3 +1,4 @@
+import { conversationSegments } from '../../src/service/conversation-segment-service.js';
 import { openComposerUploadFixture } from '../support/workspace-composer-upload.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -380,6 +381,12 @@ describe('Node Agent Network owner integration', () => {
       });
       await core.agentNetworkService.send(actor(a), { agentId: side, content: 'Join the work' });
       await seeBoards(side);
+      const firstInput = (id: string) => {
+        const turn = core.runtime.conversationTurnForRun(actor(id).runId)!;
+        return conversationSegments(turn)[0]!.items.find((item) => item.id === turn.userItemId)!;
+      };
+      expect(firstInput(c).processGroup).toBeUndefined();
+      expect(firstInput(side).processGroup).toEqual({ id: expect.any(String), isStart: true });
       const goalSide = await create('orchestration-side-goal');
       await core.agentNetworkService.send(actor(a), {
         agentId: goalSide,
@@ -2253,7 +2260,7 @@ describe('Node Agent Network owner integration', () => {
       expect(deliver).toHaveBeenCalledWith(
         expect.objectContaining({
           __suppressNotifications: true,
-          __marctlOrigin: { sessionId: parent.id, name: 'Parent title' }
+          __marctlOrigin: { sessionId: parent.id, sendId: expect.any(String), name: 'Parent title' }
         })
       );
       expect(core.runtime.findMessageSubmission(childId, 'cross-send')).toBeDefined();
@@ -2267,7 +2274,7 @@ describe('Node Agent Network owner integration', () => {
       });
       expect(deliver).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          __marctlOrigin: { sessionId: parent.id, name: 'parent' }
+          __marctlOrigin: { sessionId: parent.id, sendId: expect.any(String), name: 'parent' }
         })
       );
       core.runtime.setRunnerTitleFromNative(parent.id, 'Runner title');
@@ -2279,7 +2286,7 @@ describe('Node Agent Network owner integration', () => {
       });
       expect(deliver).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          __marctlOrigin: { sessionId: parent.id, name: 'Runner title' }
+          __marctlOrigin: { sessionId: parent.id, sendId: expect.any(String), name: 'Runner title' }
         })
       );
       const getSession = core.runtime.getAgentSession.bind(core.runtime);
@@ -2297,7 +2304,7 @@ describe('Node Agent Network owner integration', () => {
       });
       expect(deliver).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          __marctlOrigin: { sessionId: parent.id, name: parent.id }
+          __marctlOrigin: { sessionId: parent.id, sendId: expect.any(String), name: parent.id }
         })
       );
     } finally {
@@ -2493,7 +2500,7 @@ describe('Node Agent Network owner integration', () => {
             content: `message ${deliveryIntent}`,
             clientMessageId: `native-${deliveryIntent}`,
             deliveryIntent,
-            __marctlOrigin: { sessionId: child.id }
+            __marctlOrigin: { sessionId: child.id, sendId: expect.any(String) }
           });
           if (ancestorTarget)
             expect(requests.at(-1)).toMatchObject({

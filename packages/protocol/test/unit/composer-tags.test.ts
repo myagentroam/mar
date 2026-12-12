@@ -260,6 +260,21 @@ describe('Composer product tags', () => {
     }
   );
 
+  it('preserves sends to existing sessions and rejects sends without a source', () => {
+    const origin = { sessionId: 'source', name: 'Sender', sendId: crypto.randomUUID() } as const;
+    const tag = serializeComposerTag('mar_session_origin', origin);
+    expect(parseComposerTags(tag)).toEqual([
+      { kind: 'mar_session_origin', payload: origin, raw: tag }
+    ]);
+    expect(composerVisibleText(`${tag}\nUpdate`)).toBe('Update');
+    expect(() =>
+      serializeComposerTag('mar_session_origin', { ...origin, sendId: 'invalid' })
+    ).toThrow('COMPOSER_TAG_INVALID');
+    expect(() => serializeComposerTag('mar_session_origin', { sendId: origin.sendId })).toThrow(
+      'COMPOSER_TAG_INVALID'
+    );
+  });
+
   it('preserves incomplete and fenced Session origin tags as ordinary text', () => {
     const instruction = '<instruction>Origin context.</instruction>';
     for (const raw of [

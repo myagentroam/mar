@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ORCHESTRATION_INPUT_SOURCE } from '../input-source.js';
 import {
   auditConversationReceiptSchema,
@@ -123,6 +124,8 @@ export function createNodeAgentNetwork(options: Bindings): AgentNetworkService {
     const distance = targetId === undefined ? 0 : ancestorDistance(parent, targetId);
     return {
       sessionId: parent.id,
+      // Persist the admission distinction: sending to an existing Session can start a Turn too.
+      ...(targetId === undefined ? {} : { sendId: randomUUID() }),
       ...(distance === 0
         ? {}
         : { relation: distance === 1 ? ('child' as const) : ('descendant' as const) }),

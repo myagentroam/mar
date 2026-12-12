@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { parseComposerTags, composerVisibleText } from '@myagentroam/protocol';
+import { conversationSegments } from '../../src/service/conversation-segment-service.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
@@ -116,22 +117,24 @@ it.each(
         })
       ).rejects.toThrow('MESSAGE_INVALID');
       expect(startTurn).toHaveBeenCalledTimes(1);
+      const sendId = crypto.randomUUID();
+      const sendSnapshot = { ...snapshot, sendId };
       const queued = (await node.executeNodeOperation('session.message', {
         sessionId: started.session.id,
         clientMessageId: 'queued',
         content: 'Review after completion',
         deliveryIntent: 'QUEUE',
-        __marctlOrigin: origin
+        __marctlOrigin: { ...origin, sendId }
       })) as { queueItemId: string; delivery: string };
       expect(queued.delivery).toBe('QUEUED');
       const queuedContent = node.runtime.getQueueItem(queued.queueItemId)!.content;
-      expect(readOrigin(queuedContent)).toEqual([snapshot]);
+      expect(readOrigin(queuedContent)).toEqual([sendSnapshot]);
       const replay = (await node.executeNodeOperation('session.message', {
         sessionId: started.session.id,
         clientMessageId: 'queued',
         content: 'changed retry',
         deliveryIntent: 'QUEUE',
-        __marctlOrigin: { ...origin, name: 'Renamed after acceptance' }
+        __marctlOrigin: { ...origin, sendId: crypto.randomUUID(), name: 'Renamed after acceptance' }
       })) as { idempotent: boolean };
       expect(replay.idempotent).toBe(true);
       expect(node.runtime.getQueueItem(queued.queueItemId)!.content).toBe(queuedContent);
@@ -143,18 +146,24 @@ it.each(
         params: { threadId: 'thread-origin', turn: { id: 'turn-1', status: 'completed' } }
       });
       await eventually(() => startTurn.mock.calls.length === 2);
-      expect(readOrigin(startTurn.mock.calls[1]![1])).toEqual([snapshot]);
+      expect(readOrigin(startTurn.mock.calls[1]![1])).toEqual([sendSnapshot]);
+      const queuedTurn = node.runtime.conversationTurnForRun(started.run.id)!;
+      expect(conversationSegments(queuedTurn)[0]!.items[0]).toMatchObject({
+        id: queuedTurn.userItemId,
+        processGroup: { isStart: true }
+      });
+      const steerId = crypto.randomUUID();
       const steered = (await node.executeNodeOperation('session.message', {
         sessionId: started.session.id,
         clientMessageId: 'steered',
         content: 'Urgent context',
         deliveryIntent: 'REPLACE_CURRENT',
-        __marctlOrigin: { ...origin, name: 'Fixer#42' }
+        __marctlOrigin: { ...origin, sendId: steerId, name: 'Fixer#42' }
       })) as { delivery: string };
       expect(steered.delivery).toBe('ACCEPTED');
       await eventually(() => startTurn.mock.calls.length === 3);
       const input = startTurn.mock.calls[2]![1];
-      expect(readOrigin(input)).toEqual([{ ...snapshot, name: 'Fixer#42' }]);
+      expect(readOrigin(input)).toEqual([{ ...snapshot, sendId: steerId, name: 'Fixer#42' }]);
       expect(parseComposerTags(input).some((part) => part.kind === 'mar_steer')).toBe(true);
       expect(composerVisibleText(input)).toBe('Urgent context');
       node.codexRunController.handleNotification({
