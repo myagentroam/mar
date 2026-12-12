@@ -133,6 +133,9 @@ export class ExternalSessionResumeService {
               createdAt: session.createdAt,
               lastActivityAt: session.lastActivityAt,
               modelId: configuration.modelId,
+              ...(session.upstreamModelId == null
+                ? {}
+                : { upstreamModelId: session.upstreamModelId }),
               effort: configuration.effort,
               access: configuration.access,
               ...(session.runnerTitle === null ? {} : { title: session.runnerTitle }),

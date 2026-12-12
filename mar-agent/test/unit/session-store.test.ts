@@ -215,6 +215,7 @@ describe('JSONL session store', () => {
       payload: {
         modelId: 'model-two',
         modelName: 'Model Two',
+        upstreamModelId: 'provider-two',
         reasoningEffort: 'xhigh'
       },
       executionId: 'execution-two',
@@ -233,12 +234,17 @@ describe('JSONL session store', () => {
           id: session.id,
           modelId: 'model-two',
           modelName: 'Model Two',
+          upstreamModelId: 'provider-two',
           reasoningEffort: 'xhigh'
         })
       ]
     });
 
+    await expect(store.executionConfiguration(session.id)).resolves.toMatchObject({
+      upstreamModelId: 'provider-two'
+    });
     await store.rollbackSession(session.id, { boundaryTurnId: 'turn-one' });
+    expect((await store.listSnapshot())[0]).not.toHaveProperty('upstreamModelId');
     await expect(store.list()).resolves.toMatchObject({
       sessions: [
         expect.objectContaining({

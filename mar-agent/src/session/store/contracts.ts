@@ -137,6 +137,7 @@ export interface SessionStore {
   executionConfiguration(sessionId: string): Promise<
     | {
         readonly modelId: string;
+        readonly upstreamModelId?: string;
         readonly modelName?: string;
         readonly reasoningEffort?: string;
       }

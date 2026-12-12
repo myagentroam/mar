@@ -369,15 +369,22 @@ describe('Workbench Composer Controller', () => {
     );
   });
 
-  it.each([false, true])(
-    'repairs an unsupported MAR Agent model only when configuration is available (initially busy: %s)',
-    async (initiallyBusy) => {
+  it.each([
+    [false, undefined],
+    [true, undefined],
+    [false, 'shared'],
+    [true, 'shared'],
+    [false, 'unavailable']
+  ] as const)(
+    'repairs an unsupported MAR Agent model only when configuration is available (initially busy: %s, upstream: %s)',
+    async (initiallyBusy, upstreamModelId) => {
       const configurationAvailable = reactiveRef(!initiallyBusy);
       const staleSession: Session = {
         id: 'session-mar',
         workspaceId: 'workspace-a',
         runner: 'mar-agent',
         modelId: 'revoked-model',
+        ...(upstreamModelId === undefined ? {} : { upstreamModelId }),
         effort: 'high',
         access: 'on-request'
       };
@@ -391,7 +398,13 @@ describe('Workbench Composer Controller', () => {
               id: 'allowed-model',
               label: 'Allowed model',
               supportedEfforts: ['low']
-            }
+            },
+            ...['first-match', 'second-match'].map((id) => ({
+              id,
+              label: id,
+              upstreamModelId: 'shared',
+              supportedEfforts: ['low']
+            }))
           ],
           accessOptions: [
             {
@@ -423,9 +436,10 @@ describe('Workbench Composer Controller', () => {
         access.value = configuration.access;
         normalize();
       });
+      const expectedModel = upstreamModelId === 'shared' ? 'first-match' : 'allowed-model';
       const updated = {
         ...staleSession,
-        modelId: 'allowed-model',
+        modelId: expectedModel,
         effort: 'low'
       };
       const request = vi.fn(async () => ({ session: updated }));
@@ -481,7 +495,7 @@ describe('Workbench Composer Controller', () => {
           body: JSON.stringify({
             nodeId: 'node-a',
             workspaceId: staleSession.workspaceId,
-            modelId: 'allowed-model',
+            modelId: expectedModel,
             effort: 'low',
             access: 'on-request'
           })
@@ -501,6 +515,7 @@ describe('Workbench Composer Controller', () => {
       workspaceId: 'workspace-a',
       runner: 'mar-agent',
       sessionGroup: 'CHILD',
+      upstreamModelId: 'shared',
       modelId: 'revoked-model',
       effort: 'high',
       access: 'auto'
@@ -511,7 +526,13 @@ describe('Workbench Composer Controller', () => {
     const profile: RunnerProfile = {
       runner: 'mar-agent',
       models: [
-        { id: 'parent-only', label: 'Parent', supportedEfforts: ['high'], subagentModel: false },
+        {
+          id: 'parent-only',
+          upstreamModelId: 'shared',
+          label: 'Parent',
+          supportedEfforts: ['high'],
+          subagentModel: false
+        },
         ...(retained
           ? [
               {
@@ -526,6 +547,7 @@ describe('Workbench Composer Controller', () => {
           ? [
               {
                 id: 'child-allowed',
+                upstreamModelId: 'shared',
                 label: 'Child',
                 supportedEfforts: ['low'],
                 defaultEffort: 'low',
@@ -627,6 +649,7 @@ describe('Workbench Composer Controller', () => {
     };
     const authoritativeSession: Session = {
       ...provisionalSession,
+      upstreamModelId: 'shared',
       modelId: 'model-b',
       effort: 'high'
     };
@@ -643,6 +666,7 @@ describe('Workbench Composer Controller', () => {
         models: [
           {
             id: 'model-a',
+            upstreamModelId: 'shared',
             label: 'Model A',
             supportedEfforts: ['medium']
           },

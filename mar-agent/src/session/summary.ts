@@ -10,6 +10,7 @@ export interface AgentSessionSummary {
   lastActivityAt: string;
   source: SessionSource;
   modelId?: string;
+  upstreamModelId?: string;
   modelName?: string;
   reasoningEffort?: string;
 }

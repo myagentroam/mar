@@ -228,6 +228,7 @@ export class NativeSessionProjectionService {
       createdAt: direct.createdAt,
       lastActivityAt: direct.lastActivityAt,
       ...(direct.modelId === null ? {} : { modelId: direct.modelId }),
+      ...(direct.upstreamModelId == null ? {} : { upstreamModelId: direct.upstreamModelId }),
       ...(direct.effort === null ? {} : { effort: direct.effort }),
       ...(direct.access === null ? {} : { access: direct.access }),
       ...(direct.runnerTitle === null ? {} : { title: direct.runnerTitle }),

@@ -84,6 +84,7 @@ export interface Session {
   readonly sessionPrompt?: string | null;
   readonly runnerTitle?: string | null;
   readonly modelId?: string | null;
+  readonly upstreamModelId?: string | null;
   readonly effort?: string | null;
   readonly access?: string | null;
   readonly lastActivityAt?: number;
@@ -124,6 +125,7 @@ export interface RunnerProfile {
   readonly models: readonly {
     readonly id: string;
     readonly label: string;
+    readonly upstreamModelId?: string;
     readonly supportedEfforts: readonly string[];
     readonly isDefault?: boolean;
     readonly defaultEffort?: string;

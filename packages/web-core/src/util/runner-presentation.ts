@@ -22,6 +22,21 @@ export function runnerModelCandidates(
     : models;
 }
 
+// Configuration IDs are environment-local. Only search the already eligible catalog.
+export function resolveRunnerModel(
+  candidates: RunnerProfile['models'],
+  modelId: string | null | undefined,
+  upstreamModelId?: string | null
+): RunnerProfile['models'][number] | undefined {
+  return (
+    candidates.find((candidate) => candidate.id === modelId) ??
+    (upstreamModelId
+      ? candidates.find((candidate) => candidate.upstreamModelId === upstreamModelId)
+      : undefined) ??
+    candidates[0]
+  );
+}
+
 export function runnerLabel(runner: Session['runner']): string {
   if (runner === 'mar-agent') return translate('common.marAgent');
   if (runner === 'claude-code') return translate('common.claudeCode');

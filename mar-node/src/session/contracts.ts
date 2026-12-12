@@ -14,6 +14,7 @@ export interface NodeAgentSession {
   readonly cwd: string;
   /** Runner preferences chosen when this managed session was created. */
   readonly modelId: string | null;
+  readonly upstreamModelId?: string | null;
   readonly effort: string | null;
   readonly access: string | null;
   readonly customTitle: string | null;

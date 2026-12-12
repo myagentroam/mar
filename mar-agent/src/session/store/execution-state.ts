@@ -92,14 +92,20 @@ export function userMessagePreviewFromRecord(record: SessionRecord): string | un
 
 export function executionModelFromRecord(
   record: SessionRecord
-): { modelId: string; modelName?: string; reasoningEffort?: string } | undefined {
+):
+  | { modelId: string; upstreamModelId?: string; modelName?: string; reasoningEffort?: string }
+  | undefined {
   if (record.type !== 'execution.header' || !isObject(record.payload)) return undefined;
   const modelId = record.payload.modelId;
   if (typeof modelId !== 'string' || modelId.trim().length === 0) return undefined;
+  const upstreamModelId = record.payload.upstreamModelId;
   const modelName = record.payload.modelName;
   const reasoningEffort = record.payload.reasoningEffort;
   return {
     modelId,
+    ...(typeof upstreamModelId === 'string' && upstreamModelId.trim().length > 0
+      ? { upstreamModelId }
+      : {}),
     ...(typeof modelName === 'string' && modelName.trim().length > 0 ? { modelName } : {}),
     ...(typeof reasoningEffort === 'string' && reasoningEffort.trim().length > 0
       ? { reasoningEffort }
@@ -136,6 +142,7 @@ export function sameResumeIndex(
     left.firstUserMessageIndexed === right.firstUserMessageIndexed &&
     left.firstUserMessagePreview === right.firstUserMessagePreview &&
     left.modelId === right.modelId &&
+    left.upstreamModelId === right.upstreamModelId &&
     left.modelName === right.modelName &&
     left.reasoningEffort === right.reasoningEffort
   );

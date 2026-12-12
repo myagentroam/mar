@@ -187,6 +187,7 @@ export class NodeRuntimeState {
     readonly customTitle?: string;
     readonly sessionPrompt?: string | null;
     readonly modelId?: string;
+    readonly upstreamModelId?: string | null;
     readonly effort?: string;
     readonly access?: string;
     readonly createdAt?: number;
@@ -207,6 +208,7 @@ export class NodeRuntimeState {
         input.externalSessionId === undefined ? 'MAR_MANAGED' : (input.nativeControl ?? 'EXTERNAL'),
       cwd: input.cwd,
       modelId: input.modelId ?? null,
+      ...(input.upstreamModelId == null ? {} : { upstreamModelId: input.upstreamModelId }),
       effort: input.effort ?? null,
       access: input.access ?? null,
       customTitle,
@@ -331,6 +333,13 @@ export class NodeRuntimeState {
         byNative.get(JSON.stringify([runner, workspaceId, externalId]))
     };
   }
+  recordExecutionModel(sessionId: string, modelId: string, upstreamModelId: string): void {
+    const session = this.getAgentSessionById(sessionId);
+    // A queued execution can commit after the user has switched the session model.
+    if (session?.modelId === modelId && session.upstreamModelId !== upstreamModelId)
+      this.replaceSession(session.id, { upstreamModelId });
+  }
+
   updateAgentSessionConfiguration(input: {
     readonly sessionId: string;
     readonly modelId?: string;
@@ -1723,6 +1732,8 @@ export class NodeRuntimeState {
   private replaceSession(id: string, patch: Partial<NodeAgentSession>): NodeAgentSession {
     const value = this.requireSession(id);
     const next = { ...value, ...patch };
+    // A discovery hint belongs to the recorded selection, never to a different row.
+    if (next.modelId !== value.modelId) delete next.upstreamModelId;
     this.sessions.set(id, next);
     if (value.customTitle !== next.customTitle || value.runnerTitle !== next.runnerTitle)
       for (const run of this.listRunsForSession(id)) this.emitRunChanged(run, next);

@@ -209,7 +209,7 @@ describe('model switch history recovery', () => {
       const store = await JsonlSessionStore.open(home);
       const agent = await createAgent({
         mode: 'normal',
-        models: [model],
+        models: [{ ...model, modelId: 'provider-selected' }],
         host: new LocalAgentHost({ homeDirectory: home, workspace }),
         sessionStore: store
       });
@@ -288,6 +288,10 @@ describe('model switch history recovery', () => {
         await expect(session.run({ prompt: 'Continue' }).result()).resolves.toMatchObject({
           status: 'completed',
           finalAnswer: 'Continued'
+        });
+        await expect(store.executionConfiguration(session.id)).resolves.toMatchObject({
+          modelId: 'selected',
+          upstreamModelId: 'provider-selected'
         });
         expect(server.requests).toHaveLength(1);
         const body = JSON.stringify(server.requests[0]);

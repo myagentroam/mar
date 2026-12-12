@@ -163,6 +163,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     adopt: vi.fn(),
     promote: vi.fn(),
     syncTitle: vi.fn(async () => false),
+    recordExecutionModel: vi.fn(),
     settleSdkInitialInput: vi.fn(),
     emit: vi.fn((runId: string, _type: string, _payload: unknown, status?: string) => {
       if (
@@ -204,7 +205,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     protocol: 'ANTHROPIC_MESSAGES',
     baseUrl: 'https://fixture.invalid',
     credential: { type: 'INLINE_API_KEY', value: 'fixture-only' },
-    modelId: 'fixture',
+    modelId: 'upstream-fixture',
     contextWindowTokens: 200_000,
     maxOutputTokens: 4096,
     inputCapabilities: ['TEXT'],
@@ -288,12 +289,18 @@ it.each(['run', 'plan'] as const)(
       await vi.waitFor(() => expect(f.session[mode]).toHaveBeenCalledOnce());
       expect(f.host.settleSdkInitialInput).not.toHaveBeenCalled();
 
+      expect(f.host.recordExecutionModel).not.toHaveBeenCalled();
       committed.resolve(true);
       await vi.waitFor(() =>
         expect(f.host.settleSdkInitialInput).toHaveBeenCalledExactlyOnceWith(
           'awaiting-input',
           'committed'
         )
+      );
+      expect(f.host.recordExecutionModel).toHaveBeenCalledExactlyOnceWith(
+        'native-session',
+        'fixture',
+        'upstream-fixture'
       );
       expect(f.host.emit).not.toHaveBeenCalledWith(
         'awaiting-input',
