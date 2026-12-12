@@ -27,6 +27,32 @@ function referenceAt(
 }
 
 describe('shared code-navigation language registry', () => {
+  it('preserves ordered-glob membership for fast extensions, compound names and case folds', () => {
+    const samples = symbolNavigationLanguages().flatMap((language) =>
+      language.fileNamePatterns.map((pattern) =>
+        pattern
+          .replaceAll('*', 'name')
+          .replaceAll('?', 'x')
+          .replace(/\[(.)[^\]]*\]/gu, '$1')
+      )
+    );
+    for (const name of [
+      ...samples,
+      'widget.TS',
+      '.ts',
+      'foo.bar.ts',
+      'README.unknown',
+      'a\nb.ts',
+      'Kotlin.Kt',
+      'makefile',
+      'src/代码.ts'
+    ]) {
+      expect(supportsSymbolNavigationPath(name), name).toBe(
+        symbolNavigationLanguageForPath(name) !== undefined
+      );
+    }
+  });
+
   it.each([
     ['main.ts', 'import "/assets/config.js";'],
     ['main.ts', 'import("//assets.test/config.js");'],

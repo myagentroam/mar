@@ -1500,10 +1500,21 @@ export class NodeConnector {
       projection: this.nativeSessionProjectionService,
       cachedNative: () => this.nativeSessionProjectionService.cachedNative(),
       cachedWorkspace: (workspaceId) => this.workspaceSessionService.cached(workspaceId),
+      quickOpen: {
+        // Each keystroke refines the same catalog. Reuse even partial coverage until
+        // invalidation or expiry rather than retrying a failed Runner on every query.
+        snapshot: (workspaceId, settle) =>
+          this.workspaceSessionService.searchSnapshot(
+            workspaceId,
+            settle ? 'quick-open-settle' : 'quick-open'
+          ),
+        present: (session, records) =>
+          this.sessionPresentationService.catalogEntry(session, records)
+      },
       discoveryPending: (workspaceId) => this.workspaceSessionService.discoveryPending(workspaceId),
       discoverWorkspace: (workspaceId, cleanup) =>
         this.nativeSessionProjectionService.discoverWorkspace(workspaceId, undefined, cleanup),
-      present: (session) => this.sessionPresentationService.present(session),
+      present: (session, records) => this.sessionPresentationService.present(session, records),
       nativeIds: (session) => this.nativeSessionProjectionService.nativeIds(session),
       sessionRemoved: () => this.automationSessionRemovals.flush(),
       forget: (session, nativeIds) => {

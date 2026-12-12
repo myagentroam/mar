@@ -1,15 +1,28 @@
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  open,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fileSpecifierParser } from '@myagentroam/code-navigation';
 import * as operational from '../../src/operational.js';
+import * as indexStorage from '../../src/service/code-navigation/ctags-index-storage.js';
 import type { WorkspaceFileEntry } from '../../src/workspace/contracts.js';
 import { WorkspaceCodeNavigationService } from '../../src/workspace/workspace-code-navigation-service.js';
 import {
   buildIncrementalTags,
   runCtags
 } from '../../src/service/code-navigation/ctags-index-storage.js';
+import { TagReader } from '../../src/service/code-navigation/ctags-query.js';
 import { CtagsDeclarationIndex } from '../../src/service/code-navigation/ctags-declaration-index.js';
 import type { WorkspaceFileService } from '../../src/workspace/workspace-file-service.js';
 
@@ -46,6 +59,36 @@ async function settleBackgroundOperations(services: readonly WorkspaceCodeNaviga
   }
   expect(errors).toEqual([]);
 }
+
+it('locates complete UTF-8 rows across binary probes and long runs of identical names', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mar-tag-window-'));
+  temporaryDirectories.push(directory);
+  const file = join(directory, 'tags');
+  const names = ['Alpha', ...Array<string>(1500).fill('Ωmega'), '符号'];
+  const rows = names.map((name, i) => `${name}\t路径${i}.ts\t1;"\tfunction`);
+  const contents = rows.join('\r\n') + '\r\n';
+  await writeFile(file, contents);
+  const handle = await open(file, 'r');
+  try {
+    const size = Buffer.byteLength(contents);
+    const reader = new TagReader(handle, size);
+    expect(await reader.firstOffset('Alpha')).toBe(0);
+    let offset = await reader.firstOffset('Ωmega');
+    expect(offset).toBe(Buffer.byteLength(rows[0]!) + 2);
+    for (const row of rows.slice(1)) {
+      const line = await reader.lineAt(offset);
+      expect(line?.text).toBe(row);
+      offset = line!.nextOffset;
+    }
+    expect(offset).toBe(size);
+    expect(await reader.firstOffset('龍')).toBe(size);
+    expect(await reader.lineAt(await reader.firstOffset('符号'))).toMatchObject({
+      text: rows.at(-1)
+    });
+  } finally {
+    await handle.close();
+  }
+});
 
 it('records ctags failure diagnostics without logging tags output', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mar-ctags-failure-'));
@@ -314,7 +357,155 @@ function sourceText(value: string): string {
   return `import "${value}";`;
 }
 
+// Exercise the real capacity check without producing 512 MiB of tags.
+async function oversizedTags(destination: string): Promise<number> {
+  const handle = await open(destination, 'w');
+  try {
+    await handle.truncate(512 * 1024 * 1024 + 1);
+  } finally {
+    await handle.close();
+  }
+  return 1;
+}
+
 describe('WorkspaceCodeNavigationService', () => {
+  it.each([false, true])(
+    'does not rebuild oversized tags until inputs change (previous generation: %s)',
+    async (previous) => {
+      const { root, service, entries, setSnapshotTruncated } = await fixture();
+      const workspace = { id: 'workspace-1', path: root } as never;
+      const lookup = () => service.definition(workspace, { path: '.', symbol: 'foo' });
+      const prepare = () => service.prepare(workspace, { path: 'src/foo.ts' });
+      if (previous) await eventuallyReady(service, root);
+      const file = 'src/extra.ts';
+      await writeFile(resolve(root, file), 'export function extra() {}');
+      const info = await stat(resolve(root, file));
+      entries.push({
+        kind: 'FILE',
+        name: 'extra.ts',
+        path: file,
+        modifiedAt: info.mtimeMs,
+        size: info.size
+      });
+      const full = vi
+        .spyOn(indexStorage, 'runCtags')
+        .mockImplementationOnce((_exe, _cwd, _list, dest) => oversizedTags(dest));
+      const delta = vi
+        .spyOn(indexStorage, 'buildIncrementalTags')
+        .mockImplementationOnce((_exe, _root, _prev, _delta, _dir, dest) => oversizedTags(dest));
+      const failed = { state: 'FAILED', failureCode: 'SYMBOL_INDEX_LIMIT_EXCEEDED' };
+      expect((await lookup()).state).toBe(previous ? 'STALE' : 'BUILDING');
+      const log = vi.mocked(operational.nodeLog);
+      await vi.waitFor(() =>
+        expect(log).toHaveBeenCalledWith(
+          'workspace.code_navigation.index.failed',
+          expect.objectContaining({ failureCode: failed.failureCode })
+        )
+      );
+      expect(log.mock.calls.filter(([name]) => name.endsWith('.failed'))).toHaveLength(1);
+      log.mockClear();
+      const home = resolve(dirname(root), 'home', 'node_test');
+      const [directory] = await readdir(home);
+      const generations = resolve(home, directory!, 'generations');
+      expect(await readdir(generations)).toHaveLength(previous ? 1 : 0);
+      await expect(lookup()).resolves.toMatchObject(failed);
+      setSnapshotTruncated(true);
+      await expect(prepare()).resolves.toMatchObject(failed);
+      await expect(lookup()).resolves.toMatchObject({
+        ...failed,
+        truncated: previous,
+        targets: previous ? [expect.objectContaining({ path: 'src/foo.ts' })] : []
+      });
+      expect(full.mock.calls.length + delta.mock.calls.length).toBe(1);
+      if (previous) {
+        await rm(resolve(root, 'src/foo.ts'));
+        await expect(lookup()).resolves.toMatchObject({ ...failed, targets: [] });
+        entries.shift();
+      } else entries.pop();
+      full.mockRestore();
+      delta.mockRestore();
+      await expect(prepare()).resolves.toEqual({ state: previous ? 'STALE' : 'BUILDING' });
+      await settleBackgroundOperations([service]);
+      expect(log).toHaveBeenCalledWith(
+        'workspace.code_navigation.index.completed',
+        expect.anything()
+      );
+      await expect(
+        eventuallyReady(service, root, previous ? 'extra' : 'foo')
+      ).resolves.toMatchObject({ state: 'READY', targets: [expect.anything()] });
+    }
+  );
+
+  it('does not carry an in-flight capacity failure into a new registration of the same path', async () => {
+    const { service, root } = await fixture();
+    const release = Promise.withResolvers<void>();
+    const run = vi
+      .spyOn(indexStorage, 'runCtags')
+      .mockImplementationOnce(async (_, _cwd, _list, dest) => {
+        await release.promise;
+        return oversizedTags(dest);
+      });
+    const lookup = (id: string) =>
+      service.definition({ id, path: root } as never, { path: '.', symbol: 'foo' });
+    try {
+      await expect(lookup('old')).resolves.toMatchObject({ state: 'BUILDING' });
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+      service.forget('old');
+      await expect(lookup('workspace-1')).resolves.toMatchObject({ state: 'BUILDING' });
+    } finally {
+      release.resolve();
+    }
+    await settleBackgroundOperations([service]);
+    await expect(lookup('workspace-1')).resolves.toMatchObject({ state: 'BUILDING' });
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows an unchanged source to retry after a transient Ctags failure', async () => {
+    const { service, root } = await fixture();
+    const workspace = { id: 'workspace-1', path: root } as never;
+    const run = vi.spyOn(indexStorage, 'runCtags').mockRejectedValueOnce(new Error('temporary'));
+    const log = vi.mocked(operational.nodeLog);
+    await expect(service.prepare(workspace, { path: 'src/foo.ts' })).resolves.toEqual({
+      state: 'BUILDING'
+    });
+    await vi.waitFor(() =>
+      expect(log).toHaveBeenCalledWith(
+        'workspace.code_navigation.index.failed',
+        expect.objectContaining({ failureCode: 'SYMBOL_INDEX_BUILD_FAILED', sourceFiles: 1 })
+      )
+    );
+    log.mockClear();
+    await expect(
+      service.definition(workspace, { path: '.', symbol: 'foo' })
+    ).resolves.toMatchObject({
+      state: 'FAILED',
+      failureCode: 'SYMBOL_INDEX_BUILD_FAILED'
+    });
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not recreate a forgotten index when an outstanding refresh completes', async () => {
+    const { service, root, createService, releaseRefresh } = await fixture();
+    await eventuallyReady(service, root);
+    const restarted = createService({ waitForRefresh: true });
+    const workspace = { id: 'workspace-1', path: root } as never;
+    await expect(
+      restarted.definition(workspace, { path: '.', symbol: 'foo' })
+    ).resolves.toMatchObject({
+      state: 'STALE'
+    });
+    const run = vi.spyOn(indexStorage, 'runCtags');
+    restarted.forget('workspace-1');
+    const home = resolve(dirname(root), 'home', 'node_test');
+    await vi.waitFor(async () => expect(await readdir(home)).toEqual([]));
+    releaseRefresh();
+    await settleBackgroundOperations([restarted]);
+    expect(run).not.toHaveBeenCalled();
+    expect(await readdir(home)).toEqual([]);
+  });
+
   it('queries declarations workspace-wide while rejecting unregistered symbol sources', async () => {
     const { service, root } = await fixture();
     await eventuallyReady(service, root);
@@ -745,33 +936,40 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
   });
 
-  it('uses an incompatible persisted generation immediately then rebuilds it in the background', async () => {
-    const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture({
-      waitForRefresh: true
-    });
-    await eventuallyReady(service, root);
-    const [pathHash] = await readdir(resolve(root, '..', 'home', 'node_test'));
-    const manifestPath = resolve(root, '..', 'home', 'node_test', pathHash!, 'manifest.json');
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, schemaVersion: 0 }));
-    candidateRequests.splice(0);
-    refreshRequests.splice(0);
+  it.each(['in-place', 'replacement'])(
+    'uses an incompatible persisted generation immediately then rebuilds it after an %s manifest change',
+    async (change) => {
+      const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture({
+        waitForRefresh: true
+      });
+      await eventuallyReady(service, root);
+      const [pathHash] = await readdir(resolve(root, '..', 'home', 'node_test'));
+      const manifestPath = resolve(root, '..', 'home', 'node_test', pathHash!, 'manifest.json');
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+      const updated = JSON.stringify({ ...manifest, schemaVersion: 0 });
+      if (change === 'replacement') {
+        await writeFile(`${manifestPath}.next`, updated);
+        await rename(`${manifestPath}.next`, manifestPath);
+      } else await writeFile(manifestPath, updated);
+      candidateRequests.splice(0);
+      refreshRequests.splice(0);
 
-    await expect(
-      service.definition({ id: 'workspace-1', path: root } as never, {
-        path: 'src/current.ts',
-        symbol: 'foo'
-      })
-    ).resolves.toMatchObject({
-      state: 'STALE',
-      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
-      references: []
-    });
-    expect(candidateRequests).toEqual([]);
-    expect(refreshRequests).toEqual([false]);
-    releaseRefresh();
-    await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
-  });
+      await expect(
+        service.definition({ id: 'workspace-1', path: root } as never, {
+          path: 'src/current.ts',
+          symbol: 'foo'
+        })
+      ).resolves.toMatchObject({
+        state: 'STALE',
+        targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
+        references: []
+      });
+      expect(candidateRequests).toEqual([]);
+      expect(refreshRequests).toEqual([false]);
+      releaseRefresh();
+      await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
+    }
+  );
 
   it('does not return a changed or deleted stale target from a persisted generation', async () => {
     const { service, root, createService, releaseRefresh } = await fixture();

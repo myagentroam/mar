@@ -24,7 +24,9 @@ function fixture() {
   const discover = vi.fn(async () => native);
   const cachedWorkspace = vi.fn(async () => native);
   const history = vi.fn(async () => ({ turns: [], nextCursor: null }));
+  const snapshot = vi.fn(async () => ({ sessions: native, partial: false }));
   const catalog = new SessionCatalogService({
+    quickOpen: { snapshot, present: (session) => session },
     database: () => database,
     nodeId: () => 'node',
     runtime,
@@ -61,6 +63,7 @@ function fixture() {
     aliases,
     projection,
     catalog,
+    snapshot,
     native,
     present,
     discover,
@@ -71,6 +74,54 @@ function fixture() {
 }
 
 describe('Session Catalog collection', () => {
+  it('ranks Quick Open titles before limiting, scoped to the group and independent of loaded pages', async () => {
+    const f = fixture();
+    try {
+      const create = (title: string, parentSessionId?: string, workspaceId = 'workspace-a') =>
+        f.runtime.createAgentSession({
+          workspaceId,
+          cwd: '/' + workspaceId,
+          runner: 'claude-code',
+          externalSessionId: crypto.randomUUID(),
+          customTitle: title,
+          ...(parentSessionId ? { parentSessionId } : {})
+        });
+      const first = create('alpha ready');
+      const child = create('alpha ready', first.id);
+      create('alpha ready', undefined, 'workspace-b');
+      for (let i = 0; i < 110; i++) create(`the alpha ready ${i}`);
+      const search = (query: string, sessionGroup = 'MAIN') =>
+        f.catalog.operations()['session.list']!({
+          workspaceId: 'workspace-a',
+          sessionGroup,
+          view: 'quick-open',
+          query,
+          untitled: 'New session'
+        });
+      const result = (await search('alpha ready')) as { matches: unknown[] };
+      expect(result.matches).toHaveLength(100);
+      expect(result.matches[0]).toEqual({
+        id: first.id,
+        title: 'alpha ready',
+        runner: 'claude-code',
+        score: 1200
+      });
+      expect(result).toMatchObject({ truncated: true, partial: false });
+      expect(await search('rdy apa', 'CHILD')).toMatchObject({
+        matches: [{ id: child.id, score: 200 }],
+        truncated: false
+      });
+      expect(await search('claude-code')).toMatchObject({ matches: [] });
+      f.snapshot.mockResolvedValueOnce({ sessions: [], partial: true });
+      expect(await search('alpha')).toMatchObject({ partial: true });
+      expect(f.present).not.toHaveBeenCalled();
+      expect(f.discover).not.toHaveBeenCalled();
+      expect(f.history).not.toHaveBeenCalled();
+    } finally {
+      f.database.close();
+    }
+  });
+
   it('shares direct-child query rules without operation dispatch, discovery, or history reads', async () => {
     const f = fixture();
     const parent = f.create('workspace-a', 'parent');

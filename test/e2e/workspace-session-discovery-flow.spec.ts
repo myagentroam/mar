@@ -78,6 +78,7 @@ test('Cold Node session discovery streams batches through the real relay and slo
       const name = runner.name;
       runner.available = () => name === 'mar-agent' || name === 'codex';
       runner.refreshProfile = async () => undefined;
+      runner.readOfficialConversation = async () => ({ turns: [], nextCursor: null });
       runner.discoverSessions = async (context, workspace) => {
         const count = (reads.get(name) ?? 0) + 1;
         reads.set(name, count);
@@ -171,7 +172,17 @@ test('Cold Node session discovery streams batches through the real relay and slo
     const mainCategory = page.getByRole('radio', { name: '主会话', exact: true });
     const childCategory = page.getByRole('radio', { name: '子会话', exact: true });
     await expect(mainCategory).toBeChecked();
+    const childWatch = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === `/api/workspaces/${workspaceId}/watch` &&
+        request.postDataJSON()?.topics?.sessionGroup === 'CHILD'
+    );
     await childCategory.click();
+    expect((await childWatch).postDataJSON()).toMatchObject({
+      mode: 'initial',
+      prepareFiles: true
+    });
     await expect(rows.filter({ hasText: 'Child session' }).first()).toBeVisible();
     await expect(rows.filter({ hasText: 'Fast native title' })).toHaveCount(0);
     await mainCategory.click();
@@ -184,12 +195,69 @@ test('Cold Node session discovery streams batches through the real relay and slo
     await expect.poll(() => reads.get('codex')).toBe(2);
     await expect(rows).toHaveCount(2);
     await expect(rows.filter({ hasText: 'Pinned slow custom title' })).toHaveCount(0);
-    retrySlow.resolve();
+    await test.step('Quick Open offers confirmed titles before the slow Runner settles', async () => {
+      await page.keyboard.press('Control+Shift+O');
+      const dialog = page.locator('.quick-open-dialog');
+      await dialog.getByRole('button', { name: '会话', exact: true }).click();
+      const first = page.waitForResponse(
+        (response) => new URL(response.url()).searchParams.get('view') === 'quick-open'
+      );
+      await dialog.getByRole('textbox').fill('title');
+      expect(await (await first).json()).toMatchObject({
+        matches: [{ id: 'fast-native' }],
+        pending: true,
+        partial: true
+      });
+      const hits = dialog.getByRole('option');
+      await expect(hits.filter({ hasText: 'Fast native title' })).toBeVisible();
+      await expect(hits.filter({ hasText: 'Pinned slow custom title' })).toHaveCount(0);
+      retrySlow.resolve();
+      await expect(hits.filter({ hasText: 'Pinned slow custom title' })).toBeVisible();
+      expect(reads.get('codex')).toBe(2);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    });
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('Pinned slow custom title');
     await expect(rows.filter({ hasText: 'Fast native title' })).toHaveCount(1);
     await expect(rows.filter({ hasText: 'New Session' })).toHaveCount(1);
     await childCategory.click();
+    await test.step('Quick Open searches beyond the loaded child page through the same Node catalog', async () => {
+      await expect(rows.filter({ hasText: 'Child session 44' })).toHaveCount(1);
+      const unpaged = page.locator('.session-list [data-session-id="child-0"]');
+      await expect(unpaged).toHaveCount(0);
+      await page.keyboard.press('Control+Shift+O');
+      const dialog = page.locator('.quick-open-dialog');
+      await dialog.getByRole('button', { name: '会话', exact: true }).click();
+      const response = page.waitForResponse(
+        (response) => new URL(response.url()).searchParams.get('view') === 'quick-open'
+      );
+      await dialog.getByRole('textbox').fill('Child session 0');
+      const result = await response;
+      expect(result.status()).toBe(200);
+      const parameters = new URL(result.url()).searchParams;
+      expect(parameters.get('sessionGroup')).toBe('CHILD');
+      expect(parameters.get('workspaceId')).toBe(workspaceId);
+      expect(await result.json()).toMatchObject({
+        matches: expect.arrayContaining([
+          expect.objectContaining({ id: 'child-0', title: 'Child session 0' })
+        ]),
+        partial: false,
+        truncated: false
+      });
+      const hit = dialog.getByRole('option').filter({ hasText: 'Child session 0' });
+      await expect(hit).toBeVisible();
+      await expect(unpaged).toHaveCount(0);
+      const detail = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/agent-sessions/child-0'
+      );
+      await hit.click();
+      expect(await (await detail).json()).toMatchObject({
+        session: { id: 'child-0', workspaceId }
+      });
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('.conversation-title-text')).toHaveText('Child session 0');
+    });
     const child = page.locator('.session-list li').filter({ hasText: 'Child session 44' });
     await child.hover();
     await child.locator('.session-more-button').click();

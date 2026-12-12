@@ -7,7 +7,10 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/web-core/src/view/skill/skill-management-filters.css
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/visual-alignment.html',
+    'test/e2e/support/workbench-mobile-drawer.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -681,6 +684,7 @@ for (const theme of ['daylight', 'dark']) {
         path: testInfo.outputPath(`quick-open-search-${width}.png`)
       });
       await input.fill('Review');
+      await expect(rows).toHaveCount(2);
       await expect(rows.first().locator('.quick-open-match').first()).toHaveCSS(
         'color',
         palette.match

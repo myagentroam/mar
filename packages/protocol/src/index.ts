@@ -44,6 +44,7 @@ export * from './web-push.js';
 export * from './workbench-notification.js';
 export * from './workbench-notes.js';
 export * from './session-group.js';
+export * from './quick-open.js';
 export * from './model-usage.js';
 export * from './prepared-execution.js';
 export * from './management-pagination.js';

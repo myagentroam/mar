@@ -16,32 +16,34 @@ const FILE_INDEX_FRESHNESS_TTL_MS = 30_000;
 const FILE_INDEX_ENTRY_LIMIT = 100_000;
 const FILE_INDEX_METADATA_CONCURRENCY = 32;
 const FILE_INDEX_BYTE_LIMIT = 64 * 1024 * 1024;
-const DEFAULT_QUICK_OPEN_EXCLUDES = [
-  '**/.git/**',
-  '**/node_modules/**',
-  '**/bower_components/**',
-  '**/.pnpm/**',
-  '**/.yarn/**',
-  '**/.cache/**',
-  '**/.parcel-cache/**',
-  '**/.turbo/**',
-  '**/dist/**',
-  '**/build/**',
-  '**/out/**',
-  '**/coverage/**',
-  '**/test/runs/**',
-  '**/.next/**',
-  '**/.nuxt/**',
-  '**/.svelte-kit/**',
-  '**/.angular/**',
-  '**/target/**',
-  '**/.gradle/**',
-  '**/bin/**',
-  '**/obj/**',
-  '**/vendor/**',
-  '**/__pycache__/**',
-  '**/.venv/**',
-  '**/venv/**'
+// Built-ins exclude whole path segments, including the adjacent test/runs pair.
+// Compile them together. User patterns still use the full minimatch grammar.
+const DEFAULT_EXCLUDES = [
+  '.git',
+  'node_modules',
+  'bower_components',
+  '.pnpm',
+  '.yarn',
+  '.cache',
+  '.parcel-cache',
+  '.turbo',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  'test/runs',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  '.angular',
+  'target',
+  '.gradle',
+  'bin',
+  'obj',
+  'vendor',
+  '__pycache__',
+  '.venv',
+  'venv'
 ];
 
 /**
@@ -222,7 +224,11 @@ export class WorkspaceFileIndex {
     if (generation !== this.lifecycleGeneration || this.root === undefined)
       throw new Error('FILE_INDEX_INVALIDATED');
     this.touch();
-    const terms = query.trim().toLocaleLowerCase().split(/\s+/u);
+    const terms = query
+      .trim()
+      .toLocaleLowerCase()
+      .split(/\s+/u)
+      .map((text) => ({ text, suffix: `/${text}`, segment: `/${text}/` }));
     const source = includeDirectories ? this.searchEntries : this.searchFileEntries;
     const afterEntry =
       after === undefined ? undefined : source.find((candidate) => candidate.entry.path === after);
@@ -324,13 +330,10 @@ export class WorkspaceFileIndex {
     if (generation !== this.lifecycleGeneration) return;
     const excludeOptions = { dot: true, nocase: hostPlatform() !== 'linux' };
     const excludes = [
-      // Fixed directory globs can use their compiled regex without splitting every path.
-      ...DEFAULT_QUICK_OPEN_EXCLUDES.map((pattern) => {
-        const matcher = new Minimatch(pattern, excludeOptions);
-        const regex = matcher.makeRe();
-        // Globstar also matches line terminators in valid filesystem names.
-        return regex ? new RegExp(regex.source, `${regex.flags}s`) : matcher;
-      }),
+      new RegExp(
+        `(?:^|/)(?:${DEFAULT_EXCLUDES.map((name) => name.replaceAll('.', '\\.')).join('|')})(?:/|$)`,
+        excludeOptions.nocase ? 'i' : ''
+      ),
       ...(await workspaceExcludePatterns(root)).map(
         (pattern) => new Minimatch(pattern, excludeOptions)
       )
@@ -445,9 +448,15 @@ async function workspaceExcludePatterns(root: string): Promise<string[]> {
 function isExcluded(path: string, patterns: readonly (Minimatch | RegExp)[]): boolean {
   return patterns.some((pattern) =>
     pattern instanceof RegExp
-      ? pattern.test(path) || pattern.test(`${path}/`)
+      ? pattern.test(path)
       : pattern.match(path) || pattern.match(`${path}/`)
   );
+}
+
+interface FileTerm {
+  readonly text: string;
+  readonly suffix: string;
+  readonly segment: string;
 }
 
 interface SearchableEntry {
@@ -551,7 +560,7 @@ function searchableEntry(entry: WorkspaceFileEntry): SearchableEntry {
  * length, not the locale-lowercased projection, so Unicode case expansion does
  * not change ranking.
  */
-function searchScore(entry: SearchableEntry, terms: readonly string[]): number {
+function searchScore(entry: SearchableEntry, terms: readonly FileTerm[]): number {
   let total = 0;
   for (const needle of terms) {
     const score = fuzzyTermScore(entry.source, entry.nameOffset, needle);
@@ -565,12 +574,16 @@ function searchScore(entry: SearchableEntry, terms: readonly string[]): number {
  * Same ranking as the original name-based form, evaluated against `source`
  * plus the name offset so no second string has to be retained or rebuilt.
  */
-function fuzzyTermScore(source: string, nameOffset: number, needle: string): number {
+function fuzzyTermScore(
+  source: string,
+  nameOffset: number,
+  { text: needle, suffix, segment }: FileTerm
+): number {
   const nameIsNeedle = source.length - nameOffset === needle.length && source.endsWith(needle);
   if (nameIsNeedle || source === needle) return 1_000;
   if (source.startsWith(needle, nameOffset) || source.startsWith(needle)) return 700;
-  if (source.endsWith(`/${needle}`) || source.includes(`/${needle}/`)) return 600;
-  if (source.indexOf(needle, nameOffset) >= 0 || source.includes(needle)) return 500;
+  if (source.endsWith(suffix) || source.includes(segment)) return 600;
+  if (source.includes(needle)) return 500;
   let cursor = 0;
   let score = 0;
   let previous = -2;

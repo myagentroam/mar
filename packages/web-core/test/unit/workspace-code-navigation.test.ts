@@ -214,6 +214,22 @@ describe('Workspace code navigation', () => {
     }
   );
 
+  it('offers revalidated hits with a capacity notice and no retry', async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(
+      response({
+        state: 'FAILED',
+        failureCode: 'SYMBOL_INDEX_LIMIT_EXCEEDED',
+        truncated: true,
+        targets: [target]
+      })
+    );
+    await f.service.navigate(source, { symbol: 'thing' });
+    expect(f.page.navigationNotice.value).toBe('LIMITED');
+    expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
+    expect(f.request).toHaveBeenCalledOnce();
+  });
+
   it('does not report no symbols when either lookup was truncated', async () => {
     const f = fixture();
     f.request.mockResolvedValueOnce(response({ referenceTruncated: true }));

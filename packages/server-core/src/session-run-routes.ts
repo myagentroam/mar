@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  quickOpenSessionQuerySchema,
   sessionHistoryWindowInputSchema,
   sessionHistoryWindowSchema,
   toolResultResourceInputSchema,
@@ -316,12 +317,27 @@ export function registerSessionRunRoutes(input: {
       query?: string;
       sessionGroup?: string;
       registeredOnly?: string;
+      view?: string;
+      untitled?: string;
+      discovery?: string;
     };
   }>('/api/agent-sessions', async (request, reply) => {
     const admin = protectedAdmin(database, request, reply);
     if (admin === undefined) return;
     if (typeof request.query.nodeId !== 'string' || request.query.nodeId.length === 0) {
       return sendError(reply, 400, 'NODE_ID_REQUIRED');
+    }
+    if (request.query.view !== undefined) {
+      const { nodeId, ...data } = request.query;
+      const parsed = quickOpenSessionQuerySchema.safeParse(data);
+      if (!parsed.success) return sendError(reply, 400, 'SESSION_INVALID');
+      try {
+        return reply.send(
+          await requestUserNode(nodeControl, admin, nodeId, 'session.list', parsed.data)
+        );
+      } catch (error) {
+        return databaseError(reply, error);
+      }
     }
     const limit = request.query.limit === undefined ? undefined : Number(request.query.limit);
     if (

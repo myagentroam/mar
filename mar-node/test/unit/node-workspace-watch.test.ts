@@ -1247,6 +1247,111 @@ describe('Node Workspace watch', () => {
     expect(discover).toHaveBeenCalledTimes(2);
   });
 
+  it('offers Quick Open a fast batch without cutting short discovery for slow Runners or history', async () => {
+    vi.useFakeTimers();
+    const first = session('fast', 'mar-agent');
+    const all = [first, session('slow', 'codex')];
+    const slow = Promise.withResolvers<readonly NodeAgentSession[]>();
+    const discover = vi.fn<WorkspaceSessionServiceOptions['discover']>(async (_id, publish) => {
+      publish('mar-agent', [first]);
+      return slow.promise;
+    });
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    try {
+      const preview = vi.fn();
+      const history = vi.fn();
+      void service.searchSnapshot('w', 'quick-open').then(preview);
+      void service.searchSnapshot('w').then(history);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(preview).toHaveBeenCalledWith({ sessions: [first], partial: true, pending: true });
+      const completion = service.searchSnapshot('w', 'quick-open-settle');
+      await vi.advanceTimersByTimeAsync(1250);
+      expect(history).not.toHaveBeenCalled();
+      slow.resolve(all);
+      await expect(completion).resolves.toEqual({ sessions: all, partial: false });
+      expect(history).toHaveBeenCalledWith({ sessions: all, partial: false });
+      await expect(service.searchSnapshot('w', 'quick-open-settle')).resolves.toEqual({
+        sessions: all,
+        partial: false
+      });
+      service.invalidateCache('w');
+      await expect(service.searchSnapshot('w', 'quick-open-settle')).resolves.toEqual({
+        sessions: [],
+        partial: true
+      });
+      expect(discover).toHaveBeenCalledOnce();
+    } finally {
+      slow.resolve(all);
+      await service.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the Quick Open discovery wait with a partial snapshot rather than another pending batch', async () => {
+    vi.useFakeTimers();
+    const slow = Promise.withResolvers<readonly NodeAgentSession[]>();
+    const discover = vi.fn(() => slow.promise);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    try {
+      const result = vi.fn();
+      void service.searchSnapshot('w', 'quick-open').then(async (first) => {
+        if (first.pending) result(await service.searchSnapshot('w', 'quick-open-settle'));
+      });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(result).toHaveBeenCalledWith({ sessions: [], partial: true });
+      expect(discover).toHaveBeenCalledOnce();
+    } finally {
+      slow.resolve([]);
+      await service.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps failed Runner batches partial while typing without delaying a sidebar retry', async () => {
+    const confirmed = session('confirmed', 'mar-agent');
+    const discover = vi
+      .fn<WorkspaceSessionServiceOptions['discover']>()
+      .mockImplementationOnce(async (_id, publish) => {
+        publish('mar-agent', [confirmed]);
+        throw new Error('Runner failed');
+      })
+      .mockResolvedValue([confirmed]);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    try {
+      for (let i = 0; i < 2; i++) {
+        await expect(service.searchSnapshot('workspace-1', 'quick-open')).resolves.toEqual({
+          sessions: [confirmed],
+          partial: true
+        });
+      }
+      expect(discover).toHaveBeenCalledOnce();
+      expect(service.discoveryPending('workspace-1')).toBe(true);
+      await service.cached('workspace-1');
+      await expect(service.searchSnapshot('workspace-1', 'quick-open')).resolves.toEqual({
+        sessions: [confirmed],
+        partial: false
+      });
+      expect(discover).toHaveBeenCalledTimes(2);
+    } finally {
+      service.clear();
+    }
+  });
+
   it('reuses partial discovery for continuations but retries it for a fresh search', async () => {
     const discover = vi
       .fn<WorkspaceSessionServiceOptions['discover']>()
@@ -1278,6 +1383,36 @@ describe('Node Workspace watch', () => {
       expect(discover).toHaveBeenCalledTimes(2);
     } finally {
       service.clear();
+    }
+  });
+
+  it('retires the Quick Open failure window on expiry or invalidation', async () => {
+    vi.useFakeTimers();
+    const discover = vi
+      .fn<WorkspaceSessionServiceOptions['discover']>()
+      .mockRejectedValueOnce(new Error('first failure'))
+      .mockRejectedValueOnce(new Error('second failure'))
+      .mockResolvedValue([]);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    const search = () => service.searchSnapshot('workspace-1', 'quick-open');
+    try {
+      await expect(search()).resolves.toMatchObject({ partial: true });
+      await expect(search()).resolves.toMatchObject({ partial: true });
+      expect(discover).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(15_001);
+      await expect(search()).resolves.toMatchObject({ partial: true });
+      expect(discover).toHaveBeenCalledTimes(2);
+      service.markCacheStale('workspace-1');
+      await expect(search()).resolves.toMatchObject({ partial: false });
+      expect(discover).toHaveBeenCalledTimes(3);
+    } finally {
+      service.clear();
+      vi.useRealTimers();
     }
   });
 

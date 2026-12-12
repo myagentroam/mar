@@ -670,6 +670,7 @@ export function createWorkspaceSessionService(options: {
 }
 
 export interface WorkbenchSessionListView {
+  readonly quickOpenSessionSearchReady: boolean;
   mutationLoading: boolean;
   sessions: Session[];
   visibleWorkspaceSessions: Session[];

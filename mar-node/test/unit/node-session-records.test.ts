@@ -21,6 +21,76 @@ afterEach(async () => {
 });
 
 describe('Node session records and external discovery merge', () => {
+  it('reuses partial discovery while typing and reads parent metadata once per catalog', async () => {
+    const database = new NodeDatabase(':memory:', 'quick-open-catalog');
+    const workspace = database.saveWorkspace({
+      path: '/workspace/quick',
+      kind: 'DIRECTORY',
+      gitSummary: null
+    });
+    const connector = new NodeConnector({ reconnect: false, database });
+    const node = connector as unknown as {
+      nativeSessionProjectionService: NativeSessionProjectionService;
+      executeNodeOperation(operation: string, data: unknown): Promise<unknown>;
+    };
+    try {
+      const projection = node.nativeSessionProjectionService;
+      const session = projection.project({
+        workspace,
+        runner: 'codex',
+        cwd: workspace.path,
+        externalSessionId: 'native',
+        title: 'Example',
+        titleOrigin: 'OFFICIAL'
+      });
+      database.saveNativeSessionMetadata({
+        workspaceId: workspace.id,
+        runner: 'codex',
+        externalSessionId: 'native',
+        runnerTitle: 'Example',
+        parentSessionId: 'parent'
+      });
+      const discover = vi
+        .spyOn(projection, 'discoverWorkspace')
+        .mockImplementation(async (_id, _publish, _cleanup, _signal, incomplete) => {
+          incomplete?.();
+          return [session];
+        });
+      const scope = { workspaceId: workspace.id, sessionGroup: 'CHILD' };
+      // A late completion after cache eviction must not expose a metadata-only row.
+      await expect(
+        node.executeNodeOperation('session.list', {
+          ...scope,
+          view: 'quick-open',
+          discovery: 'settle',
+          query: 'Example',
+          untitled: 'New session'
+        })
+      ).resolves.toMatchObject({ matches: [], partial: true });
+      expect(discover).not.toHaveBeenCalled();
+      const pointReads = vi.spyOn(database, 'getNativeSessionMetadata');
+      const batches = vi.spyOn(database, 'listSessionRecords');
+      for (const query of ['Ex', 'Example']) {
+        await expect(
+          node.executeNodeOperation('session.list', {
+            ...scope,
+            view: 'quick-open',
+            query,
+            untitled: 'New session'
+          })
+        ).resolves.toMatchObject({ matches: [{ id: 'native', title: 'Example' }], partial: true });
+      }
+      await expect(node.executeNodeOperation('session.list', scope)).resolves.toMatchObject({
+        sessions: [{ id: 'native', parentSessionId: 'parent' }]
+      });
+      expect(pointReads).not.toHaveBeenCalled();
+      expect(batches).toHaveBeenCalledTimes(3);
+      expect(discover).toHaveBeenCalledOnce();
+    } finally {
+      await connector.stop();
+    }
+  });
+
   it('rejects message admission through promoted aliases while native deletion is pending', async () => {
     const root = await mkdtemp(join(tmpdir(), 'session-remove-admission-'));
     const database = new NodeDatabase(':memory:', 'connector-remove-admission');

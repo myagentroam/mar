@@ -18,9 +18,29 @@ export function symbolNavigationLanguageForPath(
     ?.language;
 }
 
+// The index needs a set membership test, not the first language in map order.
+// Compile the common *.ext case once; retain glob matching for compound names,
+// character classes and Unicode case folds that differ from lowercasing.
+let membership: { extensions: Set<string>; other: RegExp[] } | undefined;
 export function supportsSymbolNavigationPath(path: string): boolean {
   const name = basename(path);
-  return compiledLanguages().some((entry) => entry.patterns.some((pattern) => pattern.test(name)));
+  if (/[^\x20-\x7e]/u.test(name)) return symbolNavigationLanguageForPath(name) !== undefined;
+  if (!membership) {
+    const extensions = new Set<string>();
+    const other: RegExp[] = [];
+    for (const { fileNamePatterns } of symbolNavigationMaps) {
+      for (const pattern of fileNamePatterns) {
+        if (/^\*\.[a-zA-Z0-9_+-]+$/u.test(pattern)) extensions.add(pattern.slice(2).toLowerCase());
+        else other.push(globPattern(pattern));
+      }
+    }
+    membership = { extensions, other };
+  }
+  const dot = name.lastIndexOf('.');
+  return (
+    (dot >= 0 && membership.extensions.has(name.slice(dot + 1).toLowerCase())) ||
+    membership.other.some((pattern) => pattern.test(name))
+  );
 }
 
 export function symbolNavigationLanguages(): readonly SymbolNavigationLanguageDefinition[] {

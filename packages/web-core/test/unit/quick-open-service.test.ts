@@ -18,6 +18,7 @@ const ready = {
 const building = { ...ready, state: 'BUILDING', targets: [] };
 
 function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
+  let group: 'MAIN' | 'CHILD' | undefined;
   let query = 'foo';
   let tab = initialTab;
   let filesReady = true;
@@ -27,6 +28,7 @@ function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
   }));
   const service = createQuickOpenQueryService({
     canSearch: () => true,
+    sessionSearch: () => (group ? { group, untitled: 'New session' } : undefined),
     query: () => query,
     tab: () => tab,
     nodeId: () => 'node',
@@ -43,6 +45,10 @@ function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
   return {
     service,
     request,
+    setGroup: (value: 'MAIN' | 'CHILD' | undefined) => {
+      group = value;
+      service.scheduleSearch();
+    },
     setQuery: (value: string) => {
       query = value;
       service.scheduleSearch();
@@ -69,6 +75,110 @@ afterEach(() => {
 });
 
 describe('Quick Open progressive queries', () => {
+  it('debounces one shared batch and starts applicable sources together without waiting for files', async () => {
+    const { service, request, setQuery, setGroup } = fixture('ALL');
+    setGroup('MAIN');
+    request.mockImplementation(async (path) =>
+      path.includes('symbols/definition') ? { definition: ready } : new Promise(() => {})
+    );
+    setQuery('f');
+    await vi.advanceTimersByTimeAsync(80);
+    setQuery('foo');
+    await vi.advanceTimersByTimeAsync(119);
+    expect(request).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls.map(([path]) => path.split('?')[0])).toContain('/api/agent-sessions');
+    expect(service.symbolStatus.phase).toBe('READY');
+    expect(service.fileStatus.phase).toBe('SEARCHING');
+  });
+
+  it('shows Quick Open hits immediately and replaces them once after discovery settles', async () => {
+    const { service, request, setGroup } = fixture('SESSION');
+    const completion = Promise.withResolvers<unknown>();
+    const first = { id: 'fast', title: 'foo first', runner: 'codex', score: 700 };
+    const second = { ...first, id: 'slow', title: 'foo', score: 1000 };
+    request
+      .mockResolvedValueOnce({ matches: [first], partial: true, pending: true, truncated: false })
+      .mockReturnValueOnce(completion.promise);
+    setGroup('CHILD');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(service.sessions.value).toMatchObject([{ sessionId: 'fast' }]);
+    expect(service.sessionStatus.phase).toBe('SEARCHING');
+    expect(request.mock.calls[1]![0]).toContain('discovery=settle');
+    expect(request.mock.calls[1]![0]).toContain('sessionGroup=CHILD');
+    completion.resolve({ matches: [second, first], partial: false, truncated: false });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(service.sessions.value?.map(({ sessionId }) => sessionId)).toEqual(['slow', 'fast']);
+    expect(service.sessionStatus).toMatchObject({ phase: 'READY', truncated: false });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps pending Session misses unconfirmed and ignores a late completion after switching groups', async () => {
+    const { service, request, setGroup } = fixture('SESSION');
+    const completion = Promise.withResolvers<unknown>();
+    const empty = { matches: [], partial: true, truncated: false };
+    request
+      .mockResolvedValueOnce({ ...empty, pending: true })
+      .mockReturnValueOnce(completion.promise)
+      .mockResolvedValueOnce(empty);
+    setGroup('MAIN');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(service.sessionStatus.phase).toBe('SEARCHING');
+    setGroup('CHILD');
+    expect(request.mock.calls[1]![1]?.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(120);
+    completion.resolve({ ...empty, partial: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.sessionStatus).toMatchObject({ phase: 'READY', truncated: true });
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('isolates Session groups, ignores late results and preserves partial results on a failed retry', async () => {
+    const { service, request, setGroup, setQuery } = fixture('SESSION');
+    const main = Promise.withResolvers<unknown>();
+    const match = { id: 'outside', title: 'Foo', runner: 'codex', score: 1000 };
+    request
+      .mockReturnValueOnce(main.promise)
+      .mockResolvedValueOnce({ matches: [match], partial: true, truncated: false });
+    setGroup('MAIN');
+    await vi.advanceTimersByTimeAsync(120);
+    setGroup('CHILD');
+    expect(request.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(request.mock.calls[1]![0]).toContain('sessionGroup=CHILD');
+    main.resolve({ matches: [], partial: false, truncated: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.sessions.value).toMatchObject([
+      { sessionId: 'outside', title: 'Foo', score: 1000 }
+    ]);
+    expect(service.sessionStatus).toMatchObject({ phase: 'READY', truncated: true });
+    request.mockRejectedValueOnce(new Error('offline'));
+    service.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(120);
+    expect(service.sessionStatus).toMatchObject({ phase: 'FAILED', truncated: true });
+    expect(service.sessions.value).toHaveLength(1);
+    setQuery('');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(service.sessions.value).toBeUndefined();
+    setGroup(undefined);
+    setQuery('foo');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('still searches long file paths without sending an invalid Session request', async () => {
+    const { service, request, setGroup, setQuery } = fixture('ALL');
+    request.mockResolvedValue({ files: { entries: [], truncated: false } });
+    setGroup('MAIN');
+    setQuery('nested/'.repeat(24) + 'index.ts');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0]![0]).toContain('/files/search');
+    expect(service.sessionStatus).toMatchObject({ phase: 'READY', truncated: true });
+    expect(service.fileStatus.phase).toBe('READY');
+  });
+
   it('treats an index limit as a local notice', async () => {
     const { service, request } = fixture();
     request.mockResolvedValueOnce({
@@ -78,6 +188,23 @@ describe('Quick Open progressive queries', () => {
     await vi.advanceTimersByTimeAsync(120);
     expect(service.symbolStatus.phase).toBe('LIMITED');
     expect(service.symbolStatus.error).toBeUndefined();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('keeps revalidated hits from a capacity-limited index without polling', async () => {
+    const { service, request } = fixture();
+    request.mockResolvedValueOnce({
+      definition: {
+        ...ready,
+        state: 'FAILED',
+        failureCode: 'SYMBOL_INDEX_LIMIT_EXCEEDED',
+        truncated: true
+      }
+    });
+    service.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(service.symbolStatus.phase).toBe('LIMITED');
+    expect(service.symbols.value).toMatchObject([{ path: ready.targets[0]!.path }]);
     expect(request).toHaveBeenCalledOnce();
   });
 
@@ -266,6 +393,23 @@ describe('Quick Open progressive queries', () => {
     expect(service.files.value[0]?.score).toBe(999.9);
     expect(service.fileStatus.truncated).toBe(true);
     expect(service.fileCursor.value).toBe('cursor');
+  });
+
+  it('picks up a multi-second cold file scan within half a second of completion', async () => {
+    const { service, request } = fixture('FILE');
+    const start = Date.now();
+    request.mockImplementation(async () => ({
+      files:
+        Date.now() - start < 2700
+          ? { indexState: 'BUILDING', entries: [] }
+          : { indexState: 'READY', entries: [{ kind: 'FILE', path: 'foo.ts', name: 'foo.ts' }] }
+    }));
+    service.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(2700);
+    expect(service.fileStatus.phase).toBe('SEARCHING');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(service.files.value.map(({ path }) => path)).toEqual(['foo.ts']);
+    expect(request.mock.calls.length).toBeLessThanOrEqual(8);
   });
 
   it('never applies late results from a previous query', async () => {

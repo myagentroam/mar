@@ -1,6 +1,10 @@
-import { reactive, ref } from 'vue';
+import { reactive, ref, shallowRef } from 'vue';
 import { isNavigationSymbol } from '@myagentroam/code-navigation';
 import {
+  QUICK_OPEN_SESSION_QUERY_LIMIT,
+  quickOpenScorer,
+  quickOpenSessionResultSchema,
+  type SessionGroup,
   workspaceSymbolDefinitionSchema,
   type WorkspaceFileList,
   type WorkspaceSymbolDefinition
@@ -53,6 +57,7 @@ export interface QuickOpenSessionCandidate {
   readonly kind: 'SESSION';
   readonly key: string;
   readonly sessionId: string;
+  readonly score?: number;
   readonly title: string;
   readonly runner: string;
   readonly stableIndex: number;
@@ -64,45 +69,18 @@ export type QuickOpenCandidate =
   | QuickOpenSymbolCandidate
   | QuickOpenSessionCandidate;
 
-function subsequence(value: string, term: string): boolean {
-  let cursor = 0;
-  for (const character of term) {
-    const index = value.indexOf(character, cursor);
-    if (index < 0) return false;
-    cursor = index + 1;
-  }
-  return true;
-}
-
-function termScore(value: string, term: string): number | undefined {
-  if (value === term) return 1_000;
-  if (value.startsWith(term)) return 700;
-  if (value.includes(term)) return 500;
-  return subsequence(value, term) ? 100 : undefined;
-}
-
 export function quickOpenScore(values: readonly string[], query: string): number | undefined {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-  if (terms.length === 0) return 0;
-  const normalized = values.map((value) => value.toLocaleLowerCase());
-  let score = 0;
-  for (const term of terms) {
-    const best = normalized.reduce<number | undefined>((result, value) => {
-      const current = termScore(value, term);
-      return current === undefined ? result : Math.max(result ?? current, current);
-    }, undefined);
-    if (best === undefined) return undefined;
-    score += best;
-  }
-  return score;
+  return quickOpenScorer(query)(values);
 }
 
-function candidateScore(candidate: QuickOpenCandidate, query: string): number | undefined {
-  if (candidate.kind === 'WORKSPACE') return quickOpenScore([candidate.workspaceLabel], query);
-  if (candidate.kind === 'SYMBOL') return quickOpenScore([candidate.symbol, candidate.path], query);
-  if (candidate.kind === 'SESSION') return quickOpenScore([candidate.title], query);
-  if (candidate.score !== undefined) return candidate.score;
-  return quickOpenScore([candidate.name, candidate.path], query);
+function candidateScore(
+  candidate: QuickOpenCandidate,
+  score: ReturnType<typeof quickOpenScorer>
+): number | undefined {
+  if (candidate.kind === 'WORKSPACE') return score([candidate.workspaceLabel]);
+  if (candidate.kind === 'SYMBOL') return score([candidate.symbol, candidate.path]);
+  if (candidate.kind === 'SESSION') return candidate.score ?? score([candidate.title]);
+  return candidate.score ?? score([candidate.name, candidate.path]);
 }
 
 function typeRank(candidate: QuickOpenCandidate): number {
@@ -117,10 +95,12 @@ export function sortQuickOpenCandidates(
   query: string,
   fileQuery = query
 ): QuickOpenCandidate[] {
+  const match = quickOpenScorer(query);
+  const matchFile = fileQuery === query ? match : quickOpenScorer(fileQuery);
   return candidates
     .flatMap((candidate) => {
       // A file location's line and column are not search syntax for other sources.
-      const score = candidateScore(candidate, candidate.kind === 'FILE' ? fileQuery : query);
+      const score = candidateScore(candidate, candidate.kind === 'FILE' ? matchFile : match);
       return score === undefined ? [] : [{ candidate, score }];
     })
     .sort((left, right) => {
@@ -162,7 +142,12 @@ export interface QuickOpenSourceStatus {
   truncated: boolean;
 }
 
+interface SessionSearch {
+  readonly group: SessionGroup | undefined;
+  readonly untitled: string;
+}
 interface QuickOpenQueryOptions {
+  readonly sessionSearch?: () => SessionSearch | undefined;
   readonly canSearch: () => boolean;
   readonly query: () => string;
   readonly tab: () => QuickOpenTab;
@@ -178,6 +163,7 @@ interface QuickOpenQueryOptions {
 }
 
 interface QueryScope {
+  readonly sessionSearch: SessionSearch | undefined;
   readonly controller: AbortController;
   readonly nodeId: string;
   readonly workspaceId: string;
@@ -194,14 +180,16 @@ type FileSearchResult = Omit<WorkspaceFileList, 'entries'> & {
 
 /** Owns foreground query cancellation; it does not create a Workspace Watch. */
 export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
-  const workspaces = ref<QuickOpenWorkspaceCandidate[]>([]);
-  const files = ref<QuickOpenFileCandidate[]>([]);
-  const symbols = ref<QuickOpenSymbolCandidate[]>([]);
+  const sessions = shallowRef<QuickOpenSessionCandidate[]>();
+  const workspaces = shallowRef<QuickOpenWorkspaceCandidate[]>([]);
+  const files = shallowRef<QuickOpenFileCandidate[]>([]);
+  const symbols = shallowRef<QuickOpenSymbolCandidate[]>([]);
   const fileCursor = ref<string | null>(null);
   const status = () =>
     reactive<QuickOpenSourceStatus>({ phase: 'IDLE', error: undefined, truncated: false });
   const workspaceStatus = status();
   const fileStatus = status();
+  const sessionStatus = status();
   const symbolStatus = status();
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let scope: QueryScope | undefined;
@@ -216,6 +204,10 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     if (!retainSnapshot) source.truncated = false;
   }
 
+  function sameSessionSearch(a: SessionSearch | undefined, b: SessionSearch | undefined) {
+    return a?.group === b?.group && a?.untitled === b?.untitled;
+  }
+
   function current(value: QueryScope): boolean {
     return (
       !disposed &&
@@ -224,6 +216,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       options.canSearch() &&
       value.query === options.query().trim() &&
       value.tab === options.tab() &&
+      sameSessionSearch(value.sessionSearch, options.sessionSearch?.()) &&
       value.nodeId === options.nodeId() &&
       value.workspaceId === options.workspaceId()
     );
@@ -261,12 +254,12 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     if (workspaceDeadline !== undefined) clearTimeout(workspaceDeadline);
     workspaceDeadline = undefined;
     if (preserveStatus) return;
-    [workspaceStatus, fileStatus, symbolStatus].forEach((source) => reset(source));
+    [workspaceStatus, sessionStatus, fileStatus, symbolStatus].forEach((source) => reset(source));
   }
 
   function timedOut(value: QueryScope): void {
     if (!current(value)) return;
-    for (const source of [fileStatus, symbolStatus]) {
+    for (const source of [sessionStatus, fileStatus, symbolStatus]) {
       if (source.phase === 'SEARCHING') source.phase = 'TIMED_OUT';
     }
     value.controller.abort();
@@ -287,11 +280,13 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     const query = options.query().trim();
     const nodeId = options.nodeId();
     const workspaceId = options.workspaceId();
+    const sessionSearch = options.sessionSearch?.();
     const retain =
       scope !== undefined &&
       scope.query === query &&
       scope.nodeId === nodeId &&
       scope.workspaceId === workspaceId &&
+      sameSessionSearch(scope.sessionSearch, sessionSearch) &&
       scope.tab === tab;
     cancelQuery();
     const hasTarget = nodeId !== undefined && workspaceId !== undefined;
@@ -299,6 +294,9 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     const validSymbol = isNavigationSymbol('.', query);
     const wantsFile = tab === 'FILE' || (tab === 'ALL' && hasTarget);
     const wantsSymbol = tab === 'SYMBOL' || (tab === 'ALL' && hasTarget && validSymbol);
+    const wantsSession =
+      active && hasTarget && sessionSearch !== undefined && (tab === 'ALL' || tab === 'SESSION');
+    const searchSession = wantsSession && query.length <= QUICK_OPEN_SESSION_QUERY_LIMIT;
     const searchFile = active && wantsFile && hasTarget && options.filesReady();
     const searchSymbol =
       active && wantsSymbol && hasTarget && validSymbol && options.symbolsReady();
@@ -310,14 +308,22 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     if (!retain || !searchSymbol) {
       symbols.value = [];
     }
+    if (!retain || !searchSession) sessions.value = undefined;
+    reset(sessionStatus, retain && searchSession);
     reset(fileStatus, retain && searchFile);
     reset(symbolStatus, retain && searchSymbol);
     if (!active) return;
     // In All, only an applicable source can block a confirmed empty result.
+    if (searchSession) sessionStatus.phase = 'SEARCHING';
+    else if (wantsSession) {
+      // A long file path is still a valid query; don't truncate it to fit a title request.
+      sessionStatus.phase = 'READY';
+      sessionStatus.truncated = true;
+    }
     if (wantsFile) fileStatus.phase = searchFile ? 'SEARCHING' : 'UNAVAILABLE';
     if (wantsSymbol)
       symbolStatus.phase = searchSymbol ? 'SEARCHING' : validSymbol ? 'UNAVAILABLE' : 'INVALID';
-    if (!hasTarget || (!searchFile && !searchSymbol)) return;
+    if (!hasTarget || (!searchSession && !searchFile && !searchSymbol)) return;
     // Own the replacement scope throughout debounce so another retry can retain the same snapshot.
     const value: QueryScope = {
       controller: new AbortController(),
@@ -325,6 +331,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       workspaceId,
       query,
       tab,
+      sessionSearch,
       pending: 0
     };
     scope = value;
@@ -333,12 +340,57 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       if (!current(value)) return;
       value.deadline = setTimeout(() => timedOut(value), options.deadlineMs ?? 30_000);
       if (searchFile) void run(value, () => searchFiles(value));
-      if (searchSymbol)
-        void run(value, async () => {
-          if (value.tab === 'ALL' && !(await pause(value, 180))) return;
-          await searchSymbols(value);
-        });
+      if (searchSymbol) void run(value, () => searchSymbols(value));
+      if (searchSession) void run(value, () => searchSessions(value, sessionSearch));
     }, 120);
+  }
+
+  async function searchSessions(value: QueryScope, source: SessionSearch): Promise<void> {
+    const parameters = new URLSearchParams({
+      nodeId: value.nodeId,
+      workspaceId: value.workspaceId,
+      query: value.query,
+      view: 'quick-open',
+      untitled: source.untitled
+    });
+    if (source.group !== undefined) parameters.set('sessionGroup', source.group);
+    try {
+      // A slow Runner must not hide confirmed hits. Join discovery once under
+      // the same cancellation scope, replacing (not appending to) the ranking.
+      for (const settle of [false, true]) {
+        if (settle) parameters.set('discovery', 'settle');
+        const result = await options.http.request<unknown>(`/api/agent-sessions?${parameters}`, {
+          signal: value.controller.signal
+        });
+        if (!current(value)) return;
+        const parsed = quickOpenSessionResultSchema.safeParse(result);
+        if (!parsed.success)
+          throw new ApiError(
+            'NODE_RESPONSE_INVALID',
+            'The Node returned an invalid session search result.'
+          );
+        const { matches, partial, truncated, pending } = parsed.data;
+        sessions.value = matches.map(({ id, title, runner, score }, stableIndex) => ({
+          kind: 'SESSION',
+          key: `session\0${id}`,
+          sessionId: id,
+          title,
+          runner,
+          score,
+          stableIndex
+        }));
+        sessionStatus.truncated = truncated;
+        if (!settle && pending) continue;
+        sessionStatus.truncated = partial || truncated;
+        sessionStatus.phase = 'READY';
+        return;
+      }
+    } catch (error) {
+      if (current(value)) {
+        sessionStatus.phase = 'FAILED';
+        sessionStatus.error = error;
+      }
+    }
   }
 
   async function searchFiles(value: QueryScope): Promise<void> {
@@ -361,7 +413,9 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
             'The Node returned an invalid file search result.'
           );
         if (result.files.indexState === 'BUILDING') {
-          if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
+          // BUILDING only acknowledges the shared scan. Avoid adding up to two
+          // seconds after it finishes; symbol retries also revalidate hits.
+          if (!(await pause(value, attempt === 0 ? 250 : 500))) return;
           continue;
         }
         files.value = result.files.entries.flatMap((entry, index) =>
@@ -477,7 +531,12 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       for (let attempt = 0; current(value); attempt += 1) {
         const result = await requestDefinition(value);
         if (!current(value)) return;
-        if (definitionFailure(symbolStatus, result)) return;
+        if (definitionFailure(symbolStatus, result)) {
+          // Only a revalidated partial generation replaces the current candidates.
+          if (result.failureCode === 'SYMBOL_INDEX_LIMIT_EXCEEDED' && result.truncated)
+            applySymbols(value, result);
+          return;
+        }
         // One snapshot supplies both kinds; only a verified snapshot can withdraw hits.
         if (result.state !== 'BUILDING') applySymbols(value, result);
         if (result.state === 'READY') {
@@ -615,6 +674,8 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
 
   return {
     workspaces,
+    sessions,
+    sessionStatus,
     files,
     symbols,
     fileCursor,

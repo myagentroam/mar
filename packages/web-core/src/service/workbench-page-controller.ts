@@ -122,6 +122,7 @@ import {
 } from './session-navigation-projection.js';
 import { readCollaborationMessagePreview } from './collaboration-message-preview.js';
 import {
+  QUICK_OPEN_SESSION_SEARCH,
   SESSION_HISTORY_SEARCH,
   SCOPED_SESSION_HISTORY_SEARCH,
   supportsBrowserElementPick,
@@ -1805,6 +1806,9 @@ export function createWorkbenchPageController<
     }
   });
   const workspaceWatchService = createWorkspaceWatchService({
+    // Only a visible initial lease may request delayed path metadata, never Ctags.
+    prepareFiles: () =>
+      filesReady.value && typeof document !== 'undefined' && document.visibilityState === 'visible',
     sessionGroup: () => workspaceSessionGroup.value,
     sessionNavigation: () => navigationQuery.value,
     workspaceTarget,
@@ -2489,6 +2493,11 @@ export function createWorkbenchPageController<
       selectHostedConversation
     }),
     sessionList: proxyRefs({
+      quickOpenSessionSearchReady: computed(
+        () =>
+          nodeReady.value &&
+          supportsNodeFeature(workspaceHost.value?.nodeAppVersion ?? '', QUICK_OPEN_SESSION_SEARCH)
+      ),
       mutationLoading: computed(
         () => workbenchEntityActions.loading.value || workspaceTreeLoading.value
       ),

@@ -37,7 +37,7 @@ import {
   tagsAvailable,
   tagsPath
 } from './ctags-index-storage.js';
-import { compareTagNames, firstTagOffset, parseTag, readTagLine } from './ctags-query.js';
+import { compareTagNames, parseTag, TagReader } from './ctags-query.js';
 import {
   compareTargets,
   sourceFileFingerprint,
@@ -155,12 +155,23 @@ interface DeclarationFileSource {
  * the caller decides when to prepare, refresh, or forget a workspace.
  */
 export class CtagsDeclarationIndex {
+  // Cache only the parsed manifest. A snapshot change, replacement or in-place
+  // edit invalidates it; query hits are still checked against the actual files.
+  private readonly manifests = new WeakMap<
+    readonly WorkspaceFileEntry[],
+    { key: string; read: Promise<IndexManifest | undefined> }
+  >();
   private readonly builds = new Map<string, Promise<void>>();
   private readonly preparations = new Map<string, Promise<void>>();
   private readonly candidateRefreshes = new Map<string, Promise<void>>();
   private readonly locations = new Map<string, IndexLocation>();
   private readonly failures = new Map<string, SymbolIndexFailure>();
-  private readonly forgotten = new Set<string>();
+  // An oversized tags file is deterministic for the same declaration input.
+  // Keep the fingerprint, not the snapshot, across file-index refreshes.
+  private readonly limitedInputs = new Map<string, string>();
+  // Builds share a directory lock, not a lifetime. Re-registering the same path
+  // must not revive a retired build or let it publish a capacity failure.
+  private readonly forgotten = new WeakSet<IndexLocation>();
   private readonly forceFreshCandidates = new Map<string, number>();
   /**
    * One derived declaration input per immutable file snapshot. A WeakMap keyed
@@ -202,6 +213,8 @@ export class CtagsDeclarationIndex {
     const base = this.options.indexHome?.() ?? resolve(homedir(), '.mar', 'workspace-indexes');
     const nodeDirectory = resolve(base, nodeId);
     const directory = resolve(nodeDirectory, hash);
+    const registered = this.locations.get(workspaceId);
+    if (registered?.directory === directory) return registered;
     if (
       relative(nodeDirectory, directory)
         .split(sep)
@@ -214,15 +227,32 @@ export class CtagsDeclarationIndex {
       generations: resolve(directory, 'generations')
     };
     this.locations.set(workspaceId, location);
-    this.forgotten.delete(directory);
     return location;
+  }
+
+  private async manifest(
+    path: string,
+    entries?: readonly WorkspaceFileEntry[]
+  ): Promise<IndexManifest | undefined> {
+    if (!entries) return readManifest(path);
+    const metadata = await stat(path, { bigint: true }).catch(() => undefined);
+    if (!metadata) return undefined;
+    const key = `${path}:${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}:${metadata.birthtimeNs}`;
+    const cached = this.manifests.get(entries);
+    if (cached?.key === key) return cached.read;
+    const read = readManifest(path);
+    this.manifests.set(entries, { key, read });
+    const manifest = await read;
+    if (!manifest && this.manifests.get(entries)?.read === read) this.manifests.delete(entries);
+    return manifest;
   }
 
   /** A generation that may still answer `STALE`, or `undefined` before any build. */
   private async readGeneration(
-    location: IndexLocation
+    location: IndexLocation,
+    entries?: readonly WorkspaceFileEntry[]
   ): Promise<DeclarationGeneration | undefined> {
-    const manifest = await readManifest(location.manifest);
+    const manifest = await this.manifest(location.manifest, entries);
     const tags =
       manifest === undefined
         ? undefined
@@ -281,8 +311,10 @@ export class CtagsDeclarationIndex {
     if (this.builds.has(location.directory) || this.preparations.has(location.directory)) return;
     const preparation = this.declarationInput(workspace, true)
       .then((prepared) => {
-        if (this.forgotten.has(location.directory)) return;
-        return this.ensureBuild(prepared, location);
+        if (this.forgotten.has(location)) return;
+        return this.ensureBuild(prepared, location).catch((error: unknown) =>
+          this.recordBuildFailure(location, error, prepared)
+        );
       })
       .catch((error: unknown) => this.recordBuildFailure(location, error))
       .finally(() => {
@@ -308,8 +340,9 @@ export class CtagsDeclarationIndex {
     error: unknown,
     input?: DeclarationInput
   ): void {
+    if (this.forgotten.has(location)) return;
     const failure = buildFailure(error);
-    this.failures.set(location.directory, failure);
+    if (failure !== 'SYMBOL_INDEX_LIMIT_EXCEEDED') this.failures.set(location.directory, failure);
     nodeLog('workspace.code_navigation.index.failed', {
       nodeId: this.options.nodeId(),
       failureCode: failure,
@@ -324,13 +357,33 @@ export class CtagsDeclarationIndex {
     return failure;
   }
 
+  /** Preparation and lookup must agree on whether the current input can be retried. */
+  private async snapshot(workspace: NodeWorkspace) {
+    const location = await this.location(workspace.path, workspace.id);
+    const candidates = this.options.files.peekContentCandidates(workspace);
+    const forceRefreshGeneration = this.forceFreshCandidates.get(workspace.id);
+    const generation = await this.readGeneration(location, candidates?.entries);
+    const failed = this.limitedInputs.get(location.directory);
+    // Do not load a cold index, or compare a forced refresh against the old snapshot.
+    const input =
+      failed !== undefined && candidates && (!generation || forceRefreshGeneration === undefined)
+        ? await this.declarationInput(workspace, false)
+        : undefined;
+    const limited =
+      input !== undefined &&
+      input.sourceFingerprint === failed &&
+      !(generation?.current && generation.manifest.sourceFingerprint === failed);
+    return { location, candidates, forceRefreshGeneration, generation, input, limited };
+  }
+
   forget(workspaceId: string): void {
     const location = this.locations.get(workspaceId);
     this.locations.delete(workspaceId);
     this.forceFreshCandidates.delete(workspaceId);
     if (location === undefined) return;
     this.failures.delete(location.directory);
-    this.forgotten.add(location.directory);
+    this.limitedInputs.delete(location.directory);
+    this.forgotten.add(location);
     if (!this.builds.has(location.directory))
       void rm(location.directory, { recursive: true, force: true });
   }
@@ -351,16 +404,20 @@ export class CtagsDeclarationIndex {
     workspace: NodeWorkspace
   ): Promise<{ readonly state: WorkspaceSymbolIndexState; readonly failure?: SymbolIndexFailure }> {
     if (!(await this.available())) return { state: 'UNAVAILABLE' };
-    const location = await this.location(workspace.path, workspace.id);
-    const cachedCandidates = this.options.files.peekContentCandidates(workspace);
-    const forceRefreshGeneration = this.forceFreshCandidates.get(workspace.id);
-    const generation = await this.readGeneration(location);
+    const { location, candidates, forceRefreshGeneration, generation, input, limited } =
+      await this.snapshot(workspace);
+    if (limited) return { state: 'FAILED', failure: 'SYMBOL_INDEX_LIMIT_EXCEEDED' };
+    // A compatible old generation is not necessarily current for the new input.
+    if (
+      input &&
+      generation?.current &&
+      input.sourceFingerprint !== generation.manifest.sourceFingerprint
+    ) {
+      this.startBuild(input, location, generation.manifest);
+      return { state: 'STALE' };
+    }
     if (generation !== undefined) {
-      if (
-        !generation.current ||
-        cachedCandidates === undefined ||
-        forceRefreshGeneration !== undefined
-      )
+      if (!generation.current || candidates === undefined || forceRefreshGeneration !== undefined)
         this.refreshInBackground(workspace, location, {
           requireFresh: forceRefreshGeneration !== undefined,
           // A forced refresh only obtains a new input; it does not itself
@@ -389,11 +446,27 @@ export class CtagsDeclarationIndex {
     }
   > {
     if (!(await this.available())) return { ...EMPTY_SYMBOL_TARGETS, state: 'UNAVAILABLE' };
-    const location = await this.location(workspace.path, workspace.id);
-    const cachedCandidates = this.options.files.peekContentCandidates(workspace);
-    const forceRefreshGeneration = this.forceFreshCandidates.get(workspace.id);
-    const generation = await this.readGeneration(location);
-    if (generation === undefined && cachedCandidates === undefined) {
+    const { location, candidates, forceRefreshGeneration, generation, input, limited } =
+      await this.snapshot(workspace);
+    if (limited && input) {
+      // A capacity failure ends polling, not revalidation of the previous generation.
+      const result = generation
+        ? await this.findTargets(generation, {
+            symbol,
+            currentPath,
+            includeReferences,
+            root: input.root,
+            eligiblePaths: input.eligiblePaths
+          })
+        : EMPTY_SYMBOL_TARGETS;
+      return {
+        ...result,
+        state: 'FAILED',
+        failure: 'SYMBOL_INDEX_LIMIT_EXCEEDED',
+        truncated: generation !== undefined
+      };
+    }
+    if (generation === undefined && candidates === undefined) {
       const failure = this.takeFailure(location);
       if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
       this.startPreparation(workspace, location);
@@ -401,9 +474,7 @@ export class CtagsDeclarationIndex {
     }
     if (
       generation !== undefined &&
-      (!generation.current ||
-        cachedCandidates === undefined ||
-        forceRefreshGeneration !== undefined)
+      (!generation.current || candidates === undefined || forceRefreshGeneration !== undefined)
     ) {
       const failure = this.takeFailure(location);
       if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
@@ -424,7 +495,7 @@ export class CtagsDeclarationIndex {
         truncated: result.truncated || generation.manifest.truncated
       };
     }
-    const prepared = await this.declarationInput(workspace, generation === undefined);
+    const prepared = input ?? (await this.declarationInput(workspace, generation === undefined));
     if (generation === undefined) {
       const failure = this.takeFailure(location);
       if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
@@ -468,6 +539,7 @@ export class CtagsDeclarationIndex {
       if (query.currentPath === '.' && scssName) names.push(scssName);
       const matcherForPath = navigationSymbolLineMatcher(query.symbol);
       const size = (await handle.stat()).size;
+      const reader = new TagReader(handle, size);
       const definitions: { tag: NavigationTagRecord; fingerprint: string }[] = [];
       // u-ctags locates references by line. Different roles at the same
       // location lead to the same jump and count as one source read.
@@ -475,9 +547,9 @@ export class CtagsDeclarationIndex {
       let matchingTags = 0;
       let truncated = false;
       lookup: for (const name of names) {
-        let offset = await firstTagOffset(handle, size, name);
+        let offset = await reader.firstOffset(name);
         while (offset < size) {
-          const line = await readTagLine(handle, offset, size);
+          const line = await reader.lineAt(offset);
           if (line === undefined) break;
           offset = line.nextOffset;
           const tag = parseTag(line.text);
@@ -604,6 +676,8 @@ export class CtagsDeclarationIndex {
     const refresh = this.options.files
       .refreshContentCandidates(workspace, options.requireFresh)
       .then(async () => {
+        // A late refresh must not reacquire a released file index after unregistration.
+        if (this.forgotten.has(location)) return;
         const prepared = await this.declarationInput(workspace, false);
         const generated = await this.readGeneration(location);
         const changed =
@@ -644,10 +718,19 @@ export class CtagsDeclarationIndex {
   ): Promise<void> {
     const active = this.builds.get(location.directory);
     if (active !== undefined) return active;
+    // A cold or invalidated snapshot can reach here through background preparation.
+    if (
+      this.forgotten.has(location) ||
+      this.limitedInputs.get(location.directory) === input.sourceFingerprint
+    )
+      return Promise.resolve();
     const build = this.build(input, location, previous).finally(async () => {
-      if (this.builds.get(location.directory) === build) this.builds.delete(location.directory);
-      if (this.forgotten.delete(location.directory))
-        await rm(location.directory, { recursive: true, force: true });
+      try {
+        if (this.forgotten.has(location))
+          await rm(location.directory, { recursive: true, force: true });
+      } finally {
+        if (this.builds.get(location.directory) === build) this.builds.delete(location.directory);
+      }
     });
     this.builds.set(location.directory, build);
     return build;
@@ -704,9 +787,12 @@ export class CtagsDeclarationIndex {
         );
       }
       const tagsMetadata = await stat(tags);
-      if (!tagsMetadata.isFile() || tagsMetadata.size > MAX_TAGS_BYTES)
+      if (this.forgotten.has(location)) return;
+      if (!tagsMetadata.isFile()) throw new Error('SYMBOL_INDEX_BUILD_FAILED');
+      if (tagsMetadata.size > MAX_TAGS_BYTES) {
+        this.limitedInputs.set(location.directory, input.sourceFingerprint);
         throw new Error('SYMBOL_INDEX_LIMIT_EXCEEDED');
-      if (this.forgotten.has(location.directory)) return;
+      }
       await rename(staging, committed);
       const manifest: IndexManifest = {
         schemaVersion: INDEX_SCHEMA_VERSION,
@@ -721,6 +807,7 @@ export class CtagsDeclarationIndex {
       await writeFile(manifestNext, JSON.stringify(manifest), { encoding: 'utf8', mode: 0o600 });
       await rename(manifestNext, location.manifest);
       this.failures.delete(location.directory);
+      this.limitedInputs.delete(location.directory);
       await removeInactiveGenerations(location.generations, generation);
       nodeLog('workspace.code_navigation.index.completed', {
         nodeId: this.options.nodeId(),

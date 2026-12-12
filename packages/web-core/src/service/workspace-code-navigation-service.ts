@@ -159,11 +159,13 @@ export function createWorkspaceCodeNavigationService(options: {
         if (!parsed.success) throw new Error('NODE_RESPONSE_INVALID');
         const definition = parsed.data;
         const notice = navigationNotice(definition);
-        if (notice !== undefined) {
+        const limitedSnapshot =
+          notice === 'LIMITED' && symbol !== undefined && definition.truncated;
+        if (notice !== undefined && !limitedSnapshot) {
           state.navigationNotice.value = notice;
           return;
         }
-        if (definition.state === 'FAILED')
+        if (definition.state === 'FAILED' && !limitedSnapshot)
           throw new Error(definition.failureCode ?? 'SYMBOL_INDEX_BUILD_FAILED');
         if (definition.state === 'BUILDING') {
           await wait();
@@ -175,6 +177,10 @@ export function createWorkspaceCodeNavigationService(options: {
             ...definition.references.map((target) => ({ ...target, source: 'REFERENCE' as const }))
           ];
           state.navigationTargets.value = targets;
+          if (limitedSnapshot) {
+            state.navigationNotice.value = 'LIMITED';
+            return;
+          }
           const truncated = definition.truncated || definition.referenceTruncated;
           const stale = definition.state === 'STALE';
           state.navigationNotice.value =
