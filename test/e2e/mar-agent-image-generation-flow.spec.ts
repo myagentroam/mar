@@ -485,11 +485,16 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
           expect(message.statusCode, message.body).toBe(202);
           await expectRunReleased(app, admin.headers.cookie, nodeId, message.json().run.id);
           expect(modelServer.toolResult()).toContain('voice-ok-' + phase);
+          if (phase === 'synthesize') {
+            expect(modelServer.toolResult()).toContain('defaultVoice');
+            expect(modelServer.toolResult()).toContain('cedar');
+          }
         };
         await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
         await runVoice('synthesize');
-        expect(voice.calls).toEqual(['asr', 'tts']);
+        expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
         expect(voice.proxy.destinations).toEqual([
+          { host: 'api.openai.com', port: 443 },
           { host: 'api.openai.com', port: 443 },
           { host: 'api.openai.com', port: 443 }
         ]);
@@ -505,7 +510,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         });
         expect(changed.statusCode, changed.body).toBe(200);
         await runVoice('disabled');
-        expect(voice.calls).toEqual(['asr', 'tts']);
+        expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
       }
     } finally {
       await voice?.close();
@@ -607,7 +612,7 @@ class ImageToolAnthropicServer {
         if (output === undefined) {
           const command =
             phase === 'synthesize'
-              ? 'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"; mar-voice-asr --input source.wav --output transcript.txt && mar-voice-tts --input transcript.txt --output out.wav'
+              ? 'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"; mar-voice-asr --input source.wav --output transcript.txt && mar-voice-tts --input transcript.txt --output custom.wav --voice marin && mar-voice-tts --input transcript.txt --output out.wav && mar-voice-tts --list-voices'
               : '! command -v mar-voice-asr && ! command -v mar-voice-tts && test -z "$NODE_CONNECTOR_ENDPOINT"';
           return sendTools(response, this.#nextId(), [
             {

@@ -410,7 +410,7 @@ export const modelManagementZhCN = {
       credentialId: 'Codex OAuth 凭据',
       codexCredential: 'Codex OAuth 凭据',
       model: '模型 ID',
-      voice: '音色',
+      voice: '默认音色',
       apiKey: 'API Key',
       socks5Url: 'SOCKS5 代理'
     },

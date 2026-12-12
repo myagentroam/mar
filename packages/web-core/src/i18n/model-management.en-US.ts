@@ -447,7 +447,7 @@ export const modelManagementEnUS = {
       credentialId: 'Codex OAuth credential',
       codexCredential: 'Codex OAuth credential',
       model: 'Model ID',
-      voice: 'Voice',
+      voice: 'Default voice',
       apiKey: 'API key',
       socks5Url: 'SOCKS5 proxy'
     },

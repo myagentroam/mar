@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { connectSocks5Target } from '@myagentroam/agent/host/network';
 import { openConnectorContext } from '../../../lib/connector-client.mjs';
+import manifest from '../../../connector.json' with { type: 'json' };
 
+// Bundle the same voice choices used by the management form, not a second allowlist.
+const voices = manifest.configSchema.properties.voice.enum;
 const MODEL = 'gpt-realtime-2.1-mini';
 const MAX_TEXT_CODE_POINTS = 2_000;
 const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
@@ -14,7 +17,13 @@ const TOTAL_TIMEOUT_MS = 2 * 60 * 1000;
 const IDLE_TIMEOUT_MS = 30 * 1000;
 
 async function main() {
-  const { inputPath, outputPath } = parseArguments(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === '--list-voices') {
+    const { config } = await openConnectorContext('mar-voice-tts');
+    console.log(JSON.stringify({ defaultVoice: selectVoice(config.voice), voices }));
+    return;
+  }
+  const { inputPath, outputPath, voice: requested } = parseArguments(args);
   const source = await lstat(inputPath).catch(() => undefined);
   if (source === undefined || !source.isFile() || source.size < 1 || source.size > 128 * 1024)
     fail(
@@ -26,19 +35,13 @@ async function main() {
     fail('VOICE_TTS_INPUT_INVALID', 'Text must contain 1–2,000 Unicode code points.');
 
   const context = await openConnectorContext('mar-voice-tts');
+  const voice = selectVoice(context.config.voice, requested);
   const apiKey = await context.credentials.get('ttsApiKey');
   if (apiKey.type !== 'API_KEY')
     fail('CONNECTOR_CREDENTIAL_UNAVAILABLE', 'API key is unavailable.');
   const proxy = context.config.hasSocks5Url ? await context.credentials.get('proxy') : undefined;
   if (proxy !== undefined && proxy.type !== 'SOCKS5_URL')
     fail('CONNECTOR_CREDENTIAL_UNAVAILABLE', 'Proxy credential is unavailable.');
-  const voice = context.config.voice;
-  if (
-    typeof voice !== 'string' ||
-    !['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'].includes(voice)
-  )
-    fail('VOICE_TTS_CONFIG_INVALID', 'Configured voice is unavailable.');
-
   const pcm = await synthesize({
     apiKey: apiKey.value,
     proxyUrl: proxy?.value,
@@ -49,21 +52,35 @@ async function main() {
   const wav = makeWav(pcm);
   await writeNewFile(outputPath, wav);
   process.stdout.write(
-    `${JSON.stringify({ path: outputPath, mimeType: 'audio/wav', bytes: wav.byteLength })}\n`
+    `${JSON.stringify({ path: outputPath, mimeType: 'audio/wav', voice, bytes: wav.byteLength })}\n`
   );
 }
 
-function parseArguments(args) {
+export function selectVoice(defaultVoice, requested) {
+  if (!voices.includes(defaultVoice))
+    fail('VOICE_TTS_CONFIG_INVALID', 'Configured voice is unavailable.');
+  return requested ?? defaultVoice;
+}
+
+export function parseArguments(args) {
+  const usage = 'Use --list-voices or --input <file> --output <file> [--voice <name>].';
   const values = new Map();
   for (let index = 0; index < args.length; index += 2) {
     const option = args[index];
     const value = args[index + 1];
-    if (!['--input', '--output'].includes(option) || !value || values.has(option))
-      fail('VOICE_TTS_ARGUMENT_INVALID', 'Use --input <file> --output <file>.');
+    if (!['--input', '--output', '--voice'].includes(option) || !value || values.has(option))
+      fail('VOICE_TTS_ARGUMENT_INVALID', usage);
     values.set(option, value);
   }
-  if (values.size !== 2) fail('VOICE_TTS_ARGUMENT_INVALID', 'Use --input <file> --output <file>.');
-  return { inputPath: resolve(values.get('--input')), outputPath: resolve(values.get('--output')) };
+  if (!values.has('--input') || !values.has('--output')) fail('VOICE_TTS_ARGUMENT_INVALID', usage);
+  const voice = values.get('--voice');
+  if (voice !== undefined && !voices.includes(voice))
+    fail('VOICE_TTS_ARGUMENT_INVALID', 'Unsupported voice. Use --list-voices to see the choices.');
+  return {
+    inputPath: resolve(values.get('--input')),
+    outputPath: resolve(values.get('--output')),
+    voice
+  };
 }
 
 export async function synthesize({
