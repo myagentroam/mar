@@ -57,10 +57,6 @@ export function activate(context: ConnectorRuntimeContext): LocalAgentExecutionE
     provider = 'CODEX';
     generateEndpoint = 'https://chatgpt.com/backend-api/codex/images/generations';
     editEndpoint = 'https://chatgpt.com/backend-api/codex/images/edits';
-  } else if (providerName === 'BYTED_ARK' && typeof context.config.url === 'string') {
-    provider = 'BYTED_ARK';
-    generateEndpoint = context.config.url;
-    editEndpoint = context.config.url;
   } else {
     throw new ConnectorError(
       'MAR_AGENT_MODEL_CONFIG_INVALID',

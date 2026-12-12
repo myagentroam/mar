@@ -391,19 +391,6 @@ export class MarAgentRuntimeModelService {
         credential: { type: 'INLINE_API_KEY' as const, value: apiKey }
       };
     }
-    if (configuration.provider === 'BYTED_ARK') {
-      if (!configuration.config.url) return undefined;
-      if (!configuration.config.apiKey) return undefined;
-      return {
-        provider: configuration.provider,
-        config: { modelId: configuration.config.modelId },
-        generateEndpoint: configuration.config.url,
-        editEndpoint: configuration.config.url,
-        imageModelId: configuration.config.modelId,
-        httpVersion: '1.1' as const,
-        credential: { type: 'INLINE_API_KEY' as const, value: configuration.config.apiKey }
-      };
-    }
     if (configuration.config.authType !== 'CODEX_OAUTH') return undefined;
     const { credentialId } = configuration.config;
     const capability = this.#capability(context.nodeId);

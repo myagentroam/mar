@@ -1,0 +1,100 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { SecretValue } from '@myagentroam/agent';
+import { LocalAgentHost } from '@myagentroam/agent/host';
+import { createAgentWithAdapter as createMarAgent } from '../../../mar-agent/dist/sdk/agent.js';
+import type { ModelRequest, ModelEvent } from '../../../mar-agent/dist/model/contracts.js';
+import { createImageGenerationExtensions } from './support/image-generation-extensions.js';
+import { skillCatalog } from './support/skill-catalog.js';
+function configuration() {
+  return {
+    provider: 'OPENAI_API',
+    config: { modelId: 'gpt-image-2' },
+    generateEndpoint: 'https://api.openai.com/v1/images/generations',
+    editEndpoint: 'https://api.openai.com/v1/images/edits',
+    imageModelId: 'gpt-image-2',
+    httpVersion: '1.1' as const,
+    credentialProvider: {
+      acquire: vi.fn(async () => ({
+        bearer: new SecretValue('image-test-key'),
+        revision: 0,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        headers: {}
+      })),
+      invalidate: vi.fn(),
+      close: vi.fn(async () => undefined)
+    }
+  };
+}
+describe('OPENAI_API image generation', () => {
+  it.each(['CODEX', 'OPENAI_API'])(
+    'only exposes selected %s tool and skill to a text-only model',
+    async (provider) => {
+      const home = await mkdtemp(join(tmpdir(), 'image-skills-'));
+      try {
+        const image = { ...configuration(), provider };
+        let system = '';
+        let catalog: string | undefined;
+        let toolNames: string[] = [];
+        const model = {
+          id: 'coding',
+          name: 'Coding',
+          protocol: 'ANTHROPIC_MESSAGES' as const,
+          baseUrl: 'https://example.test',
+          modelId: 'coding',
+          apiKey: new SecretValue('text-key'),
+          contextWindowTokens: 200000,
+          maxOutputTokens: 4096,
+          inputCapabilities: ['TEXT'] as ('TEXT' | 'IMAGE')[],
+          outputCapabilities: ['TEXT'] as ['TEXT'],
+          reasoningEfforts: [],
+          titleGeneration: false,
+          codeMode: false,
+          hostedWebSearch: false,
+          enabled: true
+        };
+        const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
+        host.bindExecutionExtensions(
+          createImageGenerationExtensions({
+            configuration: image,
+            homeDirectory: home,
+            host: () => host
+          })
+        );
+        const agent = await createMarAgent(
+          {
+            mode: 'normal',
+            host,
+            models: [model]
+          },
+          () => ({
+            configuration: model,
+            async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+              system = request.system;
+              catalog = skillCatalog(request);
+              toolNames = request.tools.map((t) => t.name);
+              yield { type: 'text.completed', itemId: 'answer', text: 'Ready' };
+              yield { type: 'completed', reason: 'completed' };
+            }
+          })
+        );
+        try {
+          const session = await agent.createSession({ workspace: home });
+          await session.run({ prompt: 'List image tools' }).result();
+          expect(toolNames.filter((name) => name.endsWith('_imagegen'))).toEqual([
+            'openai_imagegen'
+          ]);
+          expect(system).not.toContain('Guidance for generating or editing one still PNG');
+          expect(catalog).toContain('imagegen');
+          expect(catalog).not.toMatch(/openai-imagegen/u);
+        } finally {
+          await agent.dispose();
+        }
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    }
+  );
+});

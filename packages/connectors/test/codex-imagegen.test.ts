@@ -150,8 +150,8 @@ describe('openai_imagegen', () => {
   it.each([
     { provider: 'CODEX', partial: false, status: 200 },
     { provider: 'CODEX', partial: true, status: 200 },
-    { provider: 'BYTED_ARK', partial: false, status: 200 },
-    { provider: 'BYTED_ARK', partial: true, status: 200 },
+    { provider: 'OPENAI_API', partial: false, status: 200 },
+    { provider: 'OPENAI_API', partial: true, status: 200 },
     { provider: 'CODEX', partial: true, status: 503 }
   ])(
     'times out an idle $provider response body (partial=$partial, status=$status)',

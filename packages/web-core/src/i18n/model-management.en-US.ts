@@ -154,10 +154,6 @@ export const modelManagementEnUS = {
       OFFLINE: 'Offline'
     },
     connectorMode: { INHERIT: 'Inherit', ON: 'On', OFF: 'Off' },
-    imageGenerationUrl: 'Image generation URL',
-    imageGenerationUrlInvalid:
-      'Enter a valid image generation URL (HTTPS, without credentials, query parameters, or fragments).',
-    imageGenerationProviderArk: 'Volcengine Ark',
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: 'Authentication',
     imageGenerationProxyConfigured: 'Configured',
@@ -451,7 +447,6 @@ export const modelManagementEnUS = {
       credentialId: 'Codex OAuth credential',
       codexCredential: 'Codex OAuth credential',
       model: 'Model ID',
-      endpoint: 'Image-generation endpoint URL',
       voice: 'Voice',
       apiKey: 'API key',
       socks5Url: 'SOCKS5 proxy'
@@ -461,10 +456,7 @@ export const modelManagementEnUS = {
       OPENAI_API_KEY: 'OpenAI API key',
       OPENAI_CODEX_OAUTH: 'OpenAI Codex OAuth',
       API_KEY: 'API key',
-      CODEX_OAUTH: 'Codex OAuth',
-      ARK: 'Volcengine Ark',
-      VOLCENGINE_ARK: 'Volcengine Ark',
-      BYTED_ARK: 'Volcengine Ark'
+      CODEX_OAUTH: 'Codex OAuth'
     }
   }
 } as const;

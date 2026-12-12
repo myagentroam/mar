@@ -20,7 +20,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { onBeforeUnmount, onMounted, reactive, ref, computed, watch } from 'vue';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { imageGenerationUrlSchema, modelSocks5UrlSchema } from '@myagentroam/protocol';
+import { modelSocks5UrlSchema } from '@myagentroam/protocol';
 import type { CodexCredentialSummary, ImageGenerationModel } from '@myagentroam/protocol';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service';
 import { translate } from '../../service/locale-preference-service';
@@ -47,8 +47,7 @@ let editSequence = 0;
 const detailOpen = ref(false);
 const selectedDetail = ref<ImageGenerationModel>();
 const providerLabelKeys = {
-  OPENAI: 'marAgentModels.imageGenerationProviderOpenAi',
-  BYTED_ARK: 'marAgentModels.imageGenerationProviderArk'
+  OPENAI: 'marAgentModels.imageGenerationProviderOpenAi'
 } as const;
 function providerLabel(provider: ImageGenerationModel['provider']) {
   return translate(providerLabelKeys[provider]);
@@ -82,7 +81,6 @@ const draft = reactive({
   authType: 'CODEX_OAUTH' as 'CODEX_OAUTH' | 'API_KEY',
   credentialId: '',
   modelId: '',
-  url: '',
   apiKey: '',
   hasApiKey: false,
   socks5Url: ''
@@ -125,14 +123,6 @@ const rules = computed<FormRules>(() => ({
       whitespace: true,
       max: 128,
       message: translate('marAgentModels.nameRequired')
-    }
-  ],
-  url: [
-    {
-      validator: (_rule, value, callback) =>
-        draft.provider !== 'BYTED_ARK' || imageGenerationUrlSchema.safeParse(value).success
-          ? callback()
-          : callback(new Error(translate('marAgentModels.imageGenerationUrlInvalid')))
     }
   ],
   modelId: [
@@ -226,17 +216,11 @@ async function edit(model?: ImageGenerationModel) {
         ? model.config.credentialId
         : '',
     modelId: model?.config.modelId ?? '',
-    url: model?.provider === 'BYTED_ARK' ? (model.config.url ?? '') : '',
     hasApiKey:
       model !== undefined && 'hasApiKey' in model.config && Boolean(model.config.hasApiKey),
     socks5Url: savedProxy
   });
   dialog.value = true;
-}
-function providerChanged() {
-  draft.modelId = '';
-  draft.url = '';
-  authChanged();
 }
 function authChanged() {
   clearCredentialInputs();
@@ -246,11 +230,7 @@ function authChanged() {
   );
   const savedOpenAiKey =
     saved?.provider === 'OPENAI' && saved.config.authType === 'API_KEY' ? saved.config : undefined;
-  draft.hasApiKey = Boolean(
-    saved?.provider === 'BYTED_ARK'
-      ? saved.config.hasApiKey
-      : usesOpenAiKey.value && savedOpenAiKey?.hasApiKey
-  );
+  draft.hasApiKey = Boolean(usesOpenAiKey.value && savedOpenAiKey?.hasApiKey);
   if (usesOpenAiKey.value) draft.socks5Url = savedProxy;
   form.value?.clearValidate();
 }
@@ -286,17 +266,15 @@ async function save() {
           modelId: draft.modelId.trim()
         }
       }
-    : draft.provider === 'BYTED_ARK'
-      ? { ...common, provider: 'BYTED_ARK', config: { ...keyConfig, url: draft.url.trim() } }
-      : {
-          ...common,
-          provider: 'OPENAI',
-          config: {
-            authType: 'API_KEY',
-            ...keyConfig,
-            ...(proxy === savedProxy ? {} : { socks5Url: proxy || null })
-          }
-        };
+    : {
+        ...common,
+        provider: 'OPENAI',
+        config: {
+          authType: 'API_KEY',
+          ...keyConfig,
+          ...(proxy === savedProxy ? {} : { socks5Url: proxy || null })
+        }
+      };
   const next = models.value.some((item) => item.id === model.id)
     ? models.value.map((item) => (item.id === model.id ? model : item))
     : [...models.value, model];
@@ -466,21 +444,7 @@ onMounted(load);
         <MarFormItem prop="name" :label="translate('marAgentModels.name')"
           ><MarInput v-model="draft.name" maxlength="128"
         /></MarFormItem>
-        <MarFormItem :label="translate('marAgentModels.imageGenerationProvider')">
-          <MarSelect
-            v-model="draft.provider"
-            @change="providerChanged"
-            :clear-icon="marIcon('clear-input')"
-            :suffix-icon="marIcon('chevron-down')"
-          >
-            <MarOption value="OPENAI" :label="providerLabel('OPENAI')" />
-            <MarOption value="BYTED_ARK" :label="providerLabel('BYTED_ARK')" />
-          </MarSelect>
-        </MarFormItem>
-        <MarFormItem
-          v-if="draft.provider === 'OPENAI'"
-          :label="translate('marAgentModels.imageGenerationAuthType')"
-        >
+        <MarFormItem :label="translate('marAgentModels.imageGenerationAuthType')">
           <MarSelect
             v-model="draft.authType"
             @change="authChanged"
@@ -524,14 +488,6 @@ onMounted(load);
             maxlength="16384"
             :placeholder="draft.hasApiKey ? translate('marAgentModels.imageGenerationKeepKey') : ''"
           />
-        </MarFormItem>
-        <MarFormItem
-          v-if="draft.provider === 'BYTED_ARK'"
-          prop="url"
-          :label="translate('marAgentModels.imageGenerationUrl')"
-          required
-        >
-          <MarInput v-model="draft.url" maxlength="2048" />
         </MarFormItem>
         <MarFormItem
           v-if="usesOpenAiKey"
@@ -595,12 +551,6 @@ onMounted(load);
         }}</MarDescriptionsItem>
         <MarDescriptionsItem :label="translate('marAgentModels.imageGenerationModel')">
           <code>{{ selectedDetail.config.modelId }}</code>
-        </MarDescriptionsItem>
-        <MarDescriptionsItem
-          v-if="selectedDetail.provider === 'BYTED_ARK'"
-          :label="translate('marAgentModels.imageGenerationUrl')"
-        >
-          <code class="image-generation-detail-url">{{ selectedDetail.config.url ?? '—' }}</code>
         </MarDescriptionsItem>
         <MarDescriptionsItem
           v-if="
@@ -678,8 +628,5 @@ onMounted(load);
 }
 .clickable-rows :deep(.mar-ui-table__row) {
   cursor: pointer;
-}
-.image-generation-detail-url {
-  overflow-wrap: anywhere;
 }
 </style>

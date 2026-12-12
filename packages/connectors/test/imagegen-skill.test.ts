@@ -12,7 +12,7 @@ const skillPath = fileURLToPath(
   new URL('../src/imagegen/skills/imagegen/SKILL.md', import.meta.url)
 );
 
-async function project(provider: 'CODEX' | 'OPENAI_API' | 'BYTED_ARK') {
+async function project(provider: 'CODEX' | 'OPENAI_API') {
   const config =
     provider === 'CODEX'
       ? {
@@ -21,9 +21,7 @@ async function project(provider: 'CODEX' | 'OPENAI_API' | 'BYTED_ARK') {
           credentialId: 'codex-ref',
           modelId: 'gpt-image-1'
         }
-      : provider === 'BYTED_ARK'
-        ? { provider: 'BYTED_ARK', modelId: 'seedream-model', url: 'https://ark.example/v1/images' }
-        : { provider: 'OPENAI', authType: 'API_KEY', modelId: 'gpt-image-1' };
+      : { provider: 'OPENAI', authType: 'API_KEY', modelId: 'gpt-image-1' };
   const getCredential = vi.fn(async () => {
     throw new Error('Tool projection and Skill loading must not acquire credentials.');
   });
@@ -55,14 +53,13 @@ describe('ImageGen package entry and Skill', () => {
     expect(skill).toContain('do not blindly replay an interrupted or timed-out request');
     expect(skill).toContain('explain the limitation rather than silently generating a still');
     expect(skill).not.toMatch(
-      /openai_imagegen|ark_imagegen|transparen|image_gen\.imagegen|OPENAI_API_KEY|scripts\/image_gen\.py|\$CODEX_HOME|generatedImage\(|frame_count|frame_duration_ms/u
+      /openai_imagegen|transparen|image_gen\.imagegen|OPENAI_API_KEY|scripts\/image_gen\.py|\$CODEX_HOME|generatedImage\(|frame_count|frame_duration_ms/u
     );
   });
 
   it.each([
     ['CODEX', 'openai_imagegen'],
-    ['OPENAI_API', 'openai_imagegen'],
-    ['BYTED_ARK', 'ark_imagegen']
+    ['OPENAI_API', 'openai_imagegen']
   ] as const)(
     'activates the selected %s tool without resolving credentials eagerly',
     async (provider, name) => {
@@ -78,6 +75,6 @@ describe('ImageGen package entry and Skill', () => {
 
   it('uses the package-owned Skill declaration and forbids model-authored Tool dependencies', () => {
     expect(manifest.skills).toEqual([{ name: 'imagegen', requiredTools: [] }]);
-    expect(manifest.tools).toEqual(['openai_imagegen', 'ark_imagegen']);
+    expect(manifest.tools).toEqual(['openai_imagegen']);
   });
 });

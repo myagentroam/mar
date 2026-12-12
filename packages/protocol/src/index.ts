@@ -839,7 +839,7 @@ export const OPENAI_IMAGE_EDIT_ENDPOINT = 'https://api.openai.com/v1/images/edit
 
 const marAgentImageGenerationSchema = z
   .object({
-    provider: z.string().trim().min(1).max(64).optional(),
+    provider: z.enum(['OPENAI', 'CODEX']).optional(),
     config: z.record(z.string().min(1).max(128), z.string().max(2048)).optional(),
     generateEndpoint: z.string().url().max(2048),
     editEndpoint: z.string().url().max(2048),
@@ -849,68 +849,32 @@ const marAgentImageGenerationSchema = z
     credential: marAgentRuntimeCredentialSchema.optional()
   })
   .strict();
-export const imageGenerationUrlSchema = z
-  .string()
-  .trim()
-  .url()
-  .max(2048)
-  .refine((value) => {
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      return false;
-    }
-    return (
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      (url.protocol === 'https:' ||
-        (url.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(url.hostname)))
-    );
-  });
 const imageModelIdSchema = z.string().trim().min(1).max(256);
 const imageApiKeySchema = z.string().trim().min(1).max(16384).optional();
-export const imageGenerationConfigurationSchema = z.discriminatedUnion('provider', [
-  z
-    .object({
-      provider: z.literal('OPENAI'),
-      config: z.discriminatedUnion('authType', [
-        z
-          .object({
-            authType: z.literal('CODEX_OAUTH'),
-            credentialId: boundedIdentifierSchema,
-            modelId: imageModelIdSchema
-          })
-          .strict(),
-        z
-          .object({
-            authType: z.literal('API_KEY'),
-            modelId: imageModelIdSchema,
-            apiKey: imageApiKeySchema,
-            hasApiKey: z.boolean().optional(),
-            socks5Url: modelSocks5UrlSchema.nullable().optional(),
-            hasSocks5Url: z.boolean().optional()
-          })
-          .strict()
-      ])
-    })
-    .strict(),
-  z
-    .object({
-      provider: z.literal('BYTED_ARK'),
-      config: z
+export const imageGenerationConfigurationSchema = z
+  .object({
+    provider: z.literal('OPENAI'),
+    config: z.discriminatedUnion('authType', [
+      z
         .object({
-          url: imageGenerationUrlSchema.optional(),
+          authType: z.literal('CODEX_OAUTH'),
+          credentialId: boundedIdentifierSchema,
+          modelId: imageModelIdSchema
+        })
+        .strict(),
+      z
+        .object({
+          authType: z.literal('API_KEY'),
           modelId: imageModelIdSchema,
           apiKey: imageApiKeySchema,
-          hasApiKey: z.boolean().optional()
+          hasApiKey: z.boolean().optional(),
+          socks5Url: modelSocks5UrlSchema.nullable().optional(),
+          hasSocks5Url: z.boolean().optional()
         })
         .strict()
-    })
-    .strict()
-]);
+    ])
+  })
+  .strict();
 export type ImageGenerationConfiguration = z.infer<typeof imageGenerationConfigurationSchema>;
 const imageGenerationModelFields = {
   id: boundedIdentifierSchema,
@@ -919,10 +883,9 @@ const imageGenerationModelFields = {
   ownership: resourceOwnershipSchema.optional(),
   sortOrder: z.number().int().optional()
 };
-export const imageGenerationModelSchema = z.discriminatedUnion('provider', [
-  imageGenerationConfigurationSchema.options[0].extend(imageGenerationModelFields),
-  imageGenerationConfigurationSchema.options[1].extend(imageGenerationModelFields)
-]);
+export const imageGenerationModelSchema = imageGenerationConfigurationSchema.extend(
+  imageGenerationModelFields
+);
 export type ImageGenerationModel = z.infer<typeof imageGenerationModelSchema>;
 export const imageGenerationCatalogSchema = z
   .array(imageGenerationModelSchema)
@@ -1125,19 +1088,16 @@ export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
     });
   const image = configuration.imageGeneration;
   const openAiApiKey = image?.provider === 'OPENAI' && image.credential?.type === 'INLINE_API_KEY';
-  const inlineImage = image?.provider === 'BYTED_ARK' || openAiApiKey;
   if (
     image !== undefined &&
-    ((inlineImage
-      ? image.credential?.type !== 'INLINE_API_KEY'
-      : image.credential === undefined
-        ? image.provider === 'OPENAI'
-        : image.credential.type !== 'RUNTIME_TICKET' ||
-          image.credential.ticket.purpose !== 'IMAGE_GENERATION') ||
-      (image.socks5Url !== undefined && !openAiApiKey) ||
-      (openAiApiKey &&
-        (image.generateEndpoint !== OPENAI_IMAGE_GENERATION_ENDPOINT ||
-          image.editEndpoint !== OPENAI_IMAGE_EDIT_ENDPOINT)))
+    (openAiApiKey
+      ? image.generateEndpoint !== OPENAI_IMAGE_GENERATION_ENDPOINT ||
+        image.editEndpoint !== OPENAI_IMAGE_EDIT_ENDPOINT
+      : image.socks5Url !== undefined ||
+        (image.credential === undefined
+          ? image.provider === 'OPENAI'
+          : image.credential.type !== 'RUNTIME_TICKET' ||
+            image.credential.ticket.purpose !== 'IMAGE_GENERATION'))
   )
     context.addIssue({
       code: 'custom',

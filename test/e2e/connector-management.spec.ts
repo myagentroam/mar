@@ -49,9 +49,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           enabled: true,
           defaultEnabled: true,
           config: {
-            provider: 'BYTED_ARK',
-            modelId: 'ark-image',
-            url: 'https://ark.example.test/images'
+            provider: 'OPENAI',
+            authType: 'API_KEY',
+            modelId: 'gpt-image-2'
           },
           configured: { apiKey: true, proxy: true }
         };
@@ -80,7 +80,6 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             name: '图片生成',
             type: '配置类型',
             model: '模型 ID',
-            url: '图片生成接口 URL',
             save: '保存',
             edit: '编辑',
             clear: '清除已保存的秘密'
@@ -92,7 +91,6 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             name: 'Image generation',
             type: 'Configuration type',
             model: 'Model ID',
-            url: 'Image-generation endpoint URL',
             save: 'Save',
             edit: 'Edit',
             clear: 'Clear saved secret'
@@ -117,17 +115,15 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         name: locale === 'zh-CN' ? 'OpenAI Codex OAuth' : 'OpenAI Codex OAuth'
       })
     ).toBeVisible();
+    await expect(page.getByRole('option')).toHaveCount(2);
     await page.keyboard.press('Escape');
     await dialog
       .getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
       .fill('old-openai-secret');
     await configType.click();
-    await page
-      .getByRole('option', {
-        name: locale === 'zh-CN' ? '火山方舟 Ark' : 'Volcengine Ark',
-        exact: true
-      })
-      .click();
+    await page.getByRole('option', { name: 'OpenAI Codex OAuth' }).click();
+    await configType.click();
+    await page.getByRole('option', { name: /OpenAI API key/i }).click();
     await expect(
       dialog.getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
     ).toHaveValue('');
@@ -139,20 +135,17 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         .first()
     ).toBeVisible();
     expect(writes).toHaveLength(0);
-    await dialog.getByRole('textbox', { name: labels.model, exact: true }).fill('ark-image');
-    await dialog
-      .getByRole('textbox', { name: labels.url, exact: true })
-      .fill('https://ark.example.test/images');
+    await dialog.getByRole('textbox', { name: labels.model, exact: true }).fill('gpt-image-2');
     await dialog
       .getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
-      .fill('ark-secret');
+      .fill('image-secret');
     await dialog.getByRole('button', { name: labels.create, exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(writes[0]?.['config']).toEqual({
-      provider: 'BYTED_ARK',
-      modelId: 'ark-image',
-      url: 'https://ark.example.test/images',
-      apiKey: 'ark-secret'
+      provider: 'OPENAI',
+      authType: 'API_KEY',
+      modelId: 'gpt-image-2',
+      apiKey: 'image-secret'
     });
     await expect(row).toHaveCount(1);
     await expect(
@@ -177,15 +170,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     ).toHaveValue('');
     const editType = editDialog.getByRole('combobox', { name: labels.type, exact: true });
     await editType.click();
-    await page
-      .getByRole('option', {
-        name: locale === 'zh-CN' ? 'OpenAI API Key' : 'OpenAI API key',
-        exact: true
-      })
-      .click();
-    await expect(
-      editDialog.getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
-    ).toHaveValue('');
+    await page.getByRole('option', { name: 'OpenAI Codex OAuth' }).click();
     await expect(editDialog.locator('.connector-secret-state')).toHaveCount(0);
     await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
     await expect(
@@ -196,33 +181,17 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     ).toBeVisible();
     expect(writes).toHaveLength(1);
     await editType.click();
-    await page
-      .getByRole('option', {
-        name: locale === 'zh-CN' ? '火山方舟 Ark' : 'Volcengine Ark',
-        exact: true
-      })
-      .click();
-    await editDialog.getByRole('textbox', { name: labels.model, exact: true }).fill('ark-image');
-    await editDialog
-      .getByRole('textbox', { name: labels.url, exact: true })
-      .fill('https://ark-next.example.test/images');
-    await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
-    await expect(
-      editDialog
-        .getByRole('alert')
-        .filter({ hasText: locale === 'zh-CN' ? '必填' : 'required' })
-        .first()
-    ).toBeVisible();
-    expect(writes).toHaveLength(1);
+    await page.getByRole('option', { name: /OpenAI API key/i }).click();
+    await editDialog.getByRole('textbox', { name: labels.model, exact: true }).fill('gpt-image-2');
     await editDialog
       .getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
-      .fill('rotated-ark-secret');
+      .fill('rotated-image-secret');
     await editDialog.getByRole('button', { name: labels.clear, exact: true }).click();
     await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
     await expect(editDialog).toHaveCount(0);
     expect(writes[1]?.['config']).toMatchObject({
-      url: 'https://ark-next.example.test/images',
-      apiKey: 'rotated-ark-secret',
+      authType: 'API_KEY',
+      apiKey: 'rotated-image-secret',
       socks5Url: null
     });
     expect(writes[1]?.['expectedRevision']).toBe(1);

@@ -32,7 +32,7 @@ export const connectorFieldSchema = z
     enum: z.array(z.string()).optional(),
     const: z.string().optional(),
     default: value.optional(),
-    format: z.enum(['socks5-url', 'ark-url', 'codex-credential']).optional(),
+    format: z.enum(['socks5-url', 'codex-credential']).optional(),
     writeOnly: z.boolean().optional(),
     minLength: z.number().int().nonnegative().optional(),
     maxLength: revision.optional(),

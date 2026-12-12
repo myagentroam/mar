@@ -24,7 +24,7 @@ import type {
   ConnectorTemplate,
   ResourceOwnership
 } from '@myagentroam/protocol';
-import { imageGenerationUrlSchema, modelSocks5UrlSchema } from '@myagentroam/protocol';
+import { modelSocks5UrlSchema } from '@myagentroam/protocol';
 import { createConnectorManagementService } from '../../service/connector-management-service.js';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service.js';
 import type { CodexCredentialSummary } from '@myagentroam/protocol';
@@ -169,14 +169,7 @@ const configuredFields = computed<Readonly<Record<string, boolean>>>(() => {
     ([name, field]) => field.const === undefined || editing.value?.config[name] === field.const
   );
   if (!matchesStoredBranch) return {};
-  const configured = savedFields(editing.value, selectedTemplate.value);
-  if (
-    editing.value.packageId === 'imagegen' &&
-    draft.config.provider === 'BYTED_ARK' &&
-    draft.config.url !== editing.value.config.url
-  )
-    delete configured.apiKey;
-  return configured;
+  return savedFields(editing.value, selectedTemplate.value);
 });
 const rules = computed<FormRules>(() => {
   const result: FormRules = {
@@ -220,8 +213,8 @@ const rules = computed<FormRules>(() => {
             return callback(new Error(translate('marAgentModels.connectorValueTooLong')));
           if (
             current.length > 0 &&
-            ((field.format === 'socks5-url' && !modelSocks5UrlSchema.safeParse(current).success) ||
-              (field.format === 'ark-url' && !imageGenerationUrlSchema.safeParse(current).success))
+            field.format === 'socks5-url' &&
+            !modelSocks5UrlSchema.safeParse(current).success
           )
             return callback(new Error(translate('marAgentModels.connectorValueInvalid')));
           callback();

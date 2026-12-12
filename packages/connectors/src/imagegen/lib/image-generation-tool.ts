@@ -23,7 +23,6 @@ export function imageGenerationTool(input: {
   readonly name: string;
   readonly promptLimit: number;
   readonly controls: readonly (keyof typeof optionalControls)[];
-  readonly outputNote?: string;
 }) {
   const properties = {
     prompt: { type: 'string', minLength: 1, maxLength: input.promptLimit },
@@ -55,7 +54,6 @@ export function imageGenerationTool(input: {
       `Generate or edit one still PNG only when requested or explicitly authorized. First call skill_load({name:"${IMAGEGEN_SKILL_NAME}"}); reuse it while in context.`,
       'Omit both selectors for generation without references; otherwise use absolute referenced_image_paths OR the smallest sufficient num_last_images_to_include from this Execution. Returns a managed file path, not inspected pixels.',
       'Follow the current schema and output limits, even if older image guidance in the conversation differs.',
-      input.outputNote,
       ...Object.entries(optionalControls)
         .filter(([name]) => Object.hasOwn(properties, name))
         .map(([, control]) => control.guidance)

@@ -173,14 +173,14 @@ test('connector ownership resolves a granted descendant before its ancestor and 
   }
 });
 
-for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
+for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
   test(`Independent image settings generate images for a static TEXT model through real Server, Node, and MAR Agent ${provider}`, async ({
     browserName
   }) => {
     // Fresh Server startup runs every MySQL migration, including on remote test databases.
     test.setTimeout(150_000);
-    const toolPrefix = provider === 'BYTED_ARK' ? 'ark' : 'openai';
-    const imageModelId = provider === 'BYTED_ARK' ? 'doubao-seedream-5.0-lite' : 'gpt-image-2';
+    const toolPrefix = 'openai';
+    const imageModelId = 'gpt-image-2';
     test.skip(browserName !== 'chromium', 'The cross-module runtime flow is exercised once.');
     const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-image-generation-e2e-'));
     const workspacePath = join(directory, 'workspace');
@@ -216,13 +216,11 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       const credentialId = `image-credential-${randomUUID()}`;
       await saveCredentialDocument(testDatabase.databaseUrl, credentialId);
       const config = {
-        provider: provider === 'BYTED_ARK' ? 'BYTED_ARK' : 'OPENAI',
+        provider: 'OPENAI',
         modelId: imageModelId,
         ...(provider === 'CODEX_OAUTH'
           ? { authType: provider, credentialId }
-          : provider === 'API_KEY'
-            ? { authType: provider, apiKey: 'openai-test-key' }
-            : { url: 'https://images.example.test/custom/generate', apiKey: 'ark-test-key' })
+          : { authType: provider, apiKey: 'openai-test-key' })
       };
       const create = () =>
         app.inject({
@@ -384,11 +382,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       expect(modelServer.toolResult()).toContain('Generated image saved to');
       expect(imageRequests).toHaveLength(1);
       expect(imageRequests[0]?.authorization).toBe(
-        provider === 'CODEX_OAUTH'
-          ? 'Bearer image-access-token'
-          : provider === 'API_KEY'
-            ? 'Bearer openai-test-key'
-            : 'Bearer ark-test-key'
+        provider === 'CODEX_OAUTH' ? 'Bearer image-access-token' : 'Bearer openai-test-key'
       );
       expect(imageRequests[0]?.body.model).toBe(imageModelId);
       if (provider === 'API_KEY')
@@ -434,7 +428,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       const editedPixels = await readFile(join(generatedDirectory, editedFiles[0]!));
       expect(editedPixels.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
       expect(imageRequests).toHaveLength(2);
-      expect(imageRequests[1]?.body[provider === 'BYTED_ARK' ? 'image' : 'images']).toBeDefined();
+      expect(imageRequests[1]?.body['images']).toBeDefined();
       if (provider === 'API_KEY')
         expect(imageRequests[1]?.url).toBe('https://api.openai.com/v1/images/edits');
       if (provider === 'API_KEY' && process.platform === 'linux') {

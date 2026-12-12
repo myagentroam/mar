@@ -138,10 +138,6 @@ export const modelManagementZhCN = {
       OFFLINE: '离线'
     },
     connectorMode: { INHERIT: '继承', ON: '开启', OFF: '关闭' },
-    imageGenerationUrl: '图片生成 URL',
-    imageGenerationUrlInvalid:
-      '请输入有效的图片生成接口 URL（HTTPS，不含认证信息、查询参数或 fragment）。',
-    imageGenerationProviderArk: '火山方舟',
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: '认证方式',
     imageGenerationProxyConfigured: '已配置',
@@ -412,7 +408,6 @@ export const modelManagementZhCN = {
       credentialId: 'Codex OAuth 凭据',
       codexCredential: 'Codex OAuth 凭据',
       model: '模型 ID',
-      endpoint: '图片生成接口 URL',
       voice: '音色',
       apiKey: 'API Key',
       socks5Url: 'SOCKS5 代理'
@@ -422,10 +417,7 @@ export const modelManagementZhCN = {
       OPENAI_API_KEY: 'OpenAI API Key',
       OPENAI_CODEX_OAUTH: 'OpenAI Codex OAuth',
       API_KEY: 'API Key',
-      CODEX_OAUTH: 'Codex OAuth',
-      ARK: '火山方舟 Ark',
-      VOLCENGINE_ARK: '火山方舟 Ark',
-      BYTED_ARK: '火山方舟 Ark'
+      CODEX_OAUTH: 'Codex OAuth'
     }
   }
 } as const;
