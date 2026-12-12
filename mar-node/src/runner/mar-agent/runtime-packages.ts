@@ -29,7 +29,8 @@ export async function publishedPackages(entry = publication): Promise<string | u
   return root;
 }
 
-// Never execute an interpreter selected by a Workspace, connector or tool call.
+// This is the Node default, not a project interpreter. Project overrides take
+// precedence at process start; never run Workspace code to infer their version.
 // Isolated mode also avoids running user startup hooks during version discovery.
 async function pythonVersion(root: string, hosted: boolean) {
   if (!(await lstat(join(root, 'python')).catch(() => undefined))?.isDirectory()) return undefined;
@@ -49,7 +50,10 @@ async function pythonVersion(root: string, hosted: boolean) {
         cwd: dirname(process.execPath),
         env: {
           PATH: search,
-          ...(process.platform === 'win32' ? { SystemRoot: process.env['SystemRoot'] } : {})
+          // A version probe must not provision a runtime through the Windows launcher.
+          ...(process.platform === 'win32'
+            ? { SystemRoot: process.env['SystemRoot'], PYTHON_MANAGER_AUTOMATIC_INSTALL: 'false' }
+            : {})
         },
         timeout: 2000,
         maxBuffer: 1024,

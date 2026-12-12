@@ -114,6 +114,63 @@ it.skipIf(process.platform !== 'linux')(
     });
   }
 );
+it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
+  'lets a project replace or remove shared Python paths even after login initialization',
+  async () => {
+    const { root, dir } = await fixture();
+    await writeFile(join(dir, '.bashrc'), 'export PYTHONPATH=/profile\n');
+    const base = { HOME: dir, SHELL: '/bin/bash', PATH: '/usr/bin:/bin' };
+    const host = new LocalAgentHost({ homeDirectory: dir, workspace: dir, environment: base });
+    const context = {
+      sessionId: 'session',
+      executionId: 'execution',
+      claimExecutionScope: true,
+      mode: 'run',
+      signal: AbortSignal.timeout(10000)
+    } as const;
+    const operation = {
+      ...context,
+      actor: 'sdk',
+      entry: 'native-api',
+      sessionEpoch: 1,
+      operationId: 'project-env'
+    } as const;
+    const binding = host.bindExecutionExtensions({
+      environment: packageEnvironment(base, root, '3.11'),
+      appendSearchPaths: ['PATH', 'PYTHONPATH']
+    });
+    const paths = async (login: boolean) => {
+      const result = await host.executeTool(
+        {
+          name: 'exec',
+          arguments: {
+            command: 'printf "%s" "${PYTHONPATH-unset}|$PATH"',
+            login,
+            yieldMs: 5000
+          }
+        },
+        context
+      );
+      return result.data;
+    };
+    try {
+      await host.listExecutionExtensions(context);
+      expect(await paths(true)).toMatchObject({
+        stdout: expect.stringContaining(`/profile:${root}/python/3.11|`)
+      });
+      const env = host.extensionPorts.environment!;
+      await env.set({ key: 'PATH', value: '/project/bin' }, operation);
+      await env.set({ key: 'PYTHONPATH', value: '/project/src' }, operation);
+      expect(await paths(true)).toMatchObject({ exitCode: 0, stdout: '/project/src|/project/bin' });
+      await env.set({ key: 'PYTHONPATH' }, operation);
+      for (const login of [true, false])
+        expect(await paths(login)).toMatchObject({ exitCode: 0, stdout: 'unset|/project/bin' });
+    } finally {
+      host.unbindExecutionMcp(binding);
+      await host.dispose();
+    }
+  }
+);
 it.skipIf(process.platform === 'win32')(
   'reuses packages across workspaces without replacing existing paths or changing cwd',
   async () => {

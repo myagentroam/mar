@@ -3,6 +3,7 @@ import { connectorCatalogExtension, type ConnectorCatalogEntry } from './executi
 import { combineExecutionExtensions } from '../runner/mar-agent/execution-extensions.js';
 import { connectorSkillName } from './store.js';
 import { hostedConnectorDirectory } from './version-reference.js';
+import { windowsCommand } from './windows-command.js';
 import { access, constants, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -706,18 +707,17 @@ async function writeCommandWrappers(
 ): Promise<void> {
   await chmod(directory, 0o700);
   for (const command of commands) {
-    const interpreter = await commandInterpreter(command.file);
+    const interpreter = await commandInterpreter(
+      command.file,
+      process.platform === 'win32' ? 'python' : 'python3'
+    );
     if (process.platform === 'win32') {
       const commandFile = path.join(directory, `${command.name}.cmd`);
-      await writeFile(
-        commandFile,
-        `@echo off\r\n${interpreter.map(quoteCmdArgument).join(' ')} "${command.file}" %*\r\n`,
-        {
-          encoding: 'utf8',
-          mode: 0o700,
-          flag: 'wx'
-        }
-      );
+      await writeFile(commandFile, windowsCommand(command.file, interpreter), {
+        encoding: 'utf8',
+        mode: 0o700,
+        flag: 'wx'
+      });
       wrappers.push(commandFile);
     } else {
       const file = path.join(directory, command.name);
@@ -736,7 +736,7 @@ async function writeCommandWrappers(
   }
 }
 
-async function commandInterpreter(script: string): Promise<string[]> {
+async function commandInterpreter(script: string, defaultPython = 'python3'): Promise<string[]> {
   const extension = path.extname(script).toLowerCase();
   const firstLine = (await readFile(script, 'utf8')).split(/\r?\n/u, 1)[0] ?? '';
   if (firstLine.startsWith('#!')) {
@@ -745,18 +745,13 @@ async function commandInterpreter(script: string): Promise<string[]> {
     return words;
   }
   if (extension === '.mjs' || extension === '.js' || extension === '.cjs') return ['node'];
-  if (extension === '.py') return ['python3'];
+  if (extension === '.py') return [defaultPython];
   if (extension === '.sh') return ['sh'];
   throw connectorError('CONNECTOR_SCRIPT_UNSUPPORTED');
 }
 
 function quoteShellArgument(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function quoteCmdArgument(value: string): string {
-  if (/[\s&|<>^]/u.test(value)) return `"${value.replaceAll('"', '""')}"`;
-  return value;
 }
 
 function connectorError(code: string): AgentError {

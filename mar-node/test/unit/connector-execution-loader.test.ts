@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import {
   requestHttp
 } from '@myagentroam/agent/host/network';
 import type { ConnectorVersionReference } from '../../src/connectors/sync.js';
+import { windowsCommand } from '../../src/connectors/windows-command.js';
 import {
   ConnectorExecutionLoader,
   type ConnectorExecutionLoaderOptions
@@ -119,7 +121,147 @@ function context(reference: ConnectorVersionReference) {
   };
 }
 
+function runWindowsWrapper(cwd: string, bin: string, name: string) {
+  return spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', `${name}.cmd "two words"`], {
+    cwd,
+    windowsVerbatimArguments: true,
+    env: {
+      SystemRoot: process.env.SystemRoot,
+      PATH: bin,
+      PYTHON_MANAGER_AUTOMATIC_INSTALL: 'true'
+    },
+    encoding: 'utf8',
+    timeout: 5000
+  });
+}
+
 describe('ConnectorExecutionLoader', () => {
+  it('maps only common Unix interpreter names in Windows launchers and preserves flags', () => {
+    const node = windowsCommand('a b.js', ['/usr/bin/env', 'node', '--no-warnings']);
+    expect(node).toContain('node.exe');
+    expect(node).not.toContain('/usr/bin/env');
+    expect(node).toContain('--no-warnings "a b.js" %*');
+    const python = windowsCommand('demo.py', ['/usr/bin/env', 'python3', '-B']);
+    expect(python).toContain('python3.exe python.exe');
+    expect(python).toContain('PYTHON_MANAGER_AUTOMATIC_INSTALL=false');
+    expect(python).toContain(' -I -S -c ');
+    expect(python.match(/"demo\.py"/gu)).toHaveLength(1);
+    expect(node).not.toContain(' -I -S -c ');
+    expect(python).toContain('-B "demo.py" %*');
+    expect(windowsCommand('demo.py', ['/usr/bin/env', '-S', 'python3', '-B'])).toBe(python);
+    expect(windowsCommand('demo.py', ['/usr/bin/python3', '-B'])).toBe(python);
+    expect(windowsCommand('demo.py', ['/usr/bin/python'])).toContain('python.exe python3.exe');
+    expect(windowsCommand('demo.sh', ['/bin/bash'])).toContain('bash.exe');
+    expect(windowsCommand('demo.py', ['/opt/env/bin/python'])).toContain('/opt/env/bin/python');
+    expect(windowsCommand('demo.py', ['/usr/bin/python3.12'])).not.toContain('python.exe');
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'rejects missing runtimes and non-Python executables even if --version succeeds',
+    async () => {
+      const { root, reference } = await fixture(
+        {
+          ...baseManifest,
+          scripts: [
+            { name: 'demo-node', file: 'node task.js', credentials: [] },
+            { name: 'demo-python', file: 'prefer.py', credentials: [] },
+            { name: 'demo-shell', file: 'missing.sh', credentials: [] }
+          ]
+        },
+        {
+          'node task.js': `#!/usr/bin/env node --no-warnings\nconsole.log(process.execArgv[0],process.argv[2]);process.exitCode=19;`,
+          'prefer.py': '#!/usr/bin/env python3\nraise SystemExit(19)',
+          'missing.sh': '#!/bin/sh\n'
+        }
+      );
+      const loaded = await loader().load([prepared], context(reference));
+      try {
+        const bin = path.join(root, 'project bin');
+        await mkdir(bin);
+        expect(loaded.diagnostics).toEqual([]);
+        const run = (name: string) => runWindowsWrapper(loaded.commandPath!, bin, name);
+        expect(run('demo-shell')).toMatchObject({
+          status: 9009,
+          stderr: expect.stringContaining('sh')
+        });
+        expect(run('demo-python')).toMatchObject({
+          status: 9009,
+          stderr: expect.stringContaining('python3')
+        });
+        await copyFile(process.execPath, path.join(bin, 'node.exe'));
+        const node = run('demo-node');
+        expect(node.status, node.stderr).toBe(19);
+        expect(node.stdout.trim()).toBe('--no-warnings two words');
+        await copyFile(process.execPath, path.join(bin, 'python.exe'));
+        expect(run('demo-python')).toMatchObject({
+          status: 9009,
+          stderr: expect.stringContaining('python3')
+        });
+      } finally {
+        await loaded.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'executes Windows wrappers using the invocation PATH without retrying failed scripts',
+    async (test) => {
+      const env = { ...process.env, PYTHON_MANAGER_AUTOMATIC_INSTALL: 'false' };
+      const python = ['python', 'python3'].find(
+        (name) =>
+          spawnSync(name, ['-I', '-S', '-c', 'import venv'], { env, timeout: 5000 }).status === 0
+      );
+      if (!python) return test.skip('Requires a local Python 3 with venv');
+      const body = `import os, sys
+print(os.path.basename(sys.executable), sys.argv[1], sys.flags.dont_write_bytecode, os.getenv('PYTHON_MANAGER_AUTOMATIC_INSTALL'))
+raise SystemExit(19)`;
+      const { root, reference } = await fixture(
+        {
+          ...baseManifest,
+          scripts: [
+            { name: 'prefer', file: 'prefer.py', credentials: [] },
+            { name: 'plain', file: 'plain.py', credentials: [] }
+          ]
+        },
+        { 'prefer.py': '#!/usr/bin/env python3 -B\n' + body, 'plain.py': body }
+      );
+      const loaded = await loader().load([prepared], context(reference));
+      try {
+        expect(loaded.diagnostics).toEqual([]);
+        const project = path.join(root, 'project env');
+        const setup = spawnSync(python, ['-I', '-m', 'venv', '--without-pip', project], {
+          env,
+          encoding: 'utf8',
+          timeout: 10000
+        });
+        expect(setup.status, setup.stderr).toBe(0);
+        const bin = path.join(project, 'Scripts');
+        const invoke = (name: string, expected: string) => {
+          const result = runWindowsWrapper(loaded.commandPath!, bin, name);
+          expect(result.status, result.stderr).toBe(19);
+          expect(result.stdout.trim()).toBe(
+            `${expected}.exe two words ${name === 'prefer' ? 1 : 0} false`
+          );
+        };
+        const alternate = path.join(bin, 'python3.exe');
+        await rm(alternate, { force: true });
+        invoke('prefer', 'python');
+        await copyFile(process.execPath, alternate);
+        invoke('prefer', 'python');
+        await copyFile(path.join(bin, 'python.exe'), alternate);
+        invoke('prefer', 'python3');
+        invoke('plain', 'python');
+        await rm(path.join(bin, 'python.exe'));
+        invoke('plain', 'python3');
+      } finally {
+        await loaded.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    30000
+  );
+
   it('shows one hosted dependency notice even for third-party commands without Skills or guides', async () => {
     const items = await Promise.all(
       ['alpha', 'beta'].map((name) =>
@@ -760,7 +902,7 @@ describe('ConnectorExecutionLoader', () => {
         process.platform === 'win32' ? 'test-python.cmd' : 'test-python'
       );
       const python = await readFile(pythonWrapper, 'utf8');
-      expect(python).toContain('python3');
+      expect(python).toContain(process.platform === 'win32' ? 'python.exe python3.exe' : 'python3');
       expect(python).toContain(path.join(fixtureResult.root, 'skills/demo/scripts/test-python.py'));
       await loaded.dispose();
       expect(fixtureResult.release).toHaveBeenCalledTimes(1);

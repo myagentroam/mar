@@ -230,11 +230,15 @@ Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SK
 
 包根 `scripts/` 仅放连接器环境的安装、检查和诊断脚本。业务脚本放在所属的 `skills/<name>/scripts/` 下。注册命令时，在 `connector.json` 的 `scripts[].file` 中填写相对包根的完整路径。未注册的脚本只是配套资源，打包不会自动执行脚本。
 
+Windows 下，连接器命令可使用 `#!/usr/bin/env node`、`#!/usr/bin/env python3` 等常见写法。无首行解释器声明的 `.py` 优先查找 `python`，指定 `python3` 时优先查找 `python3`。只有找不到首选程序或它无法运行 Python 3 时，才查找另一名称。MAR 不会自动安装 Python，也不会在脚本失败后换解释器重跑。Shell 脚本需要对应的 `sh` 或 `bash`。
+
 新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行 Node 上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。旧包没有此文件仍可使用。
 
 同步连接器不会安装依赖。普通工作区中，只有你明确要求安装时，Agent 才可在已有权限内安装。托管对话不提供安装服务，缺少依赖请联系 Node 管理员。
 
 **Node 管理员**只需在执行 Node 上准备一次依赖。个人工作区共用 `$HOME/.mar/packages`。独立软件放入 `apps`，在 `bin` 提供相对链接或启动脚本；Python 模块使用 `python/<主.次>`，CommonJS 包使用 `npm/node_modules`。MAR Agent 在已有搜索路径末尾追加目录，不改登录配置。`PATH` 依次追加 `bin`、`python/<主.次>/bin` 和 `npm/node_modules/.bin`；`PYTHONPATH`、`NODE_PATH` 和 `XDG_DATA_DIRS` 分别追加匹配版本的 Python 目录、CommonJS 目录和 `share`。可用 `echo "$MAR_PACKAGES_HOME"` 查看本轮根目录。原生 ESM 导入不查找 `NODE_PATH`。LibreOffice、Pandoc 和字体等优先使用系统软件包。
+
+共享 Python 依赖是办公等任务的默认环境，按 Node 服务的 Python 版本选取，可能与项目不同。项目可自行使用 venv、uv 或 Conda。激活虚拟环境不一定会清除 `PYTHONPATH`；需要隔离时可在项目命令中覆盖或移除它，例如在 POSIX Shell 中运行 `env -u PYTHONPATH .venv/bin/python main.py`，或在 PowerShell 中运行 `Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue; .\.venv\Scripts\python.exe main.py`。
 
 Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `/opt/mar/releases/<版本>` 发布已审核、归 root 所有的依赖，确保整棵目录和父目录不允许组或其他用户写入。将 `/opt/mar/packages` 指向该版本，旧版本保留到活动执行结束。不得包含凭据或用户文件。此环境优先于个人目录。只有具备已授权模板连接器的执行才会获得只读的 `/runtime/packages`，沙箱不会继承宿主账号的 Home 目录。
 
