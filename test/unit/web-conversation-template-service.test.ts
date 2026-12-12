@@ -32,7 +32,7 @@ const storedDraft = {
   description: summary.description,
   allowedModels: [{ modelId: 'coding-config-primary', name: 'Coding snapshot' }],
   defaultModelId: 'coding-config-primary',
-  mcpIds: [],
+  connectorIds: [],
   networkMode: 'NONE',
   quotas: {
     maxStorageBytes: 1024,
@@ -108,7 +108,7 @@ describe('Web conversation template service', () => {
         { modelId: 'coding-config-secondary', name: 'Current Coding' }
       ],
       defaultModelId: 'coding-config-secondary',
-      mcpIds: [],
+      connectorIds: [],
       networkMode: 'NONE',
       quotas: {
         maxStorageBytes: 1024,
@@ -132,7 +132,7 @@ describe('Web conversation template service', () => {
             { modelId: 'coding-config-secondary', name: 'Current Coding' }
           ],
           defaultModelId: 'coding-config-secondary',
-          mcpIds: [],
+          connectorIds: [],
           networkMode: 'NONE',
           quotas: {
             maxStorageBytes: 1024,
@@ -180,8 +180,8 @@ describe('Web conversation template service', () => {
     expect(conversationTemplateErrorMessageKey('CONVERSATION_TEMPLATE_RESERVED_PATH')).toBe(
       'conversationTemplates.errorReservedPath'
     );
-    expect(conversationTemplateErrorMessageKey('CONVERSATION_TEMPLATE_MCP_INVALID')).toBe(
-      'conversationTemplates.errorMcpInvalid'
+    expect(conversationTemplateErrorMessageKey('CONVERSATION_TEMPLATE_CONNECTOR_INVALID')).toBe(
+      'conversationTemplates.errorConnectorInvalid'
     );
     expect(conversationTemplateErrorMessageKey('CONVERSATION_TEMPLATE_MODEL_INVALID')).toBe(
       'conversationTemplates.errorModelInvalid'
@@ -258,52 +258,44 @@ describe('Web conversation template service', () => {
     );
   });
 
-  it('Strictly reads effective MCP candidates from source Workspaces and converts MiB quotas', async () => {
+  it('Strictly reads connector options for the selected source Workspace', async () => {
     const requests: string[] = [];
     const service = createConversationTemplateService(async (path) => {
       requests.push(path);
       return {
-        targetKind: 'WORKSPACE',
-        installations: [
-          {
-            catalogEntryId: 'mcp-1',
-            serverName: 'local-tools',
-            displayName: 'Local tools',
-            version: '1.0.0',
-            origin: 'WORKSPACE',
-            enabled: true,
-            status: 'CURRENT',
-            installedAt: 1
-          },
-          {
-            catalogEntryId: 'mcp-disabled',
-            serverName: 'disabled-tools',
-            displayName: 'Disabled tools',
-            version: '1.0.0',
-            origin: 'NODE',
-            enabled: false,
-            status: 'CURRENT',
-            installedAt: 1
-          }
+        connectors: [
+          { id: 'connector-1', name: 'Image generation', sourceId: 'imagegen' },
+          { id: 'connector-2', name: 'Speech', sourceId: 'speech' }
         ]
       } as never;
     });
 
-    await expect(service.listMcpOptions('node-1', 'workspace-1')).resolves.toEqual([
-      expect.objectContaining({ catalogEntryId: 'mcp-1', displayName: 'Local tools' })
+    await expect(service.listConnectorOptions('node-1', 'workspace-1')).resolves.toEqual([
+      { id: 'connector-1', name: 'Image generation', sourceId: 'imagegen' },
+      { id: 'connector-2', name: 'Speech', sourceId: 'speech' }
     ]);
-    expect(requests).toEqual(['/api/workspaces/workspace-1/mcps?nodeId=node-1']);
+    expect(requests).toEqual([
+      '/api/admin/conversation-templates/connector-options?nodeId=node-1&workspaceId=workspace-1'
+    ]);
     expect(conversationTemplateBytesToMiB(512 * 1024 * 1024)).toBe(512);
     expect(conversationTemplateMiBToBytes(128)).toBe(128 * 1024 * 1024);
+
     const invalid = createConversationTemplateService(
+      async () => ({ connectors: [{ id: 'bad id', name: 'Invalid', sourceId: 'source' }] }) as never
+    );
+    await expect(invalid.listConnectorOptions('node-1', 'workspace-1')).rejects.toThrow(
+      'CONVERSATION_TEMPLATE_RESPONSE_INVALID'
+    );
+    const duplicateIds = createConversationTemplateService(
       async () =>
         ({
-          targetKind: 'WORKSPACE',
-          installations: [],
-          leakedPath: '/srv/private'
+          connectors: [
+            { id: 'connector-1', name: 'First', sourceId: 'source-a' },
+            { id: 'connector-1', name: 'Second', sourceId: 'source-b' }
+          ]
         }) as never
     );
-    await expect(invalid.listMcpOptions('node-1', 'workspace-1')).rejects.toThrow(
+    await expect(duplicateIds.listConnectorOptions('node-1', 'workspace-1')).rejects.toThrow(
       'CONVERSATION_TEMPLATE_RESPONSE_INVALID'
     );
   });

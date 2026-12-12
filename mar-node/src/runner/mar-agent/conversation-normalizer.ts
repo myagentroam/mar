@@ -341,6 +341,7 @@ export class MarAgentConversationNormalizer {
         event.toolName !== 'web_search' &&
         event.toolName !== 'web_fetch' &&
         event.toolName !== 'skill_load' &&
+        event.toolName !== 'connector_load' &&
         event.toolName !== 'whiteboard' &&
         agentOperationAction(event.toolName) === undefined &&
         !isImageGenerationTool(event.toolName)
@@ -1906,7 +1907,7 @@ function projectToolPresentation(
       ? 'WEB_SEARCH'
       : toolName === 'web_fetch'
         ? 'WEB_FETCH'
-        : toolName === 'skill_load' || toolName === 'skill'
+        : toolName === 'skill_load' || toolName === 'connector_load' || toolName === 'skill'
           ? 'SKILL'
           : toolName === 'sleep'
             ? 'SLEEP'
@@ -1929,7 +1930,7 @@ function projectToolPresentation(
             mode: data.mode ?? args.mode
           }
         : kind === 'SKILL'
-          ? { ...data, kind, name: text(data.name ?? args.name, 128) }
+          ? { ...data, kind, name: text(data.name ?? args.name, 196) }
           : { ...data, kind, durationMs: data.durationMs ?? args.durationMs, startedAt };
   const parsed = toolPresentationSchema.safeParse(candidate);
   return parsed.success ? parsed.data : { kind };

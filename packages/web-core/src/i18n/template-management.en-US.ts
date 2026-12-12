@@ -12,7 +12,7 @@ export const templateManagementEnUS = {
   detailLoadFailed: 'Unable to load template details.',
   workspacesLoadFailed: 'Unable to load source workspaces.',
   modelsLoadFailed: 'Unable to load models available to the source Node.',
-  mcpLoadFailed: 'Unable to load effective MCP servers for the source workspace.',
+  connectorsLoadFailed: 'Unable to load connectors available to the source workspace.',
   noEligibleNode: 'No available Linux Node currently supports conversation hosting.',
   name: 'Name',
   templateId: 'Template ID',
@@ -28,7 +28,7 @@ export const templateManagementEnUS = {
   defaultModel: 'Default model',
   modelRequired: 'Select at least one allowed model.',
   defaultModelRequired: 'Select a default model.',
-  mcpIds: 'MCP servers',
+  connectorIds: 'Associated connectors',
   networkMode: 'Network mode',
   networkNone: 'No network',
   networkUnrestricted: 'Unrestricted',
@@ -97,8 +97,7 @@ export const templateManagementEnUS = {
     'The source Workspace root cannot contain the reserved inbox/ or output/ directories.',
   errorModelInvalid:
     'A selected model is no longer available to the source Node. Select models again.',
-  errorMcpInvalid:
-    'A selected MCP server is no longer effective or is incompatible with the network mode.',
+  errorConnectorInvalid: 'A selected connector is no longer available. Choose another connector.',
   errorHostNodeInvalid: 'The source Node cannot host this template. Select another source Node.',
   errorGrantScopeInvalid:
     'Grant the template only to the hosting Node organization or one of its descendants.',

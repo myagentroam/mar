@@ -367,7 +367,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
           ...(provider === 'CODEX_OAUTH'
             ? { deferredCommands: [{ commandId: 'plan', input: '/plan' }] }
             : {}),
-          content: `Load the imagegen skill, then call ${toolPrefix}_imagegen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
+          content: `Load the imagegen skill directly, then call ${toolPrefix}_imagegen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
           modelId: modelId,
           effort: '',
           access: 'full-access'
@@ -431,6 +431,23 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       expect(imageRequests[1]?.body['images']).toBeDefined();
       if (provider === 'API_KEY')
         expect(imageRequests[1]?.url).toBe('https://api.openai.com/v1/images/edits');
+      const diagnosis = await app.inject({
+        method: 'POST',
+        url: `/api/agent-sessions/${result.session.id}/messages`,
+        headers: admin.headers,
+        payload: {
+          nodeId,
+          workspaceId,
+          clientMessageId: 'diagnose-image-auth',
+          modelId,
+          content:
+            'Diagnose the reported authentication failure using the imagegen connector details. Do not generate images.'
+        }
+      });
+      expect(diagnosis.statusCode, diagnosis.body).toBe(202);
+      await expectRunReleased(app, admin.headers.cookie, nodeId, diagnosis.json().run.id);
+      expect(modelServer.toolResult()).toBe('details delivered');
+      expect(imageRequests).toHaveLength(2);
       if (provider === 'API_KEY' && process.platform === 'linux') {
         voice = await startVoiceUpstream(workspacePath);
         const instances = [];
@@ -578,7 +595,11 @@ class ImageToolAnthropicServer {
             const result = toolResult(body.messages, id);
             if (result === undefined)
               return sendTools(response, this.#nextId(), [
-                { id, name: 'skill_load', input: { name: 'voice-' + kind } }
+                {
+                  id,
+                  name: 'skill_load',
+                  input: { name: 'cr-voice-' + kind + '-voice-' + kind }
+                }
               ]);
             if (result !== '{"success":true}') {
               this.#toolResult = 'skill failed: ' + kind;
@@ -607,20 +628,48 @@ class ImageToolAnthropicServer {
         this.#toolResult = /test-asr|test-tts|socks5:/u.test(output) ? 'unexpected secret' : output;
         return sendText(response, this.#nextId(), 'Voice check finished.');
       }
+      if (JSON.stringify(body.messages).includes('Diagnose the reported authentication failure')) {
+        const guide = toolResult(body.messages, 'load-image-guide');
+        if (guide === undefined)
+          return sendTools(response, this.#nextId(), [
+            { id: 'load-image-guide', name: 'connector_load', input: { name: 'imagegen' } }
+          ]);
+        this.#toolResult =
+          guide === '{"success":true}' &&
+          JSON.stringify(body.messages).includes('No local image CLI is required.')
+            ? 'details delivered'
+            : 'missing details';
+        return sendText(response, this.#nextId(), 'Troubleshooting complete.');
+      }
       const tools = Array.isArray(body.tools) ? body.tools : [];
-      this.#sawImageTool ||= tools.some(
+      const hasImageTool = tools.some(
         (tool) =>
           isRecord(tool) &&
           (tool['name'] === `${this.prefix}_imagegen` ||
             (isRecord(tool['function']) && tool['function']['name'] === `${this.prefix}_imagegen`))
       );
+      this.#sawImageTool ||= hasImageTool;
       const skillResult = toolResult(body.messages, 'load-image-skill');
       if (skillResult === undefined) {
+        const catalog = JSON.stringify(body.messages);
+        if (
+          !hasImageTool ||
+          !tools.some((tool) => isRecord(tool) && tool['name'] === 'connector_load') ||
+          catalog.includes('No local image CLI is required.') ||
+          !catalog.includes('Skill cr-imagegen-imagegen:') ||
+          !catalog.includes('Tool openai_imagegen:') ||
+          catalog.includes("Identify each reference's role.")
+        )
+          return sendText(
+            response,
+            this.#nextId(),
+            'Expected an immediately callable image tool and only Skill metadata.'
+          );
         sendTools(response, this.#nextId(), [
           {
             id: 'load-image-skill',
             name: 'skill_load',
-            input: { name: 'imagegen' }
+            input: { name: 'cr-imagegen-imagegen' }
           }
         ]);
         return;
@@ -633,6 +682,8 @@ class ImageToolAnthropicServer {
         sendText(response, this.#nextId(), 'Image Skill was not loaded.');
         return;
       }
+      if (messages.includes('No local image CLI is required.'))
+        return sendText(response, this.#nextId(), 'Business Skill leaked connector details.');
       this.#sawImageSkillGuidance = true;
       const reference = messages.match(/referenced_image_paths=\[\\"(.*?)\\"\]/u)?.[1];
       const callId = reference ? 'edit-image' : 'generate-image';
@@ -1070,6 +1121,14 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     expect(built.statusCode).toBe(201);
     expect(built.body.includes(credential)).toBe(false);
     await mkdir(join(directory, 'scripts'));
+    await mkdir(join(directory, 'skills/pdf/scripts'), { recursive: true });
+    await writeFile(join(directory, 'SKILL.md'), 'Check environment');
+    await writeFile(
+      join(directory, 'skills/pdf/SKILL.md'),
+      '---\ndescription: Edit PDF files\n---\nRead FORMS.md'
+    );
+    await writeFile(join(directory, 'skills/pdf/scripts/inspect.py'), 'print(42)');
+    await writeFile(join(directory, 'skills/pdf/FORMS.md'), 'Fill forms');
     async function archive(id: string, version: string, configVersion = 1) {
       const manifest = {
         id,
@@ -1079,7 +1138,8 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         configVersion,
         runtimeApiVersion: 1,
         scenes: ['RUN'],
-        scripts: [{ name: 'custom-' + id, file: 'scripts/hello.sh', credentials: ['auth'] }],
+        description: 'Demo connector',
+        scripts: [{ name: id, file: 'scripts/hello.sh', credentials: ['auth'] }],
         credentials: { auth: { type: 'API_KEY', field: 'apiKey' } },
         configSchema: {
           type: 'object',
@@ -1098,7 +1158,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         'python3',
         [
           '-c',
-          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json','scripts/hello.sh']: z.write(f)`,
+          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json','scripts/hello.sh','SKILL.md','skills/pdf/SKILL.md','skills/pdf/scripts/inspect.py','skills/pdf/FORMS.md']: z.write(f)`,
           path
         ],
         { cwd: directory }
@@ -1296,6 +1356,15 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       .toMatchObject({ mode: 'ON', installedVersion: '1.1.0', syncStatus: 'READY' });
     const pin = await sync.acquire(first.packageId, '1.1.0');
     try {
+      expect(pin.manifest).toMatchObject({
+        setup: true,
+        description: 'Demo connector',
+        skills: [{ name: 'pdf', requiredTools: [] }]
+      });
+      expect(await readFile(join(pin.directory, 'skills/pdf/FORMS.md'), 'utf8')).toBe('Fill forms');
+      expect(await readFile(join(pin.directory, 'skills/pdf/scripts/inspect.py'), 'utf8')).toBe(
+        'print(42)'
+      );
       expect(
         (await executeFile('sh', [join(pin.directory, 'scripts/hello.sh')])).stdout.trim()
       ).toBe('hello-1.1.0');

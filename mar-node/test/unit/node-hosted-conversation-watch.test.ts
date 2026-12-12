@@ -1835,7 +1835,7 @@ const draft: ConversationTemplateDraft = {
   description: 'Research template',
   allowedModels: [{ modelId: 'model-1', name: 'Model One' }],
   defaultModelId: 'model-1',
-  mcpIds: [],
+  connectorIds: [],
   networkMode: 'NONE',
   quotas: {
     maxStorageBytes: 1_000_000,
@@ -2012,7 +2012,7 @@ async function seedUpgradeVersion(
   const entries: Record<string, unknown>[] = [];
   const contentHash = createHash('sha256').update('').digest('hex');
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceWorkspacePath: '/projects/watch-template',
     templateId: 'template-1',
     versionId: 'version-2',
@@ -2022,8 +2022,6 @@ async function seedUpgradeVersion(
     publishedByUserId: 1,
     publishedAt: 1_500,
     draft: upgradedDraft,
-    mcpServers: [],
-    mcpConfigHash: EMPTY_MCP_CONFIG_HASH,
     directories,
     entries,
     contentHash
@@ -2091,7 +2089,7 @@ async function seedVersion(database: NodeDatabase, store: HostedConversationStor
     )
     .digest('hex');
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceWorkspacePath: '/projects/watch-template',
     templateId: 'template-1',
     versionId: 'version-1',
@@ -2101,8 +2099,6 @@ async function seedVersion(database: NodeDatabase, store: HostedConversationStor
     publishedByUserId: 1,
     publishedAt: 1_001,
     draft,
-    mcpServers: [],
-    mcpConfigHash: EMPTY_MCP_CONFIG_HASH,
     directories,
     entries,
     contentHash

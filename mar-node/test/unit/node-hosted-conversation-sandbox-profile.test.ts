@@ -12,6 +12,13 @@ describe('hosted conversation sandbox profile', () => {
         sourceWorkspacePath: '/home/templates/project',
         inboxDirectory: '/var/lib/mar/conversation/inbox',
         outputDirectory: '/var/lib/mar/conversation/output',
+        connectorMounts: [
+          {
+            logicalPath: '/connectors/custom-office',
+            physicalPath: '/var/lib/mar/packages/office',
+            writable: false
+          }
+        ],
         generatedImagesDirectory: '/var/lib/mar/session/generated_images',
         generatedImagesLogicalPath:
           '/home/mar/.mar/agent/sessions/session-current/generated_images',
@@ -56,6 +63,11 @@ describe('hosted conversation sandbox profile', () => {
           source: '/var/lib/mar/conversation/output',
           destination: '/workspace/output',
           access: 'READ_WRITE'
+        },
+        {
+          source: '/var/lib/mar/packages/office',
+          destination: '/connectors/custom-office',
+          access: 'READ_ONLY'
         }
       ],
       temporaryDirectory: {
@@ -89,6 +101,13 @@ describe('hosted conversation sandbox profile', () => {
         workspaceDirectory: '/var/lib/mar/template',
         inboxDirectory: '/var/lib/mar/conversation/inbox',
         outputDirectory: '/var/lib/mar/conversation/output',
+        connectorMounts: [
+          {
+            logicalPath: '/connectors/custom-office',
+            physicalPath: '/var/lib/mar/packages/office',
+            writable: false
+          }
+        ],
         generatedImagesDirectory: '/var/lib/mar/session/generated_images',
         temporaryDirectory: '/var/tmp/mar-conversation',
         networkMode: 'NONE'

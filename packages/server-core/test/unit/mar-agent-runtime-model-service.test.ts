@@ -680,7 +680,7 @@ describe('Server MAR Agent runtime model service', () => {
       config: Object.fromEntries(
         Array.from({ length: size }, (_, n) => [`field${n}`, 'x'.repeat(16384)])
       ),
-      scenes: ['RUN'] as const,
+      scenes: ['RUN', 'HOSTED'] as const,
       bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
     }));
     const packages = selections.map((s) => ({
@@ -727,6 +727,17 @@ describe('Server MAR Agent runtime model service', () => {
       'custom-1',
       'custom-3'
     ]);
+    const hosted = {
+      userId: 7,
+      nodeId: 'node',
+      workspaceId: 'ws',
+      scene: 'HOSTED' as const,
+      templateId: 't',
+      conversationId: 'c'
+    };
+    expect((await service.prepare(hosted)).connectors).toBeUndefined();
+    const allowed = await service.prepare({ ...hosted, connectorIds: ['instance-2', 'unknown'] });
+    expect(allowed.connectors?.map((c) => c.instanceId)).toEqual(['instance-2']);
     expect(omitted.mock.calls).toEqual([
       ['custom-0', '1.0.0'],
       ['custom-2', '1.0.0']

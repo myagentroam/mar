@@ -1,6 +1,11 @@
 import type { ConnectorScene, PreparedConnector } from '@myagentroam/protocol';
 import type { ConnectorVersionReference } from './store.js';
 
+/** Logical path shared by the sandbox, the read tool and Skill guidance. */
+export function hostedConnectorDirectory(packageId: string) {
+  return '/connectors/' + packageId;
+}
+
 export interface ConnectorBindingIdentity {
   readonly packageId: string;
   readonly version: string;

@@ -26,7 +26,7 @@ export function templateDraft(nodeId: string, workspaceId: string, modelConfigId
     description: 'Cross-module hosted conversation validation.',
     allowedModels: [{ modelId: modelConfigId, name: 'Hosted E2E' }],
     defaultModelId: modelConfigId,
-    mcpIds: [],
+    connectorIds: [],
     networkMode: 'NONE',
     quotas: {
       maxStorageBytes: 16 * 1024 * 1024,
@@ -50,6 +50,8 @@ export async function startResponsesServer(
   const sandboxHomeCommand =
     `test "$HOME" = /home/mar && ` +
     `test ! -e "$HOME/sdk-home-marker.txt" && ` +
+    `grep -q '^name: cr-imagegen-imagegen$' /connectors/imagegen/skills/imagegen/SKILL.md && ` +
+    `test ! -w /connectors/imagegen/skills/imagegen/SKILL.md && ` +
     `test "$(cat ${sourceGuide})" = 'template version one' && ` +
     `address_limit="$(ulimit -v)" && ` +
     `case "$address_limit" in unlimited) ;; *[!0-9]*|'') exit 73 ;; *) test "$address_limit" -ge 4194304 ;; esac && ` +

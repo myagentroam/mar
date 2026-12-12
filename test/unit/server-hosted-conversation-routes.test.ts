@@ -1236,6 +1236,7 @@ describe('Server hosted conversation routes', () => {
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
       connectorsEnabled: true,
       scene: 'HOSTED',
+      connectorIds: [],
       conversationId: 'conversation-1',
       templateId: 'template-1',
       userId: 7,
@@ -2171,6 +2172,7 @@ function routeFixture() {
         ? templateId.slice('template-'.length)
         : 'node-1'
     })),
+    publishedConnectorIds: vi.fn(async () => []),
     runtimeContext: vi.fn(async () => ({
       template,
       nodeId: 'node-1',

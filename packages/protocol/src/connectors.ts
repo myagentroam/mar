@@ -50,7 +50,14 @@ export const connectorConfigSchema = connectorBranchSchema.partial().extend({
   oneOf: z.array(connectorBranchSchema).min(1).optional()
 });
 export type ConnectorConfigSchema = z.infer<typeof connectorConfigSchema>;
+export const connectorUploadLimits = { bytes: 10 * 1024 * 1024, files: 1024, path: 512 } as const;
+const description = z.string().trim().min(1).max(1024).optional();
+const skillName = z
+  .string()
+  .max(128)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*$/u);
 const template = {
+  description,
   id: packageId,
   name: id,
   version,
@@ -68,17 +75,57 @@ export const connectorManifestSchema = z
   .object({
     ...template,
     manifestVersion: z.literal(1),
+    sourceId: packageId.optional(),
     runtimeApiVersion: revision,
     entry: id.optional(),
-    skills: z.array(z.object({ name, requiredTools: z.array(name) }).strict()).optional(),
-    scripts: z
-      .array(z.object({ name, file: id, credentials: z.array(name).default([]) }).strict())
+    setup: z.boolean().optional(),
+    skills: z
+      .array(z.object({ name: skillName, requiredTools: z.array(name).default([]) }).strict())
       .optional(),
-    tools: z.array(name).optional(),
+    scripts: z
+      .array(
+        z
+          .object({
+            name,
+            description,
+            file: z.string().min(1).max(connectorUploadLimits.path),
+            credentials: z.array(name).default([])
+          })
+          .strict()
+      )
+      .optional(),
+    tools: z
+      .array(z.union([name, z.object({ name, exposure: z.enum(['direct', 'deferred']) }).strict()]))
+      .optional(),
     credentials: z.record(name, z.object({ type: credentialType, field: name }).strict()).optional()
   })
   .strict();
 export type ConnectorManifest = z.infer<typeof connectorManifestSchema>;
+/** Package producers index standard skill directories. Manifest entries only add tool requirements. */
+export function indexConnectorSkills(
+  manifest: ConnectorManifest,
+  paths: Iterable<string>
+): ConnectorManifest {
+  const skills = new Map((manifest.skills ?? []).map((skill) => [skill.name, skill]));
+  if (skills.size !== (manifest.skills?.length ?? 0)) throw new Error('CONNECTOR_MANIFEST_INVALID');
+  let setup = false;
+  const found = new Set<string>();
+  for (const path of paths) {
+    if (path === 'SKILL.md') setup = true;
+    const match = /^skills\/([^/]+)\/SKILL\.md$/u.exec(path);
+    if (!match) continue;
+    const key = skillName.parse(match[1]);
+    found.add(key);
+    if (!skills.has(key)) skills.set(key, { name: key, requiredTools: [] });
+  }
+  if (found.size !== skills.size || (manifest.setup && !setup))
+    throw new Error('CONNECTOR_MANIFEST_FILE_MISSING');
+  return {
+    ...manifest,
+    ...(setup ? { setup: true } : {}),
+    ...(skills.size ? { skills: [...skills.values()] } : {})
+  };
+}
 export const connectorPackageSchema = z.object({
   id: packageId,
   version,
@@ -111,9 +158,13 @@ export type ConnectorCapability = z.infer<typeof connectorCapabilitySchema>;
 export const connectorArchiveSchema = z
   .object({
     files: z
-      .array(z.object({ path: z.string().min(1).max(512), content: z.string() }).strict())
+      .array(
+        z
+          .object({ path: z.string().min(1).max(connectorUploadLimits.path), content: z.string() })
+          .strict()
+      )
       .min(1)
-      .max(1024)
+      .max(connectorUploadLimits.files)
   })
   .strict();
 export type ConnectorArchive = z.infer<typeof connectorArchiveSchema>;
@@ -195,6 +246,7 @@ export const connectorCredentialBindingSchema = z.union([
 ]);
 export type ConnectorCredentialBinding = z.infer<typeof connectorCredentialBindingSchema>;
 export const preparedConnectorSchema = z.object({
+  sourceId: packageId.optional(),
   packageId,
   version,
   configVersion: revision,

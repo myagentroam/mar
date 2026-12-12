@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadAgentInstructions, loadAgentSkill } from '../../src/runtime/context/instructions.js';
 import {
   assertLoadedSkillCapacity,
+  parsePendingSkillContext,
   recoverLoadedSkillEntries,
   resetContextualWorldState,
   updateLoadedSkillWorldState
@@ -89,11 +90,14 @@ describe('Host-provided skills', () => {
       inputCapabilities: ['TEXT'],
       outputCapabilities: ['TEXT'],
       reasoningEfforts: [],
+      codeMode: false,
+      titleGeneration: false,
       hostedWebSearch: false
     };
     const agent = await createMarAgent(
       { mode: 'normal', host, models: [model], systemInstruction: 'HOST POLICY' },
-      () => ({
+      (configuration) => ({
+        configuration,
         async *start(request) {
           requests.push(request);
           yield { type: 'text.completed', itemId: 'answer', text: 'ok' };
@@ -115,6 +119,9 @@ describe('Host-provided skills', () => {
       expect((await session.run({ prompt: 'second' }).result()).status).toBe('completed');
       expect(skillCatalog(requests[1]!)).toContain('Updated');
       expect(
+        requests[1]!.messages.filter((m) => m.contextualBlock?.id === 'runtime:skills')
+      ).toHaveLength(1);
+      expect(
         requests[1]!.messages.filter((message) => message.contextualBlock?.source === 'host').at(-1)
           ?.content
       ).toContain('HOST POLICY');
@@ -124,6 +131,19 @@ describe('Host-provided skills', () => {
       await rm(file);
       expect((await session.run({ prompt: 'third' }).result()).status).toBe('completed');
       expect(skillCatalog(requests.at(-1)!)).toBe('');
+      expect(
+        requests
+          .at(-1)!
+          .messages.some(
+            (m) => m.contextualBlock?.id === 'runtime:skills' && m.content.includes('Updated')
+          )
+      ).toBe(false);
+      await writeFile(file, '---\ndescription: Restored\n---\nNew body');
+      expect((await session.run({ prompt: 'restore' }).result()).status).toBe('completed');
+      const restored = requests
+        .at(-1)!
+        .messages.filter((m) => m.contextualBlock?.id === 'runtime:skills');
+      expect(restored.map((m) => m.content)).toEqual([expect.stringContaining('Restored')]);
     } finally {
       await agent.dispose();
     }
@@ -134,6 +154,7 @@ describe('Host-provided skills', () => {
       acquire: vi.fn(async () => ({
         revision: 1,
         expiresAt: Date.now() + 60_000,
+        headers: {},
         bearer: new SecretValue('unused-image-token')
       })),
       invalidate: vi.fn(),
@@ -152,6 +173,7 @@ describe('Host-provided skills', () => {
       inputCapabilities: ['TEXT', 'IMAGE'],
       outputCapabilities: ['TEXT'],
       reasoningEfforts: ['medium'],
+      titleGeneration: false,
       hostedWebSearch: false,
       codeMode: true
     };
@@ -281,6 +303,7 @@ describe('Host-provided skills', () => {
                 outputCapabilities: ['TEXT'],
                 codeMode,
                 reasoningEfforts: ['medium'],
+                titleGeneration: false,
                 hostedWebSearch: false
               }
             ]
@@ -475,6 +498,7 @@ describe('Host-provided skills', () => {
             inputCapabilities: ['TEXT'],
             outputCapabilities: ['TEXT'],
             reasoningEfforts: ['medium'],
+            titleGeneration: false,
             hostedWebSearch: false
           }
         ]
@@ -556,6 +580,17 @@ describe('Host-provided skills', () => {
     expect(() => assertLoadedSkillCapacity(initial.entries, many, 'overflow', 'small')).toThrow(
       expect.objectContaining({ code: 'MAR_AGENT_HOST_LIMIT_EXCEEDED' })
     );
+  });
+
+  it('restores pending Skills up to the full accepted name length without dropping siblings', () => {
+    const pendingSkills = [
+      ['normal', 'ordinary body'],
+      ['s'.repeat(196), 'long body']
+    ] as const;
+    expect([...parsePendingSkillContext({ version: 2, pendingSkills })]).toEqual(pendingSkills);
+    expect(
+      parsePendingSkillContext({ version: 2, pendingSkills: [['s'.repeat(197), 'too long']] }).size
+    ).toBe(0);
   });
 
   it('does not recover stale Skill guidance across a Compact boundary', () => {
@@ -673,4 +708,85 @@ describe('Host-provided skills', () => {
     ).rejects.toThrow('cancelled');
     expect(publishSkillContext).not.toHaveBeenCalled();
   });
+});
+
+it('loads Host file skills directly with scoped resources, separately from setup and ordinary skills', async () => {
+  const paths = await fixture();
+  const directory = join(paths.home, 'package');
+  const pdf = join(directory, 'skills', 'pdf');
+  await mkdir(join(pdf, 'scripts'), { recursive: true });
+  await writeFile(join(pdf, 'scripts', 'forms.py'), 'SECRET SCRIPT BODY');
+  await writeFile(
+    join(pdf, 'SKILL.md'),
+    '---\nname: pdf\ndescription: Fill PDF forms\n---\nBusiness guidance'
+  );
+  await writeFile(join(directory, 'SKILL.md'), 'Setup guidance');
+  const source = {
+    source: 'Documents',
+    revision: 'v1',
+    files: [
+      { name: 'cr-office-pdf', path: join(pdf, 'SKILL.md'), boundary: directory },
+      {
+        name: 'office',
+        path: join(directory, 'SKILL.md'),
+        boundary: directory,
+        loader: 'guide_load'
+      }
+    ],
+    describe: ({ skills }: { skills: ReadonlyMap<string, string> }) =>
+      [...skills].map(([name, text]) => `Skill ${name}: ${text}`).join('\n')
+  };
+  const { skills, skillCatalog } = await loadAgentInstructions({
+    ...paths,
+    hostSkills: [{ ...hostSkill, name: 'pdf' }],
+    availableTools: new Set([...availableTools, 'guide_load']),
+    skillCatalogs: [
+      source,
+      {
+        ...source,
+        source: 'Other',
+        revision: 'v2',
+        files: [{ ...source.files[0]!, name: 'cr-other-pdf' }]
+      }
+    ]
+  });
+  expect(skillCatalog).toContain('Skill cr-office-pdf:');
+  expect(skillCatalog).toContain('Skill cr-other-pdf:');
+  expect(skillCatalog).toContain('Fill PDF forms');
+  expect(skillCatalog).not.toMatch(/Business guidance|Setup guidance|SECRET SCRIPT BODY/);
+  const publishSkillContext = vi.fn();
+  const ctx = {
+    skills,
+    publishSkillContext,
+    signal: new AbortController().signal
+  } as unknown as ToolRuntimeContext;
+  for (const args of [{ name: 'cr-office-pdf' }, { name: 'cr-other-pdf' }, { name: 'pdf' }])
+    await executeRegisteredTool('skill_load', args, 'load', ctx);
+  await expect(
+    executeRegisteredTool('skill_load', { name: 'office' }, 'wrong', ctx)
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
+  ctx.host = {
+    executeTool: async (_call, context) => context.loadSkill!('office')
+  } as ToolRuntimeContext['host'];
+  await executeRegisteredTool('guide_load', { name: 'office' }, 'setup', ctx);
+  expect(new Set(publishSkillContext.mock.calls.map(([name]) => name)).size).toBe(4);
+  const bodies = publishSkillContext.mock.calls.map(([, body]) => body);
+  expect(bodies[0]).toContain('name="cr-office-pdf"');
+  expect(bodies[0]).toContain(`baseDirectory="${pdf}"`);
+  expect(bodies[0]).toContain('forms.py');
+  expect(bodies[0]).not.toMatch(/SECRET SCRIPT BODY|Setup guidance/);
+  expect(bodies[2]).toContain('Host workflow');
+  expect(bodies[3]).toContain('Setup guidance');
+  for (const name of ['pdf', 'cr-office-pdf']) {
+    const folder = join(paths.workspace, '.agents', 'skills', name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'SKILL.md'), 'Local PDF');
+  }
+  const local = await loadAgentInstructions({ ...paths, skillCatalogs: [source] });
+  expect(await loadAgentSkill(local.skills.get('pdf')!)).toContain('Local PDF');
+  expect(await loadAgentSkill(local.skills.get('cr-office-pdf')!)).toContain('Local PDF');
+  expect(local.skillCatalog).not.toContain('Skill cr-office-pdf:');
+  await expect(
+    executeRegisteredTool('skill_load', { name: 'cr-absent-pdf' }, 'load', ctx)
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
 });

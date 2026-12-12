@@ -489,7 +489,7 @@ describe('ConnectorConfigurationService', () => {
     expect(JSON.stringify(selected)).not.toContain('secret');
   });
 
-  it('chooses workspace over node and ignores all overrides for hosted execution', async () => {
+  it('chooses workspace over node for ordinary and hosted execution', async () => {
     const { service } = setup({
       instances: [
         storedRow('i1', {
@@ -513,6 +513,9 @@ describe('ConnectorConfigurationService', () => {
     });
     expect(run[0]?.config).not.toHaveProperty('apiKey');
     expect(await service.selectForExecution({ ...scope, scene: 'HOSTED' })).toHaveLength(1);
+    expect(
+      await service.selectForExecution({ ...scope, workspaceId: 'other', scene: 'HOSTED' })
+    ).toEqual([]);
   });
 
   it('resolves exactly one static binding only for an authorized, enabled, unchanged instance', async () => {

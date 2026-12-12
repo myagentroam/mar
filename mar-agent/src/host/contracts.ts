@@ -37,9 +37,11 @@ export function negotiateHost(description: HostDescription): HostDescription {
   return description;
 }
 
-import type { HostSkill } from './skill-contract.js';
-export type { HostSkill } from './skill-contract.js';
+import type { HostSkill, HostSkillCatalog } from './skill-contract.js';
+export type { HostSkill, HostSkillCatalog } from './skill-contract.js';
 export interface HostExecutionExtensions {
+  readonly skillCatalogs?: readonly HostSkillCatalog[];
+  readonly deferredTools?: readonly { name: string; source: string; revision: string }[];
   readonly tools?: readonly ClientToolDefinition[];
   readonly skills?: readonly HostSkill[];
 }

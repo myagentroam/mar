@@ -264,6 +264,11 @@ export class CodeCells {
         `The Local Host shared running-cell limit (${limits.codeMaxConcurrentCells}) was reached.`
       );
     const controller = new AbortController();
+    const receiptTools = new Set(
+      context.codeMode?.tools
+        .filter((tool) => tool.eventObservation === 'success')
+        .map((tool) => tool.name)
+    );
     const cell: Cell = {
       source: { kind: 'CODE', text: source.slice(0, 10_000), truncated: source.length > 10_000 },
       cellId: this.#handles.create(),
@@ -302,22 +307,26 @@ export class CodeCells {
             observe: (value, display = value, displayHeadTruncated = false) => {
               cell.observations.push(value);
               const observations = [...(cell.display?.observations ?? []), display];
-              cell.display = publicCodeObservations(observations, {
-                cellId: cell.cellId,
-                status: cell.status,
+              cell.display = publicCodeObservations(
                 observations,
-                outputSourceKnown: true,
-                ...(cell.display?.outputSourceTruncated ||
-                (!displayHeadTruncated &&
-                  (display.type === 'value'
-                    ? display.truncated === true
-                    : display.result.truncated === true))
-                  ? { outputSourceTruncated: true }
-                  : {}),
-                ...(cell.display?.outputHeadTruncated || displayHeadTruncated
-                  ? { outputHeadTruncated: true }
-                  : {})
-              });
+                {
+                  cellId: cell.cellId,
+                  status: cell.status,
+                  observations,
+                  outputSourceKnown: true,
+                  ...(cell.display?.outputSourceTruncated ||
+                  (!displayHeadTruncated &&
+                    (display.type === 'value'
+                      ? display.truncated === true
+                      : display.result.truncated === true))
+                    ? { outputSourceTruncated: true }
+                    : {}),
+                  ...(cell.display?.outputHeadTruncated || displayHeadTruncated
+                    ? { outputHeadTruncated: true }
+                    : {})
+                },
+                receiptTools
+              );
             },
             text: (text, originalBytes) => cell.text.append(text, originalBytes),
             image: (image) => cell.images.push(image),

@@ -20,7 +20,7 @@ export const toolSearchToolDefinition: ClientToolDefinition = {
   name: 'tool_search',
   autoPermission: 'omit',
   description:
-    'Search and load deferred MCP tools for the next model request. Returns matching names, or an empty list; definitions are supplied separately. Does not execute the discovered tools.',
+    'Search and load deferred Host and MCP tools for the next model request. Returns matching names, or an empty list; definitions are supplied separately. Does not execute the discovered tools.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -69,6 +69,10 @@ export class DeferredMcpRegistry {
   #selected: readonly string[];
   #executionSelected = new Set<string>();
   #documents: SearchDocument[] = [];
+  #deferredHostTools = new Set<string>();
+  isDeferredHostTool(name: string): boolean {
+    return this.#deferredHostTools.has(name);
+  }
   #frequencies = new Map<string, number>();
   #indexKey = '';
   constructor(discoveredNames: readonly string[]) {
@@ -92,15 +96,35 @@ export class DeferredMcpRegistry {
   update(
     catalog: McpToolCatalog,
     eligible: (tool: McpCatalogTool) => boolean,
-    options: { nativeToolNames?: boolean } = {}
+    options: {
+      nativeToolNames?: boolean;
+      deferred?: readonly {
+        definition: ClientToolDefinition;
+        source: string;
+        revision: string;
+      }[];
+    } = {}
   ): void {
     assertMcpToolCatalog(catalog, options);
+    // Host tools have their own discovery section, not a synthetic MCP server or transport.
+    const deferred: McpCatalogTool[] = (options.deferred ?? []).map(
+      ({ definition, source, revision }) => ({
+        definition,
+        serverId: source,
+        rawName: `${source} ${definition.name}`,
+        sourceIdentity: source,
+        definitionRevision: revision,
+        lifetime: 'execution',
+        exposure: 'deferred'
+      })
+    );
+    this.#deferredHostTools = new Set(deferred.map((t) => t.definition.name));
     this.#catalog = {
       ...catalog,
       servers: [...catalog.servers].sort((left, right) =>
         left.id < right.id ? -1 : left.id > right.id ? 1 : 0
       ),
-      tools: catalog.tools.filter(eligible)
+      tools: [...catalog.tools, ...deferred].filter(eligible)
     };
     const validSession = new Set(
       this.#catalog.tools
@@ -146,7 +170,9 @@ export class DeferredMcpRegistry {
           ...tokenize(
             [tool.definition.name, tool.rawName, tool.definition.description].join(' ')
           ).slice(0, 3840),
-          ...(serverTerms.get(tool.serverId) ?? [])
+          ...(this.isDeferredHostTool(tool.definition.name)
+            ? []
+            : (serverTerms.get(tool.serverId) ?? []))
         ];
         for (const token of terms) tokens.set(token, (tokens.get(token) ?? 0) + 1);
         for (const token of tokens.keys())
@@ -262,7 +288,8 @@ export class DeferredMcpRegistry {
     };
   }
   navigation(): string | undefined {
-    if (!this.hasDeferred) return undefined;
+    if (!this.#documents.some(({ tool }) => !this.isDeferredHostTool(tool.definition.name)))
+      return undefined;
     const rows: string[] = [];
     let bytes = 0;
     let omitted = 0;
@@ -274,7 +301,10 @@ export class DeferredMcpRegistry {
       return true;
     };
     for (const server of this.#catalog.servers) {
-      const tools = this.#documents.filter((doc) => doc.tool.serverId === server.id);
+      const tools = this.#documents.filter(
+        (doc) =>
+          !this.isDeferredHostTool(doc.tool.definition.name) && doc.tool.serverId === server.id
+      );
       if (!tools.length) continue;
       const names = tools.map(({ tool }) => tool.definition.name).sort();
       if (!append(server.name)) {

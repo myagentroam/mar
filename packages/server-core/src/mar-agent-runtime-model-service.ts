@@ -53,6 +53,7 @@ interface RuntimeModelContext {
   readonly conversationId?: string;
   readonly templateId?: string;
   readonly connectorsEnabled?: boolean;
+  readonly connectorIds?: readonly string[];
 }
 
 interface ModelTransportTestContext {
@@ -146,6 +147,7 @@ export class MarAgentRuntimeModelService {
     const connectorApiAvailable = nodeCapabilities?.connectors?.apiVersion === 1;
     const legacyImageProjection =
       context.connectorsEnabled !== false &&
+      scene !== 'HOSTED' &&
       !connectorApiAvailable &&
       this.#nodeCapabilities !== undefined &&
       nodeCapabilities !== undefined &&
@@ -189,7 +191,11 @@ export class MarAgentRuntimeModelService {
     runtimeScopeId: string,
     nodeCapabilities: NodeCapabilities | undefined
   ): Promise<PreparedConnector[] | undefined> {
-    if (this.#connectors === undefined) return undefined;
+    if (
+      this.#connectors === undefined ||
+      (context.scene === 'HOSTED' && !context.connectorIds?.length)
+    )
+      return undefined;
     const selections = await this.#connectors.selectForExecution({
       userId: context.userId,
       nodeId: context.nodeId,
@@ -202,8 +208,10 @@ export class MarAgentRuntimeModelService {
     let bytes = 2; // Array brackets; measure each signed entry once, including the comma.
     for (const selection of selections) {
       if (
-        (context.scene === 'HOSTED' || context.scene === 'PLAN') &&
-        selection.packageId !== 'imagegen'
+        (context.scene === 'HOSTED' &&
+          (!context.connectorIds?.includes(selection.instanceId) ||
+            !selection.scenes.includes('HOSTED'))) ||
+        (context.scene === 'PLAN' && selection.packageId !== 'imagegen')
       )
         continue;
       const descriptor =
@@ -267,6 +275,7 @@ export class MarAgentRuntimeModelService {
           };
         }
         const entry: PreparedConnector = {
+          ...(selection.sourceId ? { sourceId: selection.sourceId } : {}),
           packageId: selection.packageId,
           version: selection.version,
           configVersion: selection.configVersion,

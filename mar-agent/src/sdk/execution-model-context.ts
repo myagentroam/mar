@@ -137,16 +137,23 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
     ];
     const changes = catalogs.filter((catalog) => catalog.previous !== catalog.current);
     if (!changes.length) return;
+    // A template or authorization change must not replay withdrawn capabilities as available.
+    const replaceSkills =
+      changes.some(({ kind }) => kind === 'skills') &&
+      worldState.entries.some(({ kind }) => kind === 'skills');
     const next: ContextualWorldState = {
       ...worldState,
       skillSnapshot,
       mcpSnapshot,
       entries: [
-        ...worldState.entries,
+        ...(replaceSkills
+          ? worldState.entries.filter((entry) => entry.kind !== 'skills')
+          : worldState.entries),
         ...changes.map(({ kind, current, empty }) => ({ index, kind, content: current ?? empty }))
       ]
     };
     await commitWorldState(next);
+    if (replaceSkills) ports.resetContinuation();
   };
   return {
     messages,

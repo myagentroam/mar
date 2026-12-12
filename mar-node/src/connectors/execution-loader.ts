@@ -1,14 +1,14 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { connectorCatalogExtension, type ConnectorCatalogEntry } from './execution-catalog.js';
+import { combineExecutionExtensions } from '../runner/mar-agent/execution-extensions.js';
+import { connectorSkillName } from './store.js';
+import { hostedConnectorDirectory } from './version-reference.js';
+import { access, constants, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AgentError } from '@myagentroam/agent';
 import type { ModelCredentialProvider } from '@myagentroam/agent';
-import type {
-  HostSkill,
-  LocalAgentExecutionExtensions,
-  ToolExecutionContext
-} from '@myagentroam/agent/host';
+import type { LocalAgentExecutionExtensions, ToolExecutionContext } from '@myagentroam/agent/host';
 import {
   acquireCredential,
   appendCredentialHeaders,
@@ -31,8 +31,6 @@ import type { ConnectorCredentialProviderContext } from '../runner/mar-agent/run
 import { nodeLog } from '../operational.js';
 
 const CONNECTOR_RUNTIME_API_VERSION = 1;
-const BUILTIN_HOST_TOOLS = new Set(['exec', 'view_image']);
-const RESERVED_HOST_SKILLS = new Set(['computer-use', 'marctl']);
 
 export interface ConnectorActivationContext {
   readonly manifest: ConnectorManifest;
@@ -143,25 +141,34 @@ export class ConnectorExecutionLoader {
       context.signal.throwIfAborted();
       const active = resolveActiveConnectors(prepared, references, context.scene);
       const accepted = {
-        tools: new Set<string>(),
-        skills: new Set(RESERVED_HOST_SKILLS),
+        tools: new Set<string>(['connector_load']),
         commands: new Set((context.reservedCommandNames ?? []).map(normalizeCommandName)),
         handles: new Set<string>(),
         environment: {} as Record<string, string>
       };
       const allExtensions: LocalAgentExecutionExtensions[] = [];
+      const entries: ConnectorCatalogEntry[] = [];
       // No package wins a duplicate command by activation order. Validate the entire trusted
       // projection before starting any package, then publish each successful scope atomically.
       const owners = new Map<string, string>();
       const conflicts = new Set<string>();
       for (const { manifest, prepared: selection, reference } of active) {
         validateManifest(manifest, selection, reference);
-        if (context.scene !== 'RUN' && (manifest.scripts?.length ?? 0) > 0)
+        if (
+          context.scene !== 'RUN' &&
+          manifest.scripts?.length &&
+          (context.scene !== 'HOSTED' || manifest.credentials || manifest.configSchema)
+        )
           throw connectorError('CONNECTOR_VERSION_UNAVAILABLE');
         validateConnectorConfiguration(manifest, selection);
         const claims = [
-          ...(manifest.skills ?? []).map((s) => 'skill:' + s.name),
-          ...(manifest.tools ?? []).map(normalizeCommandName),
+          'connector:' + (selection.sourceId ?? manifest.id),
+          ...(manifest.skills ?? []).map(
+            (skill) => 'skill:' + connectorSkillName(selection.sourceId ?? manifest.id, skill.name)
+          ),
+          ...(manifest.tools ?? []).map((tool) =>
+            normalizeCommandName(typeof tool === 'string' ? tool : tool.name)
+          ),
           ...(manifest.scripts ?? []).flatMap((s) => [
             normalizeCommandName(s.name),
             'env:' + connectorHandleEnvironmentName(s.name)
@@ -179,7 +186,6 @@ export class ConnectorExecutionLoader {
       for (const { prepared: selection, manifest, reference } of active) {
         context.signal.throwIfAborted();
         const tools = new Set(accepted.tools),
-          skills = new Set(accepted.skills),
           commands = new Set(accepted.commands);
         const handleEnvironmentNames = new Set(accepted.handles);
         const environment: Record<string, string> = {};
@@ -285,41 +291,36 @@ export class ConnectorExecutionLoader {
             context.signal.throwIfAborted();
             validateExtensionTools(extensions, manifest, tools, commands);
           }
-          const connectorSkills: HostSkill[] = [];
-          for (const skill of manifest.skills ?? []) {
-            if (skills.has(skill.name)) throw connectorError('CONNECTOR_NAME_CONFLICT');
-            skills.add(skill.name);
-            if (
-              skill.requiredTools.some(
-                (name) =>
-                  !tools.has(name) &&
-                  !manifest.tools?.includes(name) &&
-                  !BUILTIN_HOST_TOOLS.has(name)
-              )
-            )
-              throw connectorError('CONNECTOR_MANIFEST_INVALID');
-            const skillPath = resolvePackageFile(
-              reference.directory,
-              `skills/${skill.name}/SKILL.md`
-            );
-            connectorSkills.push({
-              name: skill.name,
-              description: `Instructions for using ${skill.name}.`,
-              requiredTools: skill.requiredTools,
-              load: () => readFile(skillPath, 'utf8')
-            });
-          }
-          if (extensions.skills?.length) throw connectorError('CONNECTOR_MANIFEST_INVALID');
-
+          const hosted = context.scene === 'HOSTED';
+          const summaries = [];
           for (const script of manifest.scripts ?? []) {
             const normalizedName = normalizeCommandName(script.name);
-            if (commands.has(normalizedName)) throw connectorError('CONNECTOR_NAME_CONFLICT');
+            if (
+              commands.has(normalizedName) ||
+              (manifest.id.startsWith('custom-') &&
+                (await shadowsCommand(
+                  script.name,
+                  context.commandEnvironment?.PATH ?? process.env.PATH ?? ''
+                )))
+            )
+              throw connectorError('CONNECTOR_NAME_CONFLICT');
             commands.add(normalizedName);
             const handleVariable = connectorHandleEnvironmentName(script.name);
             if (handleEnvironmentNames.has(handleVariable))
               throw connectorError('CONNECTOR_NAME_CONFLICT');
             handleEnvironmentNames.add(handleVariable);
             const scriptPath = resolvePackageFile(reference.directory, script.file);
+            // Hosted commands use the sandbox interpreter and read-only mount, never Host PATH or credential IPC.
+            const invocation = hosted
+              ? [
+                  ...(await commandInterpreter(scriptPath)),
+                  hostedConnectorDirectory(manifest.id) + '/' + script.file
+                ]
+                  .map(quoteShellArgument)
+                  .join(' ')
+              : script.name;
+            summaries.push({ name: invocation, description: script.description });
+            if (hosted) continue;
             const allowedNames = script.credentials.filter((name) => {
               const credential = manifest.credentials?.[name];
               return (
@@ -352,9 +353,37 @@ export class ConnectorExecutionLoader {
           if (commandFiles.length)
             await writeCommandWrappers(commandDirectory!, commandFiles, wrappers);
           context.signal.throwIfAborted();
-          allExtensions.push({ ...extensions, skills: connectorSkills });
+          // Only the pinned package supplies file roots. The SDK sees discovery data, never configuration or tickets.
+          // Connector grants belong to the root execution, regardless of package defaults.
+          allExtensions.push({
+            ...extensions,
+            tools: (extensions.tools ?? []).map((tool) => ({ ...tool, agentScope: 'ROOT_ONLY' }))
+          });
+          entries.push({
+            name: selection.sourceId ?? manifest.id,
+            description: manifest.description ?? manifest.name,
+            revision: JSON.stringify([
+              reference.package.contentHash,
+              selection.instanceId,
+              selection.bindingRevision
+            ]),
+            directory: reference.directory,
+            ...(hosted ? { displayDirectory: hostedConnectorDirectory(manifest.id) } : {}),
+            setup: manifest.setup === true,
+            skills: (manifest.skills ?? []).map(({ name, requiredTools }) => ({
+              name: connectorSkillName(selection.sourceId ?? manifest.id, name),
+              directory: name,
+              requiredTools
+            })),
+            commands: summaries,
+            tools: (manifest.tools ?? [])
+              .map((tool) =>
+                typeof tool === 'string' ? { name: tool, exposure: 'direct' as const } : tool
+              )
+              .filter((tool) => extensions.tools?.some((active) => active.name === tool.name))
+          });
           Object.assign(accepted.environment, environment);
-          Object.assign(accepted, { tools, skills, commands, handles: handleEnvironmentNames });
+          Object.assign(accepted, { tools, commands, handles: handleEnvironmentNames });
         } catch {
           if (context.signal.aborted) context.signal.throwIfAborted();
           const failedCleanups = cleanups.splice(cleanupOffset).reverse();
@@ -390,7 +419,10 @@ export class ConnectorExecutionLoader {
           .join(path.delimiter);
       }
       return {
-        extensions: combineConnectorExtensions(allExtensions),
+        extensions: combineExecutionExtensions(
+          ...allExtensions,
+          connectorCatalogExtension(entries)
+        ),
         environment,
         ...(commandDirectory === undefined ? {} : { commandPath: commandDirectory }),
         diagnostics,
@@ -439,7 +471,8 @@ function validateManifest(
     manifest.id.startsWith('custom-') &&
     (manifest.entry ||
       manifest.tools?.length ||
-      manifest.scenes.some((scene) => scene !== 'RUN') ||
+      manifest.scenes.includes('PLAN') ||
+      (manifest.scenes.includes('HOSTED') && (!!manifest.configSchema || !!manifest.credentials)) ||
       Object.values(manifest.credentials ?? {}).some((c) => c.type === 'CODEX_OAUTH'))
   )
     throw connectorError('CONNECTOR_MANIFEST_INVALID');
@@ -447,6 +480,7 @@ function validateManifest(
   if (
     !parsed.success ||
     parsed.data.id !== selection.packageId ||
+    (manifest.sourceId !== undefined && manifest.sourceId !== selection.sourceId) ||
     parsed.data.version !== selection.version ||
     parsed.data.configVersion !== selection.configVersion ||
     parsed.data.runtimeApiVersion !== reference.package.runtimeApiVersion ||
@@ -611,7 +645,9 @@ function validateExtensionTools(
   names: Set<string>,
   commands: Set<string>
 ): void {
-  const declared = new Set(manifest.tools ?? []);
+  const declared = new Set(
+    (manifest.tools ?? []).map((tool) => (typeof tool === 'string' ? tool : tool.name))
+  );
   const actual = extensions.tools ?? [];
   if (
     new Set(actual.map((tool) => tool.name)).size !== actual.length ||
@@ -623,6 +659,8 @@ function validateExtensionTools(
     ) ||
     ((extensions.executeTool !== undefined || extensions.isToolAvailable !== undefined) &&
       actual.length === 0) ||
+    extensions.skillCatalogs?.length ||
+    extensions.deferredTools?.length ||
     (extensions.skills?.length ?? 0) > 0
   )
     throw connectorError('CONNECTOR_ACTIVATION_INVALID');
@@ -632,25 +670,24 @@ function validateExtensionTools(
   }
 }
 
-function combineConnectorExtensions(
-  sources: readonly LocalAgentExecutionExtensions[]
-): LocalAgentExecutionExtensions {
-  const tools = sources.flatMap((source) => source.tools ?? []);
-  if (new Set(tools.map((tool) => tool.name)).size !== tools.length)
-    throw connectorError('CONNECTOR_NAME_CONFLICT');
-  return {
-    tools,
-    skills: sources.flatMap((source) => source.skills ?? []),
-    isToolAvailable: (name, context) =>
-      sources
-        .find((source) => source.tools?.some((tool) => tool.name === name))
-        ?.isToolAvailable?.(name, context) !== false,
-    executeTool: async (call, context) => {
-      const source = sources.find((item) => item.tools?.some((tool) => tool.name === call.name));
-      if (source?.executeTool === undefined) throw connectorError('MAR_AGENT_TOOL_NOT_AVAILABLE');
-      return source.executeTool(call, context);
+// Uploaded commands share PATH with the execution. Never let a wrapper intercept a host command.
+async function shadowsCommand(name: string, searchPath: string) {
+  const windows = process.platform === 'win32';
+  const suffixes = windows
+    ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')]
+    : [''];
+  for (const dir of searchPath.split(path.delimiter).filter(Boolean)) {
+    for (const suffix of suffixes) {
+      try {
+        await access(path.join(dir, name + suffix), windows ? constants.F_OK : constants.X_OK);
+        return true;
+      } catch (error) {
+        if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? ''))
+          throw error;
+      }
     }
-  };
+  }
+  return false;
 }
 
 function normalizeCommandName(name: string): string {

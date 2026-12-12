@@ -51,7 +51,7 @@ describe('hosted execution search projection', () => {
     const deps: Parameters<typeof prepareHostedMessageContext>[0] = {
       intelligentUiEnabled,
       searchBackendAvailable: () => false,
-      templates: { assertCanUse, runtimeContext: vi.fn() },
+      templates: { assertCanUse, runtimeContext: vi.fn(), publishedConnectorIds: vi.fn() },
       models: { runtimeConfigurationsForUser: vi.fn(async () => []), runtimeForUser: vi.fn() },
       nodeControl: { requestHostedConversationNode: vi.fn(async () => snapshot) }
     };
@@ -146,6 +146,7 @@ describe('hosted execution search projection', () => {
     const deps = {
       templates: {
         assertCanUse: vi.fn(async () => snapshot.template),
+        publishedConnectorIds: vi.fn(async () => [connector.instanceId]),
         runtimeContext: vi.fn(async () => ({
           template: snapshot.template,
           nodeId: identifiers.nodeId,
@@ -167,6 +168,7 @@ describe('hosted execution search projection', () => {
     expect(prepare).toHaveBeenLastCalledWith(
       expect.objectContaining({
         scene: 'HOSTED',
+        connectorIds: ['instance-1'],
         connectorsEnabled: true,
         conversationId: 'conversation',
         templateId: 'template'

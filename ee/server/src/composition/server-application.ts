@@ -508,7 +508,9 @@ export async function composeServerApplication(
       database,
       resources,
       marAgentModels,
-      now
+      now,
+      undefined,
+      connectors
     );
     const authorizeHostedConversation = async (
       userId: number,

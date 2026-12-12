@@ -24,7 +24,7 @@ import type {
   ConnectorTemplate,
   ResourceOwnership
 } from '@myagentroam/protocol';
-import { modelSocks5UrlSchema } from '@myagentroam/protocol';
+import { connectorUploadLimits, modelSocks5UrlSchema } from '@myagentroam/protocol';
 import { createConnectorManagementService } from '../../service/connector-management-service.js';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service.js';
 import type { CodexCredentialSummary } from '@myagentroam/protocol';
@@ -87,7 +87,11 @@ function chooseUpdate(id: string) {
 }
 function packageError(file: File | undefined) {
   if (!file) return translate('marAgentModels.connectorRequired');
-  if (!file.name.toLowerCase().endsWith('.zip') || file.size > 2 * 1024 * 1024 || file.size === 0)
+  if (
+    !file.name.toLowerCase().endsWith('.zip') ||
+    file.size > connectorUploadLimits.bytes ||
+    file.size === 0
+  )
     return translate('marAgentModels.connectorUploadHint');
 }
 function selectPackage() {

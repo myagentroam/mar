@@ -134,8 +134,8 @@ async function withDatabase(run: (database: MysqlServerDatabase) => Promise<void
       (id,source_node_id,source_workspace_id,name,normalized_name,description,draft_revision,draft_config,created_by_user_id,updated_by_user_id,created_at,updated_at)
       VALUES ('template-1','node-1','workspace-1','Research','research','Fixture',2,JSON_OBJECT(),1,1,1000,1900)`);
     await pool.query(`INSERT INTO conversation_template_publish_jobs
-      (id,template_id,source_node_id,source_workspace_id,draft_revision,stage,status,requested_by_user_id,created_at,updated_at)
-      VALUES ('request-1','template-1','node-1','workspace-1',1,'VALIDATING','QUEUED',1,2000,2000)`);
+      (id,template_id,source_node_id,source_workspace_id,draft_revision,stage,status,requested_by_user_id,created_at,updated_at,connector_ids)
+      VALUES ('request-1','template-1','node-1','workspace-1',1,'VALIDATING','QUEUED',1,2000,2000,JSON_ARRAY('office-instance'))`);
     await test
       .info()
       .attach('isolated-database', { body: target.databaseName, contentType: 'text/plain' });
@@ -169,7 +169,7 @@ for (const operation of ['create', 'update', 'publish'] as const) {
         description: 'Fixture',
         allowedModels: [{ modelId: 'coding', name: 'Coding' }],
         defaultModelId: 'coding',
-        mcpIds: [],
+        connectorIds: [],
         networkMode: 'NONE',
         quotas: { maxStorageBytes: 100_000_000, maxUploadBytes: 10_000_000 }
       };
@@ -177,8 +177,7 @@ for (const operation of ['create', 'update', 'publish'] as const) {
         valid: true,
         code: null,
         message: 'Valid fixture.',
-        checkedAt: 2000,
-        mcpServers: []
+        checkedAt: 2000
       });
       const seed = new ConversationTemplateService(
         database,
@@ -441,6 +440,10 @@ test('Concurrent successful template refreshes serialize without lock upgrades a
         template: { current_version_id: version.id }
       });
       expect(stored.versions).toHaveLength(1);
+      expect(await templates.publishedConnectorIds(queued.templateId, version.id)).toEqual([
+        'office-instance'
+      ]);
+      expect(await templates.publishedConnectorIds('other', version.id)).toEqual([]);
       expect(stored.versions[0]).toMatchObject({
         draft_revision: 1,
         version_number: 1,

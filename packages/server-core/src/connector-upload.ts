@@ -1,8 +1,13 @@
 import { createHash } from 'node:crypto';
 import { crc32, inflateRawSync } from 'node:zlib';
-import { connectorManifestSchema, type ConnectorManifest } from '@myagentroam/protocol';
+import {
+  connectorManifestSchema,
+  connectorUploadLimits,
+  indexConnectorSkills,
+  type ConnectorManifest
+} from '@myagentroam/protocol';
 
-export const maxZipBytes = 2 * 1024 * 1024;
+export const maxZipBytes = connectorUploadLimits.bytes;
 function invalid(): never {
   throw new Error('CONNECTOR_UPLOAD_INVALID');
 }
@@ -19,15 +24,16 @@ function filesFromZip(zip: Buffer) {
     invalid();
   const count = zip.readUInt16LE(end + 10);
   let pos = zip.readUInt32LE(end + 16),
-    remaining = 4 * 1024 * 1024;
+    remaining = connectorUploadLimits.bytes;
   if (
-    count > 128 ||
+    count > 2 * connectorUploadLimits.files ||
     zip.readUInt16LE(end + 8) !== count ||
     pos + zip.readUInt32LE(end + 12) !== end
   )
     invalid();
   const files = new Map<string, Buffer>(),
-    names = new Set<string>();
+    names = new Map<string, string>();
+  const explicit = new Set<string>();
   const index = pos;
   for (let i = 0; i < count; i++) {
     if (zip.readUInt32LE(pos) !== 0x02014b50) invalid();
@@ -46,21 +52,36 @@ function filesFromZip(zip: Buffer) {
     if (
       pos > end ||
       size > remaining ||
-      n > 128 ||
+      path.length > connectorUploadLimits.path ||
+      !Buffer.from(path).equals(raw) ||
       flags & ~0x80e ||
       (method !== 0 && method !== 8) ||
       (type !== 0 && type !== (directory ? 0x4000 : 0x8000)) ||
       (directory && size !== 0) ||
-      !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\/?$/u.test(path) ||
-      path
-        .split('/')
-        .some(
-          (p) => p.endsWith('.') || /^(?:con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(p)
-        ) ||
-      names.has(path.toLowerCase())
+      (directory && path.length === 1)
     )
       invalid();
-    names.add(path.toLowerCase());
+    // Include implicit parent directories: a/b and A/c or a/b and a must not alias on another OS.
+    const parts = (directory ? path.slice(0, -1) : path).split('/');
+    let prefix = '';
+    for (const [i, part] of parts.entries()) {
+      if (
+        !part ||
+        /[. ]$/u.test(part) ||
+        /[<>:"\\|?*\p{Cc}]/u.test(part) ||
+        Buffer.byteLength(part) > 255 ||
+        /^(?:con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part)
+      )
+        invalid();
+      prefix += part;
+      const key = prefix.normalize('NFC').toLowerCase();
+      if (key === '.connector-install.json') invalid();
+      if (directory || i < parts.length - 1) prefix += '/';
+      if (names.has(key) && names.get(key) !== prefix) invalid();
+      names.set(key, prefix);
+    }
+    if (explicit.has(path)) invalid();
+    explicit.add(path);
     if (
       zip.readUInt32LE(local) !== 0x04034b50 ||
       zip.readUInt16LE(local + 6) !== flags ||
@@ -80,7 +101,7 @@ function filesFromZip(zip: Buffer) {
     remaining -= size;
     if (!directory) files.set(path, data);
   }
-  if (pos !== end) invalid();
+  if (pos !== end || files.size > connectorUploadLimits.files) invalid();
   return files;
 }
 
@@ -88,14 +109,18 @@ function filesFromZip(zip: Buffer) {
 function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
   if (
     m.entry ||
-    m.tools ||
+    m.tools?.length ||
     m.runtimeApiVersion !== 1 ||
-    m.scenes.length !== 1 ||
-    m.scenes[0] !== 'RUN' ||
+    m.sourceId !== undefined ||
+    !m.scenes.includes('RUN') ||
+    new Set(m.scenes).size !== m.scenes.length ||
+    m.scenes.includes('PLAN') ||
+    (m.scenes.includes('HOSTED') &&
+      (m.configSchema !== undefined || m.credentials !== undefined)) ||
     ['imagegen', 'voice-tts', 'voice-asr'].includes(m.id) ||
     !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/u.test(m.version) ||
     m.configSchema?.oneOf ||
-    (!m.scripts?.length && !m.skills?.length)
+    (!m.scripts?.length && !m.skills?.length && !m.setup)
   )
     invalid();
   const fields = m.configSchema?.properties ?? {},
@@ -126,28 +151,25 @@ function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
     )
       invalid();
   }
-  const declared = new Set(['connector.json']),
-    names = new Set<string>();
-  function declare(name: string, path: string) {
+  // A resource never becomes a command by being present. Only explicit commands receive wrappers.
+  const commands = new Set<string>();
+  for (const script of m.scripts ?? []) {
+    const key = script.name.toLowerCase().replaceAll('-', '_');
     if (
-      !/^custom-[a-z0-9][a-z0-9-]{0,55}$/u.test(name) ||
-      names.has(name) ||
-      !files.get(path)?.length
+      commands.has(key) ||
+      !files.get(script.file)?.length ||
+      script.credentials.some((k) => !Object.hasOwn(bindings, k))
     )
       invalid();
-    names.add(name);
-    declared.add(path);
+    commands.add(key);
   }
-  for (const s of m.scripts ?? []) {
-    if (!s.file.startsWith('scripts/') || s.credentials.some((k) => !Object.hasOwn(bindings, k)))
-      invalid();
-    declare(s.name, s.file);
+  for (const path of [
+    ...(m.setup ? ['SKILL.md'] : []),
+    ...(m.skills ?? []).map((skill) => `skills/${skill.name}/SKILL.md`)
+  ]) {
+    const body = files.get(path);
+    if (!body || body.length > 65536 || !body.toString('utf8').trim()) invalid();
   }
-  for (const s of m.skills ?? []) {
-    if (s.requiredTools.some((t) => t !== 'exec')) invalid();
-    declare(s.name, `skills/${s.name}/SKILL.md`);
-  }
-  if (declared.size !== files.size) invalid();
 }
 
 export function prepareUpload(zip: Buffer, id: string) {
@@ -155,15 +177,20 @@ export function prepareUpload(zip: Buffer, id: string) {
     const files = filesFromZip(zip);
     const json = files.get('connector.json');
     if (!json || json.length > 65536) invalid();
-    const source = connectorManifestSchema.parse(JSON.parse(json.toString('utf8')));
+    const source = indexConnectorSkills(
+      connectorManifestSchema.parse(JSON.parse(json.toString('utf8'))),
+      files.keys()
+    );
     validateUpload(source, files);
-    const manifest = { ...source, id };
+    const manifest = { ...source, sourceId: source.id, id };
     files.set('connector.json', Buffer.from(JSON.stringify(manifest)));
     const archive = Buffer.from(
       JSON.stringify({
         files: Array.from(files, ([path, bytes]) => ({ path, content: bytes.toString('base64') }))
       })
     );
+    // The encoded archive, including names and base64, must fit connector_uploads.archive (MEDIUMBLOB).
+    if (archive.length >= 2 ** 24) invalid();
     const descriptor = {
       id,
       version: manifest.version,

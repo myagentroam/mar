@@ -66,7 +66,7 @@ describe('ImageGen package entry and Skill', () => {
       const { extensions, getCredential } = await project(provider);
       expect(extensions.tools).toHaveLength(1);
       expect(extensions.tools?.[0]?.name).toBe(name);
-      expect(manifest.tools).toContain(name);
+      expect(manifest.tools).toContainEqual({ name, exposure: 'direct' });
       expect(getCredential).not.toHaveBeenCalled();
       expect(extensions.skills).toBeUndefined();
       expect(extensions.environment).toBeUndefined();
@@ -75,6 +75,6 @@ describe('ImageGen package entry and Skill', () => {
 
   it('uses the package-owned Skill declaration and forbids model-authored Tool dependencies', () => {
     expect(manifest.skills).toEqual([{ name: 'imagegen', requiredTools: [] }]);
-    expect(manifest.tools).toEqual(['openai_imagegen']);
+    expect(manifest.tools).toEqual([{ name: 'openai_imagegen', exposure: 'direct' }]);
   });
 });

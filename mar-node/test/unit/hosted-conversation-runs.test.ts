@@ -26,7 +26,6 @@ describe('Hosted Conversation Run ownership', () => {
       uploads: {} as never,
       runtime: {} as never,
       templates: {} as never,
-      secretEnvironment: undefined,
       modelUsage: undefined
     });
     const begin = vi.fn(() => gate);
@@ -50,7 +49,6 @@ describe('Hosted Conversation Run ownership', () => {
       uploads: {} as never,
       runtime: {} as never,
       templates: {} as never,
-      secretEnvironment: undefined,
       modelUsage: undefined
     });
     const old = handle('old');
@@ -80,7 +78,6 @@ describe('Hosted Conversation Run ownership', () => {
         uploads: {} as never,
         runtime: {} as never,
         templates: {} as never,
-        secretEnvironment: undefined,
         modelUsage: undefined
       });
       let release!: () => void;

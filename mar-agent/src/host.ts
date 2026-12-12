@@ -3,6 +3,7 @@ export type { ExtensionFilesBackend } from './extensions/files.js';
 export type { ExtensionMcpBackend, ExtensionMcpConnectionBackend } from './extensions/mcp.js';
 export type { ExtensionNetworkBackend } from './extensions/network.js';
 export type { ExtensionProcessesBackend } from './extensions/processes.js';
+export { HOST_CATALOG_SKILL_MAX_BYTES } from './host/skill-contract.js';
 export { AGENT_HOST_API_VERSION, negotiateHost } from './host/contracts.js';
 export type {
   AgentHost,
@@ -13,6 +14,7 @@ export type {
   HostDescription,
   HostExecutionExtensions,
   HostSessionResourceSnapshot,
+  HostSkillCatalog,
   HostSkill
 } from './host/contracts.js';
 export type {

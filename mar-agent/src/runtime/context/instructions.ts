@@ -1,9 +1,14 @@
+import { createHash } from 'node:crypto';
 import { markupAttributes, markupText } from '../../prompts/markup.js';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
 import { CORE_SCHEMA, load } from 'js-yaml';
 import { AgentError } from '../../error.js';
-import type { HostSkill } from '../../host/skill-contract.js';
+import {
+  HOST_CATALOG_SKILL_MAX_BYTES,
+  type HostSkillCatalog,
+  type HostSkill
+} from '../../host/skill-contract.js';
 
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_PROJECT_BYTES = 32 * 1024;
@@ -30,11 +35,22 @@ interface FileAgentSkill {
   displayPath: string;
   boundary: string;
   source?: 'file';
+  catalog?: {
+    source: string;
+    contextKey: string;
+    loader?: string;
+    excludeSamples?: readonly string[];
+  };
 }
 
 export type AgentSkill = FileAgentSkill | (HostSkill & { source: 'host' });
 
+export function skillLookupKey(name: string, loader?: string) {
+  return loader === undefined ? name : loader + '\0' + name;
+}
+
 export function agentSkillSource(skill: AgentSkill): string {
+  if (skill.source !== 'host' && skill.catalog) return skill.catalog.source;
   return skill.source === 'host' ? 'Host-provided' : dirname(skill.displayPath);
 }
 
@@ -44,6 +60,8 @@ export async function loadAgentInstructions(input: {
   workspaceDisplayPath?: string;
   availableTools?: ReadonlySet<string>;
   hostSkills?: readonly HostSkill[];
+  skillCatalogs?: readonly HostSkillCatalog[];
+  toolDescriptions?: ReadonlyMap<string, string>;
 }): Promise<{
   entries: readonly AgentInstructionEntry[];
   skillCatalog: string;
@@ -144,7 +162,49 @@ export async function loadAgentInstructions(input: {
               `- ${name}: ${skill.description} (source: ${agentSkillSource(skill)})`
           )
           .join('\n')}`;
-  return { entries, skillCatalog, skills };
+  const sections = [skillCatalog];
+  for (const catalog of input.skillCatalogs ?? []) {
+    const summaries = new Map<string, string>();
+    for (const file of catalog.files) {
+      const { name, loader, path, boundary } = file;
+      const key = skillLookupKey(name, loader);
+      if (
+        skills.has(key) ||
+        (loader && !input.availableTools?.has(loader)) ||
+        file.requiredTools?.some((tool) => !input.availableTools?.has(tool))
+      )
+        continue;
+      let description = file.description;
+      if (description === undefined) {
+        const content = await safeRead(path, boundary, HOST_CATALOG_SKILL_MAX_BYTES);
+        if (!content) continue;
+        description = skillDescription(content);
+      }
+      const contextKey =
+        'catalog/' +
+        createHash('sha256')
+          .update(JSON.stringify([catalog.source, catalog.revision, key]))
+          .digest('hex');
+      skills.set(key, {
+        name,
+        path,
+        boundary,
+        displayPath: file.displayPath ?? path,
+        description,
+        catalog: {
+          source: catalog.source,
+          contextKey,
+          ...(loader ? { loader } : {}),
+          ...(file.excludeSamples ? { excludeSamples: file.excludeSamples } : {})
+        }
+      });
+      if (!loader) summaries.set(name, description);
+    }
+    sections.push(
+      catalog.describe({ skills: summaries, tools: input.toolDescriptions ?? new Map() })
+    );
+  }
+  return { entries, skills, skillCatalog: sections.filter(Boolean).join('\n\n') };
 }
 
 export function renderAgentInstructions(
@@ -190,11 +250,15 @@ export async function loadAgentSkill(skill: AgentSkill): Promise<string> {
       '</mar_skill>'
     ].join('\n');
   }
-  const body = await safeRead(skill.path, skill.boundary);
+  const body = await safeRead(
+    skill.path,
+    skill.boundary,
+    skill.catalog ? HOST_CATALOG_SKILL_MAX_BYTES : MAX_FILE_BYTES
+  );
   if (!body) return '';
   const base = dirname(skill.path);
   const displayBase = dirname(skill.displayPath);
-  const files = await sampleSkillFiles(base);
+  const files = await sampleSkillFiles(base, skill.catalog?.excludeSamples);
   return [
     `<mar_skill${markupAttributes({ name: skill.name, source: agentSkillSource(skill), baseDirectory: displayBase })}>`,
     '  ' +
@@ -281,7 +345,11 @@ function skillDescription(content: string): string {
   return typeof description === 'string' ? description : fallback;
 }
 
-async function safeRead(path: string, boundary: string): Promise<string | undefined> {
+async function safeRead(
+  path: string,
+  boundary: string,
+  maxBytes = MAX_FILE_BYTES
+): Promise<string | undefined> {
   try {
     const [resolvedPath, resolvedBoundary] = await Promise.all([
       realpath(path),
@@ -289,7 +357,7 @@ async function safeRead(path: string, boundary: string): Promise<string | undefi
     ]);
     const rel = relative(resolvedBoundary, resolvedPath);
     if (rel.startsWith('..') || isAbsolute(rel)) return undefined;
-    const loaded = await readInstructionFile(resolvedPath, MAX_FILE_BYTES);
+    const loaded = await readInstructionFile(resolvedPath, maxBytes);
     return loaded && !loaded.truncated ? loaded.content : undefined;
   } catch {
     return undefined;
@@ -363,7 +431,10 @@ function projectDisplayPath(projectRoot: string, directory: string): string {
   return displayJoin('<project>', ...suffix.split(/[\\/]/u).filter(Boolean));
 }
 
-async function sampleSkillFiles(root: string): Promise<string[]> {
+async function sampleSkillFiles(
+  root: string,
+  excludeSamples: readonly string[] = []
+): Promise<string[]> {
   const files: string[] = [];
   const directories = [root];
   let scannedDirectories = 0;
@@ -379,7 +450,8 @@ async function sampleSkillFiles(root: string): Promise<string[]> {
       continue;
     }
     for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || (directory === root && excludeSamples.includes(entry.name)))
+        continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) directories.push(path);
       else if (entry.isFile() && path !== join(root, 'SKILL.md')) files.push(path);

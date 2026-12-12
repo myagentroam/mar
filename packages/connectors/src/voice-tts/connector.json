@@ -1,22 +1,34 @@
 {
   "id": "voice-tts",
   "name": "connectors.voiceTts.name",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "skills": [{ "name": "voice-tts", "requiredTools": ["exec"] }],
+  "skills": [
+    {
+      "name": "voice-tts",
+      "requiredTools": ["exec"]
+    }
+  ],
   "scripts": [
     {
       "name": "mar-voice-tts",
       "file": "scripts/mar-voice-tts.mjs",
-      "credentials": ["apiKey", "proxy"]
+      "credentials": ["apiKey", "proxy"],
+      "description": "Create a spoken WAV recording from a short UTF-8 text file."
     }
   ],
   "credentials": {
-    "apiKey": { "type": "API_KEY", "field": "apiKey" },
-    "proxy": { "type": "SOCKS5_URL", "field": "socks5Url" }
+    "apiKey": {
+      "type": "API_KEY",
+      "field": "apiKey"
+    },
+    "proxy": {
+      "type": "SOCKS5_URL",
+      "field": "socks5Url"
+    }
   },
   "configSchema": {
     "type": "object",
@@ -48,5 +60,6 @@
         "x-labelKey": "connectors.fields.socks5Url"
       }
     }
-  }
+  },
+  "description": "Synthesize speech from text using OpenAI."
 }

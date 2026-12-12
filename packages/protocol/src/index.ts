@@ -2546,7 +2546,8 @@ const toolCallPresentationSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('SKILL'),
-    name: z.string().max(128).optional(),
+    // Preserve the full catalog key: cr-<source ID>-<Skill directory>.
+    name: z.string().max(196).optional(),
     description: z.string().max(2000).optional(),
     source: z.string().max(4096).optional()
   }),
@@ -2935,7 +2936,7 @@ export const conversationTemplateDraftSchema = z
     allowedModels: z.array(conversationTemplateModelReferenceSchema).min(1).max(128),
     // Uses the same configuration primary key as allowedModels[].modelId.
     defaultModelId: protocolIdSchema,
-    mcpIds: z.array(protocolIdSchema).max(128),
+    connectorIds: z.array(protocolIdSchema).max(128),
     networkMode: conversationTemplateNetworkModeSchema,
     quotas: conversationTemplateQuotaSchema,
     updatedAt: z.number().int().nonnegative()
@@ -2947,7 +2948,7 @@ export const conversationTemplateDraftSchema = z
       context,
       ['allowedModels']
     );
-    uniqueProtocolIds(draft.mcpIds, context, ['mcpIds']);
+    uniqueProtocolIds(draft.connectorIds, context, ['connectorIds']);
     if (!draft.allowedModels.some((model) => model.modelId === draft.defaultModelId))
       context.addIssue({
         code: 'custom',
@@ -2967,16 +2968,28 @@ export type ConversationTemplateSourceInspectInput = z.infer<
   typeof conversationTemplateSourceInspectInputSchema
 >;
 
-export const conversationTemplateMcpOptionSchema = z
+// Historical manifests must validate the old selection before discarding it. Only
+// the database's unversioned draft column accepts either generation of the DTO.
+export const legacyConversationTemplateDraftSchema = conversationTemplateDraftSchema
+  .innerType()
+  .omit({ connectorIds: true })
+  .extend({ mcpIds: z.array(protocolIdSchema).max(128) })
+  .superRefine(({ mcpIds }, context) => uniqueProtocolIds(mcpIds, context, ['mcpIds']))
+  .transform(({ mcpIds: _removed, ...draft }) => ({ ...draft, connectorIds: [] }))
+  .pipe(conversationTemplateDraftSchema);
+export const persistedConversationTemplateDraftSchema = conversationTemplateDraftSchema.or(
+  legacyConversationTemplateDraftSchema
+);
+export const conversationTemplateConnectorOptionSchema = z
   .object({
     id: protocolIdSchema,
-    serverName: z.string().trim().min(1).max(255),
-    displayName: z.string().trim().min(1).max(128),
-    transport: z.enum(['STDIO', 'HTTP']),
-    origin: z.enum(['NODE', 'WORKSPACE'])
+    name: z.string().trim().min(1).max(128),
+    sourceId: protocolIdSchema
   })
   .strict();
-export type ConversationTemplateMcpOption = z.infer<typeof conversationTemplateMcpOptionSchema>;
+export type ConversationTemplateConnectorOption = z.infer<
+  typeof conversationTemplateConnectorOptionSchema
+>;
 
 export const conversationTemplateSourceInspectionSchema = z
   .object({
@@ -2986,8 +2999,7 @@ export const conversationTemplateSourceInspectionSchema = z
       .regex(/^[A-Z][A-Z0-9_]{0,79}$/)
       .nullable(),
     message: z.string().min(1).max(1000),
-    checkedAt: z.number().int().nonnegative(),
-    mcpServers: z.array(conversationTemplateMcpOptionSchema).max(128).default([])
+    checkedAt: z.number().int().nonnegative()
   })
   .strict()
   .superRefine((inspection, context) => {
@@ -2997,11 +3009,6 @@ export const conversationTemplateSourceInspectionSchema = z
         path: ['code'],
         message: 'inspection code must match validity'
       });
-    uniqueProtocolIds(
-      inspection.mcpServers.map((server) => server.id),
-      context,
-      ['mcpServers']
-    );
   });
 export type ConversationTemplateSourceInspection = z.infer<
   typeof conversationTemplateSourceInspectionSchema

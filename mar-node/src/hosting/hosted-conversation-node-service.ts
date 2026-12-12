@@ -3,7 +3,6 @@ import {
   allowedModels,
   selectModel,
   networkModels,
-  resolveMcpServers,
   runtimeModels,
   systemInstruction,
   type TemplateDraftSnapshot,
@@ -120,7 +119,6 @@ interface HostedConversationNodeServiceOptions {
   readonly emitWatchEvent?: (payload: unknown) => void;
   readonly nextWorkbenchEvent?: (payload: unknown) => WorkbenchEvent | undefined;
   readonly emitWorkbenchEvent?: (event: WorkbenchEvent) => void;
-  readonly secretEnvironment?: NodeJS.ProcessEnv;
   readonly now?: () => number;
   readonly id?: () => string;
   readonly assertCanCreate?: () => Promise<void>;
@@ -206,7 +204,6 @@ export class HostedConversationNodeService {
       uploads: this.hostedUploads,
       runtime: options.runtime,
       templates: this.templates,
-      secretEnvironment: options.secretEnvironment,
       modelUsage: options.modelUsage
     });
   }
@@ -770,9 +767,7 @@ export class HostedConversationNodeService {
       async () => {
         // Runs.admitMessage registers this promise in the same tick; rejecting here leaves no work.
         this.options.assertCanStartWork?.();
-        const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED').filter(
-          (connector) => connector.packageId === 'imagegen'
-        );
+        const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED');
         if (connectors.length > 0 && this.options.acquireConnectors === undefined)
           throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
         const connectorReferences =
@@ -992,7 +987,6 @@ export class HostedConversationNodeService {
       let saved = current;
       if (!unchanged) {
         const selected = selectModel(version, models, current.modelId);
-        resolveMcpServers(version, this.options.secretEnvironment ?? process.env);
         const paths = this.options.store.pathsForConversation(payload.userId, current.id);
         this.templates.pathMounts(paths, version);
         this.templates.processExecutor(paths, version);

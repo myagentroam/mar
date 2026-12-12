@@ -215,7 +215,7 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 在 Node 或 Workspace 详情中，可对有权管理且可用的实例选择“继承”“开启”或“关闭”。Workspace 继承 Node 设置；Node 与 Workspace 覆盖只影响对应目标，不修改实例参数或授权。页面同时显示最终状态、来源及 Node 同步状态。共享目标不列出个人实例，但你的个人图片生成默认配置仍可覆盖同层的组织配置。实例已被覆盖或新版本待信任时，即使开关已开启也不会生效。显式关闭可覆盖默认开启；连接器被管理者禁用、未授权或目标 Node 不兼容/未同步时仍不可执行。
 
-运行准备按用户授权、目标范围和覆盖解析每个连接器；同一连接器先比较开启层级（工作区 > 节点 > 默认），同层按个人 > 下级组织 > 上级组织选择。如果还剩多个没有上下级关系的组织，系统选用组织 ID 最小的实例，其他开启的实例显示为“已被覆盖”。自定义连接器按清单 ID 比较，不会覆盖内置连接器。目标连接器不可用或工具调用失败时，不会改用另一个归属、Provider 或 API；其他可用连接器和文本任务仍可继续。ImageGen 的 `imagegen` Skill 提供使用指引，Agent 只在用户请求或明确授权时生成或编辑图片。
+运行准备按用户授权、目标范围和覆盖解析每个连接器；同一连接器先比较开启层级（工作区 > 节点 > 默认），同层按个人 > 下级组织 > 上级组织选择。如果还剩多个没有上下级关系的组织，系统选用组织 ID 最小的实例，其他开启的实例显示为“已被覆盖”。自定义连接器按清单 ID 比较，不会覆盖内置连接器。目标连接器不可用或工具调用失败时，不会改用另一个归属、Provider 或 API；其他可用连接器和文本任务仍可继续。ImageGen 的 `cr-imagegen-imagegen` Skill 提供使用指引，Agent 只在用户请求或明确授权时生成或编辑图片。
 
 每次生成或编辑只输出一张静态 PNG，不支持生成或编辑 GIF；已保存的 GIF 仍可查看。OpenAI 可请求透明背景，实际支持取决于模型。
 
@@ -223,6 +223,8 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 <a id="custom-connector-development"></a>
 
 ### 自定义连接器开发与发布
+
+Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（可选的根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从 Workspace 执行。无配置、无凭据绑定的自定义包可声明 `["RUN", "HOSTED"]`，供[对话模板](../administration/conversation-templates.md)关联。
 
 在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。通过 **更新版本** 替换安装包，归属不变。
 
@@ -239,7 +241,7 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "scripts": [{ "name": "custom-hello", "file": "scripts/hello.sh" }]
+  "scripts": [{ "name": "hello-check", "file": "scripts/hello.sh" }]
 }
 ```
 
@@ -254,7 +256,7 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 
 默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。已有密钥或运行目标时，登录后核对新版代码并确认信任，无需重录密钥。使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。省略已有凭据字段表示保留，不提供读回，包括代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。确认来源和脚本后编辑配置、允许使用，在节点或工作区显式开启并等待同步。仅普通根会话可用；上传成功不代表已启用。
 
-ZIP 不超过 2 MiB、128 项、解压后 4 MiB，只放清单和声明文件。脚本和技能名以 `custom-` 开头，不允许宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。用命令句柄（示例 `NODE_CONNECTOR_CUSTOM_HELLO_HANDLE`）作 Bearer，对 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发 GET。同次执行其他命令也可能读到原始值，只启用可信代码。
+ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。命令与技能不要求固定前缀，只有清单声明的脚本会注册为命令。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。用命令句柄（示例 `NODE_CONNECTOR_HELLO_CHECK_HANDLE`）作 Bearer，对 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发 GET。同次执行其他命令也可能读到原始值，只启用可信代码。
 
 ## Code Mode 工具编排
 

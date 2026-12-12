@@ -1,6 +1,5 @@
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
-import type { ResolvedMcpServer } from '../mcp/model.js';
 import type { PreparedConnector } from '@myagentroam/protocol';
 import type { ConnectorBindingIdentity } from '../runner/contracts.js';
 import type { ConnectorVersionReference } from '../connectors/sync.js';
@@ -98,7 +97,6 @@ export interface HostedConversationRuntimeRunInput {
   readonly temporaryDirectory: string;
   readonly pathMounts: readonly WorkspacePathMount[];
   readonly processExecutor: LocalProcessExecutor;
-  readonly mcpServers: readonly ResolvedMcpServer[];
   readonly webAccess: boolean;
   readonly onEvent?: (event: HostedConversationRuntimeEvent) => Promise<void> | void;
 }

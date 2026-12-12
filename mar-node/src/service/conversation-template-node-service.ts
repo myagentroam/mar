@@ -41,8 +41,7 @@ import {
   isReservedTemplateSourcePath,
   type TemplateVersionManifest,
   type TemplateManifestFile,
-  type TemplateManifestSymlink,
-  type TemplateManifestMcpServer
+  type TemplateManifestSymlink
 } from './conversation-template-manifest.js';
 import type { HostedConversationStore } from '../hosting/hosted-conversation-store.js';
 
@@ -128,16 +127,13 @@ export class ConversationTemplateNodeService {
 
   private async inspectSource(raw: unknown) {
     const input = conversationTemplateSourceInspectInputSchema.parse(nodeRequestPayload(raw).data);
-    const mcpServers = this.mcpOptions(input.draft.workspaceId);
     try {
       await this.collectSnapshot(input.draft);
-      this.selectedMcpServers(input.draft);
       return conversationTemplateSourceInspectionSchema.parse({
         valid: true,
         code: null,
         message: 'The conversation template source is valid.',
-        checkedAt: this.now(),
-        mcpServers
+        checkedAt: this.now()
       });
     } catch (error) {
       const code = safeErrorCode(error, 'CONVERSATION_TEMPLATE_SOURCE_INVALID');
@@ -145,8 +141,7 @@ export class ConversationTemplateNodeService {
         valid: false,
         code,
         message: `The conversation template source is invalid (${code}).`,
-        checkedAt: this.now(),
-        mcpServers
+        checkedAt: this.now()
       });
     }
   }
@@ -272,8 +267,8 @@ export class ConversationTemplateNodeService {
       this.updateJob(request.jobId, stage, 'RUNNING');
       const snapshot = await this.collectSnapshot(request.draft);
       const entries = snapshot.entries;
-      const mcpServers = this.selectedMcpServers(request.draft);
-      const mcpConfigHash = templateMcpConfigHash(mcpServers);
+      // Existing database and receipt columns retain the empty legacy digest only.
+      const mcpConfigHash = templateMcpConfigHash([]);
       stage = 'ENUMERATING';
       this.updateJob(request.jobId, stage, 'RUNNING');
       await rm(candidate, { recursive: true, force: true });
@@ -322,7 +317,7 @@ export class ConversationTemplateNodeService {
       const publishedAt = this.now();
       const contentHash = templateContentHash(snapshot.directories, entries);
       const manifest: TemplateVersionManifest = {
-        schemaVersion: 2,
+        schemaVersion: 3,
         templateId: request.templateId,
         versionId,
         versionNumber,
@@ -351,9 +346,7 @@ export class ConversationTemplateNodeService {
                 resolvedTarget: entry.resolvedTarget
               }
         ),
-        contentHash,
-        mcpServers,
-        mcpConfigHash
+        contentHash
       };
       stage = 'MANIFEST';
       this.updateJob(request.jobId, stage, 'RUNNING');
@@ -447,44 +440,6 @@ export class ConversationTemplateNodeService {
         left.relativePath.localeCompare(right.relativePath, 'en-US')
       )
     };
-  }
-
-  private mcpOptions(workspaceId: string) {
-    return this.options.database.effectiveMcpInstallations(workspaceId).map((installation) => ({
-      id: installation.catalogEntryId,
-      serverName: installation.serverName,
-      displayName: installation.displayName,
-      transport: installation.runtime.transport,
-      origin: installation.targetKind
-    }));
-  }
-
-  private selectedMcpServers(
-    draft: ConversationTemplateDraft
-  ): readonly TemplateManifestMcpServer[] {
-    const effective = new Map(
-      this.options.database
-        .effectiveMcpInstallations(draft.workspaceId)
-        .map((installation) => [installation.catalogEntryId, installation])
-    );
-    return draft.mcpIds.map((id) => {
-      const installation = effective.get(id);
-      if (
-        installation === undefined ||
-        (installation.runtime.transport === 'HTTP' && draft.networkMode !== 'UNRESTRICTED')
-      )
-        throw new Error('CONVERSATION_TEMPLATE_MCP_INVALID');
-      return {
-        id: installation.catalogEntryId,
-        serverName: installation.serverName,
-        displayName: installation.displayName,
-        version: installation.version,
-        origin: installation.targetKind,
-        transport: installation.runtime.transport,
-        runtime: installation.runtime,
-        configuration: installation.configuration
-      };
-    });
   }
 
   private assertLocalDraft(raw: unknown): asserts raw is ConversationTemplateDraft {

@@ -85,8 +85,8 @@ export class ConversationTemplatePublisher {
         return connection.execute<ResultSetHeader>(
           `INSERT IGNORE INTO conversation_template_publish_jobs
          (id,template_id,source_node_id,source_workspace_id,draft_revision,stage,status,version_id,
-          error_code,error_summary,requested_by_user_id,created_at,updated_at)
-         VALUES (?,?,?,?,?,'VALIDATING','QUEUED',NULL,NULL,NULL,?,?,?)`,
+          error_code,error_summary,requested_by_user_id,created_at,updated_at,connector_ids)
+         VALUES (?,?,?,?,?,'VALIDATING','QUEUED',NULL,NULL,NULL,?,?,?,?)`,
           [
             input.data.requestId,
             templateId,
@@ -95,7 +95,8 @@ export class ConversationTemplatePublisher {
             input.data.draftRevision,
             actorUserId,
             createdAt,
-            createdAt
+            createdAt,
+            JSON.stringify(draft.connectorIds)
           ]
         );
       });

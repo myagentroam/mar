@@ -217,7 +217,7 @@ Configure parameters and credentials using the fields provided by the page. Writ
 
 In Node or Workspace details, choose **Inherit**, **On**, or **Off** for each instance you can manage and use. Workspace inherits the Node setting. These target overrides do not change instance parameters or grants. The page shows the effective status, its source, and Node synchronization status. Shared targets omit personal rows, but your personal image generation default can still take precedence over organization defaults. Shadowed instances and versions awaiting review are not active even if switched on. An explicit off can override a default-on setting; a disabled, unauthorized, incompatible, or unsynchronized connector remains unavailable.
 
-Run preparation resolves connectors by user authorization, target scope, and overrides. Workspace settings take precedence over node settings, then defaults. Within the highest enabled layer, a personal instance wins over an organization instance, and a child organization wins over its ancestors. If unrelated organizations still tie, the instance with the lowest organization ID wins. Other enabled instances appear as **Shadowed**. Custom connectors compete by manifest ID and never replace built-ins. An unavailable connector or failed tool call never falls back to another owner, provider, or API; other available connectors and text tasks can continue. The built-in `imagegen` Skill guides image generation and editing, which the Agent performs only when requested or explicitly authorized.
+Run preparation resolves connectors by user authorization, target scope, and overrides. Workspace settings take precedence over node settings, then defaults. Within the highest enabled layer, a personal instance wins over an organization instance, and a child organization wins over its ancestors. If unrelated organizations still tie, the instance with the lowest organization ID wins. Other enabled instances appear as **Shadowed**. Custom connectors compete by manifest ID and never replace built-ins. An unavailable connector or failed tool call never falls back to another owner, provider, or API; other available connectors and text tasks can continue. The built-in `cr-imagegen-imagegen` Skill guides image generation and editing, which the Agent performs only when requested or explicitly authorized.
 
 Each call generates or edits one still PNG. GIF generation and editing are not supported; previously saved GIFs remain viewable. OpenAI can request a transparent background when the selected model supports it.
 
@@ -225,6 +225,8 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 <a id="custom-connector-development"></a>
 
 ### Custom connector development and publishing
+
+The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its optional root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. Custom packages without configuration or credential bindings can declare `["RUN", "HOSTED"]` to support [conversation templates](../administration/conversation-templates.md).
 
 In **Connectors → New**, choose **Custom connector** and an owner, select a ZIP package and click **Create**. Configuration opens after installation. If the version has changed, review the current version and open **Edit** manually. Canceling leaves the instance disabled for later configuration. **Update version** replaces the package without changing its owner.
 
@@ -241,7 +243,7 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "scripts": [{ "name": "custom-hello", "file": "scripts/hello.sh" }]
+  "scripts": [{ "name": "hello-check", "file": "scripts/hello.sh" }]
 }
 ```
 
@@ -256,7 +258,7 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 
 Uploads default to personal ownership. Append `?organizationId=17` to the POST URL for an organization you manage, substituting its ID. To update, increase the three-part numeric version, rebuild the ZIP and run `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"` using the instance ID from the receipt or list. Upload publishes immediately. Updates replace only the package, preserving settings, credentials, grants and target overrides. Incompatible configuration contracts are rejected. If credentials or active targets exist, sign in and trust the reviewed version without re-entering credentials. With the same key, GET `/api/connectors/instances` for the revision and PATCH `/api/connectors/instances/:id` with `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}` using current values. Omit credentials to keep them. Neither credentials nor proxies are returned. DELETE `/api/connectors/instances/:id` with `{"expectedRevision":1}` to remove the instance, its custom package, grants and overrides. Review the source and scripts, configure and allow use, explicitly enable on a Node or workspace, then wait for sync. Upload does not imply activation. Only regular root sessions can use these packages.
 
-Limit ZIPs to 2 MiB, 128 entries and 4 MiB expanded. Include only the manifest and declared files. Prefix script and skill names with `custom-`. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias. Use the command handle (here `NODE_CONNECTOR_CUSTOM_HELLO_HANDLE`) as Bearer for GET `/config` and `/credentials/<name>` at `NODE_CONNECTOR_ENDPOINT`. Other commands in the same execution may read raw values. Enable only trusted code.
+Both the ZIP and its expanded contents are limited to 10 MiB each, with up to 1,024 files. Keep the manifest at the root. You can include README, LICENSE, references and scripts. Commands and Skills need no fixed prefix. Only declared scripts register as commands. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias. Use the command handle (here `NODE_CONNECTOR_HELLO_CHECK_HANDLE`) as Bearer for GET `/config` and `/credentials/<name>` at `NODE_CONNECTOR_ENDPOINT`. Other commands in the same execution may read raw values. Enable only trusted code.
 
 ## Code Mode tool orchestration
 

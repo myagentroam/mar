@@ -52,6 +52,11 @@ describe('built-in connector artifacts', () => {
       expect(bytes.byteLength).toBe(descriptor.size);
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(descriptor.contentHash);
       const archive = connectorArchiveSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')));
+      expect(result!.manifest.description).toBeTruthy();
+      expect(result!.manifest.setup).toBe(true);
+      expect(archive.files.map((f) => f.path)).toEqual(
+        expect.arrayContaining(['SKILL.md', `skills/${descriptor.id}/SKILL.md`])
+      );
       expect(archive.files[0]?.path).toBe('connector.json');
       expect(JSON.parse(Buffer.from(archive.files[0]!.content, 'base64').toString('utf8'))).toEqual(
         result!.manifest

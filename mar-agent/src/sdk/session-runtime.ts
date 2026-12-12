@@ -152,7 +152,7 @@ export class SessionRuntime {
     });
   }
 
-  pendingSkillContext(): ReadonlyMap<string, string> {
+  pendingSkillContext(): Map<string, string> {
     return new Map(this.#pendingSkillContext);
   }
 

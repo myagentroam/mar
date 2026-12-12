@@ -90,7 +90,7 @@ export const modelManagementEnUS = {
     connectorUpdate: 'Update version',
     connectorUploaded:
       'Package published. Review its configuration and enable it on the intended target.',
-    connectorUploadHint: 'ZIP files only, up to 2 MiB.',
+    connectorUploadHint: 'ZIP files only, up to 10 MiB.',
     connectorGuide: 'Custom connector development guide',
     connectorCapabilities: 'Capabilities',
     connectorVersionChanged:

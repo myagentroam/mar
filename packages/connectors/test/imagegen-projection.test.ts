@@ -29,12 +29,17 @@ function configuration() {
   };
 }
 describe('OPENAI_API image generation', () => {
-  it.each(['CODEX', 'OPENAI_API'])(
-    'only exposes selected %s tool and skill to a text-only model',
-    async (provider) => {
+  it.each(
+    ['CODEX', 'OPENAI_API'].flatMap((provider) =>
+      [false, true].map((codeMode) => ({ provider, codeMode }))
+    )
+  )(
+    'only exposes selected $provider tool and skill to a text-only model with Code Mode=$codeMode',
+    async ({ provider, codeMode }) => {
       const home = await mkdtemp(join(tmpdir(), 'image-skills-'));
       try {
         const image = { ...configuration(), provider };
+        let codeCatalog = '';
         let system = '';
         let catalog: string | undefined;
         let toolNames: string[] = [];
@@ -51,18 +56,38 @@ describe('OPENAI_API image generation', () => {
           outputCapabilities: ['TEXT'] as ['TEXT'],
           reasoningEfforts: [],
           titleGeneration: false,
-          codeMode: false,
+          codeMode,
           hostedWebSearch: false,
           enabled: true
         };
         const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
-        host.bindExecutionExtensions(
-          createImageGenerationExtensions({
-            configuration: image,
-            homeDirectory: home,
-            host: () => host
-          })
-        );
+        const extensions = createImageGenerationExtensions({
+          configuration: image,
+          homeDirectory: home,
+          host: () => host
+        });
+        host.bindExecutionExtensions({
+          ...extensions,
+          skills: [],
+          skillCatalogs: [
+            {
+              source: 'imagegen',
+              revision: 'test-image',
+              files: [
+                {
+                  name: 'cr-imagegen-imagegen',
+                  boundary: join(import.meta.dirname, '../src/imagegen'),
+                  path: join(import.meta.dirname, '../src/imagegen/skills/imagegen/SKILL.md')
+                }
+              ],
+              describe: ({ skills, tools }) =>
+                [
+                  ...Array.from(skills, ([name, text]) => 'Skill ' + name + ': ' + text),
+                  ...Array.from(tools, ([name, text]) => 'Tool ' + name + ': ' + text)
+                ].join('\n')
+            }
+          ]
+        });
         const agent = await createMarAgent(
           {
             mode: 'normal',
@@ -74,6 +99,7 @@ describe('OPENAI_API image generation', () => {
             async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
               system = request.system;
               catalog = skillCatalog(request);
+              codeCatalog = request.tools.find((t) => t.name === 'code_exec')?.description ?? '';
               toolNames = request.tools.map((t) => t.name);
               yield { type: 'text.completed', itemId: 'answer', text: 'Ready' };
               yield { type: 'completed', reason: 'completed' };
@@ -83,9 +109,12 @@ describe('OPENAI_API image generation', () => {
         try {
           const session = await agent.createSession({ workspace: home });
           await session.run({ prompt: 'List image tools' }).result();
-          expect(toolNames.filter((name) => name.endsWith('_imagegen'))).toEqual([
-            'openai_imagegen'
-          ]);
+          expect(toolNames.filter((name) => name.endsWith('_imagegen'))).toEqual(
+            codeMode ? [] : ['openai_imagegen']
+          );
+          expect(codeCatalog.includes('"name":"openai_imagegen"')).toBe(codeMode);
+          expect(catalog).toContain('Tool openai_imagegen:');
+          expect(catalog).toContain('Skill cr-imagegen-imagegen:');
           expect(system).not.toContain('Guidance for generating or editing one still PNG');
           expect(catalog).toContain('imagegen');
           expect(catalog).not.toMatch(/openai-imagegen/u);

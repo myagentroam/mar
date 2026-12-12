@@ -51,7 +51,7 @@ export function imageGenerationTool(input: {
     allowedCallers: ['direct', 'programmatic'],
     parallelSafety: 'safe',
     description: [
-      `Generate or edit one still PNG only when requested or explicitly authorized. First call skill_load({name:"${IMAGEGEN_SKILL_NAME}"}); reuse it while in context.`,
+      `Generate or edit one still PNG only when requested or explicitly authorized. First call skill_load({name:"cr-imagegen-${IMAGEGEN_SKILL_NAME}"}); reuse it while in context.`,
       'Omit both selectors for generation without references; otherwise use absolute referenced_image_paths OR the smallest sufficient num_last_images_to_include from this Execution. Returns a managed file path, not inspected pixels.',
       'Follow the current schema and output limits, even if older image guidance in the conversation differs.',
       ...Object.entries(optionalControls)

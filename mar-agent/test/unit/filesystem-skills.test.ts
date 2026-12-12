@@ -91,6 +91,33 @@ describe('Filesystem Skill catalog metadata', () => {
     expect(await loadAgentSkill(skill)).toContain(content);
   });
 
+  it('allows bounded Host metadata on a full file without relaxing ordinary file limits or truncating', async () => {
+    const body = 'x'.repeat(64 * 1024 - 4) + 'TAIL';
+    const text = '---\nname: packaged\ndescription: Document guide\n---\n' + body;
+    const paths = await fixture(text);
+    const path = join(paths.home, '.agents', 'skills', 'review', 'SKILL.md');
+    const read = () =>
+      loadAgentInstructions({
+        ...paths,
+        skillCatalogs: [
+          {
+            source: 'package',
+            revision: 'one',
+            files: [{ name: 'packaged', path, boundary: paths.home }],
+            describe: ({ skills }) => skills.get('packaged') ?? ''
+          }
+        ]
+      });
+    const result = await read();
+    expect(result.skills.has('review')).toBe(false);
+    expect(result.skillCatalog).toBe('Document guide');
+    const skill = result.skills.get('packaged')!;
+    expect((await loadAgentSkill(skill)).includes('TAIL')).toBe(true);
+    await writeFile(path, 'x'.repeat(65 * 1024 + 1));
+    expect((await read()).skills.size).toBe(0);
+    expect(await loadAgentSkill(skill)).toBe('');
+  });
+
   it('keeps file overrides and Host Skill metadata on their existing paths', async () => {
     const paths = await fixture('---\ndescription: |\n  User review\n---\nUser guidance');
     const load = async () => 'Host guidance';

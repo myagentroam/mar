@@ -2,20 +2,20 @@ import { parseManagementPage } from './management-page-service.js';
 import type { ManagementPage } from '@myagentroam/protocol';
 import { listAvailableConversationTemplates } from './hosted-conversation-template-client.js';
 import {
+  conversationTemplateConnectorOptionSchema,
   conversationTemplateDraftSchema,
   conversationTemplateModelReferenceSchema,
   conversationTemplatePublishJobSchema,
   conversationTemplateSourceInspectionSchema,
   conversationTemplateSummarySchema,
   conversationTemplateVersionSchema,
-  mcpTargetInspectionSchema,
   type ConversationTemplateDraft,
+  type ConversationTemplateConnectorOption as ProtocolConversationTemplateConnectorOption,
   type ConversationTemplateModelReference,
   type ConversationTemplatePublishJob,
   type ConversationTemplateSourceInspection,
   type ConversationTemplateSummary,
-  type ConversationTemplateVersion,
-  type McpTargetInspection
+  type ConversationTemplateVersion
 } from '@myagentroam/protocol';
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -31,7 +31,7 @@ export interface ConversationTemplateDetail {
   readonly versions: readonly ConversationTemplateVersion[];
 }
 
-export type ConversationTemplateMcpOption = McpTargetInspection['installations'][number];
+export type ConversationTemplateConnectorOption = ProtocolConversationTemplateConnectorOption;
 export type ConversationTemplateModelOption = ConversationTemplateModelReference;
 
 export interface ConversationTemplateDraftInput {
@@ -42,7 +42,7 @@ export interface ConversationTemplateDraftInput {
   readonly icon?: unknown;
   readonly allowedModels?: unknown;
   readonly defaultModelId?: unknown;
-  readonly mcpIds?: unknown;
+  readonly connectorIds?: unknown;
   readonly networkMode?: unknown;
   readonly quotas?: unknown;
   readonly draftRevision?: unknown;
@@ -63,10 +63,10 @@ export interface ConversationTemplateService {
     sortOrder?: string
   ): Promise<ManagementPage<AdminConversationTemplateSummary>>;
   listModelOptions(nodeId: string): Promise<readonly ConversationTemplateModelOption[]>;
-  listMcpOptions(
+  listConnectorOptions(
     nodeId: string,
     workspaceId: string
-  ): Promise<readonly ConversationTemplateMcpOption[]>;
+  ): Promise<readonly ConversationTemplateConnectorOption[]>;
   detail(templateId: string): Promise<ConversationTemplateDetail>;
   create(input: ConversationTemplateDraftInput): Promise<{
     readonly template: ConversationTemplateSummary;
@@ -111,7 +111,7 @@ const ERROR_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   CONVERSATION_TEMPLATE_SOURCE_IMMUTABLE: 'conversationTemplates.errorSourceImmutable',
   CONVERSATION_TEMPLATE_RESERVED_PATH: 'conversationTemplates.errorReservedPath',
   CONVERSATION_TEMPLATE_MODEL_INVALID: 'conversationTemplates.errorModelInvalid',
-  CONVERSATION_TEMPLATE_MCP_INVALID: 'conversationTemplates.errorMcpInvalid',
+  CONVERSATION_TEMPLATE_CONNECTOR_INVALID: 'conversationTemplates.errorConnectorInvalid',
   CONVERSATION_TEMPLATE_HOST_NODE_INVALID: 'conversationTemplates.errorHostNodeInvalid',
   CONVERSATION_TEMPLATE_GRANT_SCOPE_INVALID: 'conversationTemplates.errorGrantScopeInvalid',
   CONVERSATION_TEMPLATE_IN_USE: 'conversationTemplates.errorInUse',
@@ -133,7 +133,7 @@ const DRAFT_INPUT_KEYS = [
   'icon',
   'allowedModels',
   'defaultModelId',
-  'mcpIds',
+  'connectorIds',
   'networkMode',
   'quotas'
 ] as const;
@@ -240,21 +240,24 @@ export function createConversationTemplateService(request: Request): Conversatio
     return models;
   }
 
-  async function listMcpOptions(
+  async function listConnectorOptions(
     nodeId: string,
     workspaceId: string
-  ): Promise<readonly ConversationTemplateMcpOption[]> {
-    const query = new URLSearchParams({ nodeId: identifier(nodeId) });
-    const inspection = parseResponse(
-      mcpTargetInspectionSchema,
-      await request<unknown>(`/api/workspaces/${segment(workspaceId)}/mcps?${query}`)
+  ): Promise<readonly ConversationTemplateConnectorOption[]> {
+    const query = new URLSearchParams({
+      nodeId: identifier(nodeId),
+      workspaceId: identifier(workspaceId)
+    });
+    const body = exactRecord(
+      await request<unknown>(`/api/admin/conversation-templates/connector-options?${query}`),
+      ['connectors']
     );
-    return inspection.installations.filter(
-      (installation) =>
-        installation.enabled &&
-        installation.status !== 'INVALID' &&
-        installation.status !== 'UNAVAILABLE'
+    const connectors = array(body['connectors']).map((connector) =>
+      parseResponse(conversationTemplateConnectorOptionSchema, connector)
     );
+    if (new Set(connectors.map((connector) => connector.id)).size !== connectors.length)
+      invalidResponse();
+    return connectors;
   }
 
   async function detail(templateId: string): Promise<ConversationTemplateDetail> {
@@ -345,7 +348,7 @@ export function createConversationTemplateService(request: Request): Conversatio
     listAdmin,
     listAdminPage,
     listModelOptions,
-    listMcpOptions,
+    listConnectorOptions,
     detail,
     create,
     update,

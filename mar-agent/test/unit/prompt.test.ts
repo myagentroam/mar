@@ -359,7 +359,7 @@ describe('system prompt', () => {
     expect(normalized).not.toContain('resolve pending work needed for this task');
     expect(normalized).not.toContain('terminal caches need no cleanup');
     expect(normalized).not.toContain('# output and communication style');
-    expect(MAR_AGENT_PROMPT_VERSION).toBe('1.89');
+    expect(MAR_AGENT_PROMPT_VERSION).toBe('1.90');
   });
 
   it('adds the default tool-call preference as an SDK instruction outside the fixed prefix', () => {

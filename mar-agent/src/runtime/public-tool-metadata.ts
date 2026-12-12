@@ -89,7 +89,7 @@ export function publicToolMetadata(
     };
   if ((toolName === 'skill_load' || toolName === 'skill') && typeof value.name === 'string')
     return {
-      name: value.name.slice(0, 128),
+      name: value.name.slice(0, 196),
       ...(text('description', 2000) === undefined
         ? {}
         : { description: text('description', 2000)! }),

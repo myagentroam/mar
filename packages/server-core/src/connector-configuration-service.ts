@@ -33,6 +33,8 @@ export interface ConnectorBindingSelection {
 }
 
 export interface ConnectorSelection {
+  readonly displayName?: string;
+  readonly sourceId?: string;
   readonly descriptor?: ConnectorPackage;
   readonly packageId: string;
   readonly version: string;
@@ -511,11 +513,7 @@ export class ConnectorConfigurationService {
   }
 
   async selectForExecution(scope: ConnectorExecutionScope): Promise<ConnectorSelection[]> {
-    const { winners } = await this.#sources(
-      scope.userId,
-      scope.scene === 'HOSTED' ? undefined : scope,
-      scope.scene
-    );
+    const { winners } = await this.#sources(scope.userId, scope, scope.scene);
     const selected: ConnectorSelection[] = [];
     for (const item of winners) {
       const packageId = item.packageId;
@@ -540,8 +538,10 @@ export class ConnectorConfigurationService {
         )
       );
       selected.push({
+        displayName: manifest.name,
         ...(item.upload ? { descriptor: item.upload.descriptor } : {}),
         packageId,
+        ...(item.upload ? { sourceId: item.upload.sourceId } : {}),
         version: manifest.version,
         configVersion: manifest.configVersion,
         instanceId: item.id,
@@ -940,12 +940,13 @@ export function connectorTemplateFromManifest(manifest: ConnectorManifest): Conn
   return {
     id: manifest.id,
     name: manifest.name,
+    ...(manifest.description ? { description: manifest.description } : {}),
     version: manifest.version,
     configVersion: manifest.configVersion,
     ...(manifest.configSchema ? { configSchema: manifest.configSchema } : {}),
     scenes: manifest.scenes,
     capabilities: [
-      ...(manifest.skills?.length ? ['SKILL' as const] : []),
+      ...(manifest.setup || manifest.skills?.length ? ['SKILL' as const] : []),
       ...(manifest.tools?.length ? ['TOOL' as const] : []),
       ...(manifest.scripts?.length ? ['SCRIPT' as const] : [])
     ]

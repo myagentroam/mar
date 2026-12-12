@@ -83,7 +83,7 @@ export const modelManagementZhCN = {
     connectorChoose: '选择文件',
     connectorUpdate: '更新版本',
     connectorUploaded: '安装包已发布，请检查配置并在目标上启用。',
-    connectorUploadHint: '支持 ZIP 格式，最大 2 MiB。',
+    connectorUploadHint: '支持 ZIP 格式，最大 10 MiB。',
     connectorGuide: '自定义连接器开发指南',
     connectorCapabilities: '能力',
     connectorVersionChanged: '安装后版本已变更，请核对当前版本后再编辑。',

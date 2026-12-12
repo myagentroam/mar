@@ -386,7 +386,7 @@ function nullableWorldStateString(value: unknown): string | undefined | null {
 }
 
 const pendingSkillsSchema = z
-  .array(z.tuple([z.string().min(1).max(128), z.string().min(1)]))
+  .array(z.tuple([z.string().min(1).max(196), z.string().min(1)]))
   .max(MAX_LOADED_SKILLS);
 
 /** Pending loads have no history anchor and survive a Compact/GC generation change. */

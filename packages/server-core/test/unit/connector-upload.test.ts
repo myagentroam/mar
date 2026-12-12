@@ -102,14 +102,71 @@ describe('custom connector boundary', () => {
     { entry: 'scripts/hello.sh' },
     { tools: ['exec'] },
     { scenes: ['PLAN'] },
+    { sourceId: 'spoofed' },
+    { scenes: ['RUN', 'HOSTED'], credentials: {} },
     { id: 'imagegen' },
-    { scripts: [{ name: 'git', file: file[0] }] },
+    { scripts: [{ name: 'git', file: 'scripts/missing' }] },
+    {
+      scripts: [
+        { name: 'hello-world', file: file[0] },
+        { name: 'hello_world', file: file[0] }
+      ]
+    },
+    { skills: [{ name: 'missing' }] },
     { credentials: { x: { type: 'CODEX_OAUTH', field: 'x' } } }
   ])('rejects unsafe manifest %j', (input) => {
     expect(() => prepareUpload(bundle(input), 'custom-id')).toThrow('CONNECTOR_UPLOAD_INVALID');
   });
-  it('rejects undeclared, duplicate, escaping, malformed and oversized members', () => {
-    for (const path of ['scripts/extra.sh', '../evil', 'scripts/HELLO.sh', file[0]])
+  it('discovers complete standard skills and preserves resources without registering commands', () => {
+    const assets: [string, string][] = [
+      ['SKILL.md', 'Setup'],
+      ['README.md', 'Info'],
+      ['requirements.txt', 'lib'],
+      ['skills/pdf/SKILL.md', 'PDF'],
+      ['skills/pdf/LICENSE', 'terms'],
+      ['skills/pdf/FORMS.md', 'forms'],
+      ['skills/pdf/scripts/helper.py', 'pass'],
+      ['skills/pdf/references/表格 1 (2).md', 'example'],
+      ['scripts/extra.sh', 'echo ok']
+    ];
+    for (let i = 0; i < 150; i++) assets.push([`skills/pdf/assets/${i}.txt`, '']);
+    const result = prepareUpload(
+      bundle({ description: 'Document tools', scripts: undefined }, assets),
+      'custom-id'
+    );
+    expect(result.manifest.skills).toEqual([{ name: 'pdf', requiredTools: [] }]);
+    expect(result.manifest.scripts).toBeUndefined();
+    expect(JSON.parse(result.archive.toString()).files).toEqual(
+      expect.arrayContaining(
+        assets.map(([path, text]) => ({ path, content: Buffer.from(text).toString('base64') }))
+      )
+    );
+    expect(
+      prepareUpload(
+        bundle({ scripts: [{ name: 'pdf', file: file[0] }], skills: [{ name: 'pdf' }] }, assets),
+        'custom-id'
+      ).manifest.scripts?.[0]?.name
+    ).toBe('pdf');
+  });
+  it('indexes the source identity for hosted install copies and rejects undeclared replacements', () => {
+    const files: [string, string][] = [['skills/pdf/SKILL.md', 'PDF']];
+    const pkg = prepareUpload(bundle({ scenes: ['RUN', 'HOSTED'] }, files), 'custom-abc');
+    expect(pkg.manifest.sourceId).toBe('demo');
+    expect(() =>
+      prepareUpload(bundle({ skills: [{ name: 'missing' }] }, files), 'custom-abc')
+    ).toThrow();
+  });
+  it('rejects duplicate, escaping, malformed and oversized members', () => {
+    for (const path of [
+      'scripts/hello.sh/file',
+      '../evil',
+      'skills/pdf/../file',
+      'scripts/HELLO.sh',
+      '.connector-install.json',
+      'scripts/CON.txt',
+      '/abs',
+      file[0]
+    ])
       expect(() => prepareUpload(bundle({}, [[path, 'bad']]), 'custom-id')).toThrow(
         'CONNECTOR_UPLOAD_INVALID'
       );
@@ -117,7 +174,7 @@ describe('custom connector boundary', () => {
       'CONNECTOR_UPLOAD_INVALID'
     );
     expect(() =>
-      prepareUpload(bundle({}, [['huge', 'x'.repeat(4 * 1024 * 1024)]]), 'custom-id')
+      prepareUpload(bundle({}, [['huge', 'x'.repeat(10 * 1024 * 1024)]]), 'custom-id')
     ).toThrow('CONNECTOR_UPLOAD_INVALID');
   });
 });

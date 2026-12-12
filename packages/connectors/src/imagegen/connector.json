@@ -1,13 +1,13 @@
 {
   "id": "imagegen",
   "name": "connectors.imagegen.name",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "entry": "entry.mjs",
   "scenes": ["RUN", "PLAN", "HOSTED"],
-  "tools": ["openai_imagegen"],
+  "tools": [{ "name": "openai_imagegen", "exposure": "direct" }],
   "skills": [
     {
       "name": "imagegen",
@@ -92,5 +92,6 @@
         }
       }
     ]
-  }
+  },
+  "description": "Generate and edit still images with OpenAI API or Codex OAuth."
 }

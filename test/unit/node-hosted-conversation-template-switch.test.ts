@@ -122,7 +122,7 @@ describe('Node hosted conversation template switch', () => {
     }
   });
 
-  it('uses the new template instructions, network policy and MCP on the original Session', async () => {
+  it('uses the new template instructions and network policy without executing legacy MCP on the original Session', async () => {
     const f = await fixture();
     await seedVersion(
       f,
@@ -131,7 +131,7 @@ describe('Node hosted conversation template switch', () => {
       {
         ...f.target,
         networkMode: 'UNRESTRICTED',
-        mcpIds: ['public-mcp']
+        connectorIds: []
       },
       'AVAILABLE',
       [
@@ -166,16 +166,8 @@ describe('Node hosted conversation template switch', () => {
       expect(await readFile(join(run.workspaceDirectory, 'instructions.md'), 'utf8')).toBe(
         'version-2'
       );
-      expect(run.systemInstruction).toContain('published remote HTTP MCP may access networks');
       expect(run.webAccess).toBe(true);
-      expect(run.mcpServers).toEqual([
-        expect.objectContaining({
-          name: 'public-tools',
-          transport: 'HTTP',
-          url: 'https://mcp.example.test/tools',
-          authorizationIdentity: 'user:7'
-        })
-      ]);
+      expect(run).not.toHaveProperty('mcpServers');
     } finally {
       for (const pending of f.pendingRuns) {
         pending.handle.cancel.mockImplementation(() => {

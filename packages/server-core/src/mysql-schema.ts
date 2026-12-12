@@ -339,7 +339,10 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL,
   ...AUTOMATION_SCHEMA,
   ...connectorSchema,
-  ...apiSchema
+  ...apiSchema,
+  conversation_template_publish_jobs: CORE_MYSQL_SCHEMA_V19[
+    'conversation_template_publish_jobs'
+  ]!.replace('  PRIMARY KEY', '  `connector_ids` json DEFAULT NULL,\n  PRIMARY KEY')
 });
 
 export async function validateCoreMysqlBaseline(
@@ -1154,6 +1157,25 @@ export const CORE_MYSQL_MIGRATIONS = [
       for (const ddl of Object.values(apiSchema))
         await connection.execute(ddl.replace('CREATE TABLE', 'CREATE TABLE IF NOT EXISTS'));
       await validateMysqlSchema(connection, apiSchema);
+    }
+  },
+  {
+    version: 54,
+    name: 'template_connector_associations',
+    checksum: createHash('sha256')
+      .update('template_connector_associations:connector_ids:json:nullable:v1')
+      .digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [columns] = (await connection.execute(
+        `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_template_publish_jobs' AND COLUMN_NAME='connector_ids'`
+      )) as [readonly unknown[], unknown];
+      if (!columns.length)
+        await connection.execute(
+          'ALTER TABLE conversation_template_publish_jobs ADD COLUMN connector_ids JSON DEFAULT NULL'
+        );
+      await validateMysqlSchema(connection, {
+        conversation_template_publish_jobs: CORE_MYSQL_SCHEMA['conversation_template_publish_jobs']!
+      });
     }
   }
 ] as const;

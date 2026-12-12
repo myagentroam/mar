@@ -360,7 +360,7 @@ async function seedVersion(database: NodeDatabase, store: HostedConversationStor
       description: 'Research template',
       allowedModels: [{ modelId: 'model-1', name: 'Model One' }],
       defaultModelId: 'model-1',
-      mcpIds: [],
+      connectorIds: [],
       networkMode: 'NONE',
       quotas: {
         maxStorageBytes: 1_000_000,

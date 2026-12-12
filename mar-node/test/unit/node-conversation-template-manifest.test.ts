@@ -22,6 +22,8 @@ const mcp = manifest.mcpServers[0]!;
 
 describe('template version manifest format', () => {
   it('preserves the original JSON and all three known hashes without sorting', () => {
+    expect(manifest.draft.connectorIds).toEqual([]);
+    expect(manifest.mcpServers).toHaveLength(1);
     expect(templateManifestHash(manifestText)).toBe(
       '888eabbe6c7987c1bb446b6e67098047865dab96bb802602f8d60417bc4ed029'
     );
@@ -51,6 +53,14 @@ describe('template version manifest format', () => {
 
   it.each([
     ['schema', { schemaVersion: 1 }],
+    ['unknown schema', { schemaVersion: 4 }],
+    ['v3 with legacy snapshot', { schemaVersion: 3 }],
+    ['v2 with connector associations', { draft: { ...manifest.draft, connectorIds: ['office'] } }],
+    [
+      'v2 with duplicate MCP IDs',
+      { draft: { ...JSON.parse(manifestText).draft, mcpIds: ['a', 'a'] } }
+    ],
+    ['v2 with malformed MCP IDs', { draft: { ...JSON.parse(manifestText).draft, mcpIds: [null] } }],
     ['draft', { draft: {} }],
     ['relative source', { sourceWorkspacePath: 'projects/template' }],
     ['noncanonical source', { sourceWorkspacePath: '/projects/../template' }],

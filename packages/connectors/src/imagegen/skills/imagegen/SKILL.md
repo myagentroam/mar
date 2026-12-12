@@ -1,3 +1,8 @@
+---
+name: imagegen
+description: Generate or edit requested images using references and output controls.
+---
+
 ## Working with images
 
 Use the image generation tool available in this Execution only for image generation or editing the user requests or explicitly authorizes. Loading this skill is not authorization to add visuals.
