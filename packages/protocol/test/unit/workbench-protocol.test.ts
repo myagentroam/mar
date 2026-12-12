@@ -448,6 +448,8 @@ describe('Workbench protocol contracts', () => {
 
   it('accepts independent transient performance metrics and rejects invalid facts', () => {
     for (const metrics of [
+      { lastVisibleResponseAt: null },
+      { lastVisibleResponseAt: 123 },
       { latencyMs: 0 },
       { tokensPerSecond: 0 },
       { usage: { inputTokens: '24000', outputTokens: '1280', cacheReadTokens: '19200' } },
@@ -457,6 +459,8 @@ describe('Workbench protocol contracts', () => {
       expect(runPerformanceSchema.safeParse({ runId: 'run', ...metrics }).success).toBe(true);
     for (const metrics of [
       {},
+      { lastVisibleResponseAt: -1 },
+      { lastVisibleResponseAt: 1.5 },
       { latencyMs: -1 },
       { latencyMs: 1.5 },
       { ttftMs: 0 },

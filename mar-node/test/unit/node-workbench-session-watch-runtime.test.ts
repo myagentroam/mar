@@ -468,9 +468,11 @@ describe('Node Workbench external session observation', () => {
         latencyMs: 80,
         tokensPerSecond: 42
       });
+      internals.runEventService.emit(execution.id, 'text.delta', { text: 'hello' });
       internals.runEventService.emit(execution.id, 'run.performance', { latencyMs: 70 });
       expect((await subscribe('return')).payload.performance).toEqual({
         runId: run.id,
+        lastVisibleResponseAt: expect.any(Number),
         latencyMs: 70,
         tokensPerSecond: 42
       });
@@ -1642,17 +1644,7 @@ describe('Node Workbench external session observation', () => {
         }>;
         emitWorkbenchEvent(type: string, payload: unknown): void;
         send(type: string, payload: unknown): void;
-        sessionContextService: {
-          read(session: NodeAgentSession): Promise<{
-            context: {
-              model: string;
-              usedTokens: number;
-              maxTokens: number;
-              percentage: number;
-            } | null;
-            pending: boolean;
-          }>;
-        };
+        runners: import('../../src/runner/runner-registry.js').RunnerRegistry;
         nativeSessionWatchService: {
           entry(sessionId: string): { readonly expiresAt: number } | undefined;
           readonly size: number;
@@ -1669,10 +1661,14 @@ describe('Node Workbench external session observation', () => {
         turns: [],
         nextCursor: null
       });
-      const readContext = vi.spyOn(internals.sessionContextService, 'read').mockResolvedValue({
-        context: { model: 'gpt-5.6-sol', usedTokens: 42_000, maxTokens: 200_000, percentage: 21 },
-        pending: false
-      });
+      // Watch refreshes read usage from the Runner, independently of direct context requests.
+      const readContext = vi
+        .spyOn(internals.runners.require('codex'), 'readContextUsage')
+        .mockResolvedValue({
+          model: 'gpt-5.6-sol',
+          usedTokens: 42_000,
+          maxTokens: 200_000
+        });
       internals.emitWorkbenchEvent = vi.fn();
       const send = vi.spyOn(internals, 'send');
 

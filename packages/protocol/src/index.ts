@@ -1897,12 +1897,14 @@ export const runPerformanceUsageSchema = z
 export const runPerformanceSchema = z
   .object({
     runId: z.string().min(1).max(128),
+    lastVisibleResponseAt: nonnegativeSafeIntegerSchema.nullable().optional(),
     latencyMs: z.number().int().nonnegative().optional(),
     tokensPerSecond: z.number().finite().nonnegative().optional(),
     usage: runPerformanceUsageSchema.optional()
   })
   .refine(
     (value) =>
+      value.lastVisibleResponseAt !== undefined ||
       value.latencyMs !== undefined ||
       value.tokensPerSecond !== undefined ||
       value.usage !== undefined

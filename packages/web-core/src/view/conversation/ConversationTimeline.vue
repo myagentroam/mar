@@ -88,6 +88,7 @@ import { userInputOtherAnswerId } from '../../service/conversation-user-input-se
 import { absoluteMessageTime } from '../../util/conversation-presentation.js';
 import type { AgentRun } from '../../model/workbench.js';
 import {
+  conversationActivityState,
   completedStepDuration,
   completedConversationDurations
 } from '../../util/conversation-activity.js';
@@ -664,6 +665,16 @@ const performanceBlockId = computed(
       .at(-1)?.id
 );
 
+// The most recent process can already be sealed while the Run streams a reply.
+const responseSince = computed(() => {
+  const performance = props.performance;
+  if (!synchronized.value || performance?.lastVisibleResponseAt === undefined) return;
+  const run = props.runs?.find((candidate) => candidate.id === performance.runId);
+  if (run?.status !== 'RUNNING' || conversationActivityState(run, props.turns) !== 'running')
+    return;
+  return performance.lastVisibleResponseAt ?? run.startedAt ?? undefined;
+});
+
 function stepDuration(item: ConversationItem): string | undefined {
   const duration = completedStepDuration(item);
   return duration === undefined
@@ -697,6 +708,7 @@ function stepDuration(item: ConversationItem): string | undefined {
       :synchronized="synchronized"
       :retain-known-activity="retainKnownActivity"
       :performance="block.id === performanceBlockId ? performance : undefined"
+      :response-since="block.id === performanceBlockId ? responseSince : undefined"
       :history-hit-id="
         historyAnchor &&
         block.entries.some(({ turn, displayItem }) =>

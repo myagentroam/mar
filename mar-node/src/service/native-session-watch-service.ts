@@ -549,6 +549,9 @@ export class NativeSessionWatchService {
             payload: {
               sessionId: lease.sessionId,
               segments: [segment],
+              ...(payload.visibleResponse === undefined
+                ? {}
+                : { visibleResponse: payload.visibleResponse }),
               ...(payload.progress === undefined ? {} : { progress: payload.progress })
             }
           };

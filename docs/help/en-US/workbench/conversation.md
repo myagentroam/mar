@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # Conversations, Tools, and Notifications
@@ -104,6 +104,8 @@ Rolling back a steer message added during a MAR Agent run preserves ordinary mes
 ## Live performance
 
 A session segment heading shows available **Latency** and **TPS** after its duration. Hover, focus, or tap the trailing **Info** icon for details; there is no separate bottom-right entry or message-card Info. Labels remain English in both interface languages, separated by `·`: the first line contains `Latency` and `TPS`; the second contains `Input`, `Output`, and `Cache Hit Rate`. All four Agents report usage for one model request, not a turn or session total. Input includes cached tokens. Cache Hit Rate is that request’s cache-read tokens divided by total input, shown to one decimal place. The second line appears when usage arrives. Unknown fields show `—`, not confirmed zero; known zero input shows a 0.0% hit rate.
+
+While a Run is active, `Last Visible Response` shows the time since visible progress such as text, reasoning, command output, or a tool result. Before the first response, `Waiting for First Response` counts from the start of the Run. This line is hidden while awaiting approval or an answer, when disconnected, and after the Run ends. A long gap does not necessarily mean the model is stuck.
 
 Latency measures input or the most recent batch of Tool Results to the first valid model response, excluding observed client-tool execution and approval waits. MAR Agent measures it at the SDK model-request boundary. Claude Code, Codex, and OpenCode observations include Agent runtime, IPC, and network overhead. TPS uses final output tokens from that request. [MAR Agent](../runners/mar-agent.md) uses end-to-end model request time, counting positive durations under one second as one second. The other three use their observed generation intervals. None estimate from text length or an entire tool chain, or claim pure server-side inference speed.
 

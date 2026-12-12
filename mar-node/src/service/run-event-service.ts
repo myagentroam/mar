@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { NodeConversationTurn } from '../runtime-model.js';
+import { runConversationItemId } from '../session/runtime/conversation-projection.js';
 import { sessionGroup } from '../session/session-presentation-service.js';
 import type { RunEvent, WorkbenchEventCategory } from '@myagentroam/protocol';
 import {
@@ -19,6 +22,49 @@ import type {
 
 const COALESCE_MS = 200;
 const MAX_BATCH_CHARS = 16_384;
+
+// Compare projected public content, not event arrival, revisions or bookkeeping timestamps.
+function advancesVisibleResponse(
+  event: RunEvent,
+  previous: NodeConversationTurn | undefined,
+  current: NodeConversationTurn | undefined
+): boolean {
+  if (!current || !isPlainRecord(event.payload)) return false;
+  if (event.eventType === 'text.delta')
+    return typeof event.payload.text === 'string' && !!event.payload.text.trim();
+  if (event.eventType !== 'conversation.item' || typeof event.payload.itemId !== 'string')
+    return false;
+  const id = runConversationItemId(event.runId, event.payload.itemId);
+  const item = current.items.find((candidate) => candidate.id === id);
+  if (!item || !isPlainRecord(item.payload)) return false;
+  const before = previous?.items.find((candidate) => candidate.id === id);
+  const prior = isPlainRecord(before?.payload) ? before.payload : undefined;
+  switch (item.kind) {
+    case 'assistant_message':
+      return (
+        typeof item.payload.text === 'string' &&
+        !!item.payload.text.trim() &&
+        item.payload.text !== prior?.text
+      );
+    case 'reasoning':
+      return (
+        Array.isArray(item.payload.sections) &&
+        item.payload.sections.some(
+          (section) =>
+            isPlainRecord(section) && typeof section.text === 'string' && section.text.trim()
+        ) &&
+        !isDeepStrictEqual(item.payload.sections, prior?.sections)
+      );
+    case 'command_execution':
+    case 'tool_call':
+    case 'file_change':
+    case 'plan':
+    case 'todo_list':
+      return before?.status !== item.status || !isDeepStrictEqual(prior, item.payload);
+    default:
+      return false;
+  }
+}
 
 export interface RunEventServiceOptions {
   readonly runtime: NodeRuntimeState;
@@ -83,10 +129,12 @@ export class RunEventService {
     if (eventType === 'run.performance') {
       const run = this.options.runtime.getRun(runId);
       if (run === undefined || !isPlainRecord(payload)) return;
-      const parsed = runPerformanceSchema.safeParse({ ...payload, runId: run.id });
+      // Only Node can observe public progress; Runner timing must not supply this clock.
+      const { lastVisibleResponseAt: _ignored, ...metrics } = payload;
+      const parsed = runPerformanceSchema.safeParse({ ...metrics, runId: run.id });
       if (parsed.success && this.options.runtime.updateRunPerformance(runId, parsed.data)) {
         this.flushText(runId);
-        this.emitWorkbench('conversation', {
+        this.options.emitWorkbench('conversation', {
           sessionId: run.sessionId,
           performance: parsed.data
         });
@@ -149,18 +197,10 @@ export class RunEventService {
       return;
     const run = this.options.runtime.getRun(id)!;
     this.flushText(id);
-    this.emitWorkbench('conversation', {
+    this.options.emitWorkbench('conversation', {
       sessionId: run.sessionId,
       performance: { runId: run.id, usage }
     });
-  }
-
-  private emitWorkbench(category: WorkbenchEventCategory, payload: unknown): void {
-    if (category === 'conversation' && isPlainRecord(payload) && 'turn' in payload) {
-      this.options.emitWorkbench(category, { turn: payload.turn });
-      return;
-    }
-    this.options.emitWorkbench(category, payload);
   }
 
   clear(): void {
@@ -325,13 +365,13 @@ export class RunEventService {
       manuallyInterrupted || !targetsCurrentTurn
     );
     if (publicStatus !== undefined) {
-      this.emitWorkbench('run', { run: currentRun });
+      this.options.emitWorkbench('run', { run: currentRun });
       const session =
         currentRun === undefined
           ? undefined
           : this.options.runtime.getAgentSession(currentRun.sessionId);
       if (session !== undefined)
-        this.emitWorkbench('session', { session: this.options.presentSession(session) });
+        this.options.emitWorkbench('session', { session: this.options.presentSession(session) });
     }
     const createdTurn =
       targetsCurrentTurn && targetTurn === undefined && currentTurn === undefined
@@ -341,6 +381,17 @@ export class RunEventService {
       this.options.runtime.conversationTurnForExecution(executionId) ??
       this.options.runtime.conversationTurnForRun(runId);
     const previousTurn = targetTurn ?? currentTurn;
+    // Piggyback on the content frame so streaming does not double Watch traffic.
+    let visibleResponse;
+    if (recorded && targetsCurrentTurn && !terminalExecution) {
+      const started =
+        (eventType === 'run.started' || eventType === 'run.running') && publicStatus === 'RUNNING';
+      if (started || advancesVisibleResponse(event, previousTurn, projectedTurn)) {
+        const observation = { runId, lastVisibleResponseAt: started ? null : recorded.createdAt };
+        if (this.options.runtime.updateRunPerformance(executionId, observation))
+          visibleResponse = observation;
+      }
+    }
     // An item-only event cannot move an earlier row or correct its membership.
     const correctedLayout =
       projectedTurn !== undefined &&
@@ -356,9 +407,8 @@ export class RunEventService {
     if (removedVisibleInput) {
       // Ordinary refreshes merge history and would keep the discarded provisional Turn.
       this.options.resetConversationWatch?.(run.sessionId);
-    } else if (targetsCurrentTurn)
-      this.emitWorkbench(
-        'conversation',
+    } else if (targetsCurrentTurn) {
+      const content =
         createdTurn === undefined && !correctedLayout
           ? {
               event: {
@@ -367,11 +417,15 @@ export class RunEventService {
                 createdAt: recorded?.createdAt ?? Date.now()
               }
             }
-          : { turn: createdTurn ?? projectedTurn }
+          : { turn: createdTurn ?? projectedTurn };
+      this.options.emitWorkbench(
+        'conversation',
+        visibleResponse ? { ...content, visibleResponse } : content
       );
-    else {
+    } else {
       const projectedTurn = this.options.runtime.conversationTurnForExecution(executionId);
-      if (projectedTurn !== undefined) this.emitWorkbench('conversation', { turn: projectedTurn });
+      if (projectedTurn !== undefined)
+        this.options.emitWorkbench('conversation', { turn: projectedTurn });
     }
     if (
       recorded !== undefined &&
@@ -398,7 +452,7 @@ export class RunEventService {
         ))
     ) {
       const turn = this.options.runtime.conversationTurnForRun(runId);
-      if (turn !== undefined) this.emitWorkbench('conversation', { turn });
+      if (turn !== undefined) this.options.emitWorkbench('conversation', { turn });
     }
     this.options.cleanupAttachments(executionId);
     this.options.expireImages(executionId);
@@ -440,7 +494,7 @@ export class RunEventService {
     occurredAt: number
   ): void {
     nodeLog('run.event', { runId, eventType: 'notification' });
-    this.emitWorkbench('conversation', {
+    this.options.emitWorkbench('conversation', {
       event: {
         runId,
         sequence: event.sequence,

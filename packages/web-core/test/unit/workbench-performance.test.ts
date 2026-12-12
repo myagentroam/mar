@@ -79,6 +79,7 @@ describe('Selected Workspace session performance', () => {
   it('restores active metrics through a fresh Watch after switching back and rejects stale snapshots', async () => {
     const f = fixture();
     const requests: Record<string, unknown>[] = [];
+    const appliedDeltas: unknown[] = [];
     const controller = createWorkbenchSessionWatchController({
       workspaceTarget: workspaceTargetRef(f.nodeId, f.workspaceId),
       selectedSessionId: f.sessionId,
@@ -94,9 +95,15 @@ describe('Selected Workspace session performance', () => {
       sessionPathId: (id) => id,
       applySnapshot: () => ({ accepted: true, changed: true }),
       applyEvent: (event) => {
-        const payload = event.payload as { sessionId?: string; performance?: unknown };
+        const payload = event.payload as {
+          sessionId?: string;
+          performance?: unknown;
+          visibleResponse?: unknown;
+          delta?: unknown;
+        };
+        if (payload.delta) appliedDeltas.push(payload.delta);
         if (event.category === 'conversation' && payload.sessionId !== undefined)
-          f.service.receive(payload.sessionId, payload.performance);
+          f.service.receive(payload.sessionId, payload.performance ?? payload.visibleResponse);
       },
       scrollAfterLayout: async () => undefined,
       refreshSnapshot: vi.fn(),
@@ -146,13 +153,42 @@ describe('Selected Workspace session performance', () => {
       const watchId = requests[1]?.watchId;
       const restored = {
         runId: 'run',
+        lastVisibleResponseAt: 12345,
         latencyMs: 80,
         tokensPerSecond: 42,
         usage: { inputTokens: '24000', outputTokens: '1280', cacheReadTokens: '19200' }
       };
+      const delta = { runId: 'run', itemId: 'text', segmentId: 'omitted', text: 'still needed' };
+      const progress = (sequence: number, lastVisibleResponseAt: number | null) => ({
+        ...snapshot(watchId),
+        type: 'watch.session.event',
+        event: {
+          category: 'conversation',
+          sequence,
+          payload: {
+            sessionId: 'session',
+            delta,
+            visibleResponse: { runId: 'run', lastVisibleResponseAt }
+          }
+        }
+      });
+      controller.handleEvent(progress(1, null));
       controller.handleEvent(snapshot(watchId, restored));
       await reopened;
       expect(f.service.current.value).toEqual(restored);
+      expect(appliedDeltas).toEqual([delta]);
+      const stale = progress(1, 100);
+      controller.handleEvent(stale);
+      controller.handleEvent({
+        ...stale,
+        event: {
+          ...stale.event,
+          payload: { sessionId: 'session', performance: { runId: 'previous-run', latencyMs: 5 } }
+        }
+      });
+      expect(f.service.current.value).toEqual(restored);
+      controller.handleEvent(progress(2, 12346));
+      expect(f.service.current.value).toEqual({ ...restored, lastVisibleResponseAt: 12346 });
       controller.handleEvent(snapshot(watchId, { runId: 'run', latencyMs: -1 }));
       expect(f.service.current.value?.latencyMs).toBe(80);
       controller.handleEvent(snapshot(watchId));

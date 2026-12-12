@@ -17,6 +17,7 @@ const props = defineProps<{
   synchronized: boolean;
   retainKnownActivity?: boolean;
   performance?: RunPerformance | undefined;
+  responseSince?: number | undefined;
   historyHitId?: string | undefined;
 }>();
 const root = ref<HTMLElement>();
@@ -112,11 +113,17 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
           translate('conversationProcess.partial')
         }}</span>
       </button>
-      <div v-if="observedPerformance" class="process-metrics">
+      <div
+        v-if="performanceDetails || observedPerformance?.usage || responseSince !== undefined"
+        class="process-metrics"
+      >
         <span v-if="performanceDetails" class="process-performance"
           >· {{ performanceDetails }}</span
         >
-        <SessionPerformanceInfo :performance="observedPerformance" />
+        <SessionPerformanceInfo
+          :performance="observedPerformance"
+          :response-since="responseSince"
+        />
       </div>
     </div>
     <div
