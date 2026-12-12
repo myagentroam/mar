@@ -40,7 +40,7 @@ import { failedToolResultExtensions } from '../result-extensions.js';
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
-- Each cell uses a fresh restricted ECMAScript runtime with standard built-ins and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
+- Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
