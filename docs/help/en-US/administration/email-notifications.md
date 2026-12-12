@@ -1,13 +1,15 @@
 ---
 title: Configure SMTP Email and Notification Templates
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # Configure SMTP Email and Notification Templates
 
-An administrator can configure one deployment-wide SMTP connection under **Admin → System Configuration** and view built-in test and notification templates. The **Server** sends all email; Node, browser, and Agent do not receive SMTP credentials.
+An administrator can configure deployment-wide SMTP under **Admin → System Configuration** and view built-in email templates. The Server sends email; SMTP credentials are not provided to Nodes, the browser, or Agents.
 
 ## Configure and test
+
+**A test sends real email using the saved settings, not unsaved edits.** Use an address you control. The values below are examples. Enter your provider's settings in the form and keep the password out of messages and repositories.
 
 1. The value column for **Email SMTP configuration** shows only `-`. Select **Edit** to enter the host, port, TLS mode, sender address, sender name, and optional authentication in separate fields. These fields are still saved as one SMTP configuration. For example:
 
@@ -28,7 +30,7 @@ An administrator can configure one deployment-wide SMTP connection under **Admin
 2. Select **View email templates** in the configuration dialog to browse the built-in Chinese and English test and notification templates. The preview shows the same formatted email sent to recipients. Templates cannot be edited or replaced; sent messages include styled HTML and a plain-text alternative. Notification subjects support `{{title}}`; message bodies support `{{message}}`, `{{userName}}`, `{{workspaceName}}`, and `{{email}}`.
 3. Select **Send test email** in the template dialog, choose a test template, and enter a single recipient address. The test uses the **saved** SMTP configuration. Success means the SMTP server accepted the message; it does not guarantee inbox delivery. Only administrators can test, and test sends are rate-limited.
 
-Do not paste your password into a conversation or commit it to a repository. If delivery fails, check network access from the Server, the SMTP port, TLS mode, certificate, and provider-specific application password. Saving the configuration does not send an email.
+If delivery fails, check network access from the Server, the SMTP port, TLS mode, certificate, and provider-specific application password. Saving the configuration does not send an email.
 
 ## Agent notification tool
 

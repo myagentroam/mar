@@ -1,18 +1,27 @@
 ---
-title: Session Stuck in Working or Idle
-lastUpdated: 2026-10-29
+title: Session Not Progressing or Unable to Send
+lastUpdated: 2026-12-12
 ---
 
-# Session Stuck in Working or Idle
+<a id="session-stuck-in-working-or-idle"></a>
 
-1. Confirm that Node is online. A browser reconnect does not stop work that is still running on Node.
-2. Open the session and wait for status and final history synchronization; refresh its Workspace session list when necessary.
-3. If `Working` persists, inspect the latest tool card and local Agent state. Stop only when the work is no longer needed, then wait for `Idle`.
-4. If the first message to external history returns a continuation error, do not repeatedly submit it. Check the local Agent state, service-account authentication, and Workspace path; create a new session if it cannot continue.
-5. After Compact, wait for context and final state synchronization before sending again.
+# Session Not Progressing or Unable to Send
 
-If a historical image file is missing or unreadable, MAR Agent omits that image from the model context and continues with the text. Your source files are not deleted. If the task still needs the image, attach it again or ask the Agent to read the source file again; you do not need to create a new session.
+In **Work**, open the original session and check the latest message, tool card, and queue. **A browser disconnect does not automatically stop a task on the Node.** If you're unsure whether a message went through, reconnect and check the conversation and queue before sending it again.
 
-Stopping a run does not automatically execute queued messages. `Ctrl+Enter` delivers a new message with priority; depending on the Agent and current run, Node uses a gentle addition or stops before sending. See [Composer](../workbench/composer.md). Do not repeatedly refresh, stop, or resend to wake a session; wait for a clear idle or failure state and inspect the Agent logs instead.
+## Match the symptom
 
-Restarting Node affects active processes. An orderly shutdown can conditionally hand off eligible MAR Agent work and queues, but does not promise recovery of every run or after an unexpected exit. Review the impact on all Node users first; see [automatic continuation](../workbench/sessions.md#automatic-continuation-after-orderly-shutdown).
+| What you see                                                   | What to do                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The session stays in Working                                   | Look for a permission request or a question awaiting your answer. Check the latest tool output. Select **Stop** only if you no longer need the task.                                                                                                           |
+| The session is Idle but messages remain in the queue           | Idle means nothing is running, not that the last task succeeded. Stopping a task pauses the queue. Review the pending messages, then run a specific item now or send a new message while idle. The new message runs first and the queue resumes.               |
+| Input or some actions are unavailable                          | Check [Node connectivity](node-offline.md) and look for a pending send, history sync, attachment upload, or context compaction. You can't change the model or permissions during a run. A disabled control does not mean the session is permanently read-only. |
+| The first message fails in a session created in another client | Check whether that client is still running a task. Ask the administrator to verify the Agent sign-in and Workspace path under the Node service account. Retry once the conflict clears, or start a new session if you can't continue.                          |
+
+`Ctrl+Enter` gives a message priority. It doesn't refresh the session. It may add instructions to the current task or stop the task before sending. See [sending and queuing messages](../workbench/composer.md).
+
+## After reconnecting
+
+- Reopen the session and verify the latest reply, task outcome, and queue. Refresh the session list once if needed. Avoid repeatedly selecting **Stop** or **Send**.
+- If an earlier image is missing or unreadable, MAR Agent skips the image and continues with the text. If the image matters, attach it again or ask the Agent to read the available source file. You don't need a new session.
+- If the issue persists, [troubleshoot the Agent](../runners/runner-troubleshooting.md). Restarting a Node affects other users and running processes. Even after an orderly shutdown, only eligible tasks can [continue automatically](../workbench/sessions.md#automatic-continuation-after-orderly-shutdown).

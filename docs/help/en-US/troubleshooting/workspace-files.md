@@ -1,15 +1,27 @@
 ---
-title: Workspace, File, or Git Issues
-lastUpdated: 2026-10-29
+title: Workspace, File, or Git Problems
+lastUpdated: 2026-12-12
 ---
 
-# Workspace, File, or Git Issues
+<a id="workspace-file-or-git-issues"></a>
 
-1. Confirm that the real Workspace path is below a configured `allowedRoots` entry, including after symbolic-link resolution.
-2. Read and write the directory as the Node service account; correct ownership, ACLs, and mount permissions.
-3. For Git failures, run read-only Git checks as that account in the same directory and verify access to `.git`.
-4. Refresh the Workspace in Web. If the directory moved, unregister and register the real new path instead of forcing the old record.
+# Workspace, File, or Git Problems
 
-File size, type, search, and download limits may produce a deliberate error even when permissions are correct. Review the displayed error and [Versions, Capacity, and Limits](../reference/limits.md).
+First check that you selected the right Node and Workspace. If every Workspace on the same Node is unavailable, [check the connection](node-offline.md). If only one is affected, start with the action that failed.
 
-Do not add an entire user directory or disk to `allowedRoots` merely to bypass a problem; grant only the required parent directory. For rename, move, or delete failures, check name conflicts, write access to the destination parent, and any uncommitted Git changes before acting. Refresh the file tree afterward to verify the actual result.
+## Check the affected action
+
+- **Workspace missing**: Ask the administrator to confirm your access and the location of the project directory. If it moved, verify and [register the new path](../getting-started/register-workspace.md). Don't point the old registration at another directory with a symbolic link.
+- **The file tree opens but preview, search, or download fails**: Note the error. Text previews show at most the first 512 KiB. A partial preview doesn't mean the file is damaged. If the preview is incomplete or you see `FILE_TOO_LARGE`, download the file if authorized and open it locally. For missing search results, check the search scope and ignore rules. The tree and relative paths cannot reach outside the Workspace. See [file troubleshooting](../workbench/files.md#troubleshooting).
+- **Save, rename, move, or delete fails**: Keep a copy of unsaved edits. Check the contents on disk, name conflicts, write access to the parent directories, and uncommitted Git changes. For `FILE_WRITE_CONFLICT`, compare the disk version with your draft and merge the changes rather than overwriting the file. If the outcome is unclear, refresh the file tree before retrying.
+- **Expected Git changes are missing**: Check the repository, branch, and directory. If the project is a subdirectory of a repository, check whether Workspace details include the parent repository. See [Git changes](../workbench/git-changes.md).
+
+## Checks for the Node administrator
+
+1. Use the **Node service account** to verify the registered path, ownership, access control lists, and mount permissions. Its permissions can differ from those of your usual login.
+2. Check that the resolved directory is within the allowed registration roots (`allowedRoots`). Allow only the directories you need, not an entire home directory or drive.
+3. For Git problems, run `git rev-parse --show-toplevel` as the same account in the same directory and check access to `.git`. Don't reset the repository or delete files to test permissions.
+
+**On shared Nodes:** In **Work**, users with Workspace access may be able to preview and download other files readable by the service account using absolute paths. `allowedRoots` does not protect these files. Use OS accounts and file permissions to isolate sensitive data. See [file access](../workbench/files.md).
+
+After the fix, reopen the original Workspace and verify the file tree, affected file, and Git status.

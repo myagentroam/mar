@@ -1,32 +1,26 @@
 ---
-title: Server, Node, Web, and Agent
-lastUpdated: 2026-11-24
+title: Where Tasks Run and Data Is Stored
+lastUpdated: 2026-12-12
 ---
 
-# Server, Node, Web, and Agent
+<a id="server-node-web-and-agent"></a>
 
-MyAgentRoam separates browser administration from local execution:
+# Where Tasks Run and Data Is Stored
 
-```text
-Browser Web ── HTTPS / WebSocket ── Server ── outbound Node connection ── Agent / Workspace / terminal
-```
+When you ask an Agent to edit a project in your browser, **it edits the actual files on the selected Node**, not a browser copy. Sign in on another device to return to the same Workspace if you still have access. To run tasks on another host, [connect a Node](../getting-started/connect-node.md) there and register the project directory.
 
-- **Server** handles identity, authorization, managed model credentials, enterprise administration, and controlled relay. It is not the authority for Workspace files or session content.
-- **Node** owns local execution and Workspace storage: files, Git, terminals, Agent tasks, and local session integration. It initiates outbound connections to Server; no general-purpose inbound Node API is exposed to browsers.
-- **MAR Agent** is the shared runtime behind its SDK, CLI, and Node integration. It manages model execution, tools, context, and session continuation. External Agents (Codex, Claude Code, and OpenCode) retain their native account and history mechanisms; their supported controls are projected into the workbench.
-- **Web** presents capabilities and necessary browser UI state. Business APIs and control signaling go through Server. Ordinary Workspace files, Git, and terminals may use Server-authorized direct data channels when supported, or use relay; hosted conversations remain relayed. The browser does not hold Node or Agent execution credentials.
+| Question                                 | Where to look                                                                                                                                                    |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which resources can I use?               | Sign in to the Server in your browser. It manages accounts, resource grants, and model credentials for the built-in MAR Agent.                                   |
+| Whose account runs commands?             | Check the host in Node details. Workspace Agents and terminals use the Node service account's environment, not the account on the computer running your browser. |
+| Why do sessions have different controls? | Check [which Agent the session uses](runner-control.md). External Agents manage their own sign-in and history and may support different actions.                 |
 
-## Why Agent-first?
+Nodes connect to the Server outbound. You don't need to expose a Node service port to browsers. Authorized Workspace file, Git, and terminal traffic can travel directly or through the Server if a direct connection isn't available. **Chat** always uses the Server. See [network settings](../deployment/network.md).
 
-The Agent is the primary worker, not an accessory to a browser IDE. People define goals,
-steer execution, inspect files and diffs, and review results. Files, Git, and terminals
-support that workflow; MAR does not aim to reproduce a complete IDE or turn every CLI
-operation into a dedicated button. Agent tools can execute commands without a user
-opening Web Terminal, within the configured permissions and execution environment.
+<a id="why-agent-first"></a>
 
-Self-hosting does not mean model context stays offline: configured providers receive
-the context sent to them. Server and Node have different storage responsibilities;
-protect both hosts and their service accounts. See [Data and Security](data-and-security.md)
-and [Sessions, Runs, and Message Queues](session-run-turn.md) for the user-facing boundaries.
+## Before sending a request
 
-Next: [Nodes and Workspaces](node-and-workspace.md) and [Data and Security](data-and-security.md).
+An Agent can run permitted commands even if you haven't opened a terminal. Verify the Workspace and permissions, then review the results in [Files and Git](files-git-terminal.md).
+
+**Self-hosting doesn't keep everything local.** Your model provider receives the messages and context sent to the model. Before using a sensitive project, review your model, host account, and [data security settings](data-and-security.md).

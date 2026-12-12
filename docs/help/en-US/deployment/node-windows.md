@@ -1,11 +1,13 @@
 ---
-title: Windows Node and Task Scheduler
-lastUpdated: 2026-10-29
+title: Run a Windows Node with Task Scheduler
+lastUpdated: 2026-12-12
 ---
 
-# Windows Node and Task Scheduler
+<a id="windows-node-and-task-scheduler"></a>
 
-Use a dedicated Windows account and install the Server-compatible Node package under that account. Store configuration and data in private directories and verify registration from PowerShell before scheduling it.
+# Run a Windows Node with Task Scheduler
+
+First verify the foreground connection using [Install and Register a Node](node-installation.md). Then configure Task Scheduler to start Node after sign-in under the same dedicated Windows account that owns its Agent sign-in and Workspace access.
 
 Run the Node in that user's interactive desktop session so Windows GUI applications started from the Web Terminal or an Agent tool can appear on the current desktop. The user must remain signed in: the Node is offline before sign-in and after sign-out, and Task Scheduler starts it again at the next sign-in. MyAgentRoam does not stream the desktop or application windows to the browser.
 

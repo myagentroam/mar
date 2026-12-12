@@ -1,24 +1,28 @@
 ---
 title: 状态、提示与常见错误
-lastUpdated: 2026-11-24
+lastUpdated: 2026-12-12
 ---
 
 # 状态、提示与常见错误
 
-| 显示/错误                                  | 含义                                                            | 用户操作                                                                      |
-| ------------------------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| 在线                                       | Node 最近心跳和连接正常                                         | 可选择 Workspace                                                              |
-| 离线                                       | Server 当前未连接 Node                                          | 查 Node 服务和出站网络                                                        |
-| Working                                    | 当前任务正在启动、运行或停止                                    | 等待、查看工具卡或停止                                                        |
-| Idle                                       | 当前会话没有正在执行的任务                                      | 可发送下一条消息                                                              |
-| `EXTERNAL_SESSION_ACTIVE`                  | 外部 Agent 仍在运行，Node 不能安全继续该会话                    | 等待外部任务结束后再发送；不要重复提交                                        |
-| `SESSION_ACTIVATION_REQUIRED`              | 当前操作需要先通过普通消息激活会话                              | 打开会话，发送一条普通消息后再重试；不要从外部历史直接启动 Run                |
-| `SESSION_INVALID`                          | 会话保存的模型配置已不再可用                                    | 刷新会话，重新选择当前模型后重试                                              |
-| `RUNNER_CAPABILITY_UNSUPPORTED`            | 当前 Agent 不支持该操作                                         | 选择页面实际提供的操作或更新 Agent                                            |
-| `CAPABILITY_VERSION_UNSUPPORTED`           | Node 版本不支持请求能力                                         | 升级对应 Node 与 Server/Web                                                   |
-| `CONVERSATION_HOSTING_STORAGE_FULL`        | 托管目录所在文件系统使用率已达到 95%，Node 实时拒绝新建托管对话 | 联系管理员在节点详情预览并清理非活跃对话，或先扩容/释放磁盘；已有对话仍可使用 |
-| `CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS` | Node 仍有活动或启动中的托管 Run，不能安全禁用托管能力           | 等待 Run 结束，或由该对话的用户主动停止后再禁用；禁用不会自动取消 Run         |
-| `NODE_UPGRADE_PENDING`                     | Node 正等待活动 Run 结束并升级                                  | 等待升级完成，或在节点管理取消升级                                            |
-| `NODE_UPGRADE_PACKAGE_UNAVAILABLE`         | 无法确认满足 Server 版本上限和业务基线的稳定 npm 包             | 检查 Server 版本、Registry 配置、网络与发布状态后刷新                         |
+“在线”表示 Server 最近仍与节点保持连接；“离线”时登记信息仍在，但实时操作不可用。此时可[检查节点连接](../troubleshooting/node-offline.md)，再决定是否需要重新登记。`Idle` 表示当前没有任务，不代表上次任务成功；`Queued` 表示消息尚未开始处理。其他会话状态见[会话、运行与队列](../concepts/session-run-turn.md)。
 
-排查时保留界面显示的错误码、Server 请求 ID、Node 请求 ID（如有）、发生时间与时区和脱敏详情，按[快速诊断](../troubleshooting/quick-diagnosis.md)关联日志。不要复制密钥、完整内部堆栈或敏感正文。
+| 显示/错误                                  | 含义                                                           | 用户操作                                                                                                                       |
+| ------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 在线                                       | 节点最近心跳和连接正常                                         | 可选择工作区                                                                                                                   |
+| 离线                                       | Server 当前未连接节点                                          | [检查节点连接](../troubleshooting/node-offline.md)，再查节点服务和出站网络                                                     |
+| Working                                    | 当前任务正在启动、运行或停止                                   | 等待、查看工具卡或停止                                                                                                         |
+| Idle                                       | 当前会话没有正在执行的任务                                     | 可发送下一条消息                                                                                                               |
+| `EXTERNAL_SESSION_ACTIVE`                  | 外部 Agent 仍在运行，节点不能安全继续该会话                    | 等待外部任务结束后再发送；不要重复提交                                                                                         |
+| `SESSION_ACTIVATION_REQUIRED`              | 当前操作需要先通过普通消息激活会话                             | 打开会话，发送一条普通消息后再重试；不要从外部历史直接启动任务                                                                 |
+| `SESSION_INVALID`                          | 会话保存的模型配置可能已不可用                                 | 重新选择当前可用模型；确认配置已更新后再重试                                                                                   |
+| `RUNNER_CAPABILITY_UNSUPPORTED`            | 当前 Agent 不支持该操作                                        | 选择页面实际提供的操作或更新 Agent                                                                                             |
+| `CAPABILITY_VERSION_UNSUPPORTED`           | 节点版本不支持请求能力                                         | 升级对应节点与 Server/Web                                                                                                      |
+| `CONVERSATION_HOSTING_STORAGE_FULL`        | 托管目录所在文件系统使用率已达到 95%，节点实时拒绝新建托管对话 | 已有对话仍可用。请管理员扩容或释放空间；[先预览再清理](../administration/nodes-workspaces.md#托管对话与存储维护)，清理不可恢复 |
+| `CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS` | 节点仍有正在启动或执行任务的托管对话，不能安全禁用托管能力     | 等待任务结束，或由该对话的用户主动停止后再禁用；禁用不会自动取消任务                                                           |
+| `NODE_UPGRADE_PENDING`                     | 节点正等待运行中的任务结束并升级                               | 等待升级完成；仅在仍可取消时从节点详情取消                                                                                     |
+| `NODE_UPGRADE_PACKAGE_UNAVAILABLE`         | 无法确认满足 Server 版本上限和业务基线的稳定 npm 包            | 检查 Server 版本、Registry 配置、网络与发布状态后刷新；不要手动安装浮动版本                                                    |
+
+排查时保留界面显示的错误码、Server 请求 ID、节点请求 ID（如有）、发生时间与时区和脱敏详情，按[快速诊断](../troubleshooting/quick-diagnosis.md)关联日志。不要复制密钥、完整内部堆栈或敏感正文。
+
+认证错误先重新登录；权限错误请由管理员核对资源归属或授权；超时或离线时先检查节点与网络。冲突或忙碌错误应在提示的目标上排除后再操作，不要并发重试。不要通过编辑浏览器存储或私有凭据绕过路径、身份、CSRF、OAuth 状态或权限错误。

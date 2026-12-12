@@ -1,15 +1,15 @@
 ---
 title: npm Quick Start
-lastUpdated: 2026-11-29
+lastUpdated: 2026-12-12
 ---
 
 # npm Quick Start
 
-Quick Start prepares a Server that defaults to Community, a private MySQL instance, a local Node and SearXNG where managed search is supported. Access uses loopback HTTP by default; you manage any remote entry point and its security configuration. It does not install an operating-system service. Linux uses `/etc/machine-id` without reading a hardware UUID or requesting elevation; the regular Web UI hides activation controls, while administrators can obtain a request code and import a License through the [License APIs](../administration/license.md#administrator-apis-for-linux-quick-start). npm and pnpm installations behave identically. Windows remains fixed Community without activation. [Docker Compose](server-installation.md) is another installation option.
+Use Quick Start to run MyAgentRoam on one computer. It sets up the Server, a private MySQL database, a local Node by default, and optional SearXNG search. It listens locally over HTTP and doesn't install a system service. To manage your own database, see [Docker Compose](server-installation.md).
 
-The verified installer targets are Linux x64 with glibc 2.28 or later, `tar` and `dpkg-deb` (such as a supported Debian or Ubuntu system), and Windows x64 with `tar` available. Use Node.js 24.12 or later and npm. Installing native dependencies may require an existing build toolchain; installation and setup never install system packages or request elevated privileges. Browser preparation and the selected components require network access. Other native platforms have not been verified for this Quick Start.
-
-The terminal dependency is pinned to `node-pty@1.2.0-beta.18`, which includes prebuilt files for Linux x64/arm64, macOS x64/arm64 and Windows x64/arm64. On the verified Linux x64 target, its default installation does not require GCC, make or Python, including program and HOME paths with spaces. Do not set `npm_config_build_from_source=true` or globally skip installation scripts: the former forces compilation, while the latter may leave other dependencies unprepared. Other native dependencies or targets without matching prebuilds may still need build tools. Included prebuilds do not establish full Quick Start validation for those platforms.
+- **Requirements:** Node.js 24.12 or later, npm, and network access to download components and prepare the browser. Use a regular account. Setup won't install system packages or request elevated privileges.
+- **Verified hosts:** Linux x64 with glibc 2.28 or later, `tar`, and `dpkg-deb`; Windows x64 with `tar`. Other platform combinations haven't been verified for Quick Start.
+- **Licensing:** Linux defaults to Community and supports activation via the [administrator APIs](../administration/license.md#administrator-apis-for-linux-quick-start). This is the same for npm and pnpm. Windows Quick Start is Community only.
 
 ## Install and start
 
@@ -21,21 +21,36 @@ npx --no-install mar-server setup
 npx --no-install mar-server run
 ```
 
-Server depends normally on the matching Node. npm installs its native dependencies and prepares Chromium through Node's normal lifecycle, even if you later use `--no-node`. Installation and `mar-server --help` do not configure, register or start a local Node. Setup downloads the selected fixed components and initializes its own database; it does not use an existing MySQL server or accept `MAR_DATABASE_URL`. To skip local search, use `--no-searxng`; both options can be combined. Search preparation is optional, and failure is reported without discarding the other components.
+`run` prints the local address. Leave this terminal open while using the app. To stop it, press `Ctrl+C` and wait for all child processes to exit. Never run `setup` and `run` simultaneously against the same data directory.
 
-`--no-node` persists the disabled choice but does not remove Node dependencies from the Server package. To enable the local Node later, stop run, set `node.enabled` to `true` in `server.json`, preserve its identity, and rerun setup.
+### Installation options and errors
 
-Run stays in the foreground and prints the local browser address. Stop it with Ctrl+C and wait for its children to exit. Run never downloads missing components. Setup and run for the same data directory cannot run concurrently.
+Run `npx --no-install mar-server --help` in the installation directory to check available commands without starting the service.
+
+- `setup` prepares a private database. It doesn't use an existing MySQL instance or accept `MAR_DATABASE_URL`. Missing components must be prepared with `setup`, not `run`.
+- Add `--no-searxng` to `setup` to skip local search. A search installation failure doesn't discard the other components.
+- Add `--no-node` to skip the local Node, with or without `--no-searxng`. npm still installs its dependencies and prepares Chromium. To enable the Node later, stop `run`, set `node.enabled` to `true` in `server.json`, keep the identity fields, and rerun `setup`.
+- If installation fails, check that install scripts are enabled and `npm_config_build_from_source=true` isn't forcing a source build. The Linux x64 terminal package comes prebuilt, but other dependencies may require build tools.
 
 Linux startup requires a readable `/etc/machine-id` containing a valid, nonzero 32-digit hexadecimal identity. Missing or invalid identity reports `LICENSE_HOST_UNAVAILABLE`, without generating a replacement. Reinstalling the OS or changing this identity requires a replacement Enterprise License. Activation does not replace the Quick Start package or recreate existing data.
 
 The managed Node in Windows Quick Start uses IPv4 for direct connections. When only IPv6 connectivity is available, file and terminal traffic falls back to the Server relay.
 
+## Sign in and start work
+
+Follow [First Sign-in and Password Change](first-login.md). Change the initial administrator password immediately. Wait for the local Node to report online, then [register a Workspace](register-workspace.md) under the deployment's `workspace` directory. By default, only directories within this location can be registered as Workspaces; hosted conversations are not enabled automatically. Configure a model and credentials before [starting a session](first-agent-session.md); an online Node or `/health` alone does not prove an Agent can execute.
+
+The local Node initially allows only this deployment's `workspace/` directory. To use other projects, stop run and edit only the `allowedRoots` array in `node-data/node.json` under the deployment data directory. Supply one or more absolute paths, then start run again. For example, use `"allowedRoots": ["/home/alice/project", "/srv/work"]` on Unix or `"allowedRoots": ["C:\\Projects", "D:\\Work"]` on Windows. Do not replace the whole file or remove identity fields such as `nodeId`, credentials, or `serverUrl`. Allowed roots do not grant operating-system permissions; the account still needs access to those files. The npm program directory is separate from the deployment data directory, which defaults to `~/.myagentroam/quick-start/` and can be selected with `--config`.
+
+After an unsuccessful first registration, stop and restart `run`. If `node.json` contains only a registration token and no identity, Quick Start reuses an unused valid token or replaces an expired unused token while preserving allowed roots and data settings. `QUICK_START_NODE_BOOTSTRAP_RECOVERY_REQUIRED` means the token was consumed or its state cannot be confirmed; Quick Start will not register another Node automatically. Keep `node-data/node.json` and restore the existing identity from a backup, or first inspect and resolve the previous registration in the management page. Do not simply delete the configuration or data directory. Partial identity fields produce a configuration error rather than an automatic identity reset.
+
 ## Remote access
 
 Local access is the default, not a usage restriction. Quick Start supports external HTTP/HTTPS. Setup does not configure domains, TLS, firewalls, or access controls. Use a proxy or tunnel for HTTPS, which is recommended on untrusted networks; HTTP traffic is plaintext. The entry point must support WebSocket.
 
-Run defaults to `127.0.0.1`. Set `MAR_SERVER_HOST` to change the listener and `MAR_PUBLIC_ORIGIN` to the browser-facing HTTP or HTTPS origin (including a non-default port, without a path); Cookie policy follows that scheme. For example in Bash: `MAR_SERVER_HOST=0.0.0.0 MAR_PUBLIC_ORIGIN=http://192.168.1.10:5190 mar-server run`, replacing the port with `serverPort` from `server.json`. On Windows, set the same environment variables in your terminal. Proxy or tunnel forwarding must match the configured origin; do not disable Origin checks to bypass configuration errors. Managed MySQL, search, and local Node internal connections are not all exposed by this setting. See [Network, TLS, and WebSocket](../deployment/network.md) for network and browser capability boundaries.
+Before enabling external access, sign in locally and [change the initial password](first-login.md). If remote sign-in is necessary, use a VPN or firewall to allow only the trusted administrator until the password is changed.
+
+Run defaults to `127.0.0.1`. Set `MAR_SERVER_HOST` to change the listener and `MAR_PUBLIC_ORIGIN` to the browser-facing HTTP or HTTPS origin (including a non-default port, without a path); Cookie policy follows that scheme. For example in Bash: `MAR_SERVER_HOST=0.0.0.0 MAR_PUBLIC_ORIGIN=http://192.168.1.10:5190 npx --no-install mar-server run`, replacing the port with `serverPort` from `server.json`. On Windows, set the same environment variables in your terminal. Proxy or tunnel forwarding must match the configured origin; do not disable Origin checks to bypass configuration errors. Managed MySQL, search, and local Node internal connections are not all exposed by this setting. See [Network, TLS, and WebSocket](../deployment/network.md) for network and browser capability boundaries.
 
 ## Update Server and its managed Node
 
@@ -50,14 +65,6 @@ These steps update the Server/Node npm programs, not existing managed MySQL or s
 To upgrade local managed search, stop `run`, back up `server.json`, then use the same configuration with `npx --no-install mar-server setup`. If this npm version supports the upgrade, `setup` prepares and checks search in a new directory, preserving the existing port and settings. It switches only after the check succeeds. On failure, start `run` to keep using the old installation, or retry `setup`. To roll back, stop `run` and restore only `search.installation` from the backup; the old component remains in place. External or disabled search is not upgraded.
 
 To repair local managed search program files, stop `run`, then use the same configuration with `npx --no-install mar-server setup --reinstall-searxng`. This reinstalls search in a new directory even if it is already on the current version, without preparing MySQL or Node. It keeps the existing port and settings, using the defaults if the old settings file is missing. On failure it exits with a nonzero status and leaves the previous installation selected. Old directories are not removed automatically. This command does not apply to external or disabled search.
-
-## Sign in and start work
-
-Follow [First Sign-in and Password Change](first-login.md). Change the initial administrator password immediately. Wait for the local Node to report online, then [register a Workspace](register-workspace.md) under the deployment's `workspace` directory. Local Node access is restricted to that directory by default; hosted conversations are not enabled automatically. Configure a model and credentials before [starting a session](first-agent-session.md); an online Node or `/health` alone does not prove an Agent can execute.
-
-The local Node initially allows only this deployment's `workspace/` directory. To use other projects, stop run and edit only the `allowedRoots` array in `node-data/node.json` under the deployment data directory. Supply one or more absolute paths, then start run again. For example, use `"allowedRoots": ["/home/alice/project", "/srv/work"]` on Unix or `"allowedRoots": ["C:\\Projects", "D:\\Work"]` on Windows. Do not replace the whole file or remove identity fields such as `nodeId`, credentials, or `serverUrl`. Allowed roots do not grant operating-system permissions; the account still needs access to those files. The npm program directory is separate from the deployment data directory, which defaults to `~/.myagentroam/quick-start/` and can be selected with `--config`.
-
-After an unsuccessful first registration, stop and restart `run`. If `node.json` contains only a registration token and no identity, Quick Start reuses an unused valid token or replaces an expired unused token while preserving allowed roots and data settings. `QUICK_START_NODE_BOOTSTRAP_RECOVERY_REQUIRED` means the token was consumed or its state cannot be confirmed; Quick Start will not register another Node automatically. Keep `node-data/node.json` and restore the existing identity from a backup, or first inspect and resolve the previous registration in the management page. Do not simply delete the configuration or data directory. Partial identity fields produce a configuration error rather than an automatic identity reset.
 
 ## Data and optional search
 

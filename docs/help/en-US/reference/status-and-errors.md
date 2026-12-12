@@ -1,22 +1,24 @@
 ---
 title: Statuses and Common Errors
-lastUpdated: 2026-11-24
+lastUpdated: 2026-12-12
 ---
 
 # Statuses and Common Errors
 
-`Online` means Server currently has a live Node connection; `Offline` preserves registration but blocks live operations. Session `Working`, `Idle`, and `Queued` states are explained in [Sessions, Runs, and Queues](../concepts/session-run-turn.md).
+**Offline** means the Server isn't connected to the Node. Your registration still exists. [Check the connection](../troubleshooting/node-offline.md) before registering again. **Working** includes startup and stopping. **Idle** means nothing is running, not that the last task succeeded. A **Queued** message hasn't started. See [sessions and queues](../concepts/session-run-turn.md).
 
-Errors written in uppercase with underscores are stable diagnostic codes. Before retrying, record the code, affected Node/Workspace/session, time and timezone, displayed Server request ID, Node request ID when available, and redacted details. Use [Quick Diagnosis](../troubleshooting/quick-diagnosis.md) to correlate logs. Authentication errors require signing in again; authorization errors require ownership or a grant; timeout/offline errors require checking Node and network state. A conflict or busy error should be resolved at the named target instead of retried concurrently.
+| Code                                       | What it means                                             | What to do                                                                                                                                                                                                                 |
+| ------------------------------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EXTERNAL_SESSION_ACTIVE`                  | Another client is using this session.                     | Wait for the external task to finish. Don't keep submitting the message.                                                                                                                                                   |
+| `SESSION_ACTIVATION_REQUIRED`              | This action requires an active session.                   | Open the session, send a regular message, then retry the action.                                                                                                                                                           |
+| `SESSION_INVALID`                          | The saved model configuration may no longer be available. | Refresh the session, select an available model, and check the selection before retrying.                                                                                                                                   |
+| `RUNNER_CAPABILITY_UNSUPPORTED`            | This Agent doesn't support the action.                    | Choose an available action or update the Agent.                                                                                                                                                                            |
+| `CAPABILITY_VERSION_UNSUPPORTED`           | The Node version doesn't support the feature.             | Ask the administrator to [upgrade the Server and Node](../deployment/upgrade.md).                                                                                                                                          |
+| `CONVERSATION_HOSTING_STORAGE_FULL`        | Filesystem usage is at least 95%, blocking new chats.     | Existing chats remain usable. Ask the administrator to free or expand storage. [Preview inactive conversations](../administration/nodes-workspaces.md#host-conversations-and-manage-storage) before any permanent cleanup. |
+| `CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS` | A hosted task is starting or running.                     | Wait for it to finish or ask its owner to stop it before disabling hosting. Disabling doesn't stop the task.                                                                                                               |
+| `NODE_UPGRADE_PENDING`                     | The Node is waiting for tasks to finish before upgrading. | Wait for the upgrade, or cancel in Node details while cancellation is still available.                                                                                                                                     |
+| `NODE_UPGRADE_PACKAGE_UNAVAILABLE`         | The Server can't find a suitable stable npm package.      | Check the Server version, registry access, network, and published versions. Refresh after correcting the problem. Don't install a floating version.                                                                        |
 
-`CONVERSATION_HOSTING_STORAGE_FULL` means the filesystem containing the hosted conversation directory has reached at least 95% usage and Node rejected a new conversation after a live capacity check. Existing hosted conversations remain usable. Ask an administrator to preview and permanently clean inactive conversations from Node details, or expand/free the filesystem before retrying creation.
+For authentication errors, sign in again. For permission errors, ask an administrator to check ownership and access. Resolve busy or conflicting operations before retrying. Never edit browser storage or private credentials to bypass a check.
 
-`CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS` means a hosted Run is still active or starting, so Node cannot safely disable hosting. Wait for the Run to finish, or have that conversation's user stop it, then retry. Disable never cancels the Run automatically.
-
-`EXTERNAL_SESSION_ACTIVE` means the external Agent is still running and Node cannot safely continue that Session. Wait for external work to end before sending again; do not repeatedly submit the message.
-
-`SESSION_ACTIVATION_REQUIRED` means the requested operation needs a Session that has been activated by a regular message. Open the Session, send a regular message, and then retry the operation. Do not start a Run directly from external history.
-
-Never work around path, identity, CSRF, OAuth state, or permission errors by editing browser storage or private credentials.
-
-`NODE_UPGRADE_PACKAGE_UNAVAILABLE` means the published npm versions cannot be queried, no stable version satisfies both the Server version ceiling and business baseline, or the Server version is invalid. Check the Server version, registry access, network, and publication status, then refresh. Supervisor receives the selected exact version, never a floating tag; see [Upgrade MyAgentRoam](../deployment/upgrade.md).
+When reporting an issue, note the error code, Server and Node request IDs if available, time and time zone, and [redacted details](../troubleshooting/quick-diagnosis.md). Don't send keys, complete stack traces, or private content.

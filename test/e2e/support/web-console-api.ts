@@ -506,6 +506,9 @@ export async function mockConsoleApi(
   await routing.route('**/api/auth/csrf', (route) => json(route, { csrfToken: 'csrf-1' }));
   await routing.route('**/api/auth/activity', (route) => route.fulfill({ status: 204 }));
   await routing.route('**/api/auth/sessions', (route) => json(route, { sessions: [] }));
+  await routing.route('**/api/auth/preferences/intelligent-ui', (route) =>
+    route.request().method() === 'GET' ? json(route, { enabled: true }) : route.fallback()
+  );
   await routing.route(/\/api\/notifications(?:\/.*)?$/, (route) =>
     json(route, route.request().method() === 'GET' ? { notifications: [] } : {})
   );

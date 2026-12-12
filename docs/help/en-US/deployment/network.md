@@ -1,19 +1,25 @@
 ---
 title: Network, TLS, and WebSocket
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-12
 ---
 
 # Network, TLS, and WebSocket
 
-Server supports external HTTP/HTTPS with WS/WSS respectively, without additional public-network, LAN, or loopback restrictions. `MAR_PUBLIC_ORIGIN` must exactly match the browser-facing scheme, host, and port. [npm Quick Start](../getting-started/npm-quick-start.md#remote-access) defaults to loopback binding and also supports an external entry point through environment variables.
+Use the right connection path for browsers, Nodes, and Server, and expose only the ports you need. `MAR_PUBLIC_ORIGIN` must exactly match the scheme, host, and port that browsers use. Server supports HTTP/HTTPS, with WS/WSS for WebSocket. [npm Quick Start](../getting-started/npm-quick-start.md#remote-access) binds to loopback by default; environment variables can configure an external entry point.
 
-Browsers and Nodes use the configured public origin. Server serves Web, help, API, and WebSocket traffic on one HTTP listener. You may expose HTTP directly or terminate TLS in external infrastructure. A reverse proxy must forward the complete site and WebSocket Upgrade, with suitable long-connection timeouts. Keep Web, API, and WebSocket on the same public entry point; do not connect an HTTPS page to plaintext HTTP APIs or WS. Cookie Secure defaults to the public origin scheme, without an additional HTTP opt-in. HTTPS protects against network interception and tampering and is recommended on untrusted networks.
+Server serves Web, help, API, and WebSocket traffic on one HTTP listener. Expose HTTP directly or terminate TLS at a reverse proxy. The proxy must forward WebSocket Upgrade and allow connections to stay open for long Agent runs. Disable caching for authenticated API responses and upgraded connections. Keep Web, API, and WebSocket on the same public entry point; an HTTPS page must not connect to plaintext HTTP APIs or WS. Cookie `Secure` follows the public origin scheme. HTTP is unencrypted, so use HTTPS on untrusted networks.
 
-Nodes initiate outbound HTTP/WS or HTTPS/WSS connections and expose no browser HTTP API. Ordinary Workspace files, Git, and terminals can use an authorized LAN connection when their respective capabilities are available; hosted conversations do not use this path. When enabled, WebRTC ICE obtains one UDP port from `directTransfer.udpPortRangeBegin..udpPortRangeEnd`, which defaults to `49152-49215`, and ICE UDP Mux reuses that port. Permit the configured range only from the actual browser LAN and never expose it to the public Internet. Set both values to the same port for an exact firewall rule, and use different ports for multiple Nodes on one host. If the port is blocked, traffic can use the Server relay without taking the Node offline; a transfer already in progress can still fail and need a retry.
+Keep the TCP connection between Server and MySQL on a private network. Do not expose MySQL to the public Internet.
 
-Allow long-lived Server connections and timeouts suitable for Agent runs. Disable caching for authenticated API responses and upgraded traffic.
+Nodes initiate outbound HTTP/WS or HTTPS/WSS connections and need no public inbound port. Authorized ordinary Workspace files, Git, and terminals may use a LAN connection when supported; hosted conversations do not. When direct transfer is enabled, the Node selects one UDP port from `directTransfer.udpPortRangeBegin..udpPortRangeEnd` (default `49152-49215`), reused by ICE UDP Mux. Allow this range only from the browser's LAN, never from the public Internet. For a single firewall port, set the range start and end to the same value. Use different ports for multiple Nodes on one host. If direct transfer is blocked, the Server relay remains available, but an in-progress transfer may fail and need a retry.
 
-When connections fail, test DNS, system time, certificate chains, proxy headers, and outbound firewall policy from both the browser network and Node host.
+**Check the connection:** After signing in, confirm that status updates appear, the Node stays online, and the terminal connects and can reconnect after a brief interruption.
+
+If the connection fails, start with the symptom:
+
+- **HTTP 502:** Check the reverse proxy's upstream address and port, then check the Server container's health.
+- **Sign-in or CSRF check fails:** Compare `MAR_PUBLIC_ORIGIN` with the address in the browser and check the headers forwarded by the proxy.
+- **A Node repeatedly goes offline:** Check DNS, system time, the certificate chain, proxy settings, and outbound firewall rules on the Node host. If the browser also fails to connect, repeat the checks from its network. See [Troubleshoot Node registration and connectivity](../troubleshooting/node-offline.md).
 
 ## Browser capabilities
 

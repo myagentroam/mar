@@ -1,22 +1,34 @@
 ---
 title: Manage Environment Secrets
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-12
 ---
 
 # Manage Environment Secrets
 
-The main secret list requests 20 entries per page from the Server, with search over the complete management scope. Secret configuration in Node or Workspace details is a complete target snapshot and is shown without pagination.
+If an Agent or terminal program needs an API key or token, configure an environment variable instead of putting the value in a message, command, or source file. Confirm who should be able to use it. **Even if the list hides values, users who can run commands may be able to read them from the process environment.**
 
-Environment secrets manage API keys, tokens, and other sensitive information required by Agents and terminals. Manage personal and authorized organization environment secrets under **Admin → Environment Secrets**, and manage Node environment secrets in Node details and independent Workspace secrets in Workspace details. Each environment variable name must be a valid identifier. Secret values are visible only to users allowed to manage that scope.
+## Prerequisites
 
-In Node or Workspace details, filter secrets by environment variable name; the column headers are not sortable.
+You need permission to manage secrets for the target. Choose the narrowest scope that meets your needs:
 
-Lists show variable names and other metadata, not secret values. To view a value, open the row and select the eye icon. Select it again or close the details to hide the value. To replace a secret, enter the new value without revealing the old one.
+| Who needs access                      | Where to configure it                                                                                                                                                                                                   |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Only you                              | Personal secrets in **Admin → Environment Secrets**                                                                                                                                                                     |
+| One project                           | Workspace secrets in Workspace details. You need Workspace management permission, not Node management permission.                                                                                                       |
+| Several projects on one host          | Node secrets in Node details. Node managers can also edit the same Node secrets from Workspace details.                                                                                                                 |
+| An organization in Enterprise Edition | In **Admin → Environment Secrets**, an `ADMIN` or `ORG_ADMIN` can select an organization they manage. Only that organization gets the value by default. Make it public to allow descendant organizations to inherit it. |
 
-For duplicate names, personal values override Workspace values, Workspace values override Node values, and Node values override the nearest effective organization ancestor. Organization environment secrets stay private to that organization unless explicitly made inheritable by descendants.
+For duplicate names, **personal overrides Workspace, then Node, then the nearest applicable organization**. Workspace secrets aren't passed to Node-level terminals or hosted conversations. Unregistering the Workspace deletes its secrets.
 
-Workspace secret management requires permission to manage that Workspace, not permission to manage Node secrets. Permission to use a Workspace does not allow viewing or changing its secret values. Unregistering a Workspace deletes its secrets. These values are not injected into Node-level terminals or hosted conversations.
+## Add or update a secret
 
-Start a new Agent run or terminal to verify an update; existing processes retain their earlier environment snapshot. Deleting a secret affects future runs and terminals but does not revoke values already injected into processes. Avoid exposing values in command output, screenshots, messages, or commits.
+1. Search for the variable name and check for overrides. Admin search covers all entries you can manage, not just the current page. You can also filter by variable name in Node and Workspace details.
+2. Create or update the variable. Enter a valid environment variable name and the new value, then save. You don't need to reveal the old value. If necessary, open details and select the eye icon. Select it again or close details to hide the value.
+3. Start a new Agent run or terminal. Use a low-risk authentication check in the target program to confirm it can use the secret. Don't print environment variables or share screenshots containing secrets.
 
-If a new run does not see the value, check its creation time, the variable name's case, and higher-priority scopes. If saving fails, check management permission, any frozen state, and the variable name format. If a value appears in logs, revoke or rotate it immediately, clean up public logs, and check whether the command explicitly printed its environment. See [environment secrets and precedence](../concepts/secrets.md) for the security boundary.
+**Editing or deleting a value doesn't revoke it in existing processes.** If a secret leaks, revoke or rotate it at the issuer immediately, then update it here. Remove exposed logs and identify the commands that printed it.
+
+## Troubleshooting
+
+- A new process doesn't see the value: check capitalization, when it started, and [secret precedence](../concepts/secrets.md).
+- You can't save: check the variable name, your management permissions, and whether the Enterprise license is frozen.

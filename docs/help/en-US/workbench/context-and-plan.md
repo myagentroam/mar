@@ -1,22 +1,26 @@
 ---
 title: Context, Compact, and Plan
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-12
 ---
 
 # Context, Compact, and Plan
 
-The context indicator in Workspace sessions stays visible. Before valid usage is available, it shows a `0%` placeholder with `0 / maximum` tokens in the details. If capacity is also unknown, the details show `0 / —`; the browser does not guess model capacity. This placeholder is not a measured zero. The indicator updates when the Agent reports context usage. Use `/compact` only when offered and no run is active; compaction is performed by the Agent and becomes part of its session history.
+The context indicator at the bottom of a Workspace session shows usage reported by the Agent. It is not account Usage. Before data is available, the indicator shows a `0%` placeholder; details may show `0 / maximum` or `0 / —`. This is not a measured zero or a sign of unlimited capacity.
 
-Before compacting a long conversation, preserve important decisions in files, a plan, or a clear follow-up. Wait for the operation's completion status rather than assuming a page refresh means failure. Compact does not delete the original conversation history and is not a redaction tool: review secrets, attachments, and tool output separately.
+Hover over the indicator or focus it with the keyboard to see details. When Compact is available, select the indicator and confirm in the dialog. When it is unavailable, selecting it still shows details and the reason. Wait for the operation's status in the conversation; a page refresh alone does not mean it failed.
 
-MAR Agent Context GC differs from Compact: deterministic rules reclaim stale or otherwise eligible tool content from the active context sent to later requests, while Compact organizes semantic information for continuation. Neither provides unlimited memory or guarantees that every old detail remains visible. Preserve important decisions in project files or explicit task instructions.
+## Compact context
 
-The indicator shows the GC count and reclaimed tokens only when the selected MAR Agent model has **Context GC** set to **Automatic**. Missing values display as `0`; that does not mean a measured zero. The statistics describe the whole session since its latest successful Compact, or since the start if it has not been compacted. Switching models or refreshing does not reset them. Tokens sum measured decreases between pre-GC and post-GC request inputs. Intervening additions affect this value; it is not an exact deletion count or billing savings. Successful Compact resets both values; failed or cancelled Compact does not. Skipped or failed GC attempts are not counted. Clear, rollback and fork use the retained session records.
+When context is nearing capacity or a session is long, save important decisions in files, a plan, or clear follow-up instructions before compacting. Compact asks the current Agent to organize context for continued work. It does not delete conversation history or redact sensitive information; review secrets, attachments, and tool output separately. Usage updates according to data reported by the Agent.
 
-Hover over the indicator or focus it with the keyboard to see full usage details. When compaction is available, clicking or tapping opens a confirmation dialog with the same details. Compact runs only after confirmation. When compaction is unavailable, tapping still shows full usage and an unavailable notice.
+MAR Agent Context GC is different from Compact: GC reclaims eligible older tool content from later requests, while Compact organizes context for continuation. Neither guarantees that every old detail remains available. Keep important decisions in project files or task instructions.
 
-Plan mode asks the Agent to analyze without making changes and produce a structured plan. Review the latest plan card; when **Implement** appears and the session can start another turn, select it to continue in the same session. The latest plan may come from an earlier turn, but older plan cards do not show this action.
+The indicator shows GC counts and reclaimed tokens only when **Context GC** is set to **Automatic** for the selected MAR Agent model. Missing values display as `0`; this is not a measured zero. Statistics accumulate from the start of the session or its latest successful Compact. Switching models or refreshing does not reset them. Token counts are the net decrease in request input before and after GC, affected by intervening additions; they are not an exact deletion count or billing savings. Successful Compact resets the values; failure or cancellation does not.
 
-OpenCode and Claude Code support `/plan`; subsequent messages are used for analysis until you leave the mode or select **Implement**. For Codex, use the plan actions actually offered on the page. If an operation is unavailable, check that the Agent is online and the session is not read-only; see [Session Troubleshooting](../troubleshooting/session-run.md).
+## Use Plan mode
 
-Context values and plan capabilities come from the selected Agent. Missing values do not imply unlimited context.
+In Plan mode, the Agent analyzes the task and proposes a plan first. Review the latest plan card, then select **Implement** when you are ready to proceed. This starts another turn in the same session. Only the latest plan may offer this action, and the session must be able to start a new turn; older plan cards do not have an Implement button.
+
+OpenCode and Claude Code support `/plan`. While enabled, subsequent messages are used for analysis and planning; leave Plan mode or select **Implement** to begin implementation. For Codex, use the plan actions actually shown on the page.
+
+If Compact or a plan action is unavailable or fails, check that the Agent is online and the session is not read-only, then see [session troubleshooting](../troubleshooting/session-run.md). Operation and plan cards show their visible progress. If the result is unclear, check the conversation before retrying.

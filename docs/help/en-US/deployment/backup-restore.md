@@ -1,11 +1,11 @@
 ---
 title: Backup and Restore
-lastUpdated: 2026-10-29
+lastUpdated: 2026-12-12
 ---
 
 # Backup and Restore
 
-Back up data according to its owner; a Server-only backup is not sufficient.
+Back up each data owner separately. A Server-only backup cannot fully restore the service. Confirm actual paths, then use this table to identify what to protect and verify after restoration.
 
 | Data                               | Location and backup requirement                                                                                                                                                                                                                                      | Restore check                                                                      |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -16,17 +16,17 @@ Back up data according to its owner; a Server-only backup is not sufficient.
 | Ordinary MAR Agent history         | Back up the Node service account's `~/.mar/agent/`, including sessions and related generated files; this does not replace the hosted-directory backup                                                                                                                | Ordinary history and related files are readable                                    |
 | Workspaces and other Agents        | Back up required source, Git, business data, installed Skills, and other Agents' officially documented configuration/history; protect deployment-account repository credentials separately                                                                           | Files, Git, Skills, and Agent authentication work                                  |
 
-Resolve actual paths from the service account, Node configuration, and Compose mounts; see [Ports and Data Locations](../reference/ports-paths-data.md). Logs are not backups. Running processes and terminals cannot resume from a backup. Normal shutdown of MAR Agent in a regular Workspace conditionally hands off unfinished work, Goals, and queues; see [Session recovery](../workbench/sessions.md#automatic-continuation-after-orderly-shutdown). Do not assume an arbitrary backup or abnormal exit preserves that runtime state.
+Actual paths depend on the service account, private Node configuration, and Compose mounts; see [Ports and Data Locations](../reference/ports-paths-data.md). Logs are not backups. A backup cannot resume running processes or terminals. In ordinary Workspaces, MAR Agent may hand off unfinished work, Goals, and queues only when orderly-shutdown conditions are met; see [Session recovery](../workbench/sessions.md#automatic-continuation-after-orderly-shutdown). Do not assume an arbitrary backup or abnormal exit preserves that runtime state.
 
 ## Before backing up
 
-1. Choose a maintenance window and stop Node, Server, and other application writes. For a logical backup, keep MySQL running, export with a database backup tool, then back up persistent directories. For a cold backup, shut down MySQL cleanly before copying data according to the chosen tool's requirements. Database and files must belong to the same maintenance window; do not copy live database files directly.
+1. Choose a maintenance window and stop Node, Server, and other application writes. For a logical backup, keep MySQL running, export with a database backup tool, then back up persistent directories. For a cold backup, shut down MySQL cleanly before copying as required by your tool. Database and files must come from the same maintenance window; never copy live database files directly.
 2. Record the Server/Web product version, Node common-component version, configuration paths, mounts, and service-account permissions so that database and file restoration use matching versions.
 3. Encrypt backups, restrict access, and rehearse in an isolated environment before considering them recoverable.
 
 ## Restore
 
-**Keep an untouched complete backup before starting restored services.** After recovering its hosted store, Node immediately runs inactive-conversation cleanup, then repeats it every 24 hours; the default threshold is 60 days. Conversations in an old backup may already qualify for deletion on the first startup. Check `conversationHosting.inactiveRetentionDays`, backup age, and retention requirements offline first. Start only a disposable isolated copy for the rehearsal, never the only backup.
+**Keep one complete backup untouched and never start it.** After recovering the hosted store, Node immediately cleans up inactive conversations and repeats the cleanup every 24 hours; the default retention threshold is 60 days. Conversations in an old backup may qualify for deletion on first startup. Check `conversationHosting.inactiveRetentionDays`, backup age, and retention requirements offline. Rehearse only with a disposable isolated copy.
 
 1. Stop affected services and restore the database, persistent directories, and configuration from the same backup set into an isolated environment, initially using matching application versions.
 2. Prevent restored copies from connecting to production Server. Never run two instances with the same Node identity. If identity continuity cannot be guaranteed, [register a replacement Node](../getting-started/connect-node.md) and recheck resource relationships.

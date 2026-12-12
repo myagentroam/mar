@@ -1,16 +1,22 @@
 ---
 title: Account Security and Sign-in Sessions
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-12
 ---
 
 # Account Security and Sign-in Sessions
 
-Open **Settings → Account Security** to change your password with the current password and matching replacement values. Changing it revokes previous sign-in sessions.
+Used a shared device or noticed an unfamiliar sign-in? Open **Settings → Account Security** and review the devices, IP addresses, sign-in times, and expiry dates under **Sign-in Sessions**. Revoke sessions for devices you no longer use or recognize. Sign out before leaving a public device. Never share your password or browser cookies.
 
-Review device, IP address, sign-in time, and expiry in **Sign-in Sessions**. Revoke devices you no longer use or recognize. If several unknown sessions appear, change the password immediately and sign in again only on trusted devices.
+## Before changing your password
 
-Your sign-in renews automatically while you interact with Console. Sign in again after 7 days without interaction or 90 days from the original sign-in, whichever comes first. Leaving the page open or an Agent running in the background does not renew your sign-in.
+You need your current local password. If you use single sign-on, you can change a local password only if one has been configured. **Changing it revokes all existing sign-in sessions. The current browser automatically gets a new session; sign in again with the new password on your other devices.**
 
-Always sign out after using a public or temporary device. OAuth sign-in does not remove the need to protect the linked local account and active sessions.
+## Change a local password
 
-Changing a local password requires the current password; SSO users can do so only when their account has a local password configured. If the change fails, check the 8–1024 character limit. An administrator who has forgotten the fixed administrator password needs the Server host recovery procedure in [First Login](../getting-started/first-login.md); do not share browser cookies or password values in support requests.
+1. If you see several unknown devices, use a trusted device to open the password change option in **Account Security** immediately.
+2. Enter your current password, then enter and confirm a new password of 8–1024 characters. Submit the change.
+3. Sign in with the new password on your other trusted devices. Then check that only devices you recognize appear under **Sign-in Sessions**.
+
+If the change fails, verify the current password, length, and confirmation. For a forgotten fixed administrator password, ask the Server host administrator to follow the [first sign-in recovery instructions](../getting-started/first-login.md).
+
+Your sign-in renews as you use the console. Sign in again after 7 days without interaction or 90 days after signing in, whichever comes first. Leaving the page open or an Agent running in the background doesn't renew access.

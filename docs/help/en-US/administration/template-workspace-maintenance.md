@@ -5,9 +5,11 @@ lastUpdated: 2026-12-12
 
 # Maintain a Conversation Template Workspace
 
-A conversation template’s source Workspace serves two purposes: maintainers continuously edit, test, and document the template there, while publication creates the read-only version used by ordinary users. Separate maintenance documents from runtime template instructions so maintainer guidance does not enter user conversations.
+Use this guide to organize a template source Workspace and keep maintainer material separate from instructions for user conversations. Publication creates a read-only version; root files are excluded or renamed according to their roles, so do not put maintainer guidance in template instructions.
 
 ## Recommended layout
+
+**Before you add files, decide who should be able to read them.** Keep private maintainer notes and credentials outside the directory. For example, put setup instructions for authors in the root `README.md`, guidance for the Agent helping authors in `AGENTS.md`, and instructions for the Agent serving end users in `AGENTS.template.md`. Exclusions for these names apply at the root, not to every nested directory.
 
 ```text
 template-workspace/
@@ -154,6 +156,8 @@ The hosted instruction also requires the Agent to maintain `output/` as the curr
 Do not treat publication exclusions as a secret-management system. The source Workspace should contain only material appropriate for its maintainers, and runtime credentials should be supplied through MyAgentRoam secret configuration.
 
 ## Recommended maintenance flow
+
+**Test draft** checks whether the template can be published. It does not run the Agent. To verify the actual behavior, [publish the template](conversation-templates.md) and [start a conversation](../workbench/hosted-conversations.md) with a non-sensitive sample file.
 
 1. Use `README.md` to record the template purpose, required inputs, expected deliverables, dependencies, and manual acceptance steps.
 2. Put maintenance constraints in root `AGENTS.md` and user-conversation behavior in `AGENTS.template.md`.
