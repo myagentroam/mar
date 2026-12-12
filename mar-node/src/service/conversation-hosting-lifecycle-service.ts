@@ -26,6 +26,7 @@ interface Options {
   readonly host: Pick<
     ConstructorParameters<typeof HostedConversationNodeService>[0],
     | 'modelUsage'
+    | 'acquireConnectors'
     | 'nodeGeneration'
     | 'sessionWatchSlots'
     | 'emitWatchEvent'

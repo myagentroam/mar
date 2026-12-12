@@ -17,6 +17,8 @@ import {
   type HostedConversationTemplates
 } from './hosted-conversation-templates.js';
 import type { HostedConversationRuntime } from './runtime-contracts.js';
+import type { ConnectorVersionReference } from '../connectors/sync.js';
+import { connectorBindingsForScene } from '../connectors/version-reference.js';
 import {
   hostedConversationMessageInputSchema,
   steerComposerMessage,
@@ -178,6 +180,8 @@ export class HostedConversationRuns {
       readonly searchBackendAvailable?: boolean;
       readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
+      readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
+      readonly connectorReferences?: readonly ConnectorVersionReference[];
       readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
     },
     input: ReturnType<typeof hostedConversationMessageInputSchema.parse>,
@@ -280,6 +284,10 @@ export class HostedConversationRuns {
           : { searchBackendAvailable: payload.searchBackendAvailable }),
         ...(payload.compact === undefined ? {} : { compact: payload.compact }),
         ...(payload.runtimeScopeId === undefined ? {} : { runtimeScopeId: payload.runtimeScopeId }),
+        ...(payload.connectors === undefined ? {} : { connectors: payload.connectors }),
+        ...(payload.connectorReferences === undefined
+          ? {}
+          : { connectorReferences: payload.connectorReferences }),
         systemInstruction: systemInstruction(version, generatedImagesLogicalPath),
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
@@ -454,7 +462,12 @@ export class HostedConversationRuns {
   private closed = false;
 
   async replaceMessage(
-    payload: { readonly userId: number; readonly runtimeScopeId?: string },
+    payload: {
+      readonly userId: number;
+      readonly runtimeScopeId?: string;
+      readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
+      readonly connectorReferences?: readonly ConnectorVersionReference[];
+    },
     input: {
       readonly prompt: string;
       readonly clientMessageId: string;
@@ -490,9 +503,13 @@ export class HostedConversationRuns {
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           ...(payload.runtimeScopeId === undefined
             ? {}
-            : { runtimeScopeId: payload.runtimeScopeId })
+            : { runtimeScopeId: payload.runtimeScopeId }),
+          connectorBindings: connectorBindingsForScene(payload.connectors ?? [], 'HOSTED')
         });
         if (result.status !== 'notAccepted') {
+          await Promise.allSettled(
+            (payload.connectorReferences ?? []).map((reference) => reference.release())
+          );
           const now = this.options.now();
           this.options.store.createMessage({
             conversationId: conversation.id,

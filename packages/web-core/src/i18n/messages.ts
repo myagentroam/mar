@@ -62,6 +62,7 @@ export const commonMessages = {
       ...templateManagementEnUS
     },
     marAgentModels: modelManagementEnUS.marAgentModels,
+    connectors: modelManagementEnUS.connectors,
     workspaceSessions: workbenchShellEnUS.workspaceSessions,
     performanceDiagnostics: workbenchShellEnUS.performanceDiagnostics,
     workspace: workbenchCompositionEnUS.workspace,
@@ -194,6 +195,7 @@ export const commonMessages = {
       ...templateManagementZhCN
     },
     marAgentModels: modelManagementZhCN.marAgentModels,
+    connectors: modelManagementZhCN.connectors,
     workspaceSessions: workbenchShellZhCN.workspaceSessions,
     performanceDiagnostics: workbenchShellZhCN.performanceDiagnostics,
     workspace: workbenchCompositionZhCN.workspace,

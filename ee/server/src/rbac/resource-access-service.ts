@@ -67,11 +67,17 @@ export class ResourceAccessService {
     );
   }
 
-  async cleanupImageModelResources(connection: PoolConnection, modelId: string): Promise<void> {
+  async cleanupConnectorResources(connection: PoolConnection, connectorId: string): Promise<void> {
     await connection.execute(
-      "DELETE FROM resource_grants WHERE resource_type='IMAGE_MODEL' AND image_model_id=?",
-      [modelId]
+      "DELETE FROM resource_grants WHERE resource_type='CONNECTOR' AND connector_id=?",
+      [connectorId]
     );
+    await connection.execute('DELETE FROM connector_workspace_overrides WHERE instance_id=?', [
+      connectorId
+    ]);
+    await connection.execute('DELETE FROM connector_node_overrides WHERE instance_id=?', [
+      connectorId
+    ]);
   }
 
   async canUseNode(actorUserId: number, nodeId: string): Promise<boolean> {
@@ -125,9 +131,9 @@ export class ResourceAccessService {
     ).allowed;
   }
 
-  async canUseImageModel(
+  async canUseConnector(
     actorUserId: number,
-    modelId: string,
+    connectorId: string,
     expectedOwnership: ResourceOwnership
   ): Promise<boolean> {
     if (
@@ -138,21 +144,21 @@ export class ResourceAccessService {
     if (expectedOwnership.ownerType === 'ORGANIZATION')
       return this.hasGrant(
         actorUserId,
-        'IMAGE_MODEL',
-        resourceKey('IMAGE_MODEL', modelId, null),
+        'CONNECTOR',
+        resourceKey('CONNECTOR', connectorId, null),
         expectedOwnership.ownerOrganizationId
       );
     if (expectedOwnership.ownerUserId !== actorUserId) return false;
-    const resource = await this.ownership.imageModel(modelId);
+    const resource = await this.ownership.connector(connectorId);
     return resource?.ownerType === 'PERSONAL' && resource.ownerUserId === actorUserId;
   }
 
-  async canManageImageModel(
+  async canManageConnector(
     actorUserId: number,
-    modelId: string,
+    connectorId: string,
     expectedOwnership?: ResourceOwnership
   ): Promise<boolean> {
-    const resource = await this.ownership.imageModel(modelId);
+    const resource = await this.ownership.connector(connectorId);
     if (resource === undefined) return false;
     if (
       expectedOwnership !== undefined &&
@@ -565,17 +571,17 @@ export class ResourceAccessService {
     actorUserId: number,
     resourceType: GrantResourceType,
     key: string,
-    expectedImageOwnerOrganizationId?: number
+    expectedConnectorOwnerOrganizationId?: number
   ): Promise<boolean> {
     if (await this.authorization.isPersonalAdmin(actorUserId)) return false;
-    // Read the image owner and its grant together; a replacement can otherwise race between them.
-    const imageOwnershipPredicate =
-      expectedImageOwnerOrganizationId === undefined
+    // Read connector ownership and its grant together to avoid authorizing a replaced owner.
+    const connectorOwnershipPredicate =
+      expectedConnectorOwnerOrganizationId === undefined
         ? ''
         : `AND EXISTS (
-             SELECT 1 FROM mar_agent_image_models image_model
-             WHERE image_model.id=grant_record.image_model_id
-               AND image_model.owner_type='ORGANIZATION' AND image_model.owner_organization_id=?
+             SELECT 1 FROM mar_agent_image_models connector
+             WHERE connector.id=grant_record.connector_id
+               AND connector.owner_type='ORGANIZATION' AND connector.owner_organization_id=?
            )`;
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       `WITH RECURSIVE actor_organizations AS (
@@ -588,15 +594,15 @@ export class ResourceAccessService {
          AND ((grant_record.target_type='USER' AND grant_record.target_user_id=?)
            OR (grant_record.target_type='ORGANIZATION' AND grant_record.target_organization_id IN
              (SELECT id FROM actor_organizations)))
-         ${imageOwnershipPredicate} LIMIT 1`,
+         ${connectorOwnershipPredicate} LIMIT 1`,
       [
         actorUserId,
         resourceType,
         key,
         actorUserId,
-        ...(expectedImageOwnerOrganizationId === undefined
+        ...(expectedConnectorOwnerOrganizationId === undefined
           ? []
-          : [expectedImageOwnerOrganizationId])
+          : [expectedConnectorOwnerOrganizationId])
       ]
     );
     return rows.length === 1;

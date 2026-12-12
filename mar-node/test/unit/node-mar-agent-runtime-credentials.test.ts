@@ -256,13 +256,7 @@ describe('Node MAR Agent runtime credentials', () => {
     );
     const provider = model!.credentialProvider!;
     expect(model).not.toHaveProperty('responsesEncoding');
-    expect(model?.imageGeneration).toMatchObject({
-      generateEndpoint: 'https://models.example.test/v1/images/generations',
-      editEndpoint: 'https://models.example.test/v1/images/edits',
-      imageModelId: 'gpt-image-2',
-      httpVersion: '1.1'
-    });
-    expect(model?.imageGeneration?.credentialProvider).toBe(provider);
+    expect(model).not.toHaveProperty('imageGeneration');
 
     const first = provider.acquire('REQUEST');
     expect(sent[0]).toMatchObject({
@@ -1044,7 +1038,7 @@ describe('Node MAR Agent runtime credentials', () => {
       runtime: {
         getAgentSession: () => ({ id: 'native-session' }),
         getWorkspaceRun: () => ({ id: 'run-1' }),
-        conversationTurnForRun: () => ({ id: 'turn-1' }),
+        conversationTurnForRun: () => ({ id: 'turn-1', items: [] }),
         removeAgentSession: vi.fn()
       } as never,
       runners: { require: () => new MarAgentRunner() } as never,

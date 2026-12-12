@@ -11,7 +11,8 @@ export interface CredentialScopePolicy {
   ): Promise<void>;
   assertCredentialScopeChangeAllowed(
     credentialId: string,
-    ownership: CodexCredentialOwnership
+    ownership: CodexCredentialOwnership,
+    connection?: import('./credential-document.js').CredentialTransaction
   ): Promise<void>;
   assertUserInCredentialScope(userId: number, credentialId: string): Promise<void>;
   assertModelCredentialBinding(

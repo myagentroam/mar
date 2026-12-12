@@ -254,7 +254,7 @@ export class OrganizationService {
            SELECT id FROM mar_agent_models
            WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
          ))
-            OR (resource_type='IMAGE_MODEL' AND image_model_id IN (
+            OR (resource_type='CONNECTOR' AND connector_id IN (
            SELECT id FROM mar_agent_image_models
            WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
          ))`,
@@ -264,6 +264,28 @@ export class OrganizationService {
         `DELETE FROM user_mar_agent_model_orders
          WHERE model_id IN (
            SELECT id FROM mar_agent_models
+           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
+         )`,
+        [organizationId]
+      );
+      await connection.execute(
+        `DELETE FROM connector_uploads WHERE instance_id IN (
+          SELECT id FROM mar_agent_image_models WHERE owner_organization_id=?
+        )`,
+        [organizationId]
+      );
+      await connection.execute(
+        `DELETE FROM connector_workspace_overrides
+         WHERE instance_id IN (
+           SELECT id FROM mar_agent_image_models
+           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
+         )`,
+        [organizationId]
+      );
+      await connection.execute(
+        `DELETE FROM connector_node_overrides
+         WHERE instance_id IN (
+           SELECT id FROM mar_agent_image_models
            WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
          )`,
         [organizationId]

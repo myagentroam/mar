@@ -154,6 +154,7 @@ test('product build and unit gates include the subagent and internal marctl pack
   const { scripts } = JSON.parse(await readFile(join(ossRoot, 'package.json'), 'utf8'));
   assert.match(scripts.build, /--filter @myagentroam\/agent-extension-subagent(?:\.\.\.)?\s/u);
   assert.match(scripts['test:unit'], /--filter @myagentroam\/marctl test:unit(?:\s|$)/u);
+  assert.match(scripts['test:unit'], /--filter @myagentroam\/connectors test:unit(?:\s|$)/u);
   assert.match(
     scripts['test:unit'],
     /--filter @myagentroam\/agent-extension-subagent test(?:\s|$)/u
@@ -200,7 +201,7 @@ test('root typecheck builds common declaration prerequisites before recursive ch
   const packageJson = JSON.parse(await readFile(join(ossRoot, 'package.json'), 'utf8'));
   assert.equal(
     packageJson.scripts.typecheck,
-    'pnpm --filter @myagentroam/protocol build && pnpm --filter @myagentroam/code-navigation build && pnpm --filter @myagentroam/browser-vnc build && pnpm --filter @myagentroam/agent build && pnpm --filter @myagentroam/server-core build && pnpm -r typecheck && tsc -p tsconfig.tests.json'
+    'pnpm --filter @myagentroam/protocol build && pnpm --filter @myagentroam/code-navigation build && pnpm --filter @myagentroam/browser-vnc build && pnpm --filter @myagentroam/agent build && pnpm --filter @myagentroam/connectors build && pnpm --filter @myagentroam/server-core build && pnpm -r typecheck && tsc -p tsconfig.tests.json'
   );
 });
 
@@ -272,6 +273,7 @@ test('Node pins binaries while navigation, Web features and CLI remain private w
         `packages/${name}`,
         { name: `@myagentroam/${name}`, version: '1.0.0', private: true }
       ]),
+      ['packages/connectors', { name: '@myagentroam/connectors', version: '1.0.0', private: true }],
       ['packages/marctl', { name: '@myagentroam/marctl', version: '1.0.0', private: true }]
     ];
     for (const [path, pkg] of packages) {
@@ -318,6 +320,20 @@ test('Node pins binaries while navigation, Web features and CLI remain private w
 
 test('product Server Docker runtime removes first-party declarations and source maps', async () => {
   const dockerfile = await readFile(join(ossRoot, 'Dockerfile'), 'utf8');
+  const connectorPackage = JSON.parse(
+    await readFile(join(ossRoot, 'packages/connectors/package.json'), 'utf8')
+  );
+  assert.match(dockerfile, /COPY packages\/connectors packages\/connectors/u);
+  assert.match(dockerfile, /COPY mar-agent mar-agent/u);
+  // The Agent build also compiles the CLI subagent, which imports the workspace Agent.
+  const dependencies = dockerfile.split('FROM dependencies AS web-build')[0];
+  assert.match(
+    dependencies,
+    /COPY mar-agent\/extensions\/subagent\/package\.json .*\n[\s\S]*--filter @myagentroam\/agent-extension-subagent(?:\.\.\.)? install/u
+  );
+  assert.match(dockerfile, /RUN pnpm --filter @myagentroam\/agent\.\.\. build/u);
+  assert.equal(connectorPackage.dependencies['@myagentroam/agent'], undefined);
+  assert.equal(connectorPackage.devDependencies['@myagentroam/agent'], 'workspace:*');
   assert.match(dockerfile, /find \/runtime\/server -type f -name '\*\.map' -delete/u);
   assert.match(dockerfile, /find \/runtime\/server -type f -name '\*\.d\.ts' -delete/u);
 });

@@ -8,7 +8,9 @@ import {
   type WorkspaceRegistrationOwnership as Ownership
 } from './workspace-registration-service.js';
 type NodeOwnership = Extract<Ownership, { ownerType: 'ORGANIZATION' }>;
-export function createWorkbenchPageController() {
+export function createWorkbenchPageController(): ReturnType<
+  typeof createCore<ManagementSection, Ownership, NodeOwnership>
+> {
   const pwaApplication = usePwaApplicationService();
   return createCore<ManagementSection, Ownership, NodeOwnership>({
     navigation: createWorkbenchNavigationService(),

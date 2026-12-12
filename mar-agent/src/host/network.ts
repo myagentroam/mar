@@ -8,6 +8,7 @@ import { isRetryableTransportError, TransportFault } from '../network/transport-
 import { AgentError } from '../error.js';
 
 export type { HttpAttempt, HttpRequestInit } from '../network/http.js';
+export { connectSocks5Target, isValidSocks5ProxyUrl } from '../network/http.js';
 
 /** A single non-replayed request using the Host's selected HTTP version and proxy. */
 export async function requestHttp(

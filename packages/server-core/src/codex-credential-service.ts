@@ -1,3 +1,4 @@
+import { codexConnectorReferences } from './connector-credential-references.js';
 import { emitAudit, resourceAuditEvent, type AuditObserver, type AuditEvent } from './audit.js';
 import { CodexDeviceLoginService, type CodexDeviceCommit } from './codex-device-login-service.js';
 import {
@@ -31,6 +32,7 @@ import {
   normalizeCredentialName as normalizeName,
   isValidSocks5Url,
   type CredentialRecord,
+  type CredentialTransaction,
   type CredentialDocument,
   type CredentialDocumentAccess
 } from './credential-document.js';
@@ -457,7 +459,7 @@ export class CodexCredentialService {
         actor,
         attemptId,
         async (draft, tokens, identity, targetRevision, assertCurrent, id) => {
-          const saved = await this.#mutateDocument(async (document) => {
+          const saved = await this.#mutateDocument(async (document, connection) => {
             const credentialId = draft.targetCredentialId ?? id;
             const index = document.credentials.findIndex((value) => value.id === credentialId);
             const current = document.credentials[index];
@@ -479,7 +481,11 @@ export class CodexCredentialService {
               throw new XaiOAuthError('XAI_LOGIN_CONFLICT');
             await this.#scopes.assertActorCanSelectOwnership(actor.userId, draft.ownership);
             if (current && !sameOwnership(current.ownership, draft.ownership))
-              await this.#scopes.assertCredentialScopeChangeAllowed(current.id, draft.ownership);
+              await this.#scopes.assertCredentialScopeChangeAllowed(
+                current.id,
+                draft.ownership,
+                connection
+              );
             if (
               document.credentials.some(
                 (value) =>
@@ -541,7 +547,7 @@ export class CodexCredentialService {
     });
     await this.#requestCatalog(candidate);
     assertCurrent();
-    const saved = await this.#mutateDocument(async (document) => {
+    const saved = await this.#mutateDocument(async (document, connection) => {
       const index = document.credentials.findIndex((credential) => credential.id === credentialId);
       if (attempt.draft.targetCredentialId !== undefined && index < 0)
         throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
@@ -564,7 +570,8 @@ export class CodexCredentialService {
         if (existing !== undefined)
           await this.#scopes.assertCredentialScopeChangeAllowed(
             existing.id,
-            attempt.draft.ownership
+            attempt.draft.ownership,
+            connection
           );
       }
       if (
@@ -611,7 +618,7 @@ export class CodexCredentialService {
     if (!parsed.success || Object.keys(parsed.data).length === 0)
       throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
     const before = await this.#requireManagedCredential(actorUserId, credentialId);
-    const updated = await this.#mutateDocument(async (document) => {
+    const updated = await this.#mutateDocument(async (document, connection) => {
       const index = document.credentials.findIndex((credential) => credential.id === credentialId);
       if (index < 0) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
       const current = document.credentials[index]!;
@@ -623,7 +630,7 @@ export class CodexCredentialService {
           : credentialOwnership(actorUserId, parsed.data.ownership);
       if (!sameOwnership(current.ownership, ownership)) {
         await this.#scopes.assertActorCanSelectOwnership(actorUserId, ownership);
-        await this.#scopes.assertCredentialScopeChangeAllowed(credentialId, ownership);
+        await this.#scopes.assertCredentialScopeChangeAllowed(credentialId, ownership, connection);
       }
       const name = parsed.data.name ?? current.name;
       if (
@@ -673,14 +680,15 @@ export class CodexCredentialService {
     credentialId: string
   ): Promise<{ readonly warningCode?: string }> {
     await this.#requireManagedCredential(actorUserId, credentialId);
-    const removed = await this.#mutateDocument(async (document) => {
+    const removed = await this.#mutateDocument(async (document, connection) => {
       const index = document.credentials.findIndex((credential) => credential.id === credentialId);
       if (index < 0) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
       const current = document.credentials[index]!;
       if (!(await this.#scopes.canActorManageOwnership(actorUserId, current.ownership)))
         throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-      const count = (await this.#modelCounts()).get(credentialId) ?? 0;
-      if (count > 0) throw new Error('CODEX_CREDENTIAL_IN_USE');
+      const count = (await this.#modelCounts(connection)).get(credentialId) ?? 0;
+      const connectorCount = (await codexConnectorReferences(connection, credentialId)).length;
+      if (count > 0 || connectorCount > 0) throw new Error('CODEX_CREDENTIAL_IN_USE');
       return document.credentials.splice(index, 1)[0]!;
     });
     this.#recordAudit(actorUserId, removed, 'credential.deleted');
@@ -1303,8 +1311,8 @@ export class CodexCredentialService {
     return credential;
   }
 
-  async #modelCounts(): Promise<Map<string, number>> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+  async #modelCounts(connection: CredentialTransaction): Promise<Map<string, number>> {
+    const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT JSON_UNQUOTE(JSON_EXTRACT(credential,'$.credentialId')) AS credential_id,
               COUNT(*) AS imported_model_count
        FROM mar_agent_models
@@ -1327,7 +1335,7 @@ export class CodexCredentialService {
   }
 
   async #mutateDocument<T>(
-    mutate: (document: CredentialDocument) => T | Promise<T>,
+    mutate: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>,
     validateCommit?: () => void
   ): Promise<T> {
     return this.#documentStore.mutate(mutate, validateCommit);

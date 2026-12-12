@@ -7,9 +7,120 @@ import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { NodeRunEventBridge } from '../../src/service/node-run-event-bridge.js';
 import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
 import type { RunnerInteractionService } from '../../src/service/runner-interaction-service.js';
-import type { SessionMessageService } from '../../src/session/session-message-service.js';
+import { SessionMessageService } from '../../src/session/session-message-service.js';
+import type { ConnectorVersionReference } from '../../src/connectors/store.js';
 
 describe('Node automation execution flow', () => {
+  it.each(['RUN', 'PLAN', 'missing', 'child-RUN', 'child-PLAN'] as const)(
+    'pins the actual scene after the scheduled permit, before reservation (%s)',
+    async (outcome) => {
+      const child = outcome.startsWith('child-');
+      const plan = outcome.endsWith('PLAN');
+      const session = {
+        ...(child ? { parentSessionId: 'root' } : {}),
+        id: 'session',
+        workspaceId: 'workspace',
+        runner: 'mar-agent',
+        modelId: 'model'
+      } as const;
+      const task = {
+        id: 'task',
+        revision: 1,
+        workspaceId: session.workspaceId,
+        ownerUserId: 7,
+        sessionId: session.id,
+        newSession: null,
+        objective: 'Run',
+        runner: session.runner
+      };
+      const image = {
+        packageId: 'imagegen',
+        version: '1.2.0',
+        configVersion: 1,
+        instanceId: 'i',
+        bindingRevision: 1,
+        config: {},
+        scenes: ['RUN', 'PLAN']
+      };
+      const candidates = [
+        image,
+        ...['voice-asr', 'voice-tts'].map((packageId) => ({
+          ...image,
+          packageId,
+          instanceId: packageId,
+          scenes: ['RUN']
+        }))
+      ];
+      const selected = child ? [] : plan ? [image] : candidates;
+      let permitted = false;
+      const begin = vi.fn();
+      const release = vi.fn(async () => {});
+      const pins = selected.map(
+        ({ packageId, version }) =>
+          ({ package: { id: packageId, version }, release }) as unknown as ConnectorVersionReference
+      );
+      const acquireConnectors = vi.fn(async () => (outcome === 'missing' ? pins.slice(1) : pins));
+      const accept = vi.fn(() => {
+        throw new Error('ADMISSION_ROLLBACK');
+      });
+      const runtime = {
+        getAgentSession: () => session,
+        messagePreparationFailure: () => undefined,
+        findMessageSubmission: () => undefined,
+        activeSessionRun: () => undefined,
+        sessionQueue: () => ({ itemIds: [] }),
+        sessionQueuePauseVersion: () => 0
+      };
+      const messages = new SessionMessageService({
+        runtime,
+        acquireConnectors,
+        runners: { require: () => ({ assertChildModel: vi.fn() }) },
+        resolve: async () => ({ session }),
+        attachments: { protectSession: () => () => {} },
+        coordinator: { accept },
+        commands: { list: () => (permitted && plan ? [{ commandId: 'plan' }] : []) }
+      } as never);
+      const service = new ScheduledExecutionService({
+        runtime: runtime as never,
+        projection: { ensureResumedConfiguration: () => session } as never,
+        runners: {
+          require: () => ({
+            prepareExecutionContext: (data: Record<string, unknown>) => ({
+              runner: 'mar-agent',
+              runnerInput: { connectors: data.marAgentConnectors }
+            })
+          })
+        } as never,
+        git: { execute: async (_op, data, next) => next(data) },
+        messages,
+        lifecycle: {} as never
+      });
+      const context = await service.prepare(
+        task,
+        async () => ({ connectors: candidates, secretEnvironment: {} }) as never
+      );
+      expect(acquireConnectors).not.toHaveBeenCalled();
+      await expect(
+        service.submit(task, 'occurrence', context, begin, false, {
+          permit: async () => {
+            permitted = true;
+          },
+          check: vi.fn(),
+          accepted: vi.fn()
+        })
+      ).rejects.toThrow(
+        outcome === 'missing' ? 'CONNECTOR_VERSION_UNAVAILABLE' : 'ADMISSION_ROLLBACK'
+      );
+      if (child) expect(acquireConnectors).not.toHaveBeenCalled();
+      else
+        expect(acquireConnectors).toHaveBeenCalledExactlyOnceWith(selected, plan ? 'PLAN' : 'RUN');
+      expect(begin).toHaveBeenCalledTimes(outcome === 'missing' ? 0 : 1);
+      if (outcome !== 'missing')
+        expect(accept).toHaveBeenCalledWith(expect.anything(), {}, pins, expect.any(Function));
+      expect(release).toHaveBeenCalledTimes(outcome === 'missing' ? 2 : selected.length);
+    }
+  );
+
   it.each(['identity-timeout', 'receipt-failed'] as const)(
     'leaves the admitted bootstrap lifecycle to its owner (%s)',
     async (outcome) => {

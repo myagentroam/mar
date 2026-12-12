@@ -1,5 +1,15 @@
 export const errorPresentationZhCN = {
   errors: {
+    CONNECTOR_UPLOAD_INVALID: 'ZIP 无效，请检查清单、文件和大小限制。',
+    CONNECTOR_UPLOAD_INCOMPATIBLE: '请核对包 ID、递增版本号，并保持配置及凭据定义不变。',
+    CONNECTOR_REVISION_CONFLICT: '连接器已变更，请刷新后重试。',
+    CONNECTOR_ALREADY_CONFIGURED: '该归属下已有此连接器。',
+    CONNECTOR_CONFIG_INVALID: '请检查连接器配置。',
+    CONNECTOR_INSTANCE_NOT_FOUND: '此连接器不可用。',
+    CONNECTOR_TARGET_FORBIDDEN: '无权配置此目标。',
+    USER_API_KEY_NOT_FOUND: '此 Key 已不可用。',
+    USER_API_KEY_INVALID: '请检查 Key 名称和有效期。',
+    USER_API_KEY_FORBIDDEN: '此 Key 不允许该操作。',
     COMPOSER_TAG_INVALID: '所选引用无效或超过容量限制，请移除部分引用后重试。',
     COMPOSER_MESSAGE_TOO_LARGE: '消息及其上下文超过容量限制，请缩短正文或移除部分引用、技能。',
     COMPOSER_IMAGE_CONVERSION_FAILED: '无法将此 BMP 图片转换为 PNG，请另存为 PNG 后重试。',

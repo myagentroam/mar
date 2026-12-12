@@ -10,10 +10,7 @@ import { sendError } from '../../src/http-errors.js';
 import { NodeRequestError } from '../../src/node-request-error.js';
 import type { ConversationAuditObserver } from '../../src/conversation-audit.js';
 import type { MarAgentRuntimeModelService } from '../../src/session-run-contracts.js';
-import type {
-  MarctlServerUrlForNode,
-  MarctlUserCredentials
-} from '../../src/marctl-user-credentials.js';
+import type { MarctlUserCredentials } from '../../src/marctl-user-credentials.js';
 import {
   runnerDefaultConfigurationSchema,
   type MarAgentRuntimeModelConfiguration
@@ -1329,6 +1326,7 @@ describe('shared ordinary Session and Run routes', () => {
     });
     expect(withWorkspace.statusCode).toBe(202);
     expect(prepare).toHaveBeenCalledWith({
+      connectorsEnabled: false,
       userId: 1,
       nodeId: 'node-one',
       workspaceId: 'workspace-one',

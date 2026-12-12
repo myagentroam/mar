@@ -1,3 +1,7 @@
+import { registerUserApiKeyRoutes } from '@myagentroam/server-core/user-api-key-routes';
+import { UserApiKeyService } from '@myagentroam/server-core/user-api-key-service';
+import { registerConnectorRoutes } from '@myagentroam/server-core/connector-routes';
+import { connectorCatalog } from '@myagentroam/server-core/connector-catalog';
 import { AutomationWebhookStore } from '@myagentroam/server-core/automation-webhook-store';
 import { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
 import {
@@ -458,15 +462,22 @@ export async function composeServerApplication(
     }
     const {
       models: marAgentModels,
-      imageGeneration,
+      connectors,
+      uploads,
       runtimeCredentials,
       runtimeModels: marAgentRuntimeModels
     } = composeServerModels({
+      onConnectorBudgetExceeded: (packageId, version) =>
+        app.log.warn(
+          { code: 'CONNECTOR_PAYLOAD_LIMIT', packageId, version },
+          'Skipped connector exceeding the preparation budget'
+        ),
       database,
       credentials: codexCredentials,
       resources,
       personalHostingAdmission,
       nodeCapability: (nodeId) => nodeControl.runtimeCredentialCapability(nodeId),
+      nodeCapabilities: (nodeId) => nodeControl.nodeCapabilities(nodeId),
       supportsOpenAiImages: (nodeId) =>
         nodeControl.nodeCapabilities(nodeId)?.openaiImageGeneration === true,
       runtimeCredentialHmacKey,
@@ -1014,13 +1025,34 @@ export async function composeServerApplication(
       instructions: personalInstructions,
       publicOrigin
     });
+    const keys = new UserApiKeyService(mysqlPool, now);
+    registerUserApiKeyRoutes(app, database, keys, publicOrigin);
+    registerConnectorRoutes({
+      keys,
+      uploads,
+      async keyAccess() {
+        const status = await licenses.status();
+        return {
+          fixedAdminOnly: status.edition === 'COMMUNITY',
+          writable: status.managementWritable
+        };
+      },
+      app,
+      database,
+      configuration: connectors,
+      packages: connectorCatalog.packages,
+      archive: connectorCatalog.archive,
+      admitted: (nodeId) => nodeControl.nodeCapabilities(nodeId) !== undefined,
+      resolveConnector: (nodeId, raw) =>
+        runtimeCredentials.resolveConnectorStaticCredential(nodeId, raw),
+      ...(publicOrigin === undefined ? {} : { publicOrigin })
+    });
     registerMarAgentModelRoutes({
       app,
       database,
       authorizeNodeRequest,
       models: marAgentModels,
       runtimeModels: marAgentRuntimeModels,
-      imageGeneration,
       nodeControl,
       ...(publicOrigin === undefined ? {} : { publicOrigin })
     });

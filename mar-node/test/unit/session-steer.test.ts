@@ -12,6 +12,8 @@ import {
 } from '../../src/service/continuous-run-coordinator.js';
 import { WorkspaceQueueWorkbenchService } from '../../src/workspace/workspace-queue-workbench-service.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
+import { CONNECTOR_EXECUTION_RESOURCES } from '../../src/runner/contracts.js';
+import type { ConnectorVersionReference } from '../../src/connectors/store.js';
 
 function fixture(
   overrides: Partial<ContinuousRunCoordinatorOptions> = {},
@@ -95,6 +97,123 @@ function fixture(
 }
 
 describe('Node steering delivery', () => {
+  it('transfers admission pins out of band when dispatching run.start', async () => {
+    const f = fixture({ stopped: () => false });
+    const release = vi.fn(async () => undefined);
+    const reference = {
+      package: { id: 'imagegen', version: '1.2.0' },
+      manifest: {},
+      directory: '/connectors/imagegen/1.2.0',
+      installedAt: 1,
+      release
+    } as unknown as ConnectorVersionReference;
+    const accepted = f.coordinator.accept(
+      {
+        runId: 'connector-run',
+        sessionId: f.session.id,
+        clientMessageId: 'connector-run-message',
+        content: 'Use image generation'
+      },
+      {},
+      [reference]
+    );
+    const run = accepted.run!;
+    f.coordinator.prepare(run.id, {
+      runId: run.id,
+      sessionId: f.session.id,
+      workspaceId: 'workspace',
+      executionContext: { runner: 'mar-agent', runnerInput: { connectors: [] } },
+      input: 'Use image generation',
+      attachments: [],
+      attachmentPaths: [],
+      cwd: '/workspace',
+      externalSessionId: 'native',
+      modelId: null,
+      effort: null,
+      access: null,
+      collaborationMode: 'default',
+      secretEnvironment: {}
+    });
+
+    await f.coordinator.dispatch(f.session.id);
+
+    expect(f.control).toHaveBeenCalledOnce();
+    const payload = f.control.mock.calls[0]![1] as Record<PropertyKey, unknown>;
+    expect(payload[CONNECTOR_EXECUTION_RESOURCES]).toEqual({ references: [reference] });
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('re-attaches fresh pins to a restored queue item without replacing existing ownership', () => {
+    const f = fixture();
+    const item = f.runtime.createQueueItem({
+      sessionId: f.session.id,
+      clientMessageId: 'restored-message',
+      content: 'Use image generation'
+    }).item;
+    const releaseExisting = vi.fn(async () => undefined);
+    const releaseDuplicate = vi.fn(async () => undefined);
+    const accepted = vi.fn();
+    const reference = (release: () => Promise<void>) =>
+      ({
+        package: { id: 'imagegen', version: '1.2.0' },
+        manifest: {},
+        directory: '/connectors/imagegen/1.2.0',
+        installedAt: 1,
+        release
+      }) as unknown as ConnectorVersionReference;
+
+    expect(
+      f.coordinator.attachConnectorReferencesToQueueItem(
+        item.id,
+        [reference(releaseExisting)],
+        accepted
+      )
+    ).toBe(true);
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(
+      f.coordinator.attachConnectorReferencesToQueueItem(item.id, [reference(releaseDuplicate)])
+    ).toBe(false);
+    expect(releaseDuplicate).toHaveBeenCalledOnce();
+    expect(releaseExisting).not.toHaveBeenCalled();
+
+    f.coordinator.deleteQueueItem(item.id);
+    expect(releaseExisting).toHaveBeenCalledOnce();
+  });
+
+  it('holds a pinned connector version for a new queue item and releases it on queue removal', async () => {
+    const f = fixture();
+    f.start();
+    const release = vi.fn(async () => undefined);
+    const accepted = vi.fn();
+    const result = f.coordinator.accept(
+      {
+        runId: 'connector-queue',
+        sessionId: f.session.id,
+        clientMessageId: 'connector-message',
+        content: 'Use image generation',
+        queueBehindExisting: true
+      },
+      {},
+      [
+        {
+          package: {} as never,
+          manifest: {} as never,
+          directory: '/connectors/imagegen/1.0.0',
+          installedAt: 1,
+          release
+        }
+      ],
+      accepted
+    );
+    expect(result.queueItem?.id).toBe('connector-queue');
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+
+    f.coordinator.deleteQueueItem('connector-queue');
+    await Promise.resolve();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('keeps the active MAR configuration when native steer accepts an invalid incoming configuration', async () => {
     const steer = vi.fn(async () => ({ status: 'handled' as const }));
     const f = fixture({ steer, stopped: () => false }, 'mar-agent');

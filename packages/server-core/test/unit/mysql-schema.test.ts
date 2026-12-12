@@ -8,6 +8,7 @@ import {
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  validateMysqlConnectorReferences,
   CORE_MYSQL_BASELINE_VERSION,
   CORE_MYSQL_MIGRATIONS,
   CORE_MYSQL_SCHEMA,
@@ -47,7 +48,10 @@ function schemaConnection() {
 describe('Core MySQL schema', () => {
   it('creates or reuses the minimal schedule projection table but rejects a wrong existing structure', async () => {
     const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 41)!;
-    const schema = CORE_MYSQL_SCHEMA.scheduled_task_index;
+    const schema = CORE_MYSQL_SCHEMA.scheduled_task_index!.replace(
+      "  `webhook_enabled` tinyint(1) NOT NULL DEFAULT '0',\n",
+      ''
+    );
     let existing: string | undefined;
     const execute = vi.fn(async (sql: string) => {
       expect(sql).toContain('CREATE TABLE IF NOT EXISTS');
@@ -847,7 +851,7 @@ describe('Core MySQL schema', () => {
     );
     expect(CORE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual([
       9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48
+      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53
     ]);
     expect(CORE_MYSQL_SCHEMA.mail_templates).toContain('`kind` enum');
     expect(CORE_MYSQL_SCHEMA.mail_deliveries).toContain('`payload_hash` char(64)');
@@ -932,6 +936,65 @@ describe('Core MySQL schema', () => {
     expect(CORE_MYSQL_SCHEMA).toHaveProperty('mar_agent_image_models');
     expect(CORE_MYSQL_SCHEMA).toHaveProperty('user_mar_agent_image_model_orders');
     expect(CORE_MYSQL_SCHEMA).toHaveProperty('user_mar_agent_model_orders');
+  });
+
+  it('projects connector instances and sparse target overrides into the current schema', () => {
+    const instances = CORE_MYSQL_SCHEMA.mar_agent_image_models!;
+    expect(instances).toContain('`package_id` varchar(128) NOT NULL');
+    expect(instances).toContain('`binding_revision` bigint unsigned NOT NULL');
+    expect(instances).toContain('UNIQUE KEY `mar_agent_image_models_personal_package`');
+    expect(instances).not.toContain('`provider` enum');
+    expect(instances).not.toContain('`sort_order`');
+    expect(CORE_MYSQL_SCHEMA.connector_node_overrides).toContain("enum('ON','OFF')");
+    expect(CORE_MYSQL_SCHEMA.connector_node_overrides).toContain('`revision` varchar(64) NOT NULL');
+    expect(CORE_MYSQL_SCHEMA.connector_workspace_overrides).toContain(
+      'PRIMARY KEY (`node_id`,`workspace_id`,`instance_id`)'
+    );
+    expect(CORE_MYSQL_SCHEMA.connector_workspace_overrides).toContain(
+      '`revision` varchar(64) NOT NULL'
+    );
+    expect(CORE_MYSQL_SCHEMA).not.toHaveProperty('connector_credentials');
+  });
+
+  it('refuses ambiguous legacy connector rows before changing the image catalog', async () => {
+    const execute = vi.fn(async (sql: string) => {
+      if (sql.includes('information_schema.COLUMNS'))
+        return [[{ COLUMN_NAME: 'id' }, { COLUMN_NAME: 'package_id' }], []];
+      if (sql.includes('GROUP BY owner_type'))
+        return [[{ owner_type: 'PERSONAL', owner_user_id: 7, instance_count: 2 }], []];
+      return [[], []];
+    });
+    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 52)!;
+
+    await expect(migration.up({ execute } as never)).rejects.toThrow(
+      'CONNECTOR_MIGRATION_SELECTION_REQUIRED'
+    );
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[1]?.[0]).toContain('WHERE package_id IS NULL');
+  });
+
+  it('does not treat already migrated connector packages as legacy ownership conflicts', async () => {
+    const execute = vi.fn(async (sql: string) => {
+      if (sql.includes('information_schema.COLUMNS'))
+        return [
+          [
+            { COLUMN_NAME: 'id' },
+            { COLUMN_NAME: 'package_id' },
+            { COLUMN_NAME: 'config_version' },
+            { COLUMN_NAME: 'default_enabled' },
+            { COLUMN_NAME: 'revision' },
+            { COLUMN_NAME: 'binding_revision' }
+          ],
+          []
+        ];
+      if (sql.includes('GROUP BY owner_type')) return [[], []];
+      if (sql.includes('WHERE package_id IS NULL')) return [[], []];
+      throw new Error('MIGRATION_CONTINUED');
+    });
+    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 52)!;
+
+    await expect(migration.up({ execute } as never)).rejects.toThrow('MIGRATION_CONTINUED');
+    expect(execute.mock.calls[1]?.[0]).toContain('WHERE package_id IS NULL');
   });
 
   it('keeps the early Demo Migration isolated from the executable catalog', async () => {
@@ -1040,6 +1103,22 @@ describe('Explicit MySQL references', () => {
     });
     return { definitions, query };
   }
+
+  it('stops startup on dangling user keys, uploaded instances or target references', async () => {
+    const broken = connection({ orphan: true });
+    await expect(validateMysqlConnectorReferences(broken)).rejects.toThrow(
+      'SERVER_DATABASE_CONNECTOR_REFERENCE_INVALID'
+    );
+    const sql = broken.query.mock.calls[0]![0];
+    for (const table of [
+      'user_api_keys',
+      'connector_uploads',
+      'connector_node_overrides',
+      'connector_workspace_overrides'
+    ])
+      expect(sql).toContain('FROM ' + table);
+    await expect(validateMysqlConnectorReferences(connection())).resolves.toBeUndefined();
+  });
 
   it('preserves released catalogs and keeps current schemas free of physical foreign keys', () => {
     expect(CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 18)?.name).toBe(

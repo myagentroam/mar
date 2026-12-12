@@ -449,6 +449,7 @@ export class MysqlServerDatabase {
           targetName: String(user['username']),
           metadata: JSON.stringify({ name: String(user['username']) })
         });
+      await connection.execute('DELETE FROM user_api_keys WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM users WHERE id=?', [userId]);
       return personalNodeIds;
     });
@@ -949,13 +950,23 @@ async function deletePersonalImageModels(
   if (imageModelIds.length === 0) return;
   const marks = sqlPlaceholders(imageModelIds);
   await connection.execute(
-    `DELETE FROM resource_grants WHERE resource_type='IMAGE_MODEL' AND image_model_id IN (${marks})`,
+    `DELETE FROM resource_grants WHERE resource_type='CONNECTOR' AND connector_id IN (${marks})`,
     [...imageModelIds]
   );
+  await connection.execute(
+    `DELETE FROM connector_workspace_overrides WHERE instance_id IN (${marks})`,
+    [...imageModelIds]
+  );
+  await connection.execute(`DELETE FROM connector_node_overrides WHERE instance_id IN (${marks})`, [
+    ...imageModelIds
+  ]);
   await connection.execute(
     `DELETE FROM user_mar_agent_image_model_orders WHERE image_model_id IN (${marks})`,
     [...imageModelIds]
   );
+  await connection.execute(`DELETE FROM connector_uploads WHERE instance_id IN (${marks})`, [
+    ...imageModelIds
+  ]);
   await connection.execute(`DELETE FROM mar_agent_image_models WHERE id IN (${marks})`, [
     ...imageModelIds
   ]);
@@ -1042,6 +1053,10 @@ async function deleteRemainingPersonalWorkspaces(
     );
     await connection.execute(
       "DELETE FROM resource_grants WHERE resource_type='WORKSPACE' AND node_id=? AND workspace_id=?",
+      [nodeId, workspaceId]
+    );
+    await connection.execute(
+      'DELETE FROM connector_workspace_overrides WHERE node_id=? AND workspace_id=?',
       [nodeId, workspaceId]
     );
     await connection.execute(

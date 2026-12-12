@@ -76,6 +76,7 @@ export function preparedSessionResources(context: Record<string, unknown>): Prep
     marAgentModels,
     marAgentCompact,
     marAgentRuntimeScopeId,
+    connectors,
     searchBackendAvailable,
     personalInstructions,
     gitConfiguration
@@ -87,6 +88,9 @@ export function preparedSessionResources(context: Record<string, unknown>): Prep
       compact: marAgentCompact,
       runtimeScopeId: marAgentRuntimeScopeId
     },
+    ...(Array.isArray(connectors)
+      ? { connectors: connectors as import('@myagentroam/protocol').PreparedConnector[] }
+      : {}),
     ...(typeof searchBackendAvailable === 'boolean'
       ? { dispatchHints: { searchBackendAvailable } }
       : {}),

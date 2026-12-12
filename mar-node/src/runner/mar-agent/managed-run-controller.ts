@@ -11,6 +11,7 @@ import { computerUseHostSkill } from './computer-use-skill.js';
 import { marctlExecutionEnvironment, marctlHostSkill } from './marctl-skill.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
+import { dirname } from 'node:path';
 import { nodeLog } from '../../operational.js';
 import {
   createAgent,
@@ -29,7 +30,8 @@ import {
   marAgentReasoningEffortSchema,
   resolveMarAgentDefaultReasoningEffort,
   type MarAgentRuntimeModelConfiguration,
-  type NodeEnvelope
+  type NodeEnvelope,
+  type PreparedConnector
 } from '@myagentroam/protocol';
 import type { RunnerCommandDescriptor, RunnerCommandState } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../../session/contracts.js';
@@ -37,7 +39,11 @@ import type { NodeAgentRun } from '../../runtime-model.js';
 import { boundedConversationItemId } from '../normalization.js';
 import { MarAgentRunner } from '../mar-agent-runner.js';
 import { parseSecretEnvironment } from '../../mcp/secret-environment.js';
-import type { RunnerCommandContext } from '../contracts.js';
+import {
+  CONNECTOR_EXECUTION_RESOURCES,
+  type ConnectorExecutionResourceCarrier,
+  type RunnerCommandContext
+} from '../contracts.js';
 import { LocalMcpClient, MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
 import {
   MarAgentConversationNormalizer,
@@ -49,10 +55,8 @@ import { runnerErrorProjection } from '../runner-error.js';
 import {
   MarAgentRuntimeModelFactory,
   sdkModelConfigurations,
-  closeImageCredentialProviders,
   type MarAgentRuntimeModel
 } from './runtime-model-factory.js';
-import { createImageGenerationExtensions } from './image-generation-extensions.js';
 import { createWebToolsExtensions } from './web-tools-extensions.js';
 import { createBrowserUseExtensions } from './browser-use-extensions.js';
 import { openBrowserCliScope } from '../../browser/browser-cli-scope.js';
@@ -64,6 +68,14 @@ import {
 } from './session-runtime-registry.js';
 import { isExecutionScopedMcp, type MarAgentSessionRuntime } from './session-runtime.js';
 import type { ComputerUseExecutionBinding, ComputerUseExecutionProvider } from './computer-use.js';
+import {
+  connectorBindingsForScene,
+  sameConnectorBindings
+} from '../../connectors/version-reference.js';
+import { ConnectorExecutionLoader } from '../../connectors/execution-loader.js';
+import type { LoadedConnectorExecution } from '../../connectors/execution-loader.js';
+import type { ConnectorVersionReference } from '../../connectors/sync.js';
+import { marAgentGeneratedImagesDirectory } from './generated-images.js';
 
 interface TitleUsageRecorder {
   readonly record: (payload: unknown) => void;
@@ -167,6 +179,8 @@ interface MarAgentManagedRunControllerOptions {
   readonly openSessionStore?: () => Promise<SessionStore>;
   readonly modelFactory?: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly computerUse?: ComputerUseExecutionProvider;
+  readonly connectorLoader?: ConnectorExecutionLoader;
+  readonly connectorCommandNames?: readonly string[];
   readonly generateTitle?: typeof generateSessionTitle;
   readonly publishModelResource?: import('./session-runtime.js').NodeModelResourcePublisher;
   readonly attachOrchestrationContext?: import('./session-runtime.js').MarAgentRuntimeResources['attachOrchestrationContext'];
@@ -203,6 +217,8 @@ export class MarAgentManagedRunController {
   >();
   readonly #normalizers = new Map<string, MarAgentConversationNormalizer>();
   readonly #computerUse: ComputerUseExecutionProvider | undefined;
+  readonly #connectorLoader: ConnectorExecutionLoader | undefined;
+  readonly #connectorCommandNames: readonly string[];
   readonly #generateTitle: typeof generateSessionTitle;
   #sessionStore: Promise<SessionStore> | undefined;
   #disposePromise?: Promise<void>;
@@ -256,6 +272,8 @@ export class MarAgentManagedRunController {
       }
     );
     this.#computerUse = options.computerUse;
+    this.#connectorLoader = options.connectorLoader;
+    this.#connectorCommandNames = options.connectorCommandNames ?? [];
     this.#generateTitle = options.generateTitle ?? generateSessionTitle;
   }
 
@@ -387,6 +405,11 @@ export class MarAgentManagedRunController {
 
   start(envelope: NodeEnvelope): void {
     const payload = envelope.payload as Record<string, unknown>;
+    const connectorReferences =
+      (payload as typeof payload & ConnectorExecutionResourceCarrier)[CONNECTOR_EXECUTION_RESOURCES]
+        ?.references ?? [];
+    const releaseConnectorReferences = () =>
+      Promise.allSettled(connectorReferences.map((reference) => reference.release()));
     if (
       payload.runner !== 'mar-agent' ||
       typeof payload.runId !== 'string' ||
@@ -395,10 +418,13 @@ export class MarAgentManagedRunController {
       typeof payload.cwd !== 'string' ||
       typeof payload.model !== 'string' ||
       this.host.isExecutionActive(payload.runId)
-    )
+    ) {
+      void releaseConnectorReferences();
       return;
+    }
     const resolved = resolveMarAgentExecutionInput(marAgentEnvelopeInput(payload), payload.model);
     if (resolved === undefined) {
+      void releaseConnectorReferences();
       this.host.emit(
         payload.runId,
         'run.rejected',
@@ -422,6 +448,7 @@ export class MarAgentManagedRunController {
       );
       images = parseRunnerImageAttachments(payload.attachments);
     } catch {
+      void releaseConnectorReferences();
       this.host.emit(
         payload.runId,
         'run.rejected',
@@ -430,6 +457,7 @@ export class MarAgentManagedRunController {
       );
       return;
     }
+    const mode = payload.collaborationMode === 'plan' ? 'plan' : 'run';
     void this.run({
       runId: payload.runId,
       sessionId: payload.sessionId,
@@ -439,7 +467,8 @@ export class MarAgentManagedRunController {
       ...resolved,
       effort: typeof payload.effort === 'string' ? payload.effort : '',
       ...(payload.access === undefined ? {} : { access: payload.access }),
-      mode: payload.collaborationMode === 'plan' ? 'plan' : 'run',
+      mode,
+      connectorReferences,
       mcpServers,
       images: images.map((image) => ({
         name: image.name,
@@ -504,6 +533,8 @@ export class MarAgentManagedRunController {
     clientMessageId?: string;
     initiatedByUserId?: number;
     browserUseEnabled?: boolean;
+    connectors?: readonly PreparedConnector[];
+    connectorReferences?: readonly ConnectorVersionReference[];
     computerUseEnabled?: boolean;
   }) {
     const controller = new AbortController();
@@ -543,6 +574,8 @@ export class MarAgentManagedRunController {
     let executionMcpBinding: LocalAgentExecutionMcpBinding | undefined;
     let computerUseBinding: ComputerUseExecutionBinding | undefined;
     let executionModels: readonly MarAgentRuntimeModel[] = [];
+    let connectorExecution: LoadedConnectorExecution | undefined;
+    let connectorResourcesTransferred = false;
     let cancelledDuringPreparation = false;
     let cancelledBeforeInput = false;
     try {
@@ -620,12 +653,6 @@ export class MarAgentManagedRunController {
           }
           runtimeUse.assertUsable();
           const nodeTools = computerUseBinding?.tools ?? [];
-          const imageExtensions = createImageGenerationExtensions({
-            configuration: executionModels.find((model) => model.id === input.model.id)
-              ?.imageGeneration,
-            homeDirectory: homedir(),
-            host: () => runtime!.host
-          });
           const browserCliScope = randomUUID().replaceAll('-', '');
           const browserUse =
             input.mode === 'run' && input.browserUseEnabled === true
@@ -646,8 +673,41 @@ export class MarAgentManagedRunController {
               commandPath: runtimeUse.runtime.commandPath,
               execute: browserUse
             });
+          if (
+            (input.mode === 'run' || input.mode === 'plan') &&
+            (input.connectors?.length ?? 0) > 0
+          ) {
+            if (!this.#connectorLoader || !input.runtimeScopeId)
+              throw new Error('CONNECTOR_EXECUTION_UNAVAILABLE');
+            const imageDirectory = marAgentGeneratedImagesDirectory(homedir(), runtime!.session.id);
+            if (imageDirectory === undefined) throw new Error('CONNECTOR_EXECUTION_UNAVAILABLE');
+            connectorResourcesTransferred = true;
+            connectorExecution = await this.#connectorLoader.load(input.connectors!, {
+              scene: input.mode === 'plan' ? 'PLAN' : 'RUN',
+              runtimeScopeId: input.runtimeScopeId,
+              executionId: input.runId,
+              references: input.connectorReferences ?? [],
+              signal: controller.signal,
+              sessionDirectory: dirname(imageDirectory),
+              readImage: async (imagePath, executionContext) => {
+                const result = await runtime!.host.executeTool(
+                  { name: 'view_image', arguments: { path: imagePath } },
+                  executionContext
+                );
+                const image = result.images?.length === 1 ? result.images[0] : undefined;
+                if (image?.dataBase64 === undefined)
+                  throw new Error('MAR_AGENT_TOOL_OUTPUT_INVALID');
+                return { mimeType: image.mimeType, data: Buffer.from(image.dataBase64, 'base64') };
+              },
+              commandEnvironment: {
+                PATH:
+                  browserExtensions?.environment?.['PATH'] ?? runtimeUse.runtime.commandPath ?? ''
+              },
+              reservedCommandNames: this.#connectorCommandNames
+            });
+          }
           const extensions = combineExecutionExtensions(
-            imageExtensions,
+            ...(connectorExecution === undefined ? [] : [connectorExecution.extensions]),
             ...(browserExtensions ? [browserExtensions] : []),
             createWebToolsExtensions({
               enabled: true,
@@ -678,7 +738,8 @@ export class MarAgentManagedRunController {
               ...extensions,
               environment: {
                 ...marctlExecutionEnvironment(input.secretEnvironment),
-                ...browserExtensions?.environment
+                ...browserExtensions?.environment,
+                ...connectorExecution?.environment
               },
               skills: [
                 ...(extensions.skills ?? []),
@@ -749,10 +810,15 @@ export class MarAgentManagedRunController {
         return committed;
       });
       const steerNormalizer = runtime.normalizer;
+      const bindings = connectorBindingsForScene(
+        input.connectors ?? [],
+        input.mode === 'plan' ? 'PLAN' : 'RUN'
+      );
       if (input.mode !== 'compact')
         steerTarget.resolve(async (request) => {
           if (
             controller.signal.aborted ||
+            !sameConnectorBindings(bindings, request.connectorBindings) ||
             (request.modelId && request.modelId !== input.model.id) ||
             (request.effort &&
               request.effort !==
@@ -940,6 +1006,13 @@ export class MarAgentManagedRunController {
       browserUseLifetime.abort();
       const cleanup = [
         async () => {
+          if (connectorExecution !== undefined) await connectorExecution.dispose();
+          else if (!connectorResourcesTransferred)
+            await Promise.allSettled(
+              (input.connectorReferences ?? []).map((reference) => reference.release())
+            );
+        },
+        async () => {
           await browserCli?.close();
         },
         async () => {
@@ -947,9 +1020,6 @@ export class MarAgentManagedRunController {
         },
         async () => {
           this.clearInteractions(input.runId);
-        },
-        async () => {
-          await closeImageCredentialProviders(executionModels);
         },
         async () => {
           runtime?.host.unbindExecutionMcp(executionMcpBinding);

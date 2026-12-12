@@ -3,6 +3,7 @@ import {
   parseCredentialDocument,
   projectCredentialDocument
 } from '../../src/credential-document.js';
+import { CredentialDocumentStore } from '../../src/credential-document-store.js';
 
 function record(id = 'credential-1', name = 'Account') {
   return {
@@ -24,6 +25,26 @@ function record(id = 'credential-1', name = 'Account') {
 }
 
 describe('credential document ownership projection', () => {
+  it('locks the current credential document row on the caller transaction connection', async () => {
+    const calls: string[] = [];
+    const connection = {
+      execute: async (sql: string) => {
+        calls.push(sql);
+        return sql.startsWith('SELECT setting_value')
+          ? [[{ setting_value: JSON.stringify({ version: 3, credentials: [] }) }], []]
+          : [{ affectedRows: 1 }, []];
+      }
+    };
+    const store = new CredentialDocumentStore({} as never, () => 12);
+
+    const document = await store.lockForUpdate(connection as never);
+
+    expect(document).toEqual({ version: 3, credentials: [] });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('INSERT INTO system_settings');
+    expect(calls[1]).toContain('FOR UPDATE');
+  });
+
   it('rejects legacy versions and global owners in normal reads', () => {
     expect(() =>
       parseCredentialDocument({

@@ -1,3 +1,8 @@
+import {
+  CONNECTOR_EXECUTION_RESOURCES,
+  type ConnectorExecutionResourceCarrier
+} from '../runner/contracts.js';
+import { releaseConnectorReferences } from '../connectors/version-reference.js';
 import { nodeEnvelopeSchema, type NodeEnvelope } from '@myagentroam/protocol';
 import type { NodeConfig } from '../config.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
@@ -52,7 +57,8 @@ export class NodeControlMessageService {
     this.dispatch(envelope);
   }
 
-  private dispatch(envelope: NodeEnvelope): void {
+  /** Local run envelopes can carry Node-owned references. Only wire input goes through JSON. */
+  dispatch(envelope: NodeEnvelope): void {
     if (envelope.type === 'registered') {
       this.register(envelope);
       return;
@@ -144,11 +150,16 @@ export class NodeControlMessageService {
       this.options.send('ack', { type: envelope.type }, envelope.id);
       try {
         this.options.bindUsage?.(envelope.payload);
-        this.options.runners.startManagedRun(envelope);
+        if (this.options.runners.startManagedRun(envelope)) return;
       } catch (error) {
         // A delayed internal start may arrive after the terminal projection was removed.
         if (!(error instanceof Error) || error.message !== 'RUN_TERMINAL') throw error;
       }
+      // No Runner assumed ownership. Other throws propagate to the coordinator's rollback.
+      const resources = (envelope.payload as ConnectorExecutionResourceCarrier)?.[
+        CONNECTOR_EXECUTION_RESOURCES
+      ];
+      if (resources) releaseConnectorReferences(resources.references);
       return;
     }
     if (envelope.type === 'run.cancel' || envelope.type === 'run.interrupt') {

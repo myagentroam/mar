@@ -1,0 +1,52 @@
+{
+  "id": "voice-tts",
+  "name": "connectors.voiceTts.name",
+  "version": "1.0.1",
+  "configVersion": 1,
+  "manifestVersion": 1,
+  "runtimeApiVersion": 1,
+  "scenes": ["RUN"],
+  "skills": [{ "name": "voice-tts", "requiredTools": ["exec"] }],
+  "scripts": [
+    {
+      "name": "mar-voice-tts",
+      "file": "scripts/mar-voice-tts.mjs",
+      "credentials": ["apiKey", "proxy"]
+    }
+  ],
+  "credentials": {
+    "apiKey": { "type": "API_KEY", "field": "apiKey" },
+    "proxy": { "type": "SOCKS5_URL", "field": "socks5Url" }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["modelId", "voice", "apiKey"],
+    "properties": {
+      "modelId": {
+        "type": "string",
+        "enum": ["gpt-realtime-2.1-mini"],
+        "default": "gpt-realtime-2.1-mini",
+        "x-labelKey": "connectors.fields.model"
+      },
+      "voice": {
+        "type": "string",
+        "enum": ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"],
+        "default": "alloy",
+        "x-labelKey": "connectors.fields.voice"
+      },
+      "apiKey": {
+        "type": "string",
+        "writeOnly": true,
+        "minLength": 1,
+        "x-labelKey": "connectors.fields.apiKey"
+      },
+      "socks5Url": {
+        "type": "string",
+        "format": "socks5-url",
+        "writeOnly": true,
+        "x-labelKey": "connectors.fields.socks5Url"
+      }
+    }
+  }
+}

@@ -51,6 +51,96 @@ export const modelManagementEnUS = {
     personalOrderHint:
       'Changes only the order in your model picker, not other users or the global default order.',
     codexCredentialsTab: 'OAuth credentials',
+    connectorsTab: 'Connectors',
+    keyTitle: 'User API keys',
+    keyCreate: 'Create key',
+    keyName: 'Key name',
+    keyPermissions: 'Permissions',
+    keyManage: 'Connector management',
+    userKeyHint:
+      'Manage connectors within your current permissions. This includes publishing, configuring and deleting connectors, but never reading saved credentials.',
+    keyExpiry: 'Expires',
+    keyNever: 'No expiry',
+    keyDays: '{value0} days',
+    keyRotate: 'Rotate',
+    keyRevoke: 'Revoke',
+    keyRevoked: 'Revoked',
+    keyExpired: 'Expired',
+    keyRotateConfirm: 'Rotate this key? The old value will stop working immediately.',
+    keyRevokeConfirm: 'Revoke this key? Applications using it will lose access immediately.',
+    keyOnce: 'Save this value now. You cannot view it again after closing this dialog.',
+    keyValue: 'API key',
+    connectorUpload: 'Upload ZIP',
+    connectorUpdate: 'Update ZIP',
+    connectorUploaded:
+      'Package published. Check its configuration and enable it on the intended target.',
+    connectorUploadHint: 'ZIP packages must be at most 2 MiB.',
+    connectorGuide: 'ZIP and API guide',
+    connectorCapabilities: 'Capabilities',
+    connectorVersion: 'Version',
+    connectorPending: 'Needs configuration',
+    connectorTrust:
+      'I reviewed version {value0} and trust it to use the saved configuration and enabled targets.',
+    connectorTrustNeeded: 'Review new version',
+    connectorUnavailable: 'Unavailable',
+    connectorUnconfigured: 'Not configured',
+    connectorCustomHint:
+      'Only enable trusted scripts. They run with workspace access and may read credentials available in this execution. Turn them on explicitly for a Node or workspace.',
+    connectorSwitchHint:
+      'Disallowing use blocks every target. With the default off, a target can still enable the connector.',
+    connectorOverridden: 'Overridden',
+    connectorObjectId: 'Object ID',
+    connectorName: 'Connector',
+    connectorOwnership: 'Connector ownership',
+    connectorOwnershipHint:
+      'Personal connectors are available only to you; organization connectors can be shared with authorized users or organizations.',
+    connectorEnabled: 'Allowed',
+    connectorAllowed: 'Allow use',
+    connectorDefaultEnabled: 'Enabled by default',
+    connectorConfigure: 'Configure',
+    connectorEdit: 'Edit connector',
+    connectorDetails: 'Connector details',
+    connectorKeepSecret: 'Leave blank to keep the saved value',
+    connectorCredentialSelect: 'Select a registered Codex OAuth credential',
+    connectorConfigurationType: 'Configuration type',
+    connectorRequired: 'This field is required.',
+    connectorValueTooShort: 'The value is shorter than the minimum length.',
+    connectorValueTooLong: 'The value exceeds the maximum length.',
+    connectorValueInvalid: 'Enter a value in the required format.',
+    connectorSecretConfigured: 'Configured',
+    connectorClearSecret: 'Clear saved secret',
+    connectorSaved: 'Connector configuration saved.',
+    connectorRemoveConfirm:
+      'Delete this connector, its grants, target overrides and any uploaded package?',
+    connectorGrants: 'Connector access grants',
+    connectorGrantCreated: 'Connector access granted.',
+    connectorScriptCredentialRisk:
+      'This connector includes a script. Credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to that script. Use dedicated, quota-limited, rotatable credentials.',
+    connectorOverrides: 'Connector target settings',
+    connectorOverridesHint: 'Target switches do not change the instance default or usage grants.',
+    connectorOverridesEmpty: 'There are no connector instances available to configure.',
+    connectorOwnerPersonal: 'Personal',
+    connectorOwnerOrganization: 'Organization {value0}',
+    connectorEffective: 'Effective',
+    connectorSyncStatus: 'Node sync',
+    connectorAdministrativelyDisabled: 'Instance disabled',
+    connectorSourceConflict:
+      'Multiple enabled sources conflict for this connector; disable the extra configuration.',
+    connectorSource: {
+      DEFAULT: 'Instance default',
+      NODE: 'Node setting',
+      WORKSPACE: 'Workspace setting'
+    },
+    connectorSourceId: 'Source ID',
+    connectorSync: {
+      NOT_DISTRIBUTED: 'Not distributed to this target',
+      READY: 'Ready',
+      PENDING: 'Syncing',
+      FAILED: 'Sync failed',
+      INCOMPATIBLE: 'Incompatible',
+      OFFLINE: 'Offline'
+    },
+    connectorMode: { INHERIT: 'Inherit', ON: 'On', OFF: 'Off' },
     imageGenerationUrl: 'Image generation URL',
     imageGenerationUrlInvalid:
       'Enter a valid image generation URL (HTTPS, without credentials, query parameters, or fragments).',
@@ -337,5 +427,31 @@ export const modelManagementEnUS = {
     grokErrorRequestFailed:
       'The X subscription service could not be reached. Check the connection and SOCKS5 proxy.',
     codexErrorAttemptNotFound: 'The OAuth sign-in attempt does not exist or has expired.'
+  },
+  connectors: {
+    imagegen: { name: 'Image generation' },
+    voiceAsr: { name: 'Voice transcription' },
+    voiceTts: { name: 'Voice synthesis' },
+    fields: {
+      provider: 'Provider',
+      authType: 'Authentication',
+      credentialId: 'Codex OAuth credential',
+      codexCredential: 'Codex OAuth credential',
+      model: 'Model ID',
+      endpoint: 'Image-generation endpoint URL',
+      voice: 'Voice',
+      apiKey: 'API key',
+      socks5Url: 'SOCKS5 proxy'
+    },
+    options: {
+      OPENAI: 'OpenAI',
+      OPENAI_API_KEY: 'OpenAI API key',
+      OPENAI_CODEX_OAUTH: 'OpenAI Codex OAuth',
+      API_KEY: 'API key',
+      CODEX_OAUTH: 'Codex OAuth',
+      ARK: 'Volcengine Ark',
+      VOLCENGINE_ARK: 'Volcengine Ark',
+      BYTED_ARK: 'Volcengine Ark'
+    }
   }
 } as const;

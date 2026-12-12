@@ -1,3 +1,5 @@
+import { CONNECTOR_EXECUTION_RESOURCES } from '../../src/runner/contracts.js';
+import { NodeControlMessageService } from '../../src/service/node-control-message-service.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -12,6 +14,28 @@ import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { NodeControlChannel } from '../../src/service/node-control-channel.js';
 
 describe('Node control Run message lifecycle', () => {
+  it.each(['terminal', 'unavailable', 'started'])(
+    'transfers a local pin only to a started runner (%s)',
+    (outcome) => {
+      const release = vi.fn(async () => {});
+      const service = new NodeControlMessageService({
+        send: vi.fn(),
+        handleRuntimeCredentialResponse: () => false,
+        runners: {
+          startManagedRun() {
+            if (outcome === 'terminal') throw new Error('RUN_TERMINAL');
+            return outcome === 'started';
+          }
+        }
+      } as never);
+      service.dispatch(
+        createEnvelope('run.start', {
+          [CONNECTOR_EXECUTION_RESOURCES]: { references: [{ release }] }
+        })
+      );
+      expect(release).toHaveBeenCalledTimes(outcome === 'started' ? 0 : 1);
+    }
+  );
   it('rejects retired messages without changing active Runs, including after reconnect', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mar-control-runs-'));
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });

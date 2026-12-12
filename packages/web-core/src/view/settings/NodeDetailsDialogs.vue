@@ -30,6 +30,7 @@ import { NodeIdleUpgradeService } from '../../service/node-idle-upgrade-service.
 import NodeUpgradeHistory from './NodeUpgradeHistory.vue';
 import NodeDetailsOverview from './NodeDetailsOverview.vue';
 import NodeDetailsTabs from './NodeDetailsTabs.vue';
+import ConnectorOverrides from './ConnectorOverrides.vue';
 export type {
   NodeDetailsData,
   NodeDetailsProps,
@@ -160,6 +161,13 @@ function usagePercentageLabel(value: number): string {
         </template>
       </NodeDetailsOverview>
       <slot name="node-sections" :node="node" />
+      <ConnectorOverrides
+        :key="`node:${node.id}`"
+        :request="request"
+        :target="{ nodeId: node.id }"
+        :active="nodeOpen"
+        :writable="node.manageable === true && secretWritable === true"
+      />
       <div v-if="(node.secretManageable ?? node.manageable) === true" class="node-secret-section">
         <div class="node-secret-manager">
           <EnvironmentSecretManager
@@ -260,6 +268,14 @@ function usagePercentageLabel(value: number): string {
       :connected="workspaceNodeConnected === true"
       :writable="workspaceGitManageable === true && secretWritable === true"
       :initial-value="workspace.preserveGitConfig"
+    />
+    <ConnectorOverrides
+      v-if="workspace !== undefined && workspaceNodeId !== undefined"
+      :key="`workspace:${workspaceNodeId}:${workspace.id}`"
+      :request="request"
+      :target="{ nodeId: workspaceNodeId, workspaceId: workspace.id }"
+      :active="workspaceOpen"
+      :writable="workspaceSecretManageable === true && secretWritable === true"
     />
     <div
       v-if="

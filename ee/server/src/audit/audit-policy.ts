@@ -3,6 +3,9 @@ import type { AuditEvent } from '@myagentroam/server-core/audit';
 
 const securityEvents = new Set([
   'admin_initialized',
+  'user.api_key.created',
+  'user.api_key.rotated',
+  'user.api_key.revoked',
   'login_failed',
   'login_rate_limited',
   'login_succeeded',
@@ -39,6 +42,8 @@ const resourceTables: Readonly<Record<string, readonly [string, string, string, 
   NODE: ['nodes', 'id', 'display_name', 'owner_type'],
   WORKSPACE: ['workspaces', 'workspace_id', 'display_name', 'owner_type'],
   MODEL: ['mar_agent_models', 'id', 'name', 'owner_type'],
+  CONNECTOR: ['mar_agent_image_models', 'id', 'name', 'owner_type'],
+  // Historical events retain their original resource type and remain readable.
   IMAGE_MODEL: ['mar_agent_image_models', 'id', 'name', 'owner_type'],
   SKILL_SOURCE: ['skill_sources', 'id', 'name', 'scope'],
   SKILL: ['skill_favorites', 'id', 'display_name', 'scope'],

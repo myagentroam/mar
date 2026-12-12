@@ -22,6 +22,9 @@ export function projectPreparedExecution(
   const {
     __hostedOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
+    connectors: _untrustedConnectors,
+    marAgentConnectors: _untrustedMarAgentConnectors,
+    __marAgentConnectors: _untrustedHostedConnectors,
     ...operationInput
   } = body;
   const workspace = isWorkspaceSessionExecution(operation);
@@ -70,7 +73,10 @@ export function projectPreparedExecution(
       ...(model?.runtimeScopeId === undefined
         ? {}
         : { __marAgentRuntimeScopeId: model.runtimeScopeId }),
-      ...(search === undefined ? {} : { __searchBackendAvailable: search })
+      ...(search === undefined ? {} : { __searchBackendAvailable: search }),
+      ...(operation !== 'conversation.hosted.message' || prepared?.connectors === undefined
+        ? {}
+        : { __marAgentConnectors: prepared.connectors })
     };
   }
   const modelResources = {
@@ -87,8 +93,16 @@ export function projectPreparedExecution(
       return input;
     if (marctlCaller.type === 'execution') {
       return ['start', 'start-peer', 'send'].includes(String(input.action)) &&
-        (model !== undefined || search !== undefined)
-        ? { ...input, __marctlExecutionResources: modelResources }
+        (model !== undefined || search !== undefined || prepared?.connectors !== undefined)
+        ? {
+            ...input,
+            __marctlExecutionResources: {
+              ...modelResources,
+              ...(prepared?.connectors === undefined
+                ? {}
+                : { marAgentConnectors: prepared.connectors })
+            }
+          }
         : input;
     }
     if (
@@ -103,6 +117,17 @@ export function projectPreparedExecution(
     ...modelResources,
     ...(operation === 'session.message' && prepared?.marctl !== undefined
       ? { [PREPARED_MARCTL_CREDENTIAL]: prepared.marctl }
+      : {}),
+    ...(prepared?.connectors !== undefined &&
+    (operation === 'session.start' ||
+      operation === 'session.message' ||
+      (operation === 'session.command.execute' && input.commandId === 'goal') ||
+      (network &&
+        marctlCaller !== null &&
+        typeof marctlCaller === 'object' &&
+        'type' in marctlCaller &&
+        marctlCaller.type === 'terminal'))
+      ? { marAgentConnectors: prepared.connectors }
       : {}),
     ...(prepared?.environment === undefined ? {} : { secretEnvironment: prepared.environment }),
     ...(prepared?.personalInstructions === undefined

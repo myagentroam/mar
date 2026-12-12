@@ -13,7 +13,6 @@ import type {
   ScheduledNewSession
 } from '@myagentroam/protocol';
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
-
 type Prepared = Extract<ExecutionPrepareResponse, { context: unknown }>['context'];
 type ScheduledRunContext = Prepared & {
   readonly sessionId: string;
@@ -93,18 +92,22 @@ export class ScheduledExecutionService {
         runner: task.runner,
         modelId: configured.modelId
       });
+      const connectors = task.runner === 'mar-agent' ? (context.connectors ?? []) : [];
+      // The Session owner resolves Plan after the permit and pins that exact selection before begin().
       return {
         sessionId: session.id,
-        ...(reserved === undefined
-          ? {}
-          : { release: reserved.release, awaitIdentity: reserved.awaitIdentity }),
+        ...(reserved === undefined ? {} : { awaitIdentity: reserved.awaitIdentity }),
+        ...(reserved === undefined ? {} : { release: () => reserved.release() }),
         ...(context.gitConfiguration === undefined
           ? {}
           : { gitConfiguration: context.gitConfiguration }),
         secretEnvironment: context.secretEnvironment,
         personalInstructions: context.personalInstructions,
         usageGrant: context.usageGrant,
-        executionContext: this.options.runners.require(task.runner).prepareExecutionContext(context)
+        executionContext: this.options.runners.require(task.runner).prepareExecutionContext({
+          ...context,
+          marAgentConnectors: connectors
+        })
       };
     } catch (error) {
       reserved?.release();

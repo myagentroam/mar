@@ -12,6 +12,11 @@ interface NodeConnectionLifecycleServiceOptions {
   readonly capabilitiesProvided: boolean;
   readonly stopped: () => boolean;
   readonly setCapabilities: (capabilities: NodeCapabilities) => void;
+  /** Reconciles asynchronously detected facts with current state immediately before publish. */
+  readonly mergeCapabilities?: (
+    detected: NodeCapabilities,
+    current: NodeCapabilities
+  ) => NodeCapabilities;
   readonly control: NodeControlChannel;
   readonly metrics: NodeMetrics;
   readonly heartbeatMs: number;
@@ -102,6 +107,7 @@ export class NodeConnectionLifecycleService {
           openCode: { available: false }
         };
       }
+      next = this.options.mergeCapabilities?.(next, this.options.capabilities()) ?? next;
       if (
         this.options.stopped() ||
         JSON.stringify(next) === JSON.stringify(this.options.capabilities())

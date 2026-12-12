@@ -19,6 +19,7 @@ export async function runtimeModelPayload(input: {
   readonly workspaceId: string;
   readonly sessionId?: string;
   readonly selectedModelId: string;
+  readonly connectorsEnabled?: boolean;
   readonly marAgentModels?: MarAgentModelService;
   readonly marAgentRuntimeModels?: MarAgentRuntimeModelService;
 }): Promise<Record<string, unknown>> {
@@ -28,12 +29,14 @@ export async function runtimeModelPayload(input: {
       nodeId: input.nodeId,
       workspaceId: input.workspaceId,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      ...(input.connectorsEnabled === false ? { connectorsEnabled: false } : {}),
       selectedModelId: input.selectedModelId
     });
     return {
       marAgentRuntimeScopeId: prepared.runtimeScopeId,
       marAgentModel: prepared.model,
       marAgentModels: prepared.models,
+      ...(prepared.connectors === undefined ? {} : { connectors: prepared.connectors }),
       ...(prepared.compact === undefined ? {} : { marAgentCompact: prepared.compact })
     };
   }

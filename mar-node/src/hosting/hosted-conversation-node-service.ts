@@ -73,6 +73,9 @@ import {
   hostedConversationWatchInputSchema,
   resolveMarAgentDefaultReasoningEffort,
   type ConversationFileProjection,
+  preparedConnectorsSchema,
+  type ConnectorScene,
+  type PreparedConnector,
   type ConversationTemplateSummary,
   type HostedConversationManifest,
   type MarAgentNodeModelSummary,
@@ -89,11 +92,17 @@ import type {
   HostedConversationPaths,
   HostedConversationStore
 } from './hosted-conversation-store.js';
+import type { ConnectorVersionReference } from '../connectors/sync.js';
+import { connectorReferencesMatch, connectorsForScene } from '../connectors/version-reference.js';
 
 const DEFAULT_HOSTED_CONVERSATION_TITLE = 'New conversation';
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface HostedConversationNodeServiceOptions {
+  readonly acquireConnectors?: (
+    connectors: readonly PreparedConnector[],
+    scene: ConnectorScene
+  ) => Promise<readonly ConnectorVersionReference[]>;
   readonly modelUsage?: (
     grant: import('@myagentroam/protocol').ModelUsageGrant,
     usage: import('@myagentroam/agent').ModelUsageObservation
@@ -758,12 +767,31 @@ export class HostedConversationNodeService {
       payload.userId,
       input.conversationId,
       input.clientMessageId,
-      () => {
+      async () => {
         // Runs.admitMessage registers this promise in the same tick; rejecting here leaves no work.
         this.options.assertCanStartWork?.();
-        return input.deliveryIntent === 'REPLACE_CURRENT'
-          ? this.replaceCurrentMessage(payload, input)
-          : this.startMessage(payload, input);
+        const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED').filter(
+          (connector) => connector.packageId === 'imagegen'
+        );
+        if (connectors.length > 0 && this.options.acquireConnectors === undefined)
+          throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
+        const connectorReferences =
+          connectors.length === 0
+            ? []
+            : await this.options.acquireConnectors!(connectors, 'HOSTED');
+        if (!connectorReferencesMatch(connectors, connectorReferences)) {
+          await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
+          throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
+        }
+        const admittedPayload = { ...payload, connectors, connectorReferences };
+        try {
+          return input.deliveryIntent === 'REPLACE_CURRENT'
+            ? await this.replaceCurrentMessage(admittedPayload, input)
+            : await this.startMessage(admittedPayload, input);
+        } catch (error) {
+          await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
+          throw error;
+        }
       }
     );
   }
@@ -1336,6 +1364,8 @@ interface HostedRequestPayload extends SnapshotContext {
   readonly model?: unknown;
   readonly models?: unknown;
   readonly runtimeScopeId?: string;
+  readonly connectors?: readonly PreparedConnector[];
+  readonly connectorReferences?: readonly ConnectorVersionReference[];
   readonly sessionHash?: unknown;
 }
 
@@ -1349,6 +1379,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __marAgentModels,
     __marAgentCompact,
     __marAgentRuntimeScopeId,
+    __marAgentConnectors,
     __searchBackendAvailable,
     __intelligentUi,
     __workspaceWatchSessionHash,
@@ -1363,6 +1394,10 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __requestUserId <= 0
   )
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
+  const connectors =
+    __marAgentConnectors === undefined
+      ? undefined
+      : preparedConnectorsSchema.parse(__marAgentConnectors);
   if (__templateDeleted !== undefined && __templateDeleted !== true)
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
   if (__searchBackendAvailable !== undefined && typeof __searchBackendAvailable !== 'boolean')
@@ -1393,6 +1428,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     ...(__marAgentModel === undefined ? {} : { model: __marAgentModel }),
     ...(__marAgentModels === undefined ? {} : { models: __marAgentModels }),
     ...(__marAgentCompact === undefined ? {} : { compact: __marAgentCompact }),
+    ...(connectors === undefined ? {} : { connectors }),
     ...(__marAgentRuntimeScopeId === undefined ? {} : { runtimeScopeId: __marAgentRuntimeScopeId }),
     ...(__workspaceWatchSessionHash === undefined
       ? {}

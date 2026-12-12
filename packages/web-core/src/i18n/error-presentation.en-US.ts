@@ -1,5 +1,16 @@
 export const errorPresentationEnUS = {
   errors: {
+    CONNECTOR_UPLOAD_INVALID: 'Invalid ZIP. Check the package manifest, files and size limits.',
+    CONNECTOR_UPLOAD_INCOMPATIBLE:
+      'Check the package ID, increase the version and keep the configuration and credential definitions unchanged.',
+    CONNECTOR_REVISION_CONFLICT: 'The connector changed. Refresh and try again.',
+    CONNECTOR_ALREADY_CONFIGURED: 'This owner already has this connector.',
+    CONNECTOR_CONFIG_INVALID: 'Check the connector configuration.',
+    CONNECTOR_INSTANCE_NOT_FOUND: 'This connector is unavailable.',
+    CONNECTOR_TARGET_FORBIDDEN: 'You cannot configure this target.',
+    USER_API_KEY_NOT_FOUND: 'This key is no longer available.',
+    USER_API_KEY_INVALID: 'Check the key name and expiration.',
+    USER_API_KEY_FORBIDDEN: 'This key does not permit this operation.',
     COMPOSER_TAG_INVALID:
       'The selected references are invalid or exceed the limit. Remove some references and try again.',
     COMPOSER_MESSAGE_TOO_LARGE:

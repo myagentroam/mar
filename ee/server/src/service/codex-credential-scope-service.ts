@@ -1,4 +1,5 @@
-import type { RowDataPacket } from 'mysql2/promise';
+import { codexConnectorReferences } from '@myagentroam/server-core/connector-credential-references';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import {
   marAgentModelCredentialSchema,
   type CodexCredentialOwnership,
@@ -9,7 +10,8 @@ import type { AuthorizationProvider } from '../product/product-policy.js';
 import type { GrantTarget } from '../rbac/resource-grant-contracts.js';
 
 type CredentialOwnershipReader = (
-  credentialId: string
+  credentialId: string,
+  connection?: Pick<PoolConnection, 'execute'>
 ) => Promise<CodexCredentialOwnership | undefined>;
 
 export interface CodexCredentialScopeChecker {
@@ -21,6 +23,18 @@ export interface CodexCredentialScopeChecker {
   ): Promise<void>;
   assertModelGrantWithinScope(modelId: string, target: GrantTarget): Promise<void>;
   canUserUseModelCredential(userId: number, modelId: string): Promise<boolean>;
+  assertConnectorCredentialBinding(
+    actorUserId: number,
+    credentialId: string,
+    ownership: ResourceOwnership,
+    connection: Pick<PoolConnection, 'execute'>,
+    instanceId?: string
+  ): Promise<void>;
+  assertConnectorGrantWithinScope(
+    credentialId: string,
+    target: GrantTarget,
+    connection: Pick<PoolConnection, 'execute'>
+  ): Promise<void>;
 }
 
 export class CodexCredentialScopeService implements CodexCredentialScopeChecker {
@@ -112,6 +126,58 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
       throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
   }
 
+  async assertConnectorCredentialBinding(
+    actorUserId: number,
+    credentialId: string,
+    ownership: ResourceOwnership,
+    connection: Pick<PoolConnection, 'execute'>,
+    instanceId?: string
+  ): Promise<void> {
+    const credential = await this.readOwnership(credentialId, connection);
+    if (credential === undefined) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+    if (!(await this.canActorManageOwnership(actorUserId, credential)))
+      throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+    if (!(await this.isGrantWithinOwnership(ownerTarget(ownership), credential, connection)))
+      throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+    if (instanceId === undefined) return;
+
+    const [instances] = await connection.execute<RowDataPacket[]>(
+      `SELECT owner_type,owner_user_id,owner_organization_id
+       FROM mar_agent_image_models WHERE id=? FOR UPDATE`,
+      [instanceId]
+    );
+    const instance = instances[0];
+    if (
+      instance === undefined ||
+      (ownership.ownerType === 'PERSONAL'
+        ? instance['owner_type'] !== 'PERSONAL' ||
+          Number(instance['owner_user_id']) !== ownership.ownerUserId
+        : instance['owner_type'] !== 'ORGANIZATION' ||
+          Number(instance['owner_organization_id']) !== ownership.ownerOrganizationId)
+    )
+      throw new Error('CONNECTOR_INSTANCE_NOT_FOUND');
+
+    const [rows] = await connection.execute<RowDataPacket[]>(
+      `SELECT target_type,target_user_id,target_organization_id FROM resource_grants
+       WHERE resource_type='CONNECTOR' AND connector_id=? FOR UPDATE`,
+      [instanceId]
+    );
+    for (const row of rows)
+      if (!(await this.isGrantWithinOwnership(grantTarget(row), credential, connection)))
+        throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+  }
+
+  async assertConnectorGrantWithinScope(
+    credentialId: string,
+    target: GrantTarget,
+    connection: Pick<PoolConnection, 'execute'>
+  ): Promise<void> {
+    const ownership = await this.readOwnership(credentialId, connection);
+    if (ownership === undefined) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+    if (!(await this.isGrantWithinOwnership(target, ownership, connection)))
+      throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+  }
+
   async canUserUseModelCredential(userId: number, modelId: string): Promise<boolean> {
     const ownership = await this.modelCredentialOwnership(modelId);
     if (ownership === null) return true;
@@ -120,9 +186,10 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
 
   async assertCredentialScopeChangeAllowed(
     credentialId: string,
-    ownership: CodexCredentialOwnership
+    ownership: CodexCredentialOwnership,
+    connection: Pick<PoolConnection, 'execute'> = this.database.raw
   ): Promise<void> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+    const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT grant_record.model_id,grant_record.target_type,grant_record.target_user_id,
               grant_record.target_organization_id
        FROM resource_grants grant_record
@@ -133,32 +200,28 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
       [credentialId]
     );
     for (const row of rows)
-      if (!(await this.isGrantWithinOwnership(grantTarget(row), ownership)))
+      if (!(await this.isGrantWithinOwnership(grantTarget(row), ownership, connection)))
         throw new Error('CODEX_CREDENTIAL_SCOPE_CONFLICT');
-    const [imageRows] = await this.database.raw.execute<RowDataPacket[]>(
-      `SELECT image.owner_type,image.owner_user_id,image.owner_organization_id,
-              grant_record.target_type,grant_record.target_user_id,
-              grant_record.target_organization_id
-       FROM mar_agent_image_models image
-       LEFT JOIN resource_grants grant_record
-         ON grant_record.resource_type='IMAGE_MODEL' AND grant_record.image_model_id=image.id
-       WHERE image.provider='OPENAI' AND JSON_UNQUOTE(JSON_EXTRACT(image.config,'$.authType'))='CODEX_OAUTH'
-         AND JSON_UNQUOTE(JSON_EXTRACT(image.config,'$.credentialId'))=?`,
-      [credentialId]
+    const references = await codexConnectorReferences(connection, credentialId);
+    if (!references.length) return;
+    // Existing grants never substitute for the independently required owner scope.
+    for (const reference of references)
+      if (
+        !(await this.isGrantWithinOwnership(
+          ownerTarget(reference.ownership),
+          ownership,
+          connection
+        ))
+      )
+        throw new Error('CODEX_CREDENTIAL_SCOPE_CONFLICT');
+    const [grants] = await connection.execute<RowDataPacket[]>(
+      `SELECT target_type,target_user_id,target_organization_id FROM resource_grants
+       WHERE resource_type='CONNECTOR' AND connector_id IN (${references.map(() => '?').join(',')})`,
+      references.map((reference) => reference.id)
     );
-    for (const row of imageRows) {
-      const target =
-        row['target_type'] === null || row['target_type'] === undefined
-          ? row['owner_type'] === 'PERSONAL'
-            ? { targetType: 'USER' as const, targetUserId: Number(row['owner_user_id']) }
-            : {
-                targetType: 'ORGANIZATION' as const,
-                targetOrganizationId: Number(row['owner_organization_id'])
-              }
-          : grantTarget(row);
-      if (!(await this.isGrantWithinOwnership(target, ownership)))
+    for (const grant of grants)
+      if (!(await this.isGrantWithinOwnership(grantTarget(grant), ownership, connection)))
         throw new Error('CODEX_CREDENTIAL_SCOPE_CONFLICT');
-    }
   }
 
   private async assertModelGrantsWithinOwnership(
@@ -219,22 +282,26 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
 
   private async isGrantWithinOwnership(
     target: GrantTarget,
-    ownership: CodexCredentialOwnership
+    ownership: CodexCredentialOwnership,
+    connection?: Pick<PoolConnection, 'execute'>
   ): Promise<boolean> {
     if (ownership.ownerType === 'PERSONAL')
       return target.targetType === 'USER' && target.targetUserId === ownership.ownerUserId;
     const organizationId =
       target.targetType === 'ORGANIZATION'
         ? target.targetOrganizationId
-        : await this.userOrganizationId(target.targetUserId);
+        : await this.userOrganizationId(target.targetUserId, connection);
     return (
       organizationId !== undefined &&
-      this.isOrganizationInScope(organizationId, ownership.ownerOrganizationId)
+      this.isOrganizationInScope(organizationId, ownership.ownerOrganizationId, connection)
     );
   }
 
-  private async userOrganizationId(userId: number): Promise<number | undefined> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+  private async userOrganizationId(
+    userId: number,
+    connection?: Pick<PoolConnection, 'execute'>
+  ): Promise<number | undefined> {
+    const [rows] = await (connection ?? this.database.raw).execute<RowDataPacket[]>(
       'SELECT organization_id FROM users WHERE id=? AND enabled=TRUE',
       [userId]
     );
@@ -244,9 +311,10 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
 
   private async isOrganizationInScope(
     organizationId: number,
-    ownerOrganizationId: number
+    ownerOrganizationId: number,
+    connection?: Pick<PoolConnection, 'execute'>
   ): Promise<boolean> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+    const [rows] = await (connection ?? this.database.raw).execute<RowDataPacket[]>(
       `WITH RECURSIVE ancestors AS (
          SELECT id,parent_organization_id FROM organizations WHERE id=?
          UNION ALL
@@ -268,4 +336,10 @@ function grantTarget(row: RowDataPacket): GrantTarget {
       targetOrganizationId: Number(row['target_organization_id'])
     };
   throw new Error('CODEX_CREDENTIAL_SCOPE_CONFLICT');
+}
+
+function ownerTarget(ownership: ResourceOwnership): GrantTarget {
+  return ownership.ownerType === 'PERSONAL'
+    ? { targetType: 'USER', targetUserId: ownership.ownerUserId }
+    : { targetType: 'ORGANIZATION', targetOrganizationId: ownership.ownerOrganizationId };
 }

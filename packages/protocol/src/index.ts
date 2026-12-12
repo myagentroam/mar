@@ -1,3 +1,8 @@
+import { runtimeCredentialTicketSchema } from './runtime-credential-ticket.js';
+import { connectorCapabilitySchema, preparedConnectorsSchema } from './connectors.js';
+export * from './runtime-credential-ticket.js';
+export * from './connectors.js';
+export * from './user-api-keys.js';
 import { modelUsageGrantSchema, usageCountSchema } from './model-usage.js';
 import { personalGitRuntimeSchema } from './git-identity.js';
 import { z } from 'zod';
@@ -468,6 +473,7 @@ export const nodeCapabilitiesSchema = z
     conversationHosting: conversationHostingCapabilitySchema.optional(),
     computerUse: computerUseCapabilitySchema.optional(),
     marAgentRuntimeCredentials: marAgentRuntimeCredentialCapabilitySchema.optional(),
+    connectors: connectorCapabilitySchema.optional(),
     openaiImageGeneration: z.literal(true).optional(),
     promptCompletion: promptCompletionCapabilitySchema.optional(),
     chatgptLogin: chatgptLoginCapabilitySchema.optional(),
@@ -674,40 +680,6 @@ export const marAgentResponsesTransportSchema = z.discriminatedUnion('transport'
     .strip()
 ]);
 export type MarAgentResponsesTransport = z.infer<typeof marAgentResponsesTransportSchema>;
-export const runtimeCredentialTicketSchema = z
-  .object({
-    userId: positiveSafeIntegerSchema,
-    credentialId: boundedIdentifierSchema,
-    nodeId: boundedIdentifierSchema,
-    workspaceId: boundedIdentifierSchema,
-    sessionId: boundedIdentifierSchema.optional(),
-    runtimeScopeId: boundedIdentifierSchema,
-    allowedModelIds: z.array(boundedIdentifierSchema).min(1).max(64),
-    purpose: z.enum(['MODEL', 'IMAGE_GENERATION']).optional(),
-    issuedAt: nonnegativeSafeIntegerSchema,
-    expiresAt: positiveSafeIntegerSchema,
-    nonce: z.string().min(1).max(128),
-    signature: z.string().regex(/^[a-f0-9]{64}$/u)
-  })
-  .strict()
-  .superRefine((ticket, context) => {
-    if (new Set(ticket.allowedModelIds).size !== ticket.allowedModelIds.length)
-      context.addIssue({
-        code: 'custom',
-        path: ['allowedModelIds'],
-        message: 'allowed model IDs must be unique'
-      });
-    if (
-      ticket.expiresAt <= ticket.issuedAt ||
-      ticket.expiresAt - ticket.issuedAt > 24 * 60 * 60 * 1000
-    )
-      context.addIssue({
-        code: 'custom',
-        path: ['expiresAt'],
-        message: 'runtime credential ticket lifetime is invalid'
-      });
-  });
-export type RuntimeCredentialTicket = z.infer<typeof runtimeCredentialTicketSchema>;
 export const runtimeCredentialResolveRequestSchema = z
   .object({
     ticket: runtimeCredentialTicketSchema,
@@ -809,6 +781,7 @@ export const executionPrepareResponseSchema = z.union([
           marAgentModel: z.unknown().optional(),
           marAgentModels: z.unknown().optional(),
           marAgentCompact: z.unknown().optional(),
+          connectors: preparedConnectorsSchema.optional(),
           marAgentRuntimeScopeId: z.unknown().optional(),
           searchBackendAvailable: z.boolean().optional()
         })
@@ -4800,6 +4773,7 @@ export const nodeErrorSchema = z.object({
     'CAPABILITY_UNAVAILABLE',
     'CAPABILITY_VERSION_UNSUPPORTED',
     'CAPABILITY_STALE',
+    'CONNECTOR_VERSION_UNAVAILABLE',
     'EVENT_CURSOR_INVALID',
     'EVENT_CURSOR_GAP',
     'SESSION_HISTORY_INPUT_INVALID',

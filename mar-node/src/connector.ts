@@ -164,6 +164,13 @@ import { isRunnerImageAttachment, parseRunnerImageAttachments } from './session/
 import { WebToolService } from './service/web-tool-service.js';
 import { webSessionScope } from './service/web-fetch-contracts.js';
 import { ModelResourcePublicationService } from './service/model-resource-publication-service.js';
+import { ConnectorSyncService } from './connectors/sync.js';
+import { ConnectorCredentialIpcService } from './connectors/credential-ipc-service.js';
+import { ConnectorExecutionLoader } from './connectors/execution-loader.js';
+import {
+  acquireConnectorVersions,
+  connectorCredentialResolver
+} from './connectors/execution-resources.js';
 
 export { nodeConnectEndpoint, validatedCapabilities } from './connection/endpoints.js';
 import { NodeControlChannel } from './service/node-control-channel.js';
@@ -283,6 +290,8 @@ export class NodeConnector {
   );
   private readonly nodeRequests: NodeRequestService;
   private readonly connectionLifecycle: NodeConnectionLifecycleService;
+  private readonly connectorSync: ConnectorSyncService;
+  private readonly connectorIpc = new ConnectorCredentialIpcService();
   private readonly runtimeCredentials = new RuntimeCredentialControlService({
     send: (envelope) => this.sendEnvelope(envelope)
   });
@@ -563,6 +572,19 @@ export class NodeConnector {
     );
     this.config = options.config;
     this.configPath = options.configPath;
+    this.connectorSync = new ConnectorSyncService({
+      config: () => this.config,
+      ...(this.configPath === undefined ? {} : { configPath: this.configPath }),
+      onCapabilityChange: () => void this.connectionLifecycle?.refreshCapabilities()
+    });
+    const connectorLoader = new ConnectorExecutionLoader({
+      credentialIpc: this.connectorIpc,
+      resolveStaticCredential: connectorCredentialResolver(() => this.config),
+      createCodexProvider: (ticket, context) =>
+        this.marAgentRuntimeModels.createConnectorCredentialProvider(ticket, context)
+    });
+    const acquireConnectors = (selected: Parameters<typeof acquireConnectorVersions>[1]) =>
+      acquireConnectorVersions(this.connectorSync, selected);
     this.claudeApprovalTimeoutMs = options.claudeApprovalTimeoutMs ?? CLAUDE_APPROVAL_TIMEOUT_MS;
     this.capabilitiesProvided = options.capabilities !== undefined;
     this.capabilities = {
@@ -599,6 +621,7 @@ export class NodeConnector {
           if (sessionId === undefined) this.webToolService.clearHostedStorage(home);
           else this.webToolService.clearSession(webSessionScope('hosted', home, sessionId));
         },
+        connectorLoader,
         modelFactory: this.marAgentRuntimeModels,
         registerNativeImages: (runId, roots, images) =>
           this.runAttachmentService.registerNativeImages(runId, roots, images, {
@@ -606,6 +629,7 @@ export class NodeConnector {
           })
       },
       host: {
+        acquireConnectors,
         modelUsage: (grant, usage) => {
           const runId = usage.executionId ?? usage.requestId;
           this.modelUsage.bind(runId, grant, usage.sessionId, 'mar-agent');
@@ -876,6 +900,7 @@ export class NodeConnector {
         }
       },
       {
+        connectorLoader,
         modelFactory: this.marAgentRuntimeModels,
         openSessionStore: () => openJsonlSessionStore(homedir()),
         attachOrchestrationContext: (sessionId, currentExecution) => {
@@ -1116,7 +1141,7 @@ export class NodeConnector {
       emitRun: (runId, eventType, payload, status) =>
         this.runEventBridge.emitRun(runId, eventType, payload, status),
       control: (operation, payload) =>
-        this.controlMessages.handle(JSON.stringify(createEnvelope(operation, payload))),
+        this.controlMessages.dispatch(createEnvelope(operation, payload)),
       markInterrupted: (runId) => this.runtime.requestExecutionInterrupt(runId)
     });
     // Session queries borrow Workspace discovery and the catalog through deferred ports;
@@ -1197,6 +1222,9 @@ export class NodeConnector {
             effort: prepared.effort,
             access: prepared.access,
             collaborationMode: prepared.collaborationMode,
+            ...(prepared.connectorBindings
+              ? { connectorBindings: prepared.connectorBindings }
+              : {}),
             images
           })
           .then(
@@ -1246,7 +1274,7 @@ export class NodeConnector {
         this.runEventBridge.emitRun(runId, eventType, payload, status),
       emitConversation: (turn) => this.emitConversationTurn(turn),
       control: (operation, payload) =>
-        this.controlMessages.handle(JSON.stringify(createEnvelope(operation, payload))),
+        this.controlMessages.dispatch(createEnvelope(operation, payload)),
       stopped: () => this.stopped,
       markInterrupted: (runId) => this.runtime.requestExecutionInterrupt(runId),
       keepRunActive: (sessionId) => this.goalCoordinator.keepRunActive(sessionId),
@@ -1564,6 +1592,7 @@ export class NodeConnector {
     this.workspaceUploadService = this.workspaceResources.uploads;
     this.invalidateWorkspaceFiles = this.workspaceResources.invalidateFiles;
     this.sessionMessageService = new SessionMessageService({
+      acquireConnectors,
       awaitsMarAgentInput: this.fakeRunner === undefined,
       resolveExecutionDirectory,
       runtime: this.runtime,
@@ -1661,7 +1690,7 @@ export class NodeConnector {
                   .secretEnvironment,
                 executionContext: this.runners
                   .require(session.runner)
-                  .prepareExecutionContext(context),
+                  .prepareExecutionContext({ ...context, marAgentConnectors: context.connectors }),
                 ...(typeof context.personalInstructions === 'string'
                   ? { personalInstructions: context.personalInstructions }
                   : {}),
@@ -1798,6 +1827,7 @@ export class NodeConnector {
       onReconnectScheduled: () => this.metrics.reconnectScheduled(),
       onMessage: (raw) => this.handleMessage(raw),
       onClose: (code, reason) => {
+        this.connectorSync.disconnected();
         this.nodeRequests.disconnect();
         this.promptCompletion?.disconnect();
         this.usageOutbox?.disconnected();
@@ -2078,6 +2108,10 @@ export class NodeConnector {
           ...capabilities,
           metadata: projectUpgradeMetadata(capabilities.metadata)
         })),
+      mergeCapabilities: (detected) => ({
+        ...detected,
+        connectors: this.connectorSync.capability()
+      }),
       control: this.controlChannel,
       metrics: this.metrics,
       heartbeatMs: HEARTBEAT_MS,
@@ -2089,6 +2123,7 @@ export class NodeConnector {
         this.capabilities = this.projectRemoteDesktopCapability(this.capabilities);
       },
       onConnected: () => {
+        this.connectorSync.connected();
         this.runtimeCredentials.connected();
         this.scheduledRunAuthorization.connected();
         if (!this.stopped) void this.restartHandoff.recover();
@@ -2476,6 +2511,8 @@ export class NodeConnector {
     this.initializeDesktopRelay();
     this.capabilities = this.projectRemoteDesktopCapability(this.capabilities);
     await this.terminalManager.warmup();
+    await this.connectorSync.start();
+    this.capabilities = { ...this.capabilities, connectors: this.connectorSync.capability() };
     this.connectionLifecycle.start();
     this.controlChannel.connect();
   }
@@ -2801,6 +2838,7 @@ export class NodeConnector {
     this.recentRunProjectionService.dispose();
     this.upgradeCoordinator.stop();
     this.connectionLifecycle.stop();
+    const connectorSyncDrain = this.connectorSync.stop();
     this.nativeSessionWatchService.clear();
     this.promptCompletion.dispose();
     this.sessionIdentityService.dispose();
@@ -2872,6 +2910,8 @@ export class NodeConnector {
       notificationMcpDrain,
       webToolDrain,
       browserDrain,
+      connectorSyncDrain,
+      this.connectorIpc.close(),
       controlDrain
     ]);
     return (async () => {

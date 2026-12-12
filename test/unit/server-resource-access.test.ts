@@ -18,7 +18,11 @@ import type { EnvironmentSecretService } from '../../ee/server/src/service/envir
 import type { NodeUpgradeService } from '../../packages/server-core/src/node-upgrade-service.js';
 import { domainErrorStatus } from '../../packages/server-core/src/domain-errors.js';
 
-const unrestrictedCredentialScope = { assertModelGrantWithinScope: async () => undefined };
+const unrestrictedCredentialScope = {
+  assertConnectorGrantWithinScope: async () => undefined,
+  lockConnectorCredentialDocument: async () => undefined,
+  assertModelGrantWithinScope: async () => undefined
+};
 
 describe('Server Node/Workspace ownership and grants', () => {
   it('delivers upgrade progress to a manager without granting Node use or ordinary events', async () => {
@@ -132,26 +136,22 @@ describe('Server Node/Workspace ownership and grants', () => {
     }
   );
 
-  it.each(['MODEL', 'IMAGE_MODEL', 'TEMPLATE'] as const)(
+  it.each(['MODEL', 'CONNECTOR', 'TEMPLATE'] as const)(
     'retains the %s business name in grant and revoke snapshots',
     async (type) => {
       const fixture = resourceFixture();
       fixture.node = { owner_type: 'ORGANIZATION', owner_organization_id: 4, owner_user_id: null };
       fixture.model.name = 'Team model';
-      fixture.imageModel.name = 'Team image model';
+      fixture.connector.name = 'Team connector';
       const grants = new ResourceGrantService(
         fixture.database,
         fixture.authorization,
         unrestrictedCredentialScope
       );
       const resourceId =
-        type === 'MODEL' ? 'model-1' : type === 'IMAGE_MODEL' ? 'image-model-1' : 'template-1';
+        type === 'MODEL' ? 'model-1' : type === 'CONNECTOR' ? 'connector-1' : 'template-1';
       const name =
-        type === 'MODEL'
-          ? 'Team model'
-          : type === 'IMAGE_MODEL'
-            ? 'Team image model'
-            : 'Team template';
+        type === 'MODEL' ? 'Team model' : type === 'CONNECTOR' ? 'Team connector' : 'Team template';
       await grants.createGrant(
         1,
         type,
@@ -171,7 +171,7 @@ describe('Server Node/Workspace ownership and grants', () => {
       fixture.grant = {
         resource_type: type,
         model_id: type === 'MODEL' ? resourceId : null,
-        image_model_id: type === 'IMAGE_MODEL' ? resourceId : null,
+        connector_id: type === 'CONNECTOR' ? resourceId : null,
         template_id: type === 'TEMPLATE' ? resourceId : null,
         node_id: null,
         workspace_id: null,
@@ -480,7 +480,7 @@ describe('Server Node/Workspace ownership and grants', () => {
     ).rejects.toThrow('RBAC_DENIED');
   });
 
-  it('applies the same ownership and grant rules to image models', async () => {
+  it('applies the same ownership and grant rules to connectors', async () => {
     const fixture = resourceFixture();
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
     const grants = new ResourceGrantService(
@@ -494,28 +494,28 @@ describe('Server Node/Workspace ownership and grants', () => {
     }));
 
     const owner = { ownerType: 'ORGANIZATION', ownerOrganizationId: 4 } as const;
-    await expect(service.canUseImageModel(8, 'image-model-1', owner)).resolves.toBe(false);
-    fixture.imageModelGranted = true;
-    await expect(service.canUseImageModel(8, 'image-model-1', owner)).resolves.toBe(true);
+    await expect(service.canUseConnector(8, 'connector-1', owner)).resolves.toBe(false);
+    fixture.connectorGranted = true;
+    await expect(service.canUseConnector(8, 'connector-1', owner)).resolves.toBe(true);
 
     fixture.authorization.actorContext = vi.fn(async () => ({
       role: 'ADMIN' as const,
       organizationId: 1
     }));
     await expect(
-      grants.createGrant(1, 'IMAGE_MODEL', 'image-model-1', null, {
+      grants.createGrant(1, 'CONNECTOR', 'connector-1', null, {
         targetType: 'ORGANIZATION',
         targetOrganizationId: 4
       })
     ).resolves.toBeTypeOf('string');
     expect(fixture.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO resource_grants'),
-      expect.arrayContaining(['IMAGE_MODEL', null, null, null, 'image-model-1'])
+      expect.arrayContaining(['CONNECTOR', null, null, null, 'connector-1'])
     );
 
     fixture.listedGrants = [
       {
-        id: 'grant-image-model',
+        id: 'grant-connector',
         target_type: 'ORGANIZATION',
         target_user_id: null,
         target_organization_id: 4,
@@ -524,47 +524,47 @@ describe('Server Node/Workspace ownership and grants', () => {
         created_at: 2_000
       }
     ];
-    await expect(grants.listGrants(1, 'IMAGE_MODEL', 'image-model-1', null)).resolves.toEqual([
+    await expect(grants.listGrants(1, 'CONNECTOR', 'connector-1', null)).resolves.toEqual([
       expect.objectContaining({
-        resourceType: 'IMAGE_MODEL',
-        imageModelId: 'image-model-1',
+        resourceType: 'CONNECTOR',
+        connectorId: 'connector-1',
         targetOrganizationId: 4
       })
     ]);
 
-    fixture.imageModel = {
+    fixture.connector = {
       owner_type: 'PERSONAL',
       owner_user_id: 8,
       owner_organization_id: null
     };
     await expect(
-      grants.createGrant(1, 'IMAGE_MODEL', 'image-model-1', null, {
+      grants.createGrant(1, 'CONNECTOR', 'connector-1', null, {
         targetType: 'ORGANIZATION',
         targetOrganizationId: 1
       })
     ).rejects.toThrow('PERSONAL_RESOURCE_NOT_SHAREABLE');
   });
 
-  it('does not apply a replacement organization image model grant to the old owner', async () => {
+  it('does not apply a replacement organization connector grant to the old owner', async () => {
     const fixture = resourceFixture();
-    fixture.imageModelGranted = true;
+    fixture.connectorGranted = true;
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
 
     await expect(
-      service.canUseImageModel(8, 'image-model-1', {
+      service.canUseConnector(8, 'connector-1', {
         ownerType: 'ORGANIZATION',
         ownerOrganizationId: 3
       })
     ).resolves.toBe(false);
     await expect(
-      service.canUseImageModel(8, 'image-model-1', {
+      service.canUseConnector(8, 'connector-1', {
         ownerType: 'ORGANIZATION',
         ownerOrganizationId: 4
       })
     ).resolves.toBe(true);
   });
 
-  it('keeps personal text and image models private even from system administrators', async () => {
+  it('keeps personal text and connectors private even from system administrators', async () => {
     const fixture = resourceFixture();
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
     fixture.model = {
@@ -572,27 +572,27 @@ describe('Server Node/Workspace ownership and grants', () => {
       owner_user_id: 8,
       owner_organization_id: null
     };
-    fixture.imageModel = { ...fixture.model };
+    fixture.connector = { ...fixture.model };
 
     await expect(service.canManageModel(1, 'model-1')).resolves.toBe(false);
-    await expect(service.canManageImageModel(1, 'image-model-1')).resolves.toBe(false);
+    await expect(service.canManageConnector(1, 'connector-1')).resolves.toBe(false);
     await expect(service.canManageModel(8, 'model-1')).resolves.toBe(true);
-    await expect(service.canManageImageModel(8, 'image-model-1')).resolves.toBe(true);
+    await expect(service.canManageConnector(8, 'connector-1')).resolves.toBe(true);
     await expect(
-      service.canManageImageModel(8, 'image-model-1', {
+      service.canManageConnector(8, 'connector-1', {
         ownerType: 'PERSONAL',
         ownerUserId: 9
       })
     ).resolves.toBe(false);
     await expect(service.canUseModel(1, 'model-1')).resolves.toBe(false);
     await expect(
-      service.canUseImageModel(1, 'image-model-1', { ownerType: 'PERSONAL', ownerUserId: 8 })
+      service.canUseConnector(1, 'connector-1', { ownerType: 'PERSONAL', ownerUserId: 8 })
     ).resolves.toBe(false);
     await expect(
-      service.canUseImageModel(8, 'image-model-1', { ownerType: 'PERSONAL', ownerUserId: 9 })
+      service.canUseConnector(8, 'connector-1', { ownerType: 'PERSONAL', ownerUserId: 9 })
     ).resolves.toBe(false);
     await expect(
-      service.canUseImageModel(8, 'image-model-1', { ownerType: 'PERSONAL', ownerUserId: 8 })
+      service.canUseConnector(8, 'connector-1', { ownerType: 'PERSONAL', ownerUserId: 8 })
     ).resolves.toBe(true);
     expect(fixture.authorization.authorize).not.toHaveBeenCalledWith(
       1,
@@ -625,6 +625,7 @@ describe('Server Node/Workspace ownership and grants', () => {
   it('rejects model grants outside the bound credential scope', async () => {
     const fixture = resourceFixture();
     const credentialScopes = {
+      ...unrestrictedCredentialScope,
       assertModelGrantWithinScope: vi.fn(async () => {
         throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
       }),
@@ -726,7 +727,7 @@ describe('Server Node/Workspace ownership and grants', () => {
       node_id: null,
       workspace_id: null,
       model_id: 'missing-model',
-      image_model_id: null,
+      connector_id: null,
       grant_authority: 'ENTERPRISE'
     };
     fixture.authorization.actorContext = vi.fn(async () => ({
@@ -1267,9 +1268,9 @@ describe('Server Node/Workspace ownership and grants', () => {
       ownerOrganizationId: 2
     });
     await service.cleanupModelResources(fixture.connection as unknown as PoolConnection, 'model-1');
-    await service.cleanupImageModelResources(
+    await service.cleanupConnectorResources(
       fixture.connection as unknown as PoolConnection,
-      'image-model-1'
+      'connector-1'
     );
 
     expect(fixture.connection.execute).toHaveBeenCalledWith(
@@ -1294,8 +1295,8 @@ describe('Server Node/Workspace ownership and grants', () => {
       ['model-1']
     );
     expect(fixture.connection.execute).toHaveBeenCalledWith(
-      "DELETE FROM resource_grants WHERE resource_type='IMAGE_MODEL' AND image_model_id=?",
-      ['image-model-1']
+      "DELETE FROM resource_grants WHERE resource_type='CONNECTOR' AND connector_id=?",
+      ['connector-1']
     );
   });
 
@@ -1739,11 +1740,11 @@ function resourceFixture() {
     directNodeGranted: boolean;
     nodeGranted: boolean;
     modelGranted: boolean;
-    imageModelGranted: boolean;
+    connectorGranted: boolean;
     templateGranted: boolean;
     modelExists: boolean;
     model: Record<string, unknown>;
-    imageModel: Record<string, unknown>;
+    connector: Record<string, unknown>;
     modelManageAllowed: boolean;
     templateExists: boolean;
     organizationExists: boolean;
@@ -1764,7 +1765,7 @@ function resourceFixture() {
     directNodeGranted: false,
     nodeGranted: false,
     modelGranted: false,
-    imageModelGranted: false,
+    connectorGranted: false,
     templateGranted: false,
     modelExists: true,
     model: {
@@ -1772,7 +1773,7 @@ function resourceFixture() {
       owner_user_id: null,
       owner_organization_id: 4
     },
-    imageModel: {
+    connector: {
       owner_type: 'ORGANIZATION',
       owner_user_id: null,
       owner_organization_id: 4
@@ -1861,12 +1862,12 @@ function resourceFixture() {
         return [fixture.grant === undefined ? [] : [fixture.grant], []];
       if (sql.includes('FROM resource_grants WHERE resource_key=?'))
         return [fixture.listedGrants ?? [], []];
-      if (sql.includes('WITH RECURSIVE actor_organizations') && params?.[1] === 'IMAGE_MODEL') {
+      if (sql.includes('WITH RECURSIVE actor_organizations') && params?.[1] === 'CONNECTOR') {
         const matchesOwner =
-          !sql.includes('image_model.owner_organization_id=?') ||
-          (fixture.imageModel.owner_type === 'ORGANIZATION' &&
-            fixture.imageModel.owner_organization_id === params[4]);
-        return [fixture.imageModelGranted && matchesOwner ? [{ granted: 1 }] : [], []];
+          !sql.includes('connector.owner_organization_id=?') ||
+          (fixture.connector.owner_type === 'ORGANIZATION' &&
+            fixture.connector.owner_organization_id === params[4]);
+        return [fixture.connectorGranted && matchesOwner ? [{ granted: 1 }] : [], []];
       }
       if (sql.includes('FROM mar_agent_models'))
         return [
@@ -1887,10 +1888,10 @@ function resourceFixture() {
         return [
           [
             {
-              id: 'image-model-1',
-              ...fixture.imageModel,
+              id: 'connector-1',
+              ...fixture.connector,
               ...(sql.includes('name AS display_name')
-                ? { display_name: fixture.imageModel.name }
+                ? { display_name: fixture.connector.name }
                 : {})
             }
           ],

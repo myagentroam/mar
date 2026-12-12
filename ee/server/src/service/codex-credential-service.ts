@@ -1,3 +1,4 @@
+import { connectorCodexCredential } from '@myagentroam/server-core/connector-credential-references';
 import {
   CodexCredentialService as CoreCodexCredentialService,
   type CodexCredentialServiceOptions as CoreOptions
@@ -7,6 +8,7 @@ import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { AuthorizationProvider } from '../product/product-policy.js';
 import type { GrantTarget } from '../rbac/resource-grant-contracts.js';
 import type { ResourceOwnership } from '@myagentroam/protocol';
+import type { PoolConnection } from 'mysql2/promise';
 import {
   CodexCredentialScopeService,
   type CodexCredentialScopeChecker
@@ -23,15 +25,18 @@ export class CodexCredentialService
   implements CodexCredentialScopeChecker
 {
   private readonly enterpriseScopes: CodexCredentialScopeService;
+  private readonly documentStore: CredentialDocumentStore;
   constructor(database: MysqlServerDatabase, options: CodexCredentialServiceOptions) {
     const documentStore = new CredentialDocumentStore(database.raw, options.now ?? Date.now);
     const scopes = new CodexCredentialScopeService(
       database,
       options.authorization,
-      async (credentialId) =>
-        (await documentStore.read()).credentials.find(
-          (credential) => credential.id === credentialId
-        )?.ownership
+      async (credentialId, connection) =>
+        (
+          await (connection === undefined
+            ? documentStore.read()
+            : documentStore.readWithConnection(connection))
+        ).credentials.find((credential) => credential.id === credentialId)?.ownership
     );
     super(database, {
       ...options,
@@ -39,6 +44,7 @@ export class CodexCredentialService
       documentStore
     });
     this.enterpriseScopes = scopes;
+    this.documentStore = documentStore;
   }
   async assertModelGrantWithinScope(modelId: string, target: GrantTarget): Promise<void> {
     await this.enterpriseScopes.assertModelGrantWithinScope(modelId, target);
@@ -58,5 +64,38 @@ export class CodexCredentialService
       modelId,
       ownership
     );
+  }
+
+  async lockConnectorCredentialDocument(
+    connection: Pick<PoolConnection, 'execute'>
+  ): Promise<void> {
+    // Credential-document locking precedes connector/grant row locks to keep binding writes ordered.
+    await this.documentStore.lockForUpdate(connection);
+  }
+
+  async assertConnectorCredentialBinding(
+    actorUserId: number,
+    credentialId: string,
+    ownership: ResourceOwnership,
+    connection: Pick<PoolConnection, 'execute'>,
+    instanceId?: string
+  ): Promise<void> {
+    await this.enterpriseScopes.assertConnectorCredentialBinding(
+      actorUserId,
+      credentialId,
+      ownership,
+      connection,
+      instanceId
+    );
+  }
+
+  async assertConnectorGrantWithinScope(
+    connectorId: string,
+    target: GrantTarget,
+    connection: Pick<PoolConnection, 'execute'>
+  ): Promise<void> {
+    const credentialId = await connectorCodexCredential(connection, connectorId);
+    if (credentialId === undefined) return;
+    await this.enterpriseScopes.assertConnectorGrantWithinScope(credentialId, target, connection);
   }
 }

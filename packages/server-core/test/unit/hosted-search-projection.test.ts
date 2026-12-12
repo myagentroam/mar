@@ -91,4 +91,94 @@ describe('hosted execution search projection', () => {
     const legacy = await hostedRuntimeModels(base);
     expect(prepareHostedRuntimeResources(legacy)).not.toHaveProperty('dispatchHints');
   });
+
+  it('only attaches HOSTED connector grants to message execution, never watch or owner reads', async () => {
+    const identifiers = { nodeId: 'node', conversationId: 'conversation' };
+    const snapshot = hostedConversationSnapshotSchema.parse({
+      conversation: {
+        id: identifiers.conversationId,
+        nodeId: identifiers.nodeId,
+        sessionId: 'session',
+        templateId: 'template',
+        activeVersionId: 'version',
+        templateName: 'Template',
+        title: 'Conversation',
+        pinnedAt: null,
+        status: 'ACTIVE',
+        modelId: 'model',
+        createdAt: 0,
+        updatedAt: 0,
+        lastActivityAt: 0
+      },
+      template: {
+        id: 'template',
+        nodeId: identifiers.nodeId,
+        name: 'Template',
+        description: '',
+        status: 'ACTIVE',
+        currentVersionId: 'version',
+        available: true,
+        createdAt: 0,
+        updatedAt: 0
+      },
+      run: null,
+      turns: [],
+      historyNextCursor: null,
+      files: [],
+      models: [],
+      error: null,
+      snapshotSequence: 0
+    });
+    const connector = {
+      packageId: 'imagegen',
+      version: '1.0.0',
+      configVersion: 1,
+      instanceId: 'instance-1',
+      bindingRevision: 2,
+      config: { authType: 'API_KEY' },
+      scenes: ['HOSTED']
+    } as const;
+    const prepare = vi.fn(async (context: { connectorsEnabled?: boolean }) => ({
+      runtimeScopeId: 'scope',
+      models: [],
+      ...(context.connectorsEnabled ? { connectors: [connector] } : {})
+    }));
+    const deps = {
+      templates: {
+        assertCanUse: vi.fn(async () => snapshot.template),
+        runtimeContext: vi.fn(async () => ({
+          template: snapshot.template,
+          nodeId: identifiers.nodeId,
+          workspaceId: 'source-workspace'
+        }))
+      },
+      models: { runtimeConfigurationsForUser: vi.fn(async () => []), runtimeForUser: vi.fn() },
+      marAgentRuntimeModels: { prepare },
+      nodeControl: { requestHostedConversationNode: vi.fn(async () => snapshot) }
+    } as unknown as Parameters<typeof prepareHostedMessageContext>[0];
+
+    const message = await prepareHostedMessageContext(
+      deps,
+      { userId: 7 } as CurrentUserSession,
+      identifiers,
+      undefined
+    );
+    expect(message.preparedExecution.connectors).toEqual([connector]);
+    expect(prepare).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scene: 'HOSTED',
+        connectorsEnabled: true,
+        conversationId: 'conversation',
+        templateId: 'template'
+      })
+    );
+
+    const watch = await prepareHostedWatchContext(
+      deps,
+      { userId: 7 } as CurrentUserSession,
+      identifiers
+    );
+    expect(watch.preparedExecution).not.toHaveProperty('connectors');
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ connectorsEnabled: false }));
+  });
 });

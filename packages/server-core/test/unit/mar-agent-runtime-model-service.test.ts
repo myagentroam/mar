@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  preparedConnectorsSchema,
   OPENAI_IMAGE_EDIT_ENDPOINT,
   OPENAI_IMAGE_GENERATION_ENDPOINT,
   type ImageGenerationModel,
-  type MarAgentStoredModelConfiguration
+  type MarAgentStoredModelConfiguration,
+  type ConnectorPackage,
+  type NodeCapabilities
 } from '@myagentroam/protocol';
 import { MarAgentRuntimeModelService } from '../../src/mar-agent-runtime-model-service.js';
 
@@ -526,16 +529,19 @@ describe('Server MAR Agent runtime model service', () => {
           }
         ])
       },
-      imageGeneration: {
-        forUser: async (_userId, supports) => ((supports?.(image) ?? true) ? image : null)
+      connectors: {
+        selectForExecution: vi.fn(async () => []),
+        forLegacyExecution: async (_scope, supports) => (supports ? image : null)
       },
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
         websocket: true,
         contextGcWithThought: true,
-        httpVersions: ['1.1']
+        httpVersions: ['1.1'],
+        modelSocks5Proxy: true
       }),
+      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
       supportsOpenAiImages: (nodeId) => nodeId === 'new-node'
     });
     const context = { userId: 7, workspaceId: 'workspace-1', selectedModelId: 'static-model' };
@@ -566,8 +572,9 @@ describe('Server MAR Agent runtime model service', () => {
           }
         ])
       },
-      imageGeneration: {
-        forUser: vi.fn(async () => ({
+      connectors: {
+        selectForExecution: vi.fn(async () => []),
+        forLegacyExecution: vi.fn(async () => ({
           id: 'ark-image',
           name: 'Ark image',
           enabled: true,
@@ -582,6 +589,7 @@ describe('Server MAR Agent runtime model service', () => {
         contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
+      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
       id: () => 'scope-1'
     });
     const result = await service.prepare({
@@ -626,8 +634,9 @@ describe('Server MAR Agent runtime model service', () => {
       models: {
         storedConfigurationsForUser: vi.fn(async () => values)
       },
-      imageGeneration: {
-        forUser: vi.fn(async () => ({
+      connectors: {
+        selectForExecution: vi.fn(async () => []),
+        forLegacyExecution: vi.fn(async () => ({
           id: 'image-1',
           name: 'Image',
           enabled: true,
@@ -648,6 +657,7 @@ describe('Server MAR Agent runtime model service', () => {
         contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       }),
+      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
       id: () => 'scope-1'
     });
 
@@ -703,6 +713,182 @@ describe('Server MAR Agent runtime model service', () => {
       purpose: 'IMAGE_GENERATION'
     });
     expect(JSON.stringify(result)).not.toContain('account-secret');
+  });
+
+  it('budgets the signed connector payload as a whole and continues after an oversized package', async () => {
+    const selections = [17, 9, 9, 1].map((size, index) => ({
+      packageId: `custom-${index}`,
+      version: '1.0.0',
+      configVersion: 1,
+      instanceId: `instance-${index}`,
+      bindingRevision: 1,
+      config: Object.fromEntries(
+        Array.from({ length: size }, (_, n) => [`field${n}`, 'x'.repeat(16384)])
+      ),
+      scenes: ['RUN'] as const,
+      bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
+    }));
+    const packages = selections.map((s) => ({
+      id: s.packageId,
+      version: s.version,
+      contentHash: 'a'.repeat(64),
+      size: 123,
+      configVersion: 1,
+      runtimeApiVersion: 1
+    }));
+    const omitted = vi.fn();
+    const service = new MarAgentRuntimeModelService({
+      models: {
+        storedConfigurationsForUser: async () => [
+          {
+            ...model('main', { type: 'INLINE_API_KEY', value: 'fake' }),
+            responsesPreviousResponseId: false
+          }
+        ]
+      },
+      connectors: {
+        selectForExecution: async () => selections,
+        forLegacyExecution: async () => null
+      },
+      packages,
+      tickets: { issue: vi.fn(), issueConnectorStaticCredential: vi.fn(async () => 'ticket') },
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        contextGcWithThought: true,
+        httpVersions: ['1.1']
+      }),
+      nodeCapabilities: () =>
+        ({ connectors: { apiVersion: 1, packages } }) as unknown as NodeCapabilities,
+      onConnectorBudgetExceeded: omitted
+    });
+    const output = await service.prepare({
+      userId: 7,
+      nodeId: 'node',
+      workspaceId: 'ws',
+      selectedModelId: 'main'
+    });
+    expect(preparedConnectorsSchema.parse(output.connectors).map((c) => c.packageId)).toEqual([
+      'custom-1',
+      'custom-3'
+    ]);
+    expect(omitted.mock.calls).toEqual([
+      ['custom-0', '1.0.0'],
+      ['custom-2', '1.0.0']
+    ]);
+  });
+
+  it('prepares selected connector resources once, outside model entries, only for a ready descriptor', async () => {
+    const descriptor: ConnectorPackage = {
+      id: 'voice-asr',
+      version: '1.0.0',
+      contentHash: 'a'.repeat(64),
+      size: 123,
+      configVersion: 1,
+      runtimeApiVersion: 1
+    };
+    const selection = {
+      packageId: 'voice-asr',
+      version: '1.0.0',
+      configVersion: 1,
+      instanceId: 'instance-1',
+      bindingRevision: 4,
+      config: { modelId: 'gpt-transcribe' },
+      scenes: ['RUN'] as const,
+      bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
+    };
+    const issueStatic = vi.fn(async () => 'signed-static-ticket');
+    const service = new MarAgentRuntimeModelService({
+      models: {
+        storedConfigurationsForUser: vi.fn(async () => [
+          {
+            ...model('main', { type: 'INLINE_API_KEY', value: 'model-secret' }),
+            responsesPreviousResponseId: false
+          }
+        ])
+      },
+      connectors: {
+        selectForExecution: vi.fn(async () => [selection]),
+        forLegacyExecution: vi.fn(async () => null)
+      },
+      packages: [descriptor],
+      tickets: { issue: vi.fn(), issueConnectorStaticCredential: issueStatic },
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        contextGcWithThought: true,
+        httpVersions: ['1.1']
+      }),
+      nodeCapabilities: () =>
+        ({
+          connectors: { apiVersion: 1, packages: [descriptor] }
+        }) as unknown as NodeCapabilities,
+      id: () => 'runtime-scope'
+    });
+
+    const result = await service.prepare({
+      userId: 7,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      selectedModelId: 'main'
+    });
+
+    expect(result.connectors).toEqual([
+      {
+        packageId: 'voice-asr',
+        version: '1.0.0',
+        configVersion: 1,
+        instanceId: 'instance-1',
+        bindingRevision: 4,
+        config: { modelId: 'gpt-transcribe' },
+        scenes: ['RUN'],
+        credentialBindings: { apiKey: { type: 'API_KEY', ticket: 'signed-static-ticket' } }
+      }
+    ]);
+    expect(result.models[0]).not.toHaveProperty('connectors');
+    expect(result.models[0]).not.toHaveProperty('imageGeneration');
+    expect(issueStatic).toHaveBeenCalledWith({
+      userId: 7,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      runtimeScopeId: 'runtime-scope',
+      packageId: 'voice-asr',
+      packageVersion: '1.0.0',
+      instanceId: 'instance-1',
+      bindingRevision: 4,
+      name: 'apiKey',
+      type: 'API_KEY',
+      scene: 'RUN'
+    });
+
+    const pendingService = new MarAgentRuntimeModelService({
+      models: {
+        storedConfigurationsForUser: vi.fn(async () => [
+          {
+            ...model('main', { type: 'INLINE_API_KEY', value: 'model-secret' }),
+            responsesPreviousResponseId: false
+          }
+        ])
+      },
+      connectors: {
+        selectForExecution: vi.fn(async () => [selection]),
+        forLegacyExecution: vi.fn(async () => null)
+      },
+      packages: [descriptor],
+      tickets: { issue: vi.fn(), issueConnectorStaticCredential: issueStatic },
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        contextGcWithThought: true,
+        httpVersions: ['1.1']
+      }),
+      nodeCapabilities: () =>
+        ({ connectors: { apiVersion: 1, packages: [] } }) as unknown as NodeCapabilities
+    });
+    await expect(
+      pendingService.prepare({ userId: 7, nodeId: 'node-1', workspaceId: 'workspace-1' })
+    ).resolves.not.toHaveProperty('connectors');
+    expect(issueStatic).toHaveBeenCalledOnce();
   });
 
   it('preserves explicit model-level runtime capabilities', async () => {

@@ -54,6 +54,7 @@ import {
 } from '../../service/locale-preference-service.js';
 import { useI18n } from 'vue-i18n';
 import logoIcon from '../../assets/logo-icon.png';
+import UserApiKeys from './UserApiKeys.vue';
 import QuickPromptSettings from './QuickPromptSettings.vue';
 import PersonalInstructionsSettings from './PersonalInstructionsSettings.vue';
 import PromptCompletionPreferences from './PromptCompletionPreferences.vue';
@@ -319,6 +320,7 @@ async function confirmLogout(): Promise<void> {
       </section>
       <slot name="account-identity" />
       <div class="account-actions">
+        <UserApiKeys :request="request" />
         <MarButton type="primary" :icon="marIcon('key')" @click="passwordDialogOpen = true">{{
           translate('generated.settingsContent.changePassword')
         }}</MarButton>

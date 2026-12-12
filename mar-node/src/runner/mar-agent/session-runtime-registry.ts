@@ -1,4 +1,3 @@
-import { closeImageCredentialProviders } from './runtime-model-factory.js';
 import { nodeLog } from '../../operational.js';
 import {
   createSessionRuntime,
@@ -234,8 +233,6 @@ export class MarAgentSessionRuntimeRegistry {
             await releaseSessionRuntime(uncommitted);
           } catch {
             this.#logCleanupFailure(uncommitted.session.id);
-          } finally {
-            await closeImageCredentialProviders(uncommitted.models);
           }
         }
         entry.users.delete(lifetime);

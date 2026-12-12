@@ -46,9 +46,9 @@ export function database(
 ) {
   let document: unknown = { version: options.version ?? 3, credentials };
   const execute = vi.fn(async (sql: string, parameters: unknown[] = []) => {
-    if (sql.includes("setting_key='mar_agent_credentials'"))
+    if (sql.includes('SELECT setting_value FROM system_settings'))
       return [[{ setting_value: JSON.stringify(document) }], []];
-    if (sql.includes('INSERT INTO system_settings')) {
+    if (sql.includes('UPDATE system_settings')) {
       document = JSON.parse(String(parameters[0]));
       return [{ affectedRows: 1 }, []];
     }
@@ -79,7 +79,19 @@ export function database(
   const audit = vi.fn(async (_event: unknown) => undefined);
   return {
     audit,
-    database: { raw: { execute }, audit } as unknown as MysqlServerDatabase,
+    database: {
+      raw: {
+        execute,
+        getConnection: async () => ({
+          execute,
+          beginTransaction: vi.fn(),
+          commit: vi.fn(),
+          rollback: vi.fn(),
+          release: vi.fn()
+        })
+      },
+      audit
+    } as unknown as MysqlServerDatabase,
     execute,
     document: () => document
   };

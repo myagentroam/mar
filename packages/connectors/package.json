@@ -1,0 +1,33 @@
+{
+  "name": "@myagentroam/connectors",
+  "version": "0.16.37",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "test:unit": "pnpm run build && vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@myagentroam/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@myagentroam/agent": "workspace:*",
+    "@types/node": "^24.10.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "undici": "7.30.2",
+    "vitest": "^4.0.14",
+    "ws": "8.23.1",
+    "@types/ws": "^8.18.1"
+  }
+}

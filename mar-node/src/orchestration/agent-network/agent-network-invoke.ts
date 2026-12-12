@@ -196,6 +196,9 @@ export function agentNetworkExecutionCommand(input: {
             marAgentRuntimeScopeId: data.marAgentRuntimeScopeId,
             ...(typeof data.searchBackendAvailable === 'boolean'
               ? { searchBackendAvailable: data.searchBackendAvailable }
+              : {}),
+            ...(Array.isArray(data.marAgentConnectors)
+              ? { marAgentConnectors: data.marAgentConnectors }
               : {})
           },
           ...(usageGrant.success ? { usageGrant: usageGrant.data } : {}),
@@ -249,6 +252,9 @@ export function agentNetworkExecutionCommand(input: {
               marAgentRuntimeScopeId: resources.marAgentRuntimeScopeId,
               ...(typeof resources.searchBackendAvailable === 'boolean'
                 ? { searchBackendAvailable: resources.searchBackendAvailable }
+                : {}),
+              ...(Array.isArray(resources.marAgentConnectors)
+                ? { marAgentConnectors: resources.marAgentConnectors }
                 : {})
             }
           };
