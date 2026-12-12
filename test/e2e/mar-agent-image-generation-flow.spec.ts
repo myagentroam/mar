@@ -1128,6 +1128,8 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     await writeFile(join(directory, 'skills/pdf/scripts/inspect.py'), 'print(42)');
     await writeFile(join(directory, 'skills/pdf/FORMS.md'), 'Fill forms');
     async function archive(id: string, version: string, configVersion = 1) {
+      // An existing upload can move a command into its owning Skill without changing its identity.
+      const script = version === '1.0.0' ? 'scripts/hello.sh' : 'skills/pdf/scripts/hello.sh';
       const manifest = {
         id,
         name: id,
@@ -1137,7 +1139,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         runtimeApiVersion: 1,
         scenes: ['RUN'],
         description: 'Demo connector',
-        scripts: [{ name: id, file: 'scripts/hello.sh', credentials: ['auth'] }],
+        scripts: [{ name: id, file: script, credentials: ['auth'] }],
         credentials: { auth: { type: 'API_KEY', field: 'apiKey' } },
         configSchema: {
           type: 'object',
@@ -1150,14 +1152,15 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         }
       };
       await writeFile(join(directory, 'connector.json'), JSON.stringify(manifest));
-      await writeFile(join(directory, 'scripts/hello.sh'), `#!/bin/sh\necho hello-${version}\n`);
+      await writeFile(join(directory, script), `#!/bin/sh\necho hello-${version}\n`);
       const path = join(directory, `${id}-${version}.zip`);
       await executeFile(
         'python3',
         [
           '-c',
-          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json','scripts/hello.sh','SKILL.md','skills/pdf/SKILL.md','skills/pdf/scripts/inspect.py','skills/pdf/FORMS.md']: z.write(f)`,
-          path
+          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json',sys.argv[2],'SKILL.md','skills/pdf/SKILL.md','skills/pdf/scripts/inspect.py','skills/pdf/FORMS.md']: z.write(f)`,
+          path,
+          script
         ],
         { cwd: directory }
       );
@@ -1357,15 +1360,20 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       expect(pin.manifest).toMatchObject({
         setup: true,
         description: 'Demo connector',
+        scripts: [{ name: 'hello', file: 'skills/pdf/scripts/hello.sh', credentials: ['auth'] }],
         skills: [{ name: 'pdf', requiredTools: [] }]
       });
       expect(await readFile(join(pin.directory, 'skills/pdf/FORMS.md'), 'utf8')).toBe('Fill forms');
       expect(await readFile(join(pin.directory, 'skills/pdf/scripts/inspect.py'), 'utf8')).toBe(
         'print(42)'
       );
-      expect(
-        (await executeFile('sh', [join(pin.directory, 'scripts/hello.sh')])).stdout.trim()
-      ).toBe('hello-1.1.0');
+      await expect(readFile(join(pin.directory, 'scripts/hello.sh'))).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
+      const command = pin.manifest.scripts![0]!;
+      expect((await executeFile('sh', [join(pin.directory, command.file)])).stdout.trim()).toBe(
+        'hello-1.1.0'
+      );
     } finally {
       await pin.release();
     }

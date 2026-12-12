@@ -230,7 +230,7 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 
 The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. Custom packages without configuration or credential bindings can declare `["RUN", "HOSTED"]` to support [conversation templates](../administration/conversation-templates.md).
 
-Place each Skill’s scripts only in its own `skills/<name>/scripts/` directory. To register a command, set `scripts[].file` in `connector.json` to the full package-relative path, such as `skills/pdf/scripts/inspect.py`. Reserve the top-level `scripts/` directory for standalone commands that do not belong to a Skill.
+Reserve the top-level `scripts/` directory for environment setup, checks and diagnostics. Put workflow scripts in the owning Skill’s `skills/<name>/scripts/` directory. To register a command, set `scripts[].file` in `connector.json` to the full package-relative path. Unregistered scripts are resources. Packaging a script does not run it.
 
 Keep each new connector’s root `SKILL.md` concise and self-contained. Describe what it does and how to use it. If no extra dependencies are needed, say so. Otherwise list required and optional programs, resources, runtime versions, Python and npm packages by workflow, with a short example of how to install and verify them on the execution Node. Report only confirmed missing dependencies and the operations they affect. Older packages without this file still work.
 
@@ -255,15 +255,16 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "scripts": [{ "name": "hello-check", "file": "scripts/hello.sh" }]
+  "scripts": [{ "name": "hello-greet", "file": "skills/greet/scripts/hello.sh" }]
 }
 ```
 
 ```sh
-mkdir -p scripts
-printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
-printf '%s\n' '# Hello' 'Run hello-check to print hello. Requires a POSIX shell; no additional packages. If unavailable, check Node synchronization.' > SKILL.md
-zip hello.zip connector.json SKILL.md scripts/hello.sh
+mkdir -p skills/greet/scripts
+printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the command is missing, check Node synchronization.' > SKILL.md
+printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Run hello-greet.' > skills/greet/SKILL.md
+printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
+zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"

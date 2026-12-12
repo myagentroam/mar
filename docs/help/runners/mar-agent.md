@@ -228,7 +228,7 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从 Workspace 执行。无配置、无凭据绑定的自定义包可声明 `["RUN", "HOSTED"]`，供[对话模板](../administration/conversation-templates.md)关联。
 
-Skill 的脚本只能放在所属的 `skills/<name>/scripts/` 下。若需注册命令，在 `connector.json` 的 `scripts[].file` 中填写相对包根的完整路径，例如 `skills/pdf/scripts/inspect.py`。包根 `scripts/` 仅用于不属于任何 Skill 的独立命令。
+包根 `scripts/` 仅放连接器环境的安装、检查和诊断脚本。业务脚本放在所属的 `skills/<name>/scripts/` 下。注册命令时，在 `connector.json` 的 `scripts[].file` 中填写相对包根的完整路径。未注册的脚本只是配套资源，打包不会自动执行脚本。
 
 新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行 Node 上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。旧包没有此文件仍可使用。
 
@@ -253,15 +253,16 @@ Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "scripts": [{ "name": "hello-check", "file": "scripts/hello.sh" }]
+  "scripts": [{ "name": "hello-greet", "file": "skills/greet/scripts/hello.sh" }]
 }
 ```
 
 ```sh
-mkdir -p scripts
-printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
-printf '%s\n' '# Hello' 'Run hello-check to print hello. Requires a POSIX shell; no additional packages. If unavailable, check Node synchronization.' > SKILL.md
-zip hello.zip connector.json SKILL.md scripts/hello.sh
+mkdir -p skills/greet/scripts
+printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the command is missing, check Node synchronization.' > SKILL.md
+printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Run hello-greet.' > skills/greet/SKILL.md
+printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
+zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"

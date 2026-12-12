@@ -173,9 +173,18 @@ describe('ConnectorExecutionLoader', () => {
         sourceId: 'office',
         scenes: ['RUN', 'HOSTED'],
         skills: [{ name: 'pdf', requiredTools: [] }],
-        scripts: [{ name: 'office-check', file: 'check.mjs', credentials: [] }]
+        scripts: [
+          { name: 'office-check', file: 'scripts/check-env.mjs', credentials: [] },
+          { name: 'pdf-inspect', file: 'skills/pdf/scripts/inspect.py', credentials: [] }
+        ]
       },
-      { 'check.mjs': '', 'skills/pdf/SKILL.md': 'PDF', 'SKILL.md': 'Setup' }
+      {
+        'scripts/check-env.mjs': '',
+        'skills/pdf/SKILL.md': 'PDF',
+        'skills/pdf/scripts/inspect.py': 'print(42)',
+        'skills/pdf/scripts/helper.py': 'pass',
+        'SKILL.md': 'Setup'
+      }
     );
     try {
       const loaded = await loader().load(
@@ -198,7 +207,9 @@ describe('ConnectorExecutionLoader', () => {
       expect(summary).toContain('If something goes wrong');
       expect(summary).toContain('Node administrator');
       expect(summary).not.toMatch(/skill_load|connector_load|tool_search/u);
-      expect(summary).toContain('/connectors/custom-office/check.mjs');
+      expect(summary).toContain('/connectors/custom-office/scripts/check-env.mjs');
+      expect(summary).toContain('/connectors/custom-office/skills/pdf/scripts/inspect.py');
+      expect(summary).not.toContain('helper.py');
       expect(summary).not.toContain(root);
       expect(loaded.extensions.tools).toMatchObject([
         {
@@ -718,14 +729,16 @@ describe('ConnectorExecutionLoader', () => {
     const fixtureResult = await fixture(
       {
         ...baseManifest,
+        skills: [{ name: 'demo', requiredTools: [] }],
         scripts: [
           { name: 'test-bash', file: 'scripts/test-bash.sh', credentials: [] },
-          { name: 'test-python', file: 'scripts/test-python.py', credentials: [] }
+          { name: 'test-python', file: 'skills/demo/scripts/test-python.py', credentials: [] }
         ]
       },
       {
         'scripts/test-bash.sh': '#!/usr/bin/env bash\nprintf "shell-ok\\n"\n',
-        'scripts/test-python.py': 'print("python-ok")\n'
+        'skills/demo/SKILL.md': 'Demo',
+        'skills/demo/scripts/test-python.py': 'print("python-ok")\n'
       }
     );
     try {
@@ -746,7 +759,9 @@ describe('ConnectorExecutionLoader', () => {
         loaded.commandPath!,
         process.platform === 'win32' ? 'test-python.cmd' : 'test-python'
       );
-      expect(await readFile(pythonWrapper, 'utf8')).toContain('python3');
+      const python = await readFile(pythonWrapper, 'utf8');
+      expect(python).toContain('python3');
+      expect(python).toContain(path.join(fixtureResult.root, 'skills/demo/scripts/test-python.py'));
       await loaded.dispose();
       expect(fixtureResult.release).toHaveBeenCalledTimes(1);
     } finally {

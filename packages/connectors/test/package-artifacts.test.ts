@@ -111,6 +111,9 @@ describe('built-in connector artifacts', () => {
     const archive = connectorArchiveSchema.parse(
       JSON.parse(Buffer.from(packaged.archive).toString('utf8'))
     );
+    // ImageGen is an in-process tool, not a command or a bundled CLI fallback.
+    expect(packaged.manifest.scripts ?? []).toEqual([]);
+    expect(archive.files.some(({ path }) => path.split('/').includes('scripts'))).toBe(false);
     const entry = archive.files.find(({ path }) => path === packaged.manifest.entry)!;
     const source = Buffer.from(entry.content, 'base64').toString('utf8');
     expect(source).not.toMatch(/from\s+['"]@myagentroam\//u);

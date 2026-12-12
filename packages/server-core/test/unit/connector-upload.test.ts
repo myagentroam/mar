@@ -142,12 +142,15 @@ describe('custom connector boundary', () => {
         assets.map(([path, text]) => ({ path, content: Buffer.from(text).toString('base64') }))
       )
     );
-    expect(
-      prepareUpload(
-        bundle({ scripts: [{ name: 'pdf', file: file[0] }], skills: [{ name: 'pdf' }] }, assets),
+    // A command and Skill can share a name, including in packages with a legacy script path.
+    for (const path of [file[0], 'skills/pdf/scripts/helper.py']) {
+      const command = { name: 'pdf', file: path };
+      const registered = prepareUpload(
+        bundle({ scripts: [command], skills: [{ name: 'pdf' }] }, assets),
         'custom-id'
-      ).manifest.scripts?.[0]?.name
-    ).toBe('pdf');
+      );
+      expect(registered.manifest.scripts).toMatchObject([command]);
+    }
   });
   it('indexes the source identity for hosted install copies and rejects undeclared replacements', () => {
     const files: [string, string][] = [['skills/pdf/SKILL.md', 'PDF']];
