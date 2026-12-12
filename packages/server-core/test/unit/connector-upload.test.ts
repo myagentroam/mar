@@ -105,6 +105,7 @@ describe('custom connector boundary', () => {
     { sourceId: 'spoofed' },
     { scenes: ['RUN', 'HOSTED'], credentials: {} },
     { id: 'imagegen' },
+    { id: 'speech-tools' },
     { scripts: [{ name: 'git', file: 'scripts/missing' }] },
     {
       scripts: [

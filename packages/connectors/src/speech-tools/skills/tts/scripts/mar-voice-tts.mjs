@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { connectSocks5Target } from '@myagentroam/agent/host/network';
-import { openConnectorContext } from '../../voice-script-client.mjs';
+import { openConnectorContext } from '../../../lib/connector-client.mjs';
 
 const MODEL = 'gpt-realtime-2.1-mini';
 const MAX_TEXT_CODE_POINTS = 2_000;
@@ -26,7 +26,7 @@ async function main() {
     fail('VOICE_TTS_INPUT_INVALID', 'Text must contain 1–2,000 Unicode code points.');
 
   const context = await openConnectorContext('mar-voice-tts');
-  const apiKey = await context.credentials.get('apiKey');
+  const apiKey = await context.credentials.get('ttsApiKey');
   if (apiKey.type !== 'API_KEY')
     fail('CONNECTOR_CREDENTIAL_UNAVAILABLE', 'API key is unavailable.');
   const proxy = context.config.hasSocks5Url ? await context.credentials.get('proxy') : undefined;

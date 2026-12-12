@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openConnectorContext } from '../../voice-script-client.mjs';
+import { openConnectorContext } from '../../../lib/connector-client.mjs';
 import { requestHttp } from '@myagentroam/agent/host/network';
 
 const MAX_INPUT_BYTES = 25 * 1024 * 1024;
@@ -27,13 +27,13 @@ async function main() {
   if (source === undefined || !source.isFile() || source.size < 1 || source.size > MAX_INPUT_BYTES)
     fail(
       'VOICE_ASR_INPUT_INVALID',
-      'Input must be a non-empty regular audio file no larger than 25 MB.'
+      'Input must be a non-empty regular audio file no larger than 25 MiB.'
     );
   const mimeType = MIME_TYPES.get(extname(inputPath).toLowerCase());
   if (mimeType === undefined) fail('VOICE_ASR_INPUT_INVALID', 'Audio file type is not supported.');
 
   const context = await openConnectorContext('mar-voice-asr');
-  const apiKey = await context.credentials.get('apiKey');
+  const apiKey = await context.credentials.get('asrApiKey');
   if (apiKey.type !== 'API_KEY')
     fail('CONNECTOR_CREDENTIAL_UNAVAILABLE', 'API key is unavailable.');
   const proxy = context.config.hasSocks5Url ? await context.credentials.get('proxy') : undefined;

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openConnectorContext } from '../src/voice-script-client.mjs';
+import { openConnectorContext } from '../src/speech-tools/lib/connector-client.mjs';
 
 const servers: Server[] = [];
 const environment = new Map<string, string | undefined>();
@@ -30,7 +30,7 @@ describe('connector script credential client', () => {
         ? {
             status: 200,
             contentType: 'application/json',
-            body: { modelId: 'gpt-transcribe', hasSocks5Url: true }
+            body: { asrModelId: 'gpt-transcribe', hasSocks5Url: true }
           }
         : { status: 200, contentType: 'text/plain', body: 'socks5://localhost:1080' };
     });
@@ -39,7 +39,7 @@ describe('connector script credential client', () => {
     const context = await openConnectorContext('mar-voice-asr');
     const proxy = await context.credentials.get('proxy');
 
-    expect(context.config).toEqual({ modelId: 'gpt-transcribe', hasSocks5Url: true });
+    expect(context.config).toEqual({ asrModelId: 'gpt-transcribe', hasSocks5Url: true });
     expect(proxy).toEqual({ type: 'SOCKS5_URL', value: 'socks5://localhost:1080' });
     expect(requests).toHaveLength(2);
     expect(requests.every((request) => request.authorization === 'Bearer opaque-handle')).toBe(
@@ -68,7 +68,7 @@ describe('connector script credential client', () => {
     );
     process.env.NODE_CONNECTOR_MAR_VOICE_ASR_HANDLE = 'opaque-handle';
     const context = await openConnectorContext('mar-voice-asr');
-    await expect(context.credentials.get('apiKey')).rejects.toMatchObject({
+    await expect(context.credentials.get('asrApiKey')).rejects.toMatchObject({
       code: 'CONNECTOR_CREDENTIAL_UNAVAILABLE'
     });
   });

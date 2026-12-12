@@ -450,25 +450,21 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       expect(imageRequests).toHaveLength(2);
       if (provider === 'API_KEY' && process.platform === 'linux') {
         voice = await startVoiceUpstream(workspacePath);
-        const instances = [];
-        for (const kind of ['asr', 'tts'] as const) {
-          const created = await app.inject({
-            method: 'POST',
-            url: '/api/connectors/instances',
-            headers: admin.headers,
-            payload: {
-              packageId: `voice-${kind}`,
-              configVersion: 1,
-              enabled: true,
-              defaultEnabled: true,
-              config: { apiKey: `test-${kind}`, socks5Url: voice[kind].url }
-            }
-          });
-          expect(created.statusCode, created.body).toBe(201);
-          expect(created.body.includes('test-' + kind)).toBe(false);
-          expect(created.body.includes(voice[kind].url)).toBe(false);
-          instances.push(created.json().instance);
-        }
+        const created = await app.inject({
+          method: 'POST',
+          url: '/api/connectors/instances',
+          headers: admin.headers,
+          payload: {
+            packageId: 'speech-tools',
+            configVersion: 1,
+            enabled: true,
+            defaultEnabled: true,
+            config: { asrApiKey: 'test-asr', ttsApiKey: 'test-tts', socks5Url: voice.proxy.url }
+          }
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        expect(created.body).not.toMatch(/test-asr|test-tts|socks5:/u);
+        const item = created.json().instance;
         const runVoice = async (phase: 'synthesize' | 'disabled') => {
           modelServer.voicePhase = phase;
           const message = await app.inject({
@@ -482,7 +478,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
               modelId,
               content:
                 phase === 'synthesize'
-                  ? 'Load both voice skills. Transcribe source.wav and synthesize the transcript.'
+                  ? 'Load all three Speech Tools skills. Transcribe source.wav and synthesize the transcript.'
                   : 'Check that both voice commands are absent.'
             }
           });
@@ -493,21 +489,21 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
         await runVoice('synthesize');
         expect(voice.calls).toEqual(['asr', 'tts']);
-        for (const proxy of [voice.asr, voice.tts])
-          expect(proxy.destinations).toEqual([{ host: 'api.openai.com', port: 443 }]);
+        expect(voice.proxy.destinations).toEqual([
+          { host: 'api.openai.com', port: 443 },
+          { host: 'api.openai.com', port: 443 }
+        ]);
         expect(await readFile(join(workspacePath, 'transcript.txt'), 'utf8')).toBe('Hello fixture');
         const wav = await readFile(join(workspacePath, 'out.wav'));
         expect(wav.toString('ascii', 0, 4)).toBe('RIFF');
         expect(wav.subarray(44)).toEqual(Buffer.from([1, 2, 3, 4]));
-        for (const item of instances) {
-          const changed = await app.inject({
-            method: 'PATCH',
-            url: `/api/connectors/instances/${item.id}`,
-            headers: admin.headers,
-            payload: { expectedRevision: item.revision, configVersion: 1, enabled: false }
-          });
-          expect(changed.statusCode, changed.body).toBe(200);
-        }
+        const changed = await app.inject({
+          method: 'PATCH',
+          url: `/api/connectors/instances/${item.id}`,
+          headers: admin.headers,
+          payload: { expectedRevision: item.revision, configVersion: 1, enabled: false }
+        });
+        expect(changed.statusCode, changed.body).toBe(200);
         await runVoice('disabled');
         expect(voice.calls).toEqual(['asr', 'tts']);
       }
@@ -590,7 +586,7 @@ class ImageToolAnthropicServer {
       if (this.voicePhase) {
         const phase = this.voicePhase;
         if (phase === 'synthesize')
-          for (const kind of ['asr', 'tts']) {
+          for (const kind of ['asr', 'tts', 'audio-processing']) {
             const id = 'load-' + kind;
             const result = toolResult(body.messages, id);
             if (result === undefined)
@@ -598,7 +594,7 @@ class ImageToolAnthropicServer {
                 {
                   id,
                   name: 'skill_load',
-                  input: { name: 'cr-voice-' + kind + '-voice-' + kind }
+                  input: { name: 'cr-speech-tools-' + kind }
                 }
               ]);
             if (result !== '{"success":true}') {
@@ -1113,11 +1109,11 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       url: instances,
       headers: bearer,
       payload: {
-        packageId: 'voice-asr',
+        packageId: 'speech-tools',
         enabled: false,
         defaultEnabled: false,
         configVersion: 1,
-        config: { apiKey: credential }
+        config: { asrApiKey: credential, ttsApiKey: credential }
       }
     });
     expect(built.statusCode).toBe(201);
@@ -1373,12 +1369,12 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     } finally {
       await pin.release();
     }
-    // A Node-level selection and 62 Workspace selections must coexist across batches.
+    // A Node-level selection and 63 Workspace selections must coexist across batches.
     const workspacePath = join(directory, 'workspace');
     await mkdir(workspacePath);
     const workspace = await createWorkspace(app, headers, nodeId, workspacePath);
     const workspaceOverrides = `${root}/nodes/${nodeId}/workspaces/${workspace}/overrides`;
-    for (let i = 0; i < 62; i++) {
+    for (let i = 0; i < 63; i++) {
       const next = await upload('batch-' + i);
       const configured = await server.app.inject({
         method: 'PATCH',
@@ -1410,7 +1406,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         },
         { timeout: 15000 }
       )
-      .toBe(63);
+      .toBe(64);
     await (await sync.acquire(first.packageId, '1.1.0')).release();
     // Exercise EE grant transactions independently of the HTTP management projection.
     const database = new MysqlServerDatabase(pool);

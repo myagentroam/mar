@@ -436,9 +436,12 @@ export const modelManagementEnUS = {
   },
   connectors: {
     imagegen: { name: 'Image generation' },
-    voiceAsr: { name: 'Voice transcription' },
-    voiceTts: { name: 'Voice synthesis' },
+    speechTools: { name: 'Speech Tools' },
     fields: {
+      asrModelId: 'Transcription model',
+      asrApiKey: 'Transcription API key',
+      ttsModelId: 'Synthesis model',
+      ttsApiKey: 'Synthesis API key',
       provider: 'Provider',
       authType: 'Authentication',
       credentialId: 'Codex OAuth credential',

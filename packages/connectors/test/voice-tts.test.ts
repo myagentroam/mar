@@ -13,15 +13,16 @@ import { getBuiltInConnectorPackage, listBuiltInConnectorPackages } from '../dis
 const servers: CloseableServer[] = [];
 const sockets: WebSocketServer[] = [];
 const bundleDirectory = await mkdtemp(join(tmpdir(), 'mar-voice-tts-bundle-'));
-const descriptor = listBuiltInConnectorPackages().find(({ id }) => id === 'voice-tts')!;
+const descriptor = listBuiltInConnectorPackages().find(({ id }) => id === 'speech-tools')!;
 const package_ = getBuiltInConnectorPackage(descriptor.id, descriptor.version);
 if (package_ === undefined)
-  throw new Error('VoiceTTS package artifact is missing; build connectors first.');
+  throw new Error('Speech Tools TTS package artifact is missing; build connectors first.');
 const archive = connectorArchiveSchema.parse(
   JSON.parse(Buffer.from(package_.archive).toString('utf8'))
 );
-const script = archive.files.find(({ path }) => path === 'scripts/mar-voice-tts.mjs');
-if (script === undefined) throw new Error('VoiceTTS script artifact is missing.');
+const command = package_.manifest.scripts?.find((entry) => entry.name === 'mar-voice-tts');
+const script = archive.files.find(({ path }) => path === command?.file);
+if (script === undefined) throw new Error('Speech Tools TTS script artifact is missing.');
 const bundlePath = join(bundleDirectory, 'mar-voice-tts.mjs');
 await writeFile(bundlePath, Buffer.from(script.content, 'base64'));
 const { makeWav, synthesize } = await import(pathToFileURL(bundlePath).href);
@@ -33,7 +34,7 @@ afterEach(async () => {
   await rm(bundleDirectory, { recursive: true, force: true });
 });
 
-describe('VoiceTTS bundled Realtime script', () => {
+describe('Speech Tools TTS bundled Realtime script', () => {
   it('synthesizes one response and writes a valid PCM WAV header', async () => {
     let responseCreates = 0;
     const websocket = await startWebSocketServer((event, client) => {

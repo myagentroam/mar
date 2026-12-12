@@ -96,28 +96,26 @@ export async function startVoiceUpstream(directory: string) {
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw Error('TEST_TLS_ADDRESS_INVALID');
-  const proxy = (username: string) =>
-    startSocks5Proxy({ targetPort: address.port, username, password: 'fixture' });
-  const asr = await proxy('asr');
-  const tts = await proxy('tts');
+  const proxy = await startSocks5Proxy({
+    targetPort: address.port,
+    username: 'speech',
+    password: 'fixture'
+  });
   const sockets = new Set<Socket>();
-  for (const endpoint of [server, asr.server, tts.server])
+  for (const endpoint of [server, proxy.server])
     endpoint.on('connection', (socket: Socket) => {
       sockets.add(socket);
       socket.once('close', () => sockets.delete(socket));
     });
   return {
-    asr,
-    tts,
+    proxy,
     calls,
     async close() {
       for (const client of wss.clients) client.terminate();
       wss.close();
       for (const socket of sockets) socket.destroy();
       await Promise.all(
-        [server, asr.server, tts.server].map(
-          (s) => new Promise<void>((resolve) => s.close(() => resolve()))
-        )
+        [server, proxy.server].map((s) => new Promise<void>((resolve) => s.close(() => resolve())))
       );
     }
   };

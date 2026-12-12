@@ -1,5 +1,5 @@
 ---
-name: voice-tts
+name: tts
 description: Create a spoken WAV recording from a short UTF-8 text file.
 ---
 

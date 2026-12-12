@@ -399,9 +399,12 @@ export const modelManagementZhCN = {
   },
   connectors: {
     imagegen: { name: '图片生成' },
-    voiceAsr: { name: '语音识别' },
-    voiceTts: { name: '语音合成' },
+    speechTools: { name: '语音工具' },
     fields: {
+      asrModelId: '语音识别模型',
+      asrApiKey: '语音识别 API Key',
+      ttsModelId: '语音合成模型',
+      ttsApiKey: '语音合成 API Key',
       provider: '服务提供方',
       authType: '认证方式',
       credentialId: 'Codex OAuth 凭据',
