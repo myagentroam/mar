@@ -911,6 +911,23 @@ describe('WorkspaceCodeNavigationService', () => {
     releaseRefresh();
   });
 
+  it('rechecks nested .gitignore rules on persisted hits before the shared snapshot is available', async () => {
+    const { service, root, candidateRequests, createService, releaseRefresh } = await fixture();
+    await eventuallyReady(service, root);
+    await writeFile(join(root, 'src/.gitignore'), '/foo.ts\n');
+    candidateRequests.splice(0);
+    const restarted = createService({ waitForRefresh: true });
+    await expect(
+      restarted.definition({ id: 'workspace-1', path: root } as never, {
+        path: '.',
+        symbol: 'foo',
+        indexedReferences: true
+      })
+    ).resolves.toMatchObject({ state: 'STALE', targets: [], references: [] });
+    expect(candidateRequests).toEqual([]);
+    releaseRefresh();
+  });
+
   it('returns verified stale candidates and refreshes in the background after a Node-originated invalidation', async () => {
     const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture({
       waitForRefresh: true

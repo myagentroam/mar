@@ -48,6 +48,12 @@ Image files open fitted to the window without changing their aspect ratio. On de
 
 **Success:** The preview title matches the selected tree path, and refreshing the tree shows the real file-system state.
 
+## Include Git-ignored files in search
+
+By default, file and symbol results in Quick Open, file `@` mentions, and file content searches respect `.gitignore` files in the Workspace and its subfolders, even without a Git repository. You can still browse and open ignored files in the file tree.
+
+To search ignored files such as local configuration files or logs, set `"search.useIgnoreFiles": false` in `.vscode/settings.json` at the Workspace root. The change takes effect when the index refreshes. Built-in exclusions such as `node_modules` and enabled `files.exclude` and `search.exclude` rules still apply.
+
 ## Search session history
 
 In the **Search** tab, choose **File contents** or **Session contents**. Each mode keeps a separate query. Enter a query and click the refresh icon beside the input or press Enter. Session history search finds messages in main sessions of the current Workspace and does not require Files permission. It matches literal keywords, not regular expressions, and does not match across line breaks. It is available while the selected Node is online, enabled, and supports session history search. Nodes with live search support group confirmed matches into one-second batches, returning the final batch as soon as the scan ends. Newer messages appear first. The list shows up to 100 matches. With live search, a newer match can replace the oldest one even after the list fills. Selecting a hit opens its session at the matching message. If the hit is no longer available, the workbench keeps your current conversation and reading position and asks you to search again. Press `Ctrl+Shift+H` (`Cmd+Shift+H` on macOS) to open session history search directly. For loading context around a hit, returning to the latest messages, and what happens after a confirmed send or queue, see [Reading a history search result](conversation.md#reading-a-history-search-result).

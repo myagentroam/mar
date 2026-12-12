@@ -13,6 +13,7 @@ import type { WorkspaceSymbolReference } from '@myagentroam/protocol';
 import type { WorkspaceFileEntry } from '../../workspace/contracts.js';
 import type { NodeWorkspace } from '../../workspace/contracts.js';
 import { normalizeWorkspacePath } from '../../workspace/path-access.js';
+import { workspaceSearchExcludes } from '../../workspace/workspace-search-excludes.js';
 import {
   bundledCtagsPath,
   BUNDLED_CTAGS_VERSION,
@@ -600,9 +601,16 @@ export class CtagsDeclarationIndex {
       const referenceBudget = MAX_CANDIDATES - definitions.length;
       if (referenceRecords.size > referenceBudget) truncated = true;
       const records = [...definitions, ...[...referenceRecords.values()].slice(0, referenceBudget)];
+      // A persisted generation may predate a rule edit. Without a live snapshot,
+      // recheck just the bounded hits before reading any of their source text.
+      const excludes =
+        query.eligiblePaths === undefined && records.length > 0
+          ? await workspaceSearchExcludes(query.root)
+          : undefined;
       const valid = (
         await Promise.all(
           records.map(async ({ tag, fingerprint }) => {
+            if (await excludes?.excludesPath(tag.path, false)) return [];
             const location = await validateSymbolTarget(
               query.root,
               tag,

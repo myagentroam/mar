@@ -479,6 +479,117 @@ describe('Node path and reconnection safety', () => {
     }
   });
 
+  it('applies nested .gitignore rules before indexing files and mention directories without a repository', async () => {
+    const parent = await temporaryDirectory();
+    const root = join(parent, 'project');
+    const visible = ['keep.log', 'src/allow.log', 'src/sub/root.ts', 'src/local.ts', 'file-only'];
+    const hidden = [
+      'other.log',
+      'src/keep.log',
+      'src/root.ts',
+      'src/sub/deep/drop1.ts',
+      'src/file-only/child.ts',
+      'pruned/keep.log',
+      '#note',
+      '!note'
+    ];
+    for (const path of [...visible, ...hidden]) {
+      await mkdir(join(root, path, '..'), { recursive: true });
+      await writeFile(join(root, path), 'text');
+    }
+    await writeFile(join(parent, '.gitignore'), 'local.ts\n');
+    await writeFile(
+      join(root, '.gitignore'),
+      [
+        '# comment',
+        '*.log',
+        '!keep.log',
+        'pruned/',
+        '!pruned/keep.log',
+        'file-only/',
+        'src/**/drop[0-9].ts',
+        '\\#note',
+        '\\!note'
+      ].join('\r\n')
+    );
+    await writeFile(join(root, 'src/.gitignore'), '/root.ts\n!allow.log\nkeep.log\n');
+    await symlink(join(root, 'src/root.ts'), join(root, 'alias.ts'));
+    await symlink(join(root, 'pruned/keep.log'), join(root, 'alias.txt'));
+    const index = new WorkspaceFileIndex(root);
+    try {
+      const { entries, truncated } = await index.contentCandidates();
+      expect(truncated).toBe(false);
+      expect(entries.map(({ path }) => path).sort()).toEqual(
+        [...visible, '.gitignore', 'src/.gitignore'].sort()
+      );
+      expect((await index.search('pruned', undefined, 200, true)).entries).toEqual([]);
+    } finally {
+      index.dispose();
+    }
+  });
+
+  it('matches .gitignore separators and globstars without resolving patterns as filesystem paths', async () => {
+    const root = await temporaryDirectory();
+    await mkdir(join(root, 'src/a/b'), { recursive: true });
+    await writeFile(
+      join(root, '.gitignore'),
+      ['unused/../**', 'src//visible.txt', 'src\\/hidden.txt', 'src/***/log*.txt'].join('\n')
+    );
+    for (const path of ['src/visible.txt', 'src/hidden.txt', 'src/log.txt', 'src/a/b/log2.txt'])
+      await writeFile(join(root, path), 'text');
+    const page = await searchWorkspaceFiles(root, '.txt');
+    expect(page.entries.map(({ path }) => path)).toEqual(['src/visible.txt']);
+  });
+
+  it('disables only .gitignore filtering with search.useIgnoreFiles in Workspace settings', async () => {
+    const root = await temporaryDirectory();
+    await mkdir(join(root, '.vscode'));
+    await mkdir(join(root, 'node_modules'));
+    await writeFile(join(root, '.gitignore'), '*.log\n!visible.log\n');
+    for (const name of [
+      'local.log',
+      'visible.log',
+      'file.log',
+      'search.log',
+      'node_modules/dep.log'
+    ])
+      await writeFile(join(root, name), 'text');
+    const settings = join(root, '.vscode/settings.json');
+    await writeFile(settings, '{ invalid');
+    const logs = async () =>
+      (await searchWorkspaceFiles(root, '.log')).entries.map(({ path }) => path).sort();
+    expect(await logs()).toEqual(['visible.log']);
+    await writeFile(
+      settings,
+      `{
+      // Include local files but keep explicit exclusions.
+      "search.useIgnoreFiles": false,
+      "files.exclude": {"**/file.log": true},
+      "search.exclude": {"**/search.log": true},
+    }`
+    );
+    expect(await logs()).toEqual(['local.log', 'visible.log']);
+  });
+
+  it('does not import .gitignore or settings through symlinks outside the Workspace', async () => {
+    const root = await temporaryDirectory();
+    const outside = await temporaryDirectory();
+    await writeFile(join(outside, 'rules'), 'keep.txt');
+    await writeFile(
+      join(outside, 'settings.json'),
+      '{"search.useIgnoreFiles":false,"files.exclude":{"**/*.txt":true}}'
+    );
+    await symlink(outside, join(root, '.vscode'), 'dir');
+    await mkdir(join(root, 'src'));
+    await symlink(join(outside, 'rules'), join(root, 'src/.gitignore'));
+    await writeFile(join(root, '.gitignore'), 'drop.txt');
+    await writeFile(join(root, 'src/keep.txt'), 'text');
+    await writeFile(join(root, 'src/drop.txt'), 'text');
+    expect((await searchWorkspaceFiles(root, '.txt')).entries.map(({ path }) => path)).toEqual([
+      'src/keep.txt'
+    ]);
+  });
+
   it('preserves default exclusion boundaries, custom globs and canonical symlink exclusions', async () => {
     const root = await temporaryDirectory();
     const outside = await temporaryDirectory();

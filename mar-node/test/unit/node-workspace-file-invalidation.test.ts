@@ -142,6 +142,37 @@ describe('Workspace successful file mutation invalidation', () => {
     }
   );
 
+  it('refreshes filename and content search on .gitignore edits without hiding tracked files in Files', async () => {
+    const { operation, root, internals, workspace } = await connectorFixture();
+    const path = '.gitignore';
+    await writeFile(join(root, path), '');
+    const edit = async (content: string) => {
+      const { file } = (await operation('workspace.file.read', { path })) as {
+        file: { revision: string };
+      };
+      await operation('workspace.file.write', { path, content, expectedRevision: file.revision });
+    };
+    const tracked = expect.objectContaining({ path: 'tracked.txt' });
+    const search = async (entries: unknown[]) => {
+      expect(await operation('workspace.files.search', { query: 'tracked.txt' })).toMatchObject({
+        files: { entries }
+      });
+      expect(await operation('workspace.content.search', { query: 'changed' })).toMatchObject({
+        search: { matches: entries, truncated: false }
+      });
+    };
+    await edit('tracked.txt\n');
+    await search([]);
+    expect(await internals.workspaceFileService.list(workspace, { path: '.' })).toMatchObject({
+      entries: expect.arrayContaining([tracked])
+    });
+    expect(await operation('workspace.file.read', { path: 'tracked.txt' })).toMatchObject({
+      file: { content: 'changed' }
+    });
+    await edit('');
+    await search([tracked]);
+  });
+
   it('does not invalidate on ordinary reads, failed writes/mutations, or uncommitted uploads', async () => {
     const fixture = await connectorFixture();
     const { operation, events, internals, workspace, root } = fixture;
@@ -183,6 +214,16 @@ describe('Workspace successful file mutation invalidation', () => {
     await expect(
       internals.workspaceUploadService.completeDirect(direct.uploadId, 1)
     ).rejects.toThrow('DIRECT_INTEGRITY_FAILED');
+    expect(await readFile(join(root, 'tracked.txt'), 'utf8')).toBe('changed');
+    expect(await readFile(join(root, 'collision.txt'), 'utf8')).toBe('keep');
+    expect(events).toEqual([]);
+    expect(fileIndexes(internals.workspaceFileService).get(workspace.id)).toBe(fixture.index);
+    expect(await internals.workspaceChangeService.current(workspace)).toBe(fixture.changes);
+  });
+
+  it('invalidates only the affected Workspace after a rejected untracked deletion', async () => {
+    const { operation, events, root, internals, workspace, other, otherIndex, revision } =
+      await connectorFixture();
     await expect(
       operation('workspace.change.restore', {
         path: 'tracked.txt',
@@ -190,10 +231,10 @@ describe('Workspace successful file mutation invalidation', () => {
       })
     ).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
     expect(await readFile(join(root, 'tracked.txt'), 'utf8')).toBe('changed');
-    expect(await readFile(join(root, 'collision.txt'), 'utf8')).toBe('keep');
-    expect(events).toEqual([]);
-    expect(fileIndexes(internals.workspaceFileService).get(workspace.id)).toBe(fixture.index);
-    expect(await internals.workspaceChangeService.current(workspace)).toBe(fixture.changes);
+    expect(events).toEqual(expectedEvents(workspace.id));
+    expect(fileIndexes(internals.workspaceFileService).has(workspace.id)).toBe(false);
+    expect(fileIndexes(internals.workspaceFileService).get(other.id)).toBe(otherIndex);
+    expect(internals.workspaceChangeService.revision(workspace.id)).toBe(revision + 1);
   });
 
   it('invalidates caches without creating topic work for an unsubscribed Workspace', async () => {
