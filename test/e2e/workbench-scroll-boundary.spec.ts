@@ -9,6 +9,7 @@ import {
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
+// @test-covers packages/web-core/src/styles.css
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceFileTree.vue
@@ -299,6 +300,22 @@ test('Desktop Files scrolls independently without moving the workbench frame', a
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
+test('Desktop login keeps both ends of the form reachable in a short window', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 180 });
+  await mockConsoleApi(page, 'MANAGED', [], []);
+  await page.route('**/api/auth/me', (route) => json(route, { authenticated: false }));
+  await page.goto(`${fixture.url}new-session-group.html`);
+  const form = page.locator('.auth-form');
+  const submit = form.locator('button[type="submit"]');
+  await submit.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  const username = page.locator('input[autocomplete="username"]');
+  const row = form.locator('label').filter({ has: username });
+  await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(username).toBeInViewport({ ratio: 1 });
+});
+
 test('Desktop Git Changes contains both axes without disabling ordinary scrolling', async ({
   page
 }) => {
@@ -336,6 +353,27 @@ test('Desktop Git Changes contains both axes without disabling ordinary scrollin
   await expect(list.getByText('change-00.ts', { exact: true })).toBeVisible();
   const header = page.locator('.workbench-header');
   const frame = await header.boundingBox();
+  // An off-screen host outside the shell must not give the document a second scroll range.
+  const documentBounds = await page.evaluate(() => {
+    const host = document.createElement('div');
+    host.style.cssText = 'visibility: hidden; width: 1px; height: 150px; top: 100vh';
+    const measure = () => {
+      window.scrollTo(0, 150);
+      return { excess: document.documentElement.scrollHeight - innerHeight, offset: scrollY };
+    };
+    const initial = measure();
+    document.body.append(host);
+    const flow = measure();
+    host.style.position = 'absolute';
+    const positioned = measure();
+    host.remove();
+    return { initial, flow, positioned };
+  });
+  expect(documentBounds).toEqual({
+    initial: { excess: 0, offset: 0 },
+    flow: { excess: 0, offset: 0 },
+    positioned: { excess: 0, offset: 0 }
+  });
   const listScrollTop = () => list.evaluate((element) => element.scrollTop);
   await list.hover();
   await page.mouse.wheel(0, 320);
