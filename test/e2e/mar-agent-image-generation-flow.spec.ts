@@ -656,6 +656,8 @@ class ImageToolAnthropicServer {
           !hasImageTool ||
           !tools.some((tool) => isRecord(tool) && tool['name'] === 'connector_load') ||
           catalog.includes('No local image CLI is required.') ||
+          catalog.includes('contact the Node administrator') ||
+          !catalog.includes('Install dependencies only if the user explicitly requests it') ||
           !catalog.includes('Skill cr-imagegen-imagegen:') ||
           !catalog.includes('Tool openai_imagegen:') ||
           catalog.includes("Identify each reference's role.")

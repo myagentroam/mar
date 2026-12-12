@@ -453,6 +453,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(firstSnapshot.conversation.activeVersionId).toBe(versionOne);
     expect(JSON.stringify(modelRequests)).toContain('cr-imagegen-imagegen');
+    expect(JSON.stringify(modelRequests)).toContain('contact the Node administrator');
+    expect(JSON.stringify(modelRequests)).not.toContain('Install dependencies only if');
     expect(JSON.stringify(modelRequests)).not.toContain('hosted-connector-secret');
     expect(
       modelRequests.some((request) => JSON.stringify(request).includes('Use template version one.'))
@@ -758,6 +760,9 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(recoveredMember.conversation.status).toBe('ACTIVE');
     // The same version cannot grant the author's personal connector to another user.
+    expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
+      'contact the Node administrator'
+    );
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
       'cr-imagegen-imagegen'
     );
@@ -1524,7 +1529,16 @@ async function waitForSnapshot(
             return false;
           }
           snapshot = JSON.parse(body) as HostedConversationSnapshot;
-          return predicate(snapshot);
+          // Reply text can arrive before the command's terminal projection. Do not
+          // retain an intermediate snapshot and assert its output after a later Watch frame.
+          return (
+            predicate(snapshot) &&
+            !snapshot.turns.some((turn) =>
+              turn.items.some(
+                (item) => item.kind === 'command_execution' && item.status === 'IN_PROGRESS'
+              )
+            )
+          );
         },
         { timeout: 60_000 }
       )

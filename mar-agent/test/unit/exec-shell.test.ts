@@ -113,9 +113,10 @@ describe('executor Shell command preparation', () => {
   );
 
   it('preserves legacy requests, native processes, Cmd and unknown Shells', () => {
+    const { shellLogin: _login, ...legacy } = request;
     for (const native of [
       { ...request, shell: false },
-      { ...request, shellLogin: undefined },
+      legacy,
       { ...request, shell: 'cmd.exe' },
       { ...request, shell: '/custom/shell' }
     ]) {
@@ -231,6 +232,42 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
       await writeFile(join(home, '.bashrc'), 'export MAR_PROFILE_VALUE=bashrc\n');
       await host.extensionPorts.environment!.set({ key: 'BASH_ENV', value: bashEnv }, operation);
       expect((await exec(host, 'printf "%s" "$MAR_PROFILE_VALUE"')).stdout).toBe('bash-env');
+    });
+
+    it('appends execution search directories after login without replacing profile or Session paths', async () => {
+      const { home, host } = await fixture({ NODE_PATH: '/original' });
+      await writeFile(
+        join(home, '.bashrc'),
+        'if shopt -q login_shell; then case ":$PATH:" in *":/extra tools:"*) exit 91 ;; esac; fi\nexport PATH="/login:/usr/bin:/bin:/profile-bin"\nexport NODE_PATH="$NODE_PATH:/profile"\nexport PYTHONPATH="/from-login"\nexport XDG_DATA_DIRS="/custom"\n'
+      );
+      const additions = ['PATH', 'NODE_PATH', 'PYTHONPATH', 'XDG_DATA_DIRS'] as const;
+      host.bindExecutionExtensions({
+        environment: {
+          PATH: '/usr/bin:/bin:/extra tools',
+          NODE_PATH: '/original:/npm',
+          PYTHONPATH: '/py',
+          XDG_DATA_DIRS: '/usr/share:/share'
+        },
+        appendSearchPaths: additions
+      });
+      const catalog = await host.listExecutionExtensions({
+        sessionId: 'session',
+        executionId: 'execution',
+        claimExecutionScope: true
+      });
+      expect(catalog).not.toHaveProperty('appendSearchPaths');
+      const cmd = 'printf "%s" "$PATH|$NODE_PATH|$PYTHONPATH|$XDG_DATA_DIRS"';
+      expect((await exec(host, cmd)).stdout).toBe(
+        '/login:/usr/bin:/bin:/profile-bin:/extra tools|/original:/profile:/npm|/from-login:/py|/custom:/usr/share:/share'
+      );
+      expect((await exec(host, cmd, false)).stdout).toBe(
+        '/usr/bin:/bin:/extra tools|/original:/npm|/py|/usr/share:/share'
+      );
+      await host.extensionPorts.environment!.set(
+        { key: 'NODE_PATH', value: '/session' },
+        operation
+      );
+      expect((await exec(host, 'printf "%s" "$NODE_PATH"')).stdout).toBe('/session');
     });
 
     it('reapplies execution and Session overrides and unset tombstones after startup', async () => {

@@ -120,6 +120,50 @@ function context(reference: ConnectorVersionReference) {
 }
 
 describe('ConnectorExecutionLoader', () => {
+  it('shows one hosted dependency notice even for third-party commands without Skills or guides', async () => {
+    const items = await Promise.all(
+      ['alpha', 'beta'].map((name) =>
+        fixture(
+          {
+            ...baseManifest,
+            id: 'custom-' + name,
+            sourceId: name,
+            scenes: ['HOSTED'],
+            scripts: [{ name: 'read-' + name, file: 'read.mjs', credentials: [] }]
+          },
+          { 'read.mjs': '' }
+        )
+      )
+    );
+    try {
+      const references = items.map((item) => item.reference);
+      const loaded = await loader().load(
+        references.map((ref) => ({
+          ...prepared,
+          sourceId: ref.package.id.slice(7),
+          packageId: ref.package.id,
+          scenes: ['HOSTED']
+        })),
+        { ...context(references[0]!), references, scene: 'HOSTED' }
+      );
+      try {
+        const catalog = loaded.extensions
+          .skillCatalogs!.map((item) => item.describe({ skills: new Map(), tools: new Map() }))
+          .join('\n');
+        expect(catalog).toContain('/connectors/custom-alpha/read.mjs');
+        expect(catalog).toContain('/connectors/custom-beta/read.mjs');
+        expect(catalog.match(/Node administrator/gu)).toHaveLength(1);
+        expect(catalog).toContain('Do not install dependencies or give installation instructions');
+        expect(catalog).not.toContain('only if the user explicitly requests');
+        expect(catalog).toContain('tell the user');
+        expect(catalog).not.toContain('[details]');
+      } finally {
+        await loaded.dispose();
+      }
+    } finally {
+      await Promise.all(items.map(({ root }) => rm(root, { recursive: true, force: true })));
+    }
+  });
   it('projects hosted resources as logical sandbox paths without Host commands or IPC', async () => {
     const { root, reference } = await fixture(
       {
@@ -152,6 +196,7 @@ describe('ConnectorExecutionLoader', () => {
       expect(summary).toContain('[details]');
       expect(summary).toContain('  - Skill cr-office-pdf: PDF');
       expect(summary).toContain('If something goes wrong');
+      expect(summary).toContain('Node administrator');
       expect(summary).not.toMatch(/skill_load|connector_load|tool_search/u);
       expect(summary).toContain('/connectors/custom-office/check.mjs');
       expect(summary).not.toContain(root);
@@ -226,7 +271,11 @@ describe('ConnectorExecutionLoader', () => {
         .join('\n');
       expect(catalog.match(/A connector groups/gu)).toHaveLength(1);
       expect(catalog).toContain('Use these Skills directly');
+      expect(
+        catalog.match(/Install dependencies only if the user explicitly requests it/gu)
+      ).toHaveLength(1);
       expect(catalog).not.toContain('details');
+      expect(catalog).not.toContain('Node administrator');
       expect(loaded.extensions.tools?.some((t) => t.name === 'connector_load')).toBe(false);
       expect(loaded.diagnostics.map((d) => d.packageId)).toEqual(['custom-shadow']);
       await loaded.dispose();
@@ -464,9 +513,15 @@ describe('ConnectorExecutionLoader', () => {
     );
     const register = vi.fn();
     try {
-      const execution = await loader({ register }).load([prepared], context(item.reference));
+      const execution = await loader({ register }).load([prepared], {
+        ...context(item.reference),
+        commandEnvironment: { PATH: 'original' }
+      });
       expect(register).not.toHaveBeenCalled();
       expect(Object.keys(execution.environment)).toEqual(['PATH']);
+      expect(execution.environment.PATH).toBe(
+        ['original', execution.commandPath].join(path.delimiter)
+      );
       await execution.dispose();
     } finally {
       await rm(item.root, { recursive: true, force: true });

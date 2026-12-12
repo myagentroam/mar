@@ -131,9 +131,9 @@ it.each([
           .mockImplementation(() => (phase === 0 ? bundledPath : join(root, 'missing-rg')))
       : undefined;
     // Keep the environment stable so command availability is an independent category.
-    const prependPath = changesCommands
+    const appendPath = changesCommands
       ? vi
-          .spyOn(ripgrep, 'prependBundledRipgrepToPath')
+          .spyOn(ripgrep, 'appendBundledRipgrepToPath')
           .mockImplementation((environment) => environment)
       : undefined;
     let round = 0;
@@ -685,7 +685,7 @@ observe.text("retained fixture result");`
       await git.close();
       mcpAcquire?.mockRestore();
       ripgrepPath?.mockRestore();
-      prependPath?.mockRestore();
+      appendPath?.mockRestore();
       log.mockRestore();
       await rm(root, { recursive: true, force: true });
     }

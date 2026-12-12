@@ -5,7 +5,8 @@ import type { LocalProcessSpawnRequest } from '../../process/contracts.js';
 import type {
   BubblewrapSandboxProfile,
   BubblewrapSandboxExecutorOptions,
-  LinuxSandboxMount
+  LinuxSandboxMount,
+  LinuxSandboxRuntime
 } from './profile.js';
 import { policyInvalid } from './sandbox-error.js';
 
@@ -42,6 +43,23 @@ export async function resolveMounts(
       destination: sandboxDestination(definition.destination, definition.access),
       access: definition.access
     });
+  }
+  // Keep /runtime reserved for trusted profiles. A writable submount would turn
+  // even a read-only module search path into a cross-process injection point.
+  for (const directory of profile.runtime?.directories ?? []) {
+    const destination = '/runtime/' + profile.runtime!.name + '/' + directory.path;
+    const source = await secureDirectory(directory.source);
+    // A nested search directory must be real at every component. An absolute
+    // symlink may resolve to a different writable location inside the namespace.
+    for (const paths of Object.values(profile.runtime!.searchPaths)) {
+      for (const path of paths) {
+        if (path.startsWith(directory.path + '/'))
+          await secureDirectory(join(source, path.slice(directory.path.length + 1)));
+      }
+    }
+    if (source.split('/').length < 4 || mounts.some((m) => m.source === source))
+      throw policyInvalid();
+    mounts.push({ source, destination, access: 'READ_ONLY' });
   }
   if (profile.temporaryDirectory?.kind === 'MOUNT')
     mounts.push({
@@ -219,6 +237,58 @@ export function sandboxDirectoryArguments(mounts: readonly SandboxMount[]): stri
       return depth === 0 ? left.localeCompare(right, 'en-US') : depth;
     })
     .flatMap((directory) => ['--dir', directory]);
+}
+
+/** Only relative descendants of explicitly mounted, non-overlapping trees are searchable. */
+export function snapshotRuntime(input: LinuxSandboxRuntime): LinuxSandboxRuntime {
+  if (
+    !input ||
+    typeof input.name !== 'string' ||
+    !/^[a-z][a-z0-9_]{0,47}$/u.test(input.name) ||
+    input.name === 'node' ||
+    !Array.isArray(input.directories) ||
+    !input.directories.length ||
+    input.directories.length > 16 ||
+    !input.searchPaths ||
+    typeof input.searchPaths !== 'object' ||
+    Array.isArray(input.searchPaths)
+  )
+    throw policyInvalid();
+  const relativePath = (path: string) =>
+    typeof path === 'string' &&
+    path.length <= 512 &&
+    path
+      .split('/')
+      .every((part) => /^[a-zA-Z0-9._-]+$/u.test(part) && part !== '.' && part !== '..');
+  const directories = input.directories.map((dir) => {
+    if (
+      !dir ||
+      typeof dir.source !== 'string' ||
+      dir.source.length > 4096 ||
+      !isAbsolute(dir.source) ||
+      resolve(dir.source) !== dir.source ||
+      !relativePath(dir.path)
+    )
+      throw policyInvalid();
+    return { source: dir.source, path: dir.path };
+  });
+  const searchPaths = Object.fromEntries(
+    Object.entries(input.searchPaths).map(([key, paths]) => {
+      if (
+        !['PATH', 'PYTHONPATH', 'NODE_PATH', 'XDG_DATA_DIRS'].includes(key) ||
+        !Array.isArray(paths) ||
+        paths.length > 16 ||
+        paths.some(
+          (path) =>
+            !relativePath(path) ||
+            !directories.some((dir) => path === dir.path || path.startsWith(dir.path + '/'))
+        )
+      )
+        throw policyInvalid();
+      return [key, [...paths]];
+    })
+  );
+  return { name: input.name, directories, searchPaths };
 }
 
 /** Host assets retain absolute module URLs, but cannot overlay or widen profile mounts. */

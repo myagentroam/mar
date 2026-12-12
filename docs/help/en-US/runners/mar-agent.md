@@ -226,7 +226,15 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 
 ### Custom connector development and publishing
 
-The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its optional root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. Custom packages without configuration or credential bindings can declare `["RUN", "HOSTED"]` to support [conversation templates](../administration/conversation-templates.md).
+The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. Custom packages without configuration or credential bindings can declare `["RUN", "HOSTED"]` to support [conversation templates](../administration/conversation-templates.md).
+
+Keep each new connector’s root `SKILL.md` concise and self-contained. Describe what it does and how to use it. If no extra dependencies are needed, say so. Otherwise list required and optional programs, resources, runtime versions, Python and npm packages by workflow, with a short example of how to install and verify them on the execution Node. Report only confirmed missing dependencies and the operations they affect. Older packages without this file still work.
+
+Synchronization never installs dependencies. In a regular workspace, the Agent may install dependencies only if you explicitly request it and existing permissions allow it. Hosted conversations do not support installation. Contact the Node administrator about missing dependencies.
+
+**For Node administrators:** Provision dependencies once on the execution Node. Personal workspaces use `$HOME/.mar/packages`. Put independent programs in `apps` and relative links or wrappers in `bin`. Use `python/<major.minor>` for Python modules and `npm/node_modules` for CommonJS. MAR Agent appends directories without changing your login configuration. It adds `bin`, `python/<major.minor>/bin` and `npm/node_modules/.bin` to the end of `PATH`, in that order. It appends the matching Python directory to `PYTHONPATH`, the CommonJS directory to `NODE_PATH` and `share` to `XDG_DATA_DIRS`. Use `echo "$MAR_PACKAGES_HOME"` to see the root for this run. Native ESM imports do not search `NODE_PATH`. Prefer system packages for LibreOffice, Pandoc and fonts.
+
+To serve both workspaces and hosted conversations on Linux, publish reviewed, root-owned releases under `/opt/mar/releases/<version>`. Make the tree and parents non-writable by group and others. Point `/opt/mar/packages` at the release and keep the previous target until active runs finish. Never include secrets or user files. This takes precedence over personal packages. Only runs with an authorized template connector receive the read-only runtime at `/runtime/packages`. The sandbox does not inherit the host account’s home directory.
 
 In **Connectors → New**, choose **Custom connector** and an owner, select a ZIP package and click **Create**. Configuration opens after installation. If the version has changed, review the current version and open **Edit** manually. Canceling leaves the instance disabled for later configuration. **Update version** replaces the package without changing its owner.
 
@@ -250,7 +258,8 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
 ```sh
 mkdir -p scripts
 printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
-zip hello.zip connector.json scripts/hello.sh
+printf '%s\n' '# Hello' 'Run hello-check to print hello. Requires a POSIX shell; no additional packages. If unavailable, check Node synchronization.' > SKILL.md
+zip hello.zip connector.json SKILL.md scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"

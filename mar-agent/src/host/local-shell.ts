@@ -61,6 +61,42 @@ export function prepareLocalShellProcess(
         ? `if (-not (Test-Path Env:${privateKey})) { throw 'Shell startup removed a protected environment value.' }`
         : `[ "\${${privateKey}+x}" = x ] || { printf '%s\\n' 'Shell startup removed a protected environment value.' >&2; exit 1; }`
     );
+    // Keep the profile's ordering. Split only on the platform delimiter, never
+    // interpret a directory as shell syntax, a glob or command-line input.
+    if (
+      login &&
+      request.loginSearchBase &&
+      Object.hasOwn(request.loginSearchBase, key) &&
+      /^[A-Za-z_][A-Za-z0-9_]*$/u.test(key)
+    ) {
+      // Profiles that extend the inherited value must run before any additions.
+      const base = request.loginSearchBase[key];
+      if (base === undefined) delete environment[key];
+      else environment[key] = base;
+      const part = `${privateKey}_PART`;
+      if (powershell) {
+        restoration.push(
+          `foreach ($${part} in ($env:${privateKey} -split [IO.Path]::PathSeparator)) {`,
+          `  if ($${part} -and ($env:${key} -split [IO.Path]::PathSeparator) -notcontains $${part}) {`,
+          `    if ($env:${key}) { $env:${key} += [IO.Path]::PathSeparator }`,
+          `    $env:${key} += $${part}`,
+          '  }',
+          '}',
+          `Remove-Variable ${part}; Remove-Item Env:${privateKey}`
+        );
+      } else {
+        restoration.push(
+          `while [ -n "$${privateKey}" ]; do`,
+          `  ${part}=\${${privateKey}%%:*}`,
+          `  case "$${privateKey}" in *:*) ${privateKey}=\${${privateKey}#*:} ;; *) ${privateKey}= ;; esac`,
+          `  [ -n "$${part}" ] || continue`,
+          `  case ":\${${key}-}:" in *:"$${part}":*) ;; *) export ${key}="\${${key}:+$${key}:}$${part}" || exit ;; esac`,
+          'done',
+          `export ${key} || exit; unset ${privateKey} ${part}`
+        );
+      }
+      continue;
+    }
     restoration.push(
       powershell
         ? `[Environment]::SetEnvironmentVariable(${quotedKey}, $env:${privateKey}, 'Process'); Remove-Item Env:${privateKey}`

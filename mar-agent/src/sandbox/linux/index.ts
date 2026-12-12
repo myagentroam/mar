@@ -5,6 +5,7 @@ export {
   type BubblewrapSandboxExecutorOptions,
   type BubblewrapSandboxProfile,
   type LinuxSandboxMount,
+  type LinuxSandboxRuntime,
   type LinuxSandboxNetworkMode,
   type LinuxSandboxTemporaryDirectory,
   type LinuxSandboxWorkingDirectory

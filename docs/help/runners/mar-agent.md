@@ -224,7 +224,15 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 ### 自定义连接器开发与发布
 
-Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（可选的根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从 Workspace 执行。无配置、无凭据绑定的自定义包可声明 `["RUN", "HOSTED"]`，供[对话模板](../administration/conversation-templates.md)关联。
+Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从 Workspace 执行。无配置、无凭据绑定的自定义包可声明 `["RUN", "HOSTED"]`，供[对话模板](../administration/conversation-templates.md)关联。
+
+新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行 Node 上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。旧包没有此文件仍可使用。
+
+同步连接器不会安装依赖。普通工作区中，只有你明确要求安装时，Agent 才可在已有权限内安装。托管对话不提供安装服务，缺少依赖请联系 Node 管理员。
+
+**Node 管理员**只需在执行 Node 上准备一次依赖。个人工作区共用 `$HOME/.mar/packages`。独立软件放入 `apps`，在 `bin` 提供相对链接或启动脚本；Python 模块使用 `python/<主.次>`，CommonJS 包使用 `npm/node_modules`。MAR Agent 在已有搜索路径末尾追加目录，不改登录配置。`PATH` 依次追加 `bin`、`python/<主.次>/bin` 和 `npm/node_modules/.bin`；`PYTHONPATH`、`NODE_PATH` 和 `XDG_DATA_DIRS` 分别追加匹配版本的 Python 目录、CommonJS 目录和 `share`。可用 `echo "$MAR_PACKAGES_HOME"` 查看本轮根目录。原生 ESM 导入不查找 `NODE_PATH`。LibreOffice、Pandoc 和字体等优先使用系统软件包。
+
+Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `/opt/mar/releases/<版本>` 发布已审核、归 root 所有的依赖，确保整棵目录和父目录不允许组或其他用户写入。将 `/opt/mar/packages` 指向该版本，旧版本保留到活动执行结束。不得包含凭据或用户文件。此环境优先于个人目录。只有具备已授权模板连接器的执行才会获得只读的 `/runtime/packages`，沙箱不会继承宿主账号的 Home 目录。
 
 在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。通过 **更新版本** 替换安装包，归属不变。
 
@@ -248,7 +256,8 @@ Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SK
 ```sh
 mkdir -p scripts
 printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
-zip hello.zip connector.json scripts/hello.sh
+printf '%s\n' '# Hello' 'Run hello-check to print hello. Requires a POSIX shell; no additional packages. If unavailable, check Node synchronization.' > SKILL.md
+zip hello.zip connector.json SKILL.md scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"

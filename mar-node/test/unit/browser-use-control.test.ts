@@ -55,9 +55,11 @@ it('publishes a model-compatible shared tool for access and tab selection, not p
   const [definition] = extensions.tools!;
   const [skill] = extensions.skills!;
   expect(skill!.description).toContain('even if they do not mention a browser');
-  expect(await skill!.load()).toContain('playwright-cli --mar-resource=<resourceId> tab-list');
+  expect(await skill!.load()).toContain('MAR_PLAYWRIGHT_CLI');
+  expect(await skill!.load()).toContain('--mar-resource=<resourceId> tab-list');
   expect(extensions.environment?.['PLAYWRIGHT_CLI_SESSION']).toBe('mar-execution-a');
-  const [browserBin, ...hostPaths] = extensions.environment!.PATH!.split(delimiter);
+  const hostPaths = extensions.environment!.PATH!.split(delimiter);
+  const browserBin = hostPaths.pop();
   expect(browserBin).toMatch(/browser-bin$/u);
   expect(hostPaths.join(delimiter)).toBe(commandPath);
   expect(extensions.skills?.[0]).toMatchObject({
@@ -163,7 +165,30 @@ it.runIf(process.platform !== 'win32')(
       await writeFile(join(directory, 'marctl'), '#!/bin/sh\nprintf "fixture marctl\\n"\n', {
         mode: 0o755
       });
+      await writeFile(join(directory, 'playwright-cli'), '#!/bin/sh\necho system-cli\n', {
+        mode: 0o755
+      });
       await host.listExecutionExtensions(context);
+      // A same-name executable stays first, but the Skill selects the bound MAR entry point.
+      await expect(
+        host.executeTool(
+          {
+            name: 'exec',
+            arguments: {
+              command: 'playwright-cli; "$MAR_PLAYWRIGHT_NODE" "$MAR_PLAYWRIGHT_CLI" --help',
+              login: false,
+              yieldMs: 5000
+            }
+          },
+          context
+        )
+      ).resolves.toMatchObject({
+        data: {
+          exitCode: 1,
+          stdout: 'system-cli\n',
+          stderr: expect.stringContaining('requires an active MAR Browser Use environment')
+        }
+      });
       await expect(
         host.executeTool(
           { name: 'exec', arguments: { command: 'marctl --version', login: false, yieldMs: 5000 } },

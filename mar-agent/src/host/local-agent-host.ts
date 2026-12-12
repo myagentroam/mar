@@ -56,6 +56,8 @@ export interface LocalAgentExecutionMcpBinding extends LocalAgentMcpBinding {
 export interface LocalAgentExecutionExtensions extends HostExecutionExtensions {
   /** Host-private process environment, snapshotted when bound to an execution. */
   readonly environment?: Readonly<Record<string, string>>;
+  /** These execution values extend, rather than replace, paths configured by login scripts. */
+  readonly appendSearchPaths?: readonly ('PATH' | 'NODE_PATH' | 'PYTHONPATH' | 'XDG_DATA_DIRS')[];
   isToolAvailable?(
     name: string,
     context: Pick<ToolExecutionContext, 'sessionId' | 'executionId' | 'modelId'>
@@ -171,7 +173,16 @@ export class LocalAgentHost implements AgentHost {
     });
     this.#tools = new LocalToolRegistry(this.#workspace, this.#environment, this.#shell.path, {
       processExecutor: {
-        spawn: (request) => processExecutor.spawn(this.#sessionEnvironment.forProcess(request))
+        spawn: (request) => {
+          const id = request.owner?.executionId;
+          const binding = id ? this.#executionMcp.get(id) : undefined;
+          return processExecutor.spawn(
+            this.#sessionEnvironment.forProcess(
+              request,
+              binding?.active ? binding.extensions?.appendSearchPaths : undefined
+            )
+          );
+        }
       },
       ...(input.restrictPaths === undefined ? {} : { restrictPaths: input.restrictPaths }),
       ...(input.workspaceWritable === undefined
@@ -398,6 +409,9 @@ export class LocalAgentHost implements AgentHost {
       },
       extensions: {
         ...extensions,
+        ...(extensions.appendSearchPaths
+          ? { appendSearchPaths: [...extensions.appendSearchPaths] }
+          : {}),
         ...(extensions.environment === undefined
           ? {}
           : { environment: { ...extensions.environment } })
@@ -411,6 +425,7 @@ export class LocalAgentHost implements AgentHost {
     const binding = this.#executionBinding(context);
     const {
       environment: _environment,
+      appendSearchPaths: _appendSearchPaths,
       isToolAvailable,
       ...extensions
     } = binding?.extensions ?? this.#extensions ?? {};

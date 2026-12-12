@@ -1,3 +1,4 @@
+import { appendSearchPath } from '../node-execution-environment.js';
 import { connectorCatalogExtension, type ConnectorCatalogEntry } from './execution-catalog.js';
 import { combineExecutionExtensions } from '../runner/mar-agent/execution-extensions.js';
 import { connectorSkillName } from './store.js';
@@ -414,14 +415,14 @@ export class ConnectorExecutionLoader {
       context.signal.throwIfAborted();
       const environment = accepted.environment;
       if (commandDirectory && accepted.handles.size > 0) {
-        environment.PATH = [commandDirectory, context.commandEnvironment?.PATH]
-          .filter((part): part is string => typeof part === 'string' && part.length > 0)
-          .join(path.delimiter);
+        environment.PATH = appendSearchPath(context.commandEnvironment?.PATH ?? process.env.PATH, [
+          commandDirectory
+        ]);
       }
       return {
         extensions: combineExecutionExtensions(
           ...allExtensions,
-          connectorCatalogExtension(entries)
+          connectorCatalogExtension(entries, context.scene === 'HOSTED')
         ),
         environment,
         ...(commandDirectory === undefined ? {} : { commandPath: commandDirectory }),

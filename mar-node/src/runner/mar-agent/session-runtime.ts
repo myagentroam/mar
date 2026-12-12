@@ -23,7 +23,7 @@ import { nodeLog } from '../../operational.js';
 import {
   BUNDLED_RIPGREP_VERSION,
   bundledRipgrepPath,
-  prependBundledRipgrepToPath
+  appendBundledRipgrepToPath
 } from '../../ripgrep-binary.js';
 import { canonicalJson } from '../../util/canonical-json.js';
 import {
@@ -47,7 +47,7 @@ export interface MarAgentSessionRuntime {
   readonly agent: Awaited<ReturnType<typeof createAgent>>;
   readonly session: Awaited<ReturnType<Awaited<ReturnType<typeof createAgent>>['openSession']>>;
   readonly host: LocalAgentHost;
-  readonly commandPath: string | undefined;
+  readonly commandEnvironment: Readonly<Record<string, string>>;
   readonly normalizer: MarAgentConversationNormalizer;
   readonly releaseEnvironment: (() => void) | undefined;
   readonly releaseOrchestrationContext?: () => void;
@@ -61,6 +61,7 @@ export interface MarAgentSessionRuntime {
 
 export interface MarAgentHostRuntimeConfiguration {
   readonly environment: NodeJS.ProcessEnv;
+  readonly commandPath: string | undefined;
   readonly guaranteedCommands: Readonly<Record<string, string>>;
 }
 
@@ -258,15 +259,22 @@ export async function createSessionRuntime(
           ...(customTitle === undefined ? {} : { title: customTitle })
         });
     rootSessionId = session.id;
+    // Keep only lookup paths, not arbitrary environment variables, for run-scoped overlays.
+    const commandEnvironment: Record<string, string> = {};
+    for (const [key, value] of Object.entries(hostConfiguration.environment)) {
+      const name = process.platform === 'win32' ? key.toUpperCase() : key;
+      if (value !== undefined && ['NODE_PATH', 'PYTHONPATH', 'XDG_DATA_DIRS'].includes(name))
+        commandEnvironment[name] = value;
+    }
+    if (hostConfiguration.commandPath !== undefined)
+      commandEnvironment['PATH'] = hostConfiguration.commandPath;
     const runtime: MarAgentSessionRuntime = {
       runtimeId: randomUUID(),
       fingerprint,
       agent,
       session,
       host: localHost,
-      commandPath:
-        hostConfiguration.environment[process.platform === 'win32' ? 'Path' : 'PATH'] ??
-        hostConfiguration.environment['PATH'],
+      commandEnvironment,
       normalizer: new MarAgentConversationNormalizer(),
       releaseEnvironment,
       ...(orchestrationContext === undefined
@@ -406,7 +414,7 @@ export function sessionHostFingerprint(
       servers: configuration.mcpServers,
       authorizationScope: input.mcpAuthorizationScope
     }),
-    environment: digest(configuration.environment),
+    environment: digest([configuration.environment, hostConfiguration.commandPath ?? null]),
     guaranteedCommands: digest(configuration.guaranteedCommands)
   };
 }
@@ -436,10 +444,11 @@ function sessionModelFingerprint(input: {
 export async function resolveMarAgentHostRuntimeConfiguration(
   secretEnvironment: Readonly<Record<string, string>> = {}
 ): Promise<MarAgentHostRuntimeConfiguration> {
-  const environment = nodeExecutionEnvironment({
+  const provided = {
     ...secretEnvironment,
     MAR_CTL_CONTEXT_REQUIRED: '1'
-  });
+  };
+  const environment = nodeExecutionEnvironment(provided);
   // CLI credentials are bound to each execution, never retained as Host configuration.
   delete environment['MAR_CTL_USER_TOKEN'];
   for (const key of [
@@ -451,9 +460,21 @@ export async function resolveMarAgentHostRuntimeConfiguration(
   ])
     delete environment[key];
   const ripgrep = await availableBundledRipgrep();
+  // Login profiles can append to the inherited PATH. Give them the original value,
+  // not an already extended one that would put CLI/rg ahead of profile entries.
+  const pathKey =
+    process.platform === 'win32'
+      ? (Object.keys(environment).find((key) => key.toUpperCase() === 'PATH') ?? 'Path')
+      : 'PATH';
+  const commandPath = (
+    ripgrep === undefined ? environment : appendBundledRipgrepToPath(environment, ripgrep)
+  )[pathKey];
+  const originalPath = secretEnvironment[pathKey] ?? process.env[pathKey];
+  if (originalPath === undefined) delete environment[pathKey];
+  else environment[pathKey] = originalPath;
   return {
-    environment:
-      ripgrep === undefined ? environment : prependBundledRipgrepToPath(environment, ripgrep),
+    environment,
+    commandPath,
     guaranteedCommands: ripgrep === undefined ? {} : { rg: BUNDLED_RIPGREP_VERSION }
   };
 }

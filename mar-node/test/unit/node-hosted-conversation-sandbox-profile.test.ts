@@ -5,6 +5,30 @@ import { probeBubblewrap } from '../../src/service/conversation-hosting-capabili
 import { hostedConversationSandboxProfile } from '../../src/hosting/hosted-conversation-sandbox-profile.js';
 
 describe('hosted conversation sandbox profile', () => {
+  it('withholds the shared runtime without admitted connector mounts', () => {
+    const packageRuntime = {
+      name: 'packages',
+      directories: [{ path: 'bin', source: '/opt/mar/packages/bin' }],
+      searchPaths: { PATH: ['bin'] }
+    };
+    const input = {
+      workspaceDirectory: '/var/template',
+      inboxDirectory: '/var/inbox',
+      outputDirectory: '/var/output',
+      temporaryDirectory: '/var/temp',
+      networkMode: 'NONE' as const,
+      packageRuntime
+    };
+    expect(hostedConversationSandboxProfile(input).runtime).toBeUndefined();
+    expect(
+      hostedConversationSandboxProfile({
+        ...input,
+        connectorMounts: [
+          { physicalPath: '/var/office', logicalPath: '/connectors/office', writable: false }
+        ]
+      }).runtime
+    ).toEqual(packageRuntime);
+  });
   it('compiles Node-owned directories and compatibility aliases into generic mounts', () => {
     expect(
       hostedConversationSandboxProfile({
