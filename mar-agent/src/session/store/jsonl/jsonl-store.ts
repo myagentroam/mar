@@ -1857,7 +1857,7 @@ export class JsonlSessionStore implements SessionStore {
           payload: {
             mutations: parsed,
             ...(snapshotDue
-              ? { snapshot: state.map(({ key, value }) => ({ operation: 'set', key, value })) }
+              ? { snapshot: state.map((entry) => ({ operation: 'set', ...entry })) }
               : {})
           },
           executionId: input.executionId,

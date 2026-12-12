@@ -54,6 +54,19 @@ describe('Session state facts', () => {
     ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' }));
   });
 
+  it('rejects malformed function markers in code-state history', () => {
+    for (const entry of [
+      { kind: 'function', value: {} },
+      { kind: 'function', value: ' ' },
+      { kind: 'script', value: '() => 1' }
+    ]) {
+      const mutations = [{ operation: 'set', key: 'fn', ...entry }];
+      expect(() =>
+        restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }])
+      ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' }));
+    }
+  });
+
   it('shares the persisted state limits with the tool and rejects a key beyond the byte limit', () => {
     expect(TOOL_EXECUTION_LIMITS).toMatchObject(CODE_STATE_LIMITS);
     const key = 'x'.repeat(CODE_STATE_LIMITS.codeStateMaxKeyBytes);

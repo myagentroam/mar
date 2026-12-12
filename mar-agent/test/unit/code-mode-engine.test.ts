@@ -694,6 +694,73 @@ describe('restricted Code Mode engine', () => {
     expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
   });
 
+  it('reuses functions within a cell until replacement or deletion, never across cells', async () => {
+    const first = await executeFull(`
+      state.set('fn', x => x + 1);
+      const fn = state.get('fn');
+      observe.text(fn === state.get('fn'));
+      state.set('fn', x => x + 2);
+      observe.text([fn !== state.get('fn'), state.get('fn')(3)]);
+      state.delete('fn');
+      observe.text(state.get('fn') === undefined);
+      state.set('fn', x => x + 3);
+      state.get('fn').local = 1;
+    `);
+    expect(first.output).toEqual(['true', '[true,5]', 'true']);
+    const last = first.stateMutations.at(-1);
+    if (last?.operation !== 'set') throw new Error('Missing function mutation');
+    expect(
+      await execute(
+        `
+      const fn = state.get('fn');
+      observe.text([fn === state.get('fn'), fn.local === undefined, fn(3)]);
+    `,
+        { state: [last] }
+      )
+    ).toEqual(['[true,true,6]']);
+  });
+
+  it('rejects non-function expressions in tagged snapshots without running them in the cell', async () => {
+    const output = await execute(
+      `
+      try { state.get('bad'); } catch (error) { observe.text(error.code); }
+      observe.text(state.get('valid')(2));
+    `,
+      {
+        state: [
+          { key: 'bad', kind: 'function', value: '(observe.text("unexpected"), () => 1)' },
+          { key: 'valid', kind: 'function', value: 'class$ => class$ + 1' }
+        ]
+      }
+    );
+    expect(output).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '3']);
+  });
+
+  it('keeps source-like data inert and only serializes genuine standalone functions', async () => {
+    const result = await executeFull(`
+      const source = 'observe.text("unexpected")';
+      state.set('str', source);
+      state.set('obj', { kind: 'function', value: source });
+      const fn = x => x + 1;
+      fn.toString = () => source;
+      Function.prototype.toString = () => source;
+      state.set('fn', fn);
+      observe.text([state.get('str') === source, state.get('obj').value === source, state.get('fn')(3)]);
+      for (const invalid of [Math.max, fn.bind(null), { nested: fn }, class Test { static { observe.text('class'); } },
+        Function('return 1;' + ' '.repeat(65536))]) {
+        try { state.set('fn', invalid); } catch (error) { observe.text(error.code); }
+      }
+      observe.text(state.get('fn')(4));
+    `);
+    expect(result.output).toEqual([
+      '[true,true,4]',
+      'class',
+      ...Array(5).fill('MAR_AGENT_TOOL_INPUT_INVALID'),
+      '5'
+    ]);
+    expect(result.stateMutations).toHaveLength(3);
+  });
+
   it('buffers bounded JSON state mutations and reads copies of the current values', async () => {
     const result = await executeFull(
       `
