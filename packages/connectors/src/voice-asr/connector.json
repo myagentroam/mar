@@ -1,7 +1,7 @@
 {
   "id": "voice-asr",
   "name": "connectors.voiceAsr.name",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
