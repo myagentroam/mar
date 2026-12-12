@@ -694,6 +694,23 @@ describe('restricted Code Mode engine', () => {
     expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
   });
 
+  it('preserves embedded NULs in function keys and source across cells', async () => {
+    const key = 'fn\0suffix';
+    const source = 'x => x //\0\n + 5';
+    const first = await executeFull(`
+      state.set('fn', 'unchanged');
+      state.set(${JSON.stringify(key)}, eval(${JSON.stringify(source)}));
+      observe.text([state.get('fn'), state.get(${JSON.stringify(key)})(1)]);
+    `);
+    expect(first.output).toEqual(['["unchanged",6]']);
+    const entry = first.stateMutations.at(-1);
+    expect(entry).toEqual({ operation: 'set', key, kind: 'function', value: source });
+    if (entry?.operation !== 'set') throw new Error('Missing function mutation');
+    expect(
+      await execute(`observe.text(state.get(${JSON.stringify(key)})(2));`, { state: [entry] })
+    ).toEqual(['7']);
+  });
+
   it('reuses functions within a cell until replacement or deletion, never across cells', async () => {
     const first = await executeFull(`
       state.set('fn', x => x + 1);

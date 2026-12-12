@@ -165,7 +165,12 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       if (setup.error) fail(setup.error);
       setup.value.dispose();
       const parseJson = vm.getProp(vm.global, '__parseJson');
-      const functionSource = vm.unwrapResult(evalGuest('Function.prototype.toString'));
+      // getString reads a NUL-terminated buffer. Quote state keys and function source in
+      // QuickJS before crossing the bridge, using intrinsics captured before cell code runs.
+      const quoteStateString = vm.unwrapResult(
+        evalGuest(`((quote, source) => value => quote(typeof value === 'function' ? source(value) : value))(
+          JSON.stringify, Function.prototype.call.bind(Function.prototype.toString))`)
+      );
       // A freshly evaluated class has a non-writable prototype, unlike a function expression.
       const isClass = vm.unwrapResult(
         evalGuest(`((descriptor) =>
@@ -201,8 +206,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           handle.dispose();
         }
       };
-      const jsonValue = (handle, toolInput = false) => {
-        const result = callGuest(serialize, vm.undefined, handle, toolInput ? vm.true : vm.false);
+      const decodeJson = (result) => {
         if (result.error) return { error: result.error };
         try {
           return { value: JSON.parse(vm.getString(result.value)) };
@@ -210,6 +214,9 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           result.value.dispose();
         }
       };
+      const jsonValue = (handle, toolInput = false) =>
+        decodeJson(callGuest(serialize, vm.undefined, handle, toolInput ? vm.true : vm.false));
+      const stateString = (handle) => decodeJson(callGuest(quoteStateString, vm.undefined, handle));
       const method = (object, name, callback) => {
         const handle = vm.newFunction(name, callback);
         vm.setProp(object, name, handle);
@@ -220,7 +227,9 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           return {
             error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State key must be a string.')
           };
-        const value = vm.getString(handle);
+        const parsed = stateString(handle);
+        if (parsed.error) return parsed;
+        const { value } = parsed;
         if (!value || Buffer.byteLength(value) > input.limits.stateKeyBytes)
           return {
             error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State key is invalid or too large.')
@@ -434,8 +443,10 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
             if (result.error || probe.typeof(result.value) !== 'function') return false;
             const cls = scope.manage(probe.callFunction(isClass, probe.undefined, result.value));
             if (cls.error || probe.eq(cls.value, probe.true)) return false;
-            const actual = scope.manage(probe.callFunction(functionSource, result.value));
-            return !actual.error && probe.getString(actual.value) === source;
+            const actual = scope.manage(
+              probe.callFunction(quoteStateString, probe.undefined, result.value)
+            );
+            return !actual.error && JSON.parse(probe.getString(actual.value)) === source;
           })
         );
       const restoreFunction = (entry, original) => {
@@ -485,13 +496,9 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         if (parsedKey.error) return parsedKey;
         let entry;
         if (vm.typeof(valueHandle) === 'function') {
-          const source = callGuest(functionSource, valueHandle);
-          if (source.error) return { error: source.error };
-          try {
-            entry = { key: parsedKey.value, kind: 'function', value: vm.getString(source.value) };
-          } finally {
-            source.value.dispose();
-          }
+          const source = stateString(valueHandle);
+          if (source.error) return source;
+          entry = { key: parsedKey.value, kind: 'function', value: source.value };
         } else {
           const parsedValue = jsonValue(valueHandle);
           if (parsedValue.error) return parsedValue;
@@ -670,7 +677,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         parseJson.dispose();
         for (const fn of functions.values()) fn.dispose();
         isClass.dispose();
-        functionSource.dispose();
+        quoteStateString.dispose();
         serialize.dispose();
         formatText.dispose();
         snapshotFunction.dispose();
