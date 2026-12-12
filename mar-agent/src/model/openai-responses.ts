@@ -308,24 +308,28 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
             readonly retryReason?: ModelAttemptDiagnostic['retryReason'];
           } = {}
         ) =>
-          reportModelAttempt(request, {
-            protocol: 'OPENAI_RESPONSES',
-            transport: attemptTransport,
-            state: 'FAILED',
-            attempt: attemptNumber,
-            maxAttempts,
-            continuation: attemptContinuation,
-            credentialReason: attemptCredentialReason,
-            ...requestPrefixDiagnostic,
-            semanticEventObserved: sawSemanticEvent,
-            ...(firstSemanticEventType === undefined ? {} : { firstSemanticEventType }),
-            ...turn.connectionDiagnostic(),
-            durationMs: Math.max(0, Date.now() - attemptStartedAt),
-            ...openAiResponsesAttemptError(error),
-            willRetry,
-            ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
-            ...(options.retryReason === undefined ? {} : { retryReason: options.retryReason })
-          });
+          reportModelAttempt(
+            request,
+            {
+              protocol: 'OPENAI_RESPONSES',
+              transport: attemptTransport,
+              state: 'FAILED',
+              attempt: attemptNumber,
+              maxAttempts,
+              continuation: attemptContinuation,
+              credentialReason: attemptCredentialReason,
+              ...requestPrefixDiagnostic,
+              semanticEventObserved: sawSemanticEvent,
+              ...(firstSemanticEventType === undefined ? {} : { firstSemanticEventType }),
+              ...turn.connectionDiagnostic(),
+              durationMs: Math.max(0, Date.now() - attemptStartedAt),
+              ...openAiResponsesAttemptError(error),
+              willRetry,
+              ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
+              ...(options.retryReason === undefined ? {} : { retryReason: options.retryReason })
+            },
+            signal
+          );
         if (
           !signal.aborted &&
           !sawSemanticEvent &&

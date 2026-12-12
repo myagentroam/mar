@@ -1,5 +1,7 @@
 import { AgentError } from '../error.js';
 import type { ModelEvent, ModelRetryState, ModelStreamActivity } from '../model/contracts.js';
+import { RecoverableModelError } from '../model/errors/common.js';
+import { modelRetryDelay, modelRetryMaxAttempts } from '../model/http.js';
 
 const MODEL_PROGRESS_TIMEOUT_MS = 180_000;
 const MODEL_VISIBLE_PROGRESS_TIMEOUT_MS = 300_000;
@@ -32,13 +34,18 @@ class VisibleProgressBudget {
   counters = emptyCounters();
   lastVisibleType?: ModelEvent['type'];
   nextSampleMs = SAMPLE_INTERVAL_MS;
+  recoveryUsed = false;
+
+  resetWindow() {
+    this.remainingMs = MODEL_VISIBLE_PROGRESS_TIMEOUT_MS;
+    this.nextSampleMs = SAMPLE_INTERVAL_MS;
+    this.counters = emptyCounters();
+  }
 
   observe(event: ModelEvent, generated: boolean) {
     if (isVisibleProgress(event, this.seen)) {
-      this.remainingMs = MODEL_VISIBLE_PROGRESS_TIMEOUT_MS;
-      this.nextSampleMs = SAMPLE_INTERVAL_MS;
+      this.resetWindow();
       this.lastVisibleType = event.type;
-      this.counters = emptyCounters();
     } else if (generated) {
       this.counters.generationEvents++;
       if (event.type === 'text.delta') this.counters.blankTextDeltas++;
@@ -61,16 +68,29 @@ export async function* observeModelProgress(
   report?: ModelProgressReporter
 ): AsyncIterable<ModelEvent> {
   parent.throwIfAborted();
+  // Validate before starting a custom stream, never inside a timer callback.
+  const maxAttempts = retryState ? modelRetryMaxAttempts(retryState) : 1;
   const visible = (retryState && visibleBudgets.get(retryState)) ?? new VisibleProgressBudget();
   if (retryState) visibleBudgets.set(retryState, visible);
-  const visibleTimeout = () =>
-    new AgentError(
+  // Custom adapters may leave accounting to the turn's finally block. Native
+  // adapters can advance beyond this first attempt while the same stream runs.
+  const firstAttempt = (retryState?.attempts ?? 0) + 1;
+  const currentAttempt = () => Math.max(firstAttempt, retryState?.attempts ?? 0);
+  let visibleFailure: AgentError | undefined;
+  const visibleTimeout = () => {
+    if (visibleFailure) return visibleFailure;
+    const retry = retryState && !visible.recoveryUsed && currentAttempt() < maxAttempts;
+    if (retry) retryState.retryDelayMs = modelRetryDelay(null, currentAttempt() - 1);
+    const Timeout = retry ? RecoverableModelError : AgentError;
+    visibleFailure = new Timeout(
       'MAR_AGENT_MODEL_TIMEOUT',
       `Model request produced no visible progress for ${MODEL_VISIBLE_PROGRESS_TIMEOUT_MS / 60_000} minutes.`,
       {
         details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }
       }
     );
+    return visibleFailure;
+  };
   const generationTimeout = () =>
     new AgentError(
       'MAR_AGENT_MODEL_TIMEOUT',
@@ -80,9 +100,6 @@ export async function* observeModelProgress(
   if (visible.remainingMs === 0) throw visibleTimeout();
   const controller = new AbortController();
   const signal = AbortSignal.any([parent, controller.signal]);
-  // Custom adapters may leave accounting to the turn's finally block. Native
-  // adapters can advance beyond this first attempt while the same stream runs.
-  const firstAttempt = (retryState?.attempts ?? 0) + 1;
   const iterator = start(
     signal,
     report
@@ -108,7 +125,7 @@ export async function* observeModelProgress(
       visibleIdleMs: Math.floor(visibleIdleMs),
       generationIdleMs: Math.floor(MODEL_PROGRESS_TIMEOUT_MS - Math.max(0, remainingMs - elapsed)),
       ...(visible.lastVisibleType ? { lastVisibleType: visible.lastVisibleType } : {}),
-      attempt: Math.max(firstAttempt, retryState?.attempts ?? 0)
+      attempt: currentAttempt()
     };
     const write = (async () => {
       await report(snapshot);
@@ -136,8 +153,8 @@ export async function* observeModelProgress(
               timer = schedule(waited);
               return;
             }
-            // A late callback may have crossed both deadlines. Never retry an
-            // exhausted logical step just because generation expired first.
+            // A late callback can cross both deadlines. Apply the stricter
+            // visible-timeout recovery policy even if generation expired first.
             controller.abort(
               waited >= visible.remainingMs ? visibleTimeout() : generationTimeout()
             );
@@ -183,13 +200,19 @@ export async function* observeModelProgress(
   } catch (error) {
     failed = true;
     parent.throwIfAborted();
-    if (signal.aborted) throw signal.reason;
-    // A rejected pull can also settle before the deadline callback runs.
+    // A rejected pull can beat the timer, or synchronous generation-abort
+    // listeners can cross the visible deadline. Settle the same decision once.
     if (visible.remainingMs === 0) {
       const timeout = visibleTimeout();
       controller.abort(timeout);
+      if (timeout.retryable) {
+        // Keep deduplication and the shared attempt count across provider pauses.
+        visible.recoveryUsed = true;
+        visible.resetWindow();
+      }
       throw timeout;
     }
+    signal.throwIfAborted();
     throw error;
   } finally {
     controller.abort();
@@ -200,6 +223,9 @@ export async function* observeModelProgress(
       } catch {
         // Keep the generation failure rather than replacing it with a cleanup failure.
       }
+      // Disconnect and diagnostic writes can outlive the caller's cancellation.
+      // Do not hand a stale retryable timeout to recovery after that cancellation.
+      parent.throwIfAborted();
     } else {
       await iterator.return?.();
     }

@@ -393,13 +393,16 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
     );
 
     it.each([
-      ['run', false],
-      ['plan', false],
-      ['compact', false],
-      ['run', true]
+      ['run', false, 'heartbeat'],
+      ['plan', false, 'heartbeat'],
+      ['compact', false, 'heartbeat'],
+      ['run', true, 'heartbeat'],
+      ['run', false, 'private'],
+      ['compact', false, 'private']
     ] as const)(
-      'recovers %s from heartbeat-only progress timeouts within the shared budget, exhausted=%s',
-      async (mode, exhausted) => {
+      'recovers %s from progress timeouts within the shared budget, exhausted=%s, traffic=%s',
+      async (mode, exhausted, traffic) => {
+        const privateOnly = traffic === 'private';
         vi.spyOn(Math, 'random').mockReturnValue(0);
         let testing = false;
         const signals: AbortSignal[] = [];
@@ -415,12 +418,29 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
           return new Response(
             new ReadableStream({
               start(controller) {
-                const heartbeat = {
-                  type: protocol === 'OPENAI_RESPONSES' ? 'response.in_progress' : 'ping'
-                };
-                const frame = new TextEncoder().encode(
-                  'data: ' + JSON.stringify(heartbeat) + String.fromCharCode(10, 10)
-                );
+                const event = privateOnly
+                  ? protocol === 'OPENAI_RESPONSES'
+                    ? { type: 'response.reasoning_text.delta', item_id: 'private', delta: 'x' }
+                    : {
+                        type: 'content_block_delta',
+                        index: 0,
+                        delta: { type: 'thinking_delta', thinking: 'x' }
+                      }
+                  : {
+                      type: protocol === 'OPENAI_RESPONSES' ? 'response.in_progress' : 'ping'
+                    };
+                const encode = (value: unknown) =>
+                  new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`);
+                if (privateOnly && protocol === 'ANTHROPIC_MESSAGES') {
+                  controller.enqueue(
+                    encode({
+                      type: 'content_block_start',
+                      index: 0,
+                      content_block: { type: 'thinking', thinking: '' }
+                    })
+                  );
+                }
+                const frame = encode(event);
                 const interval = setInterval(() => controller.enqueue(frame), 50_000);
                 const abort = () => {
                   cleanup();
@@ -460,12 +480,14 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
             mode === 'compact' ? session.compact() : session[mode]({ prompt: 'Continue.' });
           const result = execution.result();
           await vi.waitFor(() => expect(signals).toHaveLength(1));
-          await vi.advanceTimersByTimeAsync(180_000);
+          await vi.advanceTimersByTimeAsync(privateOnly ? 300_000 : 180_000);
           expect(cancellations).toHaveLength(1);
           expect(cancellations[0]).toMatchObject({
             code: 'MAR_AGENT_MODEL_TIMEOUT',
             retryable: true,
-            details: { reason: 'MODEL_PROGRESS_TIMEOUT' }
+            details: {
+              reason: privateOnly ? 'MODEL_VISIBLE_PROGRESS_TIMEOUT' : 'MODEL_PROGRESS_TIMEOUT'
+            }
           });
           await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
           if (exhausted) await vi.advanceTimersByTimeAsync(180_000);

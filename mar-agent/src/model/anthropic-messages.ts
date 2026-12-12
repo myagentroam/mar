@@ -109,19 +109,23 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
           attempt + 1 < maxAttempts;
         const retryAfter = retryable ? modelRetryAfter(error) : null;
         const delayMs = willRetry ? modelRetryDelay(retryAfter, attempt) : undefined;
-        await reportModelAttempt(request, {
-          ...attemptDiagnostic,
-          state: 'FAILED',
-          semanticEventObserved: sawSemanticEvent,
-          ...(firstSemanticEventType === undefined ? {} : { firstSemanticEventType }),
-          durationMs: Math.max(0, Date.now() - startedAt),
-          errorCode: error instanceof AgentError ? error.code : 'MAR_AGENT_MODEL_ATTEMPT_FAILED',
-          retryable,
-          willRetry,
-          ...(delayMs === undefined
-            ? {}
-            : { retryDelayMs: delayMs, retryReason: 'STREAM' as const })
-        });
+        await reportModelAttempt(
+          request,
+          {
+            ...attemptDiagnostic,
+            state: 'FAILED',
+            semanticEventObserved: sawSemanticEvent,
+            ...(firstSemanticEventType === undefined ? {} : { firstSemanticEventType }),
+            durationMs: Math.max(0, Date.now() - startedAt),
+            errorCode: error instanceof AgentError ? error.code : 'MAR_AGENT_MODEL_ATTEMPT_FAILED',
+            retryable,
+            willRetry,
+            ...(delayMs === undefined
+              ? {}
+              : { retryDelayMs: delayMs, retryReason: 'STREAM' as const })
+          },
+          signal
+        );
         if (delayMs === undefined) throw error;
         if (sawSemanticEvent) {
           retryState.retryDelayMs = delayMs;
