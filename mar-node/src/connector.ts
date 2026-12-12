@@ -570,6 +570,7 @@ export class NodeConnector {
       automationExecution: {
         apiVersion: automationExecutionApiVersion,
         sessionPin: true,
+        webhookContext: true,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
       },
       durableExecutionInput: true
@@ -699,6 +700,7 @@ export class NodeConnector {
             automationExecution: {
               apiVersion: automationExecutionApiVersion,
               sessionPin: true,
+              webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
             durableExecutionInput: true,

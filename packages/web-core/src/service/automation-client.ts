@@ -41,6 +41,7 @@ export interface AutomationNode {
   newSessionSupported?: boolean;
   hourlySupported?: boolean;
   webhookSupported?: boolean;
+  webhookContextSupported?: boolean;
 }
 export interface AutomationCardSummary extends AutomationKey {
   name: string;
@@ -68,6 +69,7 @@ export interface Automation {
   revision: number;
   enabled: boolean;
   webhookEnabled?: boolean;
+  webhookContextEnabled?: boolean;
   notifyOnTerminal: boolean;
   graceMinutes: number;
 }
@@ -124,6 +126,7 @@ export interface AutomationDraft {
   target: ScheduledTarget;
   enabled: boolean;
   webhookEnabled?: boolean;
+  webhookContextEnabled?: boolean;
   notifyOnTerminal: boolean;
   graceMinutes: number;
 }

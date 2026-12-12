@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  automationWebhookChannelSchema,
+  webhookTargetSchema,
   scheduledNewSessionSchema,
   scheduledTaskFields,
   scheduledTaskRevisionSchema,
@@ -13,23 +15,32 @@ export const automationExecutionApiVersion = 1;
 export const automationExecutionCapabilitySchema = z.object({
   apiVersion: z.number().int().positive(),
   timezone: z.string().min(1).max(128).optional(),
+  webhookContext: z.literal(true).optional(),
   sessionPin: z.literal(true).optional()
 });
 
 /** Server-authored input for one execution, never an editable task or an external delivery. */
-export const automationDispatchSchema = z.strictObject({
-  executionId,
-  taskId: z.string().uuid(),
-  revision: scheduledTaskRevisionSchema,
-  workspaceId: z.string().min(1).max(128),
-  ownerUserId: z.number().int().positive().safe(),
-  objective: scheduledTaskFields.objective,
-  source: z.enum(['timed', 'webhook']),
-  target: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('existing'), sessionId, runner }),
-    scheduledNewSessionSchema.extend({ kind: z.literal('newSession') })
-  ])
-});
+export const automationDispatchSchema = z
+  .strictObject({
+    executionId,
+    taskId: z.string().uuid(),
+    revision: scheduledTaskRevisionSchema,
+    workspaceId: z.string().min(1).max(128),
+    ownerUserId: z.number().int().positive().safe(),
+    objective: scheduledTaskFields.objective,
+    webhookContext: z
+      .strictObject({
+        provider: automationWebhookChannelSchema,
+        target: webhookTargetSchema.optional()
+      })
+      .optional(),
+    source: z.enum(['timed', 'webhook']),
+    target: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('existing'), sessionId, runner }),
+      scheduledNewSessionSchema.extend({ kind: z.literal('newSession') })
+    ])
+  })
+  .refine((input) => input.source === 'webhook' || input.webhookContext === undefined);
 export type AutomationDispatch = z.infer<typeof automationDispatchSchema>;
 
 export const automationPrepareSchema = z.strictObject({

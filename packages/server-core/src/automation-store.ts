@@ -99,6 +99,7 @@ async function recordSessionPin(connection: PoolConnection, task: AutomationTask
 }
 
 export interface AutomationConfiguration {
+  readonly webhookContextEnabled?: boolean;
   readonly name: string;
   readonly objective: string;
   readonly timezone: string;
@@ -293,6 +294,7 @@ function configuration(input: AutomationConfiguration): AutomationConfiguration 
     runner,
     newSession,
     graceMinutes,
+    webhookContextEnabled = false,
     notifyOnTerminal
   } = input;
   return {
@@ -303,6 +305,7 @@ function configuration(input: AutomationConfiguration): AutomationConfiguration 
     runner,
     newSession,
     graceMinutes,
+    webhookContextEnabled,
     notifyOnTerminal
   };
 }
@@ -703,6 +706,7 @@ export class AutomationStore {
     if (ownerChanged) {
       next.webhookGeneration += 1;
       next.webhookEnabled = false;
+      next.webhookContextEnabled = false;
     }
     const removedWebhook = previous.webhookEnabled && !next.webhookEnabled;
     const rescheduled =

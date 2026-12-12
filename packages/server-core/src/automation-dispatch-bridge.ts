@@ -75,6 +75,10 @@ export class AutomationDispatchBridge {
       workspaceId: task.workspaceId,
       ownerUserId: task.ownerUserId,
       objective: task.objective,
+      // The claimed revision, not the ingress lookup, owns the opt-in decision.
+      ...(delivery && task.webhookContextEnabled
+        ? { webhookContext: { provider: delivery.channel, target: delivery.target } }
+        : {}),
       source: delivery === undefined ? 'timed' : 'webhook',
       target:
         task.sessionId === null

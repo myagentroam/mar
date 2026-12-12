@@ -804,6 +804,8 @@ export async function composeServerApplication(
               supported,
               newSessionSupported: supported,
               webhookSupported: true,
+              webhookContextSupported:
+                nodeControl.nodeCapabilities(node.id)?.automationExecution?.webhookContext === true,
               hourlySupported: true
             };
             return {

@@ -7,7 +7,11 @@ import type {
 import type { SessionLifecycleService } from '../session/session-lifecycle-service.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
 import type { GitOperationService } from '../service/git-operation-service.js';
-import type { ExecutionPrepareResponse, ScheduledNewSession } from '@myagentroam/protocol';
+import type {
+  AutomationDispatch,
+  ExecutionPrepareResponse,
+  ScheduledNewSession
+} from '@myagentroam/protocol';
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
 
 type Prepared = Extract<ExecutionPrepareResponse, { context: unknown }>['context'];
@@ -32,6 +36,7 @@ export interface ScheduledExecutionTarget {
   readonly runner: ScheduledNewSession['runner'];
   readonly newSession: ScheduledNewSession | null;
   readonly objective: string;
+  readonly webhookContext?: AutomationDispatch['webhookContext'];
 }
 
 /** Prepares and submits scheduled input through existing Session/Runner owners.
@@ -134,6 +139,7 @@ export class ScheduledExecutionService {
           occurrenceId,
           webhook,
           objective: task.objective,
+          webhookContext: task.webhookContext,
           initiatedByUserId: task.ownerUserId,
           ...(admission === undefined ? {} : { admission }),
           begin: () => {

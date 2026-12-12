@@ -52,6 +52,42 @@ it('derives the identity and ping status only from the verified GitHub body', ()
   expect(verify(Buffer.from('[]'), 'delivery-5', 'push')).toBeUndefined();
 });
 
+it('withholds conflicting GitHub revisions and incomplete branch locators without dropping the delivery', () => {
+  const target = (payload: object) => {
+    const raw = Buffer.from(JSON.stringify(payload));
+    const signature = automationWebhookSignature(
+      'github',
+      {
+        'x-github-delivery': 'review',
+        'x-github-event': 'push',
+        'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`
+      },
+      raw,
+      now
+    );
+    expect(signature?.matches(secret)).toBe(true);
+    const delivery = signature!.delivery();
+    expect(delivery?.ping).toBe(false);
+    return delivery!.target;
+  };
+  const sha = 'a'.repeat(40);
+  const repository = { full_name: 'org/repo' };
+  const pr = {
+    repository,
+    action: 'synchronize',
+    number: 128,
+    pull_request: { number: 128, head: { sha } },
+    after: sha
+  };
+  expect(target(pr)).toMatchObject({ event: 'pull_request', number: 128, sha });
+  expect(target({ ...pr, after: 'b'.repeat(40) })).toBeUndefined();
+  expect(target({ ...pr, number: 129 })).toBeUndefined();
+  const push = { repository, ref: 'refs/heads/main', after: sha };
+  expect(target(push)).toEqual({ event: 'push', repository: 'org/repo', sha });
+  expect(target({ ...push, ref: 'refs/heads/' })).toBeUndefined();
+  expect(target({ ...push, repository: { full_name: 'org/group/repo' } })).toBeUndefined();
+});
+
 it('verifies GitLab delivery ID, timestamp and raw body and rejects stale or unsigned requests', () => {
   const timestamp = String(now / 1000);
   const signed = createHmac('sha256', key)
@@ -79,4 +115,50 @@ it('verifies GitLab delivery ID, timestamp and raw body and rejects stale or uns
   expect(
     automationWebhookSignature('gitlab', { 'x-gitlab-token': secret }, body, now)
   ).toBeUndefined();
+});
+
+it('projects only signed GitLab MR identifiers and discards incomplete or unsafe targets', () => {
+  const timestamp = String(now / 1000);
+  const sha = 'f'.repeat(40);
+  const target = (fields: object) => {
+    const raw = Buffer.from(JSON.stringify(fields));
+    const signed = createHmac('sha256', key)
+      .update('id.' + timestamp + '.')
+      .update(raw)
+      .digest('base64');
+    const signature = automationWebhookSignature(
+      'gitlab',
+      { 'webhook-id': 'id', 'webhook-timestamp': timestamp, 'webhook-signature': 'v1,' + signed },
+      raw,
+      now
+    );
+    expect(signature?.matches(secret)).toBe(true);
+    return signature!.delivery()?.target;
+  };
+  const project = { path_with_namespace: 'org/team/repo' };
+  const mr = {
+    object_kind: 'merge_request',
+    project,
+    object_attributes: {
+      action: 'update',
+      iid: 3,
+      title: 'private',
+      last_commit: { id: sha, message: 'private' }
+    }
+  };
+  expect(target(mr)).toEqual({
+    event: 'merge_request',
+    action: 'update',
+    repository: 'org/team/repo',
+    number: 3,
+    sha
+  });
+  expect(target({ ...mr, project: { path_with_namespace: 'org/repo\nnew line' } })).toBeUndefined();
+  expect(
+    target({ ...mr, object_attributes: { ...mr.object_attributes, action: 'execute' } })
+  ).toBeUndefined();
+  const push = { project, object_kind: 'push', ref: 'refs/heads/private-branch', after: sha };
+  expect(target(push)).toEqual({ event: 'push', repository: 'org/team/repo', sha });
+  for (const after of ['0'.repeat(40), 'abcd', null])
+    expect(target({ ...push, after })).toBeUndefined();
 });

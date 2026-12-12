@@ -97,6 +97,7 @@ const form = reactive({
   enabled: saved.value?.enabled ?? true,
   notifyOnTerminal: saved.value?.notifyOnTerminal ?? false,
   graceMinutes: saved.value?.graceMinutes ?? 0,
+  webhookContextEnabled: saved.value?.webhookContextEnabled ?? false,
   webhookEnabled: saved.value?.webhookEnabled ?? false,
   triggers: saved.value?.triggers.map((trigger) => triggerDraft(nextId++, trigger)) ?? []
 });
@@ -462,6 +463,11 @@ async function submit(createDraft = false) {
       target: target(),
       triggers: checkedTriggers(),
       enabled: createDraft ? false : form.enabled,
+      ...(taskKey.value &&
+      canManageWebhook.value &&
+      form.webhookContextEnabled !== (saved.value?.webhookContextEnabled ?? false)
+        ? { webhookContextEnabled: form.webhookContextEnabled }
+        : {}),
       ...(taskKey.value &&
       canManageWebhook.value &&
       form.webhookEnabled !== (saved.value?.webhookEnabled ?? false)
@@ -1018,6 +1024,8 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           :supported="webhookSupported"
           :manageable="canManageWebhook"
           :enabled="form.webhookEnabled"
+          :context-supported="node?.webhookContextSupported === true"
+          v-model:context-enabled="form.webhookContextEnabled"
           :saving="!!pending"
           @create-draft="submit(true)"
           @update:enabled="

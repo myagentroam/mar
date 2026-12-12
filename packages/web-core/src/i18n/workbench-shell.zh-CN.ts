@@ -99,6 +99,10 @@ export const workbenchShellZhCN = {
     automation: {
       webhookCopyGithub: '复制 GitHub URL',
       webhookCopyGitlab: '复制 GitLab URL',
+      webhookContext: '附加事件上下文',
+      webhookContextExample: '事件上下文示例',
+      webhookContextHint:
+        '仅附加事件定位信息，不发送请求正文。\nGitHub 示例（提交 SHA 已缩写）：\nEvent: pull_request.synchronize\nRepository: myagentroam/mar\nPull request: #128\nHead SHA: 3676eb11…',
       webhookEnabled: '启用 Webhook',
       webhookOwnerOnly: '只有仍有工作区权限的当前所有者可以管理 Secret。',
       webhookSaveFirst: '先保存基本设置，再配置 Webhook。无需填写定时时间。',

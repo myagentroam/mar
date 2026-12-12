@@ -442,7 +442,7 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
         data: {
           ...scope,
           expectedRevision: task.revision,
-          patch: { enabled: true, webhookEnabled: true }
+          patch: { enabled: true, webhookEnabled: true, webhookContextEnabled: true }
         }
       });
     expect((await enableWebhook()).status()).toBe(409);
@@ -473,7 +473,12 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       true
     );
     await read(await enableWebhook());
-    const body = '{ "input": "Do not forward this payload" }';
+    const body = JSON.stringify({
+      action: 'synchronize',
+      repository: { full_name: 'myagentroam/mar' },
+      number: 128,
+      pull_request: { head: { sha: 'a'.repeat(40) }, title: 'Do not forward this payload' }
+    });
     const githubId = randomUUID();
     const githubDelivery = (id = githubId, event = 'push', payload = body) =>
       request.post(`/webhooks/${task.id}/channel/github`, {
@@ -498,14 +503,23 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     expect((await githubDelivery()).status()).toBe(202);
     expect((await githubDelivery()).status()).toBe(202);
     expect((await githubDelivery(randomUUID())).status()).toBe(202);
+    const gitlabBody = JSON.stringify({
+      object_kind: 'merge_request',
+      project: { path_with_namespace: 'team/mar' },
+      object_attributes: {
+        iid: 17,
+        action: 'update',
+        last_commit: { id: 'b'.repeat(40), message: 'Do not forward this payload' }
+      }
+    });
     const gitlabId = randomUUID();
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signed = createHmac('sha256', Buffer.from(gitlab.slice(6), 'base64'))
-      .update(`${gitlabId}.${timestamp}.${body}`)
+      .update(`${gitlabId}.${timestamp}.${gitlabBody}`)
       .digest('base64');
     const gitlabDelivery = () =>
       request.post(`/webhooks/${task.id}/channel/gitlab`, {
-        data: body,
+        data: gitlabBody,
         headers: {
           'content-type': 'application/json',
           'webhook-id': gitlabId,
@@ -544,6 +558,13 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     ]);
     expect(new Set(records.map((record) => record.run?.runId)).size).toBe(2);
     expect(records.every((record) => record.run?.runId !== accepted.run.id)).toBe(true);
+    expect(JSON.stringify(inputs[3])).toContain('pull_request.synchronize');
+    expect(JSON.stringify(inputs[3])).toContain('a'.repeat(40));
+    expect(JSON.stringify(inputs[3])).toContain('Pull request: #128');
+    expect(JSON.stringify(inputs[4])).toContain('Provider: GitLab');
+    expect(JSON.stringify(inputs[4])).toContain('Merge request: !17');
+    expect(JSON.stringify(inputs[4])).toContain('b'.repeat(40));
+    expect(JSON.stringify(inputs[4])).not.toContain('a'.repeat(40));
     expect(
       inputs
         .slice(3)

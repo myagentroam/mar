@@ -959,6 +959,12 @@ export class NodeControl extends NodeIdentityControl {
     const socket = this.automationConnection(nodeId);
     if (socket === undefined || socket !== connection)
       return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
+    // Never silently downgrade a targeted review to a generic wake-up on an older Node.
+    if (
+      payload.webhookContext &&
+      this.nodeCapabilities(nodeId)?.automationExecution?.webhookContext !== true
+    )
+      return Promise.reject(new NodeRequestAdmissionError('CAPABILITY_UNAVAILABLE'));
     return this.requestBroker.dispatchAutomation(nodeId, socket, payload, signal);
   }
 

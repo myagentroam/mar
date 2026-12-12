@@ -592,3 +592,13 @@ describe('Composer product tags', () => {
     ).toThrow('COMPOSER_TAG_INVALID');
   });
 });
+
+it('keeps event data separate from the visible automation objective', () => {
+  const payload = {
+    objective: 'Review this change',
+    webhook_context: 'Provider: GitHub\nPull request: #128'
+  };
+  const text = serializeComposerTag('mar_automation', payload);
+  expect(parseComposerTags(text)).toMatchObject([{ kind: 'mar_automation', payload }]);
+  expect(composerVisibleText(text)).toBe(payload.objective);
+});

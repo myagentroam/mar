@@ -200,6 +200,7 @@ export class AutomationExecutionAdmission {
       workspaceId: dispatch.workspaceId,
       ownerUserId: dispatch.ownerUserId,
       objective: dispatch.objective,
+      webhookContext: dispatch.webhookContext,
       runner: target.runner,
       sessionId: target.kind === 'existing' ? target.sessionId : null,
       newSession: target.kind === 'newSession' ? target : null

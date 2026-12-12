@@ -34,7 +34,7 @@ const filters = scope.partial().extend({
 });
 const create = scope
   .extend({
-    ...automationWriteSchema.omit({ webhookEnabled: true }).shape,
+    ...automationWriteSchema.omit({ webhookEnabled: true, webhookContextEnabled: true }).shape,
     target: scheduledTargetSchema
   })
   .strict();
@@ -74,6 +74,7 @@ interface Options {
       newSessionSupported: boolean;
       hourlySupported: boolean;
       webhookSupported: boolean;
+      webhookContextSupported?: boolean;
     }[];
     workspaces: readonly Workspace[];
   }>;
@@ -402,7 +403,10 @@ export function registerAutomationRoutes(options: Options): void {
             patch: { target, ...patch }
           } = update.parse(request.body);
           const existing = await current(address, id);
-          if (patch.webhookEnabled !== undefined && existing.ownerUserId !== actor.userId)
+          if (
+            (patch.webhookEnabled !== undefined || patch.webhookContextEnabled !== undefined) &&
+            existing.ownerUserId !== actor.userId
+          )
             throw new Error('SCHEDULE_NOT_FOUND');
           options.requireEditableNode(address.nodeId);
           const binding =
@@ -420,6 +424,9 @@ export function registerAutomationRoutes(options: Options): void {
             ...(patch.notifyOnTerminal === undefined
               ? {}
               : { notifyOnTerminal: patch.notifyOnTerminal }),
+            ...(patch.webhookContextEnabled === undefined
+              ? {}
+              : { webhookContextEnabled: patch.webhookContextEnabled }),
             ...(patch.webhookEnabled === undefined ? {} : { webhookEnabled: patch.webhookEnabled }),
             ...binding,
             ownerUserId: actor.userId
