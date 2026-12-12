@@ -233,8 +233,13 @@ const rules = computed<FormRules>(() => {
   return result;
 });
 
-async function load(): Promise<void> {
+// Only an explicit refresh supersedes an editor. Earlier writes may finish during a new read.
+function refresh() {
   cancelOpening();
+  return load();
+}
+
+async function load(): Promise<void> {
   const requestId = ++listSequence;
   loading.value = true;
   try {
@@ -331,7 +336,15 @@ async function open(template: ConnectorTemplate, instance?: ConnectorInstance): 
       try {
         const result = await service.connectionDetails(instance.id);
         if (current !== sequence) return;
-        if (result.revision !== instance.revision || proxies.some((key) => !result.proxies[key])) {
+        const latest = instances.value.find((item) => item.id === instance.id);
+        if (
+          !latest ||
+          latest.unavailable ||
+          latest.revision !== instance.revision ||
+          templateFor(latest)?.version !== template.version ||
+          result.revision !== instance.revision ||
+          proxies.some((key) => !result.proxies[key])
+        ) {
           showMessage(translate('marAgentModels.connectorRefreshRequired'), 'warning');
           return;
         }
@@ -599,7 +612,7 @@ onBeforeUnmount(() => {
         @click="startCreate"
         >{{ translate('marAgentModels.connectorNew') }}</MarButton
       >
-      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
+      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="refresh">{{
         translate('marAgentModels.refresh')
       }}</MarButton>
     </div>
@@ -799,16 +812,12 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.enabled')">
           <MarSwitch v-model="draft.enabled" :disabled="saving || !writable" />
         </MarFormItem>
-        <p v-if="selectedTemplate.custom">{{ translate('marAgentModels.connectorCustomHint') }}</p>
+        <MarFormItem :label="translate('marAgentModels.connectorDefaultEnabled')">
+          <MarSwitch v-model="draft.defaultEnabled" :disabled="saving || !writable" />
+        </MarFormItem>
         <MarCheckbox v-if="editing?.requiresTrust" v-model="trust">{{
           translate('marAgentModels.connectorTrust', { value0: selectedTemplate?.version ?? '' })
         }}</MarCheckbox>
-        <MarFormItem
-          v-if="!selectedTemplate?.custom"
-          :label="translate('marAgentModels.connectorDefaultEnabled')"
-        >
-          <MarSwitch v-model="draft.defaultEnabled" :disabled="saving || !writable" />
-        </MarFormItem>
         <ConnectorConfigEditor
           v-if="configSchema"
           v-model="draft.config"

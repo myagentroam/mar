@@ -686,7 +686,7 @@ export const enUS = {
     connectorSyncStatus: modelManagementEnUS.marAgentModels.connectorSyncStatus,
     connectorAdministrativelyDisabled:
       modelManagementEnUS.marAgentModels.connectorAdministrativelyDisabled,
-    connectorSource: modelManagementEnUS.marAgentModels.connectorSource,
+    connectorActivation: modelManagementEnUS.marAgentModels.connectorActivation,
     connectorSync: modelManagementEnUS.marAgentModels.connectorSync,
     connectorMode: modelManagementEnUS.marAgentModels.connectorMode,
     imageGenerationApiKey: modelManagementEnUS.marAgentModels.imageGenerationApiKey,

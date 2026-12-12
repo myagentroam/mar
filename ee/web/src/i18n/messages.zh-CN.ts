@@ -680,7 +680,7 @@ export const zhCN = {
     connectorSyncStatus: modelManagementZhCN.marAgentModels.connectorSyncStatus,
     connectorAdministrativelyDisabled:
       modelManagementZhCN.marAgentModels.connectorAdministrativelyDisabled,
-    connectorSource: modelManagementZhCN.marAgentModels.connectorSource,
+    connectorActivation: modelManagementZhCN.marAgentModels.connectorActivation,
     connectorSync: modelManagementZhCN.marAgentModels.connectorSync,
     connectorMode: modelManagementZhCN.marAgentModels.connectorMode,
     imageGenerationApiKey: modelManagementZhCN.marAgentModels.imageGenerationApiKey,

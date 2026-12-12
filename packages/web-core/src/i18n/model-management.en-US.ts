@@ -98,10 +98,7 @@ export const modelManagementEnUS = {
       'I reviewed version {value0} and trust it to use the saved configuration and enabled targets.',
     connectorTrustNeeded: 'Review new version',
     connectorUnavailable: 'Unavailable',
-    connectorCustomHint:
-      'Only enable trusted scripts. They run with workspace access and may read credentials available in this execution. Turn them on explicitly for a Node or workspace.',
     connectorShadowed: 'Shadowed',
-    connectorOverridden: 'Overridden',
     connectorObjectId: 'Object ID',
     connectorName: 'Connector',
     connectorOwnership: 'Connector ownership',
@@ -134,11 +131,7 @@ export const modelManagementEnUS = {
     connectorEffective: 'Effective',
     connectorSyncStatus: 'Node sync',
     connectorAdministrativelyDisabled: 'Instance disabled',
-    connectorSource: {
-      DEFAULT: 'Instance default',
-      NODE: 'Node setting',
-      WORKSPACE: 'Workspace setting'
-    },
+    connectorActivation: 'Activation',
     connectorSourceId: 'Source ID',
     connectorSync: {
       NOT_DISTRIBUTED: 'Not distributed to this target',
@@ -148,7 +141,7 @@ export const modelManagementEnUS = {
       INCOMPATIBLE: 'Incompatible',
       OFFLINE: 'Offline'
     },
-    connectorMode: { INHERIT: 'Inherit', ON: 'On', OFF: 'Off' },
+    connectorMode: { INHERIT: 'Default', ON: 'On', OFF: 'Off' },
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: 'Authentication',
     imageGenerationProxyConfigured: 'Configured',

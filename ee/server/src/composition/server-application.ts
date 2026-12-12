@@ -475,6 +475,7 @@ export async function composeServerApplication(
       database,
       credentials: codexCredentials,
       resources,
+      community: async () => (await licenses.status()).edition === 'COMMUNITY',
       personalHostingAdmission,
       nodeCapability: (nodeId) => nodeControl.runtimeCredentialCapability(nodeId),
       nodeCapabilities: (nodeId) => nodeControl.nodeCapabilities(nodeId),

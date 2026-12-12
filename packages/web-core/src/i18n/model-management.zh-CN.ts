@@ -91,10 +91,7 @@ export const modelManagementZhCN = {
     connectorTrust: '我已核对版本 {value0}，信任它使用已有配置和已开启的目标。',
     connectorTrustNeeded: '待确认新版本',
     connectorUnavailable: '不可用',
-    connectorCustomHint:
-      '仅启用可信脚本。脚本可访问工作区及同次执行中的凭据，须在节点或工作区显式开启。',
     connectorShadowed: '已被覆盖',
-    connectorOverridden: '已覆盖',
     connectorObjectId: '对象 ID',
     connectorName: '连接器',
     connectorOwnership: '连接器归属',
@@ -122,9 +119,9 @@ export const modelManagementZhCN = {
     connectorOwnerPersonal: '个人',
     connectorOwnerOrganization: '组织 {value0}',
     connectorEffective: '最终状态',
-    connectorSyncStatus: 'Node 同步',
+    connectorSyncStatus: '节点同步',
     connectorAdministrativelyDisabled: '实例已停用',
-    connectorSource: { DEFAULT: '实例默认', NODE: 'Node 设置', WORKSPACE: 'Workspace 设置' },
+    connectorActivation: '启用设置',
     connectorSourceId: '来源 ID',
     connectorSync: {
       NOT_DISTRIBUTED: '未分发到此目标',
@@ -134,7 +131,7 @@ export const modelManagementZhCN = {
       INCOMPATIBLE: '不兼容',
       OFFLINE: '离线'
     },
-    connectorMode: { INHERIT: '继承', ON: '开启', OFF: '关闭' },
+    connectorMode: { INHERIT: '默认', ON: '开启', OFF: '关闭' },
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: '认证方式',
     imageGenerationProxyConfigured: '已配置',

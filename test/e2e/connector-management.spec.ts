@@ -410,6 +410,73 @@ test('installation never opens a replacement version for credential entry', asyn
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeEnabled();
 });
 
+test('a late save refreshes the list without cancelling the next masked editor', async ({
+  page
+}) => {
+  const saved = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  const proxy = 'socks5://second.example:1080';
+  const first = {
+    id: 'first',
+    packageId: 'imagegen',
+    configVersion: 1,
+    revision: 1,
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 7 },
+    enabled: true,
+    defaultEnabled: false,
+    config: { provider: 'OPENAI', authType: 'API_KEY', modelId: 'gpt-image-2' },
+    configured: { apiKey: true }
+  };
+  const second = {
+    ...first,
+    id: 'second',
+    revision: 3,
+    ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 8 },
+    configured: { apiKey: true, proxy: true }
+  };
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/catalog')) return route.fulfill({ json: { catalog: [template] } });
+    if (path.endsWith('/instances')) return route.fulfill({ json: { instances: [first, second] } });
+    if (path.endsWith('/codex-credentials')) return route.fulfill({ json: { credentials: [] } });
+    if (path.endsWith('/first') && route.request().method() === 'PATCH') {
+      await saved.promise;
+      first.revision++;
+      first.defaultEnabled = route.request().postDataJSON().defaultEnabled;
+      return route.fulfill({ json: { instance: first } });
+    }
+    if (path.endsWith('/second/connection')) {
+      await read.promise;
+      return route.fulfill({ json: { revision: 3, proxies: { socks5Url: proxy } } });
+    }
+    return route.abort();
+  });
+  await page.goto(`${fixture.url}connector-management.html?locale=en-US`);
+  const personal = page.getByRole('row').filter({ hasText: 'Personal' });
+  const dialog = page.getByRole('dialog');
+  await personal.getByRole('button', { name: 'Edit', exact: true }).click();
+  await dialog.getByText('Enabled by default', { exact: true }).click();
+  const saving = page.waitForRequest('**/instances/first');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await saving;
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  const opening = page.waitForRequest('**/second/connection');
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'Organization' })
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click();
+  await opening;
+  saved.resolve();
+  await expect(personal.getByRole('cell').nth(-2)).toHaveText('Enabled');
+  read.resolve();
+  const input = dialog.getByLabel('SOCKS5 proxy', { exact: true });
+  await expect(input).toHaveAttribute('type', 'password');
+  await expect(input).toHaveValue(proxy);
+  await expect(dialog).toHaveCount(1);
+});
+
 test('custom proxy choices stay masked and late reads cannot replace connector details', async ({
   page
 }) => {
@@ -556,6 +623,7 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
     Object.assign(instance, {
       config: { verbose: true, notify: false, proxy: 'production' },
       enabled: input.enabled,
+      defaultEnabled: input.defaultEnabled,
       revision: instance.revision + 1,
       pendingConfiguration: false,
       // The credential named proxy binds authKey, not the public proxy field or socks5Url.
@@ -588,12 +656,18 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
   expect(uploaded).toBe(false);
   await button('Create').click();
   await expect(dialog.getByRole('textbox', { name: 'Access key' })).toBeVisible();
+  const defaultSwitch = dialog.getByRole('switch', { name: 'Enabled by default' });
+  await expect(defaultSwitch).toBeVisible();
+  await expect(defaultSwitch).not.toBeChecked();
+  await expect(dialog).not.toContainText('Only enable trusted scripts');
   await button('Cancel').click();
   await expect(page.getByText('Needs configuration', { exact: true })).toBeVisible();
   await button('Hello').click();
   await expect(page.getByRole('dialog').getByText('hello', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await button('Edit').click();
+  await defaultSwitch.press('Space');
+  await expect(defaultSwitch).toBeChecked();
   await page.getByRole('textbox', { name: 'Access key' }).fill('fixture');
   await page.getByRole('textbox', { name: 'Profile' }).fill('production');
   await button('Save').click();
@@ -641,6 +715,8 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('Review new version')).toBeVisible();
   await button('Edit').click();
+  await expect(defaultSwitch).toBeChecked();
+  await defaultSwitch.uncheck();
   await expect(page.getByRole('textbox', { name: 'Access key' })).toHaveValue('');
   await expect(dialog.getByRole('button', { name: 'Clear saved secret' })).toHaveCount(0);
   const profile = dialog.getByRole('textbox', { name: 'Profile' });
@@ -653,8 +729,12 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
   await button('Save').click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(writes).toMatchObject([
-    { expectedVersion: '1.0.0', config: { authKey: 'fixture', verbose: false, notify: true } },
-    { expectedVersion: '1.1.0', trustVersion: true }
+    {
+      expectedVersion: '1.0.0',
+      defaultEnabled: true,
+      config: { authKey: 'fixture', verbose: false, notify: true }
+    },
+    { expectedVersion: '1.1.0', defaultEnabled: false, trustVersion: true }
   ]);
   expect(writes[1]).toHaveProperty('config', { verbose: true, notify: false, proxy: 'production' });
   await page.route('**/api/connectors/instances', (route) =>

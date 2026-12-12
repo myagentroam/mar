@@ -1,4 +1,5 @@
-import { createApp } from 'vue';
+import { h } from 'vue';
+import { createTooltipApp } from './tooltip-app.js';
 import '../../src/styles.css';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import ConnectorOverrides from '../../src/view/settings/ConnectorOverrides.vue';
@@ -13,11 +14,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-createApp(ConnectorOverrides, {
-  request,
-  target: { nodeId: 'node-1' },
-  active: true,
-  writable: true
+createTooltipApp({
+  render: () =>
+    h(ConnectorOverrides, {
+      request,
+      target: { nodeId: 'node-1', ...(query.has('workspace') ? { workspaceId: 'ws-1' } : {}) },
+      active: true,
+      writable: true
+    })
 })
   .use(i18n)
   .mount('#app');

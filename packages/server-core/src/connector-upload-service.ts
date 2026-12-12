@@ -16,7 +16,7 @@ import { prepareUpload } from './connector-upload.js';
 
 const columns = (
   lockForUpdate = false
-) => `SELECT ${lockForUpdate ? 'JSON_KEYS(m.config) AS configured_fields,' : ''} m.id,m.package_id,m.owner_type,m.owner_user_id,m.owner_organization_id,m.enabled,m.revision,
+) => `SELECT ${lockForUpdate ? 'JSON_KEYS(m.config) AS configured_fields,m.default_enabled,' : ''} m.id,m.package_id,m.owner_type,m.owner_user_id,m.owner_organization_id,m.enabled,m.revision,
  u.source_id,u.manifest,u.trusted FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id`;
 function ownership(row: RowDataPacket): ResourceOwnership {
   return row['owner_type'] === 'PERSONAL'
@@ -38,10 +38,19 @@ function info(
     ownership: ownership(row)
   };
 }
-const entitled = ` FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id
- WHERE m.enabled=1 AND u.trusted=1 AND (EXISTS (SELECT 1 FROM connector_node_overrides n
- WHERE n.instance_id=m.id AND n.node_id=? AND n.mode='ON') OR EXISTS (SELECT 1 FROM connector_workspace_overrides w
- WHERE w.instance_id=m.id AND w.node_id=? AND w.mode='ON'))`;
+
+// A Node installs one copy for all eligible targets. A workspace-only grant cannot
+// bypass that workspace's OFF, while a workspace ON can override a Node OFF.
+function entitled(targets: string) {
+  return `FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id
+    LEFT JOIN connector_node_overrides n ON n.instance_id=m.id AND n.node_id=?
+    WHERE m.enabled=1 AND u.trusted=1 AND EXISTS (
+      SELECT 1 FROM (${targets}) t
+      LEFT JOIN connector_workspace_overrides w ON w.instance_id=t.instance_id
+        AND w.node_id=? AND w.workspace_id=t.workspace_id
+      WHERE t.instance_id=m.id AND COALESCE(w.mode='ON',n.mode='ON',m.default_enabled)=1
+    )`;
+}
 
 /** Uploaded artifacts have an instance-scoped identity. Publishing never writes the configuration document. */
 export class ConnectorUploadService {
@@ -145,13 +154,20 @@ export class ConnectorUploadService {
         const hasSecrets = Object.values(old.credentials ?? {}).some(({ field }) =>
           configured.has(field)
         );
+        // A default can activate replacement code without any override or saved secret.
         // Publishing again must not clear a pending review, even if credentials were removed later.
         await connection.execute(
           `UPDATE connector_uploads SET manifest=?,descriptor=?,archive=?,trusted=trusted AND NOT (
           ? OR
           EXISTS(SELECT 1 FROM connector_node_overrides WHERE instance_id=? AND mode='ON') OR
           EXISTS(SELECT 1 FROM connector_workspace_overrides WHERE instance_id=? AND mode='ON')) WHERE instance_id=?`,
-          [...artifact, hasSecrets, instanceId, instanceId, instanceId]
+          [
+            ...artifact,
+            hasSecrets || Boolean(previous!['default_enabled']),
+            instanceId,
+            instanceId,
+            instanceId
+          ]
         );
       }
       const [rows] = await connection.execute<RowDataPacket[]>(`${columns()} WHERE m.id=?`, [
@@ -172,15 +188,15 @@ export class ConnectorUploadService {
 
   async packages(node: string) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT u.descriptor ${entitled} ORDER BY m.created_at,m.id`,
-      [node, node]
+      `SELECT u.descriptor ${entitled(await this.access.distributionTargets())} ORDER BY m.created_at,m.id`,
+      [node, node, node]
     );
     return rows.map((r) => connectorPackageSchema.parse(r['descriptor']));
   }
   async archive(node: string, id: string, version: string): Promise<Buffer | undefined> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT u.archive ${entitled} AND m.package_id=? AND JSON_UNQUOTE(JSON_EXTRACT(u.descriptor,'$.version'))=?`,
-      [node, node, id, version]
+      `SELECT u.archive ${entitled(await this.access.distributionTargets())} AND m.package_id=? AND JSON_UNQUOTE(JSON_EXTRACT(u.descriptor,'$.version'))=?`,
+      [node, node, node, id, version]
     );
     return rows[0]?.['archive'] as Buffer | undefined;
   }

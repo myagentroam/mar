@@ -31,9 +31,9 @@ Choose an inactivity threshold from 1 to 365 days and preview the aggregate cand
 
 When you can manage the owning Node, both its Node details and Workspace details provide access to the same Node environment secrets. Workspace management permission alone does not reveal or grant control of Node secrets.
 
-In Node or Workspace details, a user who can manage the target and use the connector can set each instance to **Inherit / On / Off**. Workspace **Inherit** returns to the Node setting; Node **Inherit** uses the instance default. Details show the final switch, its source, and package synchronization status, but never connector parameters or credentials. Explicitly turning a connector on does not make it executable when an administrator disabled the instance, the user lacks a grant, or the Node is incompatible or has not synchronized the package.
+In Node or Workspace details, find the connector and change **Activation**. You must be able to manage the target and use the connector. Choose **Default** to remove the local setting: a Workspace follows its Node, and a Node uses the instance default. Choose **On** or **Off** to override it for this target.
 
-Match custom packages by name and source ID in Connectors. “Not distributed to this target” means the target is off, the instance is disabled, or the new version needs review. It does not mean a sync is in progress.
+Check **Effective** and **Node sync** after saving. If names match, hover over or tap the name to check the owner and, for custom packages, the source ID. If you see **Not distributed to this target**, check whether the target is on, the instance is enabled, and the new version has been approved. Choosing **On** cannot restore revoked access or make a connector available on an incompatible or unsynchronized Node.
 
 Before deleting a Node registration, stop active Agents and close terminals. Deletion removes Server credentials and grants; the host must use a new registration key to register again.
 

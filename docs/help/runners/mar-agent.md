@@ -230,7 +230,7 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 新建时切换归属会清空已输入的密钥、代理和凭据选择。**ImageGen** 使用 OpenAI API Key 或 Codex OAuth。API Key 可配置 SOCKS5 代理；Codex OAuth 选择已登记的 Codex 凭据。切换认证类型会丢弃不适用分支的草稿。若原配置已不受支持，请重新选择认证方式并提供相应凭据。
 
-在 Node 或 Workspace 详情中，可对有权管理且可用的实例选择“继承”“开启”或“关闭”。Workspace 继承 Node 设置；Node 与 Workspace 覆盖只影响对应目标，不修改实例参数或授权。页面同时显示最终状态、来源及 Node 同步状态。共享目标不列出个人实例，但你的个人图片生成默认配置仍可覆盖同层的组织配置。实例已被覆盖或新版本待信任时，即使开关已开启也不会生效。显式关闭可覆盖默认开启；连接器被管理者禁用、未授权或目标 Node 不兼容/未同步时仍不可执行。
+在节点或工作区详情的 **启用设置** 中选择 **默认**、**开启** 或 **关闭**。选择 **默认** 时，工作区跟随节点，节点使用实例的默认值。这些设置不改变实例参数或授权。共享目标不列出个人实例，但你的个人图片生成默认配置仍可覆盖同层的组织配置。若 **最终状态** 为 **已被覆盖** 或 **待确认新版本**，该实例不会生效。实例已停用、未授权或节点不兼容、尚未同步时也无法使用。
 
 运行准备按用户授权、目标范围和覆盖解析每个连接器；同一连接器先比较开启层级（工作区 > 节点 > 默认），同层按个人 > 下级组织 > 上级组织选择。如果还剩多个没有上下级关系的组织，系统选用组织 ID 最小的实例，其他开启的实例显示为“已被覆盖”。自定义连接器按清单 ID 比较，不会覆盖内置连接器。目标连接器不可用或工具调用失败时，不会改用另一个归属、Provider 或 API；其他可用连接器和文本任务仍可继续。ImageGen 的 `cr-imagegen-imagegen` Skill 提供使用指引，Agent 只在用户请求或明确授权时生成或编辑图片。
 
@@ -257,7 +257,16 @@ Windows 下，连接器命令可使用 `#!/usr/bin/env node`、`#!/usr/bin/env p
 
 Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `/opt/mar/releases/<版本>` 发布已审核、归 root 所有的依赖，确保整棵目录和父目录不允许组或其他用户写入。将 `/opt/mar/packages` 指向该版本，旧版本保留到活动执行结束。不得包含凭据或用户文件。此环境优先于个人目录。只有具备已授权模板连接器的执行才会获得只读的 `/runtime/packages`，沙箱不会继承宿主账号的 Home 目录。
 
-在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。要替换安装包，请在列表中核对连接器和版本，点击该行的 **更新版本**，选择新的 ZIP 文件。点击 **更新版本** 确认后即发布，归属不变。若未收到结果，请刷新列表核对版本后再决定是否重试。
+在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。
+
+新安装的实例未启用，**默认启用** 也处于关闭状态。启用前请核对来源和脚本，脚本能访问工作区和本次执行可用的凭据。在 **编辑** 中打开 **启用**，然后选择：
+
+- 要让有权使用此连接器的目标自动继承，打开 **默认启用**。个人包仅适用于自己的个人节点和工作区。
+- 要限定使用范围，保持 **默认启用** 关闭，在指定节点或工作区详情中选择 **开启**。
+
+保存后在目标详情中核对 **最终状态** 和 **节点同步**。工作区设置优先于节点设置，明确选择 **关闭** 可覆盖默认启用。
+
+要替换安装包，请在列表中核对连接器和版本，点击该行的 **更新版本**，选择新的 ZIP 文件。点击 **更新版本** 确认后即发布，归属不变。若未收到结果，请刷新列表核对版本后再决定是否重试。已有凭据、默认启用或有目标单独开启时，管理者须登录网页，在 **编辑** 中核对并确认信任新版本，保存后才会分发。
 
 通过网页安装不需要用户 API Key。如需从外部调用 MAR API，可在 **设置 → API Key 管理** 创建一把 Key，按需勾选唯一的「连接器管理」权限（查看、上传、更新发布、修改配置和删除），设置有效期或长期使用。创建和轮换时仅显示一次，请保存到秘密管理器；轮换立即替换旧值，泄露时撤销。每把 Key 可操作本人当前有权管理的多个包，不能管理其他 Key、读取运行密钥或代替 Node 注册令牌。
 
@@ -287,9 +296,13 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: applicati
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 ```
 
-默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。已有密钥或运行目标时，登录后核对新版代码并确认信任，无需重录密钥。使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。核对来源和脚本后，编辑配置并启用实例，再在节点或工作区显式开启并等待同步。仅普通根会话可用；上传成功不代表已启用。
+默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。用户 API Key 不能确认信任。
 
-ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。命令与技能不要求固定前缀，只有清单声明的脚本会注册为命令。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。用命令句柄（示例 `NODE_CONNECTOR_HELLO_CHECK_HANDLE`）作 Bearer，对 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发 GET。同次执行其他命令也可能读到原始值，只启用可信代码。
+使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。示例只启用实例。要同时默认启用，在请求中加入 `"defaultEnabled":true`；省略此字段会保留原设置。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。
+
+ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。命令与技能不要求固定前缀，只有清单声明的脚本会注册为命令。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
+
+示例中的 `hello-greet` 只输出问候语，不需要也不会获得句柄。如果为它添加运行配置或绑定脚本所需的凭据，节点才会按命令名提供 `NODE_CONNECTOR_HELLO_GREET_HANDLE`。同一次执行中的其他命令也可能读到凭据原文，请只启用可信代码。脚本可用该句柄作 Bearer 令牌，向 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发送 GET 请求。
 
 ## Code Mode 工具编排
 

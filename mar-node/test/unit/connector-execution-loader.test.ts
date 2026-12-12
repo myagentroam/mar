@@ -331,8 +331,10 @@ raise SystemExit(19)`;
     try {
       const loaded = await loader().load(
         [{ ...prepared, sourceId: 'office', packageId: reference.package.id, scenes: ['HOSTED'] }],
-        { ...context(reference), scene: 'HOSTED' }
+        // The test runner itself may have office-check on PATH. Shadowing is tested separately.
+        { ...context(reference), scene: 'HOSTED', commandEnvironment: { PATH: root } }
       );
+      expect(loaded.diagnostics).toEqual([]);
       expect(loaded.environment).toEqual({});
       expect(loaded.commandPath).toBeUndefined();
       const office = loaded.extensions.skillCatalogs?.[0];
