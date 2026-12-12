@@ -236,7 +236,6 @@ onBeforeUnmount(() => {
           t('marAgentModels.keyManage')
         }}</MarCheckbox></MarFormItem
       >
-      <p>{{ t('marAgentModels.userKeyHint') }}</p>
       <p v-if="busy" role="status">{{ t('marAgentModels.keyCreating') }}</p>
     </MarForm>
     <template #footer

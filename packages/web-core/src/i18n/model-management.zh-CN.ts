@@ -55,7 +55,6 @@ export const modelManagementZhCN = {
     keyName: 'Key 名称',
     keyPermissions: '权限',
     keyManage: '连接器管理',
-    userKeyHint: '管理当前有权限的连接器，包括发布、配置和删除，不可读取已保存的凭据。',
     keyExpiry: '有效期',
     keyNever: '长期有效',
     keyDays: '{value0} 天',

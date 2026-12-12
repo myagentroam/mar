@@ -58,8 +58,6 @@ export const modelManagementEnUS = {
     keyName: 'Key name',
     keyPermissions: 'Permissions',
     keyManage: 'Connector management',
-    userKeyHint:
-      'Manage connectors within your current permissions. This includes publishing, configuring and deleting connectors, but never reading saved credentials.',
     keyExpiry: 'Expires',
     keyNever: 'No expiry',
     keyDays: '{value0} days',
