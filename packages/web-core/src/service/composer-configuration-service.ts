@@ -3,6 +3,7 @@ import type { RunnerDefaultConfiguration, RunnerProfile, Session } from '../mode
 import { orderMarAgentReasoningEfforts } from '../util/mar-agent-reasoning-effort.js';
 import {
   runnerLabel as presentRunnerLabel,
+  resolveRunnerModel,
   runnerModelCandidates
 } from '../util/runner-presentation.js';
 import { defaultEffortForModel } from './runner-profile-service.js';
@@ -53,9 +54,17 @@ export function createComposerConfigurationService(options: {
     const current = options.profiles.value.find((candidate) => candidate.runner === runner.value);
     if (current === undefined) return;
     const candidates = current.runner === activeRunner.value ? models.value : current.models;
-    if (!candidates.some((candidate) => candidate.id === model.value))
-      model.value = candidates[0]?.id ?? '';
-    const selected = candidates.find((candidate) => candidate.id === model.value);
+    const session = options.selectedSession.value;
+    const selected = resolveRunnerModel(
+      candidates,
+      model.value,
+      current.runner === 'mar-agent' &&
+        session?.runner === current.runner &&
+        session.modelId === model.value
+        ? session.upstreamModelId
+        : undefined
+    );
+    model.value = selected?.id ?? '';
     if (selected !== undefined) {
       const defaultEffort = defaultEffortForModel(selected);
       const supported =

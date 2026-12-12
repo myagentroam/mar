@@ -230,6 +230,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     readonly { readonly id: SettingsSection; readonly label: string }[]
   >(() => [
     { id: 'account', label: translate('navigation.account') },
+    { id: 'api-keys', label: translate('marAgentModels.keyTitle') },
     { id: 'usage', label: translate('usageStatistics.title') },
     { id: 'appearance', label: translate('settings.appearance') },
     { id: 'custom-themes', label: translate('customThemes.title') },

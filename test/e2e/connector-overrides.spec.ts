@@ -16,9 +16,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     const initial = {
       overrides: [
         {
-          instanceId: 'personal-imagegen',
+          instanceId: 'sibling-imagegen',
           packageId: 'imagegen',
-          ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+          ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 8 },
           enabled: true,
           mode: 'INHERIT',
           effectiveEnabled: true,
@@ -26,21 +26,20 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           revision: null,
           syncStatus: 'READY',
           targetVersion: '1.0.0',
-          installedVersion: '1.0.0',
-          conflictCode: 'CONNECTOR_SOURCE_CONFLICT'
+          installedVersion: '1.0.0'
         },
         {
           instanceId: 'org-imagegen',
           packageId: 'imagegen',
           ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 17 },
           enabled: true,
-          mode: 'ON',
+          mode: 'INHERIT',
           effectiveEnabled: true,
-          source: 'NODE',
-          revision: 'r1',
+          source: 'DEFAULT',
+          revision: null,
           syncStatus: 'PENDING',
           targetVersion: '1.0.0',
-          conflictCode: 'CONNECTOR_SOURCE_CONFLICT'
+          shadowed: true
         }
       ]
     };
@@ -71,10 +70,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
                     mode: 'OFF',
                     effectiveEnabled: false,
                     source: 'NODE',
-                    revision: 'r2',
-                    conflictCode: undefined
+                    revision: 'r2'
                   },
-                  { ...initial.overrides[1], conflictCode: undefined }
+                  { ...initial.overrides[1], shadowed: undefined }
                 ]
               }
       });
@@ -85,16 +83,20 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     });
     await page.goto(`${fixture.url}connector-overrides.html?locale=${locale}`);
 
-    const rows = page.locator('.connector-override-row');
+    const rows = page
+      .getByRole('table')
+      .getByRole('row')
+      .filter({ has: page.getByRole('combobox') });
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText('imagegen');
-    await expect(rows.nth(0)).toContainText(locale === 'zh-CN' ? '个人' : 'Personal');
+    await expect(rows.nth(0)).toContainText(locale === 'zh-CN' ? '组织 8' : 'Organization 8');
     await expect(rows.nth(1)).toContainText('17');
     await expect(rows.nth(1)).toContainText(locale === 'zh-CN' ? '同步中' : 'Syncing');
-    await expect(rows.first()).toContainText(
-      locale === 'zh-CN' ? '多个开启来源' : 'Multiple enabled sources'
-    );
-
+    const enabled = locale === 'zh-CN' ? '启用' : 'Enabled';
+    const shadowed = locale === 'zh-CN' ? '已被覆盖' : 'Shadowed';
+    await expect(rows.first().getByText(enabled, { exact: true })).toBeVisible();
+    await expect(rows.nth(1).getByText(shadowed, { exact: true })).toBeVisible();
+    await expect(rows.getByText(enabled, { exact: true })).toHaveCount(1);
     const refresh = page.getByRole('button', { name: locale === 'zh-CN' ? '刷新' : 'Refresh' });
     await refresh.click();
     await expect.poll(() => reads).toBe(2);
@@ -108,12 +110,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     staleReadRelease?.();
 
     await expect(rows.first()).toContainText(locale === 'zh-CN' ? '停用' : 'Disabled');
-    await expect(rows.first()).not.toContainText(
-      locale === 'zh-CN' ? '多个开启来源' : 'Multiple enabled sources'
-    );
-    await expect(rows.nth(1)).not.toContainText(
-      locale === 'zh-CN' ? '多个开启来源' : 'Multiple enabled sources'
-    );
+    await expect(rows.nth(1).getByText(enabled, { exact: true })).toBeVisible();
+    await expect(rows.getByText(shadowed, { exact: true })).toHaveCount(0);
   });
 }
 
@@ -127,10 +125,11 @@ test('distinguishes same-version custom sources without catalog access', async (
     packageId: `custom-${index}`,
     ownership: { ownerType: 'PERSONAL', ownerUserId: 7 },
     enabled: true,
-    mode: 'INHERIT',
-    effectiveEnabled: false,
-    source: 'DEFAULT',
-    revision: null,
+    mode: index === 1 ? 'ON' : 'INHERIT',
+    effectiveEnabled: index === 1,
+    ...(index === 1 ? { requiresTrust: true } : {}),
+    source: index === 1 ? 'NODE' : 'DEFAULT',
+    revision: index === 1 ? 'current' : null,
     syncStatus: 'NOT_DISTRIBUTED',
     targetVersion: '1.0.0'
   }));
@@ -147,4 +146,25 @@ test('distinguishes same-version custom sources without catalog access', async (
   }
   await expect(page.getByText(/Not distributed to this target/)).toHaveCount(2);
   await expect(page.getByText(/Syncing/)).toHaveCount(0);
+  await expect(page.getByText('Review new version', { exact: true })).toBeVisible();
+  await expect(page.getByText('Enabled', { exact: true })).toHaveCount(0);
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })
+  );
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByRole('table').getByText('No data')).toBeVisible();
+  await expect(page.getByRole('combobox')).toHaveCount(0);
+});
+
+test('empty target keeps column headers and refreshes inside the table', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    route.fulfill({ json: { overrides: [] } })
+  );
+  await page.goto(fixture.url + 'connector-overrides.html?locale=en-US');
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Connector', exact: true })).toBeVisible();
+  await expect(table.getByRole('cell')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Refresh' }).locator('svg')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

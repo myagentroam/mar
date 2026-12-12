@@ -2513,17 +2513,7 @@ export class JsonlSessionStore implements SessionStore {
       createdAt: session.createdAt,
       lastActivityAt: session.lastActivityAt,
       source: structuredClone(normalizeSessionSource(session.source)),
-      ...(session.resume?.modelId === undefined
-        ? {}
-        : {
-            modelId: session.resume.modelId,
-            ...(session.resume.modelName === undefined
-              ? {}
-              : { modelName: session.resume.modelName }),
-            ...(session.resume.reasoningEffort === undefined
-              ? {}
-              : { reasoningEffort: session.resume.reasoningEffort })
-          })
+      ...indexedExecutionModel(session.resume)
     };
   }
   async listSnapshot() {
@@ -2572,28 +2562,13 @@ export class JsonlSessionStore implements SessionStore {
             createdAt: session.createdAt,
             lastActivityAt: session.lastActivityAt,
             source,
-            ...(session.resume?.modelId === undefined
-              ? {}
-              : {
-                  modelId: session.resume.modelId,
-                  ...(session.resume.modelName === undefined
-                    ? {}
-                    : { modelName: session.resume.modelName }),
-                  ...(session.resume.reasoningEffort === undefined
-                    ? {}
-                    : { reasoningEffort: session.resume.reasoningEffort })
-                })
+            ...indexedExecutionModel(session.resume)
           }));
       },
       { allowMissing: true }
     );
   }
-  async executionConfiguration(
-    sessionId: string
-  ): Promise<
-    | { readonly modelId: string; readonly modelName?: string; readonly reasoningEffort?: string }
-    | undefined
-  > {
+  async executionConfiguration(sessionId: string) {
     this.#assertOpen();
     return withSessionReadPin(
       this.#sessionRoot(sessionId),
@@ -2608,15 +2583,7 @@ export class JsonlSessionStore implements SessionStore {
           if (meta === undefined)
             throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
         }
-        return meta.resume?.modelId === undefined
-          ? undefined
-          : {
-              modelId: meta.resume.modelId,
-              ...(meta.resume.modelName === undefined ? {} : { modelName: meta.resume.modelName }),
-              ...(meta.resume.reasoningEffort === undefined
-                ? {}
-                : { reasoningEffort: meta.resume.reasoningEffort })
-            };
+        return indexedExecutionModel(meta.resume);
       },
       { allowMissing: true }
     );
@@ -2655,6 +2622,8 @@ export class JsonlSessionStore implements SessionStore {
     if (executionModel !== undefined) {
       resume.executionModelIndexed = true;
       resume.modelId = executionModel.modelId;
+      if (executionModel.upstreamModelId === undefined) delete resume.upstreamModelId;
+      else resume.upstreamModelId = executionModel.upstreamModelId;
       if (executionModel.modelName === undefined) delete resume.modelName;
       else resume.modelName = executionModel.modelName;
       if (executionModel.reasoningEffort === undefined) delete resume.reasoningEffort;
@@ -2926,6 +2895,7 @@ export class JsonlSessionStore implements SessionStore {
       const resume = (current.resume ??= { version: 1, todoRevision: 0 });
       resume.executionModelIndexed = true;
       delete resume.modelId;
+      delete resume.upstreamModelId;
       delete resume.modelName;
       delete resume.reasoningEffort;
       if (model !== undefined) Object.assign(resume, model);
@@ -3471,4 +3441,16 @@ export class JsonlSessionStore implements SessionStore {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function indexedExecutionModel(
+  resume: SessionMeta['resume']
+): ReturnType<typeof executionModelFromRecord> {
+  if (resume?.modelId === undefined) return undefined;
+  return {
+    modelId: resume.modelId,
+    ...(resume.upstreamModelId === undefined ? {} : { upstreamModelId: resume.upstreamModelId }),
+    ...(resume.modelName === undefined ? {} : { modelName: resume.modelName }),
+    ...(resume.reasoningEffort === undefined ? {} : { reasoningEffort: resume.reasoningEffort })
+  };
 }

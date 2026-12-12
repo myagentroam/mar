@@ -847,6 +847,8 @@ export class NodeConnector {
         syncTitle: (nativeSessionId, cwd) =>
           this.managedRunnerSessions.refreshTitle(nativeSessionId, nativeSessionId, cwd),
         captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
+        recordExecutionModel: (sessionId, modelId, upstreamModelId) =>
+          this.runtime.recordExecutionModel(sessionId, modelId, upstreamModelId),
         settleSdkInitialInput: (executionId, outcome) =>
           this.continuousRunCoordinator.settleSdkInitialInput(executionId, outcome),
         emit: (runId, eventType, payload, status, uncommittedClientMessageId) =>

@@ -95,6 +95,12 @@ describe('MAR Agent complete session discovery', () => {
             workspace: workspace.path,
             source: { type: 'user', parentSessionId: parent.id }
           });
+          await store.append(child.id, {
+            type: 'execution.header',
+            executionId: 'run',
+            turnId: 'turn',
+            payload: { modelId: 'foreign-row', upstreamModelId: 'shared-model' }
+          });
           vi.setSystemTime(new Date('2026-11-04T01:00:00.000Z'));
           for (let index = 0; index < 200; index++)
             await store.createSession({
@@ -149,6 +155,10 @@ describe('MAR Agent complete session discovery', () => {
         );
         if (cleanup) return;
 
+        expect(discovered.find((session) => session.id === child.id)).toMatchObject({
+          modelId: 'foreign-row',
+          upstreamModelId: 'shared-model'
+        });
         const discovery = vi.fn(async () => discovered);
         const history = vi.fn(async () => ({ turns: [], nextCursor: null }));
         const catalog = new SessionCatalogService({

@@ -64,12 +64,7 @@ export interface AgentSessionCatalog {
   /** Complete, detached metadata from one directory read; unordered and without history reads. */
   listSnapshot(): Promise<AgentSessionSummary[]>;
   firstUserMessagePreview(sessionId: string): Promise<string | undefined>;
-  executionConfiguration(
-    sessionId: string
-  ): Promise<
-    | { readonly modelId: string; readonly modelName?: string; readonly reasoningEffort?: string }
-    | undefined
-  >;
+  executionConfiguration: SessionStore['executionConfiguration'];
   history(
     sessionId: string,
     input?: { limit?: number; cursor?: string }

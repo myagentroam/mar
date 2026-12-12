@@ -2101,6 +2101,7 @@ export const runnerProfileSchema = z.object({
     z.object({
       id: z.string().min(1).max(128),
       label: z.string().min(1).max(128),
+      upstreamModelId: z.string().trim().min(1).max(256).optional(),
       supportedEfforts: z.array(z.string().min(1).max(64)).max(32),
       isDefault: z.boolean().optional(),
       defaultEffort: z.string().min(1).max(64).optional(),

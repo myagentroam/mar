@@ -114,10 +114,6 @@ async function save(): Promise<void> {
           >{{ t('personalGit.save') }}</MarButton
         >
       </div>
-      <p class="workspace-git-hint">{{ t('personalGit.preserveHint') }}</p>
-      <p v-if="includeParent !== undefined" class="workspace-git-hint">
-        {{ t('personalGit.includeParentHint') }}
-      </p>
       <MarRegionStatus v-if="!loaded">
         <MarButton
           class="mar-region-retry-action"
@@ -147,10 +143,5 @@ async function save(): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-}
-.workspace-git-hint {
-  margin: 8px 0 0;
-  color: var(--mar-text-secondary);
-  line-height: 1.6;
 }
 </style>

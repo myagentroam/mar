@@ -115,6 +115,7 @@ interface MarAgentRunHost {
     status?: RunnerExecutionStatus,
     uncommittedClientMessageId?: string
   ): void;
+  recordExecutionModel?(sessionId: string, modelId: string, upstreamModelId: string): void;
   settleSdkInitialInput?(
     executionId: string,
     outcome: 'committed' | 'handled' | 'unconfirmed'
@@ -806,7 +807,10 @@ export class MarAgentManagedRunController {
       sdkExecutionId = handle.executionId;
       cancelExecution = () => handle.cancel();
       const initialInput = handle.initialInputCommit().then((committed) => {
-        if (committed === true) this.host.settleSdkInitialInput?.(input.runId, 'committed');
+        if (committed === true) {
+          this.host.recordExecutionModel?.(session.id, input.model.id, input.model.modelId);
+          this.host.settleSdkInitialInput?.(input.runId, 'committed');
+        }
         return committed;
       });
       const steerNormalizer = runtime.normalizer;

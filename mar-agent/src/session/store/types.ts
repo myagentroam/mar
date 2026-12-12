@@ -56,6 +56,7 @@ export interface SessionMeta {
     firstUserMessageIndexed?: true;
     firstUserMessagePreview?: string;
     modelId?: string;
+    upstreamModelId?: string;
     modelName?: string;
     reasoningEffort?: string;
   };

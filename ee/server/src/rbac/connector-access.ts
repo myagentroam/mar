@@ -1,6 +1,6 @@
 import type { ConnectorTarget } from '@myagentroam/protocol';
 import type { ConnectorAccessPolicy } from '@myagentroam/server-core/connector-configuration-service';
-import type { PoolConnection } from 'mysql2/promise';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { CodexCredentialService } from '../service/codex-credential-service.js';
 import type { ResourceAccessService } from './resource-access-service.js';
@@ -30,6 +30,27 @@ export function connectorAccess(
     return workspace?.ownerType === 'PERSONAL' && workspace.ownerUserId === userId;
   }
   return {
+    async organizationAncestors(ids) {
+      const result = new Map<number, Set<number>>();
+      if (!ids.length) return result;
+      const [rows] = await database.raw.execute<RowDataPacket[]>(
+        `WITH RECURSIVE lineage AS (
+           SELECT id AS owner_id, parent_organization_id AS ancestor_id
+           FROM organizations WHERE id IN (${ids.map(() => '?').join(',')})
+           UNION ALL
+           SELECT child.owner_id, parent.parent_organization_id
+           FROM lineage child JOIN organizations parent ON parent.id=child.ancestor_id
+         ) SELECT owner_id, ancestor_id FROM lineage WHERE ancestor_id IS NOT NULL`,
+        [...ids]
+      );
+      for (const row of rows) {
+        const id = Number(row['owner_id']);
+        const ancestors = result.get(id) ?? new Set<number>();
+        ancestors.add(Number(row['ancestor_id']));
+        result.set(id, ancestors);
+      }
+      return result;
+    },
     canManageInstance: (actor, id, owner) => resources.canManageConnector(actor, id, owner),
     canUseInstance: (actor, id, owner) => resources.canUseConnector(actor, id, owner),
     assertOwnershipSelection: (actor, owner) => resources.assertOwnershipSelection(actor, owner),

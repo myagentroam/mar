@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -22,7 +23,8 @@ import { errorMessage } from '../../util/error-presentation.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
 const service = createUserApiKeyService(props.request);
-const open = ref(false),
+// The page owns key metadata; only the current issuance dialog may hold a secret.
+const loading = ref(false),
   creating = ref(false),
   busy = ref(false),
   secret = ref('');
@@ -40,7 +42,31 @@ const rules: FormRules = {
   ]
 };
 let generation = 0;
+let listSequence = 0;
+let disposed = false;
+async function load() {
+  const current = ++listSequence;
+  loading.value = true;
+  try {
+    const items = await service.list();
+    if (current === listSequence) keys.value = items;
+  } catch (error) {
+    if (current === listSequence) {
+      keys.value = [];
+      showMessage(errorMessage(error), 'error', error);
+    }
+  } finally {
+    if (current === listSequence) loading.value = false;
+  }
+}
+// Issuance cannot be undone and the response is the only copy of the secret. Navigation
+// still unmounts the page and invalidates the request through reset().
+function requestClose(done: () => void) {
+  if (!busy.value) done();
+}
 function reset() {
+  generation++;
+  busy.value = false;
   creating.value = false;
   secret.value = '';
   Object.assign(draft, { name: '', manage: false, days: 90 });
@@ -48,7 +74,7 @@ function reset() {
 function expired(key: UserApiKey) {
   return key.expiresAt !== null && key.expiresAt <= Date.now();
 }
-async function act(action: 'load' | 'create' | 'rotate' | 'revoke', id?: string) {
+async function act(action: 'create' | 'rotate' | 'revoke', id?: string) {
   if (busy.value) return;
   const current = generation;
   busy.value = true;
@@ -75,11 +101,12 @@ async function act(action: 'load' | 'create' | 'rotate' | 'revoke', id?: string)
       if (action === 'rotate') value = await service.rotate(id);
       else await service.revoke(id);
     }
-    if (current !== generation) return;
-    reset();
-    secret.value = value;
-    const items = await service.list();
-    if (current === generation) keys.value = items;
+    if (disposed) return;
+    if (current === generation) {
+      reset();
+      secret.value = value;
+    }
+    await load();
   } catch (error) {
     if (current === generation && error !== 'cancel' && error !== 'close')
       showMessage(errorMessage(error), 'error', error);
@@ -87,33 +114,84 @@ async function act(action: 'load' | 'create' | 'rotate' | 'revoke', id?: string)
     if (current === generation) busy.value = false;
   }
 }
-watch(
-  open,
-  (active) => {
-    generation++;
-    reset();
-    busy.value = false;
-    keys.value = [];
-    if (active) void act('load');
-  },
-  { flush: 'sync' }
-);
+onMounted(() => void load());
 onBeforeUnmount(() => {
-  generation++;
+  disposed = true;
+  listSequence++;
   reset();
 });
 </script>
 <template>
-  <MarButton :icon="marIcon('key')" @click="open = true">{{
-    t('marAgentModels.keyTitle')
-  }}</MarButton>
+  <section class="full settings-panel user-api-keys">
+    <h2>{{ t('marAgentModels.keyTitle') }}</h2>
+    <p class="key-summary">{{ t('marAgentModels.keySummary') }}</p>
+    <div class="mar-table-actions">
+      <MarButton
+        type="primary"
+        :icon="marIcon('plus')"
+        :disabled="busy || loading"
+        @click="creating = true"
+        >{{ t('marAgentModels.keyCreate') }}</MarButton
+      >
+      <MarButton :icon="marIcon('refresh')" :disabled="busy || loading" @click="load">{{
+        t('marAgentModels.refresh')
+      }}</MarButton>
+    </div>
+    <MarTable :data="keys" row-key="id" :aria-busy="loading">
+      <template v-if="loading" #loading
+        ><span role="progressbar" :aria-label="t('common.loading')"
+          ><MarBusyIndicator class="mar-read-loading-indicator" /></span
+      ></template>
+      <MarTableColumn sortable prop="name" min-width="140" :label="t('marAgentModels.keyName')" />
+      <MarTableColumn min-width="160" :label="t('marAgentModels.keyPermissions')"
+        ><template #default="{ row }">{{
+          row.metadata.connectors?.includes('manage') ? t('marAgentModels.keyManage') : '—'
+        }}</template></MarTableColumn
+      >
+      <MarTableColumn min-width="150" :label="t('marAgentModels.keyExpiry')"
+        ><template #default="{ row }"
+          ><MarTag v-if="row.revokedAt !== null || expired(row)" type="info" effect="plain">{{
+            t(row.revokedAt !== null ? 'marAgentModels.keyRevoked' : 'marAgentModels.keyExpired')
+          }}</MarTag
+          ><template v-else>{{
+            row.expiresAt === null
+              ? t('marAgentModels.keyNever')
+              : managementDateTime(row.expiresAt)
+          }}</template></template
+        ></MarTableColumn
+      >
+      <MarTableColumn min-width="210" :label="t('marAgentModels.actions')"
+        ><template #default="{ row }"
+          ><template v-if="row.revokedAt === null && !expired(row)"
+            ><MarButton
+              link
+              :icon="marIcon('refresh')"
+              :disabled="busy || loading"
+              @click="act('rotate', row.id)"
+              >{{ t('marAgentModels.keyRotate') }}</MarButton
+            ><MarButton
+              link
+              type="danger"
+              :icon="marIcon('delete')"
+              :disabled="busy || loading"
+              @click="act('revoke', row.id)"
+              >{{ t('marAgentModels.keyRevoke') }}</MarButton
+            ></template
+          ></template
+        ></MarTableColumn
+      >
+    </MarTable>
+  </section>
   <MarDialog
-    v-if="open"
-    v-model="open"
+    v-if="creating || secret"
+    :model-value="true"
+    :before-close="requestClose"
+    :show-close="!busy"
+    @update:model-value="reset"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
-    :title="t('marAgentModels.keyTitle')"
-    width="min(760px, calc(100vw - 32px))"
+    :title="t(creating ? 'marAgentModels.keyCreate' : 'marAgentModels.keyTitle')"
+    width="min(500px, calc(100vw - 32px))"
   >
     <template v-if="secret">
       <p>{{ t('marAgentModels.keyOnce') }}</p>
@@ -127,6 +205,7 @@ onBeforeUnmount(() => {
     <MarForm
       v-else-if="creating"
       ref="form"
+      :disabled="busy"
       :model="draft"
       :rules="rules"
       label-position="top"
@@ -154,52 +233,8 @@ onBeforeUnmount(() => {
         }}</MarCheckbox></MarFormItem
       >
       <p>{{ t('marAgentModels.userKeyHint') }}</p>
+      <p v-if="busy" role="status">{{ t('marAgentModels.keyCreating') }}</p>
     </MarForm>
-    <template v-else>
-      <MarButton :icon="marIcon('plus')" :loading="busy" @click="creating = true">{{
-        t('marAgentModels.keyCreate')
-      }}</MarButton>
-      <MarTable :data="keys" row-key="id" :aria-busy="busy">
-        <MarTableColumn prop="name" min-width="140" :label="t('marAgentModels.keyName')" />
-        <MarTableColumn min-width="160" :label="t('marAgentModels.keyPermissions')"
-          ><template #default="{ row }">{{
-            row.metadata.connectors?.includes('manage') ? t('marAgentModels.keyManage') : '—'
-          }}</template></MarTableColumn
-        >
-        <MarTableColumn min-width="150" :label="t('marAgentModels.keyExpiry')"
-          ><template #default="{ row }"
-            ><MarTag v-if="row.revokedAt !== null || expired(row)" type="info" effect="plain">{{
-              t(row.revokedAt !== null ? 'marAgentModels.keyRevoked' : 'marAgentModels.keyExpired')
-            }}</MarTag
-            ><template v-else>{{
-              row.expiresAt === null
-                ? t('marAgentModels.keyNever')
-                : managementDateTime(row.expiresAt)
-            }}</template></template
-          ></MarTableColumn
-        >
-        <MarTableColumn min-width="210" :label="t('marAgentModels.actions')"
-          ><template #default="{ row }"
-            ><template v-if="row.revokedAt === null && !expired(row)"
-              ><MarButton
-                link
-                :icon="marIcon('refresh')"
-                :disabled="busy"
-                @click="act('rotate', row.id)"
-                >{{ t('marAgentModels.keyRotate') }}</MarButton
-              ><MarButton
-                link
-                type="danger"
-                :icon="marIcon('delete')"
-                :disabled="busy"
-                @click="act('revoke', row.id)"
-                >{{ t('marAgentModels.keyRevoke') }}</MarButton
-              ></template
-            ></template
-          ></MarTableColumn
-        >
-      </MarTable>
-    </template>
     <template #footer
       ><MarButton v-if="creating" :disabled="busy" @click="reset">{{
         t('marAgentModels.cancel')
@@ -207,7 +242,25 @@ onBeforeUnmount(() => {
       ><MarButton v-if="creating" type="primary" :loading="busy" @click="act('create')">{{
         t('marAgentModels.keyCreate')
       }}</MarButton
-      ><MarButton v-else @click="open = false">{{ t('marAgentModels.close') }}</MarButton></template
+      ><MarButton v-else @click="reset">{{ t('marAgentModels.close') }}</MarButton></template
     >
   </MarDialog>
 </template>
+
+<style scoped>
+.user-api-keys {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.key-summary {
+  color: var(--mar-text-secondary);
+  margin: 0.5rem 0 1rem;
+}
+.mar-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+</style>

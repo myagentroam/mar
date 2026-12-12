@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
+import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
+import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -16,15 +19,17 @@ const props = defineProps<{
   writable: boolean;
 }>();
 const service = createConnectorManagementService(props.request);
+const titleId = useId();
 const rows = ref<readonly ConnectorOverride[]>([]);
 const loading = ref(false);
 const saving = ref<ReadonlySet<string>>(new Set());
 const targetKey = computed(() => `${props.target.nodeId}/${props.target.workspaceId ?? ''}`);
 let generation = 0;
+let disposed = false;
 let controller: AbortController | undefined;
 
 async function load(): Promise<void> {
-  if (!props.active) return;
+  if (!props.active || disposed) return;
   controller?.abort();
   const requestController = new AbortController();
   controller = requestController;
@@ -39,8 +44,10 @@ async function load(): Promise<void> {
       current === generation &&
       requestedTarget === targetKey.value &&
       !requestController.signal.aborted
-    )
+    ) {
+      rows.value = [];
       showMessage(errorMessage(error), 'error', error);
+    }
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -58,7 +65,7 @@ async function setMode(row: ConnectorOverride, mode: ConnectorOverride['mode']):
     });
     if (requestedTarget === targetKey.value && props.active) await load();
   } catch (error) {
-    if (requestedTarget === targetKey.value && props.active) {
+    if (!disposed && requestedTarget === targetKey.value && props.active) {
       showMessage(errorMessage(error), 'error', error);
       await load();
     }
@@ -80,9 +87,17 @@ watch(
   { immediate: true }
 );
 onBeforeUnmount(() => {
+  disposed = true;
   generation++;
   controller?.abort();
 });
+
+function effectiveStatus(row: ConnectorOverride) {
+  if (!row.enabled) return 'connectorAdministrativelyDisabled';
+  if (!row.effectiveEnabled) return 'disabled';
+  if (row.requiresTrust) return 'connectorTrustNeeded';
+  return row.shadowed ? 'connectorShadowed' : 'enabled';
+}
 
 function statusLabel(status: ConnectorOverride['syncStatus']): string {
   return translate(`marAgentModels.connectorSync.${status}`);
@@ -107,61 +122,69 @@ function rowLabel(row: ConnectorOverride): string {
 </script>
 
 <template>
-  <section v-if="active" class="connector-overrides" aria-labelledby="connector-overrides-title">
+  <section v-if="active" class="connector-overrides" :aria-labelledby="titleId">
     <header>
-      <h3 id="connector-overrides-title">{{ translate('marAgentModels.connectorOverrides') }}</h3>
-      <MarButton :disabled="loading" @click="load">{{
+      <h3 :id="titleId">{{ translate('marAgentModels.connectorOverrides') }}</h3>
+      <MarButton link :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
         translate('marAgentModels.refresh')
       }}</MarButton>
     </header>
-    <p class="connector-overrides-hint">{{ translate('marAgentModels.connectorOverridesHint') }}</p>
-    <div v-if="rows.length === 0 && !loading" class="connector-overrides-empty">
-      {{ translate('marAgentModels.connectorOverridesEmpty') }}
-    </div>
-    <div v-for="row in rows" :key="row.instanceId" class="connector-override-row">
-      <div class="connector-override-info">
-        <strong>{{ rowLabel(row) }}</strong>
-        <span
-          >{{ translate('marAgentModels.connectorEffective') }}:
-          {{
-            row.effectiveEnabled
-              ? translate('marAgentModels.enabled')
-              : translate('marAgentModels.disabled')
-          }}
-          · {{ sourceLabel(row.source) }}
-          <template v-if="row.mode !== 'INHERIT'"
-            >· {{ translate('marAgentModels.connectorOverridden') }}</template
-          ></span
-        >
-        <span
-          >{{ translate('marAgentModels.connectorSyncStatus') }}:
-          {{ statusLabel(row.syncStatus) }} ({{ row.installedVersion ?? '—' }} →
-          {{ row.targetVersion }})
-        </span>
-        <span v-if="row.conflictCode" class="connector-conflict">{{
-          translate('marAgentModels.connectorSourceConflict')
-        }}</span>
-      </div>
-      <MarTag v-if="!row.enabled" type="info" effect="plain">{{
-        translate('marAgentModels.connectorAdministrativelyDisabled')
-      }}</MarTag>
-      <MarSelect
-        :aria-label="rowLabel(row)"
-        :model-value="row.mode"
-        :disabled="!writable || !row.enabled || saving.has(row.instanceId)"
-        @update:model-value="setMode(row, $event)"
+    <MarTable :data="rows" row-key="instanceId" :aria-busy="loading">
+      <template v-if="loading" #loading
+        ><span role="progressbar" :aria-label="translate('common.loading')"
+          ><MarBusyIndicator class="mar-read-loading-indicator" /></span
+      ></template>
+      <MarTableColumn
+        min-width="170"
+        prop="packageId"
+        sortable
+        :label="translate('marAgentModels.connectorName')"
       >
-        <MarOption value="INHERIT" :label="translate('marAgentModels.connectorMode.INHERIT')" />
-        <MarOption value="ON" :label="translate('marAgentModels.connectorMode.ON')" />
-        <MarOption value="OFF" :label="translate('marAgentModels.connectorMode.OFF')" />
-      </MarSelect>
-    </div>
+        <template #default="{ row }">{{ rowLabel(row) }}</template>
+      </MarTableColumn>
+      <MarTableColumn min-width="145" :label="translate('marAgentModels.connectorEffective')">
+        <template #default="{ row }">
+          <MarTag :type="effectiveStatus(row) === 'enabled' ? 'success' : 'info'" effect="plain">{{
+            translate('marAgentModels.' + effectiveStatus(row))
+          }}</MarTag>
+          <div>
+            {{ sourceLabel(row.source)
+            }}<template v-if="row.mode !== 'INHERIT'">
+              · {{ translate('marAgentModels.connectorOverridden') }}</template
+            >
+          </div>
+        </template>
+      </MarTableColumn>
+      <MarTableColumn min-width="150" :label="translate('marAgentModels.connectorSyncStatus')">
+        <template #default="{ row }"
+          ><MarTag type="info" effect="plain">{{ statusLabel(row.syncStatus) }}</MarTag>
+          <div>{{ row.installedVersion ?? '—' }} → {{ row.targetVersion }}</div></template
+        >
+      </MarTableColumn>
+      <MarTableColumn min-width="124" :label="translate('marAgentModels.actions')">
+        <template #default="{ row }">
+          <MarSelect
+            :clear-icon="marIcon('clear-input')"
+            :suffix-icon="marIcon('chevron-down')"
+            :aria-label="rowLabel(row)"
+            :model-value="row.mode"
+            :disabled="!writable || !row.enabled || saving.has(row.instanceId)"
+            @update:model-value="setMode(row, $event)"
+          >
+            <MarOption value="INHERIT" :label="translate('marAgentModels.connectorMode.INHERIT')" />
+            <MarOption value="ON" :label="translate('marAgentModels.connectorMode.ON')" />
+            <MarOption value="OFF" :label="translate('marAgentModels.connectorMode.OFF')" />
+          </MarSelect> </template
+      ></MarTableColumn>
+    </MarTable>
   </section>
 </template>
 
 <style scoped>
 .connector-overrides {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 0.6rem;
   border-top: 1px solid var(--mar-border-default);
   padding-top: 0.75rem;
@@ -175,33 +198,5 @@ function rowLabel(row: ConnectorOverride): string {
 .connector-overrides h3 {
   font-size: var(--mar-font-size-title);
   margin: 0;
-}
-.connector-overrides-hint,
-.connector-overrides-empty {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  margin: 0;
-}
-.connector-override-row {
-  align-items: center;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  justify-content: space-between;
-  padding: 0.5rem 0;
-}
-.connector-override-info {
-  overflow-wrap: anywhere;
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-}
-.connector-override-info span {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-}
-.connector-override-info .connector-conflict {
-  color: var(--mar-color-warning-text);
 }
 </style>

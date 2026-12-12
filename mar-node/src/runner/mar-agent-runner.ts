@@ -217,6 +217,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       models: models.map((model, index) => ({
         id: model.id,
         label: model.name,
+        upstreamModelId: model.modelId,
         supportedEfforts: [...model.reasoningEfforts],
         subagentModel: model.subagentModel === true,
         contextGcMode: resolveMarAgentRuntimeContextGcMode(model.contextGcMode),
@@ -481,6 +482,9 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
               ...(executionConfiguration?.modelId === undefined
                 ? {}
                 : { modelId: executionConfiguration.modelId }),
+              ...(executionConfiguration?.upstreamModelId === undefined
+                ? {}
+                : { upstreamModelId: executionConfiguration.upstreamModelId }),
               ...(executionConfiguration?.reasoningEffort === undefined
                 ? {}
                 : { effort: executionConfiguration.reasoningEffort })

@@ -960,6 +960,8 @@ export function createSessionExecutionFactory(ports: {
               promptVersion: MAR_AGENT_PROMPT_VERSION,
               promptHash: createHash('sha256').update(initialSystemPrompt).digest('hex'),
               modelId: selectedModel.id,
+              // Shared homes can span hosts whose configuration IDs differ.
+              upstreamModelId: selectedModel.modelId,
               modelName: selectedModel.name,
               reasoningEffort,
               contextWindowTokens: selectedModel.contextWindowTokens,

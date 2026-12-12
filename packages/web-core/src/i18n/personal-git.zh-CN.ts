@@ -58,8 +58,6 @@ export const personalGitZhCN = {
   passphraseInvalid: '请输入有效的私钥口令。',
   workspaceTitle: '工作区 Git 配置',
   includeParent: '使用父级 Git 仓库',
-  includeParentHint: '启用后，Git 查看与还原包含工作区外文件，文件浏览和工作目录不变。',
   preserve: '不覆盖 Git 参数',
-  preserveHint: '勾选后，新终端和 Agent 执行沿用现有 Git 配置。',
   offline: '请连接 Node 后读取或修改此设置。'
 };

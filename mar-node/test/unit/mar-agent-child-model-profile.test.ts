@@ -178,6 +178,14 @@ describe('MAR Agent child model profile', () => {
       marAgent: { available: true }
     });
     expect(profile).toBeDefined();
+    const extended = { ...profile, models: [{ ...profile!.models[0], futureField: true }] };
+    const [candidate] = runnerProfileSchema.parse(extended).models;
+    expect(candidate?.upstreamModelId).toBe('model');
+    expect(candidate).not.toHaveProperty('futureField');
+    expect(
+      runnerProfileSchema.safeParse({ ...profile, models: [{ ...candidate, upstreamModelId: '' }] })
+        .success
+    ).toBe(false);
     expect(
       runnerProfileSchema.parse(profile).models.map(({ id, subagentModel, contextGcMode }) => ({
         id,

@@ -4,7 +4,7 @@ import { nextTick, watch, type Ref } from 'vue';
 import type { RunnerDefaultConfiguration, RunnerProfile, Session } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
 import { defaultEffortForModel } from './runner-profile-service.js';
-import { runnerModelCandidates } from '../util/runner-presentation.js';
+import { resolveRunnerModel, runnerModelCandidates } from '../util/runner-presentation.js';
 
 interface RunnerProfileDomain {
   load(
@@ -180,10 +180,9 @@ export function createWorkbenchComposerController(options: {
       return;
     const profile = options.profiles.value.find((candidate) => candidate.runner === session.runner);
     const candidates = runnerModelCandidates(profile, session);
-    if (candidates.length === 0 || candidates.some((candidate) => candidate.id === session.modelId))
-      return;
-    const firstModel = candidates[0]!;
-    options.setModel(firstModel.id, defaultEffortForModel(firstModel));
+    const replacement = resolveRunnerModel(candidates, session.modelId, session.upstreamModelId);
+    if (!replacement || replacement.id === session.modelId) return;
+    options.setModel(replacement.id, defaultEffortForModel(replacement));
     repairingSessionId = session.id;
     try {
       await update();

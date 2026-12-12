@@ -71,6 +71,18 @@ describe('MAR Auto session boundaries', () => {
     expect(f.internals.runtime.getAgentSession(full.session.id)?.access).toBe('auto');
   });
 
+  it('keeps the upstream hint only for the current executed configuration', async () => {
+    const f = await fixture();
+    const { session } = await f.create();
+    const runtime = f.internals.runtime;
+    runtime.recordExecutionModel(session.id, 'model-1', 'upstream');
+    runtime.updateAgentSessionConfiguration({ sessionId: session.id, effort: 'high' });
+    expect(runtime.getAgentSession(session.id)?.upstreamModelId).toBe('upstream');
+    runtime.updateAgentSessionConfiguration({ sessionId: session.id, modelId: 'model-2' });
+    runtime.recordExecutionModel(session.id, 'model-1', 'late');
+    expect(runtime.getAgentSession(session.id)?.upstreamModelId).toBeUndefined();
+  });
+
   it('preserves saved mode on resume and keeps missing legacy mode as Full access', async () => {
     const f = await fixture();
     const { session } = await f.create('auto');

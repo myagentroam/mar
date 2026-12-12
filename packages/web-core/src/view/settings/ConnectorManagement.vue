@@ -13,7 +13,8 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
-import { vMarLoading } from '@myagentroam/mar-ui/loading';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
+import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -38,9 +39,11 @@ const props = defineProps<{
   writable: boolean;
   ownership?: (() => ResourceOwnership | undefined) | undefined;
   ownershipContext?: Readonly<Record<string, unknown>> | undefined;
-  validateOwnership?: (() => Promise<boolean>) | undefined;
+  ownershipRules?: FormRules | undefined;
+  prepareOwnership?: (() => Promise<void>) | undefined;
   ownershipLabel?: ((ownership: ResourceOwnership) => string) | undefined;
 }>();
+// The list owns manageable instances. The catalog supplies creation choices and editor schemas only.
 const service = createConnectorManagementService(props.request);
 const credentialService = createCodexCredentialManagementService(props.request);
 const catalog = ref<readonly ConnectorTemplate[]>([]);
@@ -50,11 +53,21 @@ const loading = ref(false);
 const ready = ref(false);
 const saving = ref(false);
 const dialog = ref(false);
+const builtIns = computed(() => catalog.value.filter((item) => !item.custom));
 const selectedTemplate = ref<ConnectorTemplate>();
+const customChoice = ':custom';
+const installing = computed(() => draft.kind === customChoice);
+const duplicate = computed(
+  () =>
+    !editing.value &&
+    instances.value.some((instance) => instance.packageId === draft.kind && selectedOwner(instance))
+);
 const editing = ref<ConnectorInstance>();
 const form = ref<FormInstance>();
 const details = ref<ConnectorInstance>();
 const draft = reactive({
+  kind: '',
+  file: undefined as File | undefined,
   enabled: true,
   defaultEnabled: true,
   config: {} as Record<string, string | boolean | null>
@@ -62,35 +75,42 @@ const draft = reactive({
 let sequence = 0;
 const trust = ref(false);
 const documentationAvailable = useDocumentationAvailability();
-const filePicker = ref<HTMLInputElement>();
+const packagePicker = ref<HTMLInputElement>();
+const updatePicker = ref<HTMLInputElement>();
 const uploading = ref(false);
-let uploadTarget: { instanceId: string } | { organizationId?: number } | undefined;
+let updateId: string | undefined;
 let listSequence = 0;
 let disposed = false;
-async function chooseZip(instance?: ConnectorInstance) {
-  if (!props.writable || uploading.value) return;
-  if (!instance && props.validateOwnership && !(await props.validateOwnership())) return;
-  const owner = instance ? undefined : props.ownership?.();
-  uploadTarget = instance
-    ? { instanceId: instance.id }
-    : owner?.ownerType === 'ORGANIZATION'
-      ? { organizationId: owner.ownerOrganizationId }
-      : {};
-  filePicker.value?.click();
+function chooseUpdate(id: string) {
+  updateId = id;
+  updatePicker.value?.click();
 }
-async function publish() {
-  const file = filePicker.value?.files?.[0];
-  const target = uploadTarget;
-  uploadTarget = undefined;
-  if (filePicker.value) filePicker.value.value = '';
-  if (!target || !file || !props.writable || uploading.value) return;
-  if (file.size > 2097152) {
-    showMessage(translate('marAgentModels.connectorUploadHint'), 'error');
+function packageError(file: File | undefined) {
+  if (!file) return translate('marAgentModels.connectorRequired');
+  if (!file.name.toLowerCase().endsWith('.zip') || file.size > 2 * 1024 * 1024 || file.size === 0)
+    return translate('marAgentModels.connectorUploadHint');
+}
+function selectPackage() {
+  const picker = packagePicker.value;
+  if (!picker) return;
+  draft.file = picker.files?.[0];
+  picker.value = '';
+  void form.value?.validateField('file').catch(() => false);
+}
+async function publishUpdate() {
+  const file = updatePicker.value?.files?.[0];
+  const instanceId = updateId;
+  updateId = undefined;
+  if (updatePicker.value) updatePicker.value.value = '';
+  if (!instanceId || !file || !props.writable || uploading.value) return;
+  const message = packageError(file);
+  if (message) {
+    showMessage(message, 'error');
     return;
   }
   uploading.value = true;
   try {
-    await service.upload(file, target);
+    await service.upload(file, { instanceId });
     if (!disposed) {
       showMessage(translate('marAgentModels.connectorUploaded'), 'success');
       await load();
@@ -107,7 +127,7 @@ const codexCredentials = computed(() =>
 const configSchema = computed(() => selectedTemplate.value?.configSchema);
 const formModel = computed(() => ({
   ...draft,
-  config: draft.config
+  ...props.ownershipContext
 }));
 const requiredFields = computed(() => {
   const branch = configSchema.value?.oneOf?.[branchIndex.value];
@@ -129,6 +149,19 @@ const activeFields = computed(() =>
       {}
   )
 );
+// Custom packages report both binding aliases and field names. Only a write-only field
+// can retain a missing value; a binding may share its name with an unrelated public option.
+function savedFields(instance: ConnectorInstance, template: ConnectorTemplate | undefined) {
+  if (template?.custom) {
+    const fields = template.configSchema?.properties ?? {};
+    return Object.fromEntries(
+      Object.entries(instance.configured).filter(([key]) => fields[key]?.writeOnly)
+    );
+  }
+  const { proxy, ...fields } = instance.configured;
+  if (proxy) fields.socks5Url = true;
+  return fields;
+}
 const configuredFields = computed<Readonly<Record<string, boolean>>>(() => {
   if (editing.value === undefined) return {};
   const branch = configSchema.value?.oneOf?.[branchIndex.value];
@@ -136,17 +169,32 @@ const configuredFields = computed<Readonly<Record<string, boolean>>>(() => {
     ([name, field]) => field.const === undefined || editing.value?.config[name] === field.const
   );
   if (!matchesStoredBranch) return {};
-  const configured = { ...editing.value.configured };
-  if (draft.config.provider === 'BYTED_ARK' && draft.config.url !== editing.value.config.url)
+  const configured = savedFields(editing.value, selectedTemplate.value);
+  if (
+    editing.value.packageId === 'imagegen' &&
+    draft.config.provider === 'BYTED_ARK' &&
+    draft.config.url !== editing.value.config.url
+  )
     delete configured.apiKey;
   return configured;
 });
-function isFieldConfigured(key: string): boolean {
-  if (configuredFields.value[key] === true) return true;
-  return key === 'socks5Url' && configuredFields.value.proxy === true;
-}
 const rules = computed<FormRules>(() => {
-  const result: FormRules = {};
+  const result: FormRules = {
+    ...props.ownershipRules,
+    kind: [
+      { required: true, message: translate('marAgentModels.connectorRequired'), trigger: 'change' }
+    ],
+    file: [
+      {
+        validator: (_rule, _value, callback) => {
+          const error = packageError(draft.file);
+          if (error) callback(new Error(error));
+          else callback();
+        },
+        trigger: 'change'
+      }
+    ]
+  };
   for (const [key, field] of activeFields.value) {
     if (field.const !== undefined || field.type !== 'string') continue;
     result[`config.${key}`] = [
@@ -154,7 +202,8 @@ const rules = computed<FormRules>(() => {
         validator: (_rule, value, callback) => {
           const current = typeof value === 'string' ? value : '';
           const required = requiredFields.value.has(key);
-          const keepConfigured = editing.value !== undefined && isFieldConfigured(key);
+          const keepConfigured =
+            field.writeOnly && configuredFields.value[key] === true && !current.length;
           if (required && current.trim().length === 0 && (!keepConfigured || value === null))
             return callback(new Error(translate('marAgentModels.connectorRequired')));
           if (
@@ -194,26 +243,67 @@ async function load(): Promise<void> {
     instances.value = configured;
     ready.value = true;
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
+    if (requestId === listSequence) {
+      instances.value = [];
+      catalog.value = [];
+      ready.value = false;
+      showMessage(errorMessage(error), 'error', error);
+    }
   } finally {
     if (requestId === listSequence) loading.value = false;
   }
 }
 
 function clearDraft(): void {
+  draft.kind = '';
+  draft.file = undefined;
+  credentials.value = [];
+  selectedTemplate.value = undefined;
   trust.value = false;
   draft.enabled = true;
   draft.defaultEnabled = true;
   draft.config = {};
 }
 
-async function open(template: ConnectorTemplate, instance?: ConnectorInstance): Promise<void> {
+async function startCreate() {
+  const current = ++sequence;
+  if (props.prepareOwnership) await props.prepareOwnership();
+  if (current !== sequence || !props.writable) return;
+  clearDraft();
+  dialog.value = true;
+}
+function selectType(kind: string) {
+  const template = builtIns.value.find((item) => item.id === kind);
+  clearDraft();
+  form.value?.clearValidate();
+  draft.kind = kind;
+  if (template) open(template);
+  else sequence++;
+}
+// An owner switch is not a new template: retain public options, but never transfer
+// typed secrets, proxies or a selected credential into a different ownership scope.
+watch(
+  () => {
+    const owner = props.ownershipContext;
+    return owner?.['ownerType'] === 'ORGANIZATION'
+      ? `org:${owner['ownerOrganizationId']}`
+      : `user:${owner?.['ownerUserId']}`;
+  },
+  () => {
+    if (!dialog.value || editing.value || !selectedTemplate.value) return;
+    for (const [key, field] of activeFields.value) {
+      if (field.writeOnly || field.format === 'codex-credential') {
+        delete draft.config[key];
+        form.value?.clearValidate(`config.${key}`);
+      }
+    }
+  }
+);
+function open(template: ConnectorTemplate, instance?: ConnectorInstance): void {
   const current = ++sequence;
   selectedTemplate.value = template;
   editing.value = instance;
   closeDetails();
-  clearDraft();
-  if (current !== sequence) return;
   if (instance) {
     draft.enabled = instance.enabled;
     draft.defaultEnabled = instance.defaultEnabled;
@@ -238,7 +328,7 @@ async function open(template: ConnectorTemplate, instance?: ConnectorInstance): 
 
 async function save(): Promise<void> {
   const template = selectedTemplate.value;
-  if (template === undefined || !props.writable || saving.value) return;
+  if (!props.writable || saving.value || duplicate.value) return;
   // Validation and network writes may outlive their dialog. Never borrow another editor's identity.
   const current = sequence;
   const instance = editing.value;
@@ -246,14 +336,34 @@ async function save(): Promise<void> {
   saving.value = true;
   try {
     if (!(await form.value?.validate().catch(() => false)) || !active()) return;
-    if (
-      instance === undefined &&
-      props.validateOwnership !== undefined &&
-      !(await props.validateOwnership())
-    )
-      return;
-    if (!active()) return;
+    if (duplicate.value) return;
     const ownership = instance === undefined ? props.ownership?.() : undefined;
+    if (installing.value && draft.file) {
+      const upload = await service.upload(
+        draft.file,
+        ownership?.ownerType === 'ORGANIZATION'
+          ? { organizationId: ownership.ownerOrganizationId }
+          : {}
+      );
+      if (disposed) return;
+      // Installation already committed. Never submit it again if configuration is cancelled or reload fails.
+      const continueEditing = active();
+      if (continueEditing) dialog.value = false;
+      const next = sequence;
+      showMessage(translate('marAgentModels.connectorUploaded'), 'success');
+      await load();
+      if (!continueEditing || next !== sequence || !props.writable || details.value) return;
+      const created = instances.value.find((item) => item.id === upload.instanceId);
+      const installed = created && templateFor(created);
+      // A concurrent publish can replace code without changing the instance ID.
+      if (installed && installed.version !== upload.version) {
+        showMessage(translate('marAgentModels.connectorVersionChanged'), 'warning');
+        return;
+      }
+      if (created && installed && !created.unavailable) open(installed, created);
+      return;
+    }
+    if (!template) return;
     const config: Record<string, string | boolean | null> = {};
     for (const [key, field] of activeFields.value) {
       if (field.const !== undefined) config[key] = field.const;
@@ -309,15 +419,19 @@ async function remove(instance: ConnectorInstance): Promise<void> {
       translate('marAgentModels.remove'),
       { icon: marIcon('warning'), type: 'warning' }
     );
+    if (disposed || !props.writable) return;
     await service.remove(instance.id, instance.revision);
-    await load();
+    if (!disposed) await load();
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') showMessage(errorMessage(error), 'error', error);
+    if (!disposed && error !== 'cancel' && error !== 'close')
+      showMessage(errorMessage(error), 'error', error);
   }
 }
 
 function templateFor(instance: ConnectorInstance): ConnectorTemplate | undefined {
-  return catalog.value.find((item) => item.id === instance.packageId);
+  return catalog.value.find((item) =>
+    item.custom ? item.custom.instanceId === instance.id : item.id === instance.packageId
+  );
 }
 
 function templateName(template: ConnectorTemplate | undefined) {
@@ -336,16 +450,29 @@ function selectedOwner(instance: ConnectorInstance) {
       context['ownerUserId'] === instance.ownership.ownerUserId)
   );
 }
-const rows = computed(() => {
-  const owned = instances.value.filter(selectedOwner);
-  const available = catalog.value.filter(
-    (template) => !template.custom && !owned.some((item) => item.packageId === template.id)
+function ownerLabel(instance: ConnectorInstance) {
+  const owner = instance.ownership;
+  return (
+    props.ownershipLabel?.(owner) ??
+    (owner.ownerType === 'PERSONAL'
+      ? translate('marAgentModels.connectorOwnerPersonal')
+      : translate('marAgentModels.connectorOwnerOrganization', {
+          value0: owner.ownerOrganizationId
+        }))
   );
-  return [
-    ...owned.map((instance) => ({ id: instance.id, instance, template: templateFor(instance) })),
-    ...available.map((template) => ({ id: template.id, template, instance: undefined }))
-  ];
-});
+}
+const rows = computed(() =>
+  instances.value.map((instance) => {
+    const template = templateFor(instance);
+    return {
+      id: instance.id,
+      instance,
+      template,
+      name: templateName(template) ?? instance.packageId,
+      owner: ownerLabel(instance)
+    };
+  })
+);
 function configType(instance?: ConnectorInstance) {
   const config = instance?.config;
   const value = config?.provider === 'OPENAI' ? `OPENAI_${config.authType}` : config?.provider;
@@ -353,8 +480,7 @@ function configType(instance?: ConnectorInstance) {
     ? translate(`connectors.options.${value}`)
     : '—';
 }
-function status(instance?: ConnectorInstance) {
-  if (!instance) return 'marAgentModels.connectorUnconfigured';
+function status(instance: ConnectorInstance) {
   if (instance.unavailable) return 'marAgentModels.connectorUnavailable';
   if (instance.pendingConfiguration) return 'marAgentModels.connectorPending';
   if (instance.requiresTrust) return 'marAgentModels.connectorTrustNeeded';
@@ -365,22 +491,27 @@ function closeDetails() {
 }
 function fieldName(key: string) {
   const template = details.value && templateFor(details.value);
-  if (!template || template.custom) return key;
+  if (!template) return key;
   const schema = template.configSchema;
   const field =
     schema?.properties?.[key] ??
     schema?.oneOf?.find((branch) => branch.properties[key])?.properties[key];
-  return field ? translate(field['x-labelKey']) : key;
+  if (!field) return key;
+  return template.custom ? field['x-labelKey'] : translate(field['x-labelKey']);
 }
+const detailSecrets = computed(() => {
+  const instance = details.value;
+  if (!instance) return [];
+  const fields = savedFields(instance, templateFor(instance));
+  return Object.keys(fields).filter((key) => fields[key]);
+});
 watch(
   dialog,
   (open) => {
     if (!open) {
       sequence++;
       saving.value = false;
-      selectedTemplate.value = undefined;
       editing.value = undefined;
-      credentials.value = [];
       clearDraft();
     }
   },
@@ -396,53 +527,75 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="connector-management" v-mar-loading="loading">
-    <slot name="owner-picker" />
+  <section class="connector-management">
     <div class="mar-table-actions">
       <input
         type="file"
         hidden
-        ref="filePicker"
+        ref="updatePicker"
         accept=".zip,application/zip"
-        :aria-label="translate('marAgentModels.connectorUpload')"
-        @change="publish"
+        :aria-label="translate('marAgentModels.connectorUpdate')"
+        @change="publishUpdate"
       />
       <MarButton
         v-if="writable"
         type="primary"
-        :loading="uploading"
-        :icon="marIcon('upload')"
-        @click="chooseZip()"
-        >{{ translate('marAgentModels.connectorUpload') }}</MarButton
-      >
-      <MarLink
-        v-if="documentationAvailable"
-        :icon="marIcon('link')"
-        :href="localizedDocsPath(i18n.global.locale.value, 'runners/mar-agent')"
-        target="_blank"
-        rel="noopener noreferrer"
-        >{{ translate('marAgentModels.connectorGuide') }}</MarLink
+        :disabled="!ready || loading || uploading"
+        :icon="marIcon('plus')"
+        @click="startCreate"
+        >{{ translate('marAgentModels.connectorNew') }}</MarButton
       >
       <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
         translate('marAgentModels.refresh')
       }}</MarButton>
     </div>
-    <MarTable v-if="ready" :data="rows" row-key="id">
-      <MarTableColumn min-width="165" :label="translate('marAgentModels.connectorName')">
+    <MarTable
+      :data="rows"
+      row-key="id"
+      class="clickable-rows"
+      :aria-busy="loading"
+      @row-click="details = $event.instance"
+    >
+      <template v-if="loading" #loading
+        ><span role="progressbar" :aria-label="translate('common.loading')"
+          ><MarBusyIndicator class="mar-read-loading-indicator" /></span
+      ></template>
+      <template v-if="ready && writable" #empty>{{
+        translate('marAgentModels.connectorEmpty')
+      }}</template>
+      <MarTableColumn
+        min-width="170"
+        prop="name"
+        sortable
+        :label="translate('marAgentModels.connectorName')"
+      >
         <template #default="{ row }"
-          ><span class="connector-template-row"
-            >{{ templateName(row.template) ?? row.instance?.packageId }} {{ row.template?.version
-            }}<template v-if="row.template?.custom">
-              · {{ row.template.custom.sourceId }}</template
-            ></span
-          ></template
+          ><MarButton link @click="details = row.instance">{{ row.name }}</MarButton>
+          <div v-if="row.template?.custom">
+            {{ row.template.custom.sourceId }}
+          </div></template
         >
       </MarTableColumn>
-      <MarTableColumn min-width="140" :label="translate('marAgentModels.connectorCapabilities')"
+      <MarTableColumn min-width="96" :label="translate('marAgentModels.connectorVersion')"
+        ><template #default="{ row }">{{ row.template?.version ?? '—' }}</template></MarTableColumn
+      >
+      <MarTableColumn min-width="95" :label="translate('marAgentModels.connectorType')"
         ><template #default="{ row }">{{
-          row.template?.capabilities.join(' · ') ?? '—'
+          row.template
+            ? translate(
+                row.template.custom
+                  ? 'marAgentModels.connectorCustomType'
+                  : 'marAgentModels.connectorBuiltIn'
+              )
+            : '—'
         }}</template></MarTableColumn
       >
+      <MarTableColumn
+        min-width="145"
+        prop="owner"
+        sortable
+        :label="translate('marAgentModels.connectorOwnership')"
+      />
       <MarTableColumn
         min-width="175"
         :label="translate('marAgentModels.connectorConfigurationType')"
@@ -468,53 +621,39 @@ onBeforeUnmount(() => {
         "
       >
         <template #default="{ row }"
-          ><MarTag
-            v-if="row.instance"
-            :type="row.instance[key] ? 'success' : 'info'"
-            effect="plain"
-            >{{
-              translate(row.instance[key] ? 'marAgentModels.enabled' : 'marAgentModels.disabled')
-            }}</MarTag
-          ><template v-else>—</template></template
+          ><MarTag :type="row.instance[key] ? 'success' : 'info'" effect="plain">{{
+            translate(row.instance[key] ? 'marAgentModels.enabled' : 'marAgentModels.disabled')
+          }}</MarTag></template
         >
       </MarTableColumn>
-      <MarTableColumn min-width="490" :label="translate('marAgentModels.actions')">
+      <MarTableColumn
+        :min-width="catalog.some((item) => item.custom) ? 340 : 220"
+        :label="translate('marAgentModels.actions')"
+      >
         <template #default="{ row }">
-          <template v-if="row.instance">
-            <MarButton link :icon="marIcon('info')" @click="details = row.instance">{{
-              translate('marAgentModels.details')
-            }}</MarButton>
-            <MarButton
-              v-if="writable && row.template && !row.instance.unavailable"
-              link
-              :icon="marIcon('edit')"
-              @click="open(row.template, row.instance)"
-              >{{ translate('marAgentModels.edit') }}</MarButton
-            >
-            <MarButton
-              v-if="writable && row.template?.custom"
-              link
-              :disabled="uploading"
-              :icon="marIcon('upload')"
-              @click="chooseZip(row.instance)"
-              >{{ translate('marAgentModels.connectorUpdate') }}</MarButton
-            >
-            <slot name="actions" :instance="row.instance" :template="row.template" />
-            <MarButton
-              v-if="writable"
-              link
-              :icon="marIcon('delete')"
-              type="danger"
-              @click="remove(row.instance)"
-              >{{ translate('marAgentModels.remove') }}</MarButton
-            >
-          </template>
           <MarButton
-            v-else-if="writable"
+            v-if="writable && row.template && !row.instance.unavailable"
             link
-            :icon="marIcon('plus')"
-            @click="open(row.template)"
-            >{{ translate('marAgentModels.connectorConfigure') }}</MarButton
+            :icon="marIcon('edit')"
+            @click="open(row.template, row.instance)"
+            >{{ translate('marAgentModels.edit') }}</MarButton
+          >
+          <MarButton
+            v-if="writable && row.template?.custom"
+            link
+            :disabled="uploading"
+            :icon="marIcon('upload')"
+            @click="chooseUpdate(row.id)"
+            >{{ translate('marAgentModels.connectorUpdate') }}</MarButton
+          >
+          <slot name="actions" :instance="row.instance" :template="row.template" />
+          <MarButton
+            v-if="writable"
+            link
+            :icon="marIcon('delete')"
+            type="danger"
+            @click="remove(row.instance)"
+            >{{ translate('marAgentModels.remove') }}</MarButton
           >
         </template>
       </MarTableColumn>
@@ -527,55 +666,120 @@ onBeforeUnmount(() => {
     v-if="dialog"
     v-model="dialog"
     :title="
-      translate(editing ? 'marAgentModels.connectorEdit' : 'marAgentModels.connectorConfigure')
+      translate(editing ? 'marAgentModels.connectorEdit' : 'marAgentModels.connectorNewTitle')
     "
     width="min(620px, calc(100vw - 32px))"
   >
     <MarForm
       @submit.prevent="save"
       ref="form"
+      :disabled="saving || !writable"
       :model="formModel"
       :rules="rules"
       label-position="top"
     >
-      <MarFormItem :label="translate('marAgentModels.connectorAllowed')">
-        <MarSwitch v-model="draft.enabled" :disabled="!writable" />
-      </MarFormItem>
-      <p>
-        {{
-          translate(
-            selectedTemplate?.custom
-              ? 'marAgentModels.connectorCustomHint'
-              : 'marAgentModels.connectorSwitchHint'
-          )
-        }}
-      </p>
-      <MarCheckbox v-if="editing?.requiresTrust" v-model="trust">{{
-        translate('marAgentModels.connectorTrust', { value0: selectedTemplate?.version ?? '' })
-      }}</MarCheckbox>
-      <MarFormItem
-        v-if="!selectedTemplate?.custom"
-        :label="translate('marAgentModels.connectorDefaultEnabled')"
-      >
-        <MarSwitch v-model="draft.defaultEnabled" :disabled="!writable" />
-      </MarFormItem>
-      <ConnectorConfigEditor
-        v-if="configSchema"
-        v-model="draft.config"
-        :schema="configSchema"
-        :custom="!!selectedTemplate?.custom"
-        :configured="configuredFields"
-        :required-fields="[...requiredFields]"
-        :credentials="codexCredentials"
-        :disabled="!writable"
-        @branch-change="form?.clearValidate()"
-      />
-    </MarForm>
+      <template v-if="!editing">
+        <MarFormItem prop="kind" :label="translate('marAgentModels.connectorKind')">
+          <MarSelect
+            :model-value="draft.kind"
+            :placeholder="translate('marAgentModels.connectorKindPlaceholder')"
+            :disabled="saving || !writable"
+            :clear-icon="marIcon('clear-input')"
+            :suffix-icon="marIcon('chevron-down')"
+            @update:model-value="selectType"
+          >
+            <MarOption
+              v-for="item in builtIns"
+              :key="item.id"
+              :label="translate(item.name)"
+              :value="item.id"
+            />
+            <MarOption :value="customChoice" :label="translate('marAgentModels.connectorCustom')" />
+          </MarSelect>
+          <MarLink
+            v-if="installing && documentationAvailable"
+            :icon="marIcon('link')"
+            :href="
+              localizedDocsPath(
+                i18n.global.locale.value,
+                'runners/mar-agent#custom-connector-development'
+              )
+            "
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ translate('marAgentModels.connectorGuide') }}</MarLink
+          >
+        </MarFormItem>
+        <slot name="owner-picker" />
+        <p v-if="duplicate" role="alert">{{ translate('marAgentModels.connectorDuplicate') }}</p>
+        <MarFormItem
+          v-if="installing"
+          prop="file"
+          :label="translate('marAgentModels.connectorPackage')"
+        >
+          <input
+            type="file"
+            hidden
+            ref="packagePicker"
+            accept=".zip,application/zip"
+            @change="selectPackage"
+          />
+          <MarButton
+            :icon="marIcon('upload')"
+            :disabled="saving || !writable"
+            @click="packagePicker?.click()"
+            >{{ translate('marAgentModels.connectorChoose') }}</MarButton
+          >
+          <span class="package-name">{{ draft.file?.name }}</span>
+          <div class="package-format">{{ translate('marAgentModels.connectorUploadHint') }}</div>
+        </MarFormItem>
+      </template>
+      <template v-if="selectedTemplate && !duplicate">
+        <MarFormItem :label="translate('marAgentModels.connectorAllowed')">
+          <MarSwitch v-model="draft.enabled" :disabled="saving || !writable" />
+        </MarFormItem>
+        <p>
+          {{
+            translate(
+              selectedTemplate?.custom
+                ? 'marAgentModels.connectorCustomHint'
+                : 'marAgentModels.connectorSwitchHint'
+            )
+          }}
+        </p>
+        <MarCheckbox v-if="editing?.requiresTrust" v-model="trust">{{
+          translate('marAgentModels.connectorTrust', { value0: selectedTemplate?.version ?? '' })
+        }}</MarCheckbox>
+        <MarFormItem
+          v-if="!selectedTemplate?.custom"
+          :label="translate('marAgentModels.connectorDefaultEnabled')"
+        >
+          <MarSwitch v-model="draft.defaultEnabled" :disabled="saving || !writable" />
+        </MarFormItem>
+        <ConnectorConfigEditor
+          v-if="configSchema"
+          v-model="draft.config"
+          :schema="configSchema"
+          :custom="!!selectedTemplate?.custom"
+          :configured="configuredFields"
+          :required-fields="[...requiredFields]"
+          :credentials="codexCredentials"
+          :disabled="saving || !writable"
+          @branch-change="form?.clearValidate()"
+        /> </template
+    ></MarForm>
     <template #footer>
       <MarButton @click="dialog = false">{{ translate('marAgentModels.cancel') }}</MarButton>
-      <MarButton v-if="writable" type="primary" :loading="saving" @click="save">{{
-        translate('marAgentModels.save')
-      }}</MarButton>
+      <MarButton
+        v-if="writable"
+        type="primary"
+        :disabled="duplicate"
+        :loading="saving"
+        @click="save"
+        >{{
+          translate(editing ? 'marAgentModels.save' : 'marAgentModels.connectorCreate')
+        }}</MarButton
+      >
     </template>
   </MarDialog>
   <MarDialog
@@ -584,7 +788,7 @@ onBeforeUnmount(() => {
     v-if="details"
     :model-value="true"
     :title="translate('marAgentModels.connectorDetails')"
-    width="min(620px, calc(100vw - 32px))"
+    width="min(720px, calc(100vw - 32px))"
     @update:model-value="closeDetails"
   >
     <MarDescriptions :column="1">
@@ -600,7 +804,13 @@ onBeforeUnmount(() => {
         templateName(templateFor(details)) ?? details.packageId
       }}</MarDescriptionsItem>
       <MarDescriptionsItem :label="translate('marAgentModels.connectorOwnership')">{{
-        ownershipLabel?.(details.ownership) ?? translate('marAgentModels.connectorOwnerPersonal')
+        ownerLabel(details)
+      }}</MarDescriptionsItem>
+      <MarDescriptionsItem :label="translate('marAgentModels.connectorVersion')">{{
+        templateFor(details)?.version ?? '—'
+      }}</MarDescriptionsItem>
+      <MarDescriptionsItem :label="translate('marAgentModels.connectorCapabilities')">{{
+        templateFor(details)?.capabilities.join(' · ') ?? '—'
       }}</MarDescriptionsItem>
       <MarDescriptionsItem :label="translate('marAgentModels.connectorDefaultEnabled')">{{
         details.defaultEnabled
@@ -614,13 +824,15 @@ onBeforeUnmount(() => {
       >
         {{ value }}
       </MarDescriptionsItem>
-      <MarDescriptionsItem
-        v-for="key in Object.keys(details.configured).filter((k) => details?.configured[k])"
-        :key="key"
-        :label="fieldName(key === 'proxy' ? 'socks5Url' : key)"
-        >{{ translate('marAgentModels.connectorSecretConfigured') }}</MarDescriptionsItem
-      >
+      <MarDescriptionsItem v-for="key in detailSecrets" :key="key" :label="fieldName(key)">{{
+        translate('marAgentModels.connectorSecretConfigured')
+      }}</MarDescriptionsItem>
     </MarDescriptions>
+    <template #footer
+      ><MarButton @click="closeDetails">{{
+        translate('marAgentModels.close')
+      }}</MarButton></template
+    >
   </MarDialog>
 </template>
 
@@ -636,5 +848,13 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+.package-name {
+  margin-inline-start: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.package-format {
+  width: 100%;
+  color: var(--mar-text-secondary);
 }
 </style>

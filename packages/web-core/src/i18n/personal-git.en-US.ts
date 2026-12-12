@@ -59,9 +59,6 @@ export const personalGitEnUS = {
   passphraseInvalid: 'Enter a valid private key passphrase.',
   workspaceTitle: 'Workspace Git configuration',
   includeParent: 'Use parent Git repository',
-  includeParentHint:
-    'When enabled, Git views and restores include files outside this workspace. File browsing and working directories stay unchanged.',
   preserve: 'Do not override Git parameters',
-  preserveHint: 'When checked, new terminals and Agent runs keep existing Git settings.',
   offline: 'Connect the Node to read or change this setting.'
 };

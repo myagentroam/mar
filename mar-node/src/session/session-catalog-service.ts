@@ -827,6 +827,7 @@ export class SessionCatalogService {
       nativeControl: 'MAR_MANAGED',
       ...(nativeId === null ? {} : { externalSessionId: nativeId }),
       ...(source.modelId === null ? {} : { modelId: source.modelId }),
+      ...(source.upstreamModelId == null ? {} : { upstreamModelId: source.upstreamModelId }),
       ...(source.effort === null ? {} : { effort: source.effort }),
       ...(source.access === null ? {} : { access: source.access }),
       title

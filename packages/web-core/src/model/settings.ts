@@ -1,5 +1,6 @@
 export type SettingsSection =
   | 'account'
+  | 'api-keys'
   | 'usage'
   | 'appearance'
   | 'custom-themes'

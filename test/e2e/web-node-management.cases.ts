@@ -1987,6 +1987,7 @@ test('Node details enable Usage only for official OAuth Runners and show normali
       overrides: [
         {
           instanceId: 'imagegen-personal',
+          shadowed: true,
           packageId: 'imagegen',
           ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
           enabled: true,
@@ -2009,7 +2010,7 @@ test('Node details enable Usage only for official OAuth Runners and show normali
           revision: 'r1',
           syncStatus: 'PENDING',
           targetVersion: '1.0.0',
-          conflictCode: 'CONNECTOR_SOURCE_CONFLICT'
+          installedVersion: '0.9.0'
         }
       ]
     })
@@ -2022,12 +2023,16 @@ test('Node details enable Usage only for official OAuth Runners and show normali
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
   const details = page.getByRole('dialog', { name: '节点详情' });
   await expect(details.getByRole('heading', { name: '连接器目标设置' })).toBeVisible();
-  const connectorRows = details.locator('.connector-override-row');
+  const connectorRows = details
+    .getByRole('region', { name: '连接器目标设置' })
+    .getByRole('row')
+    .filter({ has: page.getByRole('combobox') });
   await expect(connectorRows).toHaveCount(2);
   await expect(connectorRows.nth(0)).toContainText('imagegen');
+  await expect(connectorRows.nth(0)).toContainText('已被覆盖');
   await expect(connectorRows.nth(1)).toContainText('17');
   await expect(connectorRows.nth(1)).toContainText('同步中');
-  await expect(connectorRows.nth(1)).toContainText('多个开启来源');
+  await expect(connectorRows.nth(1)).not.toContainText('多个开启来源');
   const usageButtons = details.getByRole('button', { name: '用量' });
   await expect(usageButtons).toHaveCount(2);
   await expect(usageButtons.nth(0)).toBeEnabled();
