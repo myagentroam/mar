@@ -10,6 +10,8 @@ export interface LocalProcessSpawnRequest {
   readonly environment: NodeJS.ProcessEnv;
   /** Explicit per-start values take precedence over execution-bound Host environment. */
   readonly environmentOverrides?: Readonly<Record<string, string | undefined>>;
+  /** Pre-overlay search paths for local login startup; never inherited by a sandbox. */
+  readonly loginSearchBase?: Readonly<Record<string, string | undefined>>;
   readonly environmentKeys?: readonly string[];
   /** Trusted, bounded read-only worker assets; never supplied by model tool input. */
   readonly runtimeDirectories?: readonly string[];

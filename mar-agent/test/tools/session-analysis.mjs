@@ -12,6 +12,7 @@ const EXECUTION_TERMINALS = new Set([
   'execution.cancelled'
 ]);
 const TIMELINE_TYPES = new Set([
+  'model.progress',
   'execution.started',
   ...EXECUTION_TERMINALS,
   'compact.completed',
@@ -918,7 +919,34 @@ function timelineEntryFor(record, payload) {
     executionId: record.executionId,
     type: record.type
   };
-  if (record.type === 'context.gc.completed') {
+  if (record.type === 'model.progress') {
+    if (['EXECUTION', 'COMPACTION'].includes(payload.purpose)) entry.purpose = payload.purpose;
+    if (
+      [
+        'text.delta',
+        'text.completed',
+        'reasoning.completed',
+        'client_tool.call',
+        'hosted_tool',
+        'citation'
+      ].includes(payload.lastVisibleType)
+    )
+      entry.lastVisibleType = payload.lastVisibleType;
+    for (const key of [
+      'attempt',
+      'visibleIdleMs',
+      'generationIdleMs',
+      'parsedEvents',
+      'reasoningDeltas',
+      'summaryDeltas',
+      'toolInputDeltas',
+      'blankToolInputDeltas',
+      'generationEvents',
+      'blankTextDeltas'
+    ]) {
+      if (Number.isSafeInteger(payload[key])) entry[key] = payload[key];
+    }
+  } else if (record.type === 'context.gc.completed') {
     const metrics = isRecord(payload.metrics) ? payload.metrics : {};
     entry.reclaimedTokens = numberValue(metrics.reclaimedTokens);
     entry.stage = stringValue(metrics.stage);

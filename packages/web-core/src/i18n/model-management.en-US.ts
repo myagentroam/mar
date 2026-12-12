@@ -58,8 +58,6 @@ export const modelManagementEnUS = {
     keyName: 'Key name',
     keyPermissions: 'Permissions',
     keyManage: 'Connector management',
-    userKeyHint:
-      'Manage connectors within your current permissions. This includes publishing, configuring and deleting connectors, but never reading saved credentials.',
     keyExpiry: 'Expires',
     keyNever: 'No expiry',
     keyDays: '{value0} days',
@@ -71,8 +69,7 @@ export const modelManagementEnUS = {
     keyRevokeConfirm: 'Revoke this key? Applications using it will lose access immediately.',
     keyOnce: 'Save this value now. You cannot view it again after closing this dialog.',
     keyValue: 'API key',
-    keySummary:
-      'Use these keys to call the MAR API. Set third-party API keys in the corresponding connector.',
+    keySummary: 'Manage keys for the MAR API.',
     connectorNew: 'New',
     connectorNewTitle: 'New connector',
     connectorCreate: 'Create',
@@ -439,9 +436,12 @@ export const modelManagementEnUS = {
   },
   connectors: {
     imagegen: { name: 'Image generation' },
-    voiceAsr: { name: 'Voice transcription' },
-    voiceTts: { name: 'Voice synthesis' },
+    speechTools: { name: 'Speech Tools' },
     fields: {
+      asrModelId: 'Transcription model',
+      asrApiKey: 'Transcription API key',
+      ttsModelId: 'Synthesis model',
+      ttsApiKey: 'Synthesis API key',
       provider: 'Provider',
       authType: 'Authentication',
       credentialId: 'Codex OAuth credential',

@@ -51,7 +51,14 @@ describe('compaction operation boundary', () => {
     'fails %s compaction at its deadline, retains history and permits a later successful compact',
     async (mode) => {
       vi.useFakeTimers({
-        toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+        toFake: [
+          'Date',
+          'performance',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval'
+        ]
       });
       const home = await mkdtemp(join(tmpdir(), 'mar-compact-deadline-'));
       const workspace = join(home, 'workspace');
@@ -113,7 +120,12 @@ describe('compaction operation boundary', () => {
                 if (signal.aborted) abort();
                 else signal.addEventListener('abort', abort, { once: true });
               });
-              yield { type: 'output.delta' };
+              yield {
+                type: 'text.delta',
+                itemId: 'partial',
+                phase: 'final_answer',
+                delta: 'More.'
+              };
             }
           }
           yield {
@@ -164,6 +176,9 @@ describe('compaction operation boundary', () => {
         try {
           const records = await store.read(session.id);
           expect(records.some((record) => record.type === 'compact.completed')).toBe(false);
+          expect(records.find((record) => record.type === 'model.progress')?.payload).toMatchObject(
+            { purpose: 'COMPACTION', attempt: 1, visibleIdleMs: 60_000 }
+          );
           expect(JSON.stringify(records)).not.toContain('DO_NOT_COMMIT_PARTIAL');
           expect(records.some((record) => record.type === 'turn.user')).toBe(true);
           expect(

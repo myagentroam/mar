@@ -109,6 +109,7 @@ export const conversationUiZhCN = {
       INTERRUPTED: '已中断',
       DECLINED: '已拒绝'
     },
+    skillSeparator: '、',
     calls: '{count} 次调用',
     files: '{count} 个文件',
     moreFiles: '另 {count} 个文件',

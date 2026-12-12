@@ -382,7 +382,7 @@ it('keeps Skill errors without using output as a missing description', async () 
       toolName: 'skill',
       outputSummary: 'not a description',
       errorCode: 'SKILL_NOT_FOUND',
-      errorMessage: 'Skill could not be loaded.',
+      errorMessage: '  Skill could not be loaded.\n  Check the catalog.\n',
       toolPresentation: { kind: 'SKILL', name: 'missing-skill' }
     }),
     status: 'FAILED' as const
@@ -390,7 +390,7 @@ it('keeps Skill errors without using output as a missing description', async () 
   const html = await render(ConversationToolDetail, { item });
   expect(html).toContain('missing-skill');
   expect(html).toContain('SKILL_NOT_FOUND');
-  expect(html).toContain('Skill could not be loaded.');
+  expect(html).toContain('  Skill could not be loaded.\n  Check the catalog.\n');
   expect(html).not.toContain('not a description');
   expect(html).not.toContain('Output:');
 });

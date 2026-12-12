@@ -39,6 +39,116 @@ afterEach(async () => {
 });
 
 describe('Linux Bubblewrap sandbox executor', () => {
+  itRealSandbox(
+    'rejects a runtime search directory redirected outside a mounted tree',
+    async () => {
+      const root = await temporaryDirectory('runtime-symlinks');
+      const source = join(root, 'modules');
+      await mkdir(source);
+      await symlink('/tmp', join(source, '.bin'));
+      const executor = new BubblewrapSandboxExecutor({
+        profile: {
+          policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+          runtime: {
+            name: 'extras',
+            directories: [{ path: 'modules', source }],
+            searchPaths: { PATH: ['modules/.bin'] }
+          }
+        }
+      });
+      await expect(
+        executor.spawn({
+          command: '/bin/true',
+          cwd: '/',
+          shell: false,
+          environment: {},
+          detached: true
+        })
+      ).rejects.toMatchObject({ code: 'SANDBOX_POLICY_INVALID' });
+    }
+  );
+  itRealSandbox(
+    'uses only profile-owned runtime paths after login and keeps their sources read-only',
+    async () => {
+      const source = join(await temporaryDirectory('runtime-tools'), 'bin');
+      await mkdir(source);
+      await writeFile(join(source, 'greet'), '#!/bin/sh\necho welcome\n', { mode: 0o755 });
+      const child = await new BubblewrapSandboxExecutor({
+        profile: {
+          policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+          runtime: {
+            name: 'extras',
+            directories: [{ source, path: 'tools' }],
+            searchPaths: { PATH: ['tools'], NODE_PATH: ['tools'], PYTHONPATH: ['tools'] }
+          }
+        }
+      }).spawn({
+        command: [
+          'test "$MAR_EXTRAS_HOME" = /runtime/extras',
+          'test "$NODE_PATH" = /runtime/extras/tools',
+          'test "$PYTHONPATH" = /runtime/extras/tools',
+          'test "$HOME" = /home/mar',
+          '! touch /runtime/extras/tools/bad 2>/dev/null',
+          '! mkdir /runtime/extras/untrusted 2>/dev/null',
+          'greet'
+        ].join(' && '),
+        shell: '/bin/bash',
+        shellLogin: true,
+        cwd: '/',
+        environment: { NODE_PATH: '/host', PYTHONPATH: '/host', MAR_EXTRAS_HOME: '/host' },
+        loginSearchBase: { NODE_PATH: '/host', PATH: '/host' },
+        environmentKeys: ['NODE_PATH', 'PYTHONPATH', 'MAR_EXTRAS_HOME'],
+        environmentOverrides: { NODE_PATH: '/host', MAR_EXTRAS_HOME: '/host' },
+        detached: true
+      });
+      child.stdin.end();
+      child.stderr.resume();
+      const exit = new Promise((resolve) => child.once('close', resolve));
+      const chunks: Buffer[] = [];
+      for await (const data of child.stdout) chunks.push(data as Buffer);
+      expect(await exit).toBe(0);
+      expect(Buffer.concat(chunks).toString().trim()).toBe('welcome');
+    }
+  );
+
+  it('rejects runtime aliases, overlapping writes and paths outside a trusted runtime', async () => {
+    const source = join(await temporaryDirectory('runtime-private'), 'bin');
+    await mkdir(source);
+    const runtime = {
+      name: 'tools',
+      directories: [{ source, path: 'bin' }],
+      searchPaths: { PATH: ['bin'] }
+    };
+    for (const invalid of [
+      { ...runtime, name: 'node' },
+      { ...runtime, directories: [{ source: source + '/../bin', path: 'bin' }] },
+      { ...runtime, directories: [{ source: 'relative', path: 'bin' }] },
+      {
+        ...runtime,
+        directories: [
+          { source, path: 'bin' },
+          { source, path: 'bin/child' }
+        ]
+      },
+      { ...runtime, searchPaths: { PATH: ['../bin'] } },
+      { ...runtime, searchPaths: { PATH: ['bin:/tmp'] } },
+      { ...runtime, directories: [{ source, path: '../node' }] },
+      runtime
+    ]) {
+      await expect(
+        new BubblewrapSandboxExecutor({
+          profile: {
+            policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+            runtime: invalid,
+            ...(invalid === runtime
+              ? { mounts: [{ source, destination: '/writable', access: 'READ_WRITE' as const }] }
+              : {})
+          }
+        }).spawn({ command: '/bin/true', shell: false, cwd: '/', environment: {}, detached: true })
+      ).rejects.toMatchObject({ code: 'SANDBOX_POLICY_INVALID' });
+    }
+  });
+
   itRealSandbox('snapshots the profile and request before asynchronous preparation', async () => {
     const first = await temporaryDirectory('snapshot-first');
     const second = await temporaryDirectory('snapshot-second');

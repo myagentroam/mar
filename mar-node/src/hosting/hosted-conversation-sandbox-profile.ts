@@ -76,6 +76,9 @@ export function hostedConversationSandboxProfile(
   return {
     policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
     networkMode: input.networkMode,
+    ...(input.connectorMounts?.length && input.packageRuntime
+      ? { runtime: input.packageRuntime }
+      : {}),
     mounts,
     temporaryDirectory: {
       kind: 'MOUNT',

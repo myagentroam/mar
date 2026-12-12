@@ -12,15 +12,16 @@ import { getBuiltInConnectorPackage, listBuiltInConnectorPackages } from '../dis
 const servers: CloseableServer[] = [];
 const proxyServers: CloseableServer[] = [];
 const directory = await mkdtemp(join(tmpdir(), 'mar-voice-asr-bundle-'));
-const descriptor = listBuiltInConnectorPackages().find(({ id }) => id === 'voice-asr')!;
+const descriptor = listBuiltInConnectorPackages().find(({ id }) => id === 'speech-tools')!;
 const package_ = getBuiltInConnectorPackage(descriptor.id, descriptor.version);
 if (package_ === undefined)
-  throw new Error('VoiceASR package artifact is missing; build connectors first.');
+  throw new Error('Speech Tools ASR package artifact is missing; build connectors first.');
 const archive = connectorArchiveSchema.parse(
   JSON.parse(Buffer.from(package_.archive).toString('utf8'))
 );
-const script = archive.files.find(({ path }) => path === 'scripts/mar-voice-asr.mjs');
-if (script === undefined) throw new Error('VoiceASR script artifact is missing.');
+const command = package_.manifest.scripts?.find((entry) => entry.name === 'mar-voice-asr');
+const script = archive.files.find(({ path }) => path === command?.file);
+if (script === undefined) throw new Error('Speech Tools ASR script artifact is missing.');
 const bundlePath = join(directory, 'mar-voice-asr.mjs');
 await writeFile(bundlePath, Buffer.from(script.content, 'base64'));
 const { transcribe } = await import(pathToFileURL(bundlePath).href);
@@ -33,7 +34,7 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-describe('VoiceASR bundled script', () => {
+describe('Speech Tools ASR bundled script', () => {
   it('posts the expected transcription form through SOCKS5 and returns bounded text', async () => {
     let count = 0;
     let capturedHeaders: Record<string, string | string[] | undefined> = {};

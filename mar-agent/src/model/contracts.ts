@@ -104,7 +104,13 @@ export interface ModelRetryState {
   retryDelayMs?: number;
 }
 
+/** Content-free adapter observations, before retry prelude buffering. */
+export type ModelStreamActivity =
+  'parsedEvents' | 'reasoningDeltas' | 'summaryDeltas' | 'toolInputDeltas' | 'blankToolInputDeltas';
+
 export interface ModelRequest {
+  /** Local watchdog counters only; never serialized upstream. */
+  onStreamActivity?: (activity: ModelStreamActivity) => void;
   /** Metering identity and sink are local only, never serialized upstream. */
   usageRequestId?: string;
   onModelUsage?: (usage: import('./usage.js').ModelRequestUsage) => Promise<void> | void;

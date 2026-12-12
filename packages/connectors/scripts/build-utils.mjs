@@ -2,11 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { build } from 'esbuild';
 
-const bundledVoiceScripts = new Set(['voice-asr', 'voice-tts']);
-
 /** Voice commands need embedded IPC and transport code; other package scripts are opaque bytes. */
 export async function connectorScriptBytes({ packageId, sourcePath, targetPath, cwd }) {
-  if (!bundledVoiceScripts.has(packageId) || !['.js', '.mjs'].includes(extname(sourcePath)))
+  if (packageId !== 'speech-tools' || !['.js', '.mjs'].includes(extname(sourcePath)))
     return await readFile(sourcePath);
   const result = await build({
     entryPoints: [sourcePath],

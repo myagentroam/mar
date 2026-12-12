@@ -461,6 +461,32 @@ describe('session analyzer', () => {
     expect(JSON.stringify(report)).not.toContain('PRIVATE_BODY');
   });
 
+  it('reports only safe progress counters without counting a new attempt', async () => {
+    const directory = await createSessionDirectory();
+    await writeRecords(directory, 'events-000001.jsonl', [
+      record(1, 'model.attempt', { purpose: 'EXECUTION', state: 'STARTED', attempt: 1 }, 'exec'),
+      record(
+        2,
+        'model.progress',
+        {
+          purpose: 'EXECUTION',
+          visibleIdleMs: 60_000,
+          parsedEvents: 32,
+          toolInputDeltas: 20,
+          lastVisibleType: 'PRIVATE_BODY',
+          raw: 'PRIVATE_BODY'
+        },
+        'exec'
+      )
+    ]);
+    const report = await analyzeSessionDirectory(directory);
+    expect(report.timeline).toMatchObject([
+      { type: 'model.progress', visibleIdleMs: 60_000, parsedEvents: 32, toolInputDeltas: 20 }
+    ]);
+    expect(report.executions[0].attemptCount).toBe(1);
+    expect(JSON.stringify(report)).not.toContain('PRIVATE_BODY');
+  });
+
   it('distinguishes recovery of retries from another purpose or a new request', async () => {
     const directory = await createSessionDirectory();
     await writeRecords(directory, 'events-000001.jsonl', [

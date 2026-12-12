@@ -1,3 +1,4 @@
+import type { LinuxSandboxRuntime } from '@myagentroam/agent/sandbox/linux';
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -25,6 +26,7 @@ export interface HostedConversationProcessExecutorInput {
   readonly outputDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
+  readonly packageRuntime?: LinuxSandboxRuntime;
   readonly connectorMounts?: readonly WorkspacePathMount[];
   readonly temporaryDirectory: string;
   readonly networkMode: ConversationTemplateDraft['networkMode'];
@@ -124,7 +126,8 @@ export class HostedConversationTemplates {
     temporaryDirectory = paths.temporaryRootDirectory,
     generatedImagesDirectory?: string,
     generatedImagesLogicalPath?: string,
-    connectorMounts: readonly WorkspacePathMount[] = []
+    connectorMounts: readonly WorkspacePathMount[] = [],
+    packageRuntime?: LinuxSandboxRuntime
   ): LocalProcessExecutor {
     return this.processExecutorFactory({
       workspaceDirectory: version.templateDirectory,
@@ -136,6 +139,7 @@ export class HostedConversationTemplates {
         : { generatedImagesDirectory, generatedImagesLogicalPath }),
       temporaryDirectory,
       ...(connectorMounts.length ? { connectorMounts } : {}),
+      ...(connectorMounts.length && packageRuntime ? { packageRuntime } : {}),
       networkMode: version.draft.networkMode
     });
   }

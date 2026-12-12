@@ -88,6 +88,7 @@ If a rule should apply to every user and conversation created from the template,
 - `/workspace/inbox` and `/workspace/output` are writable overlays. The same directories under the original-path alias refer to those overlays. Attachments and the current conversation's `AGENTS.md` belong in `inbox/`; current final results and assets belong in `output/`, and prior versions worth retaining may go under `output/bak/`.
 - `/tmp` is temporary working storage for the current conversation. Later Runs in the same conversation can reuse it, but the host may clear it at any time. Its contents do not appear in related files and do not count toward persistent quota. `/workspace/output/tmp` has no special lifecycle or semantics.
 - Node injects a non-editable hosted-workflow instruction describing the actual directory permissions and network capabilities. Workspace instructions still load but cannot expand Host-enforced boundaries.
+- Connector dependencies are read-only. If a required program or library is missing, the affected operation is unavailable. Contact the Node administrator with the reported dependency name.
 - **No network** blocks network access for sandboxed processes and disables Web tools. **Unrestricted** allows them to reach networks available to the Node. Only associated connectors you are authorized to use are available.
 
 ## Realtime and availability states

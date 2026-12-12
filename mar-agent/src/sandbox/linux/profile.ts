@@ -14,7 +14,17 @@ export type LinuxSandboxTemporaryDirectory =
 export type LinuxSandboxWorkingDirectory =
   { readonly kind: 'REQUEST' } | { readonly kind: 'SANDBOX'; readonly path: string };
 
+/** Host-controlled, read-only search roots. Process requests cannot add paths. */
+export interface LinuxSandboxRuntime {
+  readonly name: string;
+  readonly directories: readonly { readonly source: string; readonly path: string }[];
+  readonly searchPaths: Partial<
+    Record<'PATH' | 'PYTHONPATH' | 'NODE_PATH' | 'XDG_DATA_DIRS', readonly string[]>
+  >;
+}
+
 export interface BubblewrapSandboxProfile {
+  readonly runtime?: LinuxSandboxRuntime;
   readonly policyVersion: number;
   readonly networkMode?: LinuxSandboxNetworkMode;
   readonly mounts?: readonly LinuxSandboxMount[];

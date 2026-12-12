@@ -11,7 +11,12 @@ import type { ConversationHistoryReadingAnchor } from '../../model/workbench.js'
 import ConversationQuoteMenu from './ConversationQuoteMenu.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
-import { toolPresentation, toolPresentationStatus } from '../../util/tool-presentation.js';
+import {
+  skillLoadNames,
+  skillLoadStatus,
+  toolPresentation,
+  toolPresentationStatus
+} from '../../util/tool-presentation.js';
 import { composerMessagePresentation } from '../../util/composer-message.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { vHistoryMatch } from '../../service/conversation-history-highlight-service.js';
@@ -763,11 +768,13 @@ function stepDuration(item: ConversationItem): string | undefined {
                 ? 'tool_call image-generation'
                 : displayItem.type === 'subagent_group'
                   ? 'tool_call subagent-group'
-                  : displayItem.type === 'tool_group' || displayItem.type === 'read_group'
-                    ? 'tool_call tool-group'
-                    : displayItem.type === 'command_group'
-                      ? 'command_execution command-group'
-                      : 'file_change file-change-group'
+                  : displayItem.type === 'skill_group'
+                    ? 'tool_call'
+                    : displayItem.type === 'tool_group' || displayItem.type === 'read_group'
+                      ? 'tool_call tool-group'
+                      : displayItem.type === 'command_group'
+                        ? 'command_execution command-group'
+                        : 'file_change file-change-group'
         ]"
       >
         <template v-if="displayItem.type === 'item' && displayItem.item.permissionStop">
@@ -1193,6 +1200,63 @@ function stepDuration(item: ConversationItem): string | undefined {
             <strong>{{ conversationItemLabel('file_change') }}</strong>
           </div>
         </template>
+        <template
+          v-else-if="
+            displayItem.type === 'skill_group' ||
+            (displayItem.type === 'item' &&
+              displayItem.item.kind === 'tool_call' &&
+              toolPresentation(displayItem.item.payload))
+          "
+        >
+          <details
+            class="conversation-tool-presentation"
+            :data-tool-presentation="
+              displayItem.type === 'skill_group'
+                ? 'SKILL'
+                : toolPresentation(displayItem.item.payload)?.kind
+            "
+            :open="groupedItemDisclosure[`tool:${displayItem.id}`] === true"
+            @toggle="updateGroupedItemDisclosure(`tool:${displayItem.id}`, $event)"
+            @vue:unmounted="delete groupedItemDisclosure[`tool:${displayItem.id}`]"
+          >
+            <summary class="mar-disclosure-summary conversation-record-heading">
+              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+              <ConversationRecordIcon
+                :kind="
+                  displayItem.type === 'skill_group'
+                    ? 'SKILL'
+                    : (toolPresentation(displayItem.item.payload)?.kind ?? 'tool_call')
+                "
+                class="conversation-record-icon"
+              />
+              <strong>{{
+                displayItem.type === 'skill_group'
+                  ? translate('toolPresentation.title.SKILL')
+                  : conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
+              }}</strong>
+              <span class="conversation-record-preview">{{
+                displayItem.type === 'skill_group'
+                  ? skillLoadNames(displayItem.items)
+                  : conversationItemText(
+                      displayItem.item.kind,
+                      displayItem.item.payload,
+                      displayItem.item.status
+                    )
+              }}</span>
+              <span class="conversation-record-meta">{{
+                displayItem.type === 'skill_group'
+                  ? skillLoadStatus(displayItem.items)
+                  : toolPresentationStatus(displayItem.item.status)
+              }}</span>
+            </summary>
+            <ConversationToolDetail
+              v-if="groupedItemDisclosure[`tool:${displayItem.id}`]"
+              :item="displayItem.type === 'skill_group' ? displayItem.items[0]! : displayItem.item"
+              :skill-items="displayItem.type === 'skill_group' ? displayItem.items : undefined"
+              @copy="(text, done) => emit('copy', text, done)"
+            />
+          </details>
+        </template>
         <template v-else-if="displayItem.item.kind === 'user_message'">
           <ConversationUserMessage
             v-bind="userMessageProps(turn, displayItem.item)"
@@ -1585,49 +1649,6 @@ function stepDuration(item: ConversationItem): string | undefined {
           <div v-else class="conversation-item-heading">
             <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
           </div>
-        </template>
-        <template
-          v-else-if="
-            displayItem.item.kind === 'tool_call' && toolPresentation(displayItem.item.payload)
-          "
-        >
-          <details
-            class="conversation-tool-presentation"
-            :data-tool-presentation="toolPresentation(displayItem.item.payload)?.kind"
-            :open="groupedItemDisclosure[`tool:${displayItem.id}`] === true"
-            @toggle="updateGroupedItemDisclosure(`tool:${displayItem.id}`, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[`tool:${displayItem.id}`]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon
-                :kind="toolPresentation(displayItem.item.payload)?.kind ?? 'tool_call'"
-                class="conversation-record-icon"
-              />
-              <strong>{{
-                conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
-              }}</strong>
-              <span class="conversation-record-preview">{{
-                conversationItemText(
-                  displayItem.item.kind,
-                  displayItem.item.payload,
-                  displayItem.item.status
-                )
-              }}</span>
-              <span class="conversation-record-meta">{{
-                toolPresentationStatus(displayItem.item.status)
-              }}</span>
-            </summary>
-            <ConversationToolDetail
-              v-if="groupedItemDisclosure[`tool:${displayItem.id}`]"
-              :item="displayItem.item"
-              @copy="(text, done) => emit('copy', text, done)"
-            >
-              <p class="mar-conversation-detail-text">
-                {{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}
-              </p>
-            </ConversationToolDetail>
-          </details>
         </template>
         <template v-else>
           <div

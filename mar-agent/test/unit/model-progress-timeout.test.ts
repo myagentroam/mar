@@ -4,7 +4,10 @@ import { SecretValue } from '../../src/index.js';
 import { createModelTurnSession } from '../../src/sdk/model-runtime.js';
 import { recoverModelStream } from '../../src/model/recovery.js';
 import { AgentError } from '../../src/error.js';
-import { observeModelProgress } from '../../src/runtime/model-progress.js';
+import {
+  observeModelProgress,
+  type ModelProgressReporter
+} from '../../src/runtime/model-progress.js';
 
 const controllers: AbortController[] = [];
 afterEach(() => {
@@ -27,7 +30,10 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function fixture(start: (signal: AbortSignal) => AsyncIterable<ModelEvent>) {
+function fixture(
+  start: (signal: AbortSignal) => AsyncIterable<ModelEvent>,
+  report?: ModelProgressReporter
+) {
   vi.useFakeTimers();
   const parent = new AbortController();
   controllers.push(parent);
@@ -60,7 +66,7 @@ function fixture(start: (signal: AbortSignal) => AsyncIterable<ModelEvent>) {
       }
     }
   };
-  const turn = createModelTurnSession(adapter);
+  const turn = createModelTurnSession(adapter, undefined, report);
   const request: ModelRequest = {
     system: 'Test.',
     messages: [],
@@ -105,6 +111,90 @@ it.each(['complete', 'fail'] as const)(
     }).rejects.toBe(outcome === 'fail' ? primary : cleanup);
   }
 );
+
+it('samples pending pulls once a minute, excludes consumer time and isolates diagnostic failures', async () => {
+  vi.useFakeTimers();
+  const report = vi.fn(async () => {
+    throw new Error('Diagnostic store failed.');
+  });
+  const stream = observeModelProgress(
+    async function* (signal) {
+      await pause(70_000, signal);
+      yield { type: 'text.delta', itemId: 'answer', phase: 'final_answer', delta: 'PRIVATE_BODY' };
+      await pause(30_000, signal);
+      yield { type: 'text.delta', itemId: 'answer', phase: 'final_answer', delta: '  ' };
+      await pause(100_000, signal);
+    },
+    new AbortController().signal,
+    { attempts: 1 },
+    report
+  )[Symbol.asyncIterator]();
+  const first = stream.next();
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(report).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      visibleIdleMs: 60_000,
+      generationIdleMs: 60_000,
+      generationEvents: 0
+    })
+  );
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await first).toMatchObject({ done: false });
+  await vi.advanceTimersByTimeAsync(900_000);
+  expect(report).toHaveBeenCalledTimes(1);
+  const rest = stream.next();
+  await vi.advanceTimersByTimeAsync(30_000);
+  await rest;
+  const done = stream.next();
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(await done).toMatchObject({ done: true });
+  expect(report).toHaveBeenCalledTimes(3);
+  expect(report).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      visibleIdleMs: 120_000,
+      generationIdleMs: 90_000,
+      lastVisibleType: 'text.delta',
+      blankTextDeltas: 1,
+      generationEvents: 1
+    })
+  );
+  expect(JSON.stringify(report.mock.calls)).not.toContain('PRIVATE_BODY');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps pulling while a diagnostic write is pending and joins it before close', async () => {
+  vi.useFakeTimers();
+  const parent = new AbortController();
+  const write = Promise.withResolvers<void>();
+  const report = vi.fn(() => write.promise);
+  const run = collect(
+    observeModelProgress(
+      async function* (signal) {
+        await pause(65_000, signal);
+        yield { type: 'output.delta' };
+        await pause(100_000, signal);
+      },
+      parent.signal,
+      undefined,
+      report
+    )
+  );
+  const closed = vi.fn();
+  void run.done.then(closed);
+  await vi.advanceTimersByTimeAsync(70_000);
+  expect(run.events).toEqual([{ type: 'output.delta' }]);
+  const reason = new Error('Cancelled.');
+  parent.abort(reason);
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(report).toHaveBeenCalledOnce();
+  expect(closed).not.toHaveBeenCalled();
+  write.resolve();
+  await run.done;
+  expect(run.failure()).toBe(reason);
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it('times out a completely silent model at 180 seconds and only aborts that request', async () => {
   const f = fixture(async function* (signal) {
@@ -188,14 +278,14 @@ it.each<ModelEvent>([
   }
 );
 
-it('counts a private delta as generation progress before the ten-minute fallback', async () => {
+it('counts a private delta as generation progress before the five-minute fallback', async () => {
   const f = fixture(async function* (signal) {
-    await pause(150_000, signal);
+    await pause(100_000, signal);
     yield { type: 'output.delta' };
     await pause(900_000, signal);
   });
   const run = collect(f.turn.start(f.request, f.parent.signal));
-  await vi.advanceTimersByTimeAsync(329_999);
+  await vi.advanceTimersByTimeAsync(279_999);
   expect(f.signal().aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   await run.done;
@@ -224,7 +314,48 @@ it('does not refresh progress for duplicate hosted-tool states', async () => {
   expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_PROGRESS_TIMEOUT' } });
 });
 
-it('aborts at ten minutes when only private deltas and blank text keep streaming', async () => {
+it('validates the attempt cap before a custom stream can arm a timeout', async () => {
+  const start = vi.fn(async function* () {
+    yield* [];
+  });
+  const f = fixture(start);
+  const run = collect(
+    f.turn.start({ ...f.request, retryState: { attempts: 0, maxAttempts: 0 } }, f.parent.signal)
+  );
+  await run.done;
+  expect(run.failure()).toMatchObject({ code: 'MAR_AGENT_MODEL_CONFIG_INVALID' });
+  expect(start).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('preserves cancellation during cleanup of a retryable visible timeout', async () => {
+  const cleanup = Promise.withResolvers<void>();
+  const f = fixture(async function* (signal) {
+    try {
+      for (;;) {
+        await pause(100_000, signal);
+        yield { type: 'output.delta' };
+      }
+    } finally {
+      await cleanup.promise;
+    }
+  });
+  const run = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(f.signal().reason).toMatchObject({
+    details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+    retryable: true
+  });
+  const cancelled = new Error('Stopped during disconnect.');
+  f.parent.abort(cancelled);
+  cleanup.resolve();
+  await run.done;
+  expect(run.failure()).toBe(cancelled);
+  expect(f.closed()).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('allows one fresh five-minute window for private deltas and blank text', async () => {
   const f = fixture(async function* (signal) {
     for (let i = 0; ; i++) {
       await pause(50_000, signal);
@@ -233,7 +364,7 @@ it('aborts at ten minutes when only private deltas and blank text keep streaming
     }
   });
   const run = collect(f.turn.start(f.request, f.parent.signal));
-  await vi.advanceTimersByTimeAsync(599_999);
+  await vi.advanceTimersByTimeAsync(299_999);
   expect(f.signal().aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(f.signal().aborted).toBe(true);
@@ -241,77 +372,183 @@ it('aborts at ten minutes when only private deltas and blank text keep streaming
   expect(run.failure()).toMatchObject({
     code: 'MAR_AGENT_MODEL_TIMEOUT',
     details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
-    retryable: false
+    retryable: true
   });
   expect(f.parent.signal.aborted).toBe(false);
   expect(f.closed()).toBe(true);
+  const retry = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(f.signal().aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await retry.done;
+  expect(retry.failure()).toMatchObject({
+    details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+    retryable: false
+  });
   await expect(
-    recoverModelStream(run.failure(), f.request.retryState!, f.parent.signal)
+    recoverModelStream(retry.failure(), f.request.retryState!, f.parent.signal)
   ).resolves.toBe(false);
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('does not let a replayed summary postpone the ten-minute limit', async () => {
+it('does not let a replayed summary postpone the five-minute limit', async () => {
   const summary: ModelEvent = {
     type: 'reasoning.completed',
     representation: 'summary',
     itemId: 'same-summary',
     text: 'Summary.'
   };
+  let streams = 0;
   const f = fixture(async function* (signal) {
+    if (++streams === 2) {
+      // A new summary refreshes the clock, not the one-time recovery or the
+      // deduplication of the original summary repeated by this connection.
+      await pause(60_000, signal);
+      yield { ...summary, itemId: 'next-summary', text: 'More progress.' };
+    }
     for (;;) {
       await pause(60_000, signal);
       yield summary;
     }
   });
-  const run = collect(f.turn.start(f.request, f.parent.signal));
-  await vi.advanceTimersByTimeAsync(659_999);
-  expect(f.signal().aborted).toBe(false);
-  await vi.advanceTimersByTimeAsync(1);
-  await run.done;
-  expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' } });
+  for (const retryable of [true, false]) {
+    const run = collect(f.turn.start(f.request, f.parent.signal));
+    await vi.advanceTimersByTimeAsync(359_999);
+    expect(f.signal().aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run.done;
+    expect(run.failure()).toMatchObject({
+      details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+      retryable
+    });
+  }
 });
 
 it('shares the visible-progress budget across retries but starts fresh for the next step', async () => {
   let requests = 0;
+  const report = vi.fn<ModelProgressReporter>();
   const f = fixture(async function* (signal) {
     const retry = ++requests;
     for (let i = 0; ; i++) {
       await pause(100_000, signal);
-      if (retry === 1 && i === 3) throw new Error('First stream disconnected.');
+      if (retry === 1 && i === 1) throw new Error('First stream disconnected.');
       yield { type: 'output.delta' };
     }
-  });
+  }, report);
   const first = collect(f.turn.start(f.request, f.parent.signal));
-  await vi.advanceTimersByTimeAsync(400_000);
+  await vi.advanceTimersByTimeAsync(200_000);
   await first.done;
   expect(first.failure()).toMatchObject({ message: 'First stream disconnected.' });
   const retry = collect(f.turn.start(f.request, f.parent.signal));
-  await vi.advanceTimersByTimeAsync(199_999);
+  await vi.advanceTimersByTimeAsync(99_999);
   expect(f.signal().aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(f.signal().aborted).toBe(true);
   await retry.done;
   expect(retry.failure()).toMatchObject({ details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' } });
+  expect(report.mock.calls.map(([sample]) => [sample.attempt, sample.visibleIdleMs])).toEqual([
+    [1, 60_000],
+    [1, 120_000],
+    [1, 180_000],
+    [2, 240_000],
+    [2, 300_000]
+  ]);
   const next = collect(
     f.turn.start({ ...f.request, retryState: { attempts: 0 } }, f.parent.signal)
   );
   await vi.advanceTimersByTimeAsync(200_000);
   expect(f.signal().aborted).toBe(false);
+  expect(report.mock.calls[5]?.[0]).toMatchObject({
+    attempt: 1,
+    visibleIdleMs: 60_000,
+    generationEvents: 0
+  });
   f.parent.abort();
   await next.done;
+});
+
+it('prefers the visible deadline when a late timer wakes after both deadlines', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const report = vi.fn();
+    const parent = new AbortController();
+    const run = collect(
+      observeModelProgress(
+        async function* (signal) {
+          await pause(900_000, signal);
+          yield* [];
+        },
+        parent.signal,
+        { attempts: 0 },
+        report
+      )
+    );
+    // The event loop was unavailable until after the five-minute fallback.
+    now = 301_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await run.done;
+    expect(report).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ visibleIdleMs: 300_000 }));
+    expect(run.failure()).toMatchObject({
+      details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+      retryable: true
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('charges one recovery when generation cancellation itself crosses the visible deadline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const parent = new AbortController();
+  const retryState = { attempts: 0 };
+  const start = async function* (signal: AbortSignal): AsyncIterable<ModelEvent> {
+    retryState.attempts++;
+    now += 119_999;
+    yield { type: 'output.delta' };
+    signal.addEventListener(
+      'abort',
+      () => {
+        now += 2;
+      },
+      { once: true }
+    );
+    await pause(900_000, signal);
+  };
+  try {
+    for (const retryable of [true, false]) {
+      const run = collect(observeModelProgress(start, parent.signal, retryState));
+      await vi.advanceTimersByTimeAsync(0);
+      now += 180_000;
+      await vi.advanceTimersByTimeAsync(180_000);
+      await run.done;
+      expect(run.failure()).toMatchObject({
+        details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+        retryable
+      });
+    }
+    expect(retryState.attempts).toBe(2);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('gives the exhausted visible deadline priority over a retryable pull failure', async () => {
   let now = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   const parent = new AbortController();
-  const retryState = { attempts: 1 };
+  const retryState = { attempts: 4 };
   let requestSignal: AbortSignal | undefined;
   const start = vi.fn(async function* (signal: AbortSignal): AsyncIterable<ModelEvent> {
     requestSignal = signal;
+    retryState.attempts++;
     // Settle via microtasks while the watchdog's timer callback cannot run.
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 2; i++) {
       now += 100_000;
       yield { type: 'output.delta' };
     }
@@ -322,13 +559,18 @@ it('gives the exhausted visible deadline priority over a retryable pull failure'
     });
   });
   try {
-    const run = collect(observeModelProgress(start, parent.signal, retryState));
+    const report = vi.fn();
+    const run = collect(observeModelProgress(start, parent.signal, retryState, report));
     await run.done;
+    expect(report.mock.calls.map(([sample]) => sample.visibleIdleMs)).toEqual([
+      100_000, 200_000, 300_000
+    ]);
     expect(run.failure()).toMatchObject({
       details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
       retryable: false
     });
     expect(requestSignal?.reason).toBe(run.failure());
+    await expect(recoverModelStream(run.failure(), retryState, parent.signal)).resolves.toBe(false);
     const retry = collect(observeModelProgress(start, parent.signal, retryState));
     await retry.done;
     expect(retry.failure()).toMatchObject({
@@ -376,7 +618,7 @@ it('counts distinct citation URLs sharing a provider ID but not replayed citatio
     }
   });
   const run = collect(f.turn.start(f.request, f.parent.signal));
-  await vi.advanceTimersByTimeAsync(799_999);
+  await vi.advanceTimersByTimeAsync(499_999);
   expect(f.signal().aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   await run.done;

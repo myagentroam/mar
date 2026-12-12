@@ -663,13 +663,18 @@ describe('Node Admin Terminal', () => {
         packageRoot
       });
       expect(environment).toMatchObject({
-        PATH: `${bin}:/custom/bin`,
+        PATH: `/custom/bin:${bin}`,
         MAR_NODE_CONTEXT: '1'
       });
       expect(environment['MAR_CTL_USER_TOKEN']).toBeUndefined();
       expect(
         nodeExecutionEnvironment(environment, inherited, { platform: 'linux', packageRoot })
-      ).toMatchObject({ PATH: `${bin}:/custom/bin` });
+      ).toMatchObject({ PATH: `/custom/bin:${bin}` });
+      const existing = '/first::' + bin + ':/last';
+      expect(
+        nodeExecutionEnvironment({ PATH: existing }, inherited, { platform: 'linux', packageRoot })
+          .PATH
+      ).toBe(existing);
       expect(inherited.MAR_NODE_CONTEXT).toBe('0');
       expect(input.PATH).toBe('/custom/bin');
 
@@ -679,7 +684,7 @@ describe('Node Admin Terminal', () => {
         { Path: 'C:\\Windows\\System32' },
         { platform: 'win32', packageRoot }
       );
-      expect(windows['PATH']).toBe(`${bin};D:\\Tools`);
+      expect(windows['PATH']).toBe(`D:\\Tools;${bin}`);
       expect(windows['Path']).toBeUndefined();
       expect(windows['MAR_NODE_CONTEXT']).toBe('1');
     } finally {
@@ -731,7 +736,7 @@ describe('Node Admin Terminal', () => {
         const environment = nodeExecutionEnvironment({}, inherited, { platform, packageRoot });
         const key = platform === 'win32' ? 'Path' : 'PATH';
         const separator = platform === 'win32' ? ';' : ':';
-        expect(environment[key]).toBe(`${bin}${separator}${inherited[key]}`);
+        expect(environment[key]).toBe(`${inherited[key]}${separator}${bin}`);
         expect(environment['MAR_NODE_CONTEXT']).toBe('1');
         expect(environment['MAR_CTL_USER_TOKEN']).toBeUndefined();
         if (platform === 'win32') expect(environment['PATH']).toBeUndefined();
@@ -756,7 +761,7 @@ describe('Node Admin Terminal', () => {
       }
       expect(
         nodeExecutionEnvironment({}, { PATH: '/usr/bin' }, { platform: 'linux', packageRoot })
-      ).toMatchObject({ PATH: `${localBin}:/usr/bin` });
+      ).toMatchObject({ PATH: `/usr/bin:${localBin}` });
     } finally {
       await rm(installation, { recursive: true, force: true });
     }

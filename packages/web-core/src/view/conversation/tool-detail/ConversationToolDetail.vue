@@ -37,6 +37,7 @@ import GenericToolDetail from './GenericToolDetail.vue';
 import WhiteboardOperationDetail from './WhiteboardOperationDetail.vue';
 const props = defineProps<{
   item: ConversationItem;
+  skillItems?: readonly ConversationItem[] | undefined;
   copyOnly?: boolean;
   readPath?: string | undefined;
 }>();
@@ -147,7 +148,7 @@ const detailText = computed(() => {
   >
     <ConversationRecordCopy
       :key="item.id"
-      :record="item"
+      :record="skillItems && skillItems.length > 1 ? skillItems : item"
       @copy="(text, done) => emit('copy', text, done)"
     />
     <ConversationDetailPreview v-if="showPreview">
@@ -158,13 +159,14 @@ const detailText = computed(() => {
         :range="selection.range"
         :text="selection.text"
       />
-      <SkillDetail
-        v-else-if="selection.kind === 'skill'"
-        :skill-detail="selection.value"
-        :error-code="typeof payload.errorCode === 'string' ? payload.errorCode : undefined"
-        :error-message="typeof payload.errorMessage === 'string' ? payload.errorMessage : undefined"
-        :permission-reason="item.permissionStop?.reason"
-      />
+      <template v-else-if="selection.kind === 'skill'">
+        <SkillDetail
+          v-for="skill in skillItems ?? [item]"
+          :key="skill.id"
+          :item="skill"
+          :merged="(skillItems?.length ?? 0) > 1"
+        />
+      </template>
       <WebSearchDetail
         v-else-if="selection.kind === 'search'"
         :web-detail="selection.value"

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../src/host/local-agent-host.js';
 import { AgentError } from '../../src/error.js';
+import * as modelHttp from '../../src/model/http.js';
 import { MAX_MODEL_ATTEMPTS } from '../../src/model/http.js';
 import type { ModelEvent, ModelRequest } from '../../src/model/contracts.js';
 import type { ModelMessage } from '../../src/model/contracts.js';
@@ -412,16 +413,16 @@ describe('Execution loop boundaries', () => {
     expect(state.closeMailbox).not.toHaveBeenCalled();
   });
 
-  it('continues provider pauses without giving a silent model step a new watchdog budget', async () => {
+  it('allows just one visible timeout recovery across silent provider pauses', async () => {
     const closeRollout = vi.fn(async () => {});
     let requests = 0;
     const state = await fixture((request) =>
       observeModelProgress(
         async function* (signal) {
-          expect(request.retryState?.attempts).toBe(0);
+          expect(request.retryState?.attempts).toBe(requests === 5 ? 1 : 0);
           request.retryState!.attempts++;
           const requestNumber = ++requests;
-          if (requestNumber > 5) {
+          if (requestNumber > 10) {
             yield { type: 'text.completed', itemId: 'unexpected', text: 'Unexpected retry.' };
             yield { type: 'completed', reason: 'completed' };
             return;
@@ -434,7 +435,7 @@ describe('Execution loop boundaries', () => {
             const timer = setTimeout(() => {
               signal.removeEventListener('abort', abort);
               resolve();
-            }, 130_000);
+            }, 65_000);
             signal.addEventListener('abort', abort, { once: true });
           });
           yield { type: 'completed', reason: 'pause' };
@@ -443,20 +444,23 @@ describe('Execution loop boundaries', () => {
         request.retryState
       )
     );
+    const backoff = vi.spyOn(modelHttp, 'waitForModelRetry').mockResolvedValue(undefined);
     vi.useFakeTimers();
     try {
       const outcome = new ExecutionLoop({ ...state.input, closeRollout }).run().then(
         (result) => result,
         (error: unknown) => error
       );
-      await vi.advanceTimersByTimeAsync(650_000);
+      await vi.advanceTimersByTimeAsync(600_000);
       expect(await outcome).toMatchObject({
         code: 'MAR_AGENT_MODEL_TIMEOUT',
         details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }
       });
-      expect(requests).toBe(5);
+      expect(requests).toBe(10);
+      expect(backoff).toHaveBeenCalledOnce();
       expect(closeRollout).not.toHaveBeenCalled();
     } finally {
+      backoff.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -526,57 +530,83 @@ describe('Execution loop boundaries', () => {
     expect(state.closeMailbox).not.toHaveBeenCalled();
   });
 
-  it('recovers completed empty final answers without replaying completed tools', async () => {
-    const seenAttempts: number[] = [];
-    let toolStepRetryState: object | undefined;
-    let answerStepRetryState: object | undefined;
-    const state = await fixture(
-      async function* (request) {
-        const retryState = request.retryState;
-        if (!retryState) throw new Error('Expected the shared model retry state.');
-        if (seenAttempts.length === 0) toolStepRetryState = retryState;
-        else if (seenAttempts.length === 1) {
-          expect(retryState).not.toBe(toolStepRetryState);
-          answerStepRetryState = retryState;
-        } else expect(retryState).toBe(answerStepRetryState);
-        seenAttempts.push(retryState.attempts);
-        retryState.attempts += 1;
-        if (seenAttempts.length === 1) {
-          yield {
-            type: 'client_tool.call',
-            callId: 'sleep',
-            name: 'sleep',
-            arguments: { durationMs: 1 }
-          };
-          yield { type: 'completed', reason: 'tool_use' };
-          return;
-        }
-        if (seenAttempts.length === 2) {
-          retryState.retryDelayMs = 0;
-          yield {
-            type: 'text.completed',
-            itemId: 'empty',
-            text: '',
-            phase: 'final_answer'
-          };
-        } else {
-          yield { type: 'text.completed', itemId: 'answer', text: 'Recovered.' };
-        }
-        yield { type: 'completed', reason: 'completed' };
-      },
-      [sleepToolDefinition]
-    );
-    const outcome = new ExecutionLoop(state.input).run().then(
-      (result) => ({ result }),
-      (error: unknown) => ({ error })
-    );
-    expect(await outcome).toMatchObject({ result: { finalAnswer: 'Recovered.' } });
-    expect(seenAttempts).toEqual([0, 0, 1]);
-    expect(
-      state.publish.mock.calls.filter(([event]) => event.type === 'sleep.started')
-    ).toHaveLength(1);
-    expect(state.closeMailbox).toHaveBeenCalledOnce();
-  });
+  it.each(['empty answer', 'visible timeout'])(
+    'recovers from %s without replaying completed tools',
+    async (failure) => {
+      const seenAttempts: number[] = [];
+      let toolStepRetryState: object | undefined;
+      let answerStepRetryState: object | undefined;
+      const state = await fixture(
+        async function* (request): AsyncGenerator<ModelEvent> {
+          const retryState = request.retryState;
+          if (!retryState) throw new Error('Expected the shared model retry state.');
+          if (seenAttempts.length === 0) toolStepRetryState = retryState;
+          else if (seenAttempts.length === 1) {
+            expect(retryState).not.toBe(toolStepRetryState);
+            answerStepRetryState = retryState;
+          } else expect(retryState).toBe(answerStepRetryState);
+          seenAttempts.push(retryState.attempts);
+          if (seenAttempts.length === 1) {
+            retryState.attempts++;
+            yield {
+              type: 'client_tool.call',
+              callId: 'sleep',
+              name: 'sleep',
+              arguments: { durationMs: 1 }
+            };
+            yield { type: 'completed', reason: 'tool_use' };
+            return;
+          }
+          if (seenAttempts.length === 2) {
+            if (failure === 'visible timeout') {
+              let now = 0;
+              const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+              const backoff = vi.spyOn(modelHttp, 'modelRetryDelay').mockReturnValue(0);
+              try {
+                yield* observeModelProgress(
+                  async function* () {
+                    retryState.attempts++;
+                    for (let i = 0; i < 3; i++) {
+                      now += 100_000;
+                      yield { type: 'output.delta' };
+                    }
+                  },
+                  state.controller.signal,
+                  retryState
+                );
+              } finally {
+                clock.mockRestore();
+                backoff.mockRestore();
+              }
+            }
+            retryState.attempts++;
+            retryState.retryDelayMs = 0;
+            yield {
+              type: 'text.completed',
+              itemId: 'empty',
+              text: '',
+              phase: 'final_answer'
+            };
+          } else {
+            retryState.attempts++;
+            yield { type: 'text.completed', itemId: 'answer', text: 'Recovered.' };
+          }
+          yield { type: 'completed', reason: 'completed' };
+        },
+        [sleepToolDefinition]
+      );
+      const outcome = new ExecutionLoop(state.input).run().then(
+        (result) => ({ result }),
+        (error: unknown) => ({ error })
+      );
+      expect(await outcome).toMatchObject({ result: { finalAnswer: 'Recovered.' } });
+      expect(seenAttempts).toEqual([0, 0, 1]);
+      expect(
+        state.publish.mock.calls.filter(([event]) => event.type === 'sleep.started')
+      ).toHaveLength(1);
+      expect(state.closeMailbox).toHaveBeenCalledOnce();
+    }
+  );
 
   it('retains the incomplete-output error after exhausting the shared retry budget', async () => {
     let attempts = 0;

@@ -450,25 +450,21 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       expect(imageRequests).toHaveLength(2);
       if (provider === 'API_KEY' && process.platform === 'linux') {
         voice = await startVoiceUpstream(workspacePath);
-        const instances = [];
-        for (const kind of ['asr', 'tts'] as const) {
-          const created = await app.inject({
-            method: 'POST',
-            url: '/api/connectors/instances',
-            headers: admin.headers,
-            payload: {
-              packageId: `voice-${kind}`,
-              configVersion: 1,
-              enabled: true,
-              defaultEnabled: true,
-              config: { apiKey: `test-${kind}`, socks5Url: voice[kind].url }
-            }
-          });
-          expect(created.statusCode, created.body).toBe(201);
-          expect(created.body.includes('test-' + kind)).toBe(false);
-          expect(created.body.includes(voice[kind].url)).toBe(false);
-          instances.push(created.json().instance);
-        }
+        const created = await app.inject({
+          method: 'POST',
+          url: '/api/connectors/instances',
+          headers: admin.headers,
+          payload: {
+            packageId: 'speech-tools',
+            configVersion: 1,
+            enabled: true,
+            defaultEnabled: true,
+            config: { asrApiKey: 'test-asr', ttsApiKey: 'test-tts', socks5Url: voice.proxy.url }
+          }
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        expect(created.body).not.toMatch(/test-asr|test-tts|socks5:/u);
+        const item = created.json().instance;
         const runVoice = async (phase: 'synthesize' | 'disabled') => {
           modelServer.voicePhase = phase;
           const message = await app.inject({
@@ -482,7 +478,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
               modelId,
               content:
                 phase === 'synthesize'
-                  ? 'Load both voice skills. Transcribe source.wav and synthesize the transcript.'
+                  ? 'Load all three Speech Tools skills. Transcribe source.wav and synthesize the transcript.'
                   : 'Check that both voice commands are absent.'
             }
           });
@@ -493,21 +489,21 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
         await runVoice('synthesize');
         expect(voice.calls).toEqual(['asr', 'tts']);
-        for (const proxy of [voice.asr, voice.tts])
-          expect(proxy.destinations).toEqual([{ host: 'api.openai.com', port: 443 }]);
+        expect(voice.proxy.destinations).toEqual([
+          { host: 'api.openai.com', port: 443 },
+          { host: 'api.openai.com', port: 443 }
+        ]);
         expect(await readFile(join(workspacePath, 'transcript.txt'), 'utf8')).toBe('Hello fixture');
         const wav = await readFile(join(workspacePath, 'out.wav'));
         expect(wav.toString('ascii', 0, 4)).toBe('RIFF');
         expect(wav.subarray(44)).toEqual(Buffer.from([1, 2, 3, 4]));
-        for (const item of instances) {
-          const changed = await app.inject({
-            method: 'PATCH',
-            url: `/api/connectors/instances/${item.id}`,
-            headers: admin.headers,
-            payload: { expectedRevision: item.revision, configVersion: 1, enabled: false }
-          });
-          expect(changed.statusCode, changed.body).toBe(200);
-        }
+        const changed = await app.inject({
+          method: 'PATCH',
+          url: `/api/connectors/instances/${item.id}`,
+          headers: admin.headers,
+          payload: { expectedRevision: item.revision, configVersion: 1, enabled: false }
+        });
+        expect(changed.statusCode, changed.body).toBe(200);
         await runVoice('disabled');
         expect(voice.calls).toEqual(['asr', 'tts']);
       }
@@ -590,7 +586,7 @@ class ImageToolAnthropicServer {
       if (this.voicePhase) {
         const phase = this.voicePhase;
         if (phase === 'synthesize')
-          for (const kind of ['asr', 'tts']) {
+          for (const kind of ['asr', 'tts', 'audio-processing']) {
             const id = 'load-' + kind;
             const result = toolResult(body.messages, id);
             if (result === undefined)
@@ -598,7 +594,7 @@ class ImageToolAnthropicServer {
                 {
                   id,
                   name: 'skill_load',
-                  input: { name: 'cr-voice-' + kind + '-voice-' + kind }
+                  input: { name: 'cr-speech-tools-' + kind }
                 }
               ]);
             if (result !== '{"success":true}') {
@@ -656,6 +652,8 @@ class ImageToolAnthropicServer {
           !hasImageTool ||
           !tools.some((tool) => isRecord(tool) && tool['name'] === 'connector_load') ||
           catalog.includes('No local image CLI is required.') ||
+          catalog.includes('contact the Node administrator') ||
+          !catalog.includes('Install dependencies only if the user explicitly requests it') ||
           !catalog.includes('Skill cr-imagegen-imagegen:') ||
           !catalog.includes('Tool openai_imagegen:') ||
           catalog.includes("Identify each reference's role.")
@@ -1111,11 +1109,11 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       url: instances,
       headers: bearer,
       payload: {
-        packageId: 'voice-asr',
+        packageId: 'speech-tools',
         enabled: false,
         defaultEnabled: false,
         configVersion: 1,
-        config: { apiKey: credential }
+        config: { asrApiKey: credential, ttsApiKey: credential }
       }
     });
     expect(built.statusCode).toBe(201);
@@ -1130,6 +1128,8 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     await writeFile(join(directory, 'skills/pdf/scripts/inspect.py'), 'print(42)');
     await writeFile(join(directory, 'skills/pdf/FORMS.md'), 'Fill forms');
     async function archive(id: string, version: string, configVersion = 1) {
+      // An existing upload can move a command into its owning Skill without changing its identity.
+      const script = version === '1.0.0' ? 'scripts/hello.sh' : 'skills/pdf/scripts/hello.sh';
       const manifest = {
         id,
         name: id,
@@ -1139,7 +1139,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         runtimeApiVersion: 1,
         scenes: ['RUN'],
         description: 'Demo connector',
-        scripts: [{ name: id, file: 'scripts/hello.sh', credentials: ['auth'] }],
+        scripts: [{ name: id, file: script, credentials: ['auth'] }],
         credentials: { auth: { type: 'API_KEY', field: 'apiKey' } },
         configSchema: {
           type: 'object',
@@ -1152,14 +1152,15 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         }
       };
       await writeFile(join(directory, 'connector.json'), JSON.stringify(manifest));
-      await writeFile(join(directory, 'scripts/hello.sh'), `#!/bin/sh\necho hello-${version}\n`);
+      await writeFile(join(directory, script), `#!/bin/sh\necho hello-${version}\n`);
       const path = join(directory, `${id}-${version}.zip`);
       await executeFile(
         'python3',
         [
           '-c',
-          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json','scripts/hello.sh','SKILL.md','skills/pdf/SKILL.md','skills/pdf/scripts/inspect.py','skills/pdf/FORMS.md']: z.write(f)`,
-          path
+          `import zipfile,sys\nwith zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:\n for f in ['connector.json',sys.argv[2],'SKILL.md','skills/pdf/SKILL.md','skills/pdf/scripts/inspect.py','skills/pdf/FORMS.md']: z.write(f)`,
+          path,
+          script
         ],
         { cwd: directory }
       );
@@ -1359,24 +1360,29 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       expect(pin.manifest).toMatchObject({
         setup: true,
         description: 'Demo connector',
+        scripts: [{ name: 'hello', file: 'skills/pdf/scripts/hello.sh', credentials: ['auth'] }],
         skills: [{ name: 'pdf', requiredTools: [] }]
       });
       expect(await readFile(join(pin.directory, 'skills/pdf/FORMS.md'), 'utf8')).toBe('Fill forms');
       expect(await readFile(join(pin.directory, 'skills/pdf/scripts/inspect.py'), 'utf8')).toBe(
         'print(42)'
       );
-      expect(
-        (await executeFile('sh', [join(pin.directory, 'scripts/hello.sh')])).stdout.trim()
-      ).toBe('hello-1.1.0');
+      await expect(readFile(join(pin.directory, 'scripts/hello.sh'))).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
+      const command = pin.manifest.scripts![0]!;
+      expect((await executeFile('sh', [join(pin.directory, command.file)])).stdout.trim()).toBe(
+        'hello-1.1.0'
+      );
     } finally {
       await pin.release();
     }
-    // A Node-level selection and 62 Workspace selections must coexist across batches.
+    // A Node-level selection and 63 Workspace selections must coexist across batches.
     const workspacePath = join(directory, 'workspace');
     await mkdir(workspacePath);
     const workspace = await createWorkspace(app, headers, nodeId, workspacePath);
     const workspaceOverrides = `${root}/nodes/${nodeId}/workspaces/${workspace}/overrides`;
-    for (let i = 0; i < 62; i++) {
+    for (let i = 0; i < 63; i++) {
       const next = await upload('batch-' + i);
       const configured = await server.app.inject({
         method: 'PATCH',
@@ -1408,7 +1414,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         },
         { timeout: 15000 }
       )
-      .toBe(63);
+      .toBe(64);
     await (await sync.acquire(first.packageId, '1.1.0')).release();
     // Exercise EE grant transactions independently of the HTTP management projection.
     const database = new MysqlServerDatabase(pool);

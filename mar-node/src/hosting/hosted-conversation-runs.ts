@@ -1,3 +1,4 @@
+import { hostedPackages } from '../runner/mar-agent/runtime-packages.js';
 import { mkdir } from 'node:fs/promises';
 import { AgentError } from '@myagentroam/agent';
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
@@ -239,6 +240,7 @@ export class HostedConversationRuns {
     await Promise.allSettled(
       references.filter((ref) => !selectedPackages.has(ref.package.id)).map((ref) => ref.release())
     );
+    const packageRuntime = pins.length ? await hostedPackages() : undefined;
     const connectorMounts = pins.map((ref) => ({
       physicalPath: ref.directory,
       logicalPath: hostedConnectorDirectory(ref.package.id),
@@ -311,7 +313,8 @@ export class HostedConversationRuns {
           temporaryDirectory,
           generatedImagesDirectory,
           generatedImagesLogicalPath,
-          connectorMounts
+          connectorMounts,
+          packageRuntime
         ),
         webAccess: version.draft.networkMode !== 'NONE',
         onEvent: runtimeEvents.emit

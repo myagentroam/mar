@@ -43,7 +43,6 @@ export function nodeExecutionEnvironment(
   );
   if (cliBin === undefined) return environment;
 
-  const separator = platform === 'win32' ? ';' : ':';
   const existingKeys = Object.keys(environment).filter((key) => key.toLowerCase() === 'path');
   const key =
     platform === 'win32'
@@ -54,13 +53,26 @@ export function nodeExecutionEnvironment(
   const current = environment[key] ?? environment[existingKeys[0] ?? key] ?? '';
   if (platform === 'win32')
     for (const other of existingKeys) if (other !== key) delete environment[other];
-  const samePath = (entry: string) =>
-    platform === 'win32'
-      ? entry.replaceAll('/', '\\').toLowerCase() === cliBin.replaceAll('/', '\\').toLowerCase()
-      : entry === cliBin;
-  environment[key] = [
-    cliBin,
-    ...current.split(separator).filter((entry) => entry && !samePath(entry))
-  ].join(separator);
+  environment[key] = appendSearchPath(current, [cliBin], platform);
   return environment;
+}
+
+/** Keep even repeated entries and empty components of an existing search path intact. */
+export function appendSearchPath(
+  current: string | undefined,
+  directories: readonly string[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  const separator = platform === 'win32' ? ';' : ':';
+  const normalize = (entry: string) =>
+    platform === 'win32' ? entry.replaceAll('/', '\\').toLowerCase() : entry;
+  const seen = new Set((current ?? '').split(separator).map(normalize));
+  const parts = current ? [current] : [];
+  for (const directory of directories) {
+    const key = normalize(directory);
+    if (!directory || directory.includes(separator) || seen.has(key)) continue;
+    seen.add(key);
+    parts.push(directory);
+  }
+  return parts.join(separator);
 }

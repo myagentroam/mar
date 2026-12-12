@@ -1,7 +1,9 @@
+import { appendSearchPath } from '../node-execution-environment.js';
 import { connectorCatalogExtension, type ConnectorCatalogEntry } from './execution-catalog.js';
 import { combineExecutionExtensions } from '../runner/mar-agent/execution-extensions.js';
 import { connectorSkillName } from './store.js';
 import { hostedConnectorDirectory } from './version-reference.js';
+import { windowsCommand } from './windows-command.js';
 import { access, constants, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -414,14 +416,14 @@ export class ConnectorExecutionLoader {
       context.signal.throwIfAborted();
       const environment = accepted.environment;
       if (commandDirectory && accepted.handles.size > 0) {
-        environment.PATH = [commandDirectory, context.commandEnvironment?.PATH]
-          .filter((part): part is string => typeof part === 'string' && part.length > 0)
-          .join(path.delimiter);
+        environment.PATH = appendSearchPath(context.commandEnvironment?.PATH ?? process.env.PATH, [
+          commandDirectory
+        ]);
       }
       return {
         extensions: combineExecutionExtensions(
           ...allExtensions,
-          connectorCatalogExtension(entries)
+          connectorCatalogExtension(entries, context.scene === 'HOSTED')
         ),
         environment,
         ...(commandDirectory === undefined ? {} : { commandPath: commandDirectory }),
@@ -705,18 +707,17 @@ async function writeCommandWrappers(
 ): Promise<void> {
   await chmod(directory, 0o700);
   for (const command of commands) {
-    const interpreter = await commandInterpreter(command.file);
+    const interpreter = await commandInterpreter(
+      command.file,
+      process.platform === 'win32' ? 'python' : 'python3'
+    );
     if (process.platform === 'win32') {
       const commandFile = path.join(directory, `${command.name}.cmd`);
-      await writeFile(
-        commandFile,
-        `@echo off\r\n${interpreter.map(quoteCmdArgument).join(' ')} "${command.file}" %*\r\n`,
-        {
-          encoding: 'utf8',
-          mode: 0o700,
-          flag: 'wx'
-        }
-      );
+      await writeFile(commandFile, windowsCommand(command.file, interpreter), {
+        encoding: 'utf8',
+        mode: 0o700,
+        flag: 'wx'
+      });
       wrappers.push(commandFile);
     } else {
       const file = path.join(directory, command.name);
@@ -735,7 +736,7 @@ async function writeCommandWrappers(
   }
 }
 
-async function commandInterpreter(script: string): Promise<string[]> {
+async function commandInterpreter(script: string, defaultPython = 'python3'): Promise<string[]> {
   const extension = path.extname(script).toLowerCase();
   const firstLine = (await readFile(script, 'utf8')).split(/\r?\n/u, 1)[0] ?? '';
   if (firstLine.startsWith('#!')) {
@@ -744,18 +745,13 @@ async function commandInterpreter(script: string): Promise<string[]> {
     return words;
   }
   if (extension === '.mjs' || extension === '.js' || extension === '.cjs') return ['node'];
-  if (extension === '.py') return ['python3'];
+  if (extension === '.py') return [defaultPython];
   if (extension === '.sh') return ['sh'];
   throw connectorError('CONNECTOR_SCRIPT_UNSUPPORTED');
 }
 
 function quoteShellArgument(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function quoteCmdArgument(value: string): string {
-  if (/[\s&|<>^]/u.test(value)) return `"${value.replaceAll('"', '""')}"`;
-  return value;
 }
 
 function connectorError(code: string): AgentError {

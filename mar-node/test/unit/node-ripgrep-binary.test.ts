@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BUNDLED_RIPGREP_VERSION,
+  appendBundledRipgrepToPath,
   bundledRipgrepDirectory,
   bundledRipgrepPath
 } from '../../src/ripgrep-binary.js';
@@ -30,6 +31,17 @@ describe('Node bundled ripgrep', () => {
         .replaceAll('\\', '/')
         .endsWith(`/packages/binaries/vendor/ripgrep/${suffix}`)
     ).toBe(true);
+  });
+
+  it('appends the bundled command without shadowing or duplicating prior PATH entries', () => {
+    const executable = resolve(root, 'tools', 'rg');
+    const bin = resolve(root, 'tools');
+    const linux = appendBundledRipgrepToPath({ PATH: 'first::last' }, executable, 'linux');
+    expect(linux.PATH).toBe('first::last:' + bin);
+    expect(appendBundledRipgrepToPath(linux, executable, 'linux')).toEqual(linux);
+    expect(appendBundledRipgrepToPath({ PATH: 'original' }, executable, 'win32')).toEqual({
+      PATH: 'original;' + bin
+    });
   });
 
   it('rejects targets outside the Node support matrix', () => {

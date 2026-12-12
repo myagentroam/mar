@@ -1,4 +1,5 @@
-import { delimiter } from 'node:path';
+import { appendSearchPath } from '../../node-execution-environment.js';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentError, type ToolExecutionResult } from '@myagentroam/agent';
 import type { ClientToolDefinition, LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
@@ -37,7 +38,11 @@ export function createBrowserUseExtensions(input: {
   return {
     environment: {
       // This execution overlay must extend the Host's PATH, including the Node CLI and rg.
-      PATH: [binDirectory, input.commandPath].filter(Boolean).join(delimiter),
+      PATH: appendSearchPath(input.commandPath, [binDirectory]),
+      // The user's PATH stays first. Pin both executables so a same-name global CLI
+      // cannot bypass the scoped launcher and its cleanup rules.
+      MAR_PLAYWRIGHT_NODE: process.execPath,
+      MAR_PLAYWRIGHT_CLI: join(binDirectory, 'playwright-cli'),
       PLAYWRIGHT_CLI_SESSION: `mar-${input.runId}`,
       MAR_PLAYWRIGHT_CLI_ROOT: browserCliRoot(input.cliScope)
     },
@@ -54,7 +59,7 @@ This skill is provided by the MAR Node for this Workspace execution. It does not
 
 ## Test in isolated Chromium (default)
 
-Run the bundled \`playwright-cli\` through \`exec\` with \`login: false\` to keep its PATH. No extra installation is needed. Start the project’s dev or fixture server with an isolated configuration, then use \`playwright-cli open <url>\`. Start with \`snapshot\`, interact using its element refs, and verify the result. Use \`screenshot\`, \`console\`, and \`requests\` to diagnose failures. Run \`playwright-cli --help\` for more commands. Close the session with \`close\` (or \`close-all\` for the current work directory); host-wide \`kill-all\` is unavailable.
+Use \`exec\` with \`login: false\`. Every \`playwright-cli\` example below means the bundled entry point, not a system command. On POSIX use \`"$MAR_PLAYWRIGHT_NODE" "$MAR_PLAYWRIGHT_CLI"\`, on PowerShell use \`& $env:MAR_PLAYWRIGHT_NODE $env:MAR_PLAYWRIGHT_CLI\`, and on Cmd use \`"%MAR_PLAYWRIGHT_NODE%" "%MAR_PLAYWRIGHT_CLI%"\`. Keep the arguments after this prefix. No extra installation is needed. Start the project’s dev or fixture server with an isolated configuration, then use \`playwright-cli open <url>\`. Start with \`snapshot\`, interact using its element refs, and verify the result. Use \`screenshot\`, \`console\`, and \`requests\` to diagnose failures. Run \`playwright-cli --help\` for more commands. Close the session with \`close\` (or \`close-all\` for the current work directory); host-wide \`kill-all\` is unavailable.
 
 For existing Playwright tests or CI, use the project’s normal test commands. The optional \`playwright-cli\` skill can use the same bundled command for advanced workflows; loading it does not grant access to the shared MAR tab.
 

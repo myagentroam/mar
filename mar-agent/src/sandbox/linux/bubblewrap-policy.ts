@@ -9,6 +9,7 @@ import type { LaunchSpec } from './bubblewrap-launch.js';
 import { policyInvalid, unavailable } from './sandbox-error.js';
 import {
   resolveMounts,
+  snapshotRuntime,
   workingDirectory,
   trustedRuntimeMounts,
   sandboxDirectoryArguments,
@@ -39,6 +40,8 @@ const FORBIDDEN_ENVIRONMENT_NAMES = new Set([
   'LD_PRELOAD',
   'LD_LIBRARY_PATH',
   'NODE_OPTIONS',
+  'NODE_PATH',
+  'XDG_DATA_DIRS',
   'PYTHONPATH',
   'PYTHONHOME',
   'BASH_ENV',
@@ -63,21 +66,26 @@ export async function compileBubblewrapPolicy(
     ...(request.owner === undefined ? {} : { owner: { ...request.owner } })
   };
   // Apply the sandbox policy before creating private startup-override variables.
-  const environment = Object.fromEntries(explicitEnvironment(request));
+  const protectedPaths = runtimeEnvironment(profile);
+  const environment = { ...Object.fromEntries(explicitEnvironment(request)), ...protectedPaths };
   const shellRequest = prepareLocalShellProcess({
     ...request,
     environment,
+    loginSearchBase: {},
     environmentKeys: Object.keys(environment),
-    environmentOverrides: Object.fromEntries(
-      Object.entries(request.environmentOverrides ?? {})
-        .filter(
-          ([name, value]) =>
-            SAFE_ENVIRONMENT_NAME.test(name) &&
-            !FORBIDDEN_ENVIRONMENT_NAMES.has(name) &&
-            (value === undefined || Object.hasOwn(environment, name))
-        )
-        .map(([name, value]) => [name, value === undefined ? undefined : environment[name]])
-    )
+    environmentOverrides: {
+      ...Object.fromEntries(
+        Object.entries(request.environmentOverrides ?? {})
+          .filter(
+            ([name, value]) =>
+              SAFE_ENVIRONMENT_NAME.test(name) &&
+              !FORBIDDEN_ENVIRONMENT_NAMES.has(name) &&
+              (value === undefined || Object.hasOwn(environment, name))
+          )
+          .map(([name, value]) => [name, value === undefined ? undefined : environment[name]])
+      ),
+      ...protectedPaths
+    }
   });
   await validateBackend(bubblewrapPath);
   const mounts = await resolveMounts(profile);
@@ -100,6 +108,9 @@ export function snapshotSandboxProfile(
   validateProfile(inputProfile);
   return {
     ...inputProfile,
+    ...(inputProfile.runtime === undefined
+      ? {}
+      : { runtime: snapshotRuntime(inputProfile.runtime) }),
     ...(inputProfile.mounts === undefined
       ? {}
       : { mounts: inputProfile.mounts.map((mount) => ({ ...mount })) }),
@@ -154,6 +165,9 @@ function compileArguments(
     '--tmpfs',
     '/',
     ...runtimeMountArguments(),
+    // A read-only leaf bind alone leaves its tmpfs parents writable. Isolate and
+    // seal this runtime tree without remounting the workspace or temporary HOME.
+    ...(profile.runtime ? ['--tmpfs', '/runtime/' + profile.runtime.name] : []),
     ...sandboxDirectoryArguments(runtimeMounts),
     ...runtimeMounts.flatMap((mount) => ['--ro-bind', mount.source, mount.destination]),
     ...sandboxDirectoryArguments(mounts),
@@ -171,6 +185,7 @@ function compileArguments(
       mount.source,
       mount.destination
     );
+  if (profile.runtime) args.push('--remount-ro', '/runtime/' + profile.runtime.name);
   if (request.owner !== undefined) {
     if (
       !CURSOR_SAFE_ID.test(request.owner.sessionId) ||
@@ -182,8 +197,29 @@ function compileArguments(
       args.push('--setenv', 'MAR_AGENT_EXECUTION_ID', request.owner.executionId);
   }
   for (const [name, value] of explicitEnvironment(request)) args.push('--setenv', name, value);
+  for (const [name, value] of Object.entries(runtimeEnvironment(profile)))
+    args.push('--setenv', name, value);
   args.push('--seccomp', '4', '--chdir', cwd);
   return args;
+}
+
+// Apply to direct spawns and restore after login. Never copy these values from request.env.
+function runtimeEnvironment(profile: BubblewrapSandboxProfile): Record<string, string> {
+  const runtime = profile.runtime;
+  if (!runtime) return {};
+  const root = '/runtime/' + runtime.name;
+  const env: Record<string, string> = { ['MAR_' + runtime.name.toUpperCase() + '_HOME']: root };
+  for (const [name, paths] of Object.entries(runtime.searchPaths)) {
+    if (!paths.length) continue;
+    const defaults =
+      name === 'PATH'
+        ? [SANDBOX_PATH]
+        : name === 'XDG_DATA_DIRS'
+          ? ['/usr/local/share', '/usr/share']
+          : [];
+    env[name] = [...defaults, ...paths.map((path) => root + '/' + path)].join(':');
+  }
+  return env;
 }
 
 async function validateBackend(path: string): Promise<void> {

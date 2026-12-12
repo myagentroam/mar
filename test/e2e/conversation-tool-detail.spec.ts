@@ -645,6 +645,24 @@ test('updates a conditional fallback slot and does not schedule copy feedback af
   ).toBe(0);
 });
 
+test('does not acknowledge a single skill copy on a newly merged row', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&unified&detail-layout&lifecycle-probe&locale=en-US`
+  );
+  const process = page.locator('.process-heading').first();
+  if ((await process.getAttribute('aria-expanded')) === 'false') await process.click();
+  const skill = page.locator('[data-tool-presentation="SKILL"]');
+  await skill.locator('> summary').click();
+  const copy = skill.locator('.tool-detail-copy');
+  await copy.click();
+  await expect(page.getByTestId('copy-pending')).toHaveText('true');
+  await page.getByTestId('load-skills').click();
+  await expect(skill.locator('.skill-detail')).toHaveCount(3);
+  await page.getByTestId('resolve-copy').click();
+  await expect(page.getByTestId('copy-completed')).toHaveText('true');
+  expect(await copy.getAttribute('aria-label')).toBe('Copy public record');
+});
+
 test('updates fixed labels in the mounted detail without changing raw text or expansion', async ({
   page
 }) => {
@@ -1216,6 +1234,36 @@ for (const [width, theme, locale] of [
       path: testInfo.outputPath(`revised-details-${width}-${theme}.png`),
       fullPage: true
     });
+    await page.getByTestId('load-skills').click();
+    await expect(skill).toHaveCount(1);
+    const names = ['mar-web-spec', 'mar-browser-use', 'mar-web-spec'];
+    await expect(skill.locator('.conversation-record-preview')).toHaveText(
+      names.join(locale === 'en-US' ? ', ' : '、')
+    );
+    await expect(skill.locator('.conversation-record-meta')).toHaveText(
+      locale === 'en-US' ? 'Failed' : '失败'
+    );
+    await expect(skill.locator('.tool-detail-heading')).toHaveText([
+      'mar-web-spec',
+      locale === 'en-US' ? 'mar-browser-use · Failed' : 'mar-browser-use · 失败',
+      'mar-web-spec'
+    ]);
+    await expect(skill.locator('.skill-detail').nth(1)).toContainText('Cannot load browser tools');
+    await expect(skill.locator('.skill-detail').last()).toContainText('Reloaded');
+    await expect(skill.locator('details')).toHaveCount(0);
+    await expect(skill.locator('.mar-conversation-detail-body')).toHaveCount(1);
+    await skill.locator('.tool-detail-copy').click();
+    await expect
+      .poll(async () => JSON.parse(await page.evaluate(() => navigator.clipboard.readText())))
+      .toEqual([
+        copied,
+        expect.objectContaining({ id: 'skill-extra-0' }),
+        expect.objectContaining({ id: 'skill-extra-1' })
+      ]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true
+    );
+    await skill.screenshot({ path: testInfo.outputPath(`merged-skills-${width}.png`) });
   });
 }
 

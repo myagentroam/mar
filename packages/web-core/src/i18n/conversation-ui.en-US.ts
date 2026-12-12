@@ -109,6 +109,7 @@ export const conversationUiEnUS = {
       INTERRUPTED: 'Interrupted',
       DECLINED: 'Declined'
     },
+    skillSeparator: ', ',
     calls: '{count} call | {count} calls',
     files: '{count} file | {count} files',
     moreFiles: '{count} more file | {count} more files',

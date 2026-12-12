@@ -27,10 +27,6 @@ Responses models, including inline API keys, can select WebSocket, HTTP/2, or HT
 
 New model creation and OAuth catalog import both offer **Personal / Organization** ownership to enterprise administrators. Ownership is independent of credential scope: choosing an enterprise credential does not automatically share the model. Create an organization-owned model and then use its authorization action to share it with users, organizations, or the enterprise. Personal models have no authorization action. Editing an existing model shows its ownership without changing it; recreate or import it with organization ownership when sharing is needed. The model list shows the complete manageable set without pagination. Editing, testing, refreshing, and deleting reload the complete current result.
 
-MAR Agent performs bounded retries for eligible transient connection, service-overload, or model-stream failures. The initial request and retries share a maximum of 5 attempts. Recovery after output preserves completed context without resetting that count. After 3 minutes without generation progress, the current model request is cancelled and enters the same recovery flow. Even if internal deltas keep arriving, a model step ends without another automatic retry after 10 minutes spent waiting without visible progress. Heartbeats, blank output, and reconnects do not reset that limit; client-tool execution and human waits do not count. Requests that continue making visible progress have no overall hard time limit. You can retry manually in the same session.
-
-Responses retries start a fresh model-service request using the current full context, without the old routing or server-side continuation state. WebSocket retries open a new connection but do not create a new user session or run. Normal tool follow-ups keep their current routing and continuation state. If a model request exhausts its retry budget, the conversation error shows the total attempts and retries while preserving the final cause. A tool follow-up round or later user-initiated run starts again at attempt 1; failure recovery itself does not reset the count.
-
 MAR Agent does not impose a cumulative token budget or model-round limit on a run, or force finalization based on cumulative usage. Long tasks can continue after Context GC or Compact; context-window checks, cancellation and model-request timeouts still apply. Provider plan, account and request limits are unaffected.
 
 The Workspace session segment heading and its [Info details](../workbench/conversation.md) show the latest available Latency and average output TPS. Latency updates after the first valid semantic model response. TPS is an end-to-end estimate: the provider's final output token count divided by the elapsed time from starting the model request to receiving its completion. Positive durations under one second are counted as one second. The token count can include hidden reasoning and tool-call arguments. The elapsed time includes the wait for the first response, network time, and hosted tools run within the request, but excludes client tools run outside it. This is not the model's raw generation speed. If final usage or valid timing is missing, or the request is cancelled, no new TPS is published and the previous valid value stays within the same Run.
@@ -40,6 +36,19 @@ Every user can use the **My model order** tab to arrange their authorized models
 After saving, select **Test** and choose an online Node whose version, runtime-credential capability, and transport support match the model. The Node performs a real minimal request without creating a Workspace Session or Run. The test dialog stays open after success or failure and shows the result, code, HTTP status, message, Server request ID, and—when the Node provides upstream details—the upstream request ID, content type, `Retry-After`, and response body as selectable plain text. The bounded body may include a truncation notice; HTML is never rendered. Starting another test or changing the model or Node clears the previous result. A failed test still shows the normal error notification, while the diagnostic details remain in the dialog. Lists and test results never reveal API keys or OAuth tokens. Leaving an existing inline key or Codex credential selection blank while editing preserves it. Models remain system-administrator managed, while Codex credentials are managed by the users or administrators allowed by each credential scope.
 
 For Codex (legacy) and ChatGPT models, **Speed** offers **Default / Fast / Ultrafast**. The standard Responses `service_tier` parameter is saved with the model and applies to HTTP and WebSocket requests. Existing Fast settings become Fast; other existing models and new imports start with Default. Availability and usage or charges depend on the upstream model and account; unsupported options are not silently downgraded. The standalone CLI retains `--fast-mode` and `--no-fast-mode` as compatibility options.
+
+## What if the session stops showing new replies?
+
+If the session is still running, check whether a tool is working or an action needs your approval. While you wait for a model reply, MAR Agent automatically retries temporary connection failures, service overloads, and some interrupted responses. You don’t need to send the same message again. Each model request gets up to 5 attempts, including the first request.
+
+- **No new content generated for 3 consecutive minutes:** MAR Agent cancels the request and retries if any attempts remain.
+- **5 minutes of waiting without visible progress:** MAR Agent disconnects even if the model is still reasoning internally. A new reply, reasoning summary, or tool call counts as visible progress. If attempts remain, MAR Agent keeps the completed context, reconnects, and retries once with a fresh 5-minute window. It stops if this timeout recurs in the same step or no attempts remain.
+
+Ordinary reconnects and blank output don’t restart the 5-minute timer. Time spent running local tools or waiting for your approval doesn’t count. A request that keeps making visible progress won’t stop just because it takes more than 5 minutes overall.
+
+For Responses models, retries resend the current full context without reusing the previous server-side continuation. WebSocket retries open a new connection in the same session and run. When all attempts fail, the error shows the attempt and retry counts and the final cause. The next model request after a tool returns a result or you start a new run starts at attempt 1.
+
+**If the session stops with `MAR_AGENT_MODEL_TIMEOUT`**, check whether the last action already took effect, especially after a file write or an external job submission. Then ask the Agent to resume the unfinished work in the same session. If timeouts recur, give your administrator the session ID, time of failure, and error code. Each minute spent waiting without visible progress generates a diagnostic record without message content. You don’t need to share conversation text or API keys.
 
 ## Conversation and auxiliary models
 
@@ -209,7 +218,9 @@ Node prepares Chromium during installation/upgrades, never during startup or fet
 
 ## Connector configuration and image generation
 
-Under **Admin → MAR Agent models → Connectors**, the list shows only existing instances you can manage. Select **New**, choose a built-in connector and its owner, then configure it and select **Create**. ImageGen, VoiceASR, and VoiceTTS each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
+Under **Admin → MAR Agent models → Connectors**, the list shows only existing instances you can manage. Select **New**, choose a built-in connector and its owner, then configure it and select **Create**. ImageGen and Speech Tools each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
+
+**Speech Tools** is available only in regular workspace runs. Enter the OpenAI API keys for transcription and synthesis separately, choose a voice, and optionally set a shared SOCKS5 proxy. Both commands share grants and switches. Transcription uploads selected audio; synthesis sends selected text. For trimming, conversion or loudness adjustment alone, the audio-processing skill uses `ffmpeg` and `ffprobe` locally on the Node without uploading files. If they are missing, contact the Node administrator; transcription and synthesis still work. After upgrading, create the new instance and review grants and target switches. Separate legacy instances are not merged automatically.
 
 Configure parameters and credentials using the fields provided by the page. Write-only secrets are never returned when reading an instance. When editing, leave a secret blank to keep its saved value; use the field's clear action to remove an optional proxy. Set **Allow use** and **Enabled by default** independently; a default-on setting never grants access to a personal or organization instance.
 
@@ -226,7 +237,21 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 
 ### Custom connector development and publishing
 
-The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its optional root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. Custom packages without configuration or credential bindings can declare `["RUN", "HOSTED"]` to support [conversation templates](../administration/conversation-templates.md).
+The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. Custom packages without configuration or credential bindings can declare `["RUN", "HOSTED"]` to support [conversation templates](../administration/conversation-templates.md).
+
+Reserve the top-level `scripts/` directory for environment setup, checks and diagnostics. Put workflow scripts in the owning Skill’s `skills/<name>/scripts/` directory. To register a command, set `scripts[].file` in `connector.json` to the full package-relative path. Unregistered scripts are resources. Packaging a script does not run it.
+
+On Windows, connector commands support common shebangs such as `#!/usr/bin/env node` and `#!/usr/bin/env python3`. A `.py` file without a shebang prefers `python`; a `python3` shebang prefers `python3`. The wrapper checks the other name only if the preferred executable is missing or cannot run Python 3. MAR does not install Python automatically or retry a failed script. Shell scripts require the corresponding `sh` or `bash` interpreter.
+
+Keep each new connector’s root `SKILL.md` concise and self-contained. Describe what it does and how to use it. If no extra dependencies are needed, say so. Otherwise list required and optional programs, resources, runtime versions, Python and npm packages by workflow, with a short example of how to install and verify them on the execution Node. Report only confirmed missing dependencies and the operations they affect. Older packages without this file still work.
+
+Synchronization never installs dependencies. In a regular workspace, the Agent may install dependencies only if you explicitly request it and existing permissions allow it. Hosted conversations do not support installation. Contact the Node administrator about missing dependencies.
+
+**For Node administrators:** Provision dependencies once on the execution Node. Personal workspaces use `$HOME/.mar/packages`. Put independent programs in `apps` and relative links or wrappers in `bin`. Use `python/<major.minor>` for Python modules and `npm/node_modules` for CommonJS. MAR Agent appends directories without changing your login configuration. It adds `bin`, `python/<major.minor>/bin` and `npm/node_modules/.bin` to the end of `PATH`, in that order. It appends the matching Python directory to `PYTHONPATH`, the CommonJS directory to `NODE_PATH` and `share` to `XDG_DATA_DIRS`. Use `echo "$MAR_PACKAGES_HOME"` to see the root for this run. Native ESM imports do not search `NODE_PATH`. Prefer system packages for LibreOffice, Pandoc and fonts.
+
+Shared Python packages are defaults for tasks such as document processing. They match the Node service’s Python version, which may differ from your project’s. Projects can use venv, uv or Conda. Activating an environment may leave `PYTHONPATH` intact. For isolation, override or remove it in the project command, for example `env -u PYTHONPATH .venv/bin/python main.py` in a POSIX shell or `Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue; .\.venv\Scripts\python.exe main.py` in PowerShell.
+
+To serve both workspaces and hosted conversations on Linux, publish reviewed, root-owned releases under `/opt/mar/releases/<version>`. Make the tree and parents non-writable by group and others. Point `/opt/mar/packages` at the release and keep the previous target until active runs finish. Never include secrets or user files. This takes precedence over personal packages. Only runs with an authorized template connector receive the read-only runtime at `/runtime/packages`. The sandbox does not inherit the host account’s home directory.
 
 In **Connectors → New**, choose **Custom connector** and an owner, select a ZIP package and click **Create**. Configuration opens after installation. If the version has changed, review the current version and open **Edit** manually. Canceling leaves the instance disabled for later configuration. **Update version** replaces the package without changing its owner.
 
@@ -243,14 +268,16 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "scripts": [{ "name": "hello-check", "file": "scripts/hello.sh" }]
+  "scripts": [{ "name": "hello-greet", "file": "skills/greet/scripts/hello.sh" }]
 }
 ```
 
 ```sh
-mkdir -p scripts
-printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
-zip hello.zip connector.json scripts/hello.sh
+mkdir -p skills/greet/scripts
+printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the command is missing, check Node synchronization.' > SKILL.md
+printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Run hello-greet.' > skills/greet/SKILL.md
+printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
+zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"

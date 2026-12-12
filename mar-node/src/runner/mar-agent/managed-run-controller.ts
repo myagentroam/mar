@@ -8,6 +8,7 @@ import type { ResolvedMcpServer } from '../../mcp/model.js';
 import type { RunnerExecutionStatus } from '../contracts.js';
 import { NODE_MCP, NODE_COMPUTER_WAIT_TOOL_NAME } from '../../mcp/naming.js';
 import { computerUseHostSkill } from './computer-use-skill.js';
+import { workspacePackages } from './runtime-packages.js';
 import { marctlExecutionEnvironment, marctlHostSkill } from './marctl-skill.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -666,12 +667,17 @@ export class MarAgentManagedRunController {
           runtimeUse.assertUsable();
           if (browserUse) browserCli = await openBrowserCliScope(browserCliScope);
           runtimeUse.assertUsable();
+          // Pin the current release per execution, not per retained Session. Include these
+          // paths as additions so a login profile can still provide its own tools.
+          const packages = await workspacePackages(runtimeUse.runtime.commandEnvironment);
+          runtimeUse.assertUsable();
+          const commandPath = packages['PATH'];
           const browserExtensions =
             browserUse &&
             createBrowserUseExtensions({
               runId: input.runId,
               cliScope: browserCliScope,
-              commandPath: runtimeUse.runtime.commandPath,
+              commandPath,
               execute: browserUse
             });
           if (
@@ -701,8 +707,7 @@ export class MarAgentManagedRunController {
                 return { mimeType: image.mimeType, data: Buffer.from(image.dataBase64, 'base64') };
               },
               commandEnvironment: {
-                PATH:
-                  browserExtensions?.environment?.['PATH'] ?? runtimeUse.runtime.commandPath ?? ''
+                PATH: browserExtensions?.environment?.['PATH'] ?? commandPath ?? ''
               },
               reservedCommandNames: this.#connectorCommandNames
             });
@@ -739,9 +744,11 @@ export class MarAgentManagedRunController {
               ...extensions,
               environment: {
                 ...marctlExecutionEnvironment(input.secretEnvironment),
+                ...packages,
                 ...browserExtensions?.environment,
                 ...connectorExecution?.environment
               },
+              appendSearchPaths: ['PATH', 'PYTHONPATH', 'NODE_PATH', 'XDG_DATA_DIRS'],
               skills: [
                 ...(extensions.skills ?? []),
                 computerUseHostSkill,

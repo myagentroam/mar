@@ -51,7 +51,10 @@ export class LocalSessionEnvironment implements ExtensionEnvironmentBackend {
     this.#sessions.set(call.sessionId, entries);
     return { changed };
   }
-  forProcess(request: LocalProcessSpawnRequest): LocalProcessSpawnRequest {
+  forProcess(
+    request: LocalProcessSpawnRequest,
+    appendSearchPaths?: readonly string[]
+  ): LocalProcessSpawnRequest {
     const execution = this.executionEnvironment(request.owner?.executionId);
     const entries = request.owner && this.#sessions.get(request.owner.sessionId);
     if (
@@ -60,6 +63,14 @@ export class LocalSessionEnvironment implements ExtensionEnvironmentBackend {
       (this.platform !== 'win32' || request.environmentOverrides === undefined)
     )
       return request;
+    // Explicit Session and per-start overrides (including deletion) are never additive.
+    const append = appendSearchPaths?.filter(
+      (key) =>
+        execution &&
+        Object.hasOwn(execution, key) &&
+        !entries?.has(this.#key(key)) &&
+        !Object.keys(request.environmentOverrides ?? {}).some((name) => this.#key(name) === key)
+    );
     const environment: NodeJS.ProcessEnv = { ...request.environment };
     const overrides: NodeJS.ProcessEnv = {};
     const assign = (key: string, value: string | undefined) => {
@@ -92,6 +103,13 @@ export class LocalSessionEnvironment implements ExtensionEnvironmentBackend {
       ...request,
       environment,
       environmentOverrides: overrides,
+      ...(append?.length
+        ? {
+            loginSearchBase: Object.fromEntries(
+              append.map((key) => [key, this.#read(request.environment, key)])
+            )
+          }
+        : {}),
       ...(request.environmentKeys === undefined
         ? {}
         : {

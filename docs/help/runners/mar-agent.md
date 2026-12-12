@@ -27,10 +27,6 @@ Responses 模型（包括内联 API Key）可选择 WebSocket、HTTP/2 或 HTTP/
 
 企业管理员在新增模型和 OAuth 目录导入时，可选择 **个人 / 组织** 归属。模型归属与凭据作用域独立：使用全企业凭据不会自动共享模型。需要共享时，先创建组织模型，再通过授权入口共享给用户、组织或全企业；个人模型没有授权入口。编辑已有模型只回显归属，不改变归属；已有个人模型需要共享时，应按组织归属重新创建或导入。模型列表直接展示完整的可管理集合，不分页；编辑、测试、刷新和删除后会重新展示当前完整结果。
 
-MAR Agent 对符合条件的瞬时连接、服务过载或模型流错误进行有界重试；首次请求和后续重试共享最多 5 次尝试。已输出时保留已完成上下文继续恢复，不重置尝试计数。连续 3 分钟没有生成进展时会取消当前模型请求并进入同一恢复流程。即使仍有内部增量，同一模型步骤累计等待 10 分钟没有可见业务进展时，也会终止该步骤，不再自动重试。心跳、空白输出和重连不刷新 10 分钟计时，客户端工具执行和人工等待不计入。持续有可见进展的请求没有整体硬时限；超时后可在原会话手动重试。
-
-Responses 失败重试会重新发起模型服务请求，使用当前完整上下文，不沿用旧路由或服务端续接状态；WebSocket 会新建连接，但不会创建新的用户会话或运行。正常工具续轮仍保留当前路由和续接状态。单次模型请求耗尽重试后，对话错误会显示总尝试次数和重试次数，并保留最终错误原因；工具续轮或用户后续发起的新运行会从第 1 次重新计数，失败恢复本身不会重置计数。
-
 MAR Agent 不设置单次运行的累计 token 预算或模型往返轮次上限，也不会因累计用量强制收尾。长任务可在 Context GC 或 Compact 后继续；上下文容量检查、取消与模型请求超时仍然有效。模型服务商的套餐、账户及请求限制不受影响。
 
 工作区会话分段标题及其 [Info 详情](../workbench/conversation.md)展示最近可用的 Latency 和平均输出 TPS。Latency 在收到首个有效模型语义响应后立即更新。TPS 是端到端估算：用 Provider 返回的最终输出 Token 数除以从发起模型请求到收到结束的耗时，正耗时不足 1 秒按 1 秒计算。输出可能包含未显示的推理和工具调用参数，耗时也包含首响应等待、网络和模型请求内的托管工具执行，不包含请求外的客户端工具执行。这个值不是模型的纯生成速度。缺少最终用量或有效计时、或请求取消时，不发布本次 TPS，同一 Run 内保留上一次有效值。
@@ -40,6 +36,19 @@ MAR Agent 不设置单次运行的累计 token 预算或模型往返轮次上限
 保存后使用“测试”，选择一个在线且版本、动态凭据能力和当前传输均兼容的 Node 执行真实最小请求。测试不会创建 Workspace Session 或 Run。测试成功或失败后弹窗都会保留，展示结果、错误码、HTTP 状态、消息、Server 请求 ID；如果 Node 提供上游明细，还会展示上游请求 ID、Content-Type、`Retry-After` 和可选择复制的纯文本响应正文。正文有安全长度上限，截断时会显示提示，HTML 不会执行或渲染。再次测试或改选模型、Node 会清除旧结果。失败测试仍按原规则显示错误通知，但诊断明细保留在弹窗中。列表和测试结果不会回显 API Key 或 OAuth Token；编辑时内联 Key 或已有 Codex 凭据留空表示保留原值。模型配置仍只由系统管理员管理；Codex 凭据则按凭据作用域由对应用户或管理员管理。
 
 Codex (legacy) 和 ChatGPT 模型均提供 **速度 → 默认 / Fast / Ultrafast**。配置按 Responses 标准 `service_tier` 参数保存，适用于 HTTP 与 WebSocket 请求。存量 Fast 设置保留为 Fast，其余存量模型及新导入模型使用默认。可用性及额度消耗或费用由上游模型和账户决定，不支持时不会静默降级。独立 CLI 保留 `--fast-mode`、`--no-fast-mode` 兼容选项。
+
+## 会话长时间没有新回复怎么办？
+
+如果会话仍在运行，先查看是否有工具正在执行或操作等待你确认。等待模型回复时，MAR Agent 会自动处理临时断线、服务过载和部分响应中断，不必重复发送同一条消息。每次模型请求连同重试最多尝试 5 次。
+
+- **连续 3 分钟没有生成新内容**：取消当前请求。如果还有剩余次数，自动重试。
+- **累计等待 5 分钟没有可见进展**：即使模型仍在内部推理，只要没有新的回复、推理摘要、工具调用等可见进展，MAR Agent 就会断开当前请求。若还有剩余次数，保留已完成的上下文，重新连接并重试一次，从头计算这 5 分钟。同一步骤再次触发此超时或尝试次数耗尽时停止。
+
+普通重连和空白输出不会重新计算这 5 分钟。执行本地工具和等待你确认的时间不计入。只要持续有可见进展，请求就不会因为总耗时超过 5 分钟而停止。
+
+使用 Responses 模型时，重试会重新发送当前完整上下文，不沿用旧的服务端续接状态。WebSocket 会建立新连接，但会话和本次运行不变。用尽尝试次数后，错误提示会显示尝试次数、重试次数和最终原因。工具返回结果后发起的下一次模型请求或你发起的新运行从第 1 次开始计数。
+
+**如果会话已因 `MAR_AGENT_MODEL_TIMEOUT` 停止**，请先核实上一步操作是否已经完成，尤其是写入文件或提交外部任务后，再在原会话中要求 Agent 从未完成处继续。反复超时时，可向管理员提供会话 ID、出错时间和错误码。等待期间每满 1 分钟仍无可见进展，系统会记录一次不含正文的诊断信息。无需发送对话正文或密钥。
 
 ## 对话模型与辅助模型
 
@@ -207,7 +216,9 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 ## 连接器配置与图片生成
 
-**管理 → MAR Agent 模型 → 连接器管理** 只列出你有权管理的已有实例。选择 **新建**，选择内置连接器类型和归属，填写配置后点击 **创建**。每个个人或组织对 ImageGen、VoiceASR 和 VoiceTTS 各最多创建一个实例。组织实例由有权管理员管理，并通过连接器授权授予使用权。脚本连接器获授权后，凭据句柄并非安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。连接器配置与 MAR Agent 文本模型、OAuth 凭据目录、Compact、Skill 安装及 MCP 配置相互独立。
+**管理 → MAR Agent 模型 → 连接器管理** 只列出你有权管理的已有实例。选择 **新建**，选择内置连接器类型和归属，填写配置后点击 **创建**。每个个人或组织对 ImageGen 和语音工具（Speech Tools）各最多创建一个实例。组织实例由有权管理员管理，并通过连接器授权授予使用权。脚本连接器获授权后，凭据句柄并非安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。连接器配置与 MAR Agent 文本模型、OAuth 凭据目录、Compact、Skill 安装及 MCP 配置相互独立。
+
+**语音工具**仅用于普通工作区运行。分别填写语音识别和合成的 OpenAI API Key，选择合成音色，可选填共用的 SOCKS5 代理。两条命令一起授权、启停。识别会上传所选音频，合成会发送所选文本。只需剪辑、转码或调整响度时，音频处理 Skill 在 Node 本地使用 `ffmpeg` 和 `ffprobe`，不上传文件。缺少这两个程序时请联系 Node 管理员，不影响识别与合成。升级后请新建此实例，重新核对授权和目标开关；原有独立实例不会自动合并。
 
 创建或编辑实例时按页面提供的字段配置参数和凭据。只写入的秘密不会在读取页面时回显；编辑时留空表示保留原值，清除可选代理字段需使用对应的清除操作。可分别设置“允许使用”和“默认开启”；默认开启不代替个人或组织实例的授权。
 
@@ -224,7 +235,21 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 ### 自定义连接器开发与发布
 
-Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（可选的根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从 Workspace 执行。无配置、无凭据绑定的自定义包可声明 `["RUN", "HOSTED"]`，供[对话模板](../administration/conversation-templates.md)关联。
+Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从 Workspace 执行。无配置、无凭据绑定的自定义包可声明 `["RUN", "HOSTED"]`，供[对话模板](../administration/conversation-templates.md)关联。
+
+包根 `scripts/` 仅放连接器环境的安装、检查和诊断脚本。业务脚本放在所属的 `skills/<name>/scripts/` 下。注册命令时，在 `connector.json` 的 `scripts[].file` 中填写相对包根的完整路径。未注册的脚本只是配套资源，打包不会自动执行脚本。
+
+Windows 下，连接器命令可使用 `#!/usr/bin/env node`、`#!/usr/bin/env python3` 等常见写法。无首行解释器声明的 `.py` 优先查找 `python`，指定 `python3` 时优先查找 `python3`。只有找不到首选程序或它无法运行 Python 3 时，才查找另一名称。MAR 不会自动安装 Python，也不会在脚本失败后换解释器重跑。Shell 脚本需要对应的 `sh` 或 `bash`。
+
+新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行 Node 上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。旧包没有此文件仍可使用。
+
+同步连接器不会安装依赖。普通工作区中，只有你明确要求安装时，Agent 才可在已有权限内安装。托管对话不提供安装服务，缺少依赖请联系 Node 管理员。
+
+**Node 管理员**只需在执行 Node 上准备一次依赖。个人工作区共用 `$HOME/.mar/packages`。独立软件放入 `apps`，在 `bin` 提供相对链接或启动脚本；Python 模块使用 `python/<主.次>`，CommonJS 包使用 `npm/node_modules`。MAR Agent 在已有搜索路径末尾追加目录，不改登录配置。`PATH` 依次追加 `bin`、`python/<主.次>/bin` 和 `npm/node_modules/.bin`；`PYTHONPATH`、`NODE_PATH` 和 `XDG_DATA_DIRS` 分别追加匹配版本的 Python 目录、CommonJS 目录和 `share`。可用 `echo "$MAR_PACKAGES_HOME"` 查看本轮根目录。原生 ESM 导入不查找 `NODE_PATH`。LibreOffice、Pandoc 和字体等优先使用系统软件包。
+
+共享 Python 依赖是办公等任务的默认环境，按 Node 服务的 Python 版本选取，可能与项目不同。项目可自行使用 venv、uv 或 Conda。激活虚拟环境不一定会清除 `PYTHONPATH`；需要隔离时可在项目命令中覆盖或移除它，例如在 POSIX Shell 中运行 `env -u PYTHONPATH .venv/bin/python main.py`，或在 PowerShell 中运行 `Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue; .\.venv\Scripts\python.exe main.py`。
+
+Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `/opt/mar/releases/<版本>` 发布已审核、归 root 所有的依赖，确保整棵目录和父目录不允许组或其他用户写入。将 `/opt/mar/packages` 指向该版本，旧版本保留到活动执行结束。不得包含凭据或用户文件。此环境优先于个人目录。只有具备已授权模板连接器的执行才会获得只读的 `/runtime/packages`，沙箱不会继承宿主账号的 Home 目录。
 
 在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。通过 **更新版本** 替换安装包，归属不变。
 
@@ -241,14 +266,16 @@ Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SK
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN"],
-  "scripts": [{ "name": "hello-check", "file": "scripts/hello.sh" }]
+  "scripts": [{ "name": "hello-greet", "file": "skills/greet/scripts/hello.sh" }]
 }
 ```
 
 ```sh
-mkdir -p scripts
-printf '%s\n' '#!/bin/sh' 'echo hello' > scripts/hello.sh
-zip hello.zip connector.json scripts/hello.sh
+mkdir -p skills/greet/scripts
+printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the command is missing, check Node synchronization.' > SKILL.md
+printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Run hello-greet.' > skills/greet/SKILL.md
+printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
+zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"

@@ -308,24 +308,28 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
             readonly retryReason?: ModelAttemptDiagnostic['retryReason'];
           } = {}
         ) =>
-          reportModelAttempt(request, {
-            protocol: 'OPENAI_RESPONSES',
-            transport: attemptTransport,
-            state: 'FAILED',
-            attempt: attemptNumber,
-            maxAttempts,
-            continuation: attemptContinuation,
-            credentialReason: attemptCredentialReason,
-            ...requestPrefixDiagnostic,
-            semanticEventObserved: sawSemanticEvent,
-            ...(firstSemanticEventType === undefined ? {} : { firstSemanticEventType }),
-            ...turn.connectionDiagnostic(),
-            durationMs: Math.max(0, Date.now() - attemptStartedAt),
-            ...openAiResponsesAttemptError(error),
-            willRetry,
-            ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
-            ...(options.retryReason === undefined ? {} : { retryReason: options.retryReason })
-          });
+          reportModelAttempt(
+            request,
+            {
+              protocol: 'OPENAI_RESPONSES',
+              transport: attemptTransport,
+              state: 'FAILED',
+              attempt: attemptNumber,
+              maxAttempts,
+              continuation: attemptContinuation,
+              credentialReason: attemptCredentialReason,
+              ...requestPrefixDiagnostic,
+              semanticEventObserved: sawSemanticEvent,
+              ...(firstSemanticEventType === undefined ? {} : { firstSemanticEventType }),
+              ...turn.connectionDiagnostic(),
+              durationMs: Math.max(0, Date.now() - attemptStartedAt),
+              ...openAiResponsesAttemptError(error),
+              willRetry,
+              ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
+              ...(options.retryReason === undefined ? {} : { retryReason: options.retryReason })
+            },
+            signal
+          );
         if (
           !signal.aborted &&
           !sawSemanticEvent &&
@@ -506,6 +510,7 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
     >();
     try {
       for await (const raw of rawEvents) {
+        request.onStreamActivity?.('parsedEvents');
         const event = record(raw);
         const type = text(event.type) ?? 'unknown';
         if (
@@ -561,26 +566,27 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
         ) {
           // Native reasoning context is retained above; its lifecycle is not visible output.
           continue;
-        } else if (type === 'response.custom_tool_call_input.delta') {
-          const itemId = text(event.item_id) ?? '';
-          const known = customCalls.get(itemId);
-          const delta = text(event.delta) ?? '';
-          if (known) known.input += delta;
-          if (delta.length > 0)
-            yield observeModelStreamEvent(
-              { type: 'output.delta' },
-              modelStreamEventObservedAt(raw)
-            );
         } else if (
+          type === 'response.custom_tool_call_input.delta' ||
           type === 'response.function_call_arguments.delta' ||
           type === 'response.reasoning_text.delta' ||
           type === 'response.reasoning_summary_text.delta'
         ) {
-          if ((text(event.delta)?.length ?? 0) > 0)
-            yield observeModelStreamEvent(
-              { type: 'output.delta' },
-              modelStreamEventObservedAt(raw)
-            );
+          const delta = text(event.delta);
+          if (!delta) continue;
+          if (type === 'response.custom_tool_call_input.delta') {
+            const known = customCalls.get(text(event.item_id) ?? '');
+            if (known) known.input += delta;
+          }
+          if (type === 'response.reasoning_text.delta')
+            request.onStreamActivity?.('reasoningDeltas');
+          else if (type === 'response.reasoning_summary_text.delta')
+            request.onStreamActivity?.('summaryDeltas');
+          else {
+            request.onStreamActivity?.('toolInputDeltas');
+            if (!delta.trim()) request.onStreamActivity?.('blankToolInputDeltas');
+          }
+          yield observeModelStreamEvent({ type: 'output.delta' }, modelStreamEventObservedAt(raw));
         } else if (type === 'response.created')
           yield observeModelStreamEvent(
             {
