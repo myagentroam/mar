@@ -9,29 +9,34 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
-// @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
-// @test-covers packages/web-core/src/service/standalone-fence-preview.ts
-test('Mermaid and React previews fade in once and honor reduced motion', async ({ page }) => {
+// @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+test('Mermaid, math and React previews fade in and honor reduced motion', async ({ page }) => {
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion });
     await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
     const reply = page.locator('.assistant_message .agent-markdown');
-    const diagram = reply.locator('.markdown-mermaid[data-fence-reveal]');
-    const react = reply.locator('.markdown-interactive[data-fence-reveal]');
+    const diagram = reply.locator('.markdown-mermaid');
+    const formula = reply.locator('.markdown-math');
+    const react = reply.locator('.markdown-interactive');
     await expect(diagram.locator('svg')).toBeVisible();
-    await expect(react.frameLocator('iframe').frameLocator('iframe').locator('output')).toBeVisible(
-      { timeout: 15_000 }
-    );
-    const expectedDuration = reducedMotion === 'reduce' ? '0s' : '0.2s';
-    await expect(diagram).toHaveCSS('animation-duration', expectedDuration);
-    await expect(react).toHaveCSS('animation-duration', expectedDuration);
-    if (reducedMotion === 'reduce') {
-      await expect(diagram).toHaveCSS('animation-name', 'none');
-      await expect(react).toHaveCSS('animation-name', 'none');
+    await expect(formula.locator('math')).toBeVisible();
+    await expect(react.locator('output')).toBeVisible({ timeout: 15_000 });
+    for (const preview of [diagram, formula, react]) {
+      await expect(preview).toHaveCSS(
+        'animation-duration',
+        reducedMotion === 'reduce' ? '0s' : '0.2s'
+      );
+      await expect(preview).toHaveCSS(
+        'animation-name',
+        reducedMotion === 'reduce' ? 'none' : /^agent-markdown-fence-reveal/
+      );
+      await expect(preview).toHaveCSS('opacity', '1');
     }
   }
 });
 
+// @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
+// @test-covers packages/web-core/src/service/standalone-fence-preview.ts
 test('Mermaid and React play actions open independent previews without sharing state', async ({
   page,
   context
@@ -46,7 +51,7 @@ test('Mermaid and React play actions open independent previews without sharing s
   const reply = page.locator('.assistant_message .agent-markdown');
   const diagram = reply.locator('[data-fence-preview="mermaid"]');
   const react = reply.locator('[data-fence-preview="interactive"]');
-  const inline = react.frameLocator('iframe').frameLocator('iframe');
+  const inline = react.locator('.markdown-interactive');
   const play = { name: '在新标签页打开预览' };
   await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(inline.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
@@ -74,13 +79,10 @@ test('Mermaid and React play actions open independent previews without sharing s
   expect(await reactTab.evaluate(() => sessionStorage.getItem('fixture.opener-only'))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem('fixture.opener-only'))).toBe('original');
   expect(new URL(reactTab.url()).search).toBe('?fencePreview=1');
-  const independent = reactTab.frameLocator('iframe').frameLocator('iframe');
+  const independent = reactTab.locator('.markdown-interactive');
   await expect(independent.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
-  await expect(reactTab.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
-  await expect(reactTab.frameLocator('iframe').locator('iframe')).toHaveAttribute(
-    'sandbox',
-    'allow-scripts'
-  );
+  await expect(reactTab.locator('iframe')).toHaveCount(0);
+  expect(await independent.evaluate((node) => node.shadowRoot !== null)).toBe(true);
   await expect(reactTab.getByRole('button', play)).toHaveCount(0);
   await expect(inline.locator('output')).toHaveText('预计成本：20 单位');
   await reactTab.setViewportSize({ width: 900, height: 650 });
@@ -173,7 +175,7 @@ test('Mermaid Gantt status labels keep contrast on their bars in both themes', a
       ['draft', 'Draft specification and review'],
       ['implementation', 'Implement release and validate'],
       ['dependency', 'Resolve critical dependency']
-    ]) {
+    ] as const) {
       const bar = diagram.locator(`rect[id$="${id}"]`);
       const label = diagram.getByText(name, { exact: true });
       await expect(bar).toBeVisible();
@@ -247,7 +249,7 @@ test('Streaming replies reveal each ready preview without exposing fenced source
   const reply = page.locator('.assistant_message .agent-markdown');
   const interactive = reply.locator('[data-fence-preview="interactive"]');
   const openPreview = interactive.getByRole('button', { name: '在新标签页打开预览' });
-  const output = reply.frameLocator('iframe').frameLocator('iframe').locator('output');
+  const output = interactive.locator('.markdown-interactive output');
   await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(reply.locator('.markdown-math math')).toBeVisible();
   await expect(interactive).toBeHidden();
@@ -286,7 +288,7 @@ test('Streaming replies reveal each ready preview without exposing fenced source
   // A streamed closing marker arrives without moving the reader's focus.
   await page
     .getByRole('button', { name: 'Finish preview reply' })
-    .evaluate((button) => button.click());
+    .evaluate((button: HTMLButtonElement) => button.click());
   await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(reply.locator('.markdown-math math')).toBeVisible();
   await expect(output).toBeVisible();
@@ -434,9 +436,7 @@ test('A mounted reply chart follows edits to the active custom palette', async (
     `${fixture.url}conversation-style.html?markdown-presentation&chart-theme&theme=daylight`
   );
   const title = page
-    .frameLocator('.assistant_message .markdown-interactive iframe')
-    .frameLocator('iframe')
-    .locator('output')
+    .locator('.assistant_message .markdown-interactive')
     .getByText('count', { exact: true });
   await expect(title).toBeVisible({ timeout: 15_000 });
   for (const color of ['#54236a', '#064c5c']) {
@@ -446,7 +446,9 @@ test('A mounted reply chart follows edits to the active custom palette', async (
           `${origin}/packages/web-core/src/service/theme-preference-service.ts`
         );
         const theme = themePreferenceService();
-        const active = theme.customThemes.value.find(({ id }) => id === theme.theme.value);
+        const active = theme.customThemes.value.find(
+          ({ id }: { id: string }) => id === theme.theme.value
+        );
         const source = JSON.parse(
           active?.source ?? theme.builtinSource('daylight', 'Chart palette')
         );

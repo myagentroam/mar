@@ -1,25 +1,33 @@
-:root {
+#preview {
   color: var(--mar-text-primary, CanvasText);
-  color-scheme: light dark;
   font:
     var(--mar-font-size-body, 0.875rem) / 1.55 var(--mar-font-sans, system-ui),
     sans-serif;
-  accent-color: var(--mar-control-primary-bg, AccentColor);
+  accent-color: var(--accent);
+  --fg: var(--mar-text-primary, CanvasText);
+  --muted: var(--mar-text-secondary, CanvasText);
+  --surface: var(--mar-bg-panel, Canvas);
+  --surface-2: var(--mar-bg-subtle, Canvas);
+  --surface-3: var(--mar-fill-row-hover, Canvas);
+  --border: var(--mar-border-default, GrayText);
+  --accent: var(--mar-control-primary-bg, AccentColor);
+  --series-1: var(--mar-button-primary-bg, var(--accent));
+  --series-2: var(--mar-color-warning-accent, #a56000);
+  --series-3: var(--mar-control-color-success, #00843d);
+  --series-4: var(--mar-color-danger-text, #b42332);
+  --series-5: var(--mar-color-accent, #00758a);
+  --series-6: var(--muted);
+  padding: 0.35rem 0.2rem;
+  max-block-size: 1200px;
+  overflow: auto;
+  text-align: start;
+  white-space: normal;
+  display: flow-root;
+  overflow-wrap: anywhere;
 }
 
 * {
   box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  padding: 0.35rem 0.2rem;
-  background: transparent;
-}
-
-#preview {
-  display: flow-root;
-  overflow-wrap: anywhere;
 }
 
 :where(h1, h2, h3, h4, h5, h6, p, fieldset, table, details, section) {
@@ -47,6 +55,7 @@ body {
 }
 
 :where(input, select, textarea, button) {
+  min-inline-size: 0;
   max-inline-size: 100%;
   font: inherit;
 }
@@ -58,6 +67,33 @@ body {
   background: var(--mar-bg-panel, Canvas);
   border: 1px solid var(--mar-border-default, GrayText);
   border-radius: var(--mar-radius-control, 0.375rem);
+}
+
+:where(input:not([type='range'], [type='checkbox'], [type='radio']), select, textarea) {
+  color: var(--fg);
+  font-weight: 400;
+  border-color: var(--mar-input-border, var(--border));
+}
+
+:where(input[type='number']) {
+  inline-size: 9em;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(input, select, textarea):where(:enabled:hover) {
+  border-color: var(--mar-input-border-hover, var(--border));
+}
+
+:where(input, select, textarea):where(:focus) {
+  border-color: var(--mar-input-border-focus, var(--accent));
+}
+
+:where(input, textarea)::placeholder {
+  color: var(--mar-text-muted, var(--muted));
+}
+
+:where(input[type='range']) {
+  margin-inline: 0;
 }
 
 :where(button, select, summary, input[type='range'], input[type='checkbox'], input[type='radio']) {
@@ -104,26 +140,10 @@ body {
   }
 }
 
-:root {
-  --fg: var(--mar-text-primary, CanvasText);
-  --muted: var(--mar-text-secondary, CanvasText);
-  --surface: var(--mar-bg-panel, Canvas);
-  --surface-2: var(--mar-bg-subtle, Canvas);
-  --surface-3: var(--mar-fill-row-hover, Canvas);
-  --border: var(--mar-border-default, GrayText);
-  --accent: var(--mar-control-primary-bg, AccentColor);
-  --series-1: var(--mar-button-primary-bg, var(--accent));
-  --series-2: #a96237;
-  --series-3: #317d72;
-  --series-4: #8760ac;
-  --series-5: #bb5677;
-  --series-6: #5173a3;
-}
-
 :where([data-ui4a-button='primary']) {
   background: var(--mar-button-primary-bg, var(--accent));
   color: var(--mar-button-primary-fg, AccentColorText);
-  border-color: transparent;
+  border-color: var(--mar-button-primary-border, transparent);
 }
 
 :where([data-ui4a-button='primary']:hover:not(:disabled)) {
@@ -161,7 +181,7 @@ body {
 
 :where([data-ui4a-badge]) {
   display: inline-block;
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--muted);
   padding: 0.125rem 0.5rem;
   border-radius: var(--mar-radius-marker, 0.25rem);

@@ -7,7 +7,12 @@ Prefer:
 - \`mermaid\` diagrams over tables when explaining flows, branches, or relationships.
 - Tables for exact values or side-by-side comparisons.
 - \`math\` fences for equations and derivations; keep simple expressions inline.
-- Use \`ui4a/tsx\` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with. Rely on built-in styling.
+
+Use \`ui4a/tsx\` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with.
+- Start the preview with exactly \`\`\`ui4a/tsx on its own line. Plain \`tsx\` and \`jsx\` fences only show source code.
+- Import what you use (e.g. \`import { useState } from "react";\`). Write \`export default function App() { ... }\`; the preview mounts it.
+- Keep TSX concise and show meaningful content early. Use the built-in theme. Add only essential layout styles; avoid hard-coded colors, fonts and backgrounds.
+- Check that the text and calculation agree, including when inputs change or cross a threshold.
 
 Use syntax you already know; do not research syntax solely for presentation. If unsure, simplify unless the user requested a specific format.
 

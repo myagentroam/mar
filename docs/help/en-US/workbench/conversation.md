@@ -15,7 +15,9 @@ A fragment such as `#test-results` without a file path jumps within the current 
 
 In Agent replies, `mermaid`, `math`, and `ui4a/tsx` fences display as soon as a preview can render, without a loading placeholder or waiting for the reply to finish. If a streaming update cannot render yet, the last working preview stays visible. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Hover over a preview or focus its copy button to copy its source from the top right. The copy button stays visible on touch screens. You can also copy the whole reply. If a preview fails, the code remains visible.
 
-Use `ui4a/tsx` (or `ui/tsx`) for an interactive React preview, such as a calculator, a filter, or a chart with adjustable inputs. Controls affect only the current preview. Preview code cannot call conversation or workspace functions. Older `vega-lite` fences stay available as source code; ordinary `jsx` and `tsx` examples do not execute.
+Use `ui4a/tsx` (or `ui/tsx`) for an interactive React preview, such as a calculator, a filter, or a chart with adjustable inputs. Each preview has its own control state. Older `vega-lite` fences stay available as source code; ordinary `jsx` and `tsx` examples do not execute.
+
+**Use interactive previews only when you trust both the work environment and model replies.** In Work, shared sessions, Chat and standalone previews, generated code runs automatically with the privileges of the current page, including while streaming and when reopening history. Previews share a runtime for faster loading. Shadow DOM scopes styles, not permissions: code can access page content, browser storage and same-origin resources.
 
 Select the play icon to the left of Copy on a Mermaid or React fence to preview it in a new tab. The tab shows a snapshot of the fence, and React controls start fresh without affecting the original reply.
 

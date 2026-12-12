@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/// <reference path="./interactive/preview-runtime.d.ts" />
 import '@myagentroam/mar-ui/icon.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
@@ -450,7 +451,7 @@ const vMarkdown = {
 };
 
 type InteractiveView = ReturnType<
-  (typeof import('./interactive/preview-frame-client.js'))['mountPreviewFrame']
+  (typeof import('virtual:mar-interactive-preview-runtime'))['mountPreview']
 >;
 const interactivePreviews = new Map<HTMLElement, { source: string; view?: InteractiveView }>();
 let interactiveSync = 0;
@@ -473,7 +474,6 @@ watch(
     () => props.previewFences,
     () => props.streamingFences,
     () => props.darkDiagrams,
-    () => props.chartPaletteKey,
     () => props.labels.chartPreview,
     () => props.interactiveFences,
     () => props.readOnlyPreview
@@ -491,9 +491,9 @@ watch(
       interactivePreviews.delete(block);
     }
     if (blocks.length === 0) return;
-    let mount: (typeof import('./interactive/preview-frame-client.js'))['mountPreviewFrame'];
+    let mount: (typeof import('virtual:mar-interactive-preview-runtime'))['mountPreview'];
     try {
-      ({ mountPreviewFrame: mount } = await import('./interactive/preview-frame-client.js'));
+      ({ mountPreview: mount } = await import('virtual:mar-interactive-preview-runtime'));
     } catch {
       if (sync === interactiveSync) for (const block of blocks) block.dataset.fenceFailed = '';
       return;
@@ -539,9 +539,7 @@ watch(
         block.append(holder);
         view = mount(
           holder,
-          props.labels.chartPreview,
           () => {
-            holder.dataset.fenceReveal = '';
             block.dataset.fenceReady = '';
             block.querySelector('pre')?.setAttribute('hidden', '');
           },
@@ -549,8 +547,7 @@ watch(
         );
       }
       interactivePreviews.set(block, { source, view });
-      view.syncTheme(dark === true, props.labels.chartPreview);
-      view.update(source, final);
+      view.update(source, final, dark === true, props.labels.chartPreview);
     }
   },
   { flush: 'post' }
@@ -965,7 +962,7 @@ function onLinkClick(event: MouseEvent): void {
   ),
 .agent-markdown[data-fence-previews]:not([data-interactive-disabled])
   :deep([data-fence-preview='interactive']:not([data-fence-ready], [data-fence-failed])) {
-  /* Keep the iframe measurable at the intended width without displaying an empty block. */
+  /* Keep the preview measurable at the intended width without displaying an empty block. */
   block-size: 0;
   margin: 0;
   border: 0;
@@ -1021,11 +1018,6 @@ function onLinkClick(event: MouseEvent): void {
   overflow: auto;
 }
 
-.agent-markdown :deep(.markdown-interactive > iframe) {
-  display: block;
-  border: 0;
-}
-
 .agent-markdown :deep([data-fence-ready] > .markdown-interactive) {
   /* Keep the overlaid actions outside the chart's interactive surface. */
   padding-block-start: var(--markdown-copy-size);
@@ -1042,8 +1034,8 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .agent-markdown :deep([data-fence-ready] > .markdown-mermaid[data-fence-reveal]),
-  .agent-markdown :deep([data-fence-ready] > .markdown-interactive[data-fence-reveal]) {
+  /* The view survives streamed edits and theme redraws; its children may not. */
+  .agent-markdown :deep([data-fence-ready] > [data-fence-view]) {
     animation: agent-markdown-fence-reveal var(--mar-motion-duration-fast, 180ms) ease-out both;
   }
 }

@@ -53,8 +53,14 @@ describe('Intelligent UI prompt extension', () => {
     expect(rendered).toContain('Tables for exact values or side-by-side comparisons');
     expect(rendered).toContain('`math` fences for equations and derivations');
     expect(rendered).toContain(
-      'Use `ui4a/tsx` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with. Rely on built-in styling.'
+      'Use `ui4a/tsx` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with.'
     );
+    expect(rendered).toContain('Keep TSX concise and show meaningful content early.');
+    expect(rendered).toContain('Import what you use');
+    expect(rendered).toContain('export default function App()');
+    expect(rendered).toContain('Plain `tsx` and `jsx` fences only show source code.');
+    expect(rendered).toContain('Check that the text and calculation agree');
+    expect(rendered).toContain('Use the built-in theme');
     expect(rendered).toContain(
       'Use syntax you already know; do not research syntax solely for presentation.'
     );

@@ -1,22 +1,25 @@
-import { useMemo, type ComponentProps, type CSSProperties, type ReactElement } from 'react';
-import { renderToString } from 'katex';
-import { ResponsiveContainer } from 'recharts';
-
-export {
-  AreaChart,
-  BarChart,
-  Cell,
-  ComposedChart,
-  Legend,
-  LineChart,
-  PieChart,
-  ReferenceDot,
-  ReferenceLine
-} from 'recharts';
 import {
+  Children,
+  cloneElement,
+  isValidElement,
+  useMemo,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactElement
+} from 'react';
+import { renderToString } from 'katex';
+import { RechartsThemeProvider, ResponsiveContainer } from 'recharts';
+
+export { Cell, PieChart, ReferenceDot, ReferenceLine } from 'recharts';
+import {
+  AreaChart as Areas,
+  BarChart as Bars,
+  ComposedChart as Combined,
+  LineChart as Lines,
   Area as ChartArea,
   Bar as ChartBar,
   CartesianGrid as ChartGrid,
+  Legend as ChartLegend,
   Line as ChartLine,
   Pie as ChartPie,
   Tooltip as ChartTooltip,
@@ -25,7 +28,45 @@ import {
 } from 'recharts';
 
 // Style the UI4A defaults without overriding authored props or the raw Recharts exports.
-const series = 'var(--series-1)';
+const palette = Array.from({ length: 6 }, (_, i) => `var(--series-${i + 1})`);
+const series = palette[0]!;
+const pieTheme = {
+  graphicalItems: palette.map((fill) => ({
+    fill,
+    stroke: 'var(--mar-conversation-canvas, var(--surface))'
+  }))
+};
+
+// Recharts assigns colors by sorted data key, including explicitly styled series.
+// Keep the first unstyled series primary regardless of key names or authored colors.
+function themedChart(Chart: typeof Bars) {
+  return function ThemedChart({ children, ...props }: ComponentProps<typeof Bars>) {
+    let next = 0;
+    return (
+      <Chart {...props}>
+        {Children.map(children, (child) => {
+          if (
+            !isValidElement<{ fill?: string; stroke?: string }>(child) ||
+            (child.type !== Bar && child.type !== Line && child.type !== Area) ||
+            child.props.fill != null ||
+            child.props.stroke != null
+          )
+            return child;
+          const color = palette[next++ % palette.length]!;
+          if (child.type === Bar) return cloneElement(child, { fill: color });
+          if (child.type === Line) return cloneElement(child, { stroke: color });
+          return cloneElement(child, { stroke: color, fill: color });
+        })}
+      </Chart>
+    );
+  };
+}
+
+export const BarChart = themedChart(Bars);
+export const LineChart = themedChart(Lines);
+export const AreaChart = themedChart(Areas);
+export const ComposedChart = themedChart(Combined);
+
 const axis = {
   stroke: 'var(--border)',
   tick: { fill: 'var(--mar-text-muted, var(--muted))', fontSize: '0.875em' },
@@ -41,6 +82,12 @@ export function XAxis(props: ComponentProps<typeof ChartXAxis>) {
 }
 export function YAxis(props: ComponentProps<typeof ChartYAxis>) {
   return <ChartYAxis {...axis} {...props} />;
+}
+export function Legend({ labelStyle, ...props }: ComponentProps<typeof ChartLegend>) {
+  // Series colors can be legible on a bar but too faint for small legend text.
+  return (
+    <ChartLegend itemSorter={null} labelStyle={{ color: 'var(--fg)', ...labelStyle }} {...props} />
+  );
 }
 export function Tooltip({
   contentStyle,
@@ -86,7 +133,11 @@ export function Line(props: ComponentProps<typeof ChartLine>) {
   return <ChartLine isAnimationActive={false} stroke={series} strokeWidth={2} {...props} />;
 }
 export function Pie(props: ComponentProps<typeof ChartPie>) {
-  return <ChartPie isAnimationActive={false} fill={series} {...props} />;
+  return (
+    <RechartsThemeProvider value={pieTheme}>
+      <ChartPie isAnimationActive={false} {...props} />
+    </RechartsThemeProvider>
+  );
 }
 
 export function ChartContainer({

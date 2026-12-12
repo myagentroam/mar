@@ -130,7 +130,7 @@
     "./markdown-preview-preference": "./src/service/markdown-preview-preference-service.ts",
     "./file-preview": "./src/util/file-preview.ts",
     "./markdown-preview": "./src/util/markdown-preview.ts",
-    "./build/preview-frame": "./scripts/preview-frame.ts",
+    "./build/preview-runtime": "./scripts/preview-runtime.ts",
     "./mobile-preview-pinch-zoom": "./src/util/mobile-preview-pinch-zoom.ts",
     "./file-preview-messages": "./src/i18n/file-preview.ts",
     "./file-presentation": "./src/util/file-presentation.ts",
