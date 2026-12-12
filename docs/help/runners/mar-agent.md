@@ -224,7 +224,9 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 只需剪辑、转码或调整响度时，音频处理 Skill 在节点本地使用 `ffmpeg` 和 `ffprobe`，不上传文件。缺少这两个程序时请联系节点管理员，不影响识别与合成。升级后请新建此实例，重新核对授权和目标开关；原有独立实例不会自动合并。
 
-创建或编辑实例时按页面提供的字段配置参数和凭据。只写入的秘密不会在读取页面时回显；编辑时留空表示保留原值，清除可选代理字段需使用对应的清除操作。可分别设置“允许使用”和“默认开启”；默认开启不代替个人或组织实例的授权。
+编辑时，已保存的 API Key 不会回显，留空即可保留。只有能管理该实例的用户才能在编辑表单中查看已保存的 SOCKS5 代理。代理默认隐藏，点击眼睛图标会显示完整地址，包括其中的用户名和密码。清空可选代理并保存后将改为直连。列表和详情不显示密钥或代理地址。
+
+关闭“启用”会停用所有节点和工作区上的该实例。只关闭“默认启用”时，仍可在指定节点或工作区单独开启。默认启用不代替授权。
 
 新建时切换归属会清空已输入的密钥、代理和凭据选择。**ImageGen** 使用 OpenAI API Key 或 Codex OAuth。API Key 可配置 SOCKS5 代理；Codex OAuth 选择已登记的 Codex 凭据。切换认证类型会丢弃不适用分支的草稿。若原配置已不受支持，请重新选择认证方式并提供相应凭据。
 
@@ -255,7 +257,7 @@ Windows 下，连接器命令可使用 `#!/usr/bin/env node`、`#!/usr/bin/env p
 
 Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `/opt/mar/releases/<版本>` 发布已审核、归 root 所有的依赖，确保整棵目录和父目录不允许组或其他用户写入。将 `/opt/mar/packages` 指向该版本，旧版本保留到活动执行结束。不得包含凭据或用户文件。此环境优先于个人目录。只有具备已授权模板连接器的执行才会获得只读的 `/runtime/packages`，沙箱不会继承宿主账号的 Home 目录。
 
-在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。通过 **更新版本** 替换安装包，归属不变。
+在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。要替换安装包，请在列表中核对连接器和版本，点击该行的 **更新版本**，选择新的 ZIP 文件。点击 **更新版本** 确认后即发布，归属不变。若未收到结果，请刷新列表核对版本后再决定是否重试。
 
 通过网页安装不需要用户 API Key。如需从外部调用 MAR API，可在 **设置 → API Key 管理** 创建一把 Key，按需勾选唯一的「连接器管理」权限（查看、上传、更新发布、修改配置和删除），设置有效期或长期使用。创建和轮换时仅显示一次，请保存到秘密管理器；轮换立即替换旧值，泄露时撤销。每把 Key 可操作本人当前有权管理的多个包，不能管理其他 Key、读取运行密钥或代替 Node 注册令牌。
 
@@ -285,7 +287,7 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: applicati
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 ```
 
-默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。已有密钥或运行目标时，登录后核对新版代码并确认信任，无需重录密钥。使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。省略已有凭据字段表示保留，不提供读回，包括代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。确认来源和脚本后编辑配置、允许使用，在节点或工作区显式开启并等待同步。仅普通根会话可用；上传成功不代表已启用。
+默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。已有密钥或运行目标时，登录后核对新版代码并确认信任，无需重录密钥。使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。核对来源和脚本后，编辑配置并启用实例，再在节点或工作区显式开启并等待同步。仅普通根会话可用；上传成功不代表已启用。
 
 ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。命令与技能不要求固定前缀，只有清单声明的脚本会注册为命令。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。用命令句柄（示例 `NODE_CONNECTOR_HELLO_CHECK_HANDLE`）作 Bearer，对 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发 GET。同次执行其他命令也可能读到原始值，只启用可信代码。
 

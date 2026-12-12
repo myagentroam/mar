@@ -48,10 +48,10 @@ describe('Connector management service', () => {
     const manifest = connectorManifestSchema.parse(raw);
 
     expect(manifest.id).toBe('imagegen');
-    expect(manifest.configSchema?.oneOf).toHaveLength(3);
+    expect(manifest.configSchema?.oneOf).toHaveLength(2);
     expect(
       manifest.configSchema?.oneOf?.map((branch) => branch.properties.authType?.const)
-    ).toEqual(['API_KEY', 'CODEX_OAUTH', undefined]);
+    ).toEqual(['API_KEY', 'CODEX_OAUTH']);
   });
 
   it('reads typed catalog and instance envelopes from the connector API', async () => {
@@ -67,6 +67,20 @@ describe('Connector management service', () => {
       '/api/connectors/catalog',
       '/api/connectors/instances'
     ]);
+  });
+
+  it('loads proxies only for the requested editor revision without caching or returning unexpected fields', async () => {
+    const details = { revision: 2, proxies: { outbound: 'socks5://proxy.test:1080' } };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(details)
+      .mockResolvedValueOnce({ ...details, apiKey: 'sentinel' });
+    const service = createConnectorManagementService(request);
+    await expect(service.connectionDetails('a/b')).resolves.toEqual(details);
+    expect(request).toHaveBeenCalledWith('/api/connectors/instances/a%2Fb/connection', {
+      cache: 'no-store'
+    });
+    await expect(service.connectionDetails('a/b')).rejects.toThrow('CONNECTOR_RESPONSE_INVALID');
   });
 
   it('sends revisioned instance mutations and never places secrets in a read request', async () => {

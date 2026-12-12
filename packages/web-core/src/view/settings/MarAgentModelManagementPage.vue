@@ -26,7 +26,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import {
   XAI_SUBSCRIPTION_BASE_URL,
@@ -81,6 +81,8 @@ import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
 
 type ProtocolChoice = ReturnType<typeof modelProtocolChoice>;
 type TransportChoice = 'WEBSOCKET' | 'HTTP_2' | 'HTTP_1_1';
+const hintPrefix = useId();
+
 type ActiveTab = 'modelOrder' | 'models' | 'codexCredentials' | 'connectors' | 'compact';
 type CredentialAction = 'EDIT' | 'TEST' | 'REMOVE' | 'REFRESH';
 
@@ -1913,7 +1915,7 @@ onBeforeUnmount(() => {
         label-position="top"
       >
         <slot name="model-ownership" :editing="editingId !== undefined" />
-        <p v-if="duplicatingId" class="form-hint">
+        <p v-if="duplicatingId" class="mar-form-hint">
           {{ translate('marAgentModels.duplicateHint') }}
         </p>
         <div class="model-grid">
@@ -1987,6 +1989,7 @@ onBeforeUnmount(() => {
           <template v-if="!isOAuthProtocol(draft.protocol)">
             <MarInput
               v-model="draft.socks5Url"
+              :aria-describedby="`${hintPrefix}-proxy`"
               type="password"
               show-password
               :password-toggle-label="translate('marAgentModels.showPassword')"
@@ -1998,9 +2001,13 @@ onBeforeUnmount(() => {
                 ><MarIcon :name="visible ? 'view' : 'view-off'"
               /></template>
             </MarInput>
-            <p class="form-hint">{{ translate('marAgentModels.modelProxyHint') }}</p>
+            <p :id="`${hintPrefix}-proxy`" class="mar-form-hint">
+              {{ translate('marAgentModels.modelProxyHint') }}
+            </p>
           </template>
-          <p v-else class="form-hint">{{ translate('marAgentModels.modelProxyCredentialHint') }}</p>
+          <p v-else class="mar-form-hint">
+            {{ translate('marAgentModels.modelProxyCredentialHint') }}
+          </p>
         </MarFormItem>
         <MarFormItem :label="translate('marAgentModels.model')" prop="modelId">
           <MarInput v-model="draft.modelId" maxlength="256" />
@@ -2031,6 +2038,7 @@ onBeforeUnmount(() => {
         >
           <MarSelect
             v-model="responsesTransportChoice"
+            :aria-describedby="`${hintPrefix}-transport`"
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
           >
@@ -2042,7 +2050,9 @@ onBeforeUnmount(() => {
             />
             <MarOption :label="translate('marAgentModels.transportHttp1')" value="HTTP_1_1" />
           </MarSelect>
-          <p class="form-hint">{{ translate('marAgentModels.transportStoreHint') }}</p>
+          <p :id="`${hintPrefix}-transport`" class="mar-form-hint">
+            {{ translate('marAgentModels.transportStoreHint') }}
+          </p>
         </MarFormItem>
         <MarFormItem
           v-if="isOAuthProtocol(draft.protocol) && draft.protocol !== 'GROK'"
@@ -2234,7 +2244,7 @@ onBeforeUnmount(() => {
             :model-value="modelTestResult.response.body"
             :autosize="{ minRows: 3, maxRows: 12 }"
           />
-          <p v-if="modelTestResult.response.bodyTruncated" class="form-hint">
+          <p v-if="modelTestResult.response.bodyTruncated" class="mar-form-hint">
             {{ translate('marAgentModels.modelTestResponseBodyTruncated') }}
           </p>
         </template>
@@ -2305,6 +2315,7 @@ onBeforeUnmount(() => {
         >
           <MarSelect
             v-model="credentialDraft.nodeId"
+            :aria-describedby="`${hintPrefix}-node`"
             filterable
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
@@ -2316,7 +2327,9 @@ onBeforeUnmount(() => {
               :label="node.displayName ?? node.registeredAddress"
             />
           </MarSelect>
-          <span class="form-hint">{{ translate('marAgentModels.chatgptLocalNodeHint') }}</span>
+          <span :id="`${hintPrefix}-node`" class="mar-form-hint">{{
+            translate('marAgentModels.chatgptLocalNodeHint')
+          }}</span>
         </MarFormItem>
         <MarFormItem :label="translate('marAgentModels.credentialName')" prop="name">
           <MarInput v-model="credentialDraft.name" />
@@ -2339,9 +2352,10 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="socks5Url">
           <MarInput
             v-model="credentialDraft.socks5Url"
+            :aria-describedby="`${hintPrefix}-credential`"
             :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
           />
-          <span class="form-hint">
+          <span :id="`${hintPrefix}-credential`" class="mar-form-hint">
             {{
               translate(
                 credentialDraft.type === 'XAI_OAUTH'
@@ -2410,7 +2424,7 @@ onBeforeUnmount(() => {
         >
           {{ loginAttempt.verificationUri }}
         </MarLink>
-        <p class="form-hint">
+        <p class="mar-form-hint">
           {{
             translate(
               loginAttempt.type === 'CHATGPT_OAUTH'
@@ -2906,14 +2920,6 @@ onBeforeUnmount(() => {
 .model-test-response-body :deep(textarea) {
   font-family: inherit;
   overflow-wrap: anywhere;
-}
-.form-hint {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
 }
 .device-login-code {
   width: fit-content;

@@ -541,9 +541,56 @@ describe('Enterprise management components', () => {
     }
   });
 
+  it('does not restore revoked connector access when an older grant refresh finishes last', async () => {
+    const grant = { id: 'connector-grant', targetType: 'ORGANIZATION', targetOrganizationId: 3 };
+    const delayed = Promise.withResolvers<{ grants: (typeof grant)[] }>();
+    const reads = vi
+      .fn()
+      .mockResolvedValueOnce({ grants: [grant] })
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce({ grants: [] });
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/api/resource-grants?')) return reads();
+      if (path === '/api/organizations') return { organizations };
+      if (path === '/api/enterprise/users') return { users: [] };
+      if (init?.method === 'POST' || init?.method === 'DELETE') return {};
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirmed' as never);
+    const exposed = ref<{ open: (instance: never) => Promise<void> }>();
+    const view = renderComponent(
+      defineComponent({
+        setup: () => () =>
+          h(ConnectorGrantExtension, { ref: exposed, request: request as never, writable: true })
+      })
+    );
+    try {
+      await exposed.value!.open({ id: 'connector-1', packageId: 'imagegen' } as never);
+      await flushComponent();
+      await trigger(view.findAll('MarCascader')[0]!, 'onUpdate:modelValue', 2);
+      const saving = trigger(button(view, 'Grant'), 'onClick');
+      await flushComponent();
+      expect(reads).toHaveBeenCalledTimes(2);
+      await trigger(button(view, 'Revoke'), 'onClick');
+      expect(request).toHaveBeenCalledWith('/api/resource-grants/connector-grant', {
+        method: 'DELETE'
+      });
+      expect(view.findAll('MarTable')[0]!.props['data']).toEqual([]);
+      delayed.resolve({ grants: [grant] });
+      await saving;
+      expect(view.findAll('MarTable')[0]!.props['data']).toEqual([]);
+    } finally {
+      delayed.resolve({ grants: [] });
+      view.unmount();
+    }
+  });
+
   it('warns about raw script credentials only for SCRIPT-capable connector grants', async () => {
     const request = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith('/api/resource-grants?')) return { grants: [] };
+      if (path.startsWith('/api/resource-grants?'))
+        return {
+          grants: [{ id: 'connector-grant', targetType: 'ORGANIZATION', targetOrganizationId: 3 }]
+        };
       if (path === '/api/resource-grants' && init?.method === 'POST') return {};
       if (path === '/api/organizations') return { organizations };
       if (path === '/api/enterprise/users') return { users: [] };
@@ -575,7 +622,9 @@ describe('Enterprise management components', () => {
         '/api/resource-grants?resourceType=CONNECTOR&connectorId=connector-1'
       );
       await trigger(view.findAll('MarCascader')[0]!, 'onUpdate:modelValue', 3);
-      await trigger(button(view, 'Grant Access'), 'onClick');
+      const grant = button(view, 'Grant');
+      expect(button(view, 'Revoke').props['icon']).toBeDefined();
+      await trigger(grant, 'onClick');
       await flushComponent();
       expect(request).toHaveBeenCalledWith('/api/resource-grants', {
         method: 'POST',

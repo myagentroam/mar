@@ -36,6 +36,7 @@ interface ConnectorRoutes {
     | 'getCatalog'
     | 'getInstances'
     | 'getInstance'
+    | 'connectionDetails'
     | 'create'
     | 'update'
     | 'delete'
@@ -229,6 +230,10 @@ export function registerConnectorRoutes(input: ConnectorRoutes) {
     management<Instance>(async (actor, { id }) => ({
       instance: await configuration.getInstance(actor, id)
     }))
+  );
+  app.get(
+    `${root}/instances/:id/connection`,
+    management<Instance>((actor, { id }) => configuration.connectionDetails(actor, id), true)
   );
   for (const path of ['nodes/:nodeId', 'nodes/:nodeId/workspaces/:workspaceId']) {
     const overrides = `${root}/${path}/overrides`;

@@ -465,6 +465,16 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         expect(created.statusCode, created.body).toBe(201);
         expect(created.body).not.toMatch(/test-asr|test-tts|socks5:/u);
         const item = created.json().instance;
+        const connection = await app.inject({
+          method: 'GET',
+          url: `/api/connectors/instances/${item.id}/connection`,
+          headers: admin.headers
+        });
+        expect(connection.headers['cache-control']).toContain('no-store');
+        expect(connection.json()).toEqual({
+          revision: item.revision,
+          proxies: { socks5Url: voice.proxy.url }
+        });
         const runVoice = async (phase: 'synthesize' | 'disabled') => {
           modelServer.voicePhase = phase;
           const message = await app.inject({

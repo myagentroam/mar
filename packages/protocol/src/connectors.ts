@@ -1,6 +1,7 @@
 /** Connector wire boundaries: public templates, management writes, trusted artifacts and run grants. */
 import { z } from 'zod';
 import { resourceOwnershipSchema } from './enterprise.js';
+import { modelSocks5UrlSchema } from './model-connection.js';
 import {
   connectorSceneSchema,
   runtimeCredentialTicketSchema
@@ -183,6 +184,11 @@ export const connectorInstanceSchema = z.object({
   configured: z.record(name, z.boolean())
 });
 export type ConnectorInstance = z.infer<typeof connectorInstanceSchema>;
+/** Sensitive, editor-only projection. Never merge it into an instance summary. */
+export const connectorConnectionDetailsSchema = z
+  .object({ revision, proxies: z.record(name, modelSocks5UrlSchema) })
+  .strict();
+export type ConnectorConnectionDetails = z.infer<typeof connectorConnectionDetailsSchema>;
 export const connectorCreateSchema = z
   .object({
     ...identity,

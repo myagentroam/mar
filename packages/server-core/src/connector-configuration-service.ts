@@ -9,6 +9,7 @@ import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import type {
   ConnectorCreate as ConnectorCreateInput,
+  ConnectorConnectionDetails,
   ConnectorField,
   ConnectorInstance,
   ConnectorManifest,
@@ -160,13 +161,40 @@ export class ConnectorConfigurationService {
   }
 
   async getInstance(actorUserId: number, instanceId: string): Promise<ConnectorInstance> {
+    return this.#publicInstance(await this.#managedInstance(actorUserId, instanceId));
+  }
+
+  async connectionDetails(
+    actorUserId: number,
+    instanceId: string
+  ): Promise<ConnectorConnectionDetails> {
+    const item = await this.#managedInstance(actorUserId, instanceId);
+    const manifest = this.#requiredManifest(item);
+    const fields = activeFields(manifest, item.config);
+    const proxies: Record<string, string> = {};
+    // Names and aliases are package-defined. Only the active schema and binding together
+    // authorize projecting a proxy; never expose the rest of the stored configuration.
+    for (const { type, field } of Object.values(manifest.credentials ?? {})) {
+      if (type !== 'SOCKS5_URL' || !fields.has(field)) continue;
+      const definition = fieldFor(manifest, field, item.config);
+      if (!definition?.writeOnly || definition.format !== 'socks5-url') continue;
+      const value = item.config[field];
+      if (value === undefined) continue;
+      const proxy = modelSocks5UrlSchema.safeParse(value);
+      if (!proxy.success) throw new Error('CONNECTOR_CONFIG_STORED_INVALID');
+      proxies[field] = proxy.data;
+    }
+    return { revision: item.revision, proxies };
+  }
+
+  async #managedInstance(actorUserId: number, instanceId: string): Promise<StoredConnector> {
     const instance = await this.#byId(instanceId);
     if (
       !instance ||
       !(await this.options.access.canManageInstance(actorUserId, instanceId, instance.ownership))
     )
       throw new Error('CONNECTOR_INSTANCE_NOT_FOUND');
-    return this.#publicInstance(instance);
+    return instance;
   }
 
   async create(

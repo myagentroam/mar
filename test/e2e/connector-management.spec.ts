@@ -22,13 +22,15 @@ test.afterAll(async () => {
 });
 
 for (const locale of ['zh-CN', 'en-US'] as const) {
-  test(`ImageGen manifest configuration validates branches, keeps secrets write-only, and clears optional proxy ${locale}`, async ({
+  test(`ImageGen manifest configuration validates branches, keeps API keys write-only, and edits a masked proxy ${locale}`, async ({
     page
   }) => {
     await page.setViewportSize(
       locale === 'zh-CN' ? { width: 390, height: 844 } : { width: 1280, height: 900 }
     );
     let instance: ConnectorInstance | undefined;
+    let reads = 0;
+    const savedProxy = 'socks5://proxy.example.test:1080';
     const writes: Array<Record<string, unknown>> = [];
     await page.route('**/api/**', async (route) => {
       const url = new URL(route.request().url());
@@ -57,12 +59,24 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         };
         return route.fulfill({ status: 201, json: { instance } });
       }
-      if (url.pathname === '/api/connectors/instances/imagegen-instance/connection')
-        return route.fulfill({ json: { socks5Url: 'socks5://proxy.example.test:1080' } });
+      if (url.pathname === '/api/connectors/instances/imagegen-instance/connection') {
+        reads++;
+        if (reads === 1)
+          return route.fulfill({
+            status: 403,
+            json: { error: { message: 'Proxy access denied' } }
+          });
+        return route.fulfill({
+          json: {
+            revision: reads === 2 ? 99 : instance!.revision,
+            proxies: { socks5Url: savedProxy }
+          }
+        });
+      }
       if (url.pathname === '/api/connectors/instances/imagegen-instance' && method === 'PATCH') {
         const body = route.request().postDataJSON() as Record<string, unknown>;
         writes.push(body);
-        instance = { ...instance!, revision: 2 };
+        instance = { ...instance!, revision: instance!.revision + 1 };
         return route.fulfill({ json: { instance } });
       }
       if (url.pathname === '/api/admin/mar-agent/codex-credentials')
@@ -71,6 +85,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     });
 
     await page.goto(`${fixture.url}connector-management.html?locale=${locale}`);
+    if (locale === 'zh-CN')
+      await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
     const labels =
       locale === 'zh-CN'
         ? {
@@ -80,9 +96,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             name: '图片生成',
             type: '配置类型',
             model: '模型 ID',
+            enabled: '启用',
             save: '保存',
             edit: '编辑',
-            clear: '清除已保存的秘密'
+            reveal: '显示密码',
+            proxy: 'SOCKS5 代理'
           }
         : {
             add: 'New',
@@ -91,9 +109,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             name: 'Image generation',
             type: 'Configuration type',
             model: 'Model ID',
+            enabled: 'Enabled',
             save: 'Save',
             edit: 'Edit',
-            clear: 'Clear saved secret'
+            reveal: 'Show password',
+            proxy: 'SOCKS5 proxy'
           };
     const row = page.locator('.mar-ui-table__row').filter({ hasText: labels.name });
     const add = page.getByRole('button', { name: labels.add, exact: true });
@@ -105,7 +125,10 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await kind.click();
     await page.getByRole('option', { name: labels.name, exact: true }).click();
     await expect(dialog.getByRole('link')).toHaveCount(0);
+    await expect(dialog.getByText(labels.enabled, { exact: true })).toBeVisible();
+    await expect(dialog).not.toContainText(/允许使用|Disallowing use/);
     const configType = dialog.getByRole('combobox', { name: labels.type, exact: true });
+    const proxy = dialog.getByLabel(labels.proxy, { exact: true });
     await configType.click();
     await expect(
       page.getByRole('option', { name: locale === 'zh-CN' ? 'OpenAI API Key' : 'OpenAI API key' })
@@ -136,16 +159,21 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     ).toBeVisible();
     expect(writes).toHaveLength(0);
     await dialog.getByRole('textbox', { name: labels.model, exact: true }).fill('gpt-image-2');
-    await dialog
-      .getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
-      .fill('image-secret');
+    const apiKey = dialog.getByLabel(locale === 'zh-CN' ? 'API Key' : 'API key', { exact: true });
+    await apiKey.fill('image-secret');
+    await expect(apiKey).toHaveAttribute('type', 'password');
+    await dialog.getByRole('button', { name: labels.reveal }).click();
+    await expect(apiKey).toHaveAttribute('type', 'text');
+    await expect(apiKey).toHaveValue('image-secret');
+    await proxy.fill(savedProxy);
     await dialog.getByRole('button', { name: labels.create, exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(writes[0]?.['config']).toEqual({
       provider: 'OPENAI',
       authType: 'API_KEY',
       modelId: 'gpt-image-2',
-      apiKey: 'image-secret'
+      apiKey: 'image-secret',
+      socks5Url: savedProxy
     });
     await expect(row).toHaveCount(1);
     await expect(
@@ -153,8 +181,20 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     ).toBeVisible();
     await expect(row.getByRole('cell', { name: template.version, exact: true })).toBeVisible();
     await expect(row).not.toContainText('SKILL');
-    await row.getByRole('button', { name: labels.name, exact: true }).click();
+    await expect(page.getByRole('columnheader', { name: labels.type, exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('columnheader', { name: labels.enabled, exact: true })
+    ).toBeVisible();
+    await expect(row).toHaveCSS('cursor', 'pointer');
+    const name = row.getByRole('button', { name: labels.name, exact: true });
+    const color = await name.evaluate((node) => getComputedStyle(node).color);
+    await name.hover();
+    await expect(name).toHaveCSS('color', color);
+    await row.getByRole('cell', { name: template.version, exact: true }).click();
+    await expect(dialog.locator('dl.is-bordered')).toBeVisible();
     await expect(dialog).toContainText('SKILL · TOOL');
+    await expect(dialog).not.toContainText(/proxy.example.test|image-secret/);
+    expect(reads).toBe(0);
     await page.keyboard.press('Escape');
     await expect(row).toContainText(locale === 'zh-CN' ? '个人' : 'Personal');
     await add.click();
@@ -164,14 +204,37 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await page.keyboard.press('Escape');
     const instanceRow = page.locator('.mar-ui-table__row').filter({ hasText: labels.name });
     await instanceRow.getByRole('button', { name: labels.edit, exact: true }).click();
+    await expect(page.getByText('Proxy access denied', { exact: true }).first()).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await instanceRow.getByRole('button', { name: labels.edit, exact: true }).click();
+    await expect(
+      page.getByText(/连接器配置已变更|The connector configuration changed/).first()
+    ).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await instanceRow.getByRole('button', { name: labels.edit, exact: true }).click();
+    await expect(proxy).toHaveValue(savedProxy);
+    await expect(apiKey).toHaveValue('');
+    await dialog.getByRole('button', { name: labels.save, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes[1]?.['config']).toEqual({
+      provider: 'OPENAI',
+      authType: 'API_KEY',
+      modelId: 'gpt-image-2'
+    });
+    await instanceRow.getByRole('button', { name: labels.edit, exact: true }).click();
     const editDialog = page.getByRole('dialog');
+    await expect(proxy).toHaveValue(savedProxy);
+    await expect(proxy).toHaveAttribute('type', 'password');
+    await editDialog.getByRole('button', { name: labels.reveal }).click();
+    await expect(proxy).toHaveAttribute('type', 'text');
+    await proxy.fill('socks5://unsaved.test:1080');
     await expect(
       editDialog.getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
     ).toHaveValue('');
     const editType = editDialog.getByRole('combobox', { name: labels.type, exact: true });
     await editType.click();
     await page.getByRole('option', { name: 'OpenAI Codex OAuth' }).click();
-    await expect(editDialog.locator('.connector-secret-state')).toHaveCount(0);
+    await expect(proxy).toHaveCount(0);
     await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
     await expect(
       editDialog
@@ -179,22 +242,24 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         .filter({ hasText: locale === 'zh-CN' ? '必填' : 'required' })
         .first()
     ).toBeVisible();
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(2);
     await editType.click();
     await page.getByRole('option', { name: /OpenAI API key/i }).click();
     await editDialog.getByRole('textbox', { name: labels.model, exact: true }).fill('gpt-image-2');
     await editDialog
       .getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })
       .fill('rotated-image-secret');
-    await editDialog.getByRole('button', { name: labels.clear, exact: true }).click();
+    await expect(proxy).toHaveValue(savedProxy);
+    await expect(proxy).toHaveAttribute('type', 'password');
+    await proxy.clear();
     await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
     await expect(editDialog).toHaveCount(0);
-    expect(writes[1]?.['config']).toMatchObject({
+    expect(writes[2]?.['config']).toMatchObject({
       authType: 'API_KEY',
       apiKey: 'rotated-image-secret',
       socks5Url: null
     });
-    expect(writes[1]?.['expectedRevision']).toBe(1);
+    expect(writes[2]?.['expectedRevision']).toBe(2);
   });
 }
 
@@ -345,6 +410,75 @@ test('installation never opens a replacement version for credential entry', asyn
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeEnabled();
 });
 
+test('custom proxy choices stay masked and late reads cannot replace connector details', async ({
+  page
+}) => {
+  const proxy = 'socks5://outbound.example:1080';
+  const instance = {
+    id: 'custom-instance',
+    packageId: 'custom-hello',
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    revision: 2,
+    configVersion: 1,
+    enabled: true,
+    defaultEnabled: false,
+    config: {},
+    configured: { outbound: true, route: true }
+  };
+  const custom = {
+    custom: { sourceId: 'hello', instanceId: instance.id },
+    id: instance.packageId,
+    name: 'Hello',
+    version: '1.0.0',
+    configVersion: 1,
+    scenes: ['RUN'],
+    capabilities: ['SCRIPT'],
+    configSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        outbound: {
+          type: 'string',
+          format: 'socks5-url',
+          writeOnly: true,
+          enum: [proxy],
+          'x-labelKey': 'Outbound proxy'
+        }
+      }
+    }
+  };
+  const delayed = Promise.withResolvers<void>();
+  await page.route('**/api/connectors/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/catalog')) return route.fulfill({ json: { catalog: [custom] } });
+    if (path.endsWith('/instances')) return route.fulfill({ json: { instances: [instance] } });
+    if (!path.endsWith('/connection')) return route.abort();
+    await delayed.promise;
+    return route.fulfill({ json: { revision: 2, proxies: { outbound: proxy } } });
+  });
+  await page.goto(`${fixture.url}connector-management.html?locale=en-US`);
+  const edit = page.getByRole('button', { name: 'Edit', exact: true });
+  const dialog = page.getByRole('dialog');
+  const pending = page.waitForRequest('**/connection');
+  await edit.click();
+  await pending;
+  await page.getByRole('button', { name: 'Hello' }).press('Enter');
+  await expect(dialog.locator('dl')).toBeVisible();
+  const loaded = page.waitForResponse('**/connection');
+  delayed.resolve();
+  await (await loaded).finished();
+  await expect(dialog.locator('dl')).toBeVisible();
+  await expect(dialog).not.toContainText(proxy);
+  await page.keyboard.press('Escape');
+  await edit.click();
+  await expect(dialog.getByLabel('Outbound proxy', { exact: true })).toHaveAttribute(
+    'type',
+    'password'
+  );
+  await expect(dialog.getByLabel('Outbound proxy', { exact: true })).toHaveValue(proxy);
+  await expect(dialog).not.toContainText(proxy);
+});
+
 test('ZIP upload refreshes the list; update keeps configuration and pins trust to the reviewed version', async ({
   page
 }) => {
@@ -394,8 +528,9 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
     requiresTrust: false
   };
   let uploaded = false;
+  const releaseUpdate = Promise.withResolvers<void>();
   const writes: unknown[] = [];
-  await page.route('**/api/connectors/**', (route) => {
+  await page.route('**/api/connectors/**', async (route) => {
     const req = route.request(),
       path = new URL(req.url()).pathname;
     if (path.endsWith('/catalog'))
@@ -409,6 +544,7 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
       if (uploaded) {
         expect(path).toBe('/api/connectors/uploads/custom-instance');
         expect(req.method()).toBe('PUT');
+        await releaseUpdate.promise;
         item.version = '1.1.0';
         instance.requiresTrust = true;
       } else expect(req.method()).toBe('POST');
@@ -466,7 +602,43 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
   await expect(dialog.getByText('Configured', { exact: true })).toHaveCount(1);
   await expect(dialog.getByText('production')).toBeVisible();
   await page.keyboard.press('Escape');
-  await upload('Update version');
+  await expect(page.getByRole('cell', { name: 'Hello', exact: true })).toBeVisible();
+  await button('Update version').click();
+  await expect(dialog).not.toContainText('Hello');
+  await expect(dialog).not.toContainText('1.0.0');
+  const chooseFile = dialog.getByRole('button', { name: 'Choose file' });
+  const hint = 'ZIP files only, up to 10 MiB.';
+  await expect(chooseFile).toHaveAccessibleDescription(hint);
+  const hintSize = await dialog
+    .getByText(hint)
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  expect(hintSize).toBeLessThan(
+    await dialog
+      .getByText('Connector package', { exact: true })
+      .evaluate((node) => parseFloat(getComputedStyle(node).fontSize))
+  );
+  const submitUpdate = dialog.getByRole('button', { name: 'Update version', exact: true });
+  await submitUpdate.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await upload('Choose file');
+  await expect(dialog).toContainText('hello.zip');
+  await button('Cancel').click();
+  expect(item.version).toBe('1.0.0');
+  await button('Update version').click();
+  await expect(dialog).not.toContainText('hello.zip');
+  await upload('Choose file');
+  expect(item.version).toBe('1.0.0');
+  const publishing = page.waitForRequest('**/uploads/custom-instance');
+  await submitUpdate.click();
+  await publishing;
+  try {
+    await expect(button('Cancel')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(submitUpdate).toBeDisabled();
+  } finally {
+    releaseUpdate.resolve();
+  }
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText('Review new version')).toBeVisible();
   await button('Edit').click();
   await expect(page.getByRole('textbox', { name: 'Access key' })).toHaveValue('');

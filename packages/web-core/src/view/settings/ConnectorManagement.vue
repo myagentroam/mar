@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '../../styles/management-detail.css';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
@@ -19,6 +19,7 @@ import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import type {
+  ConnectorConfigSchema,
   ConnectorCreate,
   ConnectorInstance,
   ConnectorTemplate,
@@ -57,9 +58,15 @@ const builtIns = computed(() => catalog.value.filter((item) => !item.custom));
 const selectedTemplate = ref<ConnectorTemplate>();
 const customChoice = ':custom';
 const installing = computed(() => draft.kind === customChoice);
+// A ZIP request publishes immediately; dismissal cannot undo a submitted upload.
+const publishing = computed(() => installing.value && saving.value);
+function requestClose(done: () => void) {
+  if (!publishing.value) done();
+}
 const duplicate = computed(
   () =>
     !editing.value &&
+    !installing.value &&
     instances.value.some((instance) => instance.packageId === draft.kind && selectedOwner(instance))
 );
 const editing = ref<ConnectorInstance>();
@@ -73,17 +80,39 @@ const draft = reactive({
   config: {} as Record<string, string | boolean | null>
 });
 let sequence = 0;
+const openingId = ref<string>();
+// Keep sensitive baselines local to the current editor, never on a row or details object.
+let savedProxies: Record<string, string> = {};
+function cancelOpening() {
+  if (!openingId.value) return;
+  sequence++;
+  openingId.value = undefined;
+}
+watch(
+  () => props.writable,
+  (writable) => {
+    if (!writable) {
+      cancelOpening();
+      dialog.value = false;
+    }
+  },
+  { flush: 'sync' }
+);
 const trust = ref(false);
 const documentationAvailable = useDocumentationAvailability();
 const packagePicker = ref<HTMLInputElement>();
-const updatePicker = ref<HTMLInputElement>();
-const uploading = ref(false);
-let updateId: string | undefined;
+const packageHintId = useId();
+const updatingId = ref<string>();
 let listSequence = 0;
 let disposed = false;
-function chooseUpdate(id: string) {
-  updateId = id;
-  updatePicker.value?.click();
+function chooseUpdate(instanceId: string) {
+  if (!props.writable) return;
+  cancelOpening();
+  clearDraft();
+  sequence++;
+  updatingId.value = instanceId;
+  draft.kind = customChoice;
+  dialog.value = true;
 }
 function packageError(file: File | undefined) {
   if (!file) return translate('marAgentModels.connectorRequired');
@@ -101,30 +130,6 @@ function selectPackage() {
   picker.value = '';
   void form.value?.validateField('file').catch(() => false);
 }
-async function publishUpdate() {
-  const file = updatePicker.value?.files?.[0];
-  const instanceId = updateId;
-  updateId = undefined;
-  if (updatePicker.value) updatePicker.value.value = '';
-  if (!instanceId || !file || !props.writable || uploading.value) return;
-  const message = packageError(file);
-  if (message) {
-    showMessage(message, 'error');
-    return;
-  }
-  uploading.value = true;
-  try {
-    await service.upload(file, { instanceId });
-    if (!disposed) {
-      showMessage(translate('marAgentModels.connectorUploaded'), 'success');
-      await load();
-    }
-  } catch (error) {
-    if (!disposed) showMessage(errorMessage(error), 'error', error);
-  } finally {
-    uploading.value = false;
-  }
-}
 const codexCredentials = computed(() =>
   credentials.value.filter((credential) => credential.type === 'CODEX_OAUTH')
 );
@@ -133,25 +138,24 @@ const formModel = computed(() => ({
   ...draft,
   ...props.ownershipContext
 }));
-const requiredFields = computed(() => {
-  const branch = configSchema.value?.oneOf?.[branchIndex.value];
-  return new Set(branch?.required ?? configSchema.value?.required ?? []);
-});
-const branchIndex = computed(() => {
-  const branches = configSchema.value?.oneOf ?? [];
-  const index = branches.findIndex((branch) =>
+function matchingBranch(
+  schema: ConnectorConfigSchema | undefined,
+  values: Record<string, string | boolean | null>
+) {
+  return schema?.oneOf?.find((branch) =>
     Object.entries(branch.properties).every(
-      ([key, field]) => field.const === undefined || draft.config[key] === field.const
+      ([key, field]) => field.const === undefined || values[key] === field.const
     )
   );
-  return index < 0 && branches.length > 0 ? 0 : index;
-});
+}
+const currentBranch = computed(
+  () => matchingBranch(configSchema.value, draft.config) ?? configSchema.value?.oneOf?.[0]
+);
+const requiredFields = computed(
+  () => new Set(currentBranch.value?.required ?? configSchema.value?.required ?? [])
+);
 const activeFields = computed(() =>
-  Object.entries(
-    configSchema.value?.oneOf?.[branchIndex.value]?.properties ??
-      configSchema.value?.properties ??
-      {}
-  )
+  Object.entries(currentBranch.value?.properties ?? configSchema.value?.properties ?? {})
 );
 // Custom packages report both binding aliases and field names. Only a write-only field
 // can retain a missing value; a binding may share its name with an unrelated public option.
@@ -168,11 +172,7 @@ function savedFields(instance: ConnectorInstance, template: ConnectorTemplate | 
 }
 const configuredFields = computed<Readonly<Record<string, boolean>>>(() => {
   if (editing.value === undefined) return {};
-  const branch = configSchema.value?.oneOf?.[branchIndex.value];
-  const matchesStoredBranch = Object.entries(branch?.properties ?? {}).every(
-    ([name, field]) => field.const === undefined || editing.value?.config[name] === field.const
-  );
-  if (!matchesStoredBranch) return {};
+  if (currentBranch.value !== matchingBranch(configSchema.value, editing.value.config)) return {};
   return savedFields(editing.value, selectedTemplate.value);
 });
 const rules = computed<FormRules>(() => {
@@ -200,7 +200,10 @@ const rules = computed<FormRules>(() => {
           const current = typeof value === 'string' ? value : '';
           const required = requiredFields.value.has(key);
           const keepConfigured =
-            field.writeOnly && configuredFields.value[key] === true && !current.length;
+            field.writeOnly &&
+            field.format !== 'socks5-url' &&
+            configuredFields.value[key] === true &&
+            !current.length;
           if (required && current.trim().length === 0 && (!keepConfigured || value === null))
             return callback(new Error(translate('marAgentModels.connectorRequired')));
           if (
@@ -217,8 +220,8 @@ const rules = computed<FormRules>(() => {
             return callback(new Error(translate('marAgentModels.connectorValueTooLong')));
           if (
             current.length > 0 &&
-            field.format === 'socks5-url' &&
-            !modelSocks5UrlSchema.safeParse(current).success
+            ((field.format === 'socks5-url' && !modelSocks5UrlSchema.safeParse(current).success) ||
+              (field.writeOnly && field.enum && !field.enum.includes(current)))
           )
             return callback(new Error(translate('marAgentModels.connectorValueInvalid')));
           callback();
@@ -231,6 +234,7 @@ const rules = computed<FormRules>(() => {
 });
 
 async function load(): Promise<void> {
+  cancelOpening();
   const requestId = ++listSequence;
   loading.value = true;
   try {
@@ -252,7 +256,9 @@ async function load(): Promise<void> {
 }
 
 function clearDraft(): void {
+  updatingId.value = undefined;
   draft.kind = '';
+  savedProxies = {};
   draft.file = undefined;
   credentials.value = [];
   selectedTemplate.value = undefined;
@@ -263,6 +269,7 @@ function clearDraft(): void {
 }
 
 async function startCreate() {
+  cancelOpening();
   const current = ++sequence;
   if (props.prepareOwnership) await props.prepareOwnership();
   if (current !== sequence || !props.writable) return;
@@ -296,8 +303,47 @@ watch(
     }
   }
 );
-function open(template: ConnectorTemplate, instance?: ConnectorInstance): void {
+function restoreProxies() {
+  for (const [key, field] of activeFields.value) {
+    if (field.format === 'socks5-url' && configuredFields.value[key] && savedProxies[key])
+      draft.config[key] = savedProxies[key];
+  }
+}
+function changeBranch() {
+  restoreProxies();
+  form.value?.clearValidate();
+}
+// Opening details via either the row or its keyboard action supersedes a pending editor.
+watch(details, cancelOpening, { flush: 'sync' });
+async function open(template: ConnectorTemplate, instance?: ConnectorInstance): Promise<void> {
+  if (!props.writable) return;
+  cancelOpening();
   const current = ++sequence;
+  if (instance) {
+    const saved = savedFields(instance, template);
+    const schema = template.configSchema;
+    const fields = matchingBranch(schema, instance.config)?.properties ?? schema?.properties ?? {};
+    const proxies = Object.keys(fields).filter(
+      (key) => fields[key]?.format === 'socks5-url' && saved[key]
+    );
+    if (proxies.length) {
+      openingId.value = instance.id;
+      try {
+        const result = await service.connectionDetails(instance.id);
+        if (current !== sequence) return;
+        if (result.revision !== instance.revision || proxies.some((key) => !result.proxies[key])) {
+          showMessage(translate('marAgentModels.connectorRefreshRequired'), 'warning');
+          return;
+        }
+        savedProxies = result.proxies;
+      } catch (error) {
+        if (current === sequence) showMessage(errorMessage(error), 'error', error);
+        return;
+      } finally {
+        if (current === sequence) openingId.value = undefined;
+      }
+    }
+  }
   selectedTemplate.value = template;
   editing.value = instance;
   closeDetails();
@@ -305,6 +351,7 @@ function open(template: ConnectorTemplate, instance?: ConnectorInstance): void {
     draft.enabled = instance.enabled;
     draft.defaultEnabled = instance.defaultEnabled;
     draft.config = { ...instance.config };
+    restoreProxies();
   }
   dialog.value = true;
   if (
@@ -334,6 +381,16 @@ async function save(): Promise<void> {
   try {
     if (!(await form.value?.validate().catch(() => false)) || !active()) return;
     if (duplicate.value) return;
+    if (updatingId.value) {
+      if (!draft.file) return;
+      await service.upload(draft.file, { instanceId: updatingId.value });
+      if (active()) {
+        dialog.value = false;
+        showMessage(translate('marAgentModels.connectorUploaded'), 'success');
+      }
+      if (!disposed) await load();
+      return;
+    }
     const ownership = instance === undefined ? props.ownership?.() : undefined;
     if (installing.value && draft.file) {
       const upload = await service.upload(
@@ -364,7 +421,11 @@ async function save(): Promise<void> {
     const config: Record<string, string | boolean | null> = {};
     for (const [key, field] of activeFields.value) {
       if (field.const !== undefined) config[key] = field.const;
-      else if (field.writeOnly) {
+      else if (field.format === 'socks5-url') {
+        const entered = draft.config[key];
+        const proxy = typeof entered === 'string' ? entered.trim() : '';
+        if (proxy !== (savedProxies[key] ?? '')) config[key] = proxy || null;
+      } else if (field.writeOnly) {
         const entered = draft.config[key];
         if (typeof entered === 'string' && entered.length > 0) config[key] = entered;
         else if (instance === undefined && requiredFields.value.has(key)) config[key] = null;
@@ -470,13 +531,6 @@ const rows = computed(() =>
     };
   })
 );
-function configType(instance?: ConnectorInstance) {
-  const config = instance?.config;
-  const value = config?.provider === 'OPENAI' ? `OPENAI_${config.authType}` : config?.provider;
-  return typeof value === 'string' && instance?.packageId === 'imagegen'
-    ? translate(`connectors.options.${value}`)
-    : '—';
-}
 function status(instance: ConnectorInstance) {
   if (instance.unavailable) return 'marAgentModels.connectorUnavailable';
   if (instance.pendingConfiguration) return 'marAgentModels.connectorPending';
@@ -486,21 +540,32 @@ function status(instance: ConnectorInstance) {
 function closeDetails() {
   details.value = undefined;
 }
-function fieldName(key: string) {
-  const template = details.value && templateFor(details.value);
-  if (!template) return key;
-  const schema = template.configSchema;
-  const field =
-    schema?.properties?.[key] ??
-    schema?.oneOf?.find((branch) => branch.properties[key])?.properties[key];
-  if (!field) return key;
-  return template.custom ? field['x-labelKey'] : translate(field['x-labelKey']);
-}
-const detailSecrets = computed(() => {
+const detailFields = computed(() => {
   const instance = details.value;
   if (!instance) return [];
-  const fields = savedFields(instance, templateFor(instance));
-  return Object.keys(fields).filter((key) => fields[key]);
+  const template = templateFor(instance);
+  const schema = template?.configSchema;
+  const definitions =
+    matchingBranch(schema, instance.config)?.properties ?? schema?.properties ?? {};
+  const saved = savedFields(instance, template);
+  const values = { ...instance.config };
+  // Bindings can use aliases. Show each configured field only once, never its credential reference.
+  for (const [key, field] of Object.entries(definitions)) {
+    if ((field.writeOnly && saved[key]) || (field.format === 'codex-credential' && values[key]))
+      values[key] = translate('marAgentModels.connectorSecretConfigured');
+  }
+  return Object.entries(values).map(([key, value]) => {
+    const field = definitions[key];
+    const label = !field
+      ? key
+      : template?.custom
+        ? field['x-labelKey']
+        : translate(field['x-labelKey']);
+    const option = `connectors.options.${value}`;
+    const localized =
+      !template?.custom && (field?.const !== undefined || field?.enum) && i18n.global.te(option);
+    return { key, label, value: localized ? translate(option) : value };
+  });
 });
 watch(
   dialog,
@@ -526,18 +591,10 @@ onBeforeUnmount(() => {
 <template>
   <section class="connector-management">
     <div class="mar-table-actions">
-      <input
-        type="file"
-        hidden
-        ref="updatePicker"
-        accept=".zip,application/zip"
-        :aria-label="translate('marAgentModels.connectorUpdate')"
-        @change="publishUpdate"
-      />
       <MarButton
         v-if="writable"
         type="primary"
-        :disabled="!ready || loading || uploading"
+        :disabled="!ready || loading"
         :icon="marIcon('plus')"
         @click="startCreate"
         >{{ translate('marAgentModels.connectorNew') }}</MarButton
@@ -566,12 +623,11 @@ onBeforeUnmount(() => {
         sortable
         :label="translate('marAgentModels.connectorName')"
       >
-        <template #default="{ row }"
-          ><MarButton link @click="details = row.instance">{{ row.name }}</MarButton>
-          <div v-if="row.template?.custom">
-            {{ row.template.custom.sourceId }}
-          </div></template
-        >
+        <template #default="{ row }">
+          <MarButton link class="connector-name" @click="details = row.instance">{{
+            row.name
+          }}</MarButton>
+        </template>
       </MarTableColumn>
       <MarTableColumn min-width="96" :label="translate('marAgentModels.connectorVersion')"
         ><template #default="{ row }">{{ row.template?.version ?? '—' }}</template></MarTableColumn
@@ -593,11 +649,6 @@ onBeforeUnmount(() => {
         sortable
         :label="translate('marAgentModels.connectorOwnership')"
       />
-      <MarTableColumn
-        min-width="175"
-        :label="translate('marAgentModels.connectorConfigurationType')"
-        ><template #default="{ row }">{{ configType(row.instance) }}</template></MarTableColumn
-      >
       <MarTableColumn min-width="166" :label="translate('marAgentModels.availability')"
         ><template #default="{ row }"
           ><MarTag effect="plain" type="info">{{
@@ -611,9 +662,7 @@ onBeforeUnmount(() => {
         min-width="140"
         :label="
           translate(
-            key === 'enabled'
-              ? 'marAgentModels.connectorEnabled'
-              : 'marAgentModels.connectorDefaultEnabled'
+            key === 'enabled' ? 'marAgentModels.enabled' : 'marAgentModels.connectorDefaultEnabled'
           )
         "
       >
@@ -628,30 +677,34 @@ onBeforeUnmount(() => {
         :label="translate('marAgentModels.actions')"
       >
         <template #default="{ row }">
-          <MarButton
-            v-if="writable && row.template && !row.instance.unavailable"
-            link
-            :icon="marIcon('edit')"
-            @click="open(row.template, row.instance)"
-            >{{ translate('marAgentModels.edit') }}</MarButton
-          >
-          <MarButton
-            v-if="writable && row.template?.custom"
-            link
-            :disabled="uploading"
-            :icon="marIcon('upload')"
-            @click="chooseUpdate(row.id)"
-            >{{ translate('marAgentModels.connectorUpdate') }}</MarButton
-          >
-          <slot name="actions" :instance="row.instance" :template="row.template" />
-          <MarButton
-            v-if="writable"
-            link
-            :icon="marIcon('delete')"
-            type="danger"
-            @click="remove(row.instance)"
-            >{{ translate('marAgentModels.remove') }}</MarButton
-          >
+          <div class="mar-row-actions" @click.stop="cancelOpening">
+            <MarButton
+              v-if="writable && row.template && !row.instance.unavailable"
+              :disabled="loading"
+              :loading="openingId === row.id"
+              link
+              :icon="marIcon('edit')"
+              @click.stop="open(row.template, row.instance)"
+              >{{ translate('marAgentModels.edit') }}</MarButton
+            >
+            <MarButton
+              v-if="writable && row.template?.custom"
+              link
+              :disabled="loading"
+              :icon="marIcon('upload')"
+              @click="chooseUpdate(row.id)"
+              >{{ translate('marAgentModels.connectorUpdate') }}</MarButton
+            >
+            <slot name="actions" :instance="row.instance" :template="row.template" />
+            <MarButton
+              v-if="writable"
+              link
+              :icon="marIcon('delete')"
+              type="danger"
+              @click="remove(row.instance)"
+              >{{ translate('marAgentModels.remove') }}</MarButton
+            >
+          </div>
         </template>
       </MarTableColumn>
     </MarTable>
@@ -662,8 +715,16 @@ onBeforeUnmount(() => {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="dialog"
     v-model="dialog"
+    :before-close="requestClose"
+    :show-close="!publishing"
     :title="
-      translate(editing ? 'marAgentModels.connectorEdit' : 'marAgentModels.connectorNewTitle')
+      translate(
+        updatingId
+          ? 'marAgentModels.connectorUpdate'
+          : editing
+            ? 'marAgentModels.connectorEdit'
+            : 'marAgentModels.connectorNewTitle'
+      )
     "
     width="min(620px, calc(100vw - 32px))"
   >
@@ -675,7 +736,7 @@ onBeforeUnmount(() => {
       :rules="rules"
       label-position="top"
     >
-      <template v-if="!editing">
+      <template v-if="!updatingId && !editing">
         <MarFormItem prop="kind" :label="translate('marAgentModels.connectorKind')">
           <MarSelect
             :model-value="draft.kind"
@@ -709,41 +770,36 @@ onBeforeUnmount(() => {
         </MarFormItem>
         <slot name="owner-picker" />
         <p v-if="duplicate" role="alert">{{ translate('marAgentModels.connectorDuplicate') }}</p>
-        <MarFormItem
-          v-if="installing"
-          prop="file"
-          :label="translate('marAgentModels.connectorPackage')"
-        >
-          <input
-            type="file"
-            hidden
-            ref="packagePicker"
-            accept=".zip,application/zip"
-            @change="selectPackage"
-          />
-          <MarButton
-            :icon="marIcon('upload')"
-            :disabled="saving || !writable"
-            @click="packagePicker?.click()"
-            >{{ translate('marAgentModels.connectorChoose') }}</MarButton
-          >
-          <span class="package-name">{{ draft.file?.name }}</span>
-          <div class="package-format">{{ translate('marAgentModels.connectorUploadHint') }}</div>
-        </MarFormItem>
       </template>
+      <MarFormItem
+        v-if="installing"
+        prop="file"
+        :label="translate('marAgentModels.connectorPackage')"
+      >
+        <input
+          type="file"
+          hidden
+          ref="packagePicker"
+          accept=".zip,application/zip"
+          @change="selectPackage"
+        />
+        <MarButton
+          :icon="marIcon('upload')"
+          :disabled="saving || !writable"
+          :aria-describedby="packageHintId"
+          @click="packagePicker?.click()"
+          >{{ translate('marAgentModels.connectorChoose') }}</MarButton
+        >
+        <span class="package-name">{{ draft.file?.name }}</span>
+        <div :id="packageHintId" class="mar-form-hint">
+          {{ translate('marAgentModels.connectorUploadHint') }}
+        </div>
+      </MarFormItem>
       <template v-if="selectedTemplate && !duplicate">
-        <MarFormItem :label="translate('marAgentModels.connectorAllowed')">
+        <MarFormItem :label="translate('marAgentModels.enabled')">
           <MarSwitch v-model="draft.enabled" :disabled="saving || !writable" />
         </MarFormItem>
-        <p>
-          {{
-            translate(
-              selectedTemplate?.custom
-                ? 'marAgentModels.connectorCustomHint'
-                : 'marAgentModels.connectorSwitchHint'
-            )
-          }}
-        </p>
+        <p v-if="selectedTemplate.custom">{{ translate('marAgentModels.connectorCustomHint') }}</p>
         <MarCheckbox v-if="editing?.requiresTrust" v-model="trust">{{
           translate('marAgentModels.connectorTrust', { value0: selectedTemplate?.version ?? '' })
         }}</MarCheckbox>
@@ -762,11 +818,13 @@ onBeforeUnmount(() => {
           :required-fields="[...requiredFields]"
           :credentials="codexCredentials"
           :disabled="saving || !writable"
-          @branch-change="form?.clearValidate()"
+          @branch-change="changeBranch"
         /> </template
     ></MarForm>
     <template #footer>
-      <MarButton @click="dialog = false">{{ translate('marAgentModels.cancel') }}</MarButton>
+      <MarButton :disabled="publishing" @click="dialog = false">{{
+        translate('marAgentModels.cancel')
+      }}</MarButton>
       <MarButton
         v-if="writable"
         type="primary"
@@ -774,7 +832,13 @@ onBeforeUnmount(() => {
         :loading="saving"
         @click="save"
         >{{
-          translate(editing ? 'marAgentModels.save' : 'marAgentModels.connectorCreate')
+          translate(
+            updatingId
+              ? 'marAgentModels.connectorUpdate'
+              : editing
+                ? 'marAgentModels.save'
+                : 'marAgentModels.connectorCreate'
+          )
         }}</MarButton
       >
     </template>
@@ -788,7 +852,7 @@ onBeforeUnmount(() => {
     width="min(720px, calc(100vw - 32px))"
     @update:model-value="closeDetails"
   >
-    <MarDescriptions :column="1">
+    <MarDescriptions class="mar-detail-descriptions" :column="1" border>
       <MarDescriptionsItem :label="translate('marAgentModels.connectorObjectId')">{{
         details.id
       }}</MarDescriptionsItem>
@@ -809,21 +873,22 @@ onBeforeUnmount(() => {
       <MarDescriptionsItem :label="translate('marAgentModels.connectorCapabilities')">{{
         templateFor(details)?.capabilities.join(' · ') ?? '—'
       }}</MarDescriptionsItem>
-      <MarDescriptionsItem :label="translate('marAgentModels.connectorDefaultEnabled')">{{
-        details.defaultEnabled
-          ? translate('marAgentModels.enabled')
-          : translate('marAgentModels.disabled')
-      }}</MarDescriptionsItem>
       <MarDescriptionsItem
-        v-for="[key, value] in Object.entries(details.config)"
+        v-for="key in ['enabled', 'defaultEnabled'] as const"
         :key="key"
-        :label="fieldName(key)"
+        :label="
+          translate(
+            key === 'enabled' ? 'marAgentModels.enabled' : 'marAgentModels.connectorDefaultEnabled'
+          )
+        "
       >
-        {{ value }}
+        <MarTag :type="details[key] ? 'success' : 'info'" effect="plain">{{
+          translate(details[key] ? 'marAgentModels.enabled' : 'marAgentModels.disabled')
+        }}</MarTag>
       </MarDescriptionsItem>
-      <MarDescriptionsItem v-for="key in detailSecrets" :key="key" :label="fieldName(key)">{{
-        translate('marAgentModels.connectorSecretConfigured')
-      }}</MarDescriptionsItem>
+      <MarDescriptionsItem v-for="field in detailFields" :key="field.key" :label="field.label">
+        {{ field.value }}
+      </MarDescriptionsItem>
     </MarDescriptions>
     <template #footer
       ><MarButton @click="closeDetails">{{
@@ -840,6 +905,15 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
   min-width: 0;
 }
+.clickable-rows :deep(.mar-ui-table__row) {
+  cursor: pointer;
+}
+.connector-name {
+  --mar-ui-button-fg: var(--mar-ui-text-primary);
+  --mar-ui-button-hover-fg: var(--mar-ui-button-fg);
+  font: inherit;
+}
+.mar-row-actions,
 .mar-table-actions {
   display: flex;
   align-items: center;
@@ -849,9 +923,5 @@ onBeforeUnmount(() => {
 .package-name {
   margin-inline-start: 0.5rem;
   overflow-wrap: anywhere;
-}
-.package-format {
-  width: 100%;
-  color: var(--mar-text-secondary);
 }
 </style>

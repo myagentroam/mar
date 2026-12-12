@@ -363,6 +363,28 @@ describe('ConnectorConfigurationService', () => {
     });
     expect(instance.configured).toEqual({ auth: true, proxy: true, codex: false });
     expect(JSON.stringify(instance)).not.toContain('key-sentinel');
+    expect(await service.connectionDetails(7, 'i1')).toEqual({
+      revision: 1,
+      proxies: { socks5Url: 'socks5://proxy.example:1080' }
+    });
+  });
+
+  it('checks instance management and active bindings before returning a saved proxy', async () => {
+    const instances = [
+      storedRow('oauth', {
+        provider: 'OPENAI',
+        authType: 'CODEX_OAUTH',
+        credentialId: 'cred',
+        socks5Url: 'socks5://inactive.example:1080'
+      })
+    ];
+    await expect(
+      setup({ instances, allow: false }).service.connectionDetails(8, 'oauth')
+    ).rejects.toThrow('CONNECTOR_INSTANCE_NOT_FOUND');
+    await expect(setup({ instances }).service.connectionDetails(7, 'oauth')).resolves.toEqual({
+      revision: 1,
+      proxies: {}
+    });
   });
 
   it('reads target state once per request without caching instance grants or personal eligibility', async () => {

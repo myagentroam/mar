@@ -100,8 +100,6 @@ export const modelManagementEnUS = {
     connectorUnavailable: 'Unavailable',
     connectorCustomHint:
       'Only enable trusted scripts. They run with workspace access and may read credentials available in this execution. Turn them on explicitly for a Node or workspace.',
-    connectorSwitchHint:
-      'Disallowing use blocks every target. With the default off, a target can still enable the connector.',
     connectorShadowed: 'Shadowed',
     connectorOverridden: 'Overridden',
     connectorObjectId: 'Object ID',
@@ -109,10 +107,10 @@ export const modelManagementEnUS = {
     connectorOwnership: 'Connector ownership',
     connectorOwnershipHint:
       'Personal connectors are available only to you; organization connectors can be shared with authorized users or organizations.',
-    connectorEnabled: 'Allowed',
-    connectorAllowed: 'Allow use',
     connectorDefaultEnabled: 'Enabled by default',
     connectorEdit: 'Edit connector',
+    connectorRefreshRequired:
+      'The connector configuration changed. Refresh the list and edit it again.',
     connectorDetails: 'Connector details',
     connectorKeepSecret: 'Leave blank to keep the saved value',
     connectorCredentialSelect: 'Select a registered Codex OAuth credential',
