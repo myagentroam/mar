@@ -41,6 +41,7 @@ import { automationSections, type AutomationSection } from '../automation/automa
 
 const settingsIcons = {
   account: 'user',
+  'api-keys': 'key',
   usage: 'bar-chart',
   appearance: 'sun',
   'custom-themes': 'palette',

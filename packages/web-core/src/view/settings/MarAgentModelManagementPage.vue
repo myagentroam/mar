@@ -160,7 +160,8 @@ const props = defineProps<{
     CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
   readonly credentialScopeLabel?: (ownership: CodexCredentialOwnership) => string;
   readonly connectorContext?: Readonly<Record<string, unknown>>;
-  readonly validateConnectorOwnership?: () => Promise<boolean>;
+  readonly connectorOwnershipRules?: FormRules;
+  readonly prepareConnector?: () => Promise<void>;
   readonly connectorOwnership?: () => ResourceOwnership | undefined;
   readonly connectorOwnershipLabel?: (ownership: ResourceOwnership) => string;
 }>();
@@ -1789,7 +1790,8 @@ onBeforeUnmount(() => {
           :writable="writable"
           :ownership="connectorOwnership"
           :ownership-context="connectorContext"
-          :validate-ownership="validateConnectorOwnership"
+          :ownership-rules="connectorOwnershipRules"
+          :prepare-ownership="prepareConnector"
           :ownership-label="connectorOwnershipLabel"
         >
           <template #owner-picker>

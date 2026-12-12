@@ -102,9 +102,7 @@ function optionLabel(value: string): string {
 }
 
 function isConfigured(key: string): boolean {
-  if (props.modelValue[key] === null) return false;
-  if (props.configured?.[key] === true) return true;
-  return key === 'socks5Url' && props.configured?.proxy === true;
+  return props.modelValue[key] !== null && props.configured?.[key] === true;
 }
 
 function fieldPlaceholder(key: string, field: ConnectorField): string {

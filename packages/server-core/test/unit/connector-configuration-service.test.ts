@@ -96,8 +96,16 @@ function setup(input?: {
       if (sql.includes('WHERE id=?'))
         return [instances.filter((row) => row['id'] === args?.[0]), []];
       if (sql.includes("m.owner_user_id=? OR m.owner_type='ORGANIZATION'")) {
+        const field = sql.includes('AND u.source_id=?')
+          ? 'source_id'
+          : sql.includes('AND m.package_id=?')
+            ? 'package_id'
+            : undefined;
+        const user = args?.at(field ? -2 : -1);
         const rows = instances.filter(
-          (row) => row['owner_user_id'] === args?.at(-1) || row['owner_type'] === 'ORGANIZATION'
+          (row) =>
+            (row['owner_user_id'] === user || row['owner_type'] === 'ORGANIZATION') &&
+            (!field || row[field] === args?.at(-1))
         );
         return [
           rows.map((row) => {
@@ -143,6 +151,10 @@ function setup(input?: {
     throw new Error(`Unexpected SQL: ${sql}`);
   });
   const access = {
+    organizationAncestors: vi.fn(
+      async (_ids: readonly number[]): Promise<ReadonlyMap<number, ReadonlySet<number>>> =>
+        new Map()
+    ),
     canManageInstance: vi.fn(async () => input?.allow ?? true),
     canUseInstance: vi.fn(async () => input?.allow ?? true),
     assertOwnershipSelection: vi.fn(async () => undefined),
@@ -161,6 +173,7 @@ function setup(input?: {
     rollback: vi.fn(async () => undefined),
     release: vi.fn(),
     execute: vi.fn(async (sql: string, args?: readonly unknown[]) => {
+      if (sql.includes('JOIN connector_node_overrides')) return execute(sql, args);
       if (sql.includes('FROM mar_agent_image_models')) {
         if (sql.includes('WHERE id=?'))
           return [instances.filter((row) => row['id'] === args?.[0]), []];
@@ -432,9 +445,36 @@ describe('ConnectorConfigurationService', () => {
     });
     access.isPersonalTarget.mockResolvedValue(false);
     const target = { nodeId: 'node-a' };
-    expect(await service.getOverrides(7, target)).toMatchObject([{ instanceId: 'shared' }]);
+    expect(await service.selectForExecution(scope)).toMatchObject([{ instanceId: 'private' }]);
+    expect(await service.getOverrides(7, target)).toMatchObject([
+      { instanceId: 'shared', shadowed: true }
+    ]);
     access.canUseInstance.mockResolvedValue(false);
     expect(await service.getOverrides(7, target)).toEqual([]);
+  });
+
+  it('ignores former personal overrides once a node is shared, without masking a live organization setting', async () => {
+    const node = [{ instance_id: 'mine', node_id: 'node-a', mode: 'ON', revision: 'old' }];
+    const { service, access } = setup({
+      node,
+      instances: [
+        storedRow('mine', valid, { default_enabled: 0 }),
+        storedRow('org', valid, {
+          owner_type: 'ORGANIZATION',
+          owner_user_id: null,
+          owner_organization_id: 17
+        })
+      ]
+    });
+    access.isPersonalTarget.mockResolvedValue(false);
+    expect((await service.selectForExecution(scope)).map((row) => row.instanceId)).toEqual(['org']);
+    const rows = await service.getOverrides(7, scope);
+    expect(rows.map((row) => row.instanceId)).toEqual(['org']);
+    expect(rows[0]?.shadowed).toBeUndefined();
+    access.isPersonalTarget.mockResolvedValue(true);
+    expect((await service.selectForExecution(scope)).map((row) => row.instanceId)).toEqual([
+      'mine'
+    ]);
   });
 
   it('uses the most specific explicit override and sends only public config plus binding descriptions', async () => {
@@ -729,9 +769,26 @@ describe('ConnectorConfigurationService', () => {
     expect(rows).toMatchObject([
       { name: 'Package alpha', sourceId: 'alpha', syncStatus: 'NOT_DISTRIBUTED' },
       { name: 'Package beta', sourceId: 'beta', syncStatus: 'PENDING' },
-      { name: 'Package gamma', sourceId: 'gamma', syncStatus: 'NOT_DISTRIBUTED' }
+      {
+        name: 'Package gamma',
+        sourceId: 'gamma',
+        syncStatus: 'NOT_DISTRIBUTED',
+        requiresTrust: true
+      }
     ]);
     expect(access.canManageInstance).not.toHaveBeenCalled();
+    // A second installation of the same source has its own runtime package ID.
+    Object.assign(instances[2]!, {
+      source_id: 'beta',
+      trusted: 1,
+      owner_type: 'ORGANIZATION',
+      owner_user_id: null,
+      owner_organization_id: 15
+    });
+    expect((await service.selectForExecution(scope)).map((item) => item.packageId)).toEqual([
+      'custom-1'
+    ]);
+    expect((await service.getOverrides(7, scope))[2]?.shadowed).toBe(true);
   });
 
   it('projects requested override state independently from the hard enabled switch', async () => {
@@ -781,6 +838,87 @@ describe('ConnectorConfigurationService', () => {
     );
     expect(override).toMatchObject({ mode: 'OFF', effectiveEnabled: false, source: 'NODE' });
     expect(override.revision).toMatch(/^[0-9a-f-]{36}$/u);
+  });
+
+  it('returns the same competing source status on override writes and reads', async () => {
+    const org = (id: number) =>
+      storedRow(String(id), valid, {
+        owner_type: 'ORGANIZATION',
+        owner_user_id: null,
+        owner_organization_id: id
+      });
+    const { service, access } = setup({ instances: [org(1), org(2)] });
+    const target = { nodeId: 'node-a' };
+    const enable = (id: string) =>
+      service.putOverride(7, id, target, { mode: 'ON', expectedRevision: null });
+    await enable('1');
+    const conflict = await enable('2');
+    expect(conflict.conflictCode).toBe('CONNECTOR_SOURCE_CONFLICT');
+    expect(access.canManageTarget).toHaveBeenCalledTimes(2);
+    expect(access.canUseInstance).toHaveBeenCalledTimes(4);
+    expect(await service.getOverrides(7, target)).toContainEqual(conflict);
+    access.organizationAncestors.mockResolvedValue(new Map([[1, new Set([2])]]));
+    const ancestor = await service.putOverride(7, '2', target, {
+      mode: 'ON',
+      expectedRevision: conflict.revision
+    });
+    expect(ancestor.shadowed).toBe(true);
+    expect(await service.getOverrides(7, target)).toContainEqual(ancestor);
+  });
+
+  it('resolves enabled sources by target, personal ownership, then actual ancestry in both views', async () => {
+    const config = {
+      provider: 'OPENAI',
+      authType: 'API_KEY',
+      modelId: 'gpt-image-1',
+      apiKey: 'fixture'
+    };
+    const org = (id: number) =>
+      storedRow(String(id), config, {
+        owner_type: 'ORGANIZATION',
+        owner_user_id: null,
+        owner_organization_id: id
+      });
+    const personal = storedRow('personal', config);
+    const node: Array<Record<string, unknown>> = [];
+    const child = org(3);
+    const { service, access } = setup({ instances: [child, personal, org(7), org(9)], node });
+    access.organizationAncestors.mockResolvedValue(
+      new Map([
+        [3, new Set([7, 9])],
+        [7, new Set([9])]
+      ])
+    );
+    const check = async (winner: string) => {
+      expect((await service.selectForExecution(scope)).map((item) => item.instanceId)).toEqual([
+        winner
+      ]);
+      const rows = await service.getOverrides(7, scope);
+      expect(
+        rows.filter((row) => row.enabled && !row.shadowed).map((row) => row.instanceId)
+      ).toEqual([winner]);
+      expect(rows.every((row) => !row.conflictCode)).toBe(true);
+    };
+    await check('personal');
+    expect(access.organizationAncestors).not.toHaveBeenCalled();
+    personal.enabled = 0;
+    await check('3');
+    node.push({ instance_id: '9', node_id: 'node-a', mode: 'ON', revision: 'node-r' });
+    await check('9');
+    node.pop();
+    access.organizationAncestors.mockResolvedValue(
+      new Map([
+        [3, new Set([9])],
+        [7, new Set([9])]
+      ])
+    );
+    expect(await service.selectForExecution(scope)).toEqual([]);
+    const rows = await service.getOverrides(7, scope);
+    expect(rows.filter((row) => row.conflictCode).map((row) => row.instanceId)).toEqual(['3', '7']);
+    expect(rows.find((row) => row.instanceId === '9')?.shadowed).toBe(true);
+    access.organizationAncestors.mockResolvedValue(new Map([[3, new Set([7, 9])]]));
+    child.config = '{}';
+    expect(await service.selectForExecution(scope)).toEqual([]);
   });
 
   it('reports only visible same-layer package conflicts in override projections', async () => {

@@ -3,7 +3,7 @@ import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarTableColumn } from '@myagentroam/mar-ui/table';
-import { MarForm, MarFormItem, type FormInstance } from '@myagentroam/mar-ui/form';
+import { MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -32,7 +32,6 @@ const connectorOwnership = createModelCredentialOwnershipService(
   () => props,
   'MODEL'
 );
-const connectorOwnerForm = ref<FormInstance>();
 const canSelectOrganization = computed(
   () => props.edition === 'ENTERPRISE' && (props.role === 'ADMIN' || props.role === 'ORG_ADMIN')
 );
@@ -43,10 +42,6 @@ const { draft: credentialDraft, organizationOptions } = ownership;
 onMounted(() => {
   void Promise.all([ownership.loadOrganizations(), connectorOwnership.loadOrganizations()]);
 });
-async function validateConnectorOwnership(): Promise<boolean> {
-  if (connectorOwnership.draft.ownerType !== 'ORGANIZATION') return true;
-  return (await connectorOwnerForm.value?.validate().catch(() => false)) ?? false;
-}
 const grants = ref<InstanceType<typeof ModelGrantExtension>>();
 const connectorGrants = ref<InstanceType<typeof ConnectorGrantExtension>>();
 function accessLabel(access: MarAgentModelSummary['access']): string {
@@ -75,53 +70,45 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
     :credential-ownership="ownership.serialize"
     :credential-scope-label="ownership.label"
     :connector-context="connectorOwnership.draft"
-    :validate-connector-ownership="validateConnectorOwnership"
+    :connector-ownership-rules="connectorOwnership.rules.value"
+    :prepare-connector="connectorOwnership.prepare"
     :connector-ownership="connectorOwnership.serializeModel"
     :connector-ownership-label="connectorOwnership.label"
   >
     <template #connector-owner-picker>
-      <MarForm
-        ref="connectorOwnerForm"
-        class="connector-owner-picker"
-        :model="connectorOwnership.draft"
-        :rules="connectorOwnership.rules.value"
-        label-position="top"
-      >
-        <MarFormItem :label="translate('marAgentModels.connectorOwnership')">
-          <MarSelect
-            v-model="connectorOwnership.draft.ownerType"
-            :disabled="!writable || !canSelectOrganization"
-            :clear-icon="marIcon('clear-input')"
-            :suffix-icon="marIcon('chevron-down')"
-          >
-            <MarOption
-              :label="translate('marAgentModels.codexCredentialScopePersonal')"
-              value="PERSONAL"
-            />
-            <MarOption
-              v-if="canSelectOrganization"
-              :label="translate('marAgentModels.codexCredentialScopeOrganizationOption')"
-              value="ORGANIZATION"
-            />
-          </MarSelect>
-        </MarFormItem>
-        <MarFormItem
-          v-if="connectorOwnership.draft.ownerType === 'ORGANIZATION'"
-          :label="translate('marAgentModels.organization')"
-          prop="ownerOrganizationId"
+      <MarFormItem :label="translate('marAgentModels.connectorOwnership')">
+        <MarSelect
+          v-model="connectorOwnership.draft.ownerType"
+          :disabled="canSelectOrganization ? undefined : true"
+          :clear-icon="marIcon('clear-input')"
+          :suffix-icon="marIcon('chevron-down')"
         >
-          <MarCascader
-            v-model="connectorOwnership.draft.ownerOrganizationId"
-            :disabled="!writable"
-            style="width: 100%"
-            filterable
-            :options="connectorOwnership.organizationOptions.value"
-            :props="{ checkStrictly: true, emitPath: false }"
-            :clear-icon="marIcon('clear-input')"
+          <MarOption
+            :label="translate('marAgentModels.codexCredentialScopePersonal')"
+            value="PERSONAL"
           />
-        </MarFormItem>
-        <p class="ownership-hint">{{ translate('marAgentModels.connectorOwnershipHint') }}</p>
-      </MarForm>
+          <MarOption
+            v-if="canSelectOrganization"
+            :label="translate('marAgentModels.codexCredentialScopeOrganizationOption')"
+            value="ORGANIZATION"
+          />
+        </MarSelect>
+      </MarFormItem>
+      <MarFormItem
+        v-if="connectorOwnership.draft.ownerType === 'ORGANIZATION'"
+        :label="translate('marAgentModels.organization')"
+        prop="ownerOrganizationId"
+      >
+        <MarCascader
+          v-model="connectorOwnership.draft.ownerOrganizationId"
+          style="width: 100%"
+          filterable
+          :options="connectorOwnership.organizationOptions.value"
+          :props="{ checkStrictly: true, emitPath: false }"
+          :clear-icon="marIcon('clear-input')"
+        />
+      </MarFormItem>
+      <p class="ownership-hint">{{ translate('marAgentModels.connectorOwnershipHint') }}</p>
     </template>
     <template #model-ownership="{ editing }">
       <MarFormItem :label="translate('marAgentModels.modelOwnership')">

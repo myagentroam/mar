@@ -74,38 +74,35 @@ describe('Connector management component', () => {
       }
       throw new Error(`Unexpected request: ${path}`);
     });
-    const view = renderComponent(ConnectorManagement, {
-      request: request as never,
-      writable: true,
-      ownership,
-      ownershipContext: context,
-      validateOwnership
-    });
+    const view = renderComponent(
+      ConnectorManagement,
+      {
+        request: request as never,
+        writable: true,
+        ownership,
+        ownershipContext: context
+      },
+      {},
+      { validate: validateOwnership }
+    );
     try {
       await flushComponent();
       expect(ownership).not.toHaveBeenCalled();
-      expect(
+      const button = (key: string) =>
         view
           .findAll('MarButton')
-          .some((node) =>
-            textContent(node).includes(i18n.global.t('marAgentModels.connectorConfigure'))
-          )
-      ).toBe(false);
+          .find((node) => textContent(node).trim() === i18n.global.t('marAgentModels.' + key))!;
+      const table = () => view.findAll('MarTable')[0]!.props['data'];
+      expect(table()).toHaveLength(1);
+      await trigger(button('connectorNew'), 'onClick');
+      await trigger(view.findAll('MarSelect')[0]!, 'onUpdate:modelValue', 'imagegen');
+      expect(button('connectorCreate').props['disabled']).toBe(true);
+      await trigger(button('connectorCreate'), 'onClick');
+      expect(ownership).not.toHaveBeenCalled();
       context['ownerType'] = 'ORGANIZATION';
       await flushComponent();
-      expect(textContent(view.root)).toContain(i18n.global.t('marAgentModels.connectorConfigure'));
-      expect(ownership).not.toHaveBeenCalled();
-
-      const configure = view
-        .findAll('MarButton')
-        .find((node) =>
-          textContent(node).includes(i18n.global.t('marAgentModels.connectorConfigure'))
-        )!;
-      await trigger(configure, 'onClick');
-      await flushComponent();
-      const save = view
-        .findAll('MarButton')
-        .find((node) => textContent(node).trim() === i18n.global.t('marAgentModels.save'))!;
+      expect(table()).toHaveLength(1);
+      const save = button('connectorCreate');
       await trigger(save, 'onClick');
       await flushComponent();
       expect(validateOwnership).toHaveBeenCalledOnce();
@@ -173,16 +170,18 @@ describe('Connector management component', () => {
           .filter((node) => textContent(node).trim() === i18n.global.t('marAgentModels.' + key));
       try {
         await flushComponent();
-        await trigger(buttons('connectorConfigure')[0]!, 'onClick');
-        const pending = trigger(buttons('save')[0]!, 'onClick');
+        await trigger(buttons('connectorNew')[0]!, 'onClick');
+        await trigger(view.findAll('MarSelect')[0]!, 'onUpdate:modelValue', 'alpha');
+        const pending = trigger(buttons('connectorCreate')[0]!, 'onClick');
         await flushComponent();
         await trigger(buttons('cancel')[0]!, 'onClick');
-        await trigger(buttons('connectorConfigure')[1]!, 'onClick');
+        await trigger(buttons('connectorNew')[0]!, 'onClick');
+        await trigger(view.findAll('MarSelect')[0]!, 'onUpdate:modelValue', 'beta');
         release();
         await pending;
-        expect(buttons('save')).toHaveLength(1);
+        expect(buttons('connectorCreate')).toHaveLength(1);
         expect(writes).toEqual(stage === 'write' ? ['alpha'] : []);
-        await trigger(buttons('save')[0]!, 'onClick');
+        await trigger(buttons('connectorCreate')[0]!, 'onClick');
         expect(writes.at(-1)).toBe('beta');
       } finally {
         release();

@@ -246,6 +246,7 @@ async function confirmLogout(): Promise<void> {
         section === 'usage' || section === 'git' || section === 'quick-prompts'
     }"
   >
+    <UserApiKeys v-if="section === 'api-keys'" :request="request" />
     <UsageStatisticsSettings v-if="section === 'usage'" :request="request" />
     <PersonalGitSettings v-else-if="section === 'git'" :request="request" />
     <section v-if="section === 'account'" class="full settings-panel">
@@ -320,7 +321,6 @@ async function confirmLogout(): Promise<void> {
       </section>
       <slot name="account-identity" />
       <div class="account-actions">
-        <UserApiKeys :request="request" />
         <MarButton type="primary" :icon="marIcon('key')" @click="passwordDialogOpen = true">{{
           translate('generated.settingsContent.changePassword')
         }}</MarButton>

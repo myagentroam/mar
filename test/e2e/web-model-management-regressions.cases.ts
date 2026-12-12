@@ -206,6 +206,90 @@ async function selectModelProtocol(
   await page.getByRole('option', { name: label, exact: true }).click();
 }
 
+test('Connector creation validates organization scope in the dialog and resets the next draft', async ({
+  page
+}) => {
+  await mockEnterpriseConsole(page, true);
+  await page.route('**/api/organizations', (route) =>
+    json(route, {
+      organizations: [
+        { id: 1, name: 'Root', parentOrganizationId: null },
+        { id: 7, name: 'Platform', parentOrganizationId: 1 }
+      ]
+    })
+  );
+  await page.route('**/api/admin/mar-agent/models', (route) => json(route, { models: [] }));
+  await page.route('**/api/admin/mar-agent/codex-credentials', (route) =>
+    json(route, { credentials: [] })
+  );
+  const imagegen = {
+    id: 'imagegen',
+    name: 'connectors.imagegen.name',
+    version: '1.0.2',
+    configVersion: 1,
+    scenes: ['RUN'],
+    capabilities: ['TOOL'],
+    configSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        apiKey: { type: 'string', writeOnly: true, 'x-labelKey': 'marAgentModels.keyValue' }
+      }
+    }
+  };
+  await page.route('**/api/connectors/catalog', (route) => json(route, { catalog: [imagegen] }));
+  await page.route('**/api/connectors/instances', (route) => json(route, { instances: [] }));
+  const writes: string[] = [];
+  await page.route('**/api/connectors/uploads**', (route) => {
+    writes.push(new URL(route.request().url()).search);
+    return json(
+      route,
+      { error: { code: 'CONNECTOR_UPLOAD_INVALID', message: 'Invalid package' } },
+      400
+    );
+  });
+  const strings = locale(true);
+  await openModels(page, strings);
+  await page.getByRole('tab', { name: strings.connectorsTab, exact: true }).click();
+  const add = page.getByRole('button', { name: 'New', exact: true });
+  await add.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Connector type' }).click();
+  await page.getByRole('option', { name: 'Custom connector' }).click();
+  const owner = dialog.getByRole('combobox', { name: 'Connector ownership' });
+  await owner.click();
+  await page.getByRole('option', { name: 'Organization', exact: true }).click();
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'sample.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from('fixture')
+  });
+  const create = dialog.getByRole('button', { name: 'Create', exact: true });
+  await create.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(writes).toEqual([]);
+  await dialog.locator('.mar-ui-cascader input').fill('Platform');
+  await page.getByRole('button', { name: 'Root / Platform', exact: true }).click();
+  await create.click();
+  await expect.poll(() => writes).toEqual(['?organizationId=7']);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await add.click();
+  await expect(dialog.locator('.mar-ui-cascader')).toHaveCount(0);
+  await expect(dialog.getByText('sample.zip')).toHaveCount(0);
+  await expect(owner).toBeVisible();
+  await dialog.getByRole('combobox', { name: 'Connector type' }).click();
+  await page.getByRole('option', { name: 'Image generation' }).click();
+  const credential = dialog.getByRole('textbox', { name: 'API key' });
+  await credential.fill('personal-fixture');
+  await owner.click();
+  await page.getByRole('option', { name: 'Organization', exact: true }).click();
+  await expect(credential).toHaveValue('');
+  await credential.fill('root-fixture');
+  await dialog.locator('.mar-ui-cascader input').fill('Platform');
+  await page.getByRole('button', { name: 'Root / Platform', exact: true }).click();
+  await expect(credential).toHaveValue('');
+});
+
 for (const english of [false, true]) {
   const strings = locale(english);
   const language = english ? 'en-US' : 'zh-CN';

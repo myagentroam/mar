@@ -111,6 +111,68 @@ test('runtime image selection rejects a new organization grant for an old config
   }
 });
 
+test('connector ownership resolves a granted descendant before its ancestor and follows tree moves', async () => {
+  const target = resolvePlaywrightTestDatabase(
+    `${requiredEnvironment('MAR_TEST_RUN_ID')}-connector-owner`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  try {
+    await prepareMysqlDatabase(pool);
+    const database = new MysqlServerDatabase(pool);
+    await database.initialize();
+    await pool.execute(
+      `INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (4,'Upper',1,1,1),(5,'Middle',4,1,1),(3,'Lower',5,1,1)`
+    );
+    await pool.execute(
+      `INSERT INTO users(id,username,role,organization_id,created_at,updated_at) VALUES (2,'connector-user','MEMBER',3,1,1)`
+    );
+    for (const owner of [4, 3]) {
+      const id = 'image-' + owner;
+      await pool.execute(
+        `INSERT INTO mar_agent_image_models (id,name,owner_type,owner_organization_id,package_id,config_version,config,created_by,created_at,updated_at) VALUES (?,?,'ORGANIZATION',?,'imagegen',1,?,1,1,1)`,
+        [
+          id,
+          id,
+          owner,
+          JSON.stringify({
+            provider: 'OPENAI',
+            authType: 'API_KEY',
+            modelId: 'fixture',
+            apiKey: 'fixture'
+          })
+        ]
+      );
+      await pool.execute(
+        `INSERT INTO resource_grants (id,resource_type,connector_id,target_type,target_user_id,grant_scope_organization_id,created_by_user_id,created_by_role,created_at,resource_key,target_key) VALUES (?,'CONNECTOR',?,'USER',2,1,1,'ADMIN',1,?,'USER:2')`,
+        ['grant-' + owner, id, 'CONNECTOR:' + id]
+      );
+    }
+    const auth = new AuthorizationService(database);
+    const service = new ConnectorConfigurationService(database, {
+      catalog: connectorCatalog.manifests,
+      access: connectorAccess(
+        database,
+        new ResourceAccessService(database, auth),
+        new CodexCredentialService(database, { authorization: auth })
+      )
+    });
+    const selected = async () =>
+      (await service.selectForExecution({ userId: 2, nodeId: 'node', scene: 'RUN' })).map(
+        (item) => item.instanceId
+      );
+    expect(await selected()).toEqual(['image-3']);
+    await pool.execute('UPDATE organizations SET parent_organization_id=1 WHERE id=5');
+    expect(await selected()).toEqual([]);
+    // The same IDs in separate branches do not compete unless both grants reach this user.
+    await pool.execute(`DELETE FROM resource_grants WHERE id='grant-3'`);
+    expect(await selected()).toEqual(['image-4']);
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
 for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
   test(`Independent image settings generate images for a static TEXT model through real Server, Node, and MAR Agent ${provider}`, async ({
     browserName

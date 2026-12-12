@@ -28,6 +28,17 @@ for (const viewport of [
       response: { configuration: { credentials: [] } }
     },
     {
+      name: 'API key management',
+      navigation: 'Settings',
+      label: 'API key management',
+      createLabel: 'Create key',
+      url: '/console?view=settings',
+      selector: '.user-api-keys',
+      tableLoading: true,
+      api: '**/api/user-api-keys',
+      response: { keys: [] }
+    },
+    {
       name: 'environment secrets',
       navigation: 'Admin',
       label: 'Environment Secrets',
@@ -150,6 +161,8 @@ for (const viewport of [
         if ('tableLoading' in entry) {
           await expect(progress).toBeHidden();
           await expect(panel.getByText('No data', { exact: true })).toBeVisible();
+        }
+        if (entry.name === 'environment secrets') {
           const filterSize = '12px';
           const filter = panel.getByPlaceholder('Search names', { exact: true });
           await expect(filter).toHaveCSS('font-size', filterSize);
@@ -163,7 +176,7 @@ for (const viewport of [
         await panel.getByRole('button', { name: entry.createLabel, exact: true }).click();
         const dialog = page.getByRole('dialog', { name: entry.createLabel, exact: true });
         await expect(dialog).toBeVisible();
-        if ('tableLoading' in entry) {
+        if (entry.name === 'environment secrets') {
           const value = dialog.getByPlaceholder('Enter a secret value', { exact: true });
           await expect(value).toHaveCSS('font-size', '12px');
           expect(

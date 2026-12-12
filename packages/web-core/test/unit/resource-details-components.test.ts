@@ -274,10 +274,9 @@ describe('Public resource details', () => {
     try {
       await flushComponent();
       expect(textContent(view.root)).toContain(commonMessages['en-US'].personalGit.workspaceTitle);
-      expect(textContent(view.root)).toContain(commonMessages['en-US'].personalGit.preserveHint);
-      expect(textContent(view.root)).toContain(
-        commonMessages['en-US'].personalGit.includeParentHint
-      );
+      expect(textContent(view.root)).toContain(commonMessages['en-US'].personalGit.preserve);
+      expect(textContent(view.root)).toContain(commonMessages['en-US'].personalGit.includeParent);
+      expect(view.findAll('p')).toHaveLength(0);
       expect(textContent(view.root)).not.toContain('personalGit.workspaceScope');
       expect(textContent(view.root)).not.toContain('personalGit.appliesLater');
       expect(view.findAll('MarCheckbox')).toHaveLength(2);
@@ -326,7 +325,8 @@ describe('Public resource details', () => {
         .match(/<button\b[^>]*>[\s\S]*?<\/button>/gu)
         ?.find((button) => button.includes(commonMessages[locale].personalGit.save));
       expect(save).toContain('<svg');
-      expect(html).toContain(commonMessages[locale].personalGit.preserveHint);
+      expect(save).toContain('disabled');
+      expect(html).not.toContain('<p ');
     }
   );
   it.each(['en-US', 'zh-CN'] as const)(
@@ -334,9 +334,9 @@ describe('Public resource details', () => {
     async (locale) => {
       vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
       i18n.global.locale.value = locale;
-      const request = vi.fn(async () => ({}));
+      const request = vi.fn(async (_path: string) => ({ overrides: [] }));
       const view = renderComponent(UnitDetails, {
-        request: async <T>() => (await request()) as T,
+        request: async <T>(path: string) => (await request(path)) as T,
         nodeOpen: true,
         workspaceOpen: true,
         usageOpen: true,
@@ -369,7 +369,8 @@ describe('Public resource details', () => {
         expect(text).toContain('Public Workspace');
         expect(text).toContain('25%');
         expect(text).not.toMatch(/组织|企业|托管/iu);
-        expect(request).not.toHaveBeenCalled();
+        // Node details read the server-filtered override list even in read-only mode.
+        expect(request.mock.calls).toEqual([['/api/connectors/nodes/node-1/overrides']]);
       } finally {
         view.unmount();
       }
