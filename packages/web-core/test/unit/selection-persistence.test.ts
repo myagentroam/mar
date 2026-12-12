@@ -25,11 +25,12 @@ function setup(sessionId: string | undefined = 'saved') {
   const selectedSessionId = { value: undefined as string | undefined };
   const draftInput = ref('');
   const sessions = { value: [{ id: 'first', workspaceId: 'w', externalSessionId: 'first' }] };
-  const lookupSession = vi.fn(async () => ({
+  const savedSession = {
     id: 'saved',
     workspaceId: 'w',
     externalSessionId: 'saved'
-  }));
+  };
+  const lookupSession = vi.fn(async () => savedSession);
   const openSession = vi.fn(async (id: string) => {
     selectedSessionId.value = id;
   });
@@ -65,6 +66,7 @@ function setup(sessionId: string | undefined = 'saved') {
     draftInput,
     selectedWorkspaceId,
     lookupSession,
+    savedSession,
     openSession,
     openDraft,
     notice,
@@ -104,7 +106,18 @@ describe('Workbench Selection Restoration', () => {
     const f = setup();
     await f.service.restore();
     expect(f.lookupSession).toHaveBeenCalledWith('n', 'saved');
-    expect(f.openSession).toHaveBeenCalledWith('saved');
+    expect(f.openSession).toHaveBeenCalledWith('saved', {
+      restoredDetail: { nodeId: 'n', session: f.savedSession }
+    });
+    expect(f.openDraft).not.toHaveBeenCalled();
+  });
+
+  it('opens the resolved identity without reusing a lookup made under another ID', async () => {
+    const f = setup('alias');
+    await f.activateWorkspace();
+    await f.service.restoreSession('w', 'alias', { deferInitialScroll: true });
+    expect(f.lookupSession).toHaveBeenCalledExactlyOnceWith('n', 'alias');
+    expect(f.openSession).toHaveBeenCalledExactlyOnceWith('saved', { deferInitialScroll: true });
     expect(f.openDraft).not.toHaveBeenCalled();
   });
 
@@ -202,7 +215,10 @@ describe('Workbench Selection Restoration', () => {
 
       f.nodes.value = [{ id: 'n', connected: true }];
       await f.service.restoreSession('w', sessionId || undefined);
-      if (sessionId) expect(f.openSession).toHaveBeenCalledWith(sessionId);
+      if (sessionId)
+        expect(f.openSession).toHaveBeenCalledWith(sessionId, {
+          restoredDetail: { nodeId: 'n', session: f.savedSession }
+        });
       else expect(f.openDraft).toHaveBeenCalledOnce();
       expect(f.notice).not.toHaveBeenCalled();
     }
@@ -253,7 +269,9 @@ describe('Workbench Selection Restoration', () => {
     f.service.persist();
     expect(f.values.get('mar.workbench.selection.v1')).toBe(JSON.stringify(f.stored));
     await f.service.restore();
-    expect(f.openSession).toHaveBeenCalledWith('saved');
+    expect(f.openSession).toHaveBeenCalledWith('saved', {
+      restoredDetail: { nodeId: 'n', session: f.savedSession }
+    });
   });
 
   it('Does not overwrite a new selection after the user switches sessions during identity lookup', async () => {

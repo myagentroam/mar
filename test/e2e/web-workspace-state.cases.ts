@@ -3482,6 +3482,7 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
   let empty = false;
   let holdSessionOne = false;
   let heldRequests = 0;
+  let sessionTwoReads = 0;
   let releaseSessionOne!: () => void;
   const delayedSessionOne = new Promise<void>((resolve) => {
     releaseSessionOne = resolve;
@@ -3515,6 +3516,7 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
   });
   await page.route(/\/api\/agent-sessions\/[^/?]+\?nodeId=node-1$/, async (route) => {
     const sessionId = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (sessionId === 'session-2') sessionTwoReads++;
     if (holdSessionOne && sessionId === 'session-1') {
       heldRequests += 1;
       await delayedSessionOne;
@@ -3564,6 +3566,7 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
     )
     .toEqual(['session-1', 'session-2']);
 
+  sessionTwoReads = 0;
   await test.step('Hold and fail the first Node read without showing the welcome page or losing saved tabs', async () => {
     let releaseNodes!: () => void;
     const delayedNodes = new Promise<void>((resolve) => {
@@ -3604,6 +3607,7 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
   });
   await expect(page.locator('.workspace-tab')).toHaveCount(2);
   await expect(page.getByText('恢复内容 session-2', { exact: true })).toBeVisible();
+  expect(sessionTwoReads).toBe(1);
   await expect(page.getByRole('tab', { name: /^another-project\b/ })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -3683,23 +3687,13 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
     let attachmentId: string | undefined;
     let finishUpload!: () => void;
     const pendingUpload = new Promise<void>((resolve) => (finishUpload = resolve));
-    await page.route('**/api/workspaces/workspace-1/uploads', (route) => {
-      const input = route.request().postDataJSON() as {
-        composerAttachmentId: string;
-        size: number;
-      };
-      attachmentId = input.composerAttachmentId;
-      return json(route, {
-        upload: { uploadId: 'draft-upload', receivedBytes: input.size, size: input.size }
-      });
-    });
-    await page.route(
-      '**/api/workspaces/workspace-1/uploads/draft-upload/complete',
-      async (route) => {
-        await pendingUpload;
-        await json(route, { upload: { receivedBytes: 5 } });
+    await mockWorkspaceUploadRelay(page, {
+      beforeBody: () => pendingUpload,
+      received: (upload, body) => {
+        attachmentId = upload.composerAttachment?.id;
+        expect(body).toEqual(Buffer.from('draft'));
       }
-    );
+    });
     const created = {
       ...sessions[0]!,
       id: 'attachment-session',
@@ -3753,6 +3747,7 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
       send.click()
     ]);
     expect(new URL(submission.url()).pathname).toBe('/api/agent-sessions/start');
+    expect(attachmentId).toBeTruthy();
     expect(submission.postDataJSON()).toMatchObject({
       workspaceId: 'workspace-1',
       attachmentIds: [attachmentId]
@@ -4947,6 +4942,9 @@ test('Returning to a Workspace Tab restores its Inspector without leaking anothe
   let workspaceTwoChanged = false;
   let workspaceOneReads = 0;
   let workspaceTwoReads = 0;
+  await page.route('**/api/workspaces/workspace-1/git/fetch?**', (route) =>
+    json(route, { fetchFailed: false, updated: false })
+  );
   const workspaceChanges = {
     branch: 'main',
     changes: [{ path: 'src/main.ts', state: 'UNSTAGED', change: 'MODIFIED', diffAvailable: true }],
@@ -5052,11 +5050,15 @@ test('Returning to a Workspace Tab restores its Inspector without leaking anothe
   await expect(gitChangesTab).toHaveAttribute('aria-selected', 'false');
   await gitChangesTab.click();
   await expect(gitChangesTab).toHaveAttribute('aria-selected', 'true');
+  // Opening the embedded preview transfers focus to its frame. Establish the draft first.
+  const composer = page.getByRole('textbox', { name: '输入消息' });
+  await composer.fill('工作区一的草稿');
+  await expect(composer).toHaveValue('工作区一的草稿');
   const diffButton = page.getByRole('button', { name: '查看 src/main.ts 的 Diff' });
   await diffButton.click();
   await expect.poll(() => diffStarted).toBe(true);
   await expect(diffButton).toBeEnabled();
-  await page.getByRole('textbox', { name: '输入消息' }).fill('工作区一的草稿');
+  await expect(composer).toHaveValue('工作区一的草稿');
   await page
     .getByRole('tablist', { name: '文件预览标签' })
     .getByRole('button', { name: '关闭预览' })
@@ -5065,7 +5067,7 @@ test('Returning to a Workspace Tab restores its Inspector without leaking anothe
   await tree.getByRole('button', { name: 'project-2' }).click();
   await expect(page.getByText('README.md', { exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: '文件' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('textbox', { name: '输入消息' })).toHaveValue('');
+  await expect(composer).toHaveValue('');
 
   workspaceOneChanged = true;
   const readsBeforeReturn = workspaceOneReads;
@@ -5074,7 +5076,7 @@ test('Returning to a Workspace Tab restores its Inspector without leaking anothe
   await expect.poll(() => workspaceOneReads).toBeGreaterThan(readsBeforeReturn);
   await expect(page.locator('.current-changes .current-branch')).toHaveText('feature/refreshed');
   await expect(page.getByRole('button', { name: '查看 src/main.ts 的 Diff' })).toBeEnabled();
-  await expect(page.getByRole('textbox', { name: '输入消息' })).toHaveValue('工作区一的草稿');
+  await expect(composer).toHaveValue('工作区一的草稿');
   releaseDiff();
 
   let oldFilesStarted = false;
@@ -5427,6 +5429,7 @@ test('Workspaces restore target drafts first and failed background refreshes can
 test('Three Workspace Tabs use the same activation flow to restore their session-list caches', async ({
   page
 }) => {
+  await mockEmptyWorkspaceFiles(page, ['workspace-2', 'workspace-3']);
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   let blockNextNode1Manifest = false;
   let markNextWorkspace1Snapshot = false;

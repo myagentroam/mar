@@ -68,7 +68,8 @@ import type { MessageSubmissionSource } from './workbench-session-message-servic
 import {
   createWorkspaceSessionPaneLifecycle,
   createWorkspaceSessionPaneRenderLifecycle,
-  createWorkspaceSessionPaneWatchGate
+  createWorkspaceSessionPaneWatchGate,
+  type WorkspaceSessionPaneLoadInput
 } from './workspace-session-pane-loader.js';
 
 type PaneState = ReturnType<typeof createWorkspaceSessionPaneState>;
@@ -85,6 +86,7 @@ type HistoryOptions = Parameters<PaneState['createHistoryMutation']>[0];
 type EventOptions = Parameters<typeof createWorkbenchEventProjectionService>[0];
 
 export interface WorkspacePaneOpenOptions {
+  readonly restoredDetail?: WorkspaceSessionPaneLoadInput['restoredDetail'];
   readonly message?: SessionOpenMessage;
   readonly throwOnFailure?: boolean;
   readonly preserveMobileWorkspaceSurface?: boolean;
@@ -1551,6 +1553,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       requestId,
       switching,
       restored,
+      restoredDetail: openOptions.restoredDetail,
       hasAcceptedHistory: restored || input.hasAcceptedHistory(sessionId),
       activeRunId,
       deferInitialScroll: openOptions.deferInitialScroll === true,

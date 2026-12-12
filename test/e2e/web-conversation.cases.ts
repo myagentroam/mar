@@ -4082,7 +4082,7 @@ test('Opening a session loads only the latest window without initial scroll back
   expect(
     await historyLoading.evaluate((element) => {
       const reference = document.createElement('span');
-      reference.style.color = 'var(--mar-text-secondary)';
+      reference.style.color = 'var(--mar-ui-control-primary-bg)';
       element.append(reference);
       const expected = getComputedStyle(reference).color;
       reference.remove();
@@ -4114,13 +4114,21 @@ test('Opening a session loads only the latest window without initial scroll back
     const latest = page.locator('.conversation-latest');
     await expect(latest).toBeVisible();
     const leave = await latest.evaluate(async (button: HTMLButtonElement) => {
+      // Normal motion follows only after the smooth scroll reaches the bottom. Capture
+      // the leave frame in the page so even the reduced-motion transition is observed.
       button.click();
-      await Promise.resolve();
+      while (button.isConnected && !button.classList.contains('conversation-latest-leave-active'))
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       return { className: button.className, duration: getComputedStyle(button).transitionDuration };
     });
     expect(leave.className).toContain('conversation-latest-leave-active');
     expect(leave.duration).toBe(reducedMotion === 'reduce' ? '0s' : '0.16s, 0.16s');
     await expect(latest).toHaveCount(0);
+    expect(
+      await conversationScroll.evaluate((element) =>
+        Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop)
+      )
+    ).toBeLessThanOrEqual(1);
   }
 });
 
@@ -4355,116 +4363,38 @@ test('Live history backfill inserts old Segments in Node order rather than after
 test('Initial session snapshots do not overwrite realtime Turns received in flight', async ({
   page
 }) => {
-  await page.addInitScript(() => {
-    class MockWorkbenchWebSocket extends EventTarget {
-      static readonly OPEN = 1;
-      static readonly CLOSED = 3;
-      static readonly instances: MockWorkbenchWebSocket[] = [];
-      static emitTurn() {
-        const socket = MockWorkbenchWebSocket.instances.find((item) =>
-          item.url.includes('/api/workbench/live')
-        );
-        const turn = {
-          id: 'turn-1:segment:0',
-          turnId: 'turn-1',
-          segmentIndex: 0,
-          sessionId: 'session-1',
-          runId: 'run-1',
-          status: 'RUNNING',
-          items: [
-            {
-              id: 'reply-1',
-              kind: 'assistant_message',
-              status: 'IN_PROGRESS',
-              payload: { text: '实时回复', format: 'markdown', model: null }
-            }
-          ]
-        };
-        socket?.dispatchEvent(
-          new MessageEvent('message', {
-            data: JSON.stringify({
-              type: 'watch.event',
-              event: {
-                type: 'watch.session.event',
-                workbenchConnectionId: 'mock-workbench-connection',
-                watchId: 'mock-session-watch',
-                nodeGeneration: 'mock-node-generation',
-                nodeId: 'node-1',
-                workspaceId: 'workspace-1',
-                sessionId: 'session-1',
-                expiresAt: Date.now() + 30_000,
-                event: {
-                  sequence: 2,
-                  category: 'conversation',
-                  payload: {
-                    turn,
-                    segments: [{ ...turn, index: 0 }]
-                  }
-                }
-              }
-            })
-          })
-        );
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'events.live', 'turn.start'], []);
+  const session = { id: 'session-1', workspaceId: 'workspace-1' };
+  const conversation = (text: string, revision: number) =>
+    watchedConversation([
+      {
+        id: 'turn-1:segment:0',
+        turnId: 'turn-1',
+        runId: 'run-1',
+        index: 0,
+        status: 'RUNNING',
+        items: [
+          {
+            id: 'reply-1',
+            kind: 'assistant_message',
+            status: 'IN_PROGRESS',
+            revision,
+            payload: { text }
+          }
+        ]
       }
-      readonly url: string;
-      readyState = MockWorkbenchWebSocket.OPEN;
-      constructor(url: string) {
-        super();
-        this.url = url;
-        MockWorkbenchWebSocket.instances.push(this);
-        queueMicrotask(() => this.dispatchEvent(new Event('open')));
-      }
-      send() {}
-      close() {
-        this.readyState = MockWorkbenchWebSocket.CLOSED;
-        this.dispatchEvent(new CloseEvent('close'));
-      }
-    }
-    Object.defineProperty(window, 'WebSocket', {
-      configurable: true,
-      value: MockWorkbenchWebSocket
-    });
-    Object.defineProperty(window, '__workbenchWebSockets', {
-      configurable: true,
-      value: MockWorkbenchWebSocket
-    });
-  });
-  const writes: {
-    readonly url: string;
-    readonly csrf: string | undefined;
-    readonly body: string;
-  }[] = [];
-  await mockConsoleApi(page, 'MANAGED', ['history.read', 'events.live', 'turn.start'], writes);
-  let releaseSnapshot: (() => void) | undefined;
+    ]);
+  let releaseSnapshot!: () => void;
   const snapshotReady = new Promise<void>((resolve) => {
     releaseSnapshot = resolve;
   });
   let watchRequests = 0;
+  let watchId: string | undefined;
   await page.route('**/api/agent-sessions/session-1/watch*', async (route) => {
     watchRequests += 1;
+    watchId = route.request().postDataJSON().watchId;
     await snapshotReady;
-    return fulfillMockSessionWatch(
-      page,
-      route,
-      { id: 'session-1', workspaceId: 'workspace-1' },
-      watchedConversation([
-        {
-          id: 'turn-1:segment:0',
-          turnId: 'turn-1',
-          runId: 'run-1',
-          index: 0,
-          status: 'RUNNING',
-          items: [
-            {
-              id: 'reply-1',
-              kind: 'assistant_message',
-              status: 'IN_PROGRESS',
-              payload: { text: '旧快照回复' }
-            }
-          ]
-        }
-      ])
-    );
+    return fulfillMockSessionWatch(page, route, session, conversation('旧快照回复', 1));
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -4476,22 +4406,35 @@ test('Initial session snapshots do not overwrite realtime Turns received in flig
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await page.locator('.session-list .session-link').first().click();
   await expect.poll(() => watchRequests).toBe(1);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as unknown as { __workbenchWebSockets: { instances: readonly unknown[] } })
-            .__workbenchWebSockets.instances.length
-      )
-    )
-    .toBeGreaterThan(0);
-  await page.evaluate(() =>
-    (
-      window as unknown as { __workbenchWebSockets: { emitTurn(): void } }
-    ).__workbenchWebSockets.emitTurn()
+  expect(watchId).toBeTruthy();
+  // The Watch is pending, so send on the requested lease before the mock accepts its snapshot.
+  const segments = conversation('实时回复', 2).conversation.segments;
+  await page.evaluate(
+    (frame) => {
+      const socket = (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: { dispatch(frame: unknown): void };
+        }
+      ).__consoleMockWorkbenchWebSocket;
+      socket.dispatch(frame);
+    },
+    {
+      type: 'watch.session.event',
+      workbenchConnectionId: 'mock-workbench-connection',
+      watchId,
+      nodeGeneration: 'mock-node-generation',
+      nodeId: 'node-1',
+      workspaceId: session.workspaceId,
+      sessionId: session.id,
+      event: {
+        sequence: 2,
+        category: 'conversation',
+        payload: { turn: { ...segments[0], segmentIndex: 0 }, segments }
+      }
+    }
   );
   await expect(page.getByText('实时回复', { exact: true })).toHaveCount(0);
-  releaseSnapshot?.();
+  releaseSnapshot();
   await expect(page.getByText('实时回复', { exact: true })).toBeVisible();
   await expect(page.getByText('旧快照回复', { exact: true })).toHaveCount(0);
 });

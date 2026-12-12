@@ -101,8 +101,8 @@ function createSelection(
 ) {
   const loader = createWorkspaceSessionPaneLoader({
     runs: options.runs,
-    readSession: (nodeId, sessionId) =>
-      reader.read(nodeId, sessionId, options.request, options.sessionPathId),
+    readSession: (nodeId, sessionId, workspaceId) =>
+      reader.read(nodeId, sessionId, options.request, options.sessionPathId, workspaceId),
     readInitialHistory: (nodeId, sessionId) =>
       reader.readInitialHistory(nodeId, sessionId, options.request, options.sessionPathId),
     replaceSession: (id, value) => options.replaceSession(id, value),
@@ -282,6 +282,41 @@ function tabSessionFixture(sessionTabLimit = 1) {
 }
 
 describe('Synchronous Session handoff', () => {
+  it.each(['match', 'node', 'workspace', 'session'] as const)(
+    'reuses a selection lookup only for its exact pane target: %s',
+    async (scenario) => {
+      const f = tabSessionFixture();
+      const session = {
+        ...f.session,
+        ...(scenario === 'workspace' ? { workspaceId: 'other-workspace' } : {}),
+        ...(scenario === 'session' ? { id: 'other-session' } : {})
+      };
+      await f.service.openSession(f.session.id, {
+        restoredDetail: { nodeId: scenario === 'node' ? 'other-node' : 'node-1', session }
+      });
+      expect(f.options.request).toHaveBeenCalledTimes(scenario === 'match' ? 0 : 1);
+      expect(f.options.replaceSession).toHaveBeenCalledWith(f.session.id, f.session);
+      expect(f.options.applyComposerConfiguration).toHaveBeenCalledWith(f.session, true);
+      expect(f.options.beginWatch).toHaveBeenCalledExactlyOnceWith(f.session.id);
+    }
+  );
+
+  it('still requests Workspace-scoped detail for a history hit with matching restore data', async () => {
+    const { options, session } = tabSessionFixture();
+    const reveal = vi.fn(async () => undefined);
+    options.anchoredHistory = { prepare: vi.fn(async () => reveal), restore: vi.fn() };
+    await createSelection(options).openSession(session.id, {
+      restoredDetail: { nodeId: 'node-1', session },
+      message: { anchor: { segmentId: 'segment', itemId: 'item' } }
+    });
+    expect(options.request).toHaveBeenCalledExactlyOnceWith(
+      `/api/agent-sessions/${session.id}?nodeId=node-1&workspaceId=${session.workspaceId}`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(options.beginWatch).toHaveBeenCalledExactlyOnceWith(session.id);
+    expect(reveal).toHaveBeenCalledOnce();
+  });
+
   it('keeps the selected conversation intact when a different session hit expired', async () => {
     const { options, session } = tabSessionFixture();
     options.selectedSessionId.value = session.id;
