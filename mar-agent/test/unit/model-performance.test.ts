@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../src/host.js';
 import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
-import type { ModelAdapter, ModelEvent } from '../../src/model/contracts.js';
+import type { ModelAdapter, ModelEvent, ModelStreamActivity } from '../../src/model/contracts.js';
 import { RecoverableModelError } from '../../src/model/errors/common.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
 import type { SessionRecord } from '../../src/session/store/contracts.js';
@@ -887,7 +887,8 @@ describe('Model output performance', () => {
 
 async function nativeEvents(
   protocol: AgentModelConfiguration['protocol'],
-  source: readonly unknown[]
+  source: readonly unknown[],
+  activity: ModelStreamActivity[] = []
 ) {
   const server = createServer((request, response) => {
     request.resume();
@@ -907,7 +908,14 @@ async function nativeEvents(
         : new OpenAiResponsesAdapter(configuration);
     const events: ModelEvent[] = [];
     for await (const event of adapter.start(
-      { system: 'Timing fixture', messages: [], tools: [] },
+      {
+        system: 'Timing fixture',
+        messages: [],
+        tools: [],
+        onStreamActivity: (kind) => {
+          activity.push(kind);
+        }
+      },
       new AbortController().signal
     ))
       events.push(event);
@@ -1052,7 +1060,7 @@ describe('Native generation timing normalization', () => {
   });
 
   it('observes Anthropic thinking and tool JSON, but not empty or signature deltas', async () => {
-    const events = await nativeEvents('ANTHROPIC_MESSAGES', [
+    const source = [
       {
         type: 'message_start',
         message: { id: 'reply', usage: { input_tokens: 10, output_tokens: 0 } }
@@ -1088,6 +1096,12 @@ describe('Native generation timing normalization', () => {
       { type: 'content_block_stop', index: 1 },
       { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 10 } },
       { type: 'message_stop' }
+    ];
+    const activity: ModelStreamActivity[] = [];
+    const events = await nativeEvents('ANTHROPIC_MESSAGES', source, activity);
+    expect(activity.filter((kind) => kind !== 'parsedEvents')).toEqual([
+      'reasoningDeltas',
+      'toolInputDeltas'
     ]);
     const progress = events.filter((event) => event.type === 'output.delta');
     expect(progress).toEqual([{ type: 'output.delta' }, { type: 'output.delta' }]);
@@ -1110,7 +1124,7 @@ describe('Native generation timing normalization', () => {
   });
 
   it('observes Responses reasoning, function and custom input without exposing delta content', async () => {
-    const events = await nativeEvents('OPENAI_RESPONSES', [
+    const source = [
       { type: 'response.created', response: { id: 'reply' } },
       { type: 'response.output_item.added', item: { id: 'thinking', type: 'reasoning' } },
       { type: 'response.reasoning_summary_text.delta', item_id: 'thinking', delta: '' },
@@ -1135,14 +1149,26 @@ describe('Native generation timing normalization', () => {
         item: { id: 'custom', type: 'custom_tool_call', name: 'exec', call_id: 'exec' }
       },
       { type: 'response.custom_tool_call_input.delta', item_id: 'custom', delta: '' },
+      { type: 'response.custom_tool_call_input.delta', item_id: 'custom', delta: '  ' },
       { type: 'response.custom_tool_call_input.delta', item_id: 'custom', delta: 'command source' },
       {
         type: 'response.completed',
         response: { id: 'reply', output: [], usage: { input_tokens: 10, output_tokens: 10 } }
       }
+    ];
+    const activity: ModelStreamActivity[] = [];
+    const events = await nativeEvents('OPENAI_RESPONSES', source, activity);
+    expect(activity.filter((kind) => kind !== 'parsedEvents')).toEqual([
+      'reasoningDeltas',
+      'summaryDeltas',
+      'toolInputDeltas',
+      'toolInputDeltas',
+      'blankToolInputDeltas',
+      'toolInputDeltas'
     ]);
     const progress = events.filter((event) => event.type === 'output.delta');
     expect(progress).toEqual([
+      { type: 'output.delta' },
       { type: 'output.delta' },
       { type: 'output.delta' },
       { type: 'output.delta' },

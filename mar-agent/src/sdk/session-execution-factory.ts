@@ -71,6 +71,7 @@ import {
 } from '../extensions/session-input.js';
 import type { HostDescription, AgentHost } from '../host/contracts.js';
 import type { ModelAdapter, ModelAttemptDiagnostic, ModelEvent } from '../model/contracts.js';
+import type { ModelProgressDiagnostic, ModelProgressReporter } from '../runtime/model-progress.js';
 import { prepareModelConfiguration } from '../model/request-configuration.js';
 import type { EnvironmentContextState } from '../prompts/core.js';
 import { MAR_AGENT_PROMPT_VERSION, buildSystemPromptSections } from '../prompts/index.js';
@@ -327,6 +328,20 @@ export function createSessionExecutionFactory(ports: {
     };
     const emit = (event: ExecutionEventPayload, assertLive?: () => void) =>
       executionOwner.emit(event, eventPorts, assertLive);
+    const recordModelDiagnostic = (
+      type: 'model.attempt' | 'model.progress',
+      purpose: ModelAttemptPurpose,
+      diagnostic: ModelAttemptDiagnostic | ModelProgressDiagnostic
+    ) =>
+      executionOwner.orderEvent(async () => {
+        const record = { type, payload: { purpose, ...diagnostic }, executionId, turnId };
+        if (purpose === 'COMPACTION') await appendCompactDiagnostic(record);
+        else await store.append(sessionId, record);
+      });
+    const recordModelProgress =
+      (purpose: ModelAttemptPurpose): ModelProgressReporter =>
+      (sample) =>
+        recordModelDiagnostic('model.progress', purpose, sample);
     const recordModelAttempt =
       (purpose: ModelAttemptPurpose) => (diagnostic: ModelAttemptDiagnostic) => {
         if (purpose === 'EXECUTION' || purpose === 'COMPACTION') {
@@ -345,17 +360,7 @@ export function createSessionExecutionFactory(ports: {
               retries: diagnostic.attempt - 1
             };
         }
-        const operation = executionOwner.orderEvent(async () => {
-          const record = {
-            type: 'model.attempt' as const,
-            payload: { purpose, ...diagnostic },
-            executionId,
-            turnId
-          };
-          if (purpose === 'COMPACTION') await appendCompactDiagnostic(record);
-          else await store.append(sessionId, record);
-        });
-        return operation;
+        return recordModelDiagnostic('model.attempt', purpose, diagnostic);
       };
     const createCompactionOperation = (
       compactionId: string,
@@ -550,7 +555,8 @@ export function createSessionExecutionFactory(ports: {
                   contextualWorldStateGeneration,
                   restored.lastReprojectedContextRecordId
                 ])
-              }
+              },
+          recordModelProgress('EXECUTION')
         );
         const initialUsage = latestModelUsage(contextRecords, selectedModel.id);
         const reasoningEffort = input.reasoningEffort ?? selectedModel.defaultReasoningEffort;
@@ -1109,7 +1115,12 @@ export function createSessionExecutionFactory(ports: {
               generateExecutionCompaction({
                 snapshot,
                 createOperation: () => createCompactionOperation(compactionId, signal),
-                withTurn: (run) => executionOwner.withCompactTurn(selectedAdapter!, run),
+                withTurn: (run) =>
+                  executionOwner.withCompactTurn(
+                    selectedAdapter!,
+                    run,
+                    recordModelProgress('COMPACTION')
+                  ),
                 generateExtension: generateCompactExtension,
                 transformRequest: (request) =>
                   transformModelRequest(request, undefined, selectedModel.id, 'compact'),

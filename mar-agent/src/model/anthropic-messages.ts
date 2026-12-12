@@ -254,6 +254,7 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
       signal,
       modelCredentialSensitiveValues(credential)
     )) {
+      request.onStreamActivity?.('parsedEvents');
       const event = record(raw);
       const type = text(event.type) ?? 'unknown';
       const index = number(event.index) ?? -1;
@@ -423,11 +424,13 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
         } else if (deltaType === 'thinking_delta') {
           const value = text(delta.thinking) ?? '';
           block.text += value;
-          if (value.length > 0)
+          if (value.length > 0) {
+            request.onStreamActivity?.('reasoningDeltas');
             yield observeModelStreamEvent(
               { type: 'output.delta' },
               modelStreamEventObservedAt(raw)
             );
+          }
         } else if (deltaType === 'signature_delta') {
           if (block.type !== 'thinking' || typeof delta.signature !== 'string')
             throw new AgentError(
@@ -438,11 +441,14 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
         } else if (deltaType === 'input_json_delta') {
           const value = text(delta.partial_json) ?? '';
           block.json += value;
-          if (value.length > 0)
+          if (value.length > 0) {
+            request.onStreamActivity?.('toolInputDeltas');
+            if (!value.trim()) request.onStreamActivity?.('blankToolInputDeltas');
             yield observeModelStreamEvent(
               { type: 'output.delta' },
               modelStreamEventObservedAt(raw)
             );
+          }
         } else if (deltaType === 'citations_delta') {
           const citation = record(delta.citation);
           const url = text(citation.url);

@@ -1106,15 +1106,15 @@ describe('Responses retry boundaries', () => {
     }
   );
 
-  it('closes a reused WebSocket at ten minutes of private generation and allows a new run', async () => {
-    const deltas = Array.from({ length: 9 }, () => ({
+  it('closes a reused WebSocket at five minutes of private generation and allows a new run', async () => {
+    const deltas = Array.from({ length: 4 }, () => ({
       type: 'response.reasoning_text.delta',
       item_id: 'private',
       delta: 'x'
     }));
     const server = await startResponsesWebSocketServer([], {
       responsesByRequest: [completed('seed', 'Seed'), deltas, completed()],
-      responseFrameDelaysByRequest: [[], deltas.map((_, index) => (index + 1) * 60_000)]
+      responseFrameDelaysByRequest: [[], deltas.map((_, index) => 30_000 + index * 60_000)]
     });
     servers.push(server.server);
     const { home, directory } = await workspace();
@@ -1136,7 +1136,7 @@ describe('Responses retry boundaries', () => {
       await vi.waitFor(() => expect(server.requests).toHaveLength(2));
       expect(server.connections()).toBe(1);
       expect(server.requests[1]).toHaveProperty('previous_response_id', 'seed');
-      for (let minute = 0; minute < 10; minute++) {
+      for (let minute = 0; minute < 5; minute++) {
         await vi.advanceTimersByTimeAsync(60_000);
         for (let turn = 0; turn < 2; turn++)
           await new Promise<void>((resolve) => setImmediate(resolve));
@@ -1144,7 +1144,7 @@ describe('Responses retry boundaries', () => {
       expect(await stalled).toMatchObject({
         status: 'failed',
         errorCode: 'MAR_AGENT_MODEL_TIMEOUT',
-        errorMessage: 'Model request produced no visible progress for 10 minutes.'
+        errorMessage: 'Model request produced no visible progress for 5 minutes.'
       });
       await vi.waitFor(() => expect(server.closedConnections()).toBe(1));
       expect(server.requests).toHaveLength(2);
@@ -1152,7 +1152,20 @@ describe('Responses retry boundaries', () => {
       vi.useRealTimers();
       const store = await JsonlSessionStore.open(home);
       try {
-        const failure = (await store.read(session.id)).find(
+        const records = await store.read(session.id);
+        const samples = records.filter((record) => record.type === 'model.progress');
+        expect(samples).toHaveLength(5);
+        expect(samples.at(-1)?.payload).toMatchObject({
+          purpose: 'EXECUTION',
+          attempt: 1,
+          visibleIdleMs: 300_000,
+          parsedEvents: 4,
+          reasoningDeltas: 4,
+          generationEvents: 4,
+          toolInputDeltas: 0
+        });
+        expect(JSON.stringify(samples)).not.toContain('private');
+        const failure = records.find(
           (record) => record.type === 'model.attempt' && record.payload.state === 'FAILED'
         );
         expect(failure?.payload).toMatchObject({

@@ -3,6 +3,7 @@ import { AsyncQueue } from '../runtime/async-queue.js';
 import { randomUUID } from 'node:crypto';
 import { eventForPersistence } from '../runtime/event-projection.js';
 import { ExecutionLoop } from '../runtime/execution.js';
+import type { ModelProgressReporter } from '../runtime/model-progress.js';
 import type { RoundToolScope } from '../tools/execution.js';
 import { CompactCoordinator } from '../runtime/compaction/coordinator.js';
 import { CompactRequests } from '../runtime/compaction/requests.js';
@@ -253,9 +254,10 @@ export class SessionExecution {
   openMainTurn(
     adapter: ModelAdapter,
     ownsAdapter: boolean,
-    options?: ModelTurnSessionOptions
+    options?: ModelTurnSessionOptions,
+    reportProgress?: ModelProgressReporter
   ): ModelTurnSession {
-    return this.modelResources.openTurn(adapter, ownsAdapter, options);
+    return this.modelResources.openTurn(adapter, ownsAdapter, options, reportProgress);
   }
 
   async runMainLoop(options: ConstructorParameters<typeof ExecutionLoop<RoundToolScope>>[0]) {
@@ -281,9 +283,10 @@ export class SessionExecution {
 
   async withCompactTurn<T>(
     adapter: ModelAdapter,
-    run: (turn: ModelTurnSession) => Promise<T>
+    run: (turn: ModelTurnSession) => Promise<T>,
+    reportProgress?: ModelProgressReporter
   ): Promise<T> {
-    const turn = createModelTurnSession(adapter);
+    const turn = createModelTurnSession(adapter, undefined, reportProgress);
     let failed = false;
     try {
       return await run(turn);

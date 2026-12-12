@@ -434,7 +434,7 @@ describe('Execution loop boundaries', () => {
             const timer = setTimeout(() => {
               signal.removeEventListener('abort', abort);
               resolve();
-            }, 130_000);
+            }, 65_000);
             signal.addEventListener('abort', abort, { once: true });
           });
           yield { type: 'completed', reason: 'pause' };
@@ -449,7 +449,7 @@ describe('Execution loop boundaries', () => {
         (result) => result,
         (error: unknown) => error
       );
-      await vi.advanceTimersByTimeAsync(650_000);
+      await vi.advanceTimersByTimeAsync(325_000);
       expect(await outcome).toMatchObject({
         code: 'MAR_AGENT_MODEL_TIMEOUT',
         details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }

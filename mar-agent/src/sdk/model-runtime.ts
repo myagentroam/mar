@@ -12,7 +12,7 @@ import type {
   ModelTurnSession,
   ModelTurnSessionOptions
 } from '../model/contracts.js';
-import { observeModelProgress } from '../runtime/model-progress.js';
+import { observeModelProgress, type ModelProgressReporter } from '../runtime/model-progress.js';
 import { projectModelRequest } from './model-input-projection.js';
 export type ResolvedModelConfiguration = AgentModelConfiguration & {
   readonly defaultReasoningEffort: AgentReasoningEffort;
@@ -58,7 +58,8 @@ export function resolveAgentModels(
 
 export function createModelTurnSession(
   adapter: ModelAdapter,
-  options?: ModelTurnSessionOptions
+  options?: ModelTurnSessionOptions,
+  reportProgress?: ModelProgressReporter
 ): ModelTurnSession {
   const turn = adapter.createTurnSession?.(options) ?? {
     start: (request: ModelRequest, signal: AbortSignal) => adapter.start(request, signal),
@@ -69,9 +70,14 @@ export function createModelTurnSession(
       const before = request.retryState?.attempts;
       try {
         yield* observeModelProgress(
-          (requestSignal) => turn.start(projectModelRequest(request), requestSignal),
+          (requestSignal, activity) => {
+            const projected = projectModelRequest(request);
+            if (activity) projected.onStreamActivity = activity;
+            return turn.start(projected, requestSignal);
+          },
           signal,
-          request.retryState
+          request.retryState,
+          reportProgress
         );
       } finally {
         // Custom adapters may not participate in the shared attempt accounting.
@@ -97,13 +103,14 @@ export function createExecutionModelResources(activeAdapters: {
     openTurn(
       adapter: ModelAdapter,
       ownsAdapter: boolean,
-      options?: ModelTurnSessionOptions
+      options?: ModelTurnSessionOptions,
+      reportProgress?: ModelProgressReporter
     ): ModelTurnSession {
       if (ownsAdapter) {
         ownedAdapters.add(adapter);
         activeAdapters.add(adapter);
       }
-      turn = createModelTurnSession(adapter, options);
+      turn = createModelTurnSession(adapter, options, reportProgress);
       return turn;
     },
     async close(): Promise<void> {
