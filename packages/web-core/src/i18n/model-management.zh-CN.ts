@@ -67,7 +67,7 @@ export const modelManagementZhCN = {
     keyRevokeConfirm: '撤销此 Key？使用它的应用将立即失去访问权限。',
     keyOnce: '请立即保存此密钥，关闭后无法再次查看。',
     keyValue: 'API Key',
-    keySummary: '用户 API Key 用于从外部调用 MAR API。第三方服务的密钥请在对应连接器中配置。',
+    keySummary: '管理用于调用 MAR API 的密钥。',
     connectorNew: '新建',
     connectorNewTitle: '新建连接器',
     connectorCreate: '创建',

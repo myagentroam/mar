@@ -122,9 +122,13 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="full settings-panel user-api-keys">
-    <h2>{{ t('marAgentModels.keyTitle') }}</h2>
-    <p class="key-summary">{{ t('marAgentModels.keySummary') }}</p>
+  <section class="mar-management-page user-api-keys">
+    <header>
+      <div>
+        <h2 class="mar-settings-page-title">{{ t('marAgentModels.keyTitle') }}</h2>
+        <p class="mar-settings-page-summary">{{ t('marAgentModels.keySummary') }}</p>
+      </div>
+    </header>
     <div class="mar-table-actions">
       <MarButton
         type="primary"
@@ -249,18 +253,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .user-api-keys {
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-.key-summary {
-  color: var(--mar-text-secondary);
-  margin: 0.5rem 0 1rem;
-}
-.mar-table-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
+  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
 }
 </style>

@@ -71,8 +71,7 @@ export const modelManagementEnUS = {
     keyRevokeConfirm: 'Revoke this key? Applications using it will lose access immediately.',
     keyOnce: 'Save this value now. You cannot view it again after closing this dialog.',
     keyValue: 'API key',
-    keySummary:
-      'Use these keys to call the MAR API. Set third-party API keys in the corresponding connector.',
+    keySummary: 'Manage keys for the MAR API.',
     connectorNew: 'New',
     connectorNewTitle: 'New connector',
     connectorCreate: 'Create',

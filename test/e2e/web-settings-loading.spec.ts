@@ -88,6 +88,29 @@ for (const viewport of [
           const table = panel.locator('.mar-ui-table');
           await expect(mask).toHaveCount(0);
           await expect(table).toHaveAttribute('aria-busy', 'true');
+          if (entry.name === 'API key management') {
+            const heading = await panel.getByRole('heading').boundingBox();
+            const summary = await panel
+              .getByText('Manage keys for the MAR API.', { exact: true })
+              .boundingBox();
+            const create = await panel
+              .getByRole('button', { name: entry.createLabel, exact: true })
+              .boundingBox();
+            const refresh = await panel
+              .getByRole('button', { name: 'Refresh', exact: true })
+              .boundingBox();
+            const grid = await table.boundingBox();
+            expect(heading!.x).toBeGreaterThan((await panel.boundingBox())!.x);
+            expect(summary!.x).toBeCloseTo(heading!.x);
+            expect(create!.x).toBeCloseTo(heading!.x);
+            expect(grid!.x).toBeCloseTo(heading!.x);
+            expect(create!.y).toBeGreaterThan(summary!.y + summary!.height);
+            expect(grid!.y).toBeGreaterThan(create!.y + create!.height);
+            expect(refresh!.y).toBeCloseTo(create!.y);
+            const buttonGap = refresh!.x - (create!.x + create!.width);
+            expect(buttonGap).toBeGreaterThan(0);
+            expect(buttonGap).toBeLessThanOrEqual(grid!.y - (create!.y + create!.height));
+          }
           await expect(table.getByRole('columnheader').first()).toBeVisible();
           await expect(table.getByRole('progressbar', { name: 'Loading' })).toBeVisible();
           await expect(progress).toHaveCount(1);
