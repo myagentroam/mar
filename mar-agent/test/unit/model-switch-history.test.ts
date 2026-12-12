@@ -44,12 +44,13 @@ async function startResponsesServer(answer: string) {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end(
         [
-          { type: 'response.created', response: { id: responseId } },
+          { type: 'response.created', response: { id: responseId, model: 'resolved-version' } },
           { type: 'response.output_item.done', item },
           {
             type: 'response.completed',
             response: {
               id: responseId,
+              model: 'resolved-version',
               usage: {
                 input_tokens: 10,
                 output_tokens: 2,
@@ -84,7 +85,10 @@ async function startAnthropicServer(answer: string) {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end(
         [
-          { type: 'message_start', message: { id: `message-${requests.length}`, usage: {} } },
+          {
+            type: 'message_start',
+            message: { id: `message-${requests.length}`, model: 'resolved-version', usage: {} }
+          },
           {
             type: 'content_block_start',
             index: 0,
@@ -293,6 +297,7 @@ describe('model switch history recovery', () => {
           modelId: 'selected',
           upstreamModelId: 'provider-selected'
         });
+        expect(server.requests[0]?.model).toBe('provider-selected');
         expect(server.requests).toHaveLength(1);
         const body = JSON.stringify(server.requests[0]);
         expect(body.match(/portable-call/g)).toHaveLength(2);

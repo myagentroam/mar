@@ -68,20 +68,14 @@ export function resolveRunModels(
   marAgentModel: MarAgentRuntimeModelConfiguration,
   marAgentModels: unknown
 ): MarAgentRuntimeModelConfiguration[] {
-  const configurations: MarAgentRuntimeModelConfiguration[] = [];
+  const configurations = new Map<string, MarAgentRuntimeModelConfiguration>();
   if (Array.isArray(marAgentModels))
     for (const candidate of marAgentModels) {
       const parsed = marAgentRuntimeModelConfigurationSchema.safeParse(candidate);
-      if (parsed.success)
-        configurations.push(
-          parsed.data as import('@myagentroam/protocol').MarAgentRuntimeModelConfiguration
-        );
+      if (parsed.success && !configurations.has(parsed.data.id))
+        configurations.set(parsed.data.id, parsed.data);
     }
-  configurations.push(marAgentModel);
-  const seen = new Set<string>();
-  return configurations.filter((configuration) => {
-    if (seen.has(configuration.id)) return false;
-    seen.add(configuration.id);
-    return true;
-  });
+  // Keep catalog order, but take both IDs and the entire selected row from this execution.
+  configurations.set(marAgentModel.id, marAgentModel);
+  return [...configurations.values()];
 }

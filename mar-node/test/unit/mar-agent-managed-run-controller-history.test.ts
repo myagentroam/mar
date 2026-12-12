@@ -1674,6 +1674,10 @@ describe('MAR Agent managed run projection', () => {
       modelId: 'review'
     };
 
+    const selected = { ...current, modelId: 'configured-alias', maxOutputTokens: 8192 };
+    const resolved = resolveRunModels(selected, [current, extra, current]);
+    expect(resolved.map((model) => model.id)).toEqual(['coding', 'review']);
+    expect(resolved[0]).toEqual(selected);
     expect(resolveRunModels(current, undefined)).toHaveLength(1);
     expect(resolveRunModels(current, 'invalid')).toHaveLength(1);
 
