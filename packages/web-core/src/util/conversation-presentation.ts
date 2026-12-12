@@ -44,6 +44,11 @@ export type ConversationDisplayItem =
       readonly completed: boolean;
     }
   | {
+      readonly type: 'skill_group';
+      readonly id: string;
+      readonly items: readonly ConversationItem[];
+    }
+  | {
       readonly type: 'read_group';
       readonly id: string;
       readonly items: readonly ConversationItem[];
@@ -159,6 +164,7 @@ function groupType(
   | 'reasoning_group'
   | 'tool_group'
   | 'read_group'
+  | 'skill_group'
   | 'subagent_group'
   | 'command_group'
   | 'file_change_group'
@@ -172,15 +178,12 @@ function groupType(
   if (item.kind === 'tool_call') {
     const payload = conversationPayload(item.payload);
     if (isSubagentToolCall(payload) || whiteboardOperation(payload)) return 'subagent_group';
+    const presentation = toolPresentation(item.payload);
+    if (presentation?.kind === 'READ') return 'read_group';
+    // Only Node-assigned processes can merge skill loads. Keep standalone records independent.
+    if (presentation?.kind === 'SKILL' && item.processGroup?.id) return 'skill_group';
+    if (!presentation && !isImageGenerationItem(item)) return 'tool_group';
   }
-  if (item.kind === 'tool_call' && toolPresentation(item.payload)?.kind === 'READ')
-    return 'read_group';
-  if (
-    item.kind === 'tool_call' &&
-    toolPresentation(item.payload) === undefined &&
-    !isImageGenerationItem(item)
-  )
-    return 'tool_group';
   return undefined;
 }
 

@@ -1385,10 +1385,17 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await process.locator('.process-heading').click();
     await expect(process.locator('.reasoning-group')).toHaveCount(1);
     await expect(process.locator('.command-group')).toHaveCount(1);
-    await expect(process.locator('[data-tool-presentation="SKILL"]')).toHaveCount(2);
-    await expect(
-      process.locator('[data-tool-presentation="SKILL"] summary > .conversation-record-preview')
-    ).toHaveText(['first-skill', 'second-skill']);
+    const skill = process.locator('[data-tool-presentation="SKILL"]');
+    await expect(skill).toHaveCount(1);
+    await expect(skill.locator('summary > .conversation-record-preview')).toHaveText(
+      locale === 'zh-CN' ? 'first-skill、second-skill' : 'first-skill, second-skill'
+    );
+    await skill.locator('> summary').click();
+    await expect(skill.locator('.skill-detail .tool-detail-heading')).toHaveText([
+      'first-skill',
+      'second-skill'
+    ]);
+    await expect(skill.locator('details')).toHaveCount(0);
     await expect(process.locator('.process-activity + .process-duration')).toHaveText(
       locale === 'zh-CN' ? '· 耗时 7s' : '· Duration 7s'
     );
@@ -1405,13 +1412,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       'font-size',
       await command.locator('summary').evaluate((el) => getComputedStyle(el).fontSize)
     );
-    expect(
-      await command.locator('summary').evaluate((el) => getComputedStyle(el, '::before').maskImage)
-    ).not.toBe('none');
+    await expect(command.locator('summary > .mar-disclosure-icon')).toBeVisible();
     const read = process.locator('[data-tool-presentation="READ"]');
     await expect(read).toHaveCount(1);
     await expect(read.locator(':scope > summary')).toContainText(
-      locale === 'zh-CN' ? '1 次调用' : '1 call'
+      locale === 'zh-CN' ? '2 个文件' : '2 files'
     );
     await expect(read).not.toHaveAttribute('open', '');
     await expect(read.locator('.conversation-tool-detail')).toHaveCount(0);
@@ -1420,10 +1425,15 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       element.setAttribute('data-stable-group', 'initial');
     });
     await read.locator(':scope > summary').click();
-    await read.locator('.conversation-tool-detail > summary').click();
-    await expect(read.locator('.conversation-tool-detail p')).toContainText(
-      'Content for src/first.ts'
-    );
+    const fileRows = read.locator('.conversation-tool-detail');
+    const firstFile = fileRows.first();
+    const firstDetail = firstFile.locator('.tool-detail');
+    await expect(fileRows.locator('.conversation-read-path')).toHaveText([
+      'src/first.ts',
+      'test/first.ts'
+    ]);
+    await firstFile.locator('> summary').click();
+    await expect(firstDetail).toContainText('Content for src/first.ts');
     await emitMockSessionEvent(page, 'conversation', {
       sessionId: 'session-1',
       turn: {
@@ -1448,14 +1458,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     });
     await expect(read).toHaveAttribute('open', '');
     await expect(read).toHaveAttribute('data-stable-group', 'initial');
-    await expect(read.locator('.conversation-tool-detail').first().locator('p')).toContainText(
-      'Content for src/first.ts'
-    );
+    await expect(firstDetail).toContainText('Content for src/first.ts');
     await expect(read.locator(':scope > summary > strong')).toHaveText(
       locale === 'zh-CN' ? '读取文件' : 'Read'
     );
     await expect(read.locator(':scope > summary')).toContainText(
-      locale === 'zh-CN' ? '2 次调用' : '2 calls'
+      locale === 'zh-CN' ? '3 个文件' : '3 files'
     );
     await expect(process.locator('.command-group > details > summary')).not.toContainText(
       locale === 'zh-CN' ? '失败' : 'Failed'
@@ -1498,7 +1506,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       ).segments
     });
     await expect(read.locator(':scope > summary')).toContainText(
-      locale === 'zh-CN' ? '3 次调用' : '3 calls'
+      locale === 'zh-CN' ? '4 个文件' : '4 files'
     );
     await expect(
       process.locator('.process-content > article').last().locator(':scope > details')
@@ -1507,24 +1515,32 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(read).not.toHaveAttribute('open', '');
     await page.keyboard.press('Enter');
     await expect(read).toHaveAttribute('open', '');
-    await expect(read.locator('.conversation-tool-detail')).toHaveCount(3);
-    await expect(read.locator('.conversation-tool-detail > summary > strong')).toHaveCount(0);
-    await expect(read.locator('.conversation-tool-preview').first()).toHaveText(
-      locale === 'zh-CN' ? 'first.ts · 另 1 个文件' : 'first.ts · 1 more file'
-    );
-    await expect(read.locator('.conversation-tool-detail').first()).toContainText('test/first.ts');
-    await expect(read.locator('.conversation-tool-detail').first()).toContainText('"offset":90');
-    await expect(read.locator('.conversation-tool-detail').first()).toContainText(
-      'Content for src/first.ts'
-    );
-    await process.locator('.process-heading').click();
+    const paths = ['src/first.ts', 'test/first.ts', '目录/second.ts', '目录/second.ts'];
+    await expect(fileRows.locator('.conversation-read-path')).toHaveText(paths);
+    await expect(fileRows.locator('> summary > strong')).toHaveCount(0);
+    await expect(firstFile).not.toHaveAttribute('open', '');
+    await firstFile.locator('> summary').click();
+    await expect(firstDetail).toContainText('test/first.ts');
+    await expect(firstDetail).toContainText('"offset":90');
+    await expect(firstDetail).toContainText('Content for src/first.ts');
+    await expect(skill).toHaveAttribute('open', '');
+    const heading = process.locator('.process-heading');
+    await heading.click();
     await expect(process.locator('.process-content')).toHaveCount(0);
-    await process.locator('.process-heading').click();
-    await expect(read).toHaveAttribute('open', '');
-    await expect(read.locator('.conversation-tool-detail')).toHaveCount(3);
-    await expect(read.locator('.conversation-tool-detail').first()).toContainText(
-      'Content for src/first.ts'
-    );
+    await heading.click();
+    await expect(skill).not.toHaveAttribute('open', '');
+    await expect(skill.locator('.skill-detail')).toHaveCount(0);
+    const reopenGroups = async () => {
+      await expect(read).not.toHaveAttribute('open', '');
+      await expect(fileRows).toHaveCount(0);
+      await read.locator('> summary').click();
+      await expect(fileRows.locator('.conversation-read-path')).toHaveText(paths);
+      await expect(firstFile).not.toHaveAttribute('open', '');
+      await firstFile.locator('> summary').click();
+      await expect(firstDetail).toContainText('Content for src/first.ts');
+      await process.locator('.command-group > details > summary').click();
+    };
+    await reopenGroups();
     // Reopen before the leave transition finishes: do not duplicate or lose the subtree.
     await process.locator('.process-heading').evaluate(async (heading) => {
       for (let index = 0; index < 4; index += 1) {
@@ -1533,8 +1549,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       }
     });
     await expect(process.locator('.process-content')).toHaveCount(1);
-    await expect(read).toHaveAttribute('open', '');
-    await expect(read.locator('.conversation-tool-detail')).toHaveCount(3);
+    await reopenGroups();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       for (const dark of [false, true]) {
@@ -1552,13 +1567,15 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           .evaluateAll((elements) =>
             elements.map((element) => ({
               titleLeft: element.querySelector('strong')!.getBoundingClientRect().left,
-              iconLeft: element.querySelector('svg')!.getBoundingClientRect().left,
+              iconLeft: element.querySelector('.conversation-record-icon')!.getBoundingClientRect()
+                .left,
               titleCenter:
                 element.querySelector('strong')!.getBoundingClientRect().top +
                 element.querySelector('strong')!.getBoundingClientRect().height / 2,
               iconCenter:
-                element.querySelector('svg')!.getBoundingClientRect().top +
-                element.querySelector('svg')!.getBoundingClientRect().height / 2,
+                element.querySelector('.conversation-record-icon')!.getBoundingClientRect().top +
+                element.querySelector('.conversation-record-icon')!.getBoundingClientRect().height /
+                  2,
               alignment: getComputedStyle(element).alignItems,
               width: element.clientWidth,
               contentWidth: element.scrollWidth
@@ -1578,7 +1595,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           );
           await command.locator('summary').click();
         }
-        await expect(command.locator('.conversation-command-output')).toBeVisible();
+        await expect(command.locator('.tool-detail pre')).toBeVisible();
         await expect
           .poll(() => command.evaluate((element) => element.getAnimations().length))
           .toBe(0);
@@ -1624,12 +1641,15 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         await expect(icon).toHaveAttribute('fill', 'none');
         await expect(icon).toHaveAttribute('aria-hidden', 'true');
         if ((await command.getAttribute('open')) === null) await command.locator('summary').click();
-        await expect(command.locator('.conversation-command-output')).toContainText('first');
-        const output = await command.locator('.conversation-command-output').boundingBox();
+        await expect(command.locator('.tool-detail pre')).toContainText('first');
+        const output = await command.locator('.tool-detail pre').boundingBox();
+        const preview = await command.locator('.conversation-command-preview').boundingBox();
         const commandBounds = await command.boundingBox();
-        expect(output!.x - commandBounds!.x).toBeCloseTo(indentStep, 1);
-        expect(output!.width).toBeCloseTo(commandBounds!.width - indentStep, 1);
-        await expect(command.locator('.conversation-command-output')).toHaveCSS(
+        expect(Math.abs(output!.x - preview!.x)).toBeLessThan(3);
+        expect(output!.x + output!.width).toBeLessThanOrEqual(
+          commandBounds!.x + commandBounds!.width
+        );
+        await expect(command.locator('.tool-detail pre')).toHaveCSS(
           'font-family',
           await command
             .locator('.conversation-command-preview')

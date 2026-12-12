@@ -6,19 +6,30 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 
 const props = defineProps<{ record: ConversationItem | readonly ConversationItem[] }>();
 const emit = defineEmits<{ copy: [text: string, onSuccess: () => void] }>();
-const copied = ref(false);
+// A stable row can gain calls while the clipboard write is pending. Feedback belongs
+// to the clicked membership, without remounting the focused button on every append.
+const membership = computed(() =>
+  'id' in props.record
+    ? `item:${props.record.id}`
+    : JSON.stringify(props.record.map((item) => item.id))
+);
+const copiedMembership = ref<string>();
+const copied = computed(
+  () => copiedMembership.value !== undefined && copiedMembership.value === membership.value
+);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 const label = computed(() =>
   translate(copied.value ? 'toolPresentation.detail.copied' : 'toolPresentation.detail.copy')
 );
 function copy() {
+  const clicked = membership.value;
   emit('copy', JSON.stringify(props.record, null, 2), () => {
-    if (disposed) return;
+    if (disposed || clicked !== membership.value) return;
     if (timer !== undefined) clearTimeout(timer);
-    copied.value = true;
+    copiedMembership.value = clicked;
     timer = setTimeout(() => {
-      copied.value = false;
+      copiedMembership.value = undefined;
       timer = undefined;
     }, 500);
   });

@@ -1209,7 +1209,7 @@ describe('Conversation Show Aggregation', () => {
   });
 
   it.each(['SKILL', 'WEB_SEARCH', 'WEB_FETCH', 'SLEEP'])(
-    'keeps %s calls independent without splitting process reasoning and commands',
+    'projects %s calls without splitting process reasoning and commands',
     (kind) => {
       const processGroup = { id: 'process-independent-calls' };
       for (const status of ['IN_PROGRESS', 'COMPLETED', 'FAILED'] as const) {
@@ -1246,16 +1246,24 @@ describe('Conversation Show Aggregation', () => {
           )
         ];
         const display = conversationDisplayItems(records);
-        expect(display.map(({ id }) => id)).toEqual([
-          'call-1',
-          'reasoning-1',
-          'command-1',
-          'call-2'
-        ]);
-        expect(display.filter((entry) => entry.type === 'item')).toMatchObject([
-          { id: 'call-1', item: records[2] },
-          { id: 'call-2', item: records[5] }
-        ]);
+        if (kind === 'SKILL') {
+          expect(display.map(({ id }) => id)).toEqual(['reasoning-1', 'command-1', 'call-1']);
+          expect(display[2]).toMatchObject({
+            type: 'skill_group',
+            items: [records[2], records[5]]
+          });
+        } else {
+          expect(display.map(({ id }) => id)).toEqual([
+            'call-1',
+            'reasoning-1',
+            'command-1',
+            'call-2'
+          ]);
+          expect(display.filter((entry) => entry.type === 'item')).toMatchObject([
+            { id: 'call-1', item: records[2] },
+            { id: 'call-2', item: records[5] }
+          ]);
+        }
         expect(display.filter((entry) => entry.type === 'reasoning_group')).toMatchObject([
           {
             id: 'reasoning-1',

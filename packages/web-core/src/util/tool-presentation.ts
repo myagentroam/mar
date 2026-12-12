@@ -33,16 +33,38 @@ export function toolPresentationReadPaths(payload: unknown): readonly string[] {
     : [];
 }
 
+function toolStatusKey(status: string) {
+  return status === 'COMPLETED'
+    ? 'completed'
+    : status === 'FAILED' || status === 'DECLINED'
+      ? 'failed'
+      : status === 'CANCELLED' || status === 'INTERRUPTED'
+        ? 'cancelled'
+        : 'running';
+}
+
 export function toolPresentationStatus(status: string): string {
-  const key =
-    status === 'COMPLETED'
-      ? 'completed'
-      : status === 'FAILED' || status === 'DECLINED'
-        ? 'failed'
-        : status === 'CANCELLED' || status === 'INTERRUPTED'
-          ? 'cancelled'
-          : 'running';
+  return translate(`toolPresentation.status.${toolStatusKey(status)}`);
+}
+
+/** A later success must not mask an earlier failed load or unfinished work. */
+export function skillLoadStatus(items: readonly { status: string }[]): string {
+  const states = new Set(items.map((item) => toolStatusKey(item.status)));
+  const key = states.has('failed')
+    ? 'failed'
+    : states.has('running')
+      ? 'running'
+      : states.has('cancelled')
+        ? 'cancelled'
+        : 'completed';
   return translate(`toolPresentation.status.${key}`);
+}
+
+export function skillLoadNames(items: readonly { payload: unknown; status: string }[]): string {
+  return items
+    .map((item) => toolPresentationText(item.payload, item.status))
+    .filter(Boolean)
+    .join(translate('toolPresentation.skillSeparator'));
 }
 
 export function durationLabel(ms: number): string {

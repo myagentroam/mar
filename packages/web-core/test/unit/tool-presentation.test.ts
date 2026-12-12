@@ -12,6 +12,7 @@ import {
   conversationItemText
 } from '../../src/util/conversation-presentation.js';
 import {
+  skillLoadStatus,
   toolPresentationDetails,
   readToolOutput,
   readFileDetail,
@@ -419,6 +420,12 @@ describe('independent tool presentation', () => {
       expect(toolPresentationStatus(status)).toBe(states[index])
     );
     expect(toolPresentationStatus('INTERRUPTED')).toBe(states[3]);
+    const skillStatus = (...statuses: string[]) =>
+      skillLoadStatus(statuses.map((status) => ({ status })));
+    expect(skillStatus('COMPLETED', 'COMPLETED')).toBe(states[1]);
+    expect(skillStatus('CANCELLED', 'COMPLETED')).toBe(states[3]);
+    expect(skillStatus('IN_PROGRESS', 'INTERRUPTED')).toBe(states[0]);
+    expect(skillStatus('DECLINED', 'IN_PROGRESS', 'COMPLETED')).toBe(states[2]);
   });
   it('keeps calls without explicit process membership independent', () => {
     const items = [

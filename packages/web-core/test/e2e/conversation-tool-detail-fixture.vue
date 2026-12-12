@@ -424,7 +424,9 @@ if (new URL(location.href).searchParams.has('reasoning-pair')) {
     }
   });
 }
-if (new URL(location.href).searchParams.has('detail-layout')) {
+const detailLayout = new URL(location.href).searchParams.has('detail-layout');
+const moreSkills = ref(false);
+if (detailLayout) {
   detailSamples.push(
     {
       id: 'skill-layout',
@@ -937,6 +939,22 @@ const regularTurns = computed<ConversationTurn[]>(() => [
             processGroup: { id: 'process' }
           }))
         : []),
+      ...(moreSkills.value
+        ? ['mar-browser-use', 'mar-web-spec'].map((name, i) => ({
+            id: `skill-extra-${i}`,
+            kind: 'tool_call',
+            status: i ? 'COMPLETED' : 'FAILED',
+            processGroup: { id: 'process' },
+            payload: {
+              toolPresentation: {
+                kind: 'SKILL',
+                name,
+                description: i ? 'Reloaded' : 'Browser tools'
+              },
+              ...(i ? {} : { errorMessage: 'Cannot load browser tools' })
+            }
+          }))
+        : []),
       {
         id: 'reply',
         kind: 'assistant_message',
@@ -990,6 +1008,10 @@ const failure: ConversationItem = {
 };
 const declined: ConversationItem = { ...empty, id: 'declined', status: 'DECLINED' };
 async function copy(text: string, done: () => void) {
+  if (lifecycleProbe) {
+    pendingCopy.value = done;
+    return;
+  }
   copyError.value = false;
   try {
     if (failed.value) throw new Error('clipboard failed');
@@ -1089,6 +1111,9 @@ function finish() {
         <a href="#fixture-source" data-testid="preview-link">Open fixture source</a>
       </ConversationDetailPreview>
     </section>
+    <button v-if="detailLayout" data-testid="load-skills" @click="moreSkills = true">
+      Load skills
+    </button>
     <button v-if="performanceProbe" data-testid="switch-session" @click="sessionVersion++">
       Switch fixture session
     </button>
