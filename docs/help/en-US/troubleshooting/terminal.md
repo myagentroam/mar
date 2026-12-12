@@ -1,17 +1,26 @@
 ---
-title: Terminal Connection Issues
-lastUpdated: 2026-10-29
+title: Terminal Won't Open or Keeps Disconnecting
+lastUpdated: 2026-12-12
 ---
 
-# Terminal Connection Issues
+<a id="terminal-connection-issues"></a>
 
-1. Confirm that Node is online and you have terminal access to the Workspace.
-2. Verify that the Node service account can start its default shell: the account shell on Linux/macOS, or Command Prompt/PowerShell on Windows.
-3. Close unused tabs if the running-terminal limit is reached: 10 per Node and 5 per Workspace.
-4. Ensure the reverse proxy supports WebSocket Upgrade and long-lived connections. Short interruptions should reconnect automatically with limited output replay.
+# Terminal Won't Open or Keeps Disconnecting
 
-If takeover is reported, another page attached to the same terminal. Continue there or explicitly request takeover when the UI allows it. Restarting Node closes all terminal processes.
+If the connection drops just after you send a command, **wait for the original page to reconnect and check the result before retrying**. The command may still be running. Reconnecting restores recent output but does not resend your input.
 
-An explicitly closed terminal or one terminated by lost authorization cannot resume its original process. After reconnecting, check the expected working directory and stable input/output; previously sent input should not be executed again. Mobile background restrictions can interrupt connections, so prefer desktop for long terminal work.
+## A new terminal won't open
 
-When diagnosing a shell, avoid commands that print the entire environment. Check the service, executable path, and minimal non-sensitive output instead.
+1. Check that the [Node is online](node-offline.md) and you have permission to use terminals in this Workspace. In the side pane, select **+ → Terminal**. A new Workspace terminal should start in the registered project directory.
+2. For `TERMINAL_LIMIT_REACHED`, check which terminals are still in use. Each Node can run up to 10 terminals, with up to 5 per Workspace. At capacity, opening a terminal can end the least recently used disconnected one. If all are connected, a new terminal cannot open.
+3. Close only **individual terminal tabs** you no longer need. Closing the outer **Terminal** tab ends all terminals this page owns in the current Workspace.
+4. For `TERMINAL_PTY_START_FAILED`, ask the Node administrator to check that the service account can start its shell on Linux or macOS, or PowerShell or Command Prompt on Windows. Avoid printing all environment variables.
+
+## The connection drops or output is missing
+
+- **Reconnect countdown**: Stay on the original page. If it keeps disconnecting, check the network and [WebSocket and long-lived connection settings](../deployment/network.md) on the proxy. Mobile devices may restrict background connections.
+- **Connection conflict** (`TERMINAL_ATTACH_CONFLICT`): Return to the page already using the terminal. Another page cannot force control of input.
+- **Missing output** (`TERMINAL_REPLAY_GAP`): Earlier output is no longer available. Check the task log or destination file. Missing output does not mean the command failed.
+- **Terminal ended**: Closing it explicitly, restarting the Node, revoking Node credentials, or reclaiming a terminal ends the process. Once the last connection drops, a terminal is kept for up to 60 minutes and may be reclaimed sooner at capacity. If your login expires, sign in again and check access before assuming the process stopped.
+
+After reconnecting, check the working directory and confirm input and output work. You can [open another terminal](../workbench/terminal.md) for other work, but it cannot restore a process that has ended.

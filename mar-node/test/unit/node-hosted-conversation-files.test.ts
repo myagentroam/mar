@@ -250,6 +250,125 @@ describe('Node hosted conversation files', () => {
     await fixture.service.dispose();
   });
 
+  it('expires only idle staging after a disconnect, never a writer or a committed upload', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const operations = fixture.service.operations();
+    const { uploadsDirectory } = fixture.store.pathsForConversation(7, conversationId);
+    const create = async (name: string) => {
+      const { upload } = (await operations['conversation.hosted.files.upload.create']!({
+        conversationId,
+        __requestUserId: 7,
+        clientRequestId: name,
+        name,
+        size: 2,
+        mimeType: 'text/plain'
+      })) as { upload: { uploadId: string } };
+      return { conversationId, __requestUserId: 7, uploadId: upload.uploadId };
+    };
+    const hour = 60 * 60_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const target = await create('saved.txt');
+      const first = await openHostedUploadBody(fixture.service, target);
+      expect((await first.offsets.next()).value).toBe(0);
+      await first.body.write(Buffer.from('a'));
+      expect((await first.offsets.next()).value).toBe(1);
+      await vi.advanceTimersByTimeAsync(hour + 1);
+      first.receiver.disconnect();
+      first.client.disconnect();
+      await first.done;
+      await vi.advanceTimersByTimeAsync(hour - 1);
+      const retry = await openHostedUploadBody(fixture.service, target);
+      expect((await retry.offsets.next()).value).toBe(1);
+      await vi.advanceTimersByTimeAsync(hour);
+      await retry.body.write(Buffer.from('b'));
+      await retry.body.endWrite();
+      expect((await retry.offsets.next()).value).toBe(2);
+      expect((await retry.offsets.next()).done).toBe(true);
+      await retry.done;
+      await operations['conversation.hosted.files.upload.complete']!(target);
+
+      const abandoned = await create('abandoned.txt');
+      await sendHostedUploadBody(fixture.service, abandoned, Buffer.from('cd'));
+      await vi.advanceTimersByTimeAsync(hour);
+      await vi.waitFor(() =>
+        expect(fixture.service.isConversationInUse(conversationId)).toBe(false)
+      );
+      await expect(
+        operations['conversation.hosted.files.upload.complete']!(abandoned)
+      ).rejects.toThrow('HOSTED_CONVERSATION_UPLOAD_NOT_FOUND');
+      expect(await readdir(uploadsDirectory)).toEqual(['saved.txt']);
+      expect(await readFile(join(uploadsDirectory, 'saved.txt'), 'utf8')).toBe('ab');
+      expect(operations['conversation.hosted.files.upload.status']!(target)).toMatchObject({
+        upload: { status: 'COMPLETED' }
+      });
+    } finally {
+      await fixture.service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['registration', 'file event'] as const)(
+    'settles expiry at the commit boundary when %s fails',
+    async (failure) => {
+      const fixture = await fileFixture();
+      const conversationId = await createConversation(fixture);
+      const operations = fixture.service.operations();
+      const { uploadsDirectory } = fixture.store.pathsForConversation(7, conversationId);
+      const gate = Promise.withResolvers<void>();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const { upload } = (await operations['conversation.hosted.files.upload.create']!({
+          conversationId,
+          __requestUserId: 7,
+          clientRequestId: 'commit-boundary',
+          name: 'note.txt',
+          size: 2,
+          mimeType: 'text/plain'
+        })) as { upload: { uploadId: string } };
+        const target = { conversationId, __requestUserId: 7, uploadId: upload.uploadId };
+        await sendHostedUploadBody(fixture.service, target, Buffer.from('ok'));
+        const register = fixture.store.registerFile.bind(fixture.store);
+        const registration = vi
+          .spyOn(fixture.store, 'registerFile')
+          .mockImplementationOnce(async (...args) => {
+            await gate.promise;
+            if (failure === 'registration') throw new Error('REGISTRATION_FAILED');
+            const file = await register(...args);
+            vi.spyOn(fixture.store, 'listFiles').mockImplementationOnce(() => {
+              throw new Error('EVENT_UNAVAILABLE');
+            });
+            return file;
+          });
+        const complete = () => operations['conversation.hosted.files.upload.complete']!(target);
+        const result = Promise.resolve(complete());
+        await vi.waitFor(() => expect(registration).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        expect(fixture.service.isConversationInUse(conversationId)).toBe(true);
+        gate.resolve();
+        if (failure === 'registration') {
+          await expect(result).rejects.toThrow('REGISTRATION_FAILED');
+          await vi.waitFor(() =>
+            expect(fixture.service.isConversationInUse(conversationId)).toBe(false)
+          );
+          expect(await readdir(uploadsDirectory)).toEqual([]);
+          expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
+        } else {
+          const receipt = await result;
+          expect(receipt).toMatchObject({ upload: { status: 'COMPLETED' } });
+          await expect(complete()).resolves.toEqual(receipt);
+          expect(fixture.store.listFiles(7, conversationId)).toHaveLength(1);
+          expect(await readFile(join(uploadsDirectory, 'note.txt'), 'utf8')).toBe('ok');
+        }
+      } finally {
+        gate.resolve();
+        vi.useRealTimers();
+        await fixture.service.dispose();
+      }
+    }
+  );
+
   it('stages a streamed upload, releases the writer on disconnect and resumes at the Node offset', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);

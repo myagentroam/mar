@@ -661,8 +661,7 @@ export const enUS = {
     connectorName: modelManagementEnUS.marAgentModels.connectorName,
     connectorOwnership: modelManagementEnUS.marAgentModels.connectorOwnership,
     connectorOwnershipHint: modelManagementEnUS.marAgentModels.connectorOwnershipHint,
-    connectorEnabled: modelManagementEnUS.marAgentModels.connectorEnabled,
-    connectorAllowed: modelManagementEnUS.marAgentModels.connectorAllowed,
+    connectorRefreshRequired: modelManagementEnUS.marAgentModels.connectorRefreshRequired,
     connectorDefaultEnabled: modelManagementEnUS.marAgentModels.connectorDefaultEnabled,
     connectorEdit: modelManagementEnUS.marAgentModels.connectorEdit,
     connectorDetails: modelManagementEnUS.marAgentModels.connectorDetails,
@@ -687,7 +686,7 @@ export const enUS = {
     connectorSyncStatus: modelManagementEnUS.marAgentModels.connectorSyncStatus,
     connectorAdministrativelyDisabled:
       modelManagementEnUS.marAgentModels.connectorAdministrativelyDisabled,
-    connectorSource: modelManagementEnUS.marAgentModels.connectorSource,
+    connectorActivation: modelManagementEnUS.marAgentModels.connectorActivation,
     connectorSync: modelManagementEnUS.marAgentModels.connectorSync,
     connectorMode: modelManagementEnUS.marAgentModels.connectorMode,
     imageGenerationApiKey: modelManagementEnUS.marAgentModels.imageGenerationApiKey,

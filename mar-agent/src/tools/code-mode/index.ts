@@ -40,7 +40,7 @@ import { failedToolResultExtensions } from '../result-extensions.js';
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
-- Each cell uses a fresh restricted ECMAScript runtime with standard built-ins and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
+- Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
@@ -56,7 +56,7 @@ Built-in namespaces:
 - observe.result(result) requires an unmodified tool result or caught tool error. It shows the tool's normal output, which may omit fields from data.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
-- state.get(key), state.has(key), state.set(key, value), state.delete(key) access bounded session state with nonempty string keys and JSON values. get returns a JSON copy or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. A successful Compact clears state and prevents cells from the previous window from committing state.
+- state.get(key), state.has(key), state.set(key, value), state.delete(key) access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. A successful Compact clears state and prevents cells from the previous window from committing state.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.codeDefaultYieldMs}}. yieldMs defaults to ${limits.codeDefaultYieldMs} ms and controls this call's wait window (0..${limits.codeMaxYieldMs}), not nested tool timeouts or wait windows. A running result includes a cellId for code_exec_wait.

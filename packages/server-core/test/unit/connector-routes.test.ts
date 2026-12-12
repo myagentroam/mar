@@ -40,7 +40,11 @@ function fixture() {
     delete: vi.fn(),
     getOverrides: vi.fn(),
     putOverride: vi.fn().mockResolvedValue({ ...detail, mode: 'INHERIT' }),
-    getInstance: vi.fn(async () => detail)
+    getInstance: vi.fn(async () => detail),
+    connectionDetails: vi.fn(async () => ({
+      revision: 1,
+      proxies: { socks5Url: 'socks5://proxy.example:1080' }
+    }))
   };
   const resolveConnector = vi.fn(async () => ({ type: 'API_KEY' as const, value: 'key' }));
   const admitted = vi.fn(() => true);
@@ -174,7 +178,20 @@ describe('Connector routes', () => {
     expect(res.headers['cache-control']).toBe('private, no-store');
     expect(res.json()).toEqual({ instance: detail });
     expect(res.body).not.toContain('socks5');
-    expect((await app.inject({ url: url + '/connection', headers: web })).statusCode).toBe(404);
+    const connection = `${url}/connection`;
+    expect((await app.inject({ url: connection })).statusCode).toBe(401);
+    expect(
+      (await app.inject({ url: connection, headers: { ...web, authorization: 'Bearer manager' } }))
+        .statusCode
+    ).toBe(403);
+    expect(configuration.connectionDetails).not.toHaveBeenCalled();
+    const edit = await app.inject({ url: connection, headers: web });
+    expect(edit.headers['cache-control']).toBe('private, no-store');
+    expect(edit.json()).toEqual({
+      revision: 1,
+      proxies: { socks5Url: 'socks5://proxy.example:1080' }
+    });
+    expect(configuration.connectionDetails).toHaveBeenCalledWith(7, 'image-1');
     expect(configuration.getInstance).toHaveBeenCalledWith(7, 'image-1');
     expect(configuration.getInstances).not.toHaveBeenCalled();
     for (const [code, status] of [
@@ -186,6 +203,10 @@ describe('Connector routes', () => {
       expect(failure.statusCode).toBe(status);
       expect(failure.json()).toMatchObject({ error: { code } });
       expect(failure.body).not.toContain('socks5');
+      configuration.connectionDetails.mockRejectedValueOnce(new Error(code));
+      const denied = await app.inject({ url: connection, headers: web });
+      expect(denied.statusCode).toBe(status);
+      expect(denied.body).not.toContain('socks5');
     }
   });
   it('binds personal creation to the current actor and rejects foreign origin and invalid mutations before service access', async () => {

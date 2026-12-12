@@ -1,44 +1,43 @@
 ---
-title: Quick Diagnosis
-lastUpdated: 2026-11-12
+title: Troubleshoot by Symptom
+lastUpdated: 2026-12-12
 ---
 
-# Quick Diagnosis
+<a id="quick-diagnosis"></a>
 
-Start at the narrowest failing boundary:
+<a id="general-order"></a>
 
-| Symptom                    | First check                                                            |
-| -------------------------- | ---------------------------------------------------------------------- |
-| Cannot sign in             | Server health, browser origin, password or OAuth provider              |
-| Node offline               | Node service logs and outbound HTTP/WS or HTTPS/WSS                    |
-| Workspace unavailable      | `allowedRoots` and service-account permissions                         |
-| Agent or model missing     | MAR Agent model access or external Agent service-account configuration |
-| Session stuck or read-only | Node connectivity and external Agent activity                          |
-| Terminal disconnects       | Shell availability, limits, and WebSocket proxying                     |
+# Troubleshoot by Symptom
 
-Additional task-specific checks:
+Start where the problem appears. If the console opens, check your account and mode before investigating the affected Node or conversation. **Change one thing at a time, then verify the result.** If you don't know whether a send, creation, or deletion succeeded, check before repeating it.
 
-- MAR Agent has no models or authentication fails: check model enablement, grants, credential scope, and model tests in [Agent Troubleshooting](../runners/runner-troubleshooting.md).
-- Hosted conversations are unavailable or history is empty: check template access, hosting Node connectivity, and hosting capability in [Hosted Conversations](../workbench/hosted-conversations.md).
-- Template publication fails: check source safety, models, MCP, and capacity in [Manage Conversation Templates](../administration/conversation-templates.md).
-- Skill/MCP installation fails: check target permissions, Node environment, network, and secret references in [Skill and MCP Configuration](../workbench/skills.md).
-
-## Collect correlated diagnostic information
-
-Before contacting an administrator, record these details and share them only through a controlled support channel:
-
-- Time and timezone, Server/Web product version, and Node common-component version; include the external Agent CLI version when relevant.
-- Whether you used Work or Chat, the affected Node/Workspace/session, minimal reproduction steps, and expected behavior.
-- The displayed error code, Server request ID, Node request ID when available, and redacted details. Do not guess fields that are not shown.
-
-Administrators can correlate request IDs with Server logs under `MAR_DATA_DIR/logs` and Node logs under `dataDirectory/logs`, or inspect service standard output. Default retention is seven days, so collect details promptly; see [Ports and Data Locations](../reference/ports-paths-data.md). Do not submit secrets, cookies, complete chats, terminal content, Agent configuration, or unredacted logs.
+| Symptom                                       | Check first                                                                                                   | Next steps                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Blank page, redirect loop, or site won't open | Use the full address from your administrator, including the scheme and port configured in `MAR_PUBLIC_ORIGIN` | [Network and proxy settings](../deployment/network.md)                                 |
+| Page opens but sign-in fails                  | Check your sign-in method, credentials, or organization's single sign-on service                              | [First sign-in](../getting-started/first-login.md) · [SSO](../administration/oauth.md) |
+| Node offline or registration fails            | Check the last heartbeat. Ask the administrator to check the service, address, clock, and outbound network    | [Node connectivity](node-offline.md)                                                   |
+| Workspace, files, or Git unavailable          | Determine whether the whole directory or only one action is affected                                          | [Paths and access](workspace-files.md)                                                 |
+| No Agent or model available                   | Check supported Agents on the Node, model access, or external CLI sign-in                                     | [Agent troubleshooting](../runners/runner-troubleshooting.md)                          |
+| Session stalls or a message doesn't run       | Look for permission requests, tool cards, and queued messages                                                 | [Sessions and sending](session-run.md)                                                 |
+| Terminal won't open or disconnects            | Check the reconnect message on the original page and the terminal count. Don't resend commands yet            | [Terminal connections](terminal.md)                                                    |
+| No templates or past conversations            | Clear the title filter. Ask the administrator to verify template access and Node availability                 | [Start a conversation](../workbench/hosted-conversations.md)                           |
+| Can't publish a template                      | Check preflight results, source directory, models, connectors, and storage                                    | [Manage conversation templates](../administration/conversation-templates.md)           |
+| Skill or MCP installation fails               | Check the target Node or Workspace, permissions, network, and secret references                               | [Skills and MCP](../workbench/skills.md)                                               |
 
 ## Page performance
 
-When the page becomes sluggish, hover over the performance indicator in the lower-left corner of the desktop console. A high message rate with normal processing time, long tasks, and memory usually means ordinary activity. Elevated processing P95, main-thread delay, or long-task time indicates browser-side blocking. If DOM nodes, message cards, or JS heap remain large, close unused Workspace tabs or reload the page. Active Run sessions are those observed by the current browser through realtime callbacks, not a Server-wide monitoring value.
+On desktop, click the info icon in the lower-left corner of the Console to open **Web performance diagnostics**. On mobile, tap the MyAgentRoam logo in the upper-left corner and select **Web performance**. The figures describe this browser page, not the load on the entire Server.
 
-When long tasks show “Unavailable”, the browser does not support collection or the observer failed to initialize; this does not mean there were no long tasks. Zero is shown only when collection is active and the current window has no records. Copied diagnostic details also include collection availability. The missing metric alone does not change the overall health status.
+- Many messages with stable processing times and memory usage may simply indicate an active task. Sustained increases in main-thread delay, processing time, or long-task duration suggest the browser is struggling to keep up. **Unavailable** means the metric wasn't collected, not that its value is zero.
+- If page size or memory keeps growing, save edits and check that terminal tasks have finished before closing unused Workspace tabs or reloading. If performance is still poor, copy the diagnostic details and redact sensitive information before sharing them.
 
-## General order
+<a id="collect-correlated-diagnostic-information"></a>
 
-Check Server/Web access first, then Node connectivity, then Workspace permissions and Supported Agents. Change one condition at a time and verify it; restarting Server, Node, the Agent, and the browser together makes the cause harder to identify. Do not delete registrations or data as a diagnostic shortcut.
+## What to send your administrator
+
+Use a private support channel. Instead of sending complete logs, include:
+
+- Time and time zone, mode, affected Node or Workspace, shortest steps to reproduce the issue, and expected and actual results.
+- The displayed error code and any Server and Node request IDs. Include product and Node versions if available, plus the CLI version for an external Agent.
+
+**Never send keys, cookies, tokens, full conversations, terminal output, or unredacted configuration or logs.** Administrators can match request IDs and timestamps in `MAR_DATA_DIR/logs` on the Server, `dataDirectory/logs` on the Node, or the service's standard output. Log files are kept for seven days by default. Collect the details promptly. See [ports and data locations](../reference/ports-paths-data.md).

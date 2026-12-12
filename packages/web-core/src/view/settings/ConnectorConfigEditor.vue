@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, useId, watch } from 'vue';
 import { MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { marIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import type { ConnectorConfigSchema, ConnectorField } from '@myagentroam/protocol';
 
 import { translate } from '../../service/locale-preference-service';
 
+const hintPrefix = useId();
 const props = defineProps<{
   schema: ConnectorConfigSchema | undefined;
   modelValue: Record<string, string | boolean | null>;
@@ -106,7 +107,11 @@ function isConfigured(key: string): boolean {
 }
 
 function fieldPlaceholder(key: string, field: ConnectorField): string {
-  if (field.writeOnly && isConfigured(key)) return translate('marAgentModels.connectorKeepSecret');
+  if (field.format === 'socks5-url') return translate('marAgentModels.codexProxyPlaceholder');
+  if (field.writeOnly && isConfigured(key))
+    return translate(
+      props.custom ? 'marAgentModels.connectorKeepSecret' : 'marAgentModels.keyHint'
+    );
   if (field.format === 'codex-credential')
     return translate('marAgentModels.connectorCredentialSelect');
   return '';
@@ -160,8 +165,9 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
         :value="credential.id"
       />
     </MarSelect>
+    <!-- Even a constrained secret must stay masked until the user explicitly reveals it. -->
     <MarSelect
-      v-else-if="field.enum !== undefined"
+      v-else-if="!field.writeOnly && field.enum !== undefined"
       :model-value="typeof modelValue[key] === 'string' ? modelValue[key] : ''"
       :disabled="disabled"
       :clear-icon="marIcon('clear-input')"
@@ -180,16 +186,33 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
       :model-value="typeof modelValue[key] === 'string' ? modelValue[key] : ''"
       :type="field.writeOnly ? 'password' : 'text'"
       :disabled="disabled"
-      :autocomplete="field.writeOnly ? 'new-password' : 'off'"
+      :autocomplete="field.writeOnly && field.format !== 'socks5-url' ? 'new-password' : 'off'"
+      v-bind="
+        field.format === 'socks5-url' ? { maxlength: Math.min(field.maxLength ?? 2048, 2048) } : {}
+      "
+      :aria-describedby="
+        field.format === 'socks5-url' && !requiredFields?.includes(key)
+          ? `${hintPrefix}-${key}`
+          : undefined
+      "
       :placeholder="fieldPlaceholder(key, field)"
-      :show-password="false"
+      :show-password="!!field.writeOnly"
+      :password-toggle-label="translate('marAgentModels.showPassword')"
       @update:model-value="update(key, $event)"
-    />
-    <p v-if="field.writeOnly && isConfigured(key)" class="connector-secret-state">
-      {{ translate('marAgentModels.connectorSecretConfigured') }}
+    >
+      <template #password-icon="{ visible }"
+        ><MarIcon :name="visible ? 'view' : 'view-off'"
+      /></template>
+    </MarInput>
+    <p
+      v-if="field.format === 'socks5-url' && !requiredFields?.includes(key)"
+      :id="`${hintPrefix}-${key}`"
+      class="mar-form-hint"
+    >
+      {{ translate('marAgentModels.modelProxyHint') }}
     </p>
     <MarButton
-      v-if="field.writeOnly && isConfigured(key) && !requiredFields?.includes(key)"
+      v-else-if="field.writeOnly && isConfigured(key) && !requiredFields?.includes(key)"
       link
       :disabled="disabled"
       @click="update(key, null)"
@@ -197,11 +220,3 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
     >
   </MarFormItem>
 </template>
-
-<style scoped>
-.connector-secret-state {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  margin: 0.25rem 0 0;
-}
-</style>

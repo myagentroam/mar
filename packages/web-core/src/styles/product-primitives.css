@@ -1,3 +1,15 @@
+/* Persistent field guidance is separate from labels, validation and risk messages. */
+.mar-form-hint {
+  display: block;
+  width: 100%;
+  margin: 6px 0 0;
+  color: var(--mar-text-muted);
+  font-size: var(--mar-font-size-meta);
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 /* Console read feedback shared by independent page, dialog, and list entrypoints. */
 .mar-empty {
   color: var(--mar-text-secondary);

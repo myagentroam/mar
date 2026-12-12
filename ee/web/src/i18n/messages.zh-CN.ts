@@ -655,8 +655,7 @@ export const zhCN = {
     connectorName: modelManagementZhCN.marAgentModels.connectorName,
     connectorOwnership: modelManagementZhCN.marAgentModels.connectorOwnership,
     connectorOwnershipHint: modelManagementZhCN.marAgentModels.connectorOwnershipHint,
-    connectorEnabled: modelManagementZhCN.marAgentModels.connectorEnabled,
-    connectorAllowed: modelManagementZhCN.marAgentModels.connectorAllowed,
+    connectorRefreshRequired: modelManagementZhCN.marAgentModels.connectorRefreshRequired,
     connectorDefaultEnabled: modelManagementZhCN.marAgentModels.connectorDefaultEnabled,
     connectorEdit: modelManagementZhCN.marAgentModels.connectorEdit,
     connectorDetails: modelManagementZhCN.marAgentModels.connectorDetails,
@@ -681,7 +680,7 @@ export const zhCN = {
     connectorSyncStatus: modelManagementZhCN.marAgentModels.connectorSyncStatus,
     connectorAdministrativelyDisabled:
       modelManagementZhCN.marAgentModels.connectorAdministrativelyDisabled,
-    connectorSource: modelManagementZhCN.marAgentModels.connectorSource,
+    connectorActivation: modelManagementZhCN.marAgentModels.connectorActivation,
     connectorSync: modelManagementZhCN.marAgentModels.connectorSync,
     connectorMode: modelManagementZhCN.marAgentModels.connectorMode,
     imageGenerationApiKey: modelManagementZhCN.marAgentModels.imageGenerationApiKey,

@@ -9,6 +9,7 @@ import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import type {
   ConnectorCreate as ConnectorCreateInput,
+  ConnectorConnectionDetails,
   ConnectorField,
   ConnectorInstance,
   ConnectorManifest,
@@ -54,6 +55,9 @@ export interface ConnectorExecutionScope extends ConnectorTarget {
 }
 
 export interface ConnectorAccessPolicy {
+  /** SQL relation of authorized (instance_id, workspace_id) pairs for one Node parameter.
+   * A null workspace_id denotes Node-wide access. Keep grants and overrides in one snapshot. */
+  distributionTargets(): Promise<string>;
   /** Strict ancestors of already authorized organization owners, from one tree snapshot. */
   organizationAncestors(ids: readonly number[]): Promise<ReadonlyMap<number, ReadonlySet<number>>>;
   canManageInstance(
@@ -160,13 +164,40 @@ export class ConnectorConfigurationService {
   }
 
   async getInstance(actorUserId: number, instanceId: string): Promise<ConnectorInstance> {
+    return this.#publicInstance(await this.#managedInstance(actorUserId, instanceId));
+  }
+
+  async connectionDetails(
+    actorUserId: number,
+    instanceId: string
+  ): Promise<ConnectorConnectionDetails> {
+    const item = await this.#managedInstance(actorUserId, instanceId);
+    const manifest = this.#requiredManifest(item);
+    const fields = activeFields(manifest, item.config);
+    const proxies: Record<string, string> = {};
+    // Names and aliases are package-defined. Only the active schema and binding together
+    // authorize projecting a proxy; never expose the rest of the stored configuration.
+    for (const { type, field } of Object.values(manifest.credentials ?? {})) {
+      if (type !== 'SOCKS5_URL' || !fields.has(field)) continue;
+      const definition = fieldFor(manifest, field, item.config);
+      if (!definition?.writeOnly || definition.format !== 'socks5-url') continue;
+      const value = item.config[field];
+      if (value === undefined) continue;
+      const proxy = modelSocks5UrlSchema.safeParse(value);
+      if (!proxy.success) throw new Error('CONNECTOR_CONFIG_STORED_INVALID');
+      proxies[field] = proxy.data;
+    }
+    return { revision: item.revision, proxies };
+  }
+
+  async #managedInstance(actorUserId: number, instanceId: string): Promise<StoredConnector> {
     const instance = await this.#byId(instanceId);
     if (
       !instance ||
       !(await this.options.access.canManageInstance(actorUserId, instanceId, instance.ownership))
     )
       throw new Error('CONNECTOR_INSTANCE_NOT_FOUND');
-    return this.#publicInstance(instance);
+    return instance;
   }
 
   async create(
@@ -265,7 +296,6 @@ export class ConnectorConfigurationService {
       if (current.upload) {
         if (input.expectedVersion !== manifest.version)
           throw new Error('CONNECTOR_REVISION_CONFLICT');
-        if (input.defaultEnabled) throw new Error('CONNECTOR_CONFIG_INVALID');
         if (input.trustVersion)
           await connection.execute('UPDATE connector_uploads SET trusted=1 WHERE instance_id=?', [
             instanceId
@@ -491,7 +521,8 @@ export class ConnectorConfigurationService {
         personal &&
         (target === undefined ||
           !(personalTarget ??= await this.options.access.isPersonalTarget(userId, target)));
-      if (defaultsOnly && manifest.scripts?.length) continue;
+      // Uploaded code and resources belong on the owner's own targets, even for Skill-only ZIPs.
+      if (defaultsOnly && (item.upload || manifest.scripts?.length)) continue;
       const workspaceOverride = defaultsOnly ? null : stored.workspaceOverride;
       const nodeOverride = defaultsOnly ? null : stored.nodeOverride;
       if (scene === undefined && !defaultsOnly)
@@ -653,7 +684,7 @@ export class ConnectorConfigurationService {
     if (!manifest.scenes.includes(input.scene)) throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     if (
       item.ownership.ownerType === 'PERSONAL' &&
-      manifest.scripts?.length &&
+      (item.upload || manifest.scripts?.length) &&
       !(await this.options.access.isPersonalTarget(input.userId, input))
     )
       throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
@@ -698,9 +729,8 @@ export class ConnectorConfigurationService {
     const notDistributed =
       item.upload && (!item.enabled || !item.upload.trusted || !requested.effectiveEnabled);
     return {
-      ...(item.upload
-        ? { custom: true, name: item.upload.manifest.name, sourceId: item.upload.sourceId }
-        : {}),
+      name: this.#requiredManifest(item).name,
+      ...(item.upload ? { custom: true, sourceId: item.upload.sourceId } : {}),
       instanceId: item.id,
       packageId: item.packageId,
       ownership: item.ownership,

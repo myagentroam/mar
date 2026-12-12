@@ -1,13 +1,15 @@
 ---
 title: Before You Deploy
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-12
 ---
 
 # Before You Deploy
 
-Choose your installation first. With the [npm Quick Start](npm-quick-start.md), you do not need to deploy Docker or MySQL yourself, or manually register the local Node. Access is local by default; configure your own HTTP/HTTPS remote entry point when needed. It does not configure models or external Agents for you.
+Choose an installation path first: use [npm Quick Start](npm-quick-start.md) for a quick setup on one machine, or Docker Compose/separate deployment when you want to manage the database, Server, and network entry point yourself. Quick Start prepares a local Node by default but does not configure models or external Agents. You must configure any remote HTTP/HTTPS entry point yourself.
 
 The checklist below covers Docker Compose or a separately managed Server/MySQL installation. Quick Start has different component preparation and UUID requirements; follow its dedicated guide. Remote access still requires a secure network entry point.
+
+Formal deployments require a valid real host UUID in both Community and Enterprise states. Containers must mount `/sys/class/dmi/id/product_uuid` read-only at `/license-host/product_uuid`; the source must exist. Native formal deployments may use `MAR_LICENSE_HOST_PATH` to select the real UUID file. For Linux Quick Start, use `/etc/machine-id` and the [administrator APIs](../administration/license.md#administrator-apis-for-linux-quick-start) for activation. Windows Quick Start is Community only.
 
 ## Requirements
 
@@ -30,5 +32,3 @@ The checklist below covers Docker Compose or a separately managed Server/MySQL i
 If an Agent works in an interactive shell but not as a service, the service account likely has a different home directory or `PATH`. Follow [Install and Register a Node](../deployment/node-installation.md).
 
 Next: [Deploy Server and Web](server-installation.md).
-
-Formal deployments require a valid real host UUID in both Community and Enterprise states. Containers must mount `/sys/class/dmi/id/product_uuid` read-only at `/license-host/product_uuid`; the source must exist. Native formal deployments may use `MAR_LICENSE_HOST_PATH` to select the real UUID file. The [npm Quick Start](npm-quick-start.md) does not require a UUID and cannot be activated.

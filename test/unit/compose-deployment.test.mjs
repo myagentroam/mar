@@ -47,13 +47,30 @@ test('unified Server serves Web directly while preserving the site port', async 
 });
 
 test('Server installation and image do not bundle a Node execution domain', async () => {
-  const [manifest, dockerfile] = await Promise.all([
-    readFile(resolve(root, 'mar-server/package.json'), 'utf8').then(JSON.parse),
-    readFile(resolve(root, 'Dockerfile'), 'utf8')
-  ]);
-  assert.equal(manifest.dependencies['@myagentroam/node'], undefined);
+  // Built-in connectors use Agent types at build time, not as a runtime dependency.
+  for (const directory of [
+    'mar-server',
+    'ee/server',
+    'packages/server-core',
+    'packages/connectors',
+    'packages/protocol'
+  ]) {
+    const manifest = JSON.parse(await readFile(resolve(root, directory, 'package.json'), 'utf8'));
+    for (const name of ['@myagentroam/node', '@myagentroam/agent', '@myagentroam/marctl']) {
+      assert.equal(manifest.dependencies?.[name], undefined, `${directory} depends on ${name}`);
+      assert.equal(
+        manifest.optionalDependencies?.[name],
+        undefined,
+        `${directory} optionally installs ${name}`
+      );
+    }
+  }
+  const dockerfile = await readFile(resolve(root, 'Dockerfile'), 'utf8');
   assert.doesNotMatch(dockerfile, /bubblewrap|install-deps.*chromium|installWebBrowser/u);
-  assert.doesNotMatch(dockerfile, /COPY (?:mar-node|mar-agent|packages\/marctl)/u);
+  assert.doesNotMatch(dockerfile, /^[ \t]*COPY[ \t]+.*\b(?:mar-node|packages\/marctl)\b/imu);
+  const runtime = dockerfile.split(/^FROM .* AS server$/mu)[1];
+  assert.ok(runtime, 'The final Server runtime stage must exist');
+  assert.doesNotMatch(runtime, /\bmar-agent\b|@myagentroam\/(?:agent|node|marctl)\b/u);
 });
 
 test('Server runtime image includes the Git clients required by Skill repositories', async () => {

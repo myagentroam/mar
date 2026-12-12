@@ -1,27 +1,29 @@
 ---
 title: Workspace Terminals
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-12
 ---
 
 # Workspace Terminals
 
 Terminal is not shown by default. Choose **+ → Terminal** in the side pane or press `Ctrl+Shift+Backquote` (`Command+Shift+Backquote` on macOS). The shortcut switches between Terminal and the previous view. On mobile, returning to the conversation does not end a terminal session.
 
-Open Terminal to start a shell on the selected Node, normally with the Workspace as its working directory. The process runs with the Node service account and receives the authorized secret snapshot created at startup.
+Terminal starts a shell on the selected Node, normally in the Workspace directory. It runs as the Node service account and receives the authorized environment-secret snapshot available when it starts.
 
 Opening Terminal creates a session if none is open. Use the plus button inside Terminal to open another. Switching side-pane tabs, changing Workspaces, or briefly reconnecting the Console does not end a session. Closing an inner tab ends only that session; closing the last one also removes the outer Terminal tab. Closing the outer Terminal tab ends all terminal sessions opened by this page for that Workspace. Reopening Terminal starts a new session. Restarting Node ends all terminals.
 
-A new browser page gets its own terminal when you first open Terminal; it does not take over another page's terminal. A read-only attachment can observe output but cannot type. Never use Terminal as a way to bypass Workspace, host, or organizational policy.
+Each browser page creates its own terminal; it cannot take over another page's writable terminal. Only the account that created a running terminal can list, view, attach to (even read-only), or close it through MyAgentRoam. Sharing a Workspace does not share its terminals. This is not operating-system process isolation.
 
-When a local direct connection between the browser and Node is available, Node-level and Workspace-level Terminals use it after authorization; otherwise they use the Server relay. Disconnections trigger an automatic fallback or retry with output replay from the last received sequence. No transport selection is needed. The Server continues to authorize and renew direct attachments, while the Node validates Terminal input and write permission. Reconnection stops if access is revoked or the Terminal has ended.
+When a local direct connection between the browser and Node is available, Node-level and Workspace-level Terminals use it after authorization; otherwise they use the Server relay. Disconnections trigger an automatic fallback or retry with output replay from the last received sequence. No transport selection is needed. The Server continues to authorize and renew direct attachments, while the Node validates Terminal input and write permission. Reconnection stops if authorization expires or the terminal has ended. Loss of access does not itself terminate the process running on the Node.
 
 On desktop, selecting terminal text does not copy it automatically. Right-click, or touch and hold if the browser sends a context menu request, to open Copy (available when text is selected), Paste, and Clear. Right-click does not send a mouse press to terminal applications. Clear removes displayed output and scrollback while keeping the current cursor line, without sending a shell command or ending the process. If Vim or another application enables mouse mode, hold Shift (Windows/Linux) or Option (macOS) while dragging to select terminal text for copying. Clipboard access may require browser permission. HTTP(S) URLs in terminal output are underlined on hover. Hold `Ctrl` and click, or `Command` and click on macOS, to open a URL in a new browser tab. A normal click does not navigate; local paths and other protocols are not detected.
 
-The limit is 10 terminals per Node and 5 per Workspace. Mobile browsers may restrict background work and keyboard behavior; use a desktop for long-running operations. In MyAgentRoam, only the account that created a running terminal can list it, attach to it (even read-only), or close it. Sharing a Workspace does not share its terminals. This restriction is not OS-level process isolation. Commands can read the authorized [environment secrets](../concepts/secrets.md) injected when the terminal starts. Do not share secrets, environment output, or screenshots that contain secrets.
+The limit is 10 terminals per Node and 5 per Workspace. Mobile browsers may restrict background work and keyboard behavior; use a desktop for long-running operations. Commands can read the authorized [environment secrets](../concepts/secrets.md) injected when the terminal starts. Do not share secrets, environment output, or screenshots that contain secrets.
 
-If a terminal cannot open, check capacity, the Node connection, authorization, and whether the service account can start its shell. If output stops, wait for reconnection; if Node restarted or access changed, create a new terminal. See [Terminal Troubleshooting](../troubleshooting/terminal.md).
+If a terminal cannot open, check capacity, the Node connection, authorization, and whether the service account can start its shell. If output stops, wait for reconnection. If the session expires or access changes, the process may still be running on the Node. If you cannot recover the original terminal, verify the command's result through an authorized method before deciding whether to retry in a new terminal. A Node restart ends its terminals. See [Terminal Troubleshooting](../troubleshooting/terminal.md).
 
-## Personal Git identity and credentials
+<a id="personal-git-identity-and-credentials"></a>
+
+## Git identity and credentials
 
 Open **Settings → Git configuration** to set a complete Git remote address or an SSH-host rule plus a commit name and email for each credential. Set or clear the identity fields together; they are used with that credential. Add HTTPS tokens/passwords or SSH private keys. SSH private keys may use OpenSSH or PEM format; only encrypted keys need an unlock passphrase. The form validates only when saving, so complete addresses and private keys can be pasted first. Secrets cannot be read back after saving. Leave a secret blank while editing to keep it; select the passphrase removal option to clear a stored passphrase.
 

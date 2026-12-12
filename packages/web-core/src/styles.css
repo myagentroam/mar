@@ -234,6 +234,21 @@ pre {
   display: none;
 }
 
+@media (min-width: 768px) {
+  /* Keep body overflow local instead of propagating it to the viewport. Only the
+     active workbench owns the viewport; gates and standalone pages scroll separately. */
+  html.console-ui:has(> body > #app > .console-shell:not(.console-shell--gate)) {
+    overflow: clip;
+  }
+
+  html.console-ui > body:has(> #app > .console-shell:not(.console-shell--gate)) {
+    position: relative;
+    height: 100dvh;
+    min-height: 0;
+    overflow: clip;
+  }
+}
+
 @media (max-width: 767px) {
   .mar-management-page {
     padding: 12px;

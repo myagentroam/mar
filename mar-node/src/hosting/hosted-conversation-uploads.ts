@@ -19,6 +19,8 @@ import type {
   HostedConversationStore
 } from './hosted-conversation-store.js';
 
+const UPLOAD_IDLE_MS = 60 * 60_000;
+
 interface UploadRequest {
   readonly data: unknown;
   readonly userId: number;
@@ -27,6 +29,12 @@ interface UploadOptions {
   readonly store: HostedConversationStore;
   readonly request: (raw: unknown) => UploadRequest;
   readonly requireWritableConversation: (userId: number, id: string) => HostedConversationManifest;
+  readonly withExpiryLease: (
+    conversationId: string,
+    uploadId: string,
+    stillDue: () => boolean,
+    remove: () => Promise<void>
+  ) => Promise<void>;
   readonly loadTemplateVersion: (
     versionId: string,
     templateId: string
@@ -37,7 +45,7 @@ interface ActiveUpload {
   readonly uploadId: string;
   readonly conversationId: string;
   readonly userId: number;
-  readonly clientRequestId: string;
+  readonly requestKey: string;
   readonly name: string;
   readonly mimeType: string;
   readonly size: number;
@@ -45,10 +53,11 @@ interface ActiveUpload {
   readonly targetPath: string;
   receivedBytes: number;
   status: 'UPLOADING' | 'COMPLETED' | 'CANCELLED';
+  idleTimer?: NodeJS.Timeout;
   file?: ConversationFileProjection;
 }
 
-/** Owns Hosted upload admission, name reservations and temporary files. */
+/** Owns Hosted upload admission, idle expiry, name reservations and temporary files. */
 export class HostedConversationUploads {
   private readonly uploads = new Map<string, ActiveUpload>();
   private readonly uploadsByRequest = new Map<string, string>();
@@ -69,6 +78,7 @@ export class HostedConversationUploads {
     await Promise.allSettled(
       [...this.uploads.values()].map(async (upload) => {
         if (upload.status === 'UPLOADING') {
+          clearTimeout(upload.idleTimer);
           upload.status = 'CANCELLED';
           await rm(upload.temporaryPath, { force: true });
         }
@@ -160,7 +170,7 @@ export class HostedConversationUploads {
       uploadId,
       conversationId: conversation.id,
       userId: payload.userId,
-      clientRequestId: input.clientRequestId,
+      requestKey,
       name,
       mimeType: input.mimeType,
       size: input.size,
@@ -171,7 +181,29 @@ export class HostedConversationUploads {
     };
     this.uploads.set(uploadId, upload);
     this.uploadsByRequest.set(requestKey, uploadId);
+    this.scheduleExpiry(upload);
     return { upload: hostedConversationUploadSchema.parse(uploadProjection(upload)) };
+  }
+
+  /** Only a body writer renews staging. Status reads and unused stream grants do not. */
+  private scheduleExpiry(upload: ActiveUpload): void {
+    clearTimeout(upload.idleTimer);
+    const timer = setTimeout(() => {
+      const { conversationId, uploadId } = upload;
+      // The writer may have renewed, committed or cancelled staging while expiry waited.
+      const stillDue = () => upload.idleTimer === timer && upload.status === 'UPLOADING';
+      void this.options
+        .withExpiryLease(conversationId, uploadId, stillDue, async () => {
+          await rm(upload.temporaryPath, { force: true });
+          this.uploads.delete(uploadId);
+          this.uploadsByRequest.delete(upload.requestKey);
+          this.releaseUploadName(conversationId, upload.name);
+        })
+        .catch(() => {
+          if (stillDue()) this.scheduleExpiry(upload);
+        });
+    }, UPLOAD_IDLE_MS);
+    upload.idleTimer = timer.unref();
   }
 
   /** Runs under the Hosted per-upload writer lease. FIN accepts the body, not the file. */
@@ -183,6 +215,7 @@ export class HostedConversationUploads {
     signal.throwIfAborted();
     await assertUploadTemporaryFile(upload.temporaryPath, upload.receivedBytes);
     const handle = await open(upload.temporaryPath, 'r+');
+    clearTimeout(upload.idleTimer);
     try {
       await receiveFileUpload(
         stream,
@@ -194,6 +227,7 @@ export class HostedConversationUploads {
         signal
       );
     } finally {
+      this.scheduleExpiry(upload);
       await handle.close();
     }
   }
@@ -275,20 +309,24 @@ export class HostedConversationUploads {
         updatedAt: createdAt
       };
       upload.file = await this.options.store.registerFile(payload.userId, file);
-      upload.status = 'COMPLETED';
-      this.releaseUploadName(upload.conversationId, upload.name);
+    } catch (error) {
+      await rename(upload.targetPath, upload.temporaryPath).catch(() => undefined);
+      throw error;
+    }
+    upload.status = 'COMPLETED';
+    clearTimeout(upload.idleTimer);
+    this.releaseUploadName(upload.conversationId, upload.name);
+    try {
       this.options.publish(upload.conversationId, {
         conversationId: upload.conversationId,
         kind: 'files',
         files: this.options.store.listFiles(payload.userId, upload.conversationId),
         error: null
       });
-      return { upload: hostedConversationUploadSchema.parse(uploadProjection(upload)) };
-    } catch (error) {
-      await rename(upload.targetPath, upload.temporaryPath).catch(() => undefined);
-      this.releaseUploadName(upload.conversationId, upload.name);
-      throw error;
+    } catch {
+      // Best-effort Watch delivery cannot roll a registered file back into staging.
     }
+    return { upload: hostedConversationUploadSchema.parse(uploadProjection(upload)) };
   }
 
   async cancelUpload(raw: unknown): Promise<unknown> {
@@ -296,9 +334,12 @@ export class HostedConversationUploads {
     const input = hostedConversationUploadControlInputSchema.parse(payload.data);
     const upload = this.requireUpload(payload.userId, input.conversationId, input.uploadId);
     if (upload.status === 'COMPLETED') throw new Error('HOSTED_CONVERSATION_UPLOAD_STATE_INVALID');
-    upload.status = 'CANCELLED';
-    await rm(upload.temporaryPath, { force: true });
-    this.releaseUploadName(upload.conversationId, upload.name);
+    if (upload.status === 'UPLOADING') {
+      await rm(upload.temporaryPath, { force: true });
+      clearTimeout(upload.idleTimer);
+      upload.status = 'CANCELLED';
+      this.releaseUploadName(upload.conversationId, upload.name);
+    }
     return { upload: hostedConversationUploadSchema.parse(uploadProjection(upload)) };
   }
 
@@ -329,6 +370,7 @@ export class HostedConversationUploads {
     for (const upload of this.uploads.values()) {
       if (upload.userId !== userId || upload.conversationId !== conversationId) continue;
       if (upload.status === 'UPLOADING') {
+        clearTimeout(upload.idleTimer);
         upload.status = 'CANCELLED';
         await rm(upload.temporaryPath, { force: true }).catch(() => undefined);
         this.releaseUploadName(upload.conversationId, upload.name);

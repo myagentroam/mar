@@ -1,6 +1,6 @@
 ---
 title: 端口、配置目录与数据位置
-lastUpdated: 2026-11-24
+lastUpdated: 2026-12-12
 ---
 
 # 端口、配置目录与数据位置
@@ -9,14 +9,17 @@ lastUpdated: 2026-11-24
 | --------------- | ----------------------------- | -------------------------------------------------------------------------------- |
 | Server 容器端口 | 容器 `5190`，宿主机端口可配置 | 同时提供 Web、API、WebSocket 和健康检查；支持直接 HTTP；HTTPS 由外部基础设施提供 |
 | MySQL 主机映射  | `13006`                       | Compose 默认映射到主机；应限制访问，不能直接对公网开放                           |
-| Node 直连       | UDP `49152-49215`             | 文件、Git 与终端仅允许 Browser 局域网来源，不对公网开放                          |
-| Node 配置       | 自定义私有 JSON               | 通过 `--config` 或 `MAR_NODE_CONFIG` 指定                                        |
-| Server 数据     | `MAR_DATA_DIR`，默认 `./data` | Skill 位于 `skills/`，日志位于 `logs/`                                           |
-| Node 数据       | 配置旁目录或 `dataDirectory`  | SQLite 位于根目录，日志位于 `logs/`                                              |
-| Agent 配置目录  | Node 服务账号自己的用户目录   | 外部 Agent 的配置与历史按各自规则管理；MAR Server 模型凭据另存于 Server          |
+| 节点直连        | UDP `49152-49215`             | 文件、Git 与终端仅允许浏览器局域网来源，不对公网开放                             |
+| 节点配置        | 自定义私有 JSON               | 通过 `--config` 或 `MAR_NODE_CONFIG` 指定                                        |
+| Server 数据     | `MAR_DATA_DIR`，默认 `./data` | 技能位于 `skills/`，日志位于 `logs/`                                             |
+| 节点数据        | 配置旁目录或 `dataDirectory`  | SQLite 位于根目录，日志位于 `logs/`                                              |
+| 工作区路径      | `allowedRoots` 下已登记路径   | 授权访问；可用节点直连或 Server 中继                                             |
+| Agent 配置目录  | 节点服务账号自己的用户目录    | 外部 Agent 的配置与历史按各自规则管理；MAR Server 模型凭据另存于 Server          |
 
-路径必须以 Node 服务账号的视角确认。Linux systemd、Windows 任务计划和 macOS launchd 经常因为用户目录或 `PATH` 不同而找不到 Agent 或历史。
+授权的普通工作区文件、Git 和终端数据可通过浏览器局域网直连或 Server 中继访问；直连不改变授权。终端正文只实时传输，Server 不会将其保存为对话记录，也不会向浏览器提供节点或 Agent 凭据。
 
-Node 直连端口范围可通过私有 JSON 中的 `directTransfer.udpPortRangeBegin` 和 `directTransfer.udpPortRangeEnd` 调整；两项必须同时设置，范围最多包含 256 个非特权端口。每个 Node 进程从范围中取得一个端口，并通过 ICE UDP Mux 复用它。同主机多个 Node 可以共享默认池并分别选择空闲端口，也可以配置互不重叠的范围；需要固定端口时把起止值设为相同值。修改后重启 Node，并同步更新仅限局域网来源的主机防火墙规则。
+路径和权限应以节点服务账号的视角确认。Linux systemd、Windows 任务计划和 macOS launchd 使用的用户目录或 `PATH` 可能不同于交互式终端，因此 Agent 或历史可能不可见。
 
-Server 和 Node 日志按天或单文件达到 100 MiB 时滚动，仅保留最近 7 天；标准输出仍保留同样的结构化日志，供 Docker、systemd 或任务计划采集。
+节点直连默认使用 UDP `49152-49215`。要修改范围，在节点私有 JSON 中同时设置 `directTransfer.udpPortRangeBegin` 和 `directTransfer.udpPortRangeEnd`；使用 `1024..65535` 内的端口，范围最多 256 个端口。每个节点进程选取一个端口供该进程的连接复用。多个节点可共享默认池，也可配置互不重叠的范围；固定端口时将起止值设为同一端口。修改后重启节点，并将主机防火墙限制为实际浏览器所在的局域网来源；不要向公网开放。
+
+Server 和节点日志按天或单文件达到 100 MiB 时滚动，仅保留最近 7 天；标准输出仍保留同样的结构化日志，供 Docker、systemd 或任务计划采集。

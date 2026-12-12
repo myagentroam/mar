@@ -465,6 +465,16 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         expect(created.statusCode, created.body).toBe(201);
         expect(created.body).not.toMatch(/test-asr|test-tts|socks5:/u);
         const item = created.json().instance;
+        const connection = await app.inject({
+          method: 'GET',
+          url: `/api/connectors/instances/${item.id}/connection`,
+          headers: admin.headers
+        });
+        expect(connection.headers['cache-control']).toContain('no-store');
+        expect(connection.json()).toEqual({
+          revision: item.revision,
+          proxies: { socks5Url: voice.proxy.url }
+        });
         const runVoice = async (phase: 'synthesize' | 'disabled') => {
           modelServer.voicePhase = phase;
           const message = await app.inject({
@@ -485,11 +495,16 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
           expect(message.statusCode, message.body).toBe(202);
           await expectRunReleased(app, admin.headers.cookie, nodeId, message.json().run.id);
           expect(modelServer.toolResult()).toContain('voice-ok-' + phase);
+          if (phase === 'synthesize') {
+            expect(modelServer.toolResult()).toContain('defaultVoice');
+            expect(modelServer.toolResult()).toContain('cedar');
+          }
         };
         await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
         await runVoice('synthesize');
-        expect(voice.calls).toEqual(['asr', 'tts']);
+        expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
         expect(voice.proxy.destinations).toEqual([
+          { host: 'api.openai.com', port: 443 },
           { host: 'api.openai.com', port: 443 },
           { host: 'api.openai.com', port: 443 }
         ]);
@@ -505,7 +520,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         });
         expect(changed.statusCode, changed.body).toBe(200);
         await runVoice('disabled');
-        expect(voice.calls).toEqual(['asr', 'tts']);
+        expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
       }
     } finally {
       await voice?.close();
@@ -607,7 +622,7 @@ class ImageToolAnthropicServer {
         if (output === undefined) {
           const command =
             phase === 'synthesize'
-              ? 'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"; mar-voice-asr --input source.wav --output transcript.txt && mar-voice-tts --input transcript.txt --output out.wav'
+              ? 'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"; mar-voice-asr --input source.wav --output transcript.txt && mar-voice-tts --input transcript.txt --output custom.wav --voice marin && mar-voice-tts --input transcript.txt --output out.wav && mar-voice-tts --list-voices'
               : '! command -v mar-voice-asr && ! command -v mar-voice-tts && test -z "$NODE_CONNECTOR_ENDPOINT"';
           return sendTools(response, this.#nextId(), [
             {
@@ -1151,7 +1166,17 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
           }
         }
       };
-      await writeFile(join(directory, 'connector.json'), JSON.stringify(manifest));
+      const uploadManifest =
+        id === 'hosted-zip'
+          ? {
+              ...manifest,
+              scenes: ['RUN', 'HOSTED'],
+              credentials: undefined,
+              configSchema: undefined,
+              scripts: [{ name: id, file: script, credentials: [] }]
+            }
+          : manifest;
+      await writeFile(join(directory, 'connector.json'), JSON.stringify(uploadManifest));
       await writeFile(join(directory, script), `#!/bin/sh\necho hello-${version}\n`);
       const path = join(directory, `${id}-${version}.zip`);
       await executeFile(
@@ -1424,25 +1449,202 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     const access = connectorAccess(database, resources, credentials);
     const grants = new ResourceGrantService(database, authorization, credentials);
     const publisher = new ConnectorUploadService(pool, access);
+    const community = new ConnectorUploadService(
+      pool,
+      connectorAccess(database, resources, credentials, async () => true)
+    );
+    const configuration = new ConnectorConfigurationService(database, { catalog: [], access });
+    const otherNode = 'zip-member-node';
+    await pool.execute(`INSERT INTO nodes(id,owner_type,owner_user_id,registered_address,metadata,created_at,updated_at)
+      VALUES ('zip-member-node','PERSONAL',2,'test','{}',1,1)`);
+    const distributed = async (
+      target: string,
+      packageId: string,
+      version: string,
+      expected: boolean,
+      distribution = publisher
+    ) => {
+      const listed = (await distribution.packages(target)).some(
+        (p) => p.id === packageId && p.version === version
+      );
+      const downloadable = (await distribution.archive(target, packageId, version)) !== undefined;
+      expect({ listed, downloadable }).toEqual({ listed: expected, downloadable: expected });
+    };
+    // This package has neither saved credentials nor target overrides. Only its default activates it.
+    const activate = await app.inject({
+      method: 'PATCH',
+      url: publicOnly,
+      headers: bearer,
+      payload: {
+        expectedRevision: 2,
+        expectedVersion: '1.1.0',
+        configVersion: 1,
+        enabled: true,
+        defaultEnabled: true
+      }
+    });
+    expect(activate.statusCode, activate.body).toBe(200);
+    expect(activate.json().instance).toMatchObject({ defaultEnabled: true, enabled: true });
+    await distributed(nodeId, second.packageId, '1.1.0', true);
+    await distributed(nodeId, second.packageId, '1.1.0', true, community);
+    await distributed(otherNode, second.packageId, '1.1.0', false);
+    await sync.syncNow();
+    await (await sync.acquire(second.packageId, '1.1.0')).release();
+    await publisher.publish(1, await archive('world', '1.2.0'), second.instanceId);
+    expect(await configuration.getInstance(1, second.instanceId)).toMatchObject({
+      defaultEnabled: true,
+      requiresTrust: true
+    });
+    await distributed(nodeId, second.packageId, '1.2.0', false);
+    await configuration.update(1, second.instanceId, {
+      expectedRevision: 3,
+      expectedVersion: '1.2.0',
+      configVersion: 1,
+      trustVersion: true
+    });
+    await distributed(nodeId, second.packageId, '1.2.0', true);
+    const off = await configuration.putOverride(
+      1,
+      second.instanceId,
+      { nodeId },
+      { mode: 'OFF', expectedVersion: '1.2.0', expectedRevision: null }
+    );
+    await distributed(nodeId, second.packageId, '1.2.0', false);
+    const target = { nodeId, workspaceId: workspace };
+    const local = await configuration.putOverride(1, second.instanceId, target, {
+      mode: 'ON',
+      expectedVersion: '1.2.0',
+      expectedRevision: null
+    });
+    await distributed(nodeId, second.packageId, '1.2.0', true);
+    await configuration.putOverride(1, second.instanceId, target, {
+      mode: 'OFF',
+      expectedVersion: '1.2.0',
+      expectedRevision: local.revision
+    });
+    await distributed(nodeId, second.packageId, '1.2.0', false);
+    await configuration.putOverride(
+      1,
+      second.instanceId,
+      { nodeId },
+      { mode: 'INHERIT', expectedVersion: '1.2.0', expectedRevision: off.revision }
+    );
+    await distributed(nodeId, second.packageId, '1.2.0', true);
+    expect(
+      (await configuration.getOverrides(1, target)).find(
+        (item) => item.instanceId === second.instanceId
+      )
+    ).toMatchObject({
+      source: 'WORKSPACE',
+      effectiveEnabled: false,
+      syncStatus: 'NOT_DISTRIBUTED'
+    });
+    await configuration.update(1, second.instanceId, {
+      expectedRevision: 4,
+      expectedVersion: '1.2.0',
+      configVersion: 1,
+      enabled: false
+    });
+    await distributed(nodeId, second.packageId, '1.2.0', false);
     const owner = { ownerType: 'ORGANIZATION' as const, ownerOrganizationId: 1 };
     const v1 = await archive('hello', '1.0.0');
     await expect(publisher.publish(2, v1, owner)).rejects.toThrow(/RBAC_/u);
     const team = await publisher.publish(1, v1, owner);
     expect(team.packageId).not.toBe(first.packageId);
     const teamId = team.instanceId;
+    await configuration.update(1, teamId, { ...update, defaultEnabled: true });
+    await distributed(otherNode, team.packageId, '1.0.0', false);
     const grant = await grants.createGrant(1, 'CONNECTOR', teamId, null, {
       targetType: 'USER',
       targetUserId: 2
     });
     expect(await resources.canUseConnector(2, teamId, owner)).toBe(true);
+    await distributed(otherNode, team.packageId, '1.0.0', true);
+    await distributed(otherNode, team.packageId, '1.0.0', false, community);
+    await pool.execute('UPDATE users SET enabled=0 WHERE id=2');
+    await distributed(otherNode, team.packageId, '1.0.0', false);
+    await pool.execute('UPDATE users SET enabled=1 WHERE id=2');
+    await distributed(nodeId, team.packageId, '1.0.0', false);
+    // A connector grant alone does not entitle an unrelated shared Node. A workspace-only
+    // grant can inherit the default, but must respect that workspace's explicit OFF.
+    await pool.execute(
+      "INSERT INTO nodes(id,owner_type,owner_organization_id,registered_address,metadata,created_at,updated_at) VALUES ('shared-zip','ORGANIZATION',1,'test','{}',1,1)"
+    );
+    await pool.execute(
+      "INSERT INTO workspaces(workspace_id,display_name,node_id,owner_type,owner_organization_id,registered_at) VALUES ('shared-ws','Shared','shared-zip','ORGANIZATION',1,1)"
+    );
+    await distributed('shared-zip', team.packageId, '1.0.0', false);
+    const workspaceGrant = await grants.createGrant(1, 'WORKSPACE', 'shared-zip', 'shared-ws', {
+      targetType: 'ORGANIZATION',
+      targetOrganizationId: 1
+    });
+    await distributed('shared-zip', team.packageId, '1.0.0', true);
+    await pool.execute(
+      "INSERT INTO connector_workspace_overrides(instance_id,node_id,workspace_id,mode,revision,updated_at) VALUES (?,'shared-zip','shared-ws','OFF','r1',1)",
+      [teamId]
+    );
+    await distributed('shared-zip', team.packageId, '1.0.0', false);
+    await grants.removeGrant(1, workspaceGrant);
+    // A hosted user can use a published connector without access to the source workspace.
+    const hosted = await publisher.publish(1, await archive('hosted-zip', '1.0.0'), owner);
+    await configuration.update(1, hosted.instanceId, {
+      expectedRevision: 1,
+      expectedVersion: '1.0.0',
+      configVersion: 1,
+      enabled: true,
+      defaultEnabled: true
+    });
+    await grants.createGrant(1, 'CONNECTOR', hosted.instanceId, null, {
+      targetType: 'USER',
+      targetUserId: 2
+    });
+    await pool.execute(`INSERT INTO conversation_templates
+      (id,source_node_id,source_workspace_id,name,normalized_name,description,draft_revision,draft_config,created_by_user_id,updated_by_user_id,created_at,updated_at)
+      VALUES ('zip-template','shared-zip','shared-ws','ZIP','zip','Fixture',1,JSON_OBJECT(),1,1,1,1)`);
+    const templateGrant = await grants.createGrant(1, 'TEMPLATE', 'zip-template', null, {
+      targetType: 'ORGANIZATION',
+      targetOrganizationId: 1
+    });
+    expect(await resources.canUseWorkspace(2, 'shared-zip', 'shared-ws')).toBe(false);
+    expect(await resources.canUseTemplate(2, 'zip-template')).toBe(true);
+    await distributed('shared-zip', hosted.packageId, '1.0.0', false);
+    await pool.execute(`INSERT INTO conversation_template_versions
+      (id,template_id,version_number,draft_revision,status,content_hash,manifest_hash,file_count,total_bytes,host_policy_version,published_by_user_id,published_at)
+      VALUES ('zip-version','zip-template',1,1,'AVAILABLE',REPEAT('a',64),REPEAT('b',64),1,1,1,1,1)`);
+    await pool.execute(
+      `INSERT INTO conversation_template_publish_jobs
+      (id,template_id,source_node_id,source_workspace_id,draft_revision,stage,status,version_id,requested_by_user_id,created_at,updated_at,connector_ids)
+      VALUES ('zip-job','zip-template','shared-zip','shared-ws',1,'REGISTERED','SUCCEEDED','zip-version',1,1,1,JSON_ARRAY(?))`,
+      [hosted.instanceId]
+    );
+    await distributed('shared-zip', hosted.packageId, '1.0.0', false);
+    await pool.execute(
+      "UPDATE conversation_templates SET current_version_id='zip-version' WHERE id='zip-template'"
+    );
+    await distributed('shared-zip', hosted.packageId, '1.0.0', true);
+    await pool.execute(
+      "INSERT INTO connector_workspace_overrides(instance_id,node_id,workspace_id,mode,revision,updated_at) VALUES (?,'shared-zip','shared-ws','OFF','r2',1)",
+      [hosted.instanceId]
+    );
+    await distributed('shared-zip', hosted.packageId, '1.0.0', false);
+    await pool.execute(
+      "DELETE FROM connector_workspace_overrides WHERE instance_id=? AND workspace_id='shared-ws'",
+      [hosted.instanceId]
+    );
+    await grants.removeGrant(1, templateGrant);
+    await distributed('shared-zip', hosted.packageId, '1.0.0', false);
     const teamV2 = await archive('hello', '1.1.0');
     await expect(publisher.publish(2, teamV2, teamId)).rejects.toThrow(
       'CONNECTOR_INSTANCE_NOT_FOUND'
     );
     expect((await publisher.publish(1, teamV2, teamId)).instanceId).toBe(teamId);
     expect(await resources.canUseConnector(2, teamId, owner)).toBe(true);
+    await distributed(otherNode, team.packageId, '1.1.0', false);
+    await configuration.update(1, teamId, trust);
+    await distributed(otherNode, team.packageId, '1.1.0', true);
     await grants.removeGrant(1, grant);
     expect(await resources.canUseConnector(2, teamId, owner)).toBe(false);
+    await distributed(otherNode, team.packageId, '1.1.0', false);
     const migration = CORE_MYSQL_MIGRATIONS.find((m) => m.version === 53)!;
     const connection = await pool.getConnection();
     try {

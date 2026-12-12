@@ -436,6 +436,41 @@ describe('Node Conversation Segment', () => {
     }
   });
 
+  it('groups a send that opens a later Turn with its work even when history starts there', () => {
+    const source = serializeComposerTag('mar_session_origin', {
+      sessionId: 'sender',
+      name: 'Peer',
+      relation: 'other',
+      sendId: crypto.randomUUID()
+    });
+    const [native] = projectMarAgentHistory({ id: 'session-1' } as NodeAgentSession, [
+      {
+        kind: 'user',
+        sessionId: 'session-1',
+        executionId: 'later',
+        turnId: 'later-turn',
+        sequence: 42,
+        timestamp: new Date(1000).toISOString(),
+        text: `${source}\nReview complete`
+      }
+    ]);
+    const work = { ...item('tool', 'tool_call'), turnId: native!.id, runId: null };
+    const [message, tool] = conversationSegments({
+      ...native!,
+      items: [...native!.items, work]
+    })[0]!.items;
+    expect(message?.id).toBe(native!.userItemId);
+    expect(message?.processGroup).toEqual({ id: expect.any(String), isStart: true });
+    expect(tool?.processGroup).toEqual({ id: message?.processGroup?.id });
+    const live = turn('runtime', ['user_message', 'tool_call']);
+    live.items[0]!.payload.text = `${source}\nReview complete`;
+    const liveItems = conversationSegments({ ...live, userItemId: live.items[0]!.id })[0]!.items;
+    expect(liveItems.map((entry) => entry.processGroup)).toEqual([
+      message?.processGroup,
+      tool?.processGroup
+    ]);
+  });
+
   it('projects cross-session messages into work without changing reply Segment boundaries', () => {
     const base = turn('collaboration', [
       'tool_call',

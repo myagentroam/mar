@@ -98,21 +98,16 @@ export const modelManagementEnUS = {
       'I reviewed version {value0} and trust it to use the saved configuration and enabled targets.',
     connectorTrustNeeded: 'Review new version',
     connectorUnavailable: 'Unavailable',
-    connectorCustomHint:
-      'Only enable trusted scripts. They run with workspace access and may read credentials available in this execution. Turn them on explicitly for a Node or workspace.',
-    connectorSwitchHint:
-      'Disallowing use blocks every target. With the default off, a target can still enable the connector.',
     connectorShadowed: 'Shadowed',
-    connectorOverridden: 'Overridden',
     connectorObjectId: 'Object ID',
     connectorName: 'Connector',
     connectorOwnership: 'Connector ownership',
     connectorOwnershipHint:
       'Personal connectors are available only to you; organization connectors can be shared with authorized users or organizations.',
-    connectorEnabled: 'Allowed',
-    connectorAllowed: 'Allow use',
     connectorDefaultEnabled: 'Enabled by default',
     connectorEdit: 'Edit connector',
+    connectorRefreshRequired:
+      'The connector configuration changed. Refresh the list and edit it again.',
     connectorDetails: 'Connector details',
     connectorKeepSecret: 'Leave blank to keep the saved value',
     connectorCredentialSelect: 'Select a registered Codex OAuth credential',
@@ -136,11 +131,7 @@ export const modelManagementEnUS = {
     connectorEffective: 'Effective',
     connectorSyncStatus: 'Node sync',
     connectorAdministrativelyDisabled: 'Instance disabled',
-    connectorSource: {
-      DEFAULT: 'Instance default',
-      NODE: 'Node setting',
-      WORKSPACE: 'Workspace setting'
-    },
+    connectorActivation: 'Activation',
     connectorSourceId: 'Source ID',
     connectorSync: {
       NOT_DISTRIBUTED: 'Not distributed to this target',
@@ -150,7 +141,7 @@ export const modelManagementEnUS = {
       INCOMPATIBLE: 'Incompatible',
       OFFLINE: 'Offline'
     },
-    connectorMode: { INHERIT: 'Inherit', ON: 'On', OFF: 'Off' },
+    connectorMode: { INHERIT: 'Default', ON: 'On', OFF: 'Off' },
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: 'Authentication',
     imageGenerationProxyConfigured: 'Configured',
@@ -447,7 +438,7 @@ export const modelManagementEnUS = {
       credentialId: 'Codex OAuth credential',
       codexCredential: 'Codex OAuth credential',
       model: 'Model ID',
-      voice: 'Voice',
+      voice: 'Default voice',
       apiKey: 'API key',
       socks5Url: 'SOCKS5 proxy'
     },

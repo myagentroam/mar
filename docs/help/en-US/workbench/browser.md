@@ -1,15 +1,15 @@
 ---
-title: Use the Workspace browser
-lastUpdated: 2026-11-29
+title: Use the Workspace Browser
+lastUpdated: 2026-12-12
 ---
 
-# Use the Workspace browser
+# Use the Workspace Browser
 
-In Work mode, open the side pane, then select **+ → Browser** at the end of its tab strip. Pages run in Chromium on the Node that hosts the Workspace, not on the device running the Console. Browser data for your account is kept separately for each Workspace.
+In **Work**, open the side pane and select **+ → Browser**. Pages run in Chromium on the Node hosting the Workspace, not on your device. Browser profiles are separate by account and Workspace. Multiple connected windows using the same account and Workspace share the same pages and tabs.
 
 ## Let MAR Agent use the browser
 
-**Browser Use** is on by default under **Settings → Browser**. Web checks normally run in the Node’s isolated Chromium without using your sign-ins. Ask MAR Agent to load `mar-browser-use` for a web check. The bundled `playwright-cli` command also works with the optional Playwright CLI skill; no separate CLI installation is required. Continue to run existing Playwright test suites with your project’s test commands.
+**Browser Use** is on by default under **Settings → Browser**. It lets MAR Agent use the Workspace’s shared browser, including its sign-in state. Routine web checks normally use isolated Chromium without your sign-ins. If the Agent needs you to sign in, do so directly in the MAR browser, then ask it to continue. Turning Browser Use off disconnects the Agent but leaves your tabs open.
 
 If a task needs your current page, an existing sign-in, or an interactive login, the Agent can use Playwright in this Workspace’s shared browser. The Agent can open the sign-in page for you. Sign in directly in the MAR browser, then tell the Agent to continue. You can leave the side pane or keep using the same page alongside the Agent. A brief message shows recent Agent activity without blocking your input. Turning Browser Use off disconnects the Agent without closing your tabs.
 
@@ -41,7 +41,7 @@ The reference goes into the current workspace's main session [composer](composer
 
 ## Choose where links open
 
-Under **Personal settings → Browser**, choose where public and local links open independently. By default, public URLs in Workspace conversations and terminals open externally, Node loopback URLs open in MAR, and authorized Workspace HTML file links open an Aside preview. Ctrl-click (⌘-click on macOS) reverses the destination. These preferences are stored per account in the current Console browser. They do not apply to the address bar or links inside webpages.
+Under **Personal settings → Browser**, choose independently where public and local links open. By default, public URLs from conversations and terminals open externally, Node loopback URLs open in MAR, and Workspace HTML links open in the side pane. Ctrl-click (⌘-click on macOS) reverses the destination. Preferences are stored per account in this Console browser; they do not affect the address bar or links inside webpages.
 
 ## Sign-in, browsing data, and history
 
@@ -53,4 +53,4 @@ Choose **More → Clear browser cache** to open the current browser's clear-data
 
 Choose **More → Browsing history** to see pages grouped by date. Type a title or URL to search, or choose **Filter by date**. Open a result in a new MAR tab or use its menu to remove it. To delete multiple entries, select rows or choose **Select all on this page**, then choose **Delete selected**. Confirming removes all visits to the selected URLs from this profile.
 
-In **More → Browser settings**, set your account's **Cache cleanup interval** to 1–60 days (default: 30). Your saved setting takes effect the next time you open the Workspace browser. Automatic cleanup affects only the HTTP cache, not website sign-ins, history, or downloads. Use **Work** in the main navigation to return to the Workbench.
+In **More → Browser settings**, set your account's **Cache cleanup interval** to 1–60 days (default: 30). Your saved setting takes effect the next time you open the Workspace browser. Automatic cleanup affects only the HTTP cache, not website sign-ins, history, or downloads. Use **Work** in the main navigation to return to the workbench.

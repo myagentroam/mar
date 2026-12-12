@@ -1,20 +1,26 @@
 ---
 title: Audit Events and Export
-lastUpdated: 2026-10-31
+lastUpdated: 2026-12-12
 ---
 
 # Audit Events and Export
 
-Enterprise audit records are available to authorized administrators in **Admin → Audit Log**. ADMIN can query all events; ORG_ADMIN is restricted to the managed organization subtree, and MEMBER has no audit entry. They cover authentication and management actions, plus accepted user input in organization-shared sessions. Filter by time, event type, outcome, actor, or resource, then open an event for permitted context and error details. An authorized detail can show the plaintext input accepted by a regular Workspace session on an organization-shared Node.
+In Enterprise Edition, open **Admin → Audit Log** to check who changed a resource, when it happened, whether the action succeeded, and which request ID to use for troubleshooting.
 
-Use page numbers on desktop. On mobile, more events load automatically near the list bottom; if loading fails, retry in place.
+## Before you export
 
-Audit records organization-resource writes, controls and execution, including configuration, resource grants, ordinary Workspace session controls, file/Git changes, and writable terminal open. One terminal open produces a single event; authorization, attach and close phases are not recorded separately. Accepted first and follow-up user messages in ordinary organization Workspace sessions are available only in authorized details. Reads, previews, downloads, exports, Watch and heartbeats are not audited. Hosted conversations and personal internal resources are excluded; personal registration, removal and revocation that affect Server registration or identity trust are retained.
+An `ADMIN` can query all events, an `ORG_ADMIN` can query their managed organization and descendants, and a `MEMBER` has no audit access. **Narrow the filters before exporting.** CSV files may contain account, network, and resource identifiers. Store them securely and open them with a trusted tool.
 
-Lists and details use **Business: Action**, such as `Node: Rename` and `Session: Send message`, with 24-hour timestamps in your local time zone. Details show actors and named targets, organizations, Nodes, Workspaces, Sessions, and grant recipients as **name / ID**. Missing names fall back to the original ID; current names are not substituted for historical snapshots. Request, operation, Run, and QueueItem IDs remain available for troubleshooting.
+## Find and export events
 
-Events include structured identifiers and friendly target-name snapshots with safe before/after changes, not HTTP request paths. Audit collection is asynchronous and best effort: failures, overload, disconnects or restarts may lose events, without delaying, rejecting or rolling back normal operations. Missing events are not recovered. Agent replies, file/terminal contents, passwords, cookies, OAuth tokens and secrets are never collected.
+1. The page defaults to the last 30 days. Filter by local time, actor, event, result, or resource; widen the time range to find older events. On desktop, use the page numbers. On mobile, scroll to the bottom for more entries and retry there if loading fails.
+2. Open a record to check the action, outcome, and target. Labels follow the pattern **Business: Action**, such as **Node: Rename**. Names reflect the time of the event. If a name is missing, use the ID. Match request, operation, run, or queue item IDs to related events.
+3. If you need a copy, export the filtered CSV and confirm the time and resource scope. Export neutralizes spreadsheet formula prefixes, but don't forward files to untrusted locations.
 
-Lists, default CSV exports, browser persistence, logs, and metadata never include message text. Only an ADMIN or an ORG_ADMIN who manages the target organization's subtree can read it in one event detail; MEMBER has no audit access. CSV export follows the current user's visibility and active filters. Store exports in a controlled location because they may contain account, network, and resource identifiers.
+## What the log covers
 
-Retention defaults to 180 days and administrators can configure 1–3650 days. CSV export neutralizes spreadsheet formula prefixes, but use a trusted tool and avoid forwarding exports to untrusted locations.
+The log covers authentication, organization resource settings and grants, ordinary Workspace session controls, file changes, and Git changes. Opening a writable terminal creates one event. It doesn't show which commands ran.
+
+**Authorized administrators can read accepted user messages from ordinary Workspaces on organization-shared Nodes** in individual event details, including first and follow-up messages. Message text isn't included in lists or default CSV exports. The audit log excludes Agent replies, file and terminal contents, passwords, cookies, OAuth tokens, and secrets.
+
+For missing events, check your permissions, time zone, and retention period. The default is 180 days. Administrators can set 1–3650 days in system configuration. Reads, previews, downloads, exports, hosted conversations, and actions within personal resources aren't audited. Registrations, removals, and revocations affecting registration or identity trust may still be recorded. Failures, overload, disconnections, or restarts can leave gaps that aren't backfilled. **A missing record doesn't prove an action never occurred.**

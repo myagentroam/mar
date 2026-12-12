@@ -1,33 +1,33 @@
 ---
-title: 接入第一台 Node
-lastUpdated: 2026-11-18
+title: 接入第一台节点
+lastUpdated: 2026-12-12
 ---
 
-# 接入第一台 Node
+<a id="接入第一台-node"></a>
 
-目标是在一台实际存放工作区并运行 Agent 的主机上注册 Node。
+# 接入第一台节点
 
-Server 不包含 Node 执行器。即使 Node 与 Server 位于同一主机，也需要独立安装并注册 Node；托管对话另有 Linux 和 Bubblewrap 前提。
+使用 Docker Compose 部署或要接入其他工作主机时，请按本页操作。单独运行 Server 不能执行工作区任务。使用 [npm 快速开始](npm-quick-start.md)时，请先检查已自动准备的本机节点，**不要重复注册**。托管对话还需要具备 Bubblewrap 的 Linux 节点。
 
 ## 前置条件
 
 - 已可登录 MyAgentRoam。
-- 目标主机满足[部署前准备](prerequisites.md)中的 Node 条件。
-- 你有权创建 Node 注册密钥，并可在目标主机的 Node 服务账号下安装和运行程序。
+- 目标主机满足[部署前准备](prerequisites.md)中的节点条件。
+- 你有权创建节点注册密钥，并可在目标主机的节点服务账号下安装和运行程序。
 
 ## 步骤
 
-1. 右键点击左侧工作区树的空白处，选择“注册节点”；也可以打开“管理 → 节点管理”，点击“注册节点”。填写节点名称和归属后创建注册密钥。创建成功会关闭表单并打开独立确认弹窗，显示注册密钥、使用说明和部署指引；关闭前请复制并保存注册密钥，再按照部署说明在目标设备上完成节点注册。
+1. 在左侧工作区树空白处右键选择“注册节点”，或前往“管理 → 节点管理”选择同名操作。填写节点名称和归属后创建注册密钥。成功后会出现单独的确认窗口；关闭前复制并安全保存密钥，再按部署指引在目标主机使用。密钥只能使用一次，不要发给 Agent 或提交到 Git。
 2. 在目标主机安装 `@myagentroam/node`，写入私有配置文件。
 3. 以前台方式执行 `mar-node run --config <配置文件>`。
-4. 回到“节点”页，确认该 Node 显示在线；再到“管理 → 节点管理”打开详情，确认“支持 Agent”与本机实际安装一致。验证完成后再设置 systemd 或任务计划自启动。
+4. 回到“节点”页确认节点在线，再到“管理 → 节点管理”打开详情，核对平台、Node.js 版本和支持的 Agent。前台验证成功后，再配置 systemd、任务计划或 launchd 自启动。
 
-**成功标志：** 节点详情显示正确的平台、Node.js 版本和支持的 Agents。
+**成功标志：** 节点详情显示正确的平台、Node.js 版本和支持的 Agent。
 
 ## 失败排查
 
-- 注册密钥只能使用一次；失败后请重新创建注册密钥。
-- Node 离线时先检查 `serverUrl`、本机时间、出站 HTTP/WS 或 HTTPS/WSS 和服务日志。
-- Agent 未出现时，先在 Node 实际运行账号下检查安装、`PATH` 和登录状态。
+- 注册中断：先[确认是否已登记](../troubleshooting/node-offline.md)。只有在尚未登记且原密钥失效时，才创建新密钥重试。
+- 节点离线：检查 `serverUrl`、系统时间、到 Server 的出站 HTTP/WS 或 HTTPS/WSS，以及节点服务日志。
+- Agent 未出现：使用实际运行节点的服务账号检查 Agent 安装、`PATH` 和登录状态。
 
-下一步：[安装与注册 Node](../deployment/node-installation.md)提供完整 Linux/Windows/macOS 指引；随后[登记 Workspace](register-workspace.md)。
+下一步：[安装并注册节点](../deployment/node-installation.md)提供完整 Linux/Windows/macOS 指引；随后[登记工作区](register-workspace.md)。

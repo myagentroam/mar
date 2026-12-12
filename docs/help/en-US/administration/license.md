@@ -1,21 +1,23 @@
 ---
 title: Community and Enterprise Licenses
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-12
 ---
 
 # Community and Enterprise Licenses
 
-Community Edition provides the default single-user experience without a limit on registered Nodes. An Enterprise license enables organizations, additional users, resource sharing, SSO, and audit management.
+New deployments start in Community, managed by the fixed `admin` account, with no limit on registered Nodes. A valid Enterprise License bound to the Server host enables organizations, roles, resource sharing, SSO, and enterprise audit. A License activates features; it does not replace user or resource authorization.
 
 The fixed Community administrator can also manage deployment settings under **Admin → System Configuration** without an Enterprise license. Configuring audit retention does not grant access to audit queries or exports. A frozen Enterprise license still blocks system configuration changes.
 
 For formal deployments, a System Administrator opens **Admin → System Information**, copies the request code, and sends it privately to the issuer. Paste the complete returned License document into **License Authorization**, import it, and verify enterprise name and expiry before creating enterprise resources. Linux Quick Start uses the administrator APIs below instead of displaying activation controls.
 
-An expired or frozen license restricts enterprise management writes while preserving configured resources and normal work according to the displayed state. Import a valid replacement to restore management. Treat request codes and License documents as administrative data and do not publish them.
+An expired or invalid License enters the frozen state. Existing configured sign-ins, Node reconnections, registered Workspaces, Agent sessions, files, Git, terminals, hosted conversations, and audit remain available. Management writes for users, organizations, roles, resource ownership and sharing, SSO, Node or Workspace registration, and system settings are blocked. Import a valid License to restore management. Keep request codes and License documents private.
 
 Formal deployments use the same program and image set; activation does not replace the installation. Both formal license states require the real host UUID; containers must mount it read-only, and startup fails if it is unavailable or invalid. License capabilities do not replace user and resource authorization.
 
 ## Administrator APIs for Linux Quick Start
+
+This procedure is for **Linux Quick Start only**. The Windows package stays in Community Edition. For a Docker or native Server deployment, use **System Information** as described above. Keep request codes and license documents private.
 
 On Linux, [npm Quick Start](../getting-started/npm-quick-start.md) defaults to Community and binds licenses to `/etc/machine-id`; npm and pnpm installations behave identically. System Information displays the actual license state without automatically requesting a code or showing import controls. After signing in as an administrator and completing the initial password confirmation, use these APIs on the same Server:
 

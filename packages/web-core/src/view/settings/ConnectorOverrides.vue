@@ -103,10 +103,6 @@ function statusLabel(status: ConnectorOverride['syncStatus']): string {
   return translate(`marAgentModels.connectorSync.${status}`);
 }
 
-function sourceLabel(source: ConnectorOverride['source']): string {
-  return translate(`marAgentModels.connectorSource.${source}`);
-}
-
 function ownershipLabel(ownership: ConnectorOverride['ownership']): string {
   return ownership.ownerType === 'PERSONAL'
     ? translate('marAgentModels.connectorOwnerPersonal')
@@ -114,11 +110,16 @@ function ownershipLabel(ownership: ConnectorOverride['ownership']): string {
         value0: ownership.ownerOrganizationId
       });
 }
-function rowLabel(row: ConnectorOverride): string {
-  const name =
-    row.custom && row.name && row.sourceId ? `${row.name} · ${row.sourceId}` : row.packageId;
-  return `${name} · ${ownershipLabel(row.ownership)}`;
-}
+// Sort by the visible name. Keep source and ownership available for disambiguating instances.
+const displayRows = computed(() =>
+  rows.value.map((row) => {
+    const name = !row.name ? row.packageId : row.custom ? row.name : translate(row.name);
+    const identity = [row.custom && row.sourceId, ownershipLabel(row.ownership)]
+      .filter(Boolean)
+      .join(' · ');
+    return { ...row, displayName: name, identity };
+  })
+);
 </script>
 
 <template>
@@ -129,44 +130,41 @@ function rowLabel(row: ConnectorOverride): string {
         translate('marAgentModels.refresh')
       }}</MarButton>
     </header>
-    <MarTable :data="rows" row-key="instanceId" :aria-busy="loading">
+    <MarTable :data="displayRows" row-key="instanceId" :aria-busy="loading">
       <template v-if="loading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span
       ></template>
       <MarTableColumn
-        min-width="170"
-        prop="packageId"
+        min-width="150"
+        prop="displayName"
         sortable
         :label="translate('marAgentModels.connectorName')"
       >
-        <template #default="{ row }">{{ rowLabel(row) }}</template>
+        <template #default="{ row }"
+          ><span v-tooltip="{ content: row.identity, touch: true }">{{
+            row.displayName
+          }}</span></template
+        >
       </MarTableColumn>
-      <MarTableColumn min-width="145" :label="translate('marAgentModels.connectorEffective')">
+      <MarTableColumn min-width="124" :label="translate('marAgentModels.connectorEffective')">
         <template #default="{ row }">
           <MarTag :type="effectiveStatus(row) === 'enabled' ? 'success' : 'info'" effect="plain">{{
             translate('marAgentModels.' + effectiveStatus(row))
           }}</MarTag>
-          <div>
-            {{ sourceLabel(row.source)
-            }}<template v-if="row.mode !== 'INHERIT'">
-              · {{ translate('marAgentModels.connectorOverridden') }}</template
-            >
-          </div>
         </template>
       </MarTableColumn>
       <MarTableColumn min-width="150" :label="translate('marAgentModels.connectorSyncStatus')">
         <template #default="{ row }"
           ><MarTag type="info" effect="plain">{{ statusLabel(row.syncStatus) }}</MarTag>
-          <div>{{ row.installedVersion ?? '—' }} → {{ row.targetVersion }}</div></template
-        >
+        </template>
       </MarTableColumn>
-      <MarTableColumn min-width="124" :label="translate('marAgentModels.actions')">
+      <MarTableColumn min-width="124" :label="translate('marAgentModels.connectorActivation')">
         <template #default="{ row }">
           <MarSelect
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
-            :aria-label="rowLabel(row)"
+            :aria-label="`${row.displayName} · ${row.identity}`"
             :model-value="row.mode"
             :disabled="!writable || !row.enabled || saving.has(row.instanceId)"
             @update:model-value="setMode(row, $event)"

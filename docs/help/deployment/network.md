@@ -1,26 +1,30 @@
 ---
 title: 网络、TLS 与 WebSocket
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-12
 ---
 
 # 网络、TLS 与 WebSocket
 
-Server 支持外部 HTTP/HTTPS 访问，WebSocket 对应使用 WS/WSS，不按公网、内网或回环地址额外设限。`MAR_PUBLIC_ORIGIN` 必须与浏览器实际访问的协议、主机和端口完全一致。[npm Quick Start](../getting-started/npm-quick-start.md#远程访问)默认回环监听，也支持通过环境变量配置对外入口。
+让浏览器、节点和 Server 使用正确的连接路径，再按需要开放端口。`MAR_PUBLIC_ORIGIN` 必须与浏览器实际访问的协议、主机和端口完全一致。Server 可通过 HTTP/HTTPS 对外访问，WebSocket 分别使用 WS/WSS；[npm Quick Start](../getting-started/npm-quick-start.md#远程访问)默认只监听回环地址，也可通过环境变量配置外部入口。
 
 | 链路            | 方向                      | 要求                                     |
 | --------------- | ------------------------- | ---------------------------------------- |
 | 浏览器 → Server | 入站 HTTP/WS 或 HTTPS/WSS | 地址与 Origin 一致；HTTPS 时证书可信     |
-| Node → Server   | 出站 HTTP/WS 或 HTTPS/WSS | 不需要 Node 公网入站端口                 |
-| 浏览器 → Node   | 局域网 UDP                | 文件、Git 与终端直连，默认 `49152-49215` |
+| 节点 → Server   | 出站 HTTP/WS 或 HTTPS/WSS | 不需要节点公网入站端口                   |
+| 浏览器 → 节点   | 局域网 UDP                | 文件、Git 与终端直连，默认 `49152-49215` |
 | Server → MySQL  | 内网 TCP                  | MySQL 不对公网开放                       |
 
-Server 同一 HTTP listener 提供 Web、帮助、API 和 WebSocket；可以直接提供 HTTP，也可以由外部基础设施终止 TLS。使用反向代理时必须保留 WebSocket Upgrade，并对长连接设置合理超时。Web、API 和 WebSocket 应使用同一公开入口；不要让 HTTPS 页面连接明文 HTTP API 或 WS。Cookie 的 Secure 属性默认按公开入口协议选择，不必为 HTTP 额外关闭项目限制。HTTPS 可防止链路上的明文窃听和篡改，建议用于不可信网络。
+Server 由同一个 HTTP listener 提供 Web、帮助、API 和 WebSocket。可直接使用 HTTP，也可由反向代理终止 TLS；代理必须转发 WebSocket Upgrade，并为 Agent 运行等长连接设置足够的超时。页面、API 和 WebSocket 应使用同一公开入口；HTTPS 页面不能连接明文 HTTP API 或 WS。Cookie 的 `Secure` 属性按公开入口协议选择。不要缓存需鉴权的 API 响应或已升级的连接。HTTP 不加密传输，在不可信网络中建议使用 HTTPS。
 
-Node 不提供浏览器 HTTP API，也不应开放任何公网入站端口。普通 Workspace 的文件、Git 和终端可按能力与授权使用局域网直连；托管对话不使用该路径。启用时，Node 启动后从私有配置 `directTransfer.udpPortRangeBegin..udpPortRangeEnd` 指定的范围内取得一个 UDP 端口，并通过 ICE UDP Mux 复用该端口；默认范围为 `49152-49215`。防火墙只应允许实际 Browser 局域网来源访问对应范围，不得向公网放行。需要精确防火墙规则时可把起止值设为同一个固定端口；同主机多个 Node 应分别配置不同端口。端口不可达时可使用 Server 中继，不会因此导致 Node 离线；已经开始的传输仍可能失败，需要重试。
+节点只主动连接 Server，不提供浏览器 HTTP API，也不需要公网入站端口。普通工作区的文件、Git 和终端可在能力与授权允许时使用局域网直连；托管对话不走此路径。启用直连后，节点从私有配置 `directTransfer.udpPortRangeBegin..udpPortRangeEnd` 中选择一个 UDP 端口（默认 `49152-49215`），并通过 ICE UDP Mux 复用。防火墙仅允许浏览器所在局域网访问该范围，不能向公网开放。若需精确防火墙规则，将起止值设为同一固定端口；同一主机上的多个节点应使用不同端口。端口不可达时，连接可经 Server 中继，但已开始的传输仍可能失败，需要重试。
 
-**成功标志：** 登录后实时状态会更新，Node 在线，终端可以连接并在短暂断网后重连。
+**成功标志：** 登录后实时状态会更新，节点在线，终端可以连接并在短暂断网后重连。
 
-常见现象：502 先查代理上游和容器健康；登录/CSRF 拒绝先查 Origin；Node 反复离线先查其出站 DNS、证书与代理限制。下一步：[Node 注册失败或离线](../troubleshooting/node-offline.md)。
+连接失败时，先按现象排查：
+
+- **HTTP 502**：检查反向代理的上游地址、端口和 Server 容器健康状态。
+- **登录或 CSRF 校验失败**：核对 `MAR_PUBLIC_ORIGIN`、浏览器实际访问地址和代理转发的请求头。
+- **节点反复离线**：从节点主机检查 DNS 解析、系统时间、证书链、代理和防火墙出站规则。若浏览器也无法连接，在浏览器所在网络重复检查。详见[节点注册失败或离线](../troubleshooting/node-offline.md)。
 
 ## 浏览器能力
 

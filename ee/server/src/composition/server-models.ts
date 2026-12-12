@@ -20,6 +20,7 @@ export function composeServerModels(input: {
   readonly database: MysqlServerDatabase;
   readonly credentials: CodexCredentialService;
   readonly resources: ResourceAccessService;
+  readonly community: () => Promise<boolean>;
   readonly personalHostingAdmission: (userId: number) => Promise<boolean>;
   readonly nodeCapability: NodeControl['runtimeCredentialCapability'];
   readonly nodeCapabilities: NodeControl['nodeCapabilities'];
@@ -36,7 +37,7 @@ export function composeServerModels(input: {
     credentials,
     input.personalHostingAdmission
   );
-  const access = connectorAccess(database, resources, credentials);
+  const access = connectorAccess(database, resources, credentials, input.community);
   const uploads = new ConnectorUploadService(database.raw, access, now);
   const connectors = new ConnectorConfigurationService(database, {
     catalog: connectorCatalog.manifests,

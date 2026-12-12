@@ -1,10 +1,12 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { connectorArchiveSchema } from '@myagentroam/protocol';
 import { startSocks5Proxy, type CloseableServer } from './support/image-generation-servers.js';
@@ -25,16 +27,62 @@ const script = archive.files.find(({ path }) => path === command?.file);
 if (script === undefined) throw new Error('Speech Tools TTS script artifact is missing.');
 const bundlePath = join(bundleDirectory, 'mar-voice-tts.mjs');
 await writeFile(bundlePath, Buffer.from(script.content, 'base64'));
-const { makeWav, synthesize } = await import(pathToFileURL(bundlePath).href);
+const { makeWav, synthesize, parseArguments, selectVoice } = await import(
+  pathToFileURL(bundlePath).href
+);
 afterEach(async () => {
   for (const socket of sockets.splice(0))
     await new Promise<void>((resolve) => socket.close(() => resolve()));
   for (const server of servers.splice(0))
     await new Promise<void>((resolve) => server.close(() => resolve()));
-  await rm(bundleDirectory, { recursive: true, force: true });
 });
 
+afterAll(() => rm(bundleDirectory, { recursive: true, force: true }));
+
 describe('Speech Tools TTS bundled Realtime script', () => {
+  it('uses the instance default unless a supported voice is requested for this recording', () => {
+    const args = ['--input', 'in.txt', '--output', 'out.wav'];
+    expect(selectVoice('coral', parseArguments(args).voice)).toBe('coral');
+    for (const voice of ['cedar', 'marin']) {
+      expect(selectVoice('coral', parseArguments([...args, '--voice', voice]).voice)).toBe(voice);
+    }
+    expect(() => parseArguments([...args, '--voice', 'missing'])).toThrow(
+      'VOICE_TTS_ARGUMENT_INVALID'
+    );
+    expect(() => parseArguments([...args, '--voice', 'ash', '--voice', 'echo'])).toThrow(
+      'VOICE_TTS_ARGUMENT_INVALID'
+    );
+    expect(() => parseArguments(['--list-voices', ...args])).toThrow('VOICE_TTS_ARGUMENT_INVALID');
+    expect(() => selectVoice('missing')).toThrow('VOICE_TTS_CONFIG_INVALID');
+  });
+
+  it('lists the saved default and all manifest voices without requesting credentials', async () => {
+    const paths: string[] = [];
+    const endpoint = createServer((request, response) => {
+      paths.push(request.url ?? '');
+      response.writeHead(request.url === '/config' ? 200 : 403, {
+        'content-type': 'application/json'
+      });
+      response.end(JSON.stringify({ voice: 'sage', hasSocks5Url: true }));
+    });
+    servers.push(endpoint);
+    endpoint.listen(0, '127.0.0.1');
+    await once(endpoint, 'listening');
+    const address = endpoint.address();
+    if (!address || typeof address === 'string') throw new Error('Missing fixture port');
+    const { stdout } = await promisify(execFile)(process.execPath, [bundlePath, '--list-voices'], {
+      env: {
+        NODE_CONNECTOR_ENDPOINT: `http://127.0.0.1:${address.port}`,
+        NODE_CONNECTOR_MAR_VOICE_TTS_HANDLE: 'test-handle'
+      }
+    });
+    expect(paths).toEqual(['/config']);
+    expect(JSON.parse(stdout)).toEqual({
+      defaultVoice: 'sage',
+      voices: package_!.manifest.configSchema?.properties?.voice?.enum
+    });
+  });
+
   it('synthesizes one response and writes a valid PCM WAV header', async () => {
     let responseCreates = 0;
     const websocket = await startWebSocketServer((event, client) => {

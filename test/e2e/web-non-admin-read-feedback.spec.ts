@@ -1,8 +1,8 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { json, mockConsoleApi } from './support/web-console-api.js';
+import { startViteFixture } from './support/vite-fixture.js';
 
 const consoleRoot = resolve(import.meta.dirname, '../../mar-web-console');
 const webRequire = createRequire(resolve(consoleRoot, 'package.json'));
@@ -11,15 +11,16 @@ let closeConsole: () => Promise<void>;
 
 test.beforeAll(async () => {
   const { createServer } = await import(webRequire.resolve('vite'));
-  const server = await createServer({
-    root: consoleRoot,
-    cacheDir: resolve(consoleRoot, `../test/runs/read-feedback-vite-${randomUUID()}`),
-    server: { host: '127.0.0.1', port: 0, watch: null },
-    logLevel: 'error'
-  });
-  closeConsole = () => server.close();
-  await server.listen();
-  consoleUrl = server.resolvedUrls.local[0];
+  const fixture = await startViteFixture((cacheDir) =>
+    createServer({
+      root: consoleRoot,
+      cacheDir,
+      server: { host: '127.0.0.1', port: 0, watch: null },
+      logLevel: 'error'
+    })
+  );
+  closeConsole = fixture.close;
+  consoleUrl = fixture.url;
 });
 
 test.afterAll(async () => closeConsole?.());

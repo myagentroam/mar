@@ -441,7 +441,8 @@ describe('Session writer state cache', () => {
 
   it('bounds a long Code Mode recovery window without requiring model Compact', async () => {
     const { home, store, id, release } = await fixture();
-    await store.commitCodeModeState(id, set(-1), execution);
+    const helper = { key: 'helper', kind: 'function', value: 'x => x + 1' };
+    await store.commitCodeModeState(id, [...set(-1), { operation: 'set', ...helper }], execution);
     const large = 'x'.repeat(1024 * 1024);
     for (let index = 0; index < 16; index++)
       await store.append(id, { type: 'test.history', payload: { large } });
@@ -467,7 +468,7 @@ describe('Session writer state cache', () => {
       };
       return handle;
     });
-    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 15 }]);
+    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 15 }, helper]);
     expect(await bytesRead.promise).toBeLessThan(4096);
     expect(historyReadPaths().map((path) => path.split(/[\\/]/).at(-1))).toEqual([
       'events-000002.jsonl'

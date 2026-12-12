@@ -50,7 +50,7 @@ test('Public documentation requires no login and supports stable deep links', as
   await expect(page.getByRole('button', { name: '进入控制台' })).toBeVisible();
 
   await page.goto('/docs/deployment/node-installation');
-  await expect(page.getByRole('heading', { name: '安装与注册 Node' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '安装并注册节点' })).toBeVisible();
   await expect(page.locator('code').filter({ hasText: '>=22.13' }).first()).toBeVisible();
   await expect(page.getByRole('heading', { name: '前置条件' })).toBeVisible();
   const nodeInstallCommand = page.locator('pre').filter({
@@ -68,18 +68,20 @@ test('Public documentation requires no login and supports stable deep links', as
   );
 
   await page.goto('/docs/deployment/node-linux');
-  await expect(page.getByRole('heading', { name: 'Linux Node 与 systemd' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '在 Linux 上用 systemd 启动节点' })).toBeVisible();
   await expect(
     page.locator('pre').filter({ hasText: 's|^User=mar-node$|User=ubuntu|' })
   ).toBeVisible();
 
   await page.goto('/docs/deployment/node-windows');
-  await expect(page.getByRole('heading', { name: 'Windows Node 与任务计划' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: '在 Windows 上用任务计划启动节点' })
+  ).toBeVisible();
   await expect(page.getByText('Register-ScheduledTask', { exact: true })).toBeVisible();
 
   await page.goto('/docs/runners/opencode');
   await expect(page.getByRole('heading', { name: '安装、配置和使用 OpenCode' })).toBeVisible();
-  await expect(page.getByText('npm install -g opencode-ai', { exact: true })).toBeVisible();
+  await expect(page.getByText('npm install -g opencode-ai@1.18', { exact: true })).toBeVisible();
 
   await page.goto('/docs/runners/codex');
   await expect(page.getByRole('heading', { name: '安装、配置和使用 Codex' })).toBeVisible();
@@ -88,7 +90,7 @@ test('Public documentation requires no login and supports stable deep links', as
   await page.goto('/docs/runners/claude-code');
   await expect(page.getByRole('heading', { name: '安装、配置和使用 Claude Code' })).toBeVisible();
   await expect(
-    page.getByText('npm install -g @anthropic-ai/claude-code', { exact: true })
+    page.getByText('npm install -g @anthropic-ai/claude-code@2.1', { exact: true })
   ).toBeVisible();
 });
 

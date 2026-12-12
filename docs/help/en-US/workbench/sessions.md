@@ -5,6 +5,14 @@ lastUpdated: 2026-12-12
 
 # Create and Manage Sessions
 
+## Common tasks
+
+- **Start or continue work:** choose **New Session** or an existing session in the Workspace session list. A new session is created only after its first message is accepted. The list shows sessions you are authorized to view; available actions also depend on your current Workspace and Node permissions.
+- **Find a session:** search by title. On supported Nodes, search can also find sessions not yet loaded into the list. Search, pagination, and Main / Child Sessions categories remain within their stated list scope.
+- **Stop a run:** select **Stop** in the Composer of a running session. This requests that the current run stop; it does not delete the session or its history. Closing an Aside tab, switching Workspaces, or leaving the page does not stop the run.
+- **Delete a session:** select **Delete** from the session list's **More** menu. Deletion cannot be undone and also deletes every descendant session, but does not delete Workspace files. Running sessions cannot be deleted. Before confirming, check that you have selected the right session and no longer need its history.
+- **Clean up sessions in bulk:** use **Clean up sessions** to remove sessions by activity time. See [Clean up sessions](#clean-up-sessions) for its rules and exceptions.
+
 On Nodes that advertise grouping, **Main Sessions / Child Sessions** separates the session list and defaults to Main Sessions. Sessions with a parent relationship appear under Child Sessions; sessions without one appear under Main Sessions. Search and pagination stay within the selected group. Switching groups does not close the conversation or interrupt work. Each Workspace remembers its group for the current page only; reloading defaults to Main Sessions. A Node without grouping capability retains the mixed list.
 
 Group tabs show only their names and selected state, without running counts or unread badges. Clicking a tab only switches the list; it does not open a session. Individual session rows retain their running and unread indicators. Notifications, recent-session items, and Workspace tabs synchronize Main / Child Sessions when they open a target session.
@@ -39,13 +47,11 @@ When there is no session to restore, the main work area shows a new session draf
 
 The session list initially loads up to 30 sessions. Scrolling near the bottom automatically loads up to 30 more; search results continue in the same way. New sessions remain visible in the current list. A small ring marks the pending page. A failure preserves the loaded sessions and pauses automatic loading; select **Failed to load. Retry** at the bottom to continue. Retrying shows only the ring.
 
-An initial or earlier-history load failure does not trigger repeated automatic requests. Select **Failed to load. Retry** in the conversation to read again; loading and retrying show only a ring. The same failure does not also produce a popup. The retry control's supplementary hint retains available error codes, details, and request identifiers. Established realtime subscriptions have bounded recovery, and reconnecting the page rebuilds subscriptions. These read or subscription recoveries never rerun an Agent task.
+If the initial conversation or earlier history fails to load, already displayed messages remain. Select **Failed to load. Retry** to try again. The page does not repeatedly retry or show duplicate popups for the same failure. Reconnecting the page or its live updates restores reading only; it does not rerun an Agent task.
 
-A conversation turn can contain several collapsible **Work processes**. Public reasoning text, tool calls, and file operations appear in their actual order; Agent replies, approvals, and questions remain outside these groups. The active process opens by default and collapses when finished; your manual expansion or collapse takes precedence. Missing public reasoning does not create an empty card, and reasoning text is not an execution status. File details still open in the existing dialog.
+A turn can contain collapsible **Work processes**, showing public reasoning, tool calls, and file operations in order. Agent replies, approvals, and questions remain separate. The current process opens by default and collapses when finished; your manual choice is retained. Only reasoning the Agent makes public is shown. A short preview uses the latest available text; expand it to read more. Reasoning text is not a run status, and file details still open in their dialog.
 
-A reasoning preview appears above each process status row and in collapsed reasoning rows. It uses the latest valid public reasoning record within the corresponding scope, whether a summary or visible content, and extracts the first clause of its first non-empty line after removing leading heading or bold formatting. An older summary does not override later reasoning. Long previews use a single-line ellipsis according to the available width. Expand reasoning to read the full original text; a preview does not indicate execution status.
-
-Scroll upward to the top of the conversation to load earlier messages. Earlier content is inserted above the existing messages while preserving your current message and its position in the viewport, without jumping to the start of the new page. Continue scrolling upward to read the earlier messages. If the top history marker remains in the viewport after the initial load, one additional page loads automatically while preserving your reading position; this does not continue through the entire history. No load button appears while idle, and loading or retrying shows only a small ring. After a failure, select **Failed to load. Retry** without clearing the messages already loaded. Once all history is loaded, no loading control or beginning-of-conversation message appears. **Sending** means the message is being submitted, not that the Agent has started. Activity comes from Node; when no specific action is available, the display says **Running** without inventing a reasoning summary. Run duration uses its start and completion times, including waits and continuation within that Run. Missing reliable timestamps hide the duration; a new Run after a Node restart starts a new clock.
+Scroll to the top of the conversation to load earlier messages. They appear above while your current reading position is preserved. If the top marker is still visible after the initial load, at most one additional page loads automatically; history is not fetched continuously. A failed load does not clear displayed messages; select **Failed to load. Retry**. **Sending** means the message is being submitted, not that the Agent has started. Run status comes from Node; when no specific action is available, the page shows **Running**. Duration uses reliable Run start and end times, includes waits and continuation in that Run, and is omitted when timestamps are unavailable.
 
 Use the session list to reopen, rename, pin, reorder, or delete sessions. On supported Nodes, title search can find sessions in the current Workspace even if they have not been loaded into the list. Clear the search to restore the normal list. Search and pagination stay within the selected Workspace. Deleting a session also permanently deletes all of its child sessions at every level. This cannot be undone, but it does not delete Workspace files.
 
@@ -63,23 +69,29 @@ A new MAR Agent session uses the first message as a temporary title. The session
 
 ## Clean up sessions
 
-Choose **Clean up sessions** from the current Workspace session list's More menu, enter 1–365 days (30 by default), and confirm. Sessions whose activity predates the selected cutoff and sessions whose activity time is shown as `—` are included. When evaluated individually, pinned, running, queued, recovering after a restart, or currently viewed sessions are kept. If the scan finishes and the Agent is available but a session is not found, cleanup may remove its list entry regardless of its age. This removes only the list entry, not the contents of the session that was not found.
+**Cleanup permanently deletes matching sessions, not Workspace files.** Check parent sessions first. Deleting a parent also deletes every descendant, even if a child is recent, pinned, queued, or currently open. If a child is running or recovering after a restart, the parent is kept.
 
-Child sessions are evaluated by their own activity times. Deleting a parent also deletes all of its child sessions at every level, even if a child is recent, pinned, queued, or currently viewed. If any child is running or recovering after a restart, the parent is kept. Deleted child sessions are included in the totals.
+In the Workspace session list, select **More → Clean up sessions** and enter 1–365 days (30 by default). Before confirming, check which sessions qualify:
 
-Cleanup permanently deletes matching sessions and cannot be undone. It does not delete Workspace files. The dialog shows the actual deleted, skipped, and failed counts, including deletions by Agent.
+- Sessions with activity before the cutoff or an activity time of `—` qualify. Child sessions are also screened separately by their own activity times.
+- When considered individually, pinned, running, queued, recovering, or currently viewed sessions are kept.
+- If the scan finishes and the Agent is available but a session cannot be found, cleanup may remove its list entry regardless of age. This does not delete the missing session’s contents.
+
+After confirmation, the dialog shows deleted, skipped, and failed counts and a breakdown of deletions by Agent. The totals include children deleted with their parents.
 
 If cleanup stops early with sessions left to process, the dialog shows **Cleanup partially complete**. Unprocessed sessions do not count as failures. **Not processed** shows the remaining count when known. Cleanup does not continue in the background; you can run it again. An offline Node or unavailable result still produces an error.
 
 ## Share a work session
 
+**Sharing is not read-only.** Visitors do not need a Console account. They can see the entire history and future messages, use the session's Agent as you, send messages, upload attachments, reference files or skills, queue or insert messages, and interrupt tasks. Give the link and password only to people you trust.
+
 Choose **Share conversation** from a regular work session's More menu. Expiration is optional; leaving it blank creates a permanent link. Creation shows share text containing the link and a random six-digit password. Choose **Copy** to copy the entire text. Existing records appear below, newest first; you can copy the same complete share text at any time, open their links, or delete them. For older records without a recoverable password, enter the original password once when copying. After verification, future copies work directly; the original link and password remain unchanged.
 
 The header shows the session title and Workspace name. Visitors enter the password to open a standalone chat without a Console account. Access credentials, the anonymous visitor identity, and the name requested before the first message are saved in that browser and restored after refresh or reopening. The Participants panel lists the sharer first, followed by participants viewing any share link for the same session. Anonymous identity and name are shared across links in the same browser. Use the edit button beside your own visitor name to change it across open share pages. Canceling leaves the name unchanged and does not send a message. Visitor names match message authors and are never merged or hidden by Console sign-in; unnamed visitors appear anonymously. The fixed sharer entry shows the account nickname, falling back to the username. The sharer’s green dot appears only while they have a share page open and disappears when their last page closes. Display names do not grant authorization.
 
-Visitors see the original session's entire history and future messages. They use its Agent and settings as the sharer, including messages, attachments, file and skill references, queuing, insertion, and interruption. Concurrent control uses the same shared state and mutual exclusion as opening the session in multiple browsers. The share page hides the model, reasoning effort, access mode, and context usage and its tooltip. There is no input prediction or Workspace management area. File links still open read-only previews, including separate file windows and Markdown or HTML rendering. Read-only mode does not prevent HTML scripts from running. Only preview trusted files; see [HTML preview risks](files.md#steps).
+Everyone uses the same session, so one visitor’s actions can affect others. The share page hides the model, reasoning effort, access mode, and context usage and its tooltip. There is no input prediction or Workspace management area. File links still open read-only previews, including separate file windows and Markdown or HTML rendering. Read-only mode does not prevent HTML scripts from running. Only preview trusted files; see [HTML preview risks](files.md#steps).
 
-**Give the link and password only to people you trust.** Signing out as the sharer does not revoke a link; delete its record to stop access. Deletion or expiration immediately disables that link's chat pages and rejects further reads and messages, without stopping already accepted tasks or retracting content visitors have read. Other links and the original Console remain available.
+**Signing out does not revoke a link.** Delete its record to stop access. Deletion or expiration immediately disables that link's chat pages and rejects further reads and messages, without stopping already accepted tasks or retracting content visitors have read. Other links and the original Console remain available.
 
 ## Automatic continuation after orderly shutdown
 
@@ -94,6 +106,8 @@ Unexpected exits, forced kills, power loss, failed handoffs, other Agents, hoste
 The session list, Recent Sessions, and Quick Open open sessions in Main. Clicking a notification in the panel, a browser system notification, or an [unread Workspace tab](navigation.md) keeps an already selected Main session in place. If the session is open only in Aside and Aside can be shown, the jump activates it there without replacing your Main session. On desktop, a brief outline shows where it opened. If the session is not open or Aside cannot be shown, it opens in Main without closing any existing Aside tab. Explicit **Open in Main** and **Open in Aside** actions still use the pane you choose.
 
 Clicking the selected Workspace tree entry or jumping to an already open session does not explicitly refresh content or reset your reading position. Repeated selections also leave an in-progress load alone. Use the corresponding refresh action when you need updated data.
+
+<a id="scheduled-tasks"></a>
 
 ## Automations
 

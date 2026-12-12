@@ -1987,6 +1987,7 @@ test('Node details enable Usage only for official OAuth Runners and show normali
       overrides: [
         {
           instanceId: 'imagegen-personal',
+          name: 'connectors.imagegen.name',
           shadowed: true,
           packageId: 'imagegen',
           ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
@@ -2001,6 +2002,7 @@ test('Node details enable Usage only for official OAuth Runners and show normali
         },
         {
           instanceId: 'imagegen-organization',
+          name: 'connectors.imagegen.name',
           packageId: 'imagegen',
           ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 17 },
           enabled: true,
@@ -2028,10 +2030,17 @@ test('Node details enable Usage only for official OAuth Runners and show normali
     .getByRole('row')
     .filter({ has: page.getByRole('combobox') });
   await expect(connectorRows).toHaveCount(2);
-  await expect(connectorRows.nth(0)).toContainText('imagegen');
-  await expect(connectorRows.nth(0)).toContainText('已被覆盖');
-  await expect(connectorRows.nth(1)).toContainText('17');
-  await expect(connectorRows.nth(1)).toContainText('同步中');
+  await expect(connectorRows.nth(0).getByRole('cell')).toHaveText(
+    ['图片生成', '已被覆盖', '已就绪', '默认'],
+    { useInnerText: true }
+  );
+  await expect(connectorRows.nth(1).getByRole('cell')).toHaveText(
+    ['图片生成', '启用', '同步中', '开启'],
+    { useInnerText: true }
+  );
+  await expect(connectorRows.nth(1).getByRole('combobox')).toHaveAccessibleName(
+    '图片生成 · 组织 17'
+  );
   await expect(connectorRows.nth(1)).not.toContainText('多个开启来源');
   const usageButtons = details.getByRole('button', { name: '用量' });
   await expect(usageButtons).toHaveCount(2);

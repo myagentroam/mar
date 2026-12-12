@@ -1,11 +1,11 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 # Continue on Mobile
 
-Mobile Workbench keeps the current Agent conversation as the main Work surface. Selecting **Work** or **Chat** when that mode is not active switches modes and restores the existing content without opening a resource or history menu. If nothing is selected, the existing empty state is shown. Selecting the active **Work** entry toggles the Node → Workspace resource tree; selecting the active **Chat** entry toggles its history drawer. Admin and Settings retain their existing category-menu behavior.
+On mobile, **Work** keeps your current Agent conversation in view. Selecting **Work** or **Chat** when that mode is not active switches modes and restores the existing content without opening a resource or history menu. If nothing is selected, the existing empty state is shown. Selecting the active **Work** entry toggles the Node → Workspace resource tree; selecting the active **Chat** entry toggles its history drawer. Admin and Settings retain their existing category-menu behavior.
 
 In a work conversation, the title is on the left. The menu (which opens the session list), session tree, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 
@@ -23,6 +23,6 @@ The Composer stays above the on-screen keyboard. Enter inserts a newline; use th
 
 The auxiliary work surface covers the area below the top bar. Its back button or browser Back returns to the conversation without ending the terminal. Reopening preserves its terminal tabs. Explicitly close a terminal tab to stop it. All desktop authorization and Workspace boundaries still apply.
 
-After returning from the background or a network change, reopen the session and check its actual state; closing the page or backgrounding it does not automatically stop a run on Node. Confirm the target Node and Workspace before acting, and check the session's final status after opening a notification. Prefer desktop for destructive file operations and complex Diff review.
+After returning from the background or a network change, reopen the session and check its actual state. Closing the page or backgrounding it does not stop a run on Node; use **Stop** in the session Composer to stop the current run. Confirm the target Node and Workspace before acting, and check the session's final status after opening a notification. Prefer desktop for destructive file operations and complex Diff review.
 
 If a menu, drawer, or page remains unusable, refresh the current page once. If the problem persists, record the device and browser versions and see [Quick diagnosis](../troubleshooting/quick-diagnosis.md).

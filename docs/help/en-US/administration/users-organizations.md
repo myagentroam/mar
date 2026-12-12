@@ -1,15 +1,15 @@
 ---
 title: Manage Users, Organizations, and Roles
-lastUpdated: 2026-10-29
+lastUpdated: 2026-12-12
 ---
 
 # Manage Users, Organizations, and Roles
 
-The user list requests 20 entries per page from the Server; filters and sorting cover every user in your authorized scope. The organization tree is a complete hierarchical configuration and is shown without pagination.
+An active Enterprise License is required to manage organizations, users, and roles. Community provides only the fixed administrator and personal resources. The user list is paginated (20 per page) within your authorized scope; the full organization tree is shown. A visible management entry does not grant access to every organization or resource.
 
-Enterprise administrators first create the organization tree, then create users and assign each user to one organization. Choose Member, Organization Administrator, or System Administrator according to the required management scope. System administrators belong to the root organization.
+Create the organization tree first, then create users and assign each to one organization. Choose Member, Organization Administrator, or System Administrator for the required management scope. System administrators belong to the root organization.
 
-System administrators can click **Edit** for the fixed `admin` account in the user list to change its display name and email without interrupting its existing Workbench or Terminal connections. Its username, System Administrator role, and root organization cannot be changed. Recovery protection still prevents deletion, disabling, demotion, or removal of its local password; password reset remains unavailable in user management. To change its password, use that account's account security settings.
+System administrators can click **Edit** for the fixed `admin` account in the user list to change its display name and email without interrupting its existing console or terminal connections. Its username, System Administrator role, and root organization cannot be changed. Recovery protection still prevents deletion, disabling, demotion, or removal of its local password; password reset remains unavailable in user management. To change its password, use that account's account security settings.
 
 Assign Nodes and Workspaces to a person or organization. Only organization resources can be shared. Use resource access management to grant the narrowest required user, organization, or enterprise access.
 

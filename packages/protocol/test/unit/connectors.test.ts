@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   connectorCapabilitySchema,
+  connectorConnectionDetailsSchema,
   connectorPackagesResponseSchema,
   connectorCredentialRequestSchema,
   connectorPatchSchema,
@@ -19,6 +20,19 @@ const image = {
   credentialBindings: { apiKey: { type: 'API_KEY', ticket: 'signed' } }
 };
 describe('connector protocol', () => {
+  it('limits editor connection details to a revision and named SOCKS5 URLs', () => {
+    const details = { revision: 3, proxies: { outbound: 'socks5://example.test:1080' } };
+    expect(connectorConnectionDetailsSchema.parse(details)).toEqual(details);
+    expect(
+      connectorConnectionDetailsSchema.safeParse({ ...details, apiKey: 'hidden' }).success
+    ).toBe(false);
+    expect(
+      connectorConnectionDetailsSchema.safeParse({
+        revision: 3,
+        proxies: { outbound: 'https://example.test' }
+      }).success
+    ).toBe(false);
+  });
   it('preserves the source name without trusting arbitrary preparation fields', () => {
     const item = { ...image, sourceId: 'office' };
     expect(preparedExecutionSchema.parse({ connectors: [{ ...item, future: true }] })).toEqual({

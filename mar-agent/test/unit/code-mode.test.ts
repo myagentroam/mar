@@ -24,6 +24,7 @@ import {
   projectPermissionTool,
   projectResidentPermissionTool
 } from '../../src/tools/permissions.js';
+import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { WorkspacePathResolver } from '../../src/tools/shared/path-resolver.js';
 import {
   directLocalProcessExecutor,
@@ -365,7 +366,10 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('may omit fields from data');
     expect(description).toContain('registering one does not trigger a new model request');
     expect(description).toContain('JavaScript return values are not emitted as observations');
-    expect(description).toContain('get returns a JSON copy or undefined if the key is missing');
+    expect(description).toContain(
+      'get returns a JSON copy, a cell-local function, or undefined if the key is missing'
+    );
+    expect(description).toContain('restored from source without preserving closures');
     expect(description).toContain('cell.yield_control(): void');
     expect(description).not.toContain('await cell.yield_control()');
     expect(description).toContain('Tool execution errors reject');
@@ -529,6 +533,56 @@ describe('QuickJS Code Mode', () => {
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
     } finally {
       await runner.dispose();
+    }
+  });
+
+  it('calls stored functions immediately and as callbacks in a fresh cell without capturing locals', async () => {
+    const { home, workspace } = await fixture();
+    const store = await JsonlSessionStore.open(home);
+    const session = await store.createSession({ workspace });
+    const runner = new CodeModeTool(
+      new WorkspacePathResolver(workspace),
+      {},
+      directLocalProcessExecutor,
+      signalProcessTree
+    );
+    const run = async (code: string) => {
+      const input = context();
+      input.sessionId = session.id;
+      input.codeMode = {
+        ...input.codeMode!,
+        state: await store.readCodeModeState(session.id),
+        commitState: (mutations) =>
+          store.commitCodeModeState(session.id, mutations, {
+            executionId: 'execution',
+            turnId: 'turn'
+          })
+      };
+      return observedText(await runner.execute(code, input));
+    };
+    try {
+      expect(
+        await run(`
+        const local = 5;
+        state.set('scope', function scope() { return typeof local; });
+        state.set('read', async (value) => { return (await tools.read_value({ value })).content; });
+        observe.text([state.get('scope')(), await state.get('read')(1)]);
+      `)
+      ).toBe('["undefined","1"]');
+      await expect(
+        run(`state.set('read', () => 0); throw new Error('discard');`)
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
+      expect(
+        await run(`
+        const read = state.get('read');
+        observe.text(await Promise.all([2, 3].map(read)));
+        state.set('read', '() => 0');
+        observe.text([state.get('read'), state.delete('scope'), state.has('scope')]);
+      `)
+      ).toBe('["2","3"]\n["() => 0",true,false]');
+    } finally {
+      await runner.dispose();
+      await store.close();
     }
   });
 

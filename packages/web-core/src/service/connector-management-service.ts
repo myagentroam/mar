@@ -1,4 +1,5 @@
 import {
+  connectorConnectionDetailsSchema,
   connectorCreateSchema,
   connectorUploadInfoSchema,
   connectorDeleteSchema,
@@ -41,6 +42,15 @@ export function createConnectorManagementService(request: Request) {
       return parseEnvelope(raw, 'instances', (items) =>
         connectorInstanceSchema.array().parse(items)
       );
+    },
+    async connectionDetails(id: string) {
+      const raw = await request<unknown>(
+        `/api/connectors/instances/${encodeURIComponent(id)}/connection`,
+        { cache: 'no-store' }
+      );
+      const result = connectorConnectionDetailsSchema.safeParse(raw);
+      if (!result.success) throw new Error('CONNECTOR_RESPONSE_INVALID');
+      return result.data;
     },
     async create(input: ConnectorCreate): Promise<ConnectorInstance> {
       const body = connectorCreateSchema.parse(input);

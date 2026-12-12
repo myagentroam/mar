@@ -71,9 +71,13 @@ export async function startVoiceUpstream(directory: string) {
       return;
     }
     let received = false;
+    let voice: string | undefined;
     socket.on('message', (raw) => {
       const event = JSON.parse(raw.toString());
-      if (event.type === 'session.update') socket.send(JSON.stringify({ type: 'session.updated' }));
+      if (event.type === 'session.update') {
+        voice = event.session.audio.output.voice;
+        socket.send(JSON.stringify({ type: 'session.updated' }));
+      }
       if (event.type === 'conversation.item.create')
         received = event.item.content[0].text === 'Hello fixture';
       if (event.type === 'response.create') {
@@ -81,7 +85,7 @@ export async function startVoiceUpstream(directory: string) {
           socket.close();
           return;
         }
-        calls.push('tts');
+        calls.push(`tts:${voice}`);
         for (const part of [
           { type: 'response.created', response: { id: 'r' } },
           { type: 'response.output_audio.delta', response_id: 'r', delta: 'AQI=' },

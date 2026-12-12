@@ -1,13 +1,21 @@
 ---
 title: Production Deployment and Reverse Proxy
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-12
 ---
 
 # Production Deployment and Reverse Proxy
 
-Set `MAR_PUBLIC_ORIGIN` to the exact browser-facing HTTP or HTTPS origin. Compose stores Server data below its `./data` binding; protect and back up that directory. Point `MAR_SERVER_SSH_DIR` to a dedicated deployment account's `.ssh` directory and grant it only the repository access Server needs.
+Production uses MySQL, Server with built-in Web, and optionally an HTTPS reverse proxy; no separate product Web or Nginx service is needed. Nodes connect outbound to Server. Optional LAN UDP for ordinary Workspace direct connections is described in [Network, TLS, and WebSocket](network.md).
 
-Proxy the complete site to host port `5190`, which maps directly to the unified Server listener on the same port. Server serves Web, `/docs/`, API, and WebSocket traffic without a separate product Web/Nginx service. Keep all paths on the same browser-facing origin. Preserve `Upgrade` and `Connection` headers and use timeouts long enough for Agent runs and terminals.
+## Before you begin
+
+Complete [Install Server and Web](../getting-started/server-installation.md), and ensure you control the domain, certificate, and reverse proxy.
+
+1. Set `MAR_PUBLIC_ORIGIN` to the exact HTTP/HTTPS origin used by browsers. Keep the page, API, and WebSocket on this same origin.
+2. Compose mounts `./data` from its deployment directory for persistent Server data such as `skills/` and `logs/`. Protect this directory and include it in backups.
+3. Set `MAR_SERVER_SSH_DIR` to the absolute `.ssh` path of a dedicated deployment account. Compose mounts the directory read-only at `/home/node/.ssh`; include only credentials needed for Server to read Skill sources. The host UID should match the container's default `node` UID, `1000`.
+4. Proxy the complete site to host port `5190`, mapped to the Server listener. It serves Web, public `/docs/`, API, and WebSocket traffic. Preserve `Upgrade` and `Connection` headers and allow timeouts long enough for Agent runs and terminals.
+5. Expose only the intended Server entry point; keep MySQL and internal components private. For direct HTTP, configure `MAR_SERVER_BIND_ADDRESS` and `MAR_SERVER_PUBLIC_PORT`. With a local HTTPS proxy, loopback binding can remain. HTTP is plaintext; use HTTPS on untrusted networks.
 
 For example, after configuring your own TLS certificate and defining `$connection_upgrade` in the Nginx `http` block, proxy the site as follows:
 

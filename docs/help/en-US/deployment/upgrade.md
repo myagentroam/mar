@@ -1,17 +1,17 @@
 ---
 title: Upgrade MyAgentRoam
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-12
 ---
 
 # Upgrade MyAgentRoam
 
-For npm Quick Start, follow [Update Server and its managed Node](../getting-started/npm-quick-start.md#update-server-and-its-managed-node): the managed Node updates with Server dependencies, not a separate push upgrade. The procedures below cover separately managed Server and Node installations.
+If you use npm Quick Start, follow [Update Server and its managed Node](../getting-started/npm-quick-start.md#update-server-and-its-managed-node): the managed Node updates with Server dependencies, not by a separate push. The procedures below apply to separately managed Server and Node installations.
 
-Server, Web, EE, shared cores, Node, Agent, and Protocol share one version, starting at `0.10.1`. The shared binaries package and Computer Use Runtime start at `0.10.1` and retain independent patch releases. Code Navigation is internal, and marctl ships with Node.
+**Upgrade Server and Web first, then the Nodes.** Deploy matching Server and Web versions. A Node must not be newer than Server and must be at least `0.11.39` for Workspace and session operations. [Back up your data and verify that you can restore it](backup-restore.md) before upgrading. Databases do not downgrade automatically.
 
-The unified product preserves the existing enterprise schema, migration history, License activation, and private data directory. Community and Enterprise use the same installation; activation does not migrate the database. No migration from the retired personal product is provided.
+Registered Nodes below the minimum version cannot run Workspace tasks. If they can still connect and support push upgrades, authorized users can request or cancel an upgrade. Otherwise, update them manually on their hosts. A connection alone does not guarantee support for every operation.
 
-Deploy matching Server and Web versions, with the Server version at least as new as Node. Workspace, session, and other work requires Node `0.11.39` or later. Upgrade Server/Web before Node, never the reverse. After switching versions, refresh open browser pages to load the matching Web. Node and Server do not reject valid messages solely because their control protocol version numbers differ. Unsupported operations still return their usual errors. This does not guarantee interoperability with older releases. Registered Nodes below the minimum application version cannot continue normal work. If they can still connect and support push upgrades, authorized users can request or cancel an upgrade. Otherwise, update them manually on their hosts. Node SQLite and Server MySQL retain their existing migration chains; back up before migration, since databases are not automatically downgraded.
+Community and Enterprise use the same installation. Activating Enterprise does not migrate the database. Migration from the retired personal edition is not supported.
 
 ## Legacy database formats
 
@@ -21,18 +21,17 @@ The first transition from the combined Server is not a routine automatic upgrade
 
 ## Routine upgrades
 
-1. Back up MySQL, every Node's private configuration and SQLite data, required Workspaces, and Agent-specific configuration/history.
+1. Back up MySQL, each Node's private configuration and SQLite data, required Workspaces, and Agent-specific configuration/history. Use [Backup and restore](backup-restore.md) to confirm data paths and recovery readiness.
 2. Choose a maintenance window without critical runs or terminals.
-3. Upgrade Server and Web first; confirm migrations and `/health`.
-4. Server queries the published `@myagentroam/node` versions using its service account's npm configuration and selects the highest stable version that does not exceed the current Server version and meets the current business baseline. If the exact Server version is unpublished, a lower published version is eligible only if it meets both conditions. It never upgrades beyond Server or sends a floating `latest` tag to Supervisor. Checks and installation use each service account's own npm configuration; no separate registry setting is required.
-5. Supervisor-managed Nodes can receive **Push Upgrade** from Node details. The Node drains active runs and rejects new runs, queue dispatch, and terminals while preparing. You may cancel while waiting for runs, but not after installation starts. On an older Node, first upgrade the npm package manually and configure `mar-node supervise` through [Linux systemd](node-linux.md), [Windows Task Scheduler](node-windows.md), or [macOS launchd](node-macos.md).
+3. Upgrade Server and Web first; confirm migrations and `/health`. Refresh open browser tabs to load the matching Web version.
+4. Server queries published `@myagentroam/node` versions using its service account's npm configuration. Choose the highest stable version that meets the current business baseline without exceeding the Server version. If the matching Server version is unpublished, a lower version is eligible only when it meets both conditions. Do not send a floating `latest` tag to Supervisor or upgrade Node beyond Server. Queries and installation use each service account's own npm configuration; no separate registry setting is required.
+5. **Save your work first. Restarting the Node disconnects terminals.** In Node details, select **Push Upgrade** and check the target version before confirming. While waiting for active runs to finish, the Node does not start new tasks, dispatch queued messages, or open new terminals. You can cancel during **Waiting for Runs**, but not once the status changes to **Ready to Restart**. On an older Node, first upgrade the npm package manually and configure `mar-node supervise` through [Linux systemd](node-linux.md), [Windows Task Scheduler](node-windows.md), or [macOS launchd](node-macos.md).
 6. Supervisor installs the exact package, rebuilds `node-pty` for the target platform, validates the entry point, and switches the child process. A failed installation retains the previous entry.
-7. After reconnection, verify a new session, file read, terminal, and automatic startup after a service or host restart.
-
-The system never downgrades Nodes. To enable automatic upgrades, see [Idle auto-upgrade](../administration/nodes-workspaces.md). A Node that supports idle auto-upgrade can use the existing installation path of an older Supervisor. **Target npm package unavailable** means the published versions cannot be queried, no stable package satisfies both the Server ceiling and business baseline, or the Server version is invalid. Check the Server version, registry access, network, and publication status, then refresh.
+7. After the Node reconnects, verify a new session, file read, and terminal. Restart the service or host and confirm that Node starts automatically.
 
 ## Upgrade status and recovery
 
+- **Target npm package unavailable** means the published versions cannot be queried, no stable package meets both version requirements, or the Server version is invalid. Check the Server version, registry access, network, and publication status, then refresh.
 - **Upgrade available** identifies an eligible target for a Node with Supervisor support. The Node must also be online and enabled before a push.
 - **No upgrade needed** means the Node has reached or exceeded the selected target; the system does not downgrade it. An unknown or unsupported version requires checking the Node installation. If Supervisor is not enabled, follow the platform instructions above to configure it manually.
 - **Waiting for runs** means the request was accepted and active runs are draining; cancellation is available before handoff. A request whose result is unconfirmed is not proof of acceptance: do not blindly push it again.

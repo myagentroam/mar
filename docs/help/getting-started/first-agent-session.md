@@ -1,31 +1,33 @@
 ---
-title: 开始第一次 Agent 对话
-lastUpdated: 2026-11-21
+title: 开始第一次 Agent 会话
+lastUpdated: 2026-12-13
 ---
 
-# 开始第一次 Agent 对话
+<a id="开始第一次-agent-对话"></a>
 
-这篇文档帮助你在已登记的工作区中发送第一条由 MyAgentRoam 管理的 Agent 消息。
+# 开始第一次 Agent 会话
+
+在已登记的工作区中创建会话，向 Agent 发送一条容易验证的请求，确认它能正常工作。
 
 ## 前置条件
 
-- 已选择工作区，并且节点详情显示至少一个可用 Agent。
-- 使用内置 MAR Agent 时，管理员已配置并启用模型，当前用户具有模型使用权且处于所绑定凭据的作用域内；无需安装外部 CLI。
-- 使用 Codex、Claude Code 或 OpenCode 时，对应 CLI 已在 Node 服务账号下完成登录或服务提供商配置。
+- 已选择工作区，节点详情至少显示一个可用 Agent。
+- 内置 MAR Agent：无需安装外部 CLI。你需要一个已启用的[对话模型](../runners/mar-agent.md#对话模型与辅助模型)。可以使用自己的个人模型，或请管理员授予你组织模型的使用权。若模型绑定了凭据，你还须在凭据的使用范围内。
+- Codex、Claude Code 或 OpenCode：对应 CLI 已在节点服务账号下登录或完成模型服务配置。
 
 ## 步骤
 
 1. 在会话面板点击“新建会话”。
-2. 在「我们要做什么？」下方，点击「使用 … 创建新会话」中的 Agent 名称来切换 Agent；在消息输入区选择该 Agent 提供的模型、思考等级和权限。
-3. 输入一个小且可验证的请求，例如“阅读当前项目结构并说明入口文件，不修改文件”。
-4. 点击发送；运行中观察 `Working` 状态、回复和工具卡，完成后状态变为 `Idle`。
+2. 在「我们要做什么？」下选择要使用的 Agent；在输入区选择可用的模型、思考强度和权限。
+3. 发送前核对模型和权限。模型会收到请求和上下文，Agent 还可能执行命令。先发一个范围小、结果容易检查的请求，例如“阅读项目结构并指出入口文件，不要修改文件”。
+4. 发送后查看回复和工具卡；状态从 `Working` 变为 `Idle` 时，本次运行已结束。
 
 **成功标志：** 对话中出现你的消息和 Agent 回复；会话列表保留新会话，刷新页面后仍能重新打开历史。
 
 ## 失败排查
 
-- 无 Agent 或无模型：查看[Agent 不可用或模型缺失](../runners/runner-troubleshooting.md)。
-- 外部历史无法继续：首次发送会自动验证继续路径；若返回错误，检查 Node、Agent 本机状态和工作区路径。
-- 发送后未完成：先检查 Node 是否在线，再查[会话卡在 Working 或 Idle](../troubleshooting/session-run.md)。
+- 没有可用 Agent 或模型：查看[Agent 不可用或模型缺失](../runners/runner-troubleshooting.md)。
+- 外部历史无法继续：检查节点在线状态、Agent 是否仍在其他程序中运行，以及工作区路径是否匹配。
+- 运行未完成：先确认节点在线，再按[会话没有进展或无法继续发送](../troubleshooting/session-run.md)排查。不要在结果未确认时重复发送可能产生副作用的请求。
 
-下一步：[发送消息与 Composer](../workbench/composer.md)和[选择 Agent](../runners/overview.md)。
+下一步：[发送消息与管理队列](../workbench/composer.md)和[选择 Agent](../runners/overview.md)。

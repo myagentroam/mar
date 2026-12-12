@@ -24,21 +24,21 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** Classify cross-session follow-ups, not the input that started the Turn. */
-export function isAgentCollaborationMessage(
+/** A send can open a Turn. Unmarked legacy openers may be the original Session task. */
+function collaborationOrigin(
   item: NodeConversationItem,
   userItemId: NodeConversationTurn['userItemId']
-): boolean {
-  if (item.kind !== 'user_message' || item.id === userItemId || item.permissionStop !== undefined)
-    return false;
+) {
+  if (item.kind !== 'user_message' || item.permissionStop !== undefined) return undefined;
   const payload = record(item.payload);
-  if (payload.source === 'SCHEDULED' || typeof payload.text !== 'string') return false;
+  if (payload.source === 'SCHEDULED' || typeof payload.text !== 'string') return undefined;
   const parts = parseComposerTags(payload.text);
   const origin = parts.find((part) => part.kind === 'mar_session_origin');
-  return Boolean(
-    origin?.payload.sessionId &&
-    origin.payload.sessionId !== item.sessionId &&
-    !parts.some(({ kind }) =>
+  if (
+    !origin?.payload.sessionId ||
+    origin.payload.sessionId === item.sessionId ||
+    (item.id === userItemId && !origin.payload.sendId) ||
+    parts.some(({ kind }) =>
       [
         'mar_channel',
         'mar_goal_start',
@@ -48,7 +48,16 @@ export function isAgentCollaborationMessage(
         'mar_schedule'
       ].includes(kind)
     )
-  );
+  )
+    return undefined;
+  return origin.payload;
+}
+
+export function isAgentCollaborationMessage(
+  item: NodeConversationItem,
+  userItemId: NodeConversationTurn['userItemId']
+): boolean {
+  return collaborationOrigin(item, userItemId) !== undefined;
 }
 
 function visible(item: NodeConversationItem): boolean {
@@ -123,7 +132,7 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
     let group: string | undefined;
     let isStart = false;
     if (visible(item)) {
-      const collaboration = isAgentCollaborationMessage(item, turn.userItemId);
+      const collaboration = collaborationOrigin(item, turn.userItemId);
       const independent =
         !collaboration &&
         (boundaries.has(item.kind) || (item.kind === 'error' && item.parentItemId === null));
@@ -146,8 +155,12 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
         if (group === undefined) {
           group = current ?? (collaboration ? beforeReply : undefined);
           if (group === undefined && knownBoundary && (collaboration || members.has(item.kind))) {
+            // Runtime and native history assign different item IDs to the same admitted send.
+            const source = collaboration?.sendId
+              ? `send:${collaboration.sendId}`
+              : sourceIdentity(item);
             group = `process:${createHash('sha256')
-              .update(`${turn.sessionId}\0${sourceIdentity(item)}`)
+              .update(`${turn.sessionId}\0${source}`)
               .digest('hex')}`;
             current = group;
             isStart = true;

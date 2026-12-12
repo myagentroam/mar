@@ -1,15 +1,17 @@
 ---
-title: Linux Node 与 systemd
-lastUpdated: 2026-11-24
+title: 在 Linux 上用 systemd 启动节点
+lastUpdated: 2026-12-12
 ---
 
-# Linux Node 与 systemd
+<a id="linux-node-与-systemd"></a>
 
-目标是用固定的非 root 服务账号稳定运行 Node。先完成[安装与注册 Node](node-installation.md)中的前台验证。
+# 在 Linux 上用 systemd 启动节点
+
+先按[安装并注册节点](node-installation.md)完成前台连接验证，再用固定的非 root 服务账号配置 systemd 自启动。
 
 ## 步骤
 
-以下示例以 `ubuntu` 用户为服务账号；替换为你的真实账号和 Workspace 路径：
+以下示例使用 `ubuntu` 作为服务账号。执行前替换为实际账号、主目录和工作区路径：
 
 ```bash
 mkdir -p "$HOME/.config/myagentroam" "$HOME/.local/share/myagentroam" "$HOME/workspaces"
@@ -41,7 +43,7 @@ sudo journalctl -u myagentroam-node.service -f
 
 示例 PATH 包含服务账号的 `~/.local/bin`，与安装页的用户级 npm 前缀一致。如果使用其他安装目录，请同时调整 unit 和下方诊断命令，确保验证的是同一环境。
 
-`mar-node install` 只生成以 `mar-node supervise` 为入口的 unit；`systemctl enable --now` 才注册并启动服务。普通 Node、Agent 和终端使用服务账号本身的系统权限，默认 unit 不设置 `ProtectSystem`、`ReadWritePaths`、`NoNewPrivileges` 或 `PrivateTmp`，不额外限制软链接目标、工具缓存和系统临时目录；托管对话仍使用独立沙箱。请使用非 root 账号，并确保其能写入 Node 数据目录、Workspace、Agent 配置及软链接的真实目标；需要额外主机隔离时由管理员按用途显式配置。Supervisor 与 Node 使用同一账号，Supervisor 不会调用 sudo。修改配置或手工升级 npm 包后，重新生成/安装 unit，再执行 `daemon-reload` 和 `restart`。旧服务需要同时检查 `systemctl cat` 显示的本地 drop-in，避免遗留限制继续生效；远程升级不会自动修改 unit。
+`mar-node install` 只生成以 `mar-node supervise` 为入口的 unit；`systemctl enable --now` 才注册并启动服务。普通节点、Agent 和终端使用服务账号本身的系统权限，默认 unit 不设置 `ProtectSystem`、`ReadWritePaths`、`NoNewPrivileges` 或 `PrivateTmp`，不额外限制软链接目标、工具缓存和系统临时目录；托管对话仍使用独立沙箱。请使用非 root 账号，并确保其能写入节点数据目录、工作区、Agent 配置及软链接的真实目标；需要额外主机隔离时由管理员按用途显式配置。Supervisor 与节点使用同一账号，Supervisor 不会调用 sudo。修改配置或手工升级 npm 包后，重新生成/安装 unit，再执行 `daemon-reload` 和 `restart`。旧服务需要同时检查 `systemctl cat` 显示的本地 drop-in，避免遗留限制继续生效；远程升级不会自动修改 unit。
 
 ## 自启动与远程升级验收
 
@@ -62,11 +64,11 @@ sudo -u ubuntu env HOME=/home/ubuntu PATH="${node_bin_dir}:/home/ubuntu/.local/b
 验收结果必须同时满足：
 
 - `ExecStart` 包含 `supervise --config`，不能仍是 `run --config`；
-- `User` 是拥有 Node 配置、Agent 登录状态和 Workspace 权限的账号；
-- 服务账号能写入 Node `dataDirectory`、Workspace、Agent 配置目录及软链接的真实目标，旧 unit 或 drop-in 未残留非预期的只读挂载限制；
+- `User` 是拥有节点配置、Agent 登录状态和工作区权限的账号；
+- 服务账号能写入节点 `dataDirectory`、工作区、Agent 配置目录及软链接的真实目标，旧 unit 或 drop-in 未残留非预期的只读挂载限制；
 - 服务账号能在 unit 的 `HOME`、`PATH` 下执行 `node`、`npm` 并使用该账号的 npm 配置查询精确版本；
 - 服务账号能在同一环境解析并执行所使用的 `mar-node`、`opencode`、`codex`、`claude`；不使用的 Agent 可忽略；
-- 需要 npm 类型 MCP 时能解析 `npx`，需要 Git Workspace/技能源时能解析 `git`，需要 Python 工具时能解析 `python3`/`python` 与 `pip3`/`pip`；
+- 需要 npm 类型 MCP 时能解析 `npx`，需要 Git 工作区/技能源时能解析 `git`，需要 Python 工具时能解析 `python3`/`python` 与 `pip3`/`pip`；
 - `sudo systemctl restart myagentroam-node.service` 后节点自动重连，节点详情不显示“需手工启用 Supervisor”。
 
 例如，按服务账号环境检查 CLI：
@@ -76,9 +78,9 @@ sudo -u ubuntu env HOME=/home/ubuntu PATH="${node_bin_dir}:/home/ubuntu/.local/b
   sh -c 'command -v node npm mar-node; command -v npx git python3 python pip3 pip; opencode --version; codex --version; claude --version'
 ```
 
-上面的按需命令允许按实际用途缺失；命令返回非零时应逐项运行，不要把未安装的可选 Agent 与工具误判为 Node 故障。如果工具在交互 Shell 可执行、节点详情仍显示“未发现”，先执行 `sudo systemctl restart myagentroam-node.service`，再检查 `systemctl cat` 中是否保留独立的 `Environment=HOME=...`、`Environment=PATH=...` 和 `SetLoginEnvironment=false`。不要只依据 `systemctl show` 的配置值判断，必须以节点详情上报的 Agent 与工具环境为准。
+上面的按需命令允许按实际用途缺失；命令返回非零时应逐项运行，不要把未安装的可选 Agent 与工具误判为节点故障。如果工具在交互 Shell 可执行、节点详情仍显示“未发现”，先执行 `sudo systemctl restart myagentroam-node.service`，再检查 `systemctl cat` 中是否保留独立的 `Environment=HOME=...`、`Environment=PATH=...` 和 `SetLoginEnvironment=false`。不要只依据 `systemctl show` 的配置值判断，必须以节点详情上报的 Agent 与工具环境为准。
 
-随后可先更新 Server，再按[升级 MyAgentRoam](upgrade.md)从管理页向旧版 Node 推送已发布且符合业务基线、不超过 Server 版本的最高稳定版本。安装目录位于 `dataDirectory/node-versions/<版本>/`；不要把该目录加入 `ReadOnlyPaths`，也不要由其他账号预创建。管理端推送不会执行 sudo，不会修改 systemd unit，也不会自动升级到高于 Server 的版本。
+随后可先更新 Server，再按[升级 MyAgentRoam](upgrade.md)从管理页向旧版节点推送已发布且符合业务基线、不超过 Server 版本的最高稳定版本。安装目录位于 `dataDirectory/node-versions/<版本>/`；不要把该目录加入 `ReadOnlyPaths`，也不要由其他账号预创建。管理端推送不会执行 sudo，不会修改 systemd unit，也不会自动升级到高于 Server 的版本。
 
 **成功标志：** `systemctl status` 为 running，节点页在线，重启服务后自动重连，详情显示已启用 Supervisor 升级能力。
 

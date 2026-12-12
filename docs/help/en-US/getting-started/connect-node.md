@@ -1,13 +1,11 @@
 ---
 title: Connect Your First Node
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-12
 ---
 
 # Connect Your First Node
 
-Register a Node on the host that stores your Workspace and runs Agents.
-
-Server does not include a Node executor. Install and register Node separately, even when it runs on the same host as Server. Hosted conversations also require Linux and Bubblewrap.
+Use this guide for Docker Compose deployments or to add a separate work host. The Server alone doesn't run Workspace tasks. If you used [npm Quick Start](npm-quick-start.md), check for its local Node first. **Don't register the same Node twice.** Hosting conversations requires Linux with Bubblewrap.
 
 ## Prerequisites
 
@@ -16,13 +14,13 @@ Server does not include a Node executor. Install and register Node separately, e
 
 ## Procedure
 
-1. Right-click a blank area in the Workspace tree and select **Register Node**. You can also open **Admin → Nodes** and select **Register Node** there. Enter a Node name and owner to create a registration key. On success, the form closes and a separate confirmation dialog shows the key, instructions, and deployment guide. Copy and save the registration key before closing, then follow the deployment guide to register your device.
+1. Right-click a blank area in the Workspace tree and select **Register Node**, or use the same action under **Admin → Nodes**. Enter a Node name and owner to create a registration key. A separate confirmation dialog appears on success. Copy and securely store the key before closing, then follow the deployment guide on the target host. The key is single-use; do not send it to an Agent or commit it to Git.
 2. Install `@myagentroam/node` on the target host and create its private configuration file.
 3. Run `mar-node run --config <config-file>` in the foreground for initial verification.
-4. Confirm that the Node is online. Open its management details and verify that the reported Agents match the host. Configure systemd, Task Scheduler, or launchd only after this check succeeds.
+4. Confirm the Node is online. In **Admin → Nodes**, verify its platform, Node.js version, and supported Agents. Configure systemd, Task Scheduler, or launchd only after the foreground check succeeds.
 
 **Success:** Node details show the correct platform, Node.js version, and supported Agents.
 
-Registration keys are single use. If registration fails, create a new registration key. For an offline Node, check `serverUrl`, system time, outbound HTTP/WS or HTTPS/WSS, and service logs. If an Agent is missing, verify its installation, `PATH`, and authentication under the actual Node service account.
+If registration is interrupted, [check whether the Node already exists](../troubleshooting/node-offline.md). Use a new key only if registration did not complete and the original key is invalid. For an offline Node, check `serverUrl`, system time, outbound HTTP/WS or HTTPS/WSS to Server, and service logs. If an Agent is missing, check its installation, `PATH`, and sign-in under the actual Node service account.
 
 Next: [Install and Register a Node](../deployment/node-installation.md), then [Register a Workspace](register-workspace.md).

@@ -1,11 +1,11 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-12
 ---
 
 # Configuration Reference
 
-Server deployment configuration includes the public HTTP/HTTPS origin, MySQL connection/credentials, persistent data directory, and optional read-only SSH directory for repository sources. Secrets belong in protected environment or deployment files, never in Web assets.
+Use the **Owner** column to find where to change each setting. If a service needs to be restarted or recreated, check its health afterward. Keep deployment secrets in protected environment or deployment files, not in Web assets or the Node's JSON file.
 
 | Configuration                                                                     | Owner                    | Purpose and change handling                                                                                                                                                  |
 | --------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -42,10 +42,12 @@ Node details can also disable hosting. Disable preserves the hosted directory, S
 
 `computerUse.enabled` defaults to `false` when omitted. Use the Node details switch to manage it. The package manager selects the exact Cua Runtime for the platform as an optional dependency when installing or upgrading Node. The switch only controls whether the feature is enabled. It does not download or install software, check the Runtime, or probe desktop permissions. If a tool call reports a missing Runtime, reinstall Node with platform optional dependencies. Cua ignores the legacy `computerUse.runtimeExecutable` setting and does not fall back to Python.
 
-Use the exact names and examples in the current release deployment files. Restart the owning service after changing startup configuration and verify health before proceeding.
+**SSH Skill sources skip host fingerprint verification.** Even if you configure `known_hosts`, Server cannot use it to detect an impersonated Git server. Use only trusted repositories on trusted networks.
+
+For a Skill source such as `git@host:owner/repo.git`, Server runs Git non-interactively under its service account. Compose mounts the deployment account's entire `.ssh` directory read-only at `/home/node/.ssh`. Set `MAR_SERVER_SSH_DIR` to the absolute host path. Match the deployment account's UID to the container's `node` UID (`1000` by default). Use an `IdentityFile` path under `~/.ssh/` that the container can read. See the [deployment procedure](../getting-started/server-installation.md#procedure) to verify access.
 
 Skill content is stored under `MAR_DATA_DIR/skills`, Server logs under `MAR_DATA_DIR/logs`, and Node logs under `dataDirectory/logs`. Logs also go to standard output, rotate daily or at 100 MiB, and are retained for seven days. Server warns when estimated Skill cache use exceeds 80% of its limit and stops new favorites and favorite upgrades above 90%; reading and installing existing cached content remain available.
 
 `MAR_AGENT_WEB_FETCH_ALLOW_UNTRUSTED_TLS` defaults to `1`, so MAR Agent Web Fetch accepts self-signed or otherwise untrusted HTTPS certificates. Set it to `0` in the Node service environment to enforce certificate verification, then restart the Node. This setting is security-sensitive.
 
-All deployments require a valid real host UUID. Containers must mount `/sys/class/dmi/id/product_uuid` read-only at `/license-host/product_uuid`; the source must exist. Native deployments may use `MAR_LICENSE_HOST_PATH` to select the real UUID file. Community and Enterprise share this requirement.
+Only formal deployments require a valid real host UUID. For formal deployments in containers, mount the host's `/sys/class/dmi/id/product_uuid` read-only at `/license-host/product_uuid`; the source file must exist. Native deployments can use `MAR_LICENSE_HOST_PATH` to select the UUID file. Linux npm Quick Start uses `/etc/machine-id` and supports License activation through the administrator APIs. Windows Quick Start is fixed to Community and does not read a host identity. See [License and authorization](../administration/license.md).

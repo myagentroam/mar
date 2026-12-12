@@ -1,15 +1,15 @@
 ---
 title: View a Node Remote Desktop
-lastUpdated: 2026-11-13
+lastUpdated: 2026-12-12
 ---
 
 # View a Node Remote Desktop
 
-Remote Desktop shows the current interactive desktop of an authorized Node without selecting a Workspace. It does not create a new operating-system login, transfer files, or elevate privileges.
+Remote Desktop lets you view—and, after explicitly enabling control, operate—the current interactive desktop on an authorized Node. You do not need to select a Workspace. It does not create an operating-system login, transfer files, or elevate privileges.
 
 The bundled Linux x64 backend is built on Debian 12 and requires compatible system libraries and an existing accessible X11 desktop. Other platforms depend on an available managed backend.
 
-Remote Desktop has no separate switch. Availability depends on access to a graphical desktop and the managed backend. It operates independently of Computer Use; simultaneous input to the same desktop can interfere.
+Availability depends on whether the Node can access a graphical desktop through its managed backend. Remote Desktop is separate from Computer Use; simultaneous input from either feature or a local user can interfere.
 
 Display capabilities depend on the platform backend. macOS can share one selected display at a time, but does not combine displays into a single desktop. Display switching is available only when the Node reports selectable displays. Reconnect after changing display settings on Windows or macOS.
 
@@ -23,10 +23,10 @@ Choose Low, Medium, or High picture quality; Medium is the default. Quality uses
 
 ## Steps
 
-1. In **Work**, choose **Remote Desktop** from the Node action menu. A separate same-origin browser tab opens without changing the active Workspace or borrowing the original tab's connection.
+1. In **Work**, choose **Remote Desktop** from the Node action menu. It opens in a new browser tab without changing the active Workspace or reusing the original tab's connection.
 2. The native primary display opens in view-only mode. When the Node reports selectable displays, use the display selector to choose a display; the picture is the Node's real desktop. On macOS, switching displays waits for the old attachment to finish cleanup, then connects to the selected display in View mode. Request control again if needed. A new page that connects to the same Node replaces its previous remote desktop connection, including connections from other accounts. The old page shows that it was replaced and does not reconnect automatically.
-3. The desktop starts in view-only mode. Select the bordered **Control desktop** button in the center of the picture (or the matching toolbar action) to operate it. **Control desktop** and **View only** switch this tab's input without reconnecting or interrupting the picture. Local users or other programs on the Node may still operate the same desktop.
-4. In control mode, select **Send clipboard text** and grant browser permission when requested. Only this explicit action reads the local clipboard and sends its text to the desktop; then paste in the remote application. The clipboard is not synchronized automatically, and view-only mode cannot send it.
+3. The desktop starts in view-only mode. Select **Control desktop** to send input, or **View only** to stop input from this tab without interrupting the picture. Local users and other programs on the Node may still control the same desktop.
+4. In control mode, select **Send clipboard text** and grant browser permission when prompted. This explicit action reads local clipboard text and sends it to the remote desktop. Paste it in the remote application. Clipboard contents are never synchronized automatically, and view-only mode cannot send them.
 
 On a mobile device, open **Text keyboard** in control mode, compose text locally, and select **Send text**. Enter and Backspace are also available as buttons. Text is sent as remote keyboard events; the result depends on the remote application and system. Unsent text is cleared when changing mode, hiding the page, or losing control.
 
@@ -38,6 +38,6 @@ Browsers may reserve some system shortcuts. If a shortcut cannot reach the page,
 
 ## Troubleshooting
 
-- **Action unavailable:** Check that the Node is online, your account can use it, and it actually reports desktop availability. On Linux, check the X11 session and required system libraries; do not expose a public VNC port to bypass authorization.
+- **Action unavailable:** Check that the Node is online, your account can use it, and it reports desktop availability. On Linux, check the X11 session and required system libraries. Do not expose a public VNC port to bypass authorization.
 - **Connection failed:** The page shows the specific reason, error code, and available request IDs for checking Server/Node logs. A replaced connection means a new desktop connection reached the same Node; reconnect manually only when you want to take over again. If cleanup is unknown, reload when prompted before retrying.
 - **Locked or invalid session:** Restore a valid interactive session on the target system before reconnecting. Do not disable operating-system security controls to bypass the restriction.

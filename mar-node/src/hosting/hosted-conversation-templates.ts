@@ -260,19 +260,22 @@ export function allowedModels(
 export function selectModel(
   version: TemplateVersionSnapshot,
   models: readonly MarAgentRuntimeModelConfiguration[],
-  requestedModelId: string
+  requestedModelId?: string
 ): MarAgentRuntimeModelConfiguration {
   const available = allowedModels(version, models).filter(
     (model) => model.conversationModel !== false
   );
-  const requested = available.find((candidate) => candidate.id === requestedModelId);
-  if (requested !== undefined) return requested;
-  if (
-    models.some(
-      (candidate) => candidate.id === requestedModelId && candidate.conversationModel === false
+  // A template default is a preference, not an explicit or previously selected model.
+  if (requestedModelId !== undefined) {
+    const requested = available.find((candidate) => candidate.id === requestedModelId);
+    if (requested !== undefined) return requested;
+    if (
+      models.some(
+        (candidate) => candidate.id === requestedModelId && candidate.conversationModel === false
+      )
     )
-  )
-    throw new Error('HOSTED_CONVERSATION_MODEL_NOT_AVAILABLE');
+      throw new Error('HOSTED_CONVERSATION_MODEL_NOT_AVAILABLE');
+  }
   const defaultModel = available.find(
     (candidate) => candidate.id === version.modelPolicy.defaultId
   );

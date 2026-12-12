@@ -3,6 +3,8 @@ import { AgentError } from '../error.js';
 export interface CodeModeStateEntry {
   readonly key: string;
   readonly value: unknown;
+  /** Only tagged entries contain guest function source. JSON values never carry this tag themselves. */
+  readonly kind?: 'function';
 }
 
 /** A cell's state basis, including the Compact boundary even when the state is empty. */
@@ -12,7 +14,7 @@ export interface CodeModeStateSnapshot {
 }
 
 export type CodeModeStateMutation =
-  | { readonly operation: 'set'; readonly key: string; readonly value: unknown }
+  | ({ readonly operation: 'set' } & CodeModeStateEntry)
   | { readonly operation: 'delete'; readonly key: string };
 
 export const CODE_STATE_LIMITS = Object.freeze({
@@ -37,10 +39,10 @@ export function parseCodeModeStateMutations(value: unknown): CodeModeStateMutati
       return { operation: 'delete', key: item.key };
     if (
       item.operation === 'set' &&
-      Object.keys(item).every((key) => ['operation', 'key', 'value'].includes(key)) &&
+      Object.keys(item).every((key) => ['operation', 'key', 'value', 'kind'].includes(key)) &&
       Object.prototype.hasOwnProperty.call(item, 'value')
     )
-      return { operation: 'set', key: item.key, value: cloneStateValue(item.value) };
+      return { operation: 'set', ...cloneEntry(item.key, item.value, item.kind) };
     throw invalidState();
   });
 }
@@ -83,14 +85,14 @@ export function applyCodeModeStateMutations(
   entries: readonly CodeModeStateEntry[],
   mutations: readonly CodeModeStateMutation[]
 ): CodeModeStateEntry[] {
-  const state = new Map(entries.map((entry) => [entry.key, cloneStateValue(entry.value)]));
+  const state = new Map(entries.map(({ key, value, kind }) => [key, cloneEntry(key, value, kind)]));
   for (const mutation of mutations) {
     if (mutation.operation === 'delete') state.delete(mutation.key);
-    else state.set(mutation.key, cloneStateValue(mutation.value));
+    else state.set(mutation.key, cloneEntry(mutation.key, mutation.value, mutation.kind));
   }
   if (state.size > limits.codeStateMaxEntries)
     throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
-  const result = [...state].map(([key, value]) => ({ key, value }));
+  const result = [...state.values()];
   if (Buffer.byteLength(JSON.stringify(result)) > limits.codeStateMaxTotalBytes)
     throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
   return result;
@@ -104,7 +106,9 @@ function validKey(value: unknown): value is string {
   );
 }
 
-function cloneStateValue(value: unknown): unknown {
+function cloneEntry(key: string, value: unknown, kind: unknown): CodeModeStateEntry {
+  if (kind !== undefined && (kind !== 'function' || typeof value !== 'string' || !value.trim()))
+    throw invalidState();
   let serialized: string | undefined;
   try {
     serialized = JSON.stringify(value);
@@ -113,7 +117,7 @@ function cloneStateValue(value: unknown): unknown {
   }
   if (serialized === undefined || Buffer.byteLength(serialized) > limits.codeStateMaxValueBytes)
     throw invalidState();
-  return JSON.parse(serialized);
+  return { key, value: JSON.parse(serialized), ...(kind === 'function' ? { kind } : {}) };
 }
 
 function invalidState() {

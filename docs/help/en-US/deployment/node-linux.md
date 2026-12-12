@@ -1,11 +1,13 @@
 ---
-title: Linux Node and systemd
-lastUpdated: 2026-11-24
+title: Run a Linux Node with systemd
+lastUpdated: 2026-12-12
 ---
 
-# Linux Node and systemd
+<a id="linux-node-and-systemd"></a>
 
-Create a dedicated unprivileged account, install the Server-compatible Node package for that account, and store configuration and data in account-owned private directories. Verify registration in the foreground using [Install and register a Node](node-installation.md) before creating the service.
+# Run a Linux Node with systemd
+
+First verify the foreground connection using [Install and register a Node](node-installation.md). Then configure systemd to start Node under a fixed, unprivileged service account.
 
 Run `mar-node supervise --config <config-file>` from a systemd unit so remote upgrades can install, validate, and switch the managed Node child process. Set the working directory, environment, restart policy, and absolute executable paths explicitly; do not rely on an interactive shell profile.
 
@@ -39,5 +41,7 @@ Ordinary Nodes, Agents, and terminals use the service account's OS permissions. 
 Inspect `systemctl cat myagentroam-node.service` and `systemctl show myagentroam-node.service -p User -p ExecStart -p Environment`: verify the account, `supervise --config`, `HOME`, `PATH`, and write access to Node data, Workspaces, Agent configuration, and real symlink targets. Ensure old units or drop-ins do not impose unintended read-only mounts. Check required executables under that same account and environment; unused optional Agents and tools need not be installed. If discovery differs from an interactive shell, check the unit environment and sign-in configuration rather than switching to root.
 
 Enable and start the unit, then verify logs, automatic reconnection after a service restart, Agent discovery, file access, and one terminal. A host reboot must return the same Node identity without a new registration token.
+
+If a program runs in your login shell but the Node cannot find it, check `node --version` and `command -v npm mar-node` using the unit's account, `HOME`, and `PATH`. Check only the optional CLI tools you use. Correct the service environment and restart the service when safe. Don't run the Node as root to work around permission problems.
 
 After updating Server, follow [Upgrade MyAgentRoam](upgrade.md) to push the highest published stable Node version that meets the business baseline and does not exceed the Server version. Versioned installations live under `dataDirectory/node-versions/<version>/`; do not put that directory in `ReadOnlyPaths` or pre-create it under another account. Remote upgrade does not run sudo or modify the systemd unit.

@@ -1,44 +1,54 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-13
 ---
 
 # References, Folders, and Attachments
 
-Type `@` to search Workspace files and folders. Selecting a result adds a removable Composer tag rather than inserting a path into the message body. References are sent to the Agent as resource inputs and shown as read-only tags in the sent message, without exposing XML. The Agent reads the original resources through its normal tools and permissions; references are not uploaded, copied, or subject to attachment cleanup.
+`@` references and attachments serve different purposes. A reference lets the Agent use a Workspace file, folder, or session through its existing tools and permissions. An attachment uploads a separate copy with your message. Neither grants additional access.
 
-In regular work mode, the same `@` picker also offers registered main Sessions in the current Node and Workspace. Matching Sessions appear before files, without type-switching tabs. Type `@session` or `@session keyword` to search only Sessions. A bare `@` shows the first Sessions; enter a path to search files. Each source shows a limited set of results. If the picker reports a limit, refine the query; an empty list in that case does not confirm there are no matches. The current Session and child Sessions are excluded. Hosted conversations and shared-session entries do not expose the ordinary Session directory.
+## Add a file, folder, or session reference
 
-Selecting a Session works like selecting a file: it removes the query at the caret and adds a removable Session reference tag without inserting markup into the body. The tag retains the Session ID and its name at selection time. Session and file references are sent together as XML resource inputs and displayed as read-only tags without exposing XML. Selecting the same Session twice does not duplicate it; different Sessions with matching names remain distinct by ID. Up to 128 Session, file, and folder references can be selected together and restored with the current Workspace draft. Click a tag to remove it, or press Backspace with an empty body to remove the last reference. Editing a queued message's body preserves reference metadata. References do not import history, send collaboration messages, or automatically read the source Session. Any actual read still uses the Agent's existing tools and permissions.
+1. At the start of the message or after a space, type `@` followed immediately by part of a file name or path, such as `@src`. Select a file or folder from the results. Typing `@` alone does not search files. The picker shows a limited number of results; if it reports a limit, narrow your search. Before referencing a folder, make sure its scope is needed for the task.
+2. In regular work mode, the same picker can search registered main Sessions in the current Node and Workspace. Matching Sessions appear before files. Type `@session` or `@session keyword` to search only Sessions. The current and child Sessions are excluded. Hosted conversations and shared-session entries do not provide the ordinary Session directory.
+3. Selected items appear as removable tags, not message text. Up to 128 file, folder, and Session references can be selected together and restored with the current Workspace draft. Review the tags before sending. Select a tag to remove it, or press Backspace with an empty body to remove the last one.
 
-Use the attachment action for files outside the Workspace. The first message accepts up to five files, each larger than zero and no larger than 5 MiB, with a combined limit of 10 MiB. Wait for every upload to complete before sending.
+A Session reference retains the Session ID and name as they were when selected, and is sent with file references as a resource input. It does not import history, send collaboration messages, or automatically read the source Session. Any read still depends on the Agent's existing tools and permissions. A Session cannot be added twice; Sessions with the same name are distinguished by ID. Editing the body of a queued message keeps its references.
 
-When pasted clipboard text reaches either 100 lines or 10,000 characters, Composer automatically creates a TXT attachment while preserving the existing draft.
+## Add attachments
 
-In regular Workspaces and hosted conversations, BMP attachments are converted to PNG in the browser before upload, preserving their resolution. The attachment name changes to `.png`; your local source file is unchanged. Both the source and the converted file must fit within 5 MiB, and the image must not exceed 16 megapixels. Images are not automatically resized. If conversion fails or exceeds a limit, save a smaller PNG and add it again. PNG, JPEG, GIF, and WebP are not converted.
+Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Each must be larger than zero and no larger than 5 MiB, with a combined limit of 10 MiB. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s upload and storage limits.
 
-Sent image attachments appear as thumbnail cards without filename text or filename tooltips; other attachments appear as file icons and names. Click an image to enlarge it in a dialog, or Ctrl/Cmd+Click to open a separate window. If a thumbnail cannot load, it falls back to an image placeholder; clicking still checks whether the attachment is available. Other files use the normal Workspace preview. Supported images are also supplied through the Agent's native visual input, not just as paths.
+When pasted text reaches 100 lines or 10,000 characters, Composer automatically adds it as a TXT attachment and leaves the existing message body unchanged.
+
+In regular Workspaces and hosted conversations, BMP images are converted to PNG in the browser without changing their resolution. The attachment name changes to `.png`; the local original is unchanged. Both the source and converted file must be no larger than 5 MiB, and the image must not exceed 16 megapixels. Images are not resized automatically. If conversion fails or exceeds a limit, save a smaller PNG and try again. PNG, JPEG, GIF, and WebP are not converted.
 
 ## Quote a selected excerpt
 
-Unlike `@file`, a quote saves the text you see as a snapshot. It does not require the Agent to read the current file again.
+A quote saves the text you currently see as a snapshot. Unlike an `@` file reference, it does not require the Agent to reread the source file.
 
-- Select text in a file or Diff, then choose **Quote** in the content context menu. **Select all** selects only the loaded body of the current page, including text outside the viewport. It does not read other files, add a quote, or send a message. Quote is not in the mobile file toolbar's More menu.
-- Select text within one Agent reply in Chat. A floating **Quote** button appears near the selection on desktop and mobile. Browsers that emit a text-selection context-menu event show the standard Copy/Quote menu instead. The two surfaces are mutually exclusive; mobile does not depend on that event or place Quote in the message action area. Links, images, and non-body content keep their normal menus.
-- Adding a quote creates a compact first-line tag capped at 32 characters and a maximum width. Hover, focus, or click to preview the excerpt; a separate button removes it. Your opinion and existing references remain unchanged. A successful file or Diff quote closes the entire source preview window and returns to the originating conversation; a rejected quote leaves it open. Unsaved changes still require confirmation before closing; cancelling keeps both the edits and the added quote. Write feedback and send when ready; a quote-only message is also allowed.
-- Quotes go to the draft associated with the source surface, not an unrelated Main or Aside conversation. If the target changes while a menu is open, reopen it in the current target. A companion file window does not deliver quotes into another window.
-- Unsaved edits, historical versions, and streaming replies retain their source descriptions. A captured quote does not update when the source changes. Each excerpt allows up to 8,000 characters; all references share a 128-item limit and an encoded-size limit. Reduce the selection or remove references when necessary; text is never silently truncated.
-- Sent quotes display their source and a read-only excerpt above your opinion, preserving line breaks. Multiline previews can be expanded or collapsed. Sent excerpts and hover previews share a 500-character limit with an ellipsis for longer text; the saved snapshot, Agent input, and copied content remain complete. Ordinary `@` references remain length-limited tags, and XML stays hidden. Copying that user message retains the quote XML from its public input. Regular Workspace quotes follow the existing Workspace draft restoration rules; hosted and shared entries retain their own draft lifecycle and file-access boundaries.
+- Select text in a text file or Diff, then choose **Quote** from the content menu. **Select all** includes only the body loaded on the current page; it does not read other files or send anything.
+- In Chat, select text in an Agent reply and use the nearby **Quote** button. Supported browsers may also offer a Copy/Quote menu. Text in your own message can be copied but not quoted. Links, images, and other native targets keep their normal browser menus.
+- The quote is added to the draft associated with the source. Hover, focus, or select its tag to preview the excerpt; use the remove button to delete it. A successful file or Diff quote closes the source preview and returns to the conversation. If there are unsaved edits, cancelling the close keeps both the edits and quote. You can send a quote without additional message text.
+- Each excerpt is limited to 8,000 characters. All references share a 128-item and encoded-size limit. Reduce the selection or remove references if a limit is reached; text is never silently truncated. A saved quote does not change when its source changes.
+- After sending, the quote source and read-only excerpt appear above your message. Long previews show up to 500 characters followed by an ellipsis; the saved snapshot and sent content remain complete.
 
 ## Attachment retention
 
-- Sent files remain available while the Session is preparing, queued, or executing work, then for 30 minutes after it becomes idle.
-- An accepted follow-up message pauses cleanup and starts a fresh interval when the Session becomes idle again. Viewing history, switching Sessions, or opening previews does not extend retention.
-- In a regular Workspace, clicking a sent attachment opens the preview before checking whether the file is available. If the check fails, the preview shows the reason and offers **Retry**. The message's file list remains after cleanup; upload the file again if needed. Normal Node shutdown also removes temporary attachments, so old preview URLs are not guaranteed across restarts. In regular Workspaces, MAR Agent [orderly shutdown handoffs](sessions.md#automatic-continuation-after-orderly-shutdown) retain unsent attachment content and prepare it again during recovery.
-- Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early.
+These time limits apply to attachments in regular Workspaces in **Work**. In [Chat](hosted-conversations.md), uploaded files appear under **Related files** for that conversation.
 
-In a signed-in regular Workspace, revoking access does not interrupt a file or attachment upload or download already running on a direct or relayed stream. A direct transfer can still start on the original connection within five minutes of authorization, only for the original file and authorized range. Relayed streams check access again before starting. Access checks for displayed images and native browser previews are unchanged.
+Sent attachments remain available while the Session is preparing, queued, or executing work, then for 30 minutes after it becomes idle. Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early. Viewing history, switching Sessions, or opening a preview does not extend retention.
 
-References and attachments never grant additional access. Check the selected tags before sending, verify missing paths in the Workspace file tree, and do not upload credentials or secret files. Next: [Browse, search, and manage files](files.md).
+In a regular Workspace, selecting a sent attachment opens a preview and checks whether the file is still available. If not, follow the prompt to retry. The message entry remains after expiry, but upload the file again to use it. Normal Node shutdown also removes temporary attachments, so old preview links may not work after a restart. During an orderly MAR Agent shutdown handoff, unsent attachment content is retained and prepared again during recovery.
 
-Attachments are stored under `temp-files/` in the Node private data directory, without creating a Workspace `.mar` directory or changing Git ignore rules. Message attachments remain available for preview and download while retained, but cannot be edited as Workspace files.
+Attachments are stored under `temp-files/` in the Node private data directory. They do not create a `.mar` directory in the Workspace or change Git ignore rules. Attachments can be previewed and downloaded while retained, but cannot be edited as Workspace files.
+
+## Troubleshooting
+
+- **A file is missing:** Check its path and access in the current Workspace file tree. References do not bypass directory permissions.
+- **An upload fails:** Check the network and file-size guidance in the interface, then select the file again. If the send result is unclear, check the conversation before retrying.
+- **A reference limit is reached:** Remove unused tags or select a smaller excerpt.
+
+In a signed-in regular Workspace, revoking access does not interrupt an active direct or relayed file/attachment transfer. A direct transfer may also start on the original connection within five minutes of authorization, but only for the original file and authorized range. Relayed transfers check access again before starting. Images and native browser previews keep their existing access checks.
+
+Next: [Browse, search, and manage files](files.md).

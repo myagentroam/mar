@@ -4,7 +4,7 @@ import { sourcePreview } from '../input-diagnostics/source-preview.js';
 // This trusted module runs only in the Host-managed worker, never in the model's JS context.
 /** @returns {Promise<import('./quickjs-contract.js').QuickJSEngine>} */
 export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
-  const { newQuickJSWASMModuleFromVariant } = await import(coreModuleUrl);
+  const { newQuickJSWASMModuleFromVariant, Scope } = await import(coreModuleUrl);
   const variant = (await import(variantModuleUrl)).default;
   const quickjs = await newQuickJSWASMModuleFromVariant(variant);
   let runtime;
@@ -59,7 +59,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       const deferreds = new Set();
       const unconsumedToolCalls = new Set();
       const sleepTimers = new Set();
-      const state = new Map(input.state.map((entry) => [entry.key, entry.value]));
+      const state = new Map(input.state.map((entry) => [entry.key, entry]));
       const stateMutations = [];
       let outputBytes = 0;
       let textCalls = 0;
@@ -165,6 +165,17 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       if (setup.error) fail(setup.error);
       setup.value.dispose();
       const parseJson = vm.getProp(vm.global, '__parseJson');
+      // getString reads a NUL-terminated buffer. Quote state keys and function source in
+      // QuickJS before crossing the bridge, using intrinsics captured before cell code runs.
+      const quoteStateString = vm.unwrapResult(
+        evalGuest(`((quote, source) => value => quote(typeof value === 'function' ? source(value) : value))(
+          JSON.stringify, Function.prototype.call.bind(Function.prototype.toString))`)
+      );
+      // A freshly evaluated class has a non-writable prototype, unlike a function expression.
+      const isClass = vm.unwrapResult(
+        evalGuest(`((descriptor) =>
+        fn => descriptor(fn, 'prototype')?.writable === false)(Object.getOwnPropertyDescriptor)`)
+      );
       const serialize = vm.getProp(vm.global, '__serialize');
       const formatText = vm.getProp(vm.global, '__text');
       const snapshotFunction = vm.getProp(vm.global, '__snapshot');
@@ -195,8 +206,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           handle.dispose();
         }
       };
-      const jsonValue = (handle, toolInput = false) => {
-        const result = callGuest(serialize, vm.undefined, handle, toolInput ? vm.true : vm.false);
+      const decodeJson = (result) => {
         if (result.error) return { error: result.error };
         try {
           return { value: JSON.parse(vm.getString(result.value)) };
@@ -204,6 +214,9 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           result.value.dispose();
         }
       };
+      const jsonValue = (handle, toolInput = false) =>
+        decodeJson(callGuest(serialize, vm.undefined, handle, toolInput ? vm.true : vm.false));
+      const stateString = (handle) => decodeJson(callGuest(quoteStateString, vm.undefined, handle));
       const method = (object, name, callback) => {
         const handle = vm.newFunction(name, callback);
         vm.setProp(object, name, handle);
@@ -214,7 +227,9 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           return {
             error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State key must be a string.')
           };
-        const value = vm.getString(handle);
+        const parsed = stateString(handle);
+        if (parsed.error) return parsed;
+        const { value } = parsed;
         if (!value || Buffer.byteLength(value) > input.limits.stateKeyBytes)
           return {
             error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State key is invalid or too large.')
@@ -224,7 +239,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       const validateState = () => {
         if (state.size > input.limits.stateEntries)
           return guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
-        const entries = [...state].map(([entryKey, value]) => ({ key: entryKey, value }));
+        const entries = [...state.values()];
         if (Buffer.byteLength(JSON.stringify(entries)) > input.limits.stateTotalBytes)
           return guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
       };
@@ -410,11 +425,66 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       vm.setProp(vm.global, 'observe', observe);
       observe.dispose();
 
+      // Handles belong to this cell only. Each state write replaces the cached identity.
+      const functions = new Map();
+      const forgetFunction = (key) => {
+        functions.get(key)?.dispose();
+        functions.delete(key);
+      };
+      // Check persisted expressions in a realm without cell bindings. QuickJS, not a source
+      // parser in the bridge, determines whether they round-trip as standalone functions.
+      const matchesFunctionSource = (expression, source) =>
+        runGuest(() =>
+          Scope.withScope((scope) => {
+            const probe = scope.manage(runtime.newContext());
+            const result = scope.manage(
+              probe.evalCode(expression, 'state-function.js', { type: 'global' })
+            );
+            if (result.error || probe.typeof(result.value) !== 'function') return false;
+            const cls = scope.manage(probe.callFunction(isClass, probe.undefined, result.value));
+            if (cls.error || probe.eq(cls.value, probe.true)) return false;
+            const actual = scope.manage(
+              probe.callFunction(quoteStateString, probe.undefined, result.value)
+            );
+            return !actual.error && JSON.parse(probe.getString(actual.value)) === source;
+          })
+        );
+      const restoreFunction = (entry, original) => {
+        const expression = `(${entry.value}\n)`;
+        // Source from the intrinsic needs no round trip unless it might be a class.
+        let needsProbe = !original;
+        if (original) {
+          const check = callGuest(isClass, vm.undefined, original);
+          if (check.error) return { error: check.error };
+          needsProbe = vm.eq(check.value, vm.true);
+          check.dispose();
+        }
+        if (!needsProbe || matchesFunctionSource(expression, entry.value)) {
+          const result = evalGuest(expression, 'state-function.js', { type: 'global' });
+          if (!result.error && vm.typeof(result.value) === 'function') return result.value;
+          result.dispose();
+        }
+        return {
+          error: guestError(
+            'MAR_AGENT_TOOL_INPUT_INVALID',
+            'State requires a standalone JavaScript function.'
+          )
+        };
+      };
       const stateObject = vm.newObject();
       method(stateObject, 'get', (keyHandle) => {
         const parsed = key(keyHandle);
         if (parsed.error) return parsed;
-        return state.has(parsed.value) ? parse(state.get(parsed.value)) : vm.undefined;
+        const entry = state.get(parsed.value);
+        if (!entry) return vm.undefined;
+        if (entry.kind !== 'function') return parse(entry.value);
+        let fn = functions.get(entry.key);
+        if (!fn) {
+          fn = restoreFunction(entry);
+          if (fn.error) return fn;
+          functions.set(entry.key, fn);
+        }
+        return fn.dup();
       });
       method(stateObject, 'has', (keyHandle) => {
         const parsed = key(keyHandle);
@@ -424,28 +494,35 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       method(stateObject, 'set', (keyHandle, valueHandle = vm.undefined) => {
         const parsedKey = key(keyHandle);
         if (parsedKey.error) return parsedKey;
-        const parsedValue = jsonValue(valueHandle);
-        if (parsedValue.error) return parsedValue;
-        if (Buffer.byteLength(JSON.stringify(parsedValue.value)) > input.limits.stateValueBytes)
+        let entry;
+        if (vm.typeof(valueHandle) === 'function') {
+          const source = stateString(valueHandle);
+          if (source.error) return source;
+          entry = { key: parsedKey.value, kind: 'function', value: source.value };
+        } else {
+          const parsedValue = jsonValue(valueHandle);
+          if (parsedValue.error) return parsedValue;
+          entry = { key: parsedKey.value, value: parsedValue.value };
+        }
+        if (Buffer.byteLength(JSON.stringify(entry.value)) > input.limits.stateValueBytes)
           return { error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State value is too large.') };
-        const previous = state.has(parsedKey.value)
-          ? { exists: true, value: state.get(parsedKey.value) }
-          : { exists: false };
-        state.set(parsedKey.value, parsedValue.value);
+        if (stateMutations.length >= input.limits.stateMutations)
+          return { error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.') };
+        const restored =
+          entry.kind === 'function' ? restoreFunction(entry, valueHandle) : undefined;
+        if (restored?.error) return restored;
+        const previous = state.get(entry.key);
+        state.set(entry.key, entry);
         const invalid = validateState();
         if (invalid) {
-          if (previous.exists) state.set(parsedKey.value, previous.value);
-          else state.delete(parsedKey.value);
+          restored?.dispose();
+          if (previous) state.set(entry.key, previous);
+          else state.delete(entry.key);
           return { error: invalid };
         }
-        if (stateMutations.length >= input.limits.stateMutations) {
-          if (previous.exists) state.set(parsedKey.value, previous.value);
-          else state.delete(parsedKey.value);
-          return {
-            error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.')
-          };
-        }
-        stateMutations.push({ operation: 'set', key: parsedKey.value, value: parsedValue.value });
+        forgetFunction(entry.key);
+        if (restored) functions.set(entry.key, restored);
+        stateMutations.push({ operation: 'set', ...entry });
         return vm.undefined;
       });
       method(stateObject, 'delete', (keyHandle) => {
@@ -456,6 +533,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           return {
             error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.')
           };
+        forgetFunction(parsed.value);
         state.delete(parsed.value);
         stateMutations.push({ operation: 'delete', key: parsed.value });
         return vm.true;
@@ -597,6 +675,9 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         main?.dispose();
         for (const deferred of deferreds) if (deferred.alive) deferred.dispose();
         parseJson.dispose();
+        for (const fn of functions.values()) fn.dispose();
+        isClass.dispose();
+        quoteStateString.dispose();
         serialize.dispose();
         formatText.dispose();
         snapshotFunction.dispose();

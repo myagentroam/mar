@@ -131,6 +131,9 @@ function setup(input?: {
     throw new Error(`Unexpected SQL: ${sql}`);
   });
   const access = {
+    distributionTargets: vi.fn(
+      async () => 'SELECT NULL AS instance_id,NULL AS workspace_id WHERE FALSE'
+    ),
     organizationAncestors: vi.fn(
       async (_ids: readonly number[]): Promise<ReadonlyMap<number, ReadonlySet<number>>> =>
         new Map()
@@ -363,6 +366,28 @@ describe('ConnectorConfigurationService', () => {
     });
     expect(instance.configured).toEqual({ auth: true, proxy: true, codex: false });
     expect(JSON.stringify(instance)).not.toContain('key-sentinel');
+    expect(await service.connectionDetails(7, 'i1')).toEqual({
+      revision: 1,
+      proxies: { socks5Url: 'socks5://proxy.example:1080' }
+    });
+  });
+
+  it('checks instance management and active bindings before returning a saved proxy', async () => {
+    const instances = [
+      storedRow('oauth', {
+        provider: 'OPENAI',
+        authType: 'CODEX_OAUTH',
+        credentialId: 'cred',
+        socks5Url: 'socks5://inactive.example:1080'
+      })
+    ];
+    await expect(
+      setup({ instances, allow: false }).service.connectionDetails(8, 'oauth')
+    ).rejects.toThrow('CONNECTOR_INSTANCE_NOT_FOUND');
+    await expect(setup({ instances }).service.connectionDetails(7, 'oauth')).resolves.toEqual({
+      revision: 1,
+      proxies: {}
+    });
   });
 
   it('reads target state once per request without caching instance grants or personal eligibility', async () => {
@@ -745,6 +770,26 @@ describe('ConnectorConfigurationService', () => {
       }
     ]);
     expect(access.canManageInstance).not.toHaveBeenCalled();
+    const setDefault = (expectedRevision: number, defaultEnabled: boolean) =>
+      service.update(7, 'alpha', {
+        expectedRevision,
+        expectedVersion: '1.0.0',
+        configVersion: 1,
+        defaultEnabled
+      });
+    await expect(setDefault(1, true)).resolves.toMatchObject({ defaultEnabled: true });
+    expect((await service.getOverrides(7, scope))[0]).toMatchObject({
+      source: 'DEFAULT',
+      effectiveEnabled: true,
+      syncStatus: 'PENDING'
+    });
+    expect(await service.selectForExecution(scope)).toContainEqual(
+      expect.objectContaining({ instanceId: 'alpha' })
+    );
+    access.isPersonalTarget.mockResolvedValue(false);
+    expect(await service.selectForExecution(scope)).toEqual([]);
+    access.isPersonalTarget.mockResolvedValue(true);
+    await expect(setDefault(2, false)).resolves.toMatchObject({ defaultEnabled: false });
     // A second installation of the same source has its own runtime package ID.
     Object.assign(instances[2]!, {
       source_id: 'beta',
@@ -825,6 +870,7 @@ describe('ConnectorConfigurationService', () => {
       }
     );
     expect(override).toMatchObject({ mode: 'OFF', effectiveEnabled: false, source: 'NODE' });
+    expect(override.name).toBe(manifest.name);
     expect(override.revision).toMatch(/^[0-9a-f-]{36}$/u);
   });
 
