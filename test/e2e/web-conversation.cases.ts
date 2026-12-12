@@ -128,7 +128,7 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
       await expect
         .poll(
           () =>
-            img.evaluate((element) => {
+            img.evaluate((element: HTMLImageElement) => {
               if (!element.naturalWidth)
                 element.scrollIntoView({ block: 'center', inline: 'nearest' });
               return element.naturalWidth;
@@ -161,7 +161,7 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
       const previewImage = dialog.locator('img');
       await expect(previewImage).toHaveAttribute('src', previewResponse ? /^blob:/u : source!);
       await expect
-        .poll(() => previewImage.evaluate((image) => image.naturalWidth))
+        .poll(() => previewImage.evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBe(imageSizes[index]!.width);
       const frame = dialog.locator('.attachment-preview-dialog');
       const expectedWidth = width < 768 ? width : Math.min(960, width - 32);
@@ -253,7 +253,9 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
   }
   const gifThumbnail = page.getByRole('button', { name: /Animation/ }).getByRole('img');
   await gifThumbnail.scrollIntoViewIfNeeded();
-  await expect.poll(() => gifThumbnail.evaluate((image) => image.naturalWidth)).toBe(12);
+  await expect
+    .poll(() => gifThumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBe(12);
   await expect(gifThumbnail).toHaveAttribute('src', /^blob:/u);
   await expectVisibleGifFrame(gifThumbnail);
   await gifThumbnail.click();

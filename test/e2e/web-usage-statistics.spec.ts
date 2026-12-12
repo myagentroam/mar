@@ -23,7 +23,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await page.setViewportSize(
       mobile ? { width: 390, height: 844 } : { width: 1920, height: 1080 }
     );
-    const purposeNames = mobile
+    const purposeNames: [string, string, string, string, string] = mobile
       ? ['对话请求', '上下文压缩', '输入预测', '标题生成', '其他模型请求']
       : [
           'Conversation',
@@ -310,7 +310,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     };
     await expect(categories.getByRole('radio')).toHaveCount(mobile ? 0 : 5);
     await expect(purposeSelect).toHaveCount(mobile ? 1 : 0);
-    await assertSelectedPurpose(purposeNames[0]!);
+    await assertSelectedPurpose(purposeNames[0]);
     await expect(refreshButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect
       .poll(async () => {
@@ -757,9 +757,9 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await panel.getByRole('heading', { name: labels.title, exact: true }).click();
 
     const beforeInvalidCategory = requests.length;
-    await clickPurpose(purposeNames[1]!);
+    await clickPurpose(purposeNames[1]);
     await expect(panel.locator('.custom-range').getByRole('alert')).toBeVisible();
-    await assertSelectedPurpose(purposeNames[0]!);
+    await assertSelectedPurpose(purposeNames[0]);
     expect(requests).toHaveLength(beforeInvalidCategory);
     const range = await page.evaluate((now) => {
       const format = (value: number) => {
@@ -841,7 +841,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     // Exercise both locales on mobile, including the longer English labels at 320px.
     if (!mobile) await page.setViewportSize({ width: 320, height: 844 });
     await expect(categories).toHaveCount(0);
-    await expect(purposeSelectBox.getByRole('combobox')).toHaveText(purposeNames[4]!);
+    await expect(purposeSelectBox.getByRole('combobox')).toHaveText(purposeNames[4]);
     await panel.locator('header').evaluate((el) => el.scrollIntoView({ block: 'start' }));
     await purposeSelectBox.click();
     const options = page.getByRole('listbox').getByRole('option');

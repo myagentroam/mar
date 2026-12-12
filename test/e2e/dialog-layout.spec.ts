@@ -759,7 +759,7 @@ test('Quick Open keeps source feedback visible until its exit animation complete
   await page.keyboard.press('Escape');
   await expect(page.locator('.mar-ui-dialog-overlay[data-closing]')).toBeVisible();
   await expect(retry).toBeVisible();
-  await leaveStyle.evaluate((style) => style.remove());
+  await leaveStyle.evaluate((style) => (style as HTMLStyleElement).remove());
   await expect(dialog).toHaveCount(0);
 });
 
@@ -1137,7 +1137,7 @@ for (const kind of ['file', 'image'] as const) {
     expect(backdrop.fillsViewport).toBe(true);
     expect(backdrop.scrimOpacity).toBeGreaterThan(0);
     expect(backdrop.scrimOpacity).toBeLessThan(1);
-    await style.evaluate((element) => element.remove());
+    await style.evaluate((element) => (element as HTMLStyleElement).remove());
     await expect(preview).toHaveCount(0);
     await expect(opener).toBeFocused();
   });

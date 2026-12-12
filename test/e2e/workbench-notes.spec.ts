@@ -56,7 +56,8 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
 }, testInfo) => {
   // This two-device journey exercises multiple real autosave and recovery cycles.
   test.setTimeout(60_000);
-  const origin = new URL(baseURL!).origin;
+  if (!baseURL) throw new Error('Missing Playwright base URL');
+  const origin = new URL(baseURL).origin;
   const csrf = await login(page, INITIAL_ADMIN_PASSWORD);
   const changed = await page.request.post('/api/auth/change-password', {
     headers: { origin, 'x-csrf-token': csrf },

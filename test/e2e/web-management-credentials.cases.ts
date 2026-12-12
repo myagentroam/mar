@@ -299,7 +299,7 @@ test('Secret and OAuth management show read-only row details and organization se
   await page.getByRole('button', { name: '新增环境密钥', exact: true }).click();
   await secretDialog.getByRole('button', { name: '取消', exact: true }).click();
   await expect(secretDialog).toHaveAttribute('data-closing', 'true');
-  await pauseClosing.evaluate((element) => element.remove());
+  await pauseClosing.evaluate((element) => (element as HTMLStyleElement).remove());
   await expect(secretDialog).toBeHidden();
 
   await managementMenu.getByRole('button', { name: 'OAuth 配置', exact: true }).click();

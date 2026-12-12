@@ -103,19 +103,21 @@ export async function withUsageControl(
     { cleanupCache: vi.fn() }
   );
   const warnings = vi.spyOn(app.log, 'warn');
+  const getNode = (id: string) =>
+    id === NODE_ID
+      ? {
+          id,
+          ownerUserId: USER_ID,
+          displayName: null,
+          registeredAddress: 'unknown',
+          metadata: '{}',
+          disabled: false,
+          lastHeartbeatAt: null
+        }
+      : undefined;
   const database: NodeControlStore = {
-    authenticateNode: (id, credential) =>
-      id === NODE_ID && credential === CREDENTIAL
-        ? {
-            id,
-            ownerUserId: USER_ID,
-            displayName: null,
-            registeredAddress: 'unknown',
-            metadata: '{}',
-            disabled: false,
-            lastHeartbeatAt: null
-          }
-        : undefined,
+    getNode,
+    authenticateNode: (id, credential) => (credential === CREDENTIAL ? getNode(id) : undefined),
     updateNodeHeartbeat: vi.fn(),
     registerNode: vi.fn(),
     listNodes: vi.fn(),

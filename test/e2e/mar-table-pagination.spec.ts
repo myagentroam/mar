@@ -296,7 +296,9 @@ test('Table refreshes the hint for the focused link and removes only its own des
   await expect(hint).toHaveText(/^Long unbroken value/);
   const hintId = await hint.getAttribute('id');
   await expect(note).toHaveAttribute('aria-describedby', `note-context ${hintId}`);
-  await page.getByRole('button', { name: 'Refresh note' }).evaluate((button) => button.click());
+  await page
+    .getByRole('button', { name: 'Refresh note' })
+    .evaluate((button: HTMLButtonElement) => button.click());
   const updated = page.getByRole('link', { name: /^Updated Long unbroken value/ });
   await expect(updated).toBeFocused();
   await expect(hint).toHaveText(/^Updated Long unbroken value/);
@@ -313,7 +315,9 @@ test('Pagination keeps existing focus during loading but skips disabled controls
   const pageTwo = pager.getByRole('button', { name: 'Page 2', exact: true });
   await pageTwo.press('Enter');
   await expect(page.getByRole('status', { name: 'Requests' })).toHaveText('2');
-  await page.getByRole('button', { name: 'Toggle disabled' }).evaluate((button) => button.click());
+  await page
+    .getByRole('button', { name: 'Toggle disabled' })
+    .evaluate((button: HTMLButtonElement) => button.click());
   await expect(pageTwo).toBeFocused();
   await expect(pageTwo).toBeDisabled();
   await page.keyboard.press('Space');
@@ -357,7 +361,7 @@ for (const moveFocus of [false, true]) {
     await jump.press('Enter');
     await expect(jump).toBeFocused();
     if (moveFocus) await confirm.focus();
-    await confirm.evaluate((button) => button.click());
+    await confirm.evaluate((button: HTMLButtonElement) => button.click());
     const current = pager.getByRole('button', { name: 'Page 4', exact: true });
     await expect(jump).toHaveCount(0);
     await expect(moveFocus ? confirm : current).toBeFocused();

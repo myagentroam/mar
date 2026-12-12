@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWorkbenchLayoutService } from '@myagentroam/web-core/layout-persistence';
 import { createWorkbenchRouteService } from '@myagentroam/web-core/route-service';
@@ -80,12 +81,12 @@ describe('Web Workbench application shell services', () => {
       sessions.value = [{ id: 's1', workspaceId: 'w1', externalSessionId: 's1' }];
       return true;
     });
-    const synchronizeSessions = vi.fn(async () => undefined);
+    const lookupSession = vi.fn(async () => sessions.value[0] as never);
     const openSession = vi.fn(async (sessionId: string) => {
       selectedSessionId.value = sessionId;
     });
     const service = createWorkbenchRouteService({
-      lookupSession: vi.fn(async () => sessions.value[0] as never),
+      lookupSession,
       openDraft: vi.fn(),
       notice: vi.fn(),
       nodes: { value: [{ id: 'n1' }] } as never,
@@ -95,15 +96,18 @@ describe('Web Workbench application shell services', () => {
       view: { value: 'nodes' } as never,
       managementSection: { value: 'users' } as never,
       activateWorkspace,
-      synchronizeSessions,
+      draftInput: ref(''),
       openSession
     });
 
     await service.restore();
 
     expect(activateWorkspace).toHaveBeenCalledWith({ nodeId: 'n1', workspaceId: 'w1' });
-    expect(synchronizeSessions).not.toHaveBeenCalled();
-    expect(openSession).toHaveBeenCalledWith('s1');
+    expect(activateWorkspace).toHaveBeenCalledTimes(1);
+    expect(lookupSession).toHaveBeenCalledExactlyOnceWith('n1', 's1');
+    expect(openSession).toHaveBeenCalledExactlyOnceWith('s1', {
+      restoredDetail: { nodeId: 'n1', session: sessions.value[0] }
+    });
     expect(replaceState).not.toHaveBeenCalled();
     expect(storage.getItem('mar.workbench.selection.v1')).toBe(
       JSON.stringify({ workspace: { nodeId: 'n1', workspaceId: 'w1' }, sessionId: 's1' })
@@ -135,7 +139,7 @@ describe('Web Workbench application shell services', () => {
       view: { value: 'conversations' } as never,
       managementSection: { value: 'users' } as never,
       activateWorkspace: vi.fn(),
-      synchronizeSessions: vi.fn(),
+      draftInput: ref(''),
       openSession: vi.fn()
     });
 
@@ -183,7 +187,7 @@ describe('Web Workbench application shell services', () => {
       view: { value: 'nodes' } as never,
       managementSection: { value: 'users' } as never,
       activateWorkspace,
-      synchronizeSessions: vi.fn(),
+      draftInput: ref(''),
       openSession: vi.fn()
     });
 
@@ -222,7 +226,7 @@ describe('Web Workbench application shell services', () => {
       view: { value: 'settings' } as never,
       managementSection: { value: 'users' } as never,
       activateWorkspace,
-      synchronizeSessions: vi.fn(),
+      draftInput: ref(''),
       openSession: vi.fn()
     });
 
@@ -264,7 +268,7 @@ describe('Web Workbench application shell services', () => {
         workspaceTarget.value = target;
         return true;
       }),
-      synchronizeSessions: vi.fn(),
+      draftInput: ref(''),
       openSession
     });
 

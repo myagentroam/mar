@@ -20,7 +20,7 @@ for (const operation of ['message', 'queue'] as const) {
     test(`Workspace ${operation} settles after actual close; new edit ${reopenBeforeSuccess}`, async ({
       page
     }) => {
-      await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start']);
+      await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
       const session = {
         id: 'session-1',
         workspaceId: 'workspace-1',
@@ -101,10 +101,10 @@ for (const operation of ['message', 'queue'] as const) {
       const edit = page.locator('.queue-item.editing textarea');
       const storageKey =
         operation === 'message'
-          ? 'mar.workbench.draft.node-1.workspace-1'
-          : 'mar.workbench.queue-edit.' +
+          ? 'mar.account.v1.1.mar.workbench.draft.node-1.workspace-1'
+          : 'mar.account.v1.1.mar.workbench.queue-edit.' +
             JSON.stringify(['node-1', 'workspace-1', 'session', 'session-1']);
-      const durable = () => page.evaluate((key) => sessionStorage.getItem(key), storageKey);
+      const durable = () => page.evaluate((key) => sessionStorage.getItem(key) ?? '', storageKey);
       try {
         await page.goto('/console');
         await page.getByRole('button', { name: '进入控制台' }).click();

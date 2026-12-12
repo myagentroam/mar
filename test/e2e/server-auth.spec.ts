@@ -1,3 +1,4 @@
+import { preparedExecutionSchema } from '../../packages/protocol/src/prepared-execution.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
@@ -357,7 +358,6 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
         node: true,
         search: 'disabled'
       }),
-      () => false,
       { MAR_SERVER_HOST: '127.0.0.1', MAR_PUBLIC_ORIGIN: publicOrigin }
     );
     expect(await quickStartOptions.readQuickStartLocalNodeId?.()).toBeUndefined();
@@ -475,6 +475,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
               architecture: 'x64',
               nodeVersion: process.version,
               nodeAppVersion: nodePackage.version,
+              durableExecutionInput: true,
               codex: { available: true, version: 'test' },
               claudeCode: { available: false }
             }
@@ -494,6 +495,15 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
         if (isNodeRequest(frame) && frame.payload.operation === operation) return frame;
         if (frame.type === 'error') throw new Error('FAKE_NODE_REQUEST_REJECTED');
       }
+    };
+    const assertSessionEnvironment = (frame: NodeRequestFrame, expectedServerUrl: string) => {
+      const { data, userAuthorization } = frame.payload;
+      expect(isRecord(data) && !Object.hasOwn(data, 'secretEnvironment')).toBe(true);
+      const { environment } = preparedExecutionSchema.parse(
+        'preparedExecution' in userAuthorization ? userAuthorization.preparedExecution : undefined
+      );
+      expect(environment?.MAR_CTL_SERVER_URL).toBe(expectedServerUrl);
+      expect(typeof environment?.MAR_CTL_USER_TOKEN).toBe('string');
     };
     const assertAuthorization = (
       frame: NodeRequestFrame,
@@ -601,11 +611,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
       });
       const sessionCommand = await nextRequest(node.socket, 'session.start');
       assertAuthorization(sessionCommand, node.nodeId, 'session.start', workspaceId);
-      const sessionData = sessionCommand.payload.data as {
-        readonly secretEnvironment: Readonly<Record<string, string>>;
-      };
-      expect(sessionData.secretEnvironment.MAR_CTL_SERVER_URL).toBe(expectedServerUrl);
-      expect(typeof sessionData.secretEnvironment.MAR_CTL_USER_TOKEN).toBe('string');
+      assertSessionEnvironment(sessionCommand, expectedServerUrl);
       node.socket.send(
         JSON.stringify(
           createEnvelope(
@@ -718,10 +724,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
       'session.start',
       ordinaryWorkspaceId
     );
-    const ordinarySessionData = ordinarySessionCommand.payload.data as {
-      readonly secretEnvironment: Readonly<Record<string, string>>;
-    };
-    expect(ordinarySessionData.secretEnvironment.MAR_CTL_SERVER_URL).toBe(publicOrigin);
+    assertSessionEnvironment(ordinarySessionCommand, publicOrigin);
     ordinaryNode.socket.send(
       JSON.stringify(
         createEnvelope(

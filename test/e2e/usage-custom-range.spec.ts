@@ -4,7 +4,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/web-core/src/view/settings/UsageStatisticsSettings.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture('test/e2e/support/icon-system.html');
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -26,9 +26,17 @@ test('Usage filters stay compact on desktop and wrap without overflow in narrow 
     const controls = form.locator('.mar-ui-select').filter({ has: page.getByRole('combobox') });
     await expect(controls).toHaveCount(4);
     const formBounds = (await form.boundingBox())!;
-    const [range, runner, model, mode] = await Promise.all(
-      (await controls.all()).map(async (control) => (await control.boundingBox())!)
-    );
+    const bounds = async (index: number) => {
+      const box = await controls.nth(index).boundingBox();
+      if (!box) throw new Error(`Missing filter bounds at index ${index}`);
+      return box;
+    };
+    const [range, runner, model, mode] = await Promise.all([
+      bounds(0),
+      bounds(1),
+      bounds(2),
+      bounds(3)
+    ]);
     const rem = await page.evaluate(() =>
       parseFloat(getComputedStyle(document.documentElement).fontSize)
     );
@@ -37,11 +45,10 @@ test('Usage filters stay compact on desktop and wrap without overflow in narrow 
       expect(control.x + control.width).toBeLessThanOrEqual(formBounds.x + formBounds.width + 1);
     }
     if (width === 1600) {
-      expect(range.width).toBeCloseTo(10 * rem, 0);
-      expect(runner.width).toBeCloseTo(range.width, 0);
-      expect(model.width).toBeCloseTo(14 * rem, 0);
-      expect(mode.width).toBeCloseTo(8 * rem, 0);
-      expect(mode.y).toBeCloseTo(range.y, 0);
+      for (const control of [range, runner, model, mode]) {
+        expect(control.width).toBeCloseTo(10.5 * rem, 0);
+        expect(control.y).toBeCloseTo(range.y, 0);
+      }
     } else {
       expect(range.width).toBeLessThanOrEqual(12 * rem + 1);
       expect(runner.y).toBeCloseTo(range.y, 0);

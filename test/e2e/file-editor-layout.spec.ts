@@ -55,7 +55,7 @@ for (const [width, height, theme, reducedMotion] of [
     await page.emulateMedia({ reducedMotion });
     for (const [name, mode, count] of [
       ['diff', 'diff=HISTORY&diff-code', 5],
-      ['code', 'text=code&draft=1', 3],
+      ['code', 'text=code&draft=1', 4],
       ['image', 'image=landscape', 5],
       ['download', 'preview-state=unsupported', 1]
     ] as const) {
@@ -64,6 +64,8 @@ for (const [width, height, theme, reducedMotion] of [
       const content = page.locator('.workspace-file-page-frame-content');
       const buttons = dock.getByRole('button');
       await expect(buttons).toHaveCount(count === 1 ? 1 : count + 1);
+      if (name === 'code')
+        await expect(dock.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
       await expect(dock).toBeVisible();
       const box = (await dock.boundingBox())!;
       const body = (await content.boundingBox())!;
@@ -140,7 +142,7 @@ for (const [width, height, theme, reducedMotion] of [
       await more.click();
       await expect(menu).toBeVisible();
       const reveal = dock.locator('.workspace-floating-actions-reveal');
-      await reveal.evaluate((element) => {
+      await reveal.evaluate((element: HTMLElement) => {
         element.addEventListener('transitionrun', (event) => {
           if (event.propertyName === 'grid-template-columns')
             element.setAttribute('data-width-transition-ran', 'true');

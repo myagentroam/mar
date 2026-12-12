@@ -299,7 +299,7 @@ test('Skill and MCP configuration search fields are compact and fit narrow panel
     for (const [tab, placeholder] of [
       ['Skill', 'Search skill names or descriptions'],
       ['MCP', 'Search MCP servers']
-    ]) {
+    ] as const) {
       await page.getByRole('tab', { name: tab, exact: true }).click();
       const input = page.getByPlaceholder(placeholder);
       await expect(input).toBeVisible();

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
-import type { RecentRun, ServerNotification } from '@myagentroam/protocol';
+import type { RecentRun, ServerNotification } from '../../packages/protocol/src/index.js';
 import { onePagePdf, recordWebm, silentWave } from './support/file-preview-media.js';
 import {
   fulfillMockWorkspaceWatch,

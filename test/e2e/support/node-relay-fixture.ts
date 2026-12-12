@@ -7,7 +7,7 @@ interface RelaySocket {
   once(event: 'close', disconnect: () => void): void;
 }
 
-export function testRelayPath(socket: RelaySocket) {
+export function testRelayPath(socket: RelaySocket): ReturnType<typeof openNodeRelayPath> {
   return openNodeRelayPath({
     carrier: {
       send: (bytes) =>

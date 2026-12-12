@@ -5,6 +5,12 @@ import WebSocket from 'ws';
 import { describe, expect, it, vi } from 'vitest';
 import { registerRealtimeRoutes } from '../../src/route/realtime-routes.js';
 
+function frameSize(message: WebSocket.RawData) {
+  return Array.isArray(message)
+    ? message.reduce((size, chunk) => size + chunk.byteLength, 0)
+    : message.byteLength;
+}
+
 describe('desktop relay WebSocket routes', () => {
   it('closes its own live sockets when the Server closes', async () => {
     const app = Fastify();
@@ -49,11 +55,11 @@ describe('desktop relay WebSocket routes', () => {
       },
       nodeControl: {
         attach: (socket: WebSocket) =>
-          socket.on('message', (message) => socket.send(String(message.length))),
+          socket.on('message', (message) => socket.send(String(frameSize(message)))),
         attachNodeDesktopRelay: (socket: WebSocket) =>
           socket.on('message', (message) => {
             received(message);
-            socket.send(String(message.length));
+            socket.send(String(frameSize(message)));
           }),
         attachBrowserDesktopRelay: browserAttached
       } as never

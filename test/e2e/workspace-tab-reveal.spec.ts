@@ -192,7 +192,7 @@ test('A Tab switch during branch motion settles and reveals only the newest targ
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
   const targetTab = page.getByRole('tab', { name: 'Target', exact: true });
   const secondTab = page.getByRole('tab', { name: 'Second', exact: true });
-  await secondTab.evaluate((tab) => {
+  await secondTab.evaluate((tab: HTMLElement) => {
     function switchDuringExpansion(event: TransitionEvent): void {
       const branch = event.target;
       if (
@@ -245,7 +245,7 @@ test('Workspace Tab highlight transitions between rows that are already visible 
   const row = page.getByRole('button', { name: '/plain', exact: true }).locator('..');
   await page.getByRole('tab', { name: 'Target', exact: true }).click();
   await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await row.evaluate((element) => {
+  await row.evaluate((element: HTMLElement) => {
     element.addEventListener('transitionrun', function inspectTransition(event) {
       if (event.propertyName !== 'background-color') return;
       element.removeEventListener('transitionrun', inspectTransition);
