@@ -109,10 +109,14 @@ export function publicToolEventInput(
   }
 }
 
+// Keep the cell's opt-in across wait/reprojection, never infer it from result JSON.
+const successReceipt = Symbol('successReceipt');
+
 /** Explicit observations are public, but their event projection must remain bounded. */
 export function publicCodeObservations(
   values: unknown,
-  data: CodeCellEventData
+  data: CodeCellEventData,
+  receiptTools?: ReadonlySet<string>
 ): CodeCellEventData {
   if (!Array.isArray(values)) return data;
   const retained = new Set<unknown>(data.observations ?? []);
@@ -164,7 +168,12 @@ export function publicCodeObservations(
       const text = entry.result.content;
       // Skill instructions are contextual; only the unmodified success receipt is public output.
       const skillReceipt =
-        name === 'skill_load' && entry.outcome === 'completed' && text === '{"success":true}';
+        typeof name === 'string' &&
+        (name === 'skill_load' ||
+          receiptTools?.has(name) ||
+          Object.hasOwn(entry, successReceipt)) &&
+        entry.outcome === 'completed' &&
+        text === '{"success":true}';
       const publicText = name === 'read' || name === 'web_fetch' || name === 'web_search';
       if (!shell && !skillReceipt && !publicText) {
         if (retained.has(entry)) {
@@ -195,6 +204,7 @@ export function publicCodeObservations(
             : '';
         selected.unshift({
           type: 'tool_result',
+          ...(skillReceipt && name !== 'skill_load' ? { [successReceipt]: true } : {}),
           id: entry.id,
           source: { callId: entry.source.callId, toolName: name, input: null },
           outcome: entry.outcome,

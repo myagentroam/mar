@@ -83,7 +83,7 @@ export const modelManagementZhCN = {
     connectorChoose: '选择文件',
     connectorUpdate: '更新版本',
     connectorUploaded: '安装包已发布，请检查配置并在目标上启用。',
-    connectorUploadHint: '支持 ZIP 格式，最大 2 MiB。',
+    connectorUploadHint: '支持 ZIP 格式，最大 10 MiB。',
     connectorGuide: '自定义连接器开发指南',
     connectorCapabilities: '能力',
     connectorVersionChanged: '安装后版本已变更，请核对当前版本后再编辑。',
@@ -138,10 +138,6 @@ export const modelManagementZhCN = {
       OFFLINE: '离线'
     },
     connectorMode: { INHERIT: '继承', ON: '开启', OFF: '关闭' },
-    imageGenerationUrl: '图片生成 URL',
-    imageGenerationUrlInvalid:
-      '请输入有效的图片生成接口 URL（HTTPS，不含认证信息、查询参数或 fragment）。',
-    imageGenerationProviderArk: '火山方舟',
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: '认证方式',
     imageGenerationProxyConfigured: '已配置',
@@ -412,7 +408,6 @@ export const modelManagementZhCN = {
       credentialId: 'Codex OAuth 凭据',
       codexCredential: 'Codex OAuth 凭据',
       model: '模型 ID',
-      endpoint: '图片生成接口 URL',
       voice: '音色',
       apiKey: 'API Key',
       socks5Url: 'SOCKS5 代理'
@@ -422,10 +417,7 @@ export const modelManagementZhCN = {
       OPENAI_API_KEY: 'OpenAI API Key',
       OPENAI_CODEX_OAUTH: 'OpenAI Codex OAuth',
       API_KEY: 'API Key',
-      CODEX_OAUTH: 'Codex OAuth',
-      ARK: '火山方舟 Ark',
-      VOLCENGINE_ARK: '火山方舟 Ark',
-      BYTED_ARK: '火山方舟 Ark'
+      CODEX_OAUTH: 'Codex OAuth'
     }
   }
 } as const;

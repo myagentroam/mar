@@ -5,6 +5,7 @@ import { MarAgentConversationNormalizer } from '../../src/runner/mar-agent/conve
 import { formatReadEventOutput } from '../../../mar-agent/src/tools/local/read.js';
 import { projectMarAgentHistory } from '../../src/runner/mar-agent/history-projection.js';
 import {
+  publicCodeObservations,
   publicOutputTruncation,
   structuredToolEventData
 } from '../../../mar-agent/src/tools/output-projection.js';
@@ -1065,6 +1066,7 @@ describe('MAR Agent live tool output projection', () => {
   it.each([
     ['code_exec', 'skill_load', { name: 'demo' }, 'SKILL', '{"success":true}'],
     ['code_exec_wait', 'skill_load', { name: 'demo' }, 'SKILL', '{"success":true}'],
+    ['code_exec', 'connector_load', { name: 'office' }, 'SKILL', '{"success":true}'],
     ['code_exec', 'read', { reads: [{ path: 'sample.txt' }] }, 'READ', 'File contents\n'],
     ['code_exec_wait', 'web_fetch', { url: 'https://example.test/' }, 'WEB_FETCH', 'Page contents'],
     ['code_exec', 'web_search', { query: 'example' }, 'WEB_SEARCH', 'Search results']
@@ -1095,21 +1097,24 @@ describe('MAR Agent live tool output projection', () => {
         toolEvent({
           type: 'tool.completed',
           ...outerCall,
-          data: structuredToolEventData(toolName, {
-            cellId: 'c_cell',
-            status: 'completed',
-            observations: [
-              { type: 'value', id: 'before', format: 'text', value: 'before' },
-              {
-                type: 'tool_result',
-                id: 'observed-result',
-                source: { callId: nested.callId, toolName: nested.toolName, input: null },
-                outcome: 'completed',
-                result: { content }
-              },
-              { type: 'value', id: 'after', format: 'text', value: 'after' }
-            ]
-          })
+          data: structuredToolEventData(
+            toolName,
+            publicCodeObservations(
+              [
+                { type: 'value', id: 'before', format: 'text', value: 'before' },
+                {
+                  type: 'tool_result',
+                  id: 'observed-result',
+                  source: { callId: nested.callId, toolName: nested.toolName, input: null },
+                  outcome: 'completed',
+                  result: { content }
+                },
+                { type: 'value', id: 'after', format: 'text', value: 'after' }
+              ],
+              { cellId: 'c_cell', status: 'completed' },
+              new Set(['connector_load'])
+            )
+          )
         })
       );
       expect(outer).toMatchObject([

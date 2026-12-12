@@ -415,7 +415,7 @@ describe('conversation hosting protocol', () => {
     expect(conversationTemplateNetworkModeSchema.safeParse('HOSTED_ONLY').success).toBe(false);
   });
 
-  it('keeps the minimal draft, MCP options, immutable version and publish inputs strict', () => {
+  it('keeps the minimal draft, connector associations, immutable version and publish inputs strict', () => {
     expect(
       conversationTemplateDraftSchema.parse({
         templateId: 'template-1',
@@ -430,7 +430,7 @@ describe('conversation hosting protocol', () => {
           { modelId: 'review', name: 'Review' }
         ],
         defaultModelId: 'coding',
-        mcpIds: ['mcp-local', 'mcp-remote'],
+        connectorIds: ['instance-local', 'instance-remote'],
         networkMode: 'UNRESTRICTED',
         quotas: {
           maxStorageBytes: 100_000_000,
@@ -450,7 +450,7 @@ describe('conversation hosting protocol', () => {
         includePaths: ['knowledge'],
         allowedModels: [{ modelId: 'coding', name: 'Coding' }],
         defaultModelId: 'coding',
-        mcpIds: [],
+        connectorIds: [],
         networkMode: 'NONE',
         quotas: {
           maxStorageBytes: 1,
@@ -469,7 +469,7 @@ describe('conversation hosting protocol', () => {
         description: '',
         allowedModels: [{ modelId: 'coding', name: 'Coding' }],
         defaultModelId: 'coding',
-        mcpIds: ['mcp-local', 'mcp-local'],
+        connectorIds: ['instance-local', 'instance-local'],
         networkMode: 'NONE',
         quotas: {
           maxStorageBytes: 1,
@@ -491,7 +491,7 @@ describe('conversation hosting protocol', () => {
           { modelId: 'coding', name: 'Coding B' }
         ],
         defaultModelId: 'coding',
-        mcpIds: [],
+        connectorIds: [],
         networkMode: 'NONE',
         quotas: {
           maxStorageBytes: 2,
@@ -510,7 +510,7 @@ describe('conversation hosting protocol', () => {
         description: '',
         allowedModels: [{ modelId: 'coding', name: 'Coding' }],
         defaultModelId: 'review',
-        mcpIds: [],
+        connectorIds: [],
         networkMode: 'NONE',
         quotas: {
           maxStorageBytes: 2,
@@ -529,7 +529,7 @@ describe('conversation hosting protocol', () => {
         description: '',
         allowedModelIds: ['model-1'],
         defaultModelId: 'model-1',
-        mcpIds: [],
+        connectorIds: [],
         networkMode: 'NONE',
         quotas: {
           maxStorageBytes: 2,
@@ -543,25 +543,18 @@ describe('conversation hosting protocol', () => {
         valid: true,
         code: null,
         message: 'The draft source is valid.',
-        checkedAt: 3,
-        mcpServers: [
-          {
-            id: 'mcp-local',
-            serverName: 'local-tools',
-            displayName: 'Local tools',
-            transport: 'STDIO',
-            origin: 'WORKSPACE'
-          },
-          {
-            id: 'mcp-remote',
-            serverName: 'remote-docs',
-            displayName: 'Remote docs',
-            transport: 'HTTP',
-            origin: 'NODE'
-          }
-        ]
+        checkedAt: 3
       })
-    ).toMatchObject({ mcpServers: [{ id: 'mcp-local' }, { id: 'mcp-remote' }] });
+    ).toMatchObject({ valid: true });
+    expect(
+      conversationTemplateSourceInspectionSchema.safeParse({
+        valid: true,
+        code: null,
+        message: 'OK',
+        checkedAt: 3,
+        mcpServers: []
+      }).success
+    ).toBe(false);
     expect(
       conversationTemplateVersionSchema.parse({
         id: 'version-2',

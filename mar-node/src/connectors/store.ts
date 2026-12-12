@@ -1,3 +1,5 @@
+import { HOST_CATALOG_SKILL_MAX_BYTES } from '@myagentroam/agent/host';
+import { CORE_SCHEMA, dump, load } from 'js-yaml';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -159,6 +161,18 @@ export class ConnectorStore {
     )
       throw new Error('CONNECTOR_MANIFEST_MISMATCH');
     validateManifestFiles(manifest, files);
+    // Normalize the verified install copy, never the archive, directory or resource references.
+    for (const skill of manifest.skills ?? []) {
+      const file = `skills/${skill.name}/SKILL.md`;
+      const installed = installedSkill(
+        files.get(file)!,
+        connectorSkillName(manifest.sourceId ?? manifest.id, skill.name)
+      );
+      // Re-encoding YAML can expand metadata. Never publish a version with unreadable guidance.
+      if (installed.length > HOST_CATALOG_SKILL_MAX_BYTES)
+        throw new Error('CONNECTOR_MANIFEST_INVALID');
+      files.set(file, installed);
+    }
 
     const packageDirectory = path.join(this.root, safeSegment(descriptor.id));
     const target = path.join(packageDirectory, safeSegment(descriptor.version));
@@ -269,11 +283,36 @@ function parseInstallRecord(value: unknown): ConnectorInstallRecord {
   };
 }
 
+/** Public Skill ID. Keep the source and original folder as separate metadata, never parse this ID. */
+export function connectorSkillName(sourceId: string, directory: string) {
+  return 'cr-' + sourceId + '-' + directory;
+}
+
+function installedSkill(bytes: Buffer, name: string): Buffer {
+  const text = bytes.toString('utf8');
+  const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/u.exec(text);
+  if (!header) return Buffer.from(`---\nname: ${name}\n---\n` + text);
+  let metadata: unknown;
+  try {
+    metadata = load(header[1]!, { schema: CORE_SCHEMA });
+  } catch {
+    throw new Error('CONNECTOR_MANIFEST_INVALID');
+  }
+  if (
+    metadata !== undefined &&
+    (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata))
+  )
+    throw new Error('CONNECTOR_MANIFEST_INVALID');
+  const normalized = dump({ ...metadata, name }, { schema: CORE_SCHEMA, lineWidth: -1 });
+  return Buffer.from('---\n' + normalized + '---' + text.slice(header[0].length));
+}
+
 function validateManifestFiles(
   manifest: ConnectorManifest,
   files: ReadonlyMap<string, Buffer>
 ): void {
   const required = [
+    ...(manifest.setup ? ['SKILL.md'] : []),
     ...(manifest.entry === undefined ? [] : [manifest.entry]),
     ...(manifest.scripts ?? []).map((script) => script.file),
     ...(manifest.skills ?? []).map((skill) => `skills/${skill.name}/SKILL.md`)

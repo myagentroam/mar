@@ -11,12 +11,9 @@ import { decodeMarkupText } from '../../src/prompts/markup.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import type { AgentExtension } from '../../src/extensions/contracts.js';
-import type {
-  ModelAdapter,
-  ModelEvent,
-  ModelRequest,
-  ToolCaller
-} from '../../src/model/contracts.js';
+import type { ModelAdapter, ModelEvent } from '../../src/model/contracts.js';
+import type { ToolCaller } from '../../src/host.js';
+import type { SessionModelRequest as ModelRequest } from '../../src/session/model-request.js';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -37,6 +34,8 @@ const model: AgentModelConfiguration = {
   outputCapabilities: ['TEXT'],
   reasoningEfforts: [],
   defaultReasoningEffort: 'medium',
+  titleGeneration: false,
+  codeMode: false,
   hostedWebSearch: false,
   responsesPreviousResponseId: false,
   enabled: true
@@ -61,41 +60,43 @@ function catalog({
       { id: 'external', name: 'External', description: 'Lookup records' },
       { id: 'builtin', name: 'Builtin' }
     ],
-    tools: [
-      {
-        name: externalName,
-        description: 'Private detailed lookup documentation',
-        serverId: 'external',
-        rawName: 'lookup',
-        sourceIdentity: externalName,
-        definitionRevision: 'one',
-        lifetime: 'session',
-        exposure: externalExposure,
-        allowedCallers: externalCallers
-      },
-      {
-        name: programmaticOnlyName,
-        description: 'Programmatic-only internal resolver.',
-        serverId: 'external',
-        rawName: 'programmatic',
-        sourceIdentity: programmaticOnlyName,
-        definitionRevision: 'one',
-        lifetime: 'session',
-        exposure: 'deferred',
-        allowedCallers: ['programmatic']
-      },
-      {
-        name: internalName,
-        description: 'Status',
-        serverId: 'builtin',
-        rawName: 'lookup',
-        sourceIdentity: internalName,
-        definitionRevision: 'one',
-        lifetime: 'session',
-        exposure: 'direct',
-        allowedCallers: ['direct', 'programmatic']
-      }
-    ].map(({ allowedCallers, ...tool }) => ({
+    tools: (
+      [
+        {
+          name: externalName,
+          description: 'Private detailed lookup documentation',
+          serverId: 'external',
+          rawName: 'lookup',
+          sourceIdentity: externalName,
+          definitionRevision: 'one',
+          lifetime: 'session',
+          exposure: externalExposure,
+          allowedCallers: externalCallers
+        },
+        {
+          name: programmaticOnlyName,
+          description: 'Programmatic-only internal resolver.',
+          serverId: 'external',
+          rawName: 'programmatic',
+          sourceIdentity: programmaticOnlyName,
+          definitionRevision: 'one',
+          lifetime: 'session',
+          exposure: 'deferred',
+          allowedCallers: ['programmatic']
+        },
+        {
+          name: internalName,
+          description: 'Status',
+          serverId: 'builtin',
+          rawName: 'lookup',
+          sourceIdentity: internalName,
+          definitionRevision: 'one',
+          lifetime: 'session',
+          exposure: 'direct',
+          allowedCallers: ['direct', 'programmatic']
+        }
+      ] as const
+    ).map(({ allowedCallers, ...tool }) => ({
       definition: {
         name: tool.name,
         description: tool.description,
@@ -1246,3 +1247,68 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
     }
   });
 });
+
+it.each([false, true])(
+  'discovers a deferred Host tool without changing Host dispatch, Code Mode=%s',
+  async (codeMode) => {
+    const f = await fixture(codeMode);
+    const name = 'lookup_sheet';
+    const calls: string[] = [];
+    f.host.bindExecutionExtensions({
+      deferredTools: [{ name, source: 'spreadsheet', revision: 'v1' }],
+      skillCatalogs: [
+        {
+          source: 'spreadsheet',
+          revision: 'v1',
+          files: [],
+          describe: ({ tools }) => (tools.has(name) ? 'Tool ' + name + ': [deferred]' : '')
+        }
+      ],
+      tools: [
+        {
+          name,
+          description: 'Read a sheet',
+          inputSchema: {
+            type: 'object',
+            properties: { tab: { type: 'string' } },
+            required: ['tab']
+          },
+          allowedCallers: ['direct', 'programmatic']
+        }
+      ],
+      async executeTool(call) {
+        calls.push(call.name);
+        return { content: 'Sheet found' };
+      }
+    });
+    try {
+      f.adapter.batches.push(
+        [codeMode ? searchInCell(name) : { name: 'tool_search', arguments: { query: name } }],
+        [
+          codeMode
+            ? { name: 'code_exec', arguments: { code: 'await tools.lookup_sheet({tab:"Sheet1"})' } }
+            : { name, arguments: { tab: 'Sheet1' } }
+        ]
+      );
+      expect((await f.session.run({ prompt: 'Read a spreadsheet.' }).result()).status).toBe(
+        'completed'
+      );
+      const [first, second] = f.adapter.requests;
+      expect(JSON.stringify(first!.tools)).not.toContain(name);
+      expect(first!.messages.some((m) => m.content.includes('Tool lookup_sheet: [deferred]'))).toBe(
+        true
+      );
+      expect(
+        second!.messages.some((m) =>
+          codeMode
+            ? m.mcpDiscovery?.names.includes(name)
+            : m.toolSearchTools?.some((t) => t.name === name)
+        )
+      ).toBe(true);
+      expect(calls).toEqual([name]);
+      expect(f.calls).toEqual([]);
+    } finally {
+      await f.agent.dispose();
+    }
+  }
+);

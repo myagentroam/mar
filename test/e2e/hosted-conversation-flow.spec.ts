@@ -251,7 +251,31 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       templateDraft(nodeId, workspaceId, 'hosted-e2e-model'),
       400
     );
-    const draft = templateDraft(nodeId, workspaceId, modelId);
+    const { instance } = await writeJson<{ instance: { id: string } }>(
+      admin,
+      'POST',
+      '/api/connectors/instances',
+      {
+        packageId: 'imagegen',
+        configVersion: 1,
+        enabled: true,
+        defaultEnabled: true,
+        config: {
+          provider: 'OPENAI',
+          authType: 'API_KEY',
+          modelId: 'fixture-image',
+          apiKey: 'hosted-connector-secret'
+        }
+      },
+      201
+    );
+    const options = await readJson<{ connectors: { id: string }[] }>(
+      admin.context,
+      `/api/admin/conversation-templates/connector-options?nodeId=${nodeId}&workspaceId=${workspaceId}`
+    );
+    expect(options.connectors.map((item) => item.id)).toContain(instance.id);
+    expect(JSON.stringify(options)).not.toContain('hosted-connector-secret');
+    const draft = { ...templateDraft(nodeId, workspaceId, modelId), connectorIds: [instance.id] };
     const createdTemplate = await writeJson<{
       template: { id: string };
       draft: { revision: number };
@@ -428,6 +452,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         record(hostedWatchPayload(frame, adminConversation.id)?.run)?.status === 'SUCCEEDED'
     );
     expect(firstSnapshot.conversation.activeVersionId).toBe(versionOne);
+    expect(JSON.stringify(modelRequests)).toContain('cr-imagegen-imagegen');
+    expect(JSON.stringify(modelRequests)).not.toContain('hosted-connector-secret');
     expect(
       modelRequests.some((request) => JSON.stringify(request).includes('Use template version one.'))
     ).toBe(true);
@@ -713,6 +739,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       error: { code: 'HOSTED_CONVERSATION_NOT_AUTHORIZED' }
     });
 
+    const requestsBeforeMemberRun = modelRequests.length;
     await sendMessage(
       member,
       nodeId,
@@ -730,6 +757,10 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         JSON.stringify(snapshot).includes('Recovered member reply')
     );
     expect(recoveredMember.conversation.status).toBe('ACTIVE');
+    // The same version cannot grant the author's personal connector to another user.
+    expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
+      'cr-imagegen-imagegen'
+    );
 
     await writeFile(join(knowledge, 'guide.md'), 'template version three\n');
     await writeFile(join(workspace, 'AGENTS.template.md'), 'Use template version three.\n');
@@ -844,7 +875,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       admin,
       'POST',
       '/api/admin/conversation-templates',
-      { ...draft, name: 'Hosted E2E Switch Target' },
+      { ...draft, connectorIds: [], name: 'Hosted E2E Switch Target' },
       201
     );
     const targetVersion = await publishTemplate(
@@ -939,6 +970,9 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         }
       }
     });
+    expect(JSON.stringify(modelRequests.at(requestsBeforeSwitchedRun))).not.toContain(
+      'Skill cr-imagegen-imagegen:'
+    );
     expect(JSON.stringify(modelRequests.at(requestsBeforeSwitchedRun))).toContain(
       'Use the switched office template.'
     );

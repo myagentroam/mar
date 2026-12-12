@@ -27,7 +27,7 @@ import type {
 import { createConversationProjectionState } from '../../packages/web-core/src/service/conversation-projection-service.js';
 import type { ConversationSnapshotMode } from '../../packages/web-core/src/service/conversation-projection-service.js';
 import { createWorkbenchEventProjectionService } from '../../packages/web-core/src/service/workbench-event-projection-service.js';
-import { segmentPageAsTurnPage } from '../../packages/web-core/src/util/conversation-segments.js';
+import { parseConversationSegmentPage } from '../../packages/web-core/src/util/conversation-segments.js';
 import { createWorkbenchSessionWatchController } from '../../packages/web-core/src/service/workbench-session-watch-controller.js';
 
 type SessionFrame = Extract<
@@ -348,13 +348,13 @@ describe('ordinary Session Watch Segment handoff', () => {
         expect(primary.turns.value).toHaveLength(6);
         expect(secondary.turns.value).toHaveLength(6);
         // Only Main has paged the omitted Segment into its visible window.
-        primary.projection.mergeOlderPage(
-          segmentPageAsTurnPage({
-            unit: 'SEGMENT',
-            segments: [omitted],
-            nextCursor: null
-          })
-        );
+        const older = parseConversationSegmentPage({
+          unit: 'SEGMENT',
+          segments: [omitted],
+          nextCursor: null
+        });
+        if (!older) throw new Error('Invalid older segment page');
+        primary.projection.mergeOlderPage(older);
         const offset = frames.length;
         const blocked = { reached: gate(), release: gate() };
         admission = blocked;

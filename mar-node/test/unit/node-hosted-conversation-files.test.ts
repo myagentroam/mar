@@ -1425,7 +1425,7 @@ async function fileFixture(
     description: 'Files template',
     allowedModels: [{ modelId: model.id, name: model.name }],
     defaultModelId: model.id,
-    mcpIds: [],
+    connectorIds: [],
     networkMode: 'NONE',
     quotas: {
       maxStorageBytes: quota.maxStorageBytes,
@@ -1446,7 +1446,7 @@ async function fileFixture(
   const entries: Record<string, unknown>[] = [];
   const contentHash = createHash('sha256').update('').digest('hex');
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceWorkspacePath: '/projects/files-template',
     templateId: 'template-1',
     versionId: 'version-1',
@@ -1456,8 +1456,6 @@ async function fileFixture(
     publishedByUserId: 1,
     publishedAt: 1_000,
     draft: templateDraft,
-    mcpServers: [],
-    mcpConfigHash: EMPTY_MCP_CONFIG_HASH,
     directories,
     entries,
     contentHash

@@ -94,7 +94,6 @@ describe('Node hosted conversation runtime', () => {
           'The Host-declared mounts are the complete file boundary.'
         ),
         modelId: 'model-2',
-        mcpServers: [],
         webAccess: false
       })
     );
@@ -228,8 +227,8 @@ describe('Node hosted conversation runtime', () => {
     expect(fixture.runtime.startRun).toHaveBeenCalledOnce();
   });
 
-  it('keeps the active version when the latest MCP snapshot cannot resolve its secret', async () => {
-    const fixture = await runtimeFixture({ secretEnvironment: {} });
+  it('upgrades to a legacy MCP snapshot without resolving secret references or injecting MCP', async () => {
+    const fixture = await runtimeFixture();
     const conversation = await createConversation(fixture);
     await seedVersion(
       fixture,
@@ -238,31 +237,31 @@ describe('Node hosted conversation runtime', () => {
       {
         ...draft,
         revision: 2,
-        mcpIds: ['mcp-stdio']
+        connectorIds: []
       },
       'AVAILABLE',
       [stdioMcpSnapshot]
     );
-    await expect(
-      fixture.service.operations()['conversation.hosted.message']!({
-        conversationId: conversation.id,
-        clientMessageId: 'message-upgrade-mcp-secret-missing',
-        prompt: 'Do not activate an unusable version.',
-        attachmentIds: [],
-        __requestUserId: 7,
-        __marAgentModel: modelOne,
-        __marAgentModels: [modelOne]
-      })
-    ).rejects.toThrow('HOSTED_CONVERSATION_UPGRADE_FAILED');
-    expect(fixture.runtime.startRun).not.toHaveBeenCalled();
+    await fixture.service.operations()['conversation.hosted.message']!({
+      conversationId: conversation.id,
+      clientMessageId: 'message-upgrade-no-legacy-mcp',
+      prompt: 'Continue without legacy MCP.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: modelOne,
+      __marAgentModels: [modelOne]
+    });
+    expect(fixture.runtime.startRun).toHaveBeenCalledOnce();
+    expect(fixture.runtime.startRun.mock.calls[0]![0]).not.toHaveProperty('mcpServers');
     expect(
       fixture.database.raw
         .prepare('SELECT active_version_id,status FROM hosted_conversations WHERE id=?')
         .get(conversation.id)
     ).toEqual({
-      active_version_id: 'version-1',
+      active_version_id: 'version-mcp-secret-missing',
       status: 'ACTIVE'
     });
+    fixture.pendingRuns[0]!.complete({ status: 'SUCCEEDED', completedAt: 3_000 });
   });
 
   it('retains the active version and stops future upgrades when Server confirms template deletion', async () => {
@@ -341,7 +340,6 @@ describe('Node hosted conversation runtime', () => {
           'The Host-declared mounts are the complete file boundary.'
         ),
         modelId: 'model-1',
-        mcpServers: [],
         webAccess: false
       })
     );

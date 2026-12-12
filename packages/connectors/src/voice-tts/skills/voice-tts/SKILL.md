@@ -1,3 +1,8 @@
+---
+name: voice-tts
+description: Create a spoken WAV recording from a short UTF-8 text file.
+---
+
 # Text to speech
 
 Use `mar-voice-tts` when the user explicitly asks to create spoken audio from text. The command sends the text to OpenAI Realtime for synthesis. Confirm the user intends to share the text when context is ambiguous.

@@ -64,6 +64,26 @@ export function registerConversationTemplateRoutes(input: {
     }
   );
 
+  app.get<{ Querystring: Record<string, unknown> }>(
+    '/api/admin/conversation-templates/connector-options',
+    async (request, reply) => {
+      const actor = protectedManagementAdmin(database, request, reply);
+      if (!actor) return;
+      const { workspaceId, ...query } = request.query;
+      const nodeId = modelOptionsNodeId(query);
+      const workspace = modelOptionsNodeId({ nodeId: workspaceId });
+      if (!nodeId || !workspace)
+        return sendError(reply, 400, 'CONVERSATION_TEMPLATE_INPUT_INVALID');
+      try {
+        return reply.send({
+          connectors: await templates.listConnectorOptions(actor.userId, nodeId, workspace)
+        });
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
+
   app.get<{ Params: { templateId: string } }>(
     '/api/admin/conversation-templates/:templateId',
     async (request, reply) => {

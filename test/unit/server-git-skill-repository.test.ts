@@ -37,7 +37,10 @@ async function bundleFiles(
 
 beforeEach(() => {
   lookup.mockReset().mockRejectedValue(new Error('Manual DNS lookup must not run'));
-  vi.spyOn(GitSkillRepository.prototype, 'resolve').mockImplementation(async function (input) {
+  vi.spyOn(GitSkillRepository.prototype, 'resolve').mockImplementation(async function (
+    this: GitSkillRepository,
+    input
+  ) {
     const bundle = await resolveBundle.call(this, input);
     bundles.push(bundle);
     return bundle;

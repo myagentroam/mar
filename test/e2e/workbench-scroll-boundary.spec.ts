@@ -87,7 +87,7 @@ for (const { width, theme } of [
       const boundaries = [
         [inboxBox, workBox],
         [(await conversations.boundingBox())!, (await management.boundingBox())!]
-      ];
+      ] as const;
       for (const [index, [before, after]] of boundaries.entries()) {
         const divider = dividers.nth(index);
         await expect(divider).toBeVisible();

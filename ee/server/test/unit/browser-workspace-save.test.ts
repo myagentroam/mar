@@ -30,7 +30,10 @@ it('binds Browser downloads to the attachment and preserves structured HTTP fail
       Options['workbench'],
       'ownsActiveConnection' | 'sendDirectConnection'
     > as Options['workbench'],
-    direct: { authorizedTransport: () => undefined } as Options['direct'],
+    direct: { authorizedTransport: () => undefined } as Pick<
+      Options['direct'],
+      'authorizedTransport'
+    > as Options['direct'],
     request,
     authorize: () => allowed,
     capability: () => ({ apiVersion: 1, ice: false, nodeGeneration: 'generation' }),

@@ -68,6 +68,38 @@ describe('Code Exec retained cells', () => {
     expect(event).not.toHaveProperty('observations.0.result.data');
   });
 
+  it('allows only explicitly registered success receipts from the captured tool directory', async () => {
+    const host = await fixture();
+    const ctx = context();
+    ctx.codeMode = {
+      tools: [
+        { ...skillToolDefinition, name: 'guide', eventObservation: 'success' },
+        { ...skillToolDefinition, name: 'other' }
+      ],
+      invoke: async ({ arguments: args }) => ({
+        content:
+          (args as { name: string }).name !== 'body' ? '{"success":true}' : 'private guidance'
+      })
+    };
+    const result = await host.executeTool(
+      {
+        name: 'code_exec',
+        arguments: `
+observe.result(await tools.guide({name:'one'}));
+observe.result(await tools.other({name:'two'}));
+observe.result(await tools.guide({name:'body'}));`
+      },
+      ctx
+    );
+    const event = structuredToolEventData('code_exec', result.eventData);
+    expect(event).toMatchObject({
+      observations: [
+        { source: { toolName: 'guide', input: null }, result: { content: '{"success":true}' } }
+      ]
+    });
+    expect(JSON.stringify(event)).not.toContain('private guidance');
+  });
+
   it.each([false, true])(
     'preserves observed Skill receipts in the public cell body (yield: %s)',
     async (yieldFirst) => {
@@ -381,7 +413,7 @@ observe.text('after');`
       input
     );
     const first = observed.observations![0];
-    if (first.type !== 'tool_result') throw new Error('Missing original exec observation');
+    if (first?.type !== 'tool_result') throw new Error('Missing original exec observation');
     const { processId: _directId, ...directBody } = JSON.parse(direct.content);
     const { processId: _observedId, ...observedBody } = JSON.parse(first.result.content);
     expect(observedBody).toEqual(directBody);

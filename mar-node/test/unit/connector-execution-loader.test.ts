@@ -120,6 +120,120 @@ function context(reference: ConnectorVersionReference) {
 }
 
 describe('ConnectorExecutionLoader', () => {
+  it('projects hosted resources as logical sandbox paths without Host commands or IPC', async () => {
+    const { root, reference } = await fixture(
+      {
+        ...baseManifest,
+        id: 'custom-office',
+        setup: true,
+        sourceId: 'office',
+        scenes: ['RUN', 'HOSTED'],
+        skills: [{ name: 'pdf', requiredTools: [] }],
+        scripts: [{ name: 'office-check', file: 'check.mjs', credentials: [] }]
+      },
+      { 'check.mjs': '', 'skills/pdf/SKILL.md': 'PDF', 'SKILL.md': 'Setup' }
+    );
+    try {
+      const loaded = await loader().load(
+        [{ ...prepared, sourceId: 'office', packageId: reference.package.id, scenes: ['HOSTED'] }],
+        { ...context(reference), scene: 'HOSTED' }
+      );
+      expect(loaded.environment).toEqual({});
+      expect(loaded.commandPath).toBeUndefined();
+      const office = loaded.extensions.skillCatalogs?.[0];
+      expect(office?.files.find((f) => f.name === 'cr-office-pdf')?.displayPath).toBe(
+        '/connectors/custom-office/skills/pdf/SKILL.md'
+      );
+      const summary = office?.describe({
+        skills: new Map([['cr-office-pdf', 'PDF']]),
+        tools: new Map([['connector_load', 'Guide']])
+      });
+      expect(summary).toContain('office:');
+      expect(summary).toContain('[details]');
+      expect(summary).toContain('  - Skill cr-office-pdf: PDF');
+      expect(summary).toContain('If something goes wrong');
+      expect(summary).not.toMatch(/skill_load|connector_load|tool_search/u);
+      expect(summary).toContain('/connectors/custom-office/check.mjs');
+      expect(summary).not.toContain(root);
+      expect(loaded.extensions.tools).toMatchObject([
+        {
+          name: 'connector_load',
+          agentScope: 'ROOT_ONLY',
+          eventInputFields: ['name'],
+          eventObservation: 'success'
+        }
+      ]);
+      const loadSkill = vi.fn(async () => ({ content: '{"success":true}' }));
+      const invoke = (name: string) =>
+        loaded.extensions.executeTool!(
+          { name: 'connector_load', arguments: { name } },
+          {
+            mode: 'run',
+            signal: new AbortController().signal,
+            sessionId: 's',
+            executionId: 'e',
+            loadSkill
+          }
+        );
+      await expect(invoke('cr-office-pdf')).rejects.toMatchObject({
+        code: 'MAR_AGENT_TOOL_INPUT_INVALID'
+      });
+      await expect(invoke('office')).resolves.toEqual({ content: '{"success":true}' });
+      expect(loadSkill).toHaveBeenCalledExactlyOnceWith('office');
+      await loaded.dispose();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps identical skill names in separate packages and blocks command shadowing on the execution PATH', async () => {
+    const items = await Promise.all(
+      ['alpha', 'beta', 'shadow'].map((id) =>
+        fixture(
+          {
+            ...baseManifest,
+            id: `custom-${id}`,
+            description: 'Documents',
+            skills: [{ name: 'pdf', requiredTools: [] }],
+            ...(id === 'shadow'
+              ? { scripts: [{ name: 'node', file: 'scripts/run.py', credentials: [] }] }
+              : {})
+          },
+          { 'skills/pdf/SKILL.md': 'PDF', 'scripts/run.py': 'pass' }
+        )
+      )
+    );
+    try {
+      const references = items.map((item) => item.reference);
+      const loaded = await loader().load(
+        references.map((ref) => ({
+          ...prepared,
+          packageId: ref.package.id,
+          sourceId: ref.package.id.slice(7)
+        })),
+        {
+          ...context(references[0]!),
+          references,
+          commandEnvironment: { PATH: path.dirname(process.execPath) }
+        }
+      );
+      expect(loaded.extensions.skillCatalogs?.map((c) => [c.source, c.files[0]?.name])).toEqual([
+        ['Connector: alpha', 'cr-alpha-pdf'],
+        ['Connector: beta', 'cr-beta-pdf']
+      ]);
+      const catalog = loaded.extensions
+        .skillCatalogs!.map((item) => item.describe({ skills: new Map(), tools: new Map() }))
+        .join('\n');
+      expect(catalog.match(/A connector groups/gu)).toHaveLength(1);
+      expect(catalog).toContain('Use these Skills directly');
+      expect(catalog).not.toContain('details');
+      expect(loaded.extensions.tools?.some((t) => t.name === 'connector_load')).toBe(false);
+      expect(loaded.diagnostics.map((d) => d.packageId)).toEqual(['custom-shadow']);
+      await loaded.dispose();
+    } finally {
+      await Promise.all(items.map((item) => rm(item.root, { recursive: true, force: true })));
+    }
+  });
   it('activates only the exact pinned package and releases it with execution resources', async () => {
     const cleanup = `__connectorCleanup_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const manifest = { ...baseManifest, entry: 'entry.mjs', tools: ['probe_tool'] };
@@ -129,6 +243,7 @@ describe('ConnectorExecutionLoader', () => {
     try {
       const loaded = await loader().load([prepared], context(fixtureResult.reference));
       expect(loaded.extensions.tools?.map((tool) => tool.name)).toEqual(['probe_tool']);
+      expect(loaded.extensions.tools?.[0]?.agentScope).toBe('ROOT_ONLY');
       await loaded.dispose();
       expect((globalThis as Record<string, unknown>)[cleanup]).toBe(true);
       expect(fixtureResult.release).toHaveBeenCalledTimes(1);

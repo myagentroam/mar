@@ -281,7 +281,7 @@ describe('Image generation PNG and transparent background', () => {
     expect(api.requests[0]?.body).not.toHaveProperty('frame_duration_ms');
   });
 
-  it.each(['CODEX', 'OPENAI_API', 'BYTED_ARK'])(
+  it.each(['CODEX', 'OPENAI_API'])(
     'rejects empty file references without sending a generate or edit request (%s)',
     async (provider) => {
       const api = await startApi(imageResponse(PNG));
@@ -297,7 +297,7 @@ describe('Image generation PNG and transparent background', () => {
     }
   );
 
-  it.each(['CODEX', 'OPENAI_API', 'BYTED_ARK'])(
+  it.each(['CODEX', 'OPENAI_API'])(
     'rejects GIF arguments before a request and never saves GIF responses (%s)',
     async (provider) => {
       const api = await startApi(imageResponse(GIF));
@@ -353,19 +353,8 @@ describe('Image generation PNG and transparent background', () => {
     expect(api.requests).toEqual([]);
   });
 
-  it('keeps the Ark schema unchanged and rejects OpenAI-only transparency', async () => {
-    expect(
-      Object.keys(imageProviderAdapter('BYTED_ARK').tool.inputSchema.properties ?? {}).sort()
-    ).toEqual(['num_last_images_to_include', 'prompt', 'referenced_image_paths']);
-    const api = await startApi(imageResponse(PNG));
-    await expect(
-      execute(
-        api,
-        { prompt: 'Ark rejects this.', transparent_background: true },
-        { provider: 'BYTED_ARK' }
-      )
-    ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
-    expect(api.requests).toEqual([]);
+  it('rejects unsupported providers before dispatch', () => {
+    expect(() => imageProviderAdapter('REMOVED')).toThrow('Unsupported image provider');
   });
 
   it('does not expose sensitive upstream error text', async () => {

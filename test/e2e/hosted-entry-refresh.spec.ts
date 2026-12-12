@@ -274,7 +274,7 @@ test('Draft template and model reads display local failure and loading states', 
   );
 });
 
-const models = ['model-1', 'model-2'].map((id) => ({
+const entryModel = (id: string) => ({
   id,
   name: id === 'model-1' ? 'Model One' : 'Model Two',
   protocol: 'OPENAI_RESPONSES',
@@ -293,7 +293,8 @@ const models = ['model-1', 'model-2'].map((id) => ({
   responsesPreviousResponseId: false,
   enabled: true,
   sortOrder: 0
-}));
+});
+const models = [entryModel('model-1'), entryModel('model-2')] as const;
 
 test.describe('Mobile hosted draft', () => {
   test.use({
@@ -907,7 +908,8 @@ async function openHostedFileThroughRelay(page: Page, format: 'text' | 'markdown
               const range = rangeReads[Number(grant)] ?? { offset: 0, length: bytes.byteLength };
               await stream.write(bytes.subarray(range.offset, range.offset + range.length));
               await stream.endWrite();
-              for await (const _chunk of stream) throw new Error('Unexpected reverse DATA');
+              for await (const chunk of stream)
+                throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
             };
           }
           const target = uploads.get(grant);
@@ -1675,10 +1677,10 @@ for (const [width, theme] of [
     await page.setViewportSize({ width, height: 844 });
     const availableModels =
       width < 768
-        ? [
+        ? ([
             models[0],
             { ...models[1], name: 'Model Two — Extended configuration for research and analysis' }
-          ]
+          ] as const)
         : models;
     const currentModelName = availableModels[1].name;
     const { modelControl } = await openEntry(page, template.name, theme, availableModels);

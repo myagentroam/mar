@@ -10,7 +10,7 @@ import type {
 import {
   MarAgentMcpClientCache,
   type MarAgentMcpClientLease
-} from '../../../mar-node/src/runner/mar-agent/mcp-client-pool.js';
+} from '../../../mar-agent/src/host/mcp/index.js';
 import type { ResolvedMcpServer } from '../../../mar-node/src/mcp/model.js';
 
 // Resolve the application's installed server SDK, without adding a Core dependency.

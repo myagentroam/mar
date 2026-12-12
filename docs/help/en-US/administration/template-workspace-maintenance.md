@@ -1,6 +1,6 @@
 ---
 title: Maintain a Conversation Template Workspace
-lastUpdated: 2026-10-29
+lastUpdated: 2026-12-12
 ---
 
 # Maintain a Conversation Template Workspace
@@ -53,11 +53,11 @@ Conversation-scoped `/tmp` is excluded from related files and persistent quota. 
 
 These stages use the same source content but have different execution environments:
 
-| Stage                               | Directory and process behavior                                                                                                                    | What it proves                                                                                                                                 |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source Workspace maintenance        | Edits the live, writable source directory directly. An Agent or terminal in a regular Workspace is not the hosted-conversation sandbox            | Whether content, scripts, and dependencies work in the maintenance environment                                                                 |
-| **Test draft** static validation    | Scans a fixed draft revision and checks exclusions, reserved paths, file types, links, models, MCP, network settings, and quotas without an Agent | Whether a safe publication candidate can be formed; not whether scripts, imports, networking, MCP calls, or writes work in a real conversation |
-| A published conversation's real Run | Uses an immutable publication snapshot, conversation-private writable directories, and the Linux Bubblewrap sandbox                               | Complete template behavior in the environment used by end users                                                                                |
+| Stage                               | Directory and process behavior                                                                                                                           | What it proves                                                                                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source Workspace maintenance        | Edits the live, writable source directory directly. An Agent or terminal in a regular Workspace is not the hosted-conversation sandbox                   | Whether content, scripts, and dependencies work in the maintenance environment                                                                       |
+| **Test draft** static validation    | Scans a fixed draft revision and checks exclusions, reserved paths, file types, links, models, connectors, network settings, and quotas without an Agent | Whether a safe publication candidate can be formed; not whether scripts, imports, networking, connector calls, or writes work in a real conversation |
+| A published conversation's real Run | Uses an immutable publication snapshot, conversation-private writable directories, and the Linux Bubblewrap sandbox                                      | Complete template behavior in the environment used by end users                                                                                      |
 
 Success in the source Workspace and a successful **Test draft** do not replace post-publication validation. After publishing, maintainers should create a conversation as an authorized user and run at least one small acceptance task that exercises the primary script, dependencies, input, and output.
 
@@ -95,10 +95,10 @@ Published `.venv/`, `node_modules/`, and other dependencies are read-only at run
 
 ## Sandbox, environment, and network rules
 
-- Hosted conversations run only on an enabled Linux Node that passed capability probing. Community users can use their own Node; shared Enterprise hosting requires an organization-owned Node. Every local command and local stdio MCP process must enter the Bubblewrap sandbox. If the sandbox is unavailable, the policy is invalid, or a mount fails, the Run is rejected rather than falling back to direct host execution.
+- Hosted conversations run only on an enabled Linux Node that passed capability probing. Community users can use their own Node; shared Enterprise hosting requires an organization-owned Node. Every local command must enter the Bubblewrap sandbox. If the sandbox is unavailable, the policy is invalid, or a mount fails, the Run is rejected rather than falling back to direct host execution.
 - The sandbox exposes only the documented mounts and a limited read-only system runtime. It isolates user, process, hostname, and IPC namespaces, uses a separate cgroup namespace when supported, drops Linux capabilities, and applies seccomp and process resource limits. Fixed `full-access` removes per-operation application prompts but does not relax these boundaries. See [System limits](../reference/limits.md) for per-process CPU, address-space, process-count, file-descriptor, and file-size limits.
-- Processes start from a clean environment. The Host fixes `PATH`, `HOME=/home/mar`, `TMPDIR=/tmp`, and locale variables, then adds only variables explicitly permitted for the current tool or published MCP server. Do not depend on a maintainer's login profile, shell aliases, current directory, SSH agent, global proxy variables, or source Workspace `.env` files.
-- **No network** isolates local process networking and also disables Web Search, Web Fetch, model Hosted Web, and remote HTTP MCP. Local stdio MCP can still run offline.
+- Processes start from a clean environment. The Host fixes `PATH`, `HOME=/home/mar`, `TMPDIR=/tmp`, and locale variables, then adds only variables explicitly permitted for the current tool. Do not depend on a maintainer's login profile, shell aliases, current directory, SSH agent, global proxy variables, or source Workspace `.env` files.
+- **No network** isolates local processes from the network and disables Web Search, Web Fetch and model Hosted Web.
 - **Unrestricted** allows those components to reach networks available from the hosting Node, but it does not guarantee DNS, proxy, firewall, service, or credential availability and does not change file or process isolation.
 - Never echo secrets into template instructions, diagnostic output, `inbox/`, `output/`, or logs. Excluding `.env*` and credential files is a publication safeguard, not a secret-management system.
 
@@ -122,7 +122,7 @@ Then validate the capabilities used by the template:
 - Read test input from `/workspace/inbox`, write the final result to `/workspace/output`, and confirm that the user can preview or download it from related files.
 - Put disposable intermediate state in `/tmp` and resume it during the next Run of the same conversation. Also ensure the task can recover from durable input and output if `/tmp` has been cleared.
 - For `.venv/`, `node_modules/`, native extensions, or system commands, validate interpreter paths, shared libraries, architecture, and command versions in the hosted Run rather than only in the source Workspace's maintenance shell.
-- Validate networking and MCP under the template's selected mode. A no-network template must treat external access as unavailable; an unrestricted template must still report DNS, timeout, proxy, and service failures clearly.
+- Validate networking and connectors under the template's selected mode. A no-network template must treat external access as unavailable; an unrestricted template must still report DNS, timeout, proxy, and service failures clearly.
 - Verify that the template root and normal template subdirectories are not writable and that the task never tries to modify the published snapshot.
 
 A new conversation uses the newly published version directly. An existing conversation attempts to upgrade when its next Run starts. When debugging an upgrade, validate both a new conversation and an existing one so continued operation on the old active version is not mistaken for success of the new version.
@@ -158,7 +158,7 @@ Do not treat publication exclusions as a secret-management system. The source Wo
 1. Use `README.md` to record the template purpose, required inputs, expected deliverables, dependencies, and manual acceptance steps.
 2. Put maintenance constraints in root `AGENTS.md` and user-conversation behavior in `AGENTS.template.md`.
 3. After changing reference material, Skills, scripts, or dependencies, run **Test draft** from template management.
-4. Resolve source-file, reserved-directory, symbolic-link, MCP, capacity, or model problems before publishing.
+4. Resolve source-file, reserved-directory, symbolic-link, connector, capacity, or model problems before publishing.
 5. After publication, create a conversation as an authorized user and verify template instructions, input access, conversation-scoped `/tmp` continuation, current deliverables and `output/bak/` archival under `/workspace/output`, and creation and later-Run loading of `inbox/AGENTS.md` after the user directly or indirectly expresses a continuing requirement.
 6. Later source changes do not modify an immutable version. Test and publish another version; existing conversations attempt to upgrade when their next Run starts.
 

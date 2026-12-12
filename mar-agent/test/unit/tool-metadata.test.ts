@@ -365,15 +365,16 @@ describe('public tool metadata', () => {
       status: 200,
       contentType: 'text/html'
     });
+    const name = `cr-${'a'.repeat(64)}-${'b'.repeat(128)}`;
     expect(
       structuredToolEventData('skill_load', {
-        name: 'skill-name',
+        name,
         description: 'Description',
         source: 'Host-provided',
         instructions: 'body'
       })
     ).toEqual({
-      name: 'skill-name',
+      name,
       description: 'Description',
       source: 'Host-provided'
     });

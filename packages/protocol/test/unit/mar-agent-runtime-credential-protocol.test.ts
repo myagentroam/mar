@@ -763,7 +763,7 @@ describe('MAR Agent dynamic credential shared protocol', () => {
       { generateEndpoint: 'https://different.test/v1/images/generations' },
       { editEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT },
       { provider: 'CODEX' },
-      { provider: 'BYTED_ARK' },
+      { provider: 'BYTED_ARK', socks5Url: undefined },
       { credential: undefined },
       { socks5Url: 'http://proxy.test:1080' }
     ]) {

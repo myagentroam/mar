@@ -19,7 +19,7 @@ const draftInput: Omit<ConversationTemplateDraft, 'templateId' | 'revision' | 'u
   icon: 'search',
   allowedModels: [{ modelId: 'coding-config-id', name: 'Client supplied name' }],
   defaultModelId: 'coding-config-id',
-  mcpIds: ['mcp-local'],
+  connectorIds: [],
   networkMode: 'NONE',
   quotas: {
     maxStorageBytes: 100_000_000,
@@ -31,16 +31,7 @@ const inspection = {
   valid: true,
   code: null,
   message: 'The draft source is valid.',
-  checkedAt: 2_000,
-  mcpServers: [
-    {
-      id: 'mcp-local',
-      serverName: 'local-tools',
-      displayName: 'Local tools',
-      transport: 'STDIO',
-      origin: 'WORKSPACE'
-    }
-  ]
+  checkedAt: 2_000
 } as const;
 
 const version = {
@@ -404,7 +395,7 @@ describe('Server conversation template service', () => {
     ).rejects.toThrow('CONVERSATION_TEMPLATE_INPUT_INVALID');
   });
 
-  it('rejects MCP ids that are absent from the effective source inspection', async () => {
+  it('rejects connector IDs outside the effective user and target scope', async () => {
     const fixture = serviceFixture();
     const service = new ConversationTemplateService(
       fixture.database,
@@ -415,8 +406,12 @@ describe('Server conversation template service', () => {
     );
 
     await expect(
-      service.create(1, { ...draftInput, mcpIds: ['mcp-unknown'] }, async () => inspection)
-    ).rejects.toThrow('CONVERSATION_TEMPLATE_MCP_INVALID');
+      service.create(
+        1,
+        { ...draftInput, connectorIds: ['instance-unknown'] },
+        async () => inspection
+      )
+    ).rejects.toThrow('CONVERSATION_TEMPLATE_CONNECTOR_INVALID');
     expect(fixture.database.raw.execute).not.toHaveBeenCalled();
   });
 
@@ -609,7 +604,7 @@ describe('Server conversation template service', () => {
     );
     expect(fixture.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT IGNORE INTO conversation_template_publish_jobs'),
-      ['request-1', 'template-1', 'node-1', 'workspace-1', 1, 1, 2_000, 2_000]
+      ['request-1', 'template-1', 'node-1', 'workspace-1', 1, 1, 2_000, 2_000, '[]']
     );
     expect(fixture.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO conversation_template_versions'),

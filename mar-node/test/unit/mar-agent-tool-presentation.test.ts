@@ -734,6 +734,8 @@ describe('MAR tool presentation projection', () => {
       'WEB_FETCH'
     ],
     ['skill', { name: '原始 skill' }, { name: '原始 skill', source: 'Host-provided' }, 'SKILL'],
+    ['skill_load', { name: `cr-${'a'.repeat(64)}-${'b'.repeat(128)}` }, {}, 'SKILL'],
+    ['connector_load', { name: 'office' }, { name: 'office' }, 'SKILL'],
     [
       'sleep',
       { durationMs: 1800000 },
@@ -761,6 +763,7 @@ describe('MAR tool presentation projection', () => {
       expect(item.kind).toBe('tool_call');
       expect(item.payload.toolName).toBe(toolName);
       expect(toolPresentationSchema.parse(item.payload.toolPresentation).kind).toBe(kind);
+      if (kind === 'SKILL') expect(item.payload.toolPresentation).toMatchObject(input);
     }
     if (kind === 'WEB_FETCH')
       expect(items.at(-1)?.payload.toolPresentation).toMatchObject({

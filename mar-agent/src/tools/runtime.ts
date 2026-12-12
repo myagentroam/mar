@@ -1,3 +1,4 @@
+import { deliverSkill } from './agent/skill.js';
 import { AgentError } from '../error.js';
 import { randomUUID } from 'node:crypto';
 import { AGENT_TOOL_HANDLERS, BUILTIN_TOOL_DEFINITIONS } from './registry.js';
@@ -76,7 +77,14 @@ export async function executeCapturedTool(
     });
   }
   const { name, callId } = call;
+  // A Host loader can select only its own captured entries, not supply arbitrary instructions.
+  const canLoad =
+    kind === 'host' &&
+    [...context.skills.values()].some(
+      (skill) => skill.source !== 'host' && skill.catalog?.loader === name
+    );
   return context.host.executeTool(call, {
+    ...(canLoad ? { loadSkill: (key: string) => deliverSkill(context, key, name) } : {}),
     mode: context.mode,
     signal: context.signal,
     waitInterrupt: context.waitInterrupt,

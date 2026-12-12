@@ -31,9 +31,7 @@ export function createImageGenerationExtensions(input: {
           modelId,
           credentialId: imageGeneration.config.credentialId ?? 'test-credential'
         }
-      : provider === 'BYTED_ARK'
-        ? { provider: 'BYTED_ARK', modelId, url: imageGeneration.generateEndpoint }
-        : { provider: 'OPENAI', authType: 'API_KEY', modelId };
+      : { provider: 'OPENAI', authType: 'API_KEY', modelId };
   const credentialProvider = imageGeneration.credentialProvider;
   const get = async (name: string) => {
     if (name === 'codex' && provider === 'CODEX' && credentialProvider !== undefined)

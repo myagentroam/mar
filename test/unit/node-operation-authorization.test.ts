@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createEnvelope } from '../../packages/protocol/src/index.js';
@@ -16,8 +17,8 @@ import { registerRealtimeRoutes } from '../../ee/server/src/route/realtime-route
 import { SESSION_COOKIE_NAME } from '../../packages/server-core/src/auth.js';
 import { createTestNodeControl } from '../support/create-test-node-control.js';
 
-const WebSocket = createRequire(import.meta.url)(
-  '../../ee/server/node_modules/ws'
+const WebSocket = createRequire(resolve('ee/server/package.json'))(
+  'ws'
 ) as typeof import('../../ee/server/node_modules/@types/ws/index.js');
 
 describe('Node operation authorization changes', () => {
@@ -124,12 +125,14 @@ describe('Node operation authorization changes', () => {
     }
   });
 
+  // Only terminal (1) and hosted download (3) need continuing authorization.
+  // An admitted private attachment (2) finishes its range just like an ordinary file (4).
   it.each([
-    { change: 'tree change', reset: [1, 2, 3] },
-    { change: 'membership change', reset: [1, 2, 3] },
+    { change: 'tree change', reset: [1, 3] },
+    { change: 'membership change', reset: [1, 3] },
     { change: 'membership change with access retained', reset: [] },
-    { change: 'account deletion', reset: [1, 2, 3] },
-    { change: 'Workspace grant removal', reset: [1, 2] },
+    { change: 'account deletion', reset: [1, 3] },
+    { change: 'Workspace grant removal', reset: [1] },
     { change: 'template grant removal', reset: [3] }
   ] as const)(
     'ends only the affected continuing operations after $change',
@@ -171,6 +174,8 @@ describe('Node operation authorization changes', () => {
           }))
         );
         expect(second.client.frames()).toEqual([]);
+        if (reset.some((id) => id === 1))
+          await expect(first.requestAttachment()).rejects.toThrow('RESOURCE_DENIED');
         for (const streamId of [1, 2, 3, 4] as const) {
           if (!reset.some((id) => id === streamId)) f.assertData(first, streamId);
         }
@@ -267,12 +272,14 @@ async function fixture() {
         size: 1,
         revision: 'revision'
       });
+    const attachment = `mar-attachment://${randomUUID()}/file`;
+    const requestAttachment = () => fileTicket(attachment);
     const tickets = [
       [
         'terminal',
         control.createTerminalTicket({ nodeId, user, workspaceId, terminalId: 'terminal' }).ticket
       ],
-      ['file-download', await fileTicket(`mar-attachment://${randomUUID()}/file`)],
+      ['file-download', await requestAttachment()],
       [
         'hosted-file-download',
         await control.createHostedFileStreamTicket({
@@ -298,7 +305,7 @@ async function fixture() {
       relay.receiveFrame({ type: 'OPENED', streamId: open.streamId });
       expect(client.frames()).toEqual([{ type: 'OPENED', streamId }]);
     }
-    return { client, page, nodeIds };
+    return { client, page, nodeIds, requestAttachment };
   }
 
   return {

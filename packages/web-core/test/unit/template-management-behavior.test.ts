@@ -34,7 +34,7 @@ const draft = {
   description: '',
   allowedModels: [{ modelId: 'coding-config-id', name: 'Coding' }],
   defaultModelId: 'coding-config-id',
-  mcpIds: [],
+  connectorIds: [],
   networkMode: 'NONE',
   quotas: { maxStorageBytes: 1024, maxUploadBytes: 512 },
   updatedAt: 2

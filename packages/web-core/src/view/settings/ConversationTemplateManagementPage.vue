@@ -38,7 +38,7 @@ import {
   sameConversationTemplateRequestContext,
   type AdminConversationTemplateSummary,
   type ConversationTemplateDetail,
-  type ConversationTemplateMcpOption,
+  type ConversationTemplateConnectorOption,
   type ConversationTemplateModelOption,
   type ConversationTemplateRequestContext
 } from '../../service/conversation-template-service.js';
@@ -55,7 +55,7 @@ interface DraftForm {
   description: string;
   allowedModels: string[];
   defaultModelId: string;
-  mcpIds: string[];
+  connectorIds: string[];
   networkMode: 'NONE' | 'UNRESTRICTED';
   maxStorageMiB: number;
   maxUploadMiB: number;
@@ -83,12 +83,12 @@ const tableLoading = computed(() => pagination.loading.value && !pagination.load
 const templates = pagination.items;
 const models = ref<readonly ConversationTemplateModelOption[]>([]);
 const workspaces = ref<readonly Workspace[]>([]);
-const mcpOptions = ref<readonly ConversationTemplateMcpOption[]>([]);
+const connectorOptions = ref<readonly ConversationTemplateConnectorOption[]>([]);
 const detailWorkspaces = ref<readonly Workspace[]>([]);
 const operationLoading = ref(false);
 const loading = computed(() => operationLoading.value || pagination.loading.value);
 const modelLoading = ref(false);
-const mcpLoading = ref(false);
+const connectorLoading = ref(false);
 const saving = ref(false);
 const testing = ref(false);
 const publishingIds = ref(new Set<string>());
@@ -101,7 +101,7 @@ let disposed = false;
 let loadingOperations = 0;
 let workspaceRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
 let modelRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
-let mcpRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
+let connectorRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
 let editRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
 let detailRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
 
@@ -266,47 +266,47 @@ async function loadWorkspaces(nodeId: string): Promise<void> {
   }
 }
 
-async function loadMcpOptions(nodeId: string, workspaceId: string): Promise<void> {
+async function loadConnectorOptions(nodeId: string, workspaceId: string): Promise<void> {
   const target = `${nodeId}:${workspaceId}`;
-  const context = (mcpRequestContext = nextRequestContext(mcpRequestContext, target));
-  mcpLoading.value = true;
+  const context = (connectorRequestContext = nextRequestContext(connectorRequestContext, target));
+  connectorLoading.value = true;
   try {
-    const nextOptions = await service.listMcpOptions(nodeId, workspaceId);
+    const nextOptions = await service.listConnectorOptions(nodeId, workspaceId);
     if (
       disposed ||
       draft.nodeId !== nodeId ||
       draft.workspaceId !== workspaceId ||
-      !sameConversationTemplateRequestContext(mcpRequestContext, context)
+      !sameConversationTemplateRequestContext(connectorRequestContext, context)
     )
       return;
-    mcpOptions.value = nextOptions;
+    connectorOptions.value = nextOptions;
   } catch (error) {
     if (
       disposed ||
       draft.nodeId !== nodeId ||
       draft.workspaceId !== workspaceId ||
-      !sameConversationTemplateRequestContext(mcpRequestContext, context)
+      !sameConversationTemplateRequestContext(connectorRequestContext, context)
     )
       return;
-    mcpOptions.value = [];
-    showMessage(templateError(error, 'conversationTemplates.mcpLoadFailed'), 'error', error);
+    connectorOptions.value = [];
+    showMessage(templateError(error, 'conversationTemplates.connectorsLoadFailed'), 'error', error);
   } finally {
-    if (sameConversationTemplateRequestContext(mcpRequestContext, context))
-      mcpLoading.value = false;
+    if (sameConversationTemplateRequestContext(connectorRequestContext, context))
+      connectorLoading.value = false;
   }
 }
 
 function changeNode(nodeId: string): void {
   workspaceRequestContext = nextRequestContext(workspaceRequestContext);
   modelRequestContext = nextRequestContext(modelRequestContext);
-  mcpRequestContext = nextRequestContext(mcpRequestContext);
+  connectorRequestContext = nextRequestContext(connectorRequestContext);
   draft.workspaceId = '';
-  draft.mcpIds = [];
+  draft.connectorIds = [];
   workspaces.value = [];
   models.value = [];
-  mcpOptions.value = [];
+  connectorOptions.value = [];
   modelLoading.value = false;
-  mcpLoading.value = false;
+  connectorLoading.value = false;
   if (nodeId !== '') {
     void loadWorkspaces(nodeId);
     void loadModelOptions(nodeId);
@@ -316,11 +316,12 @@ function changeNode(nodeId: string): void {
 }
 
 function changeWorkspace(workspaceId: string): void {
-  mcpRequestContext = nextRequestContext(mcpRequestContext);
-  draft.mcpIds = [];
-  mcpOptions.value = [];
-  mcpLoading.value = false;
-  if (draft.nodeId !== '' && workspaceId !== '') void loadMcpOptions(draft.nodeId, workspaceId);
+  connectorRequestContext = nextRequestContext(connectorRequestContext);
+  draft.connectorIds = [];
+  connectorOptions.value = [];
+  connectorLoading.value = false;
+  if (draft.nodeId !== '' && workspaceId !== '')
+    void loadConnectorOptions(draft.nodeId, workspaceId);
 }
 
 function emptyDraft(): DraftForm {
@@ -331,7 +332,7 @@ function emptyDraft(): DraftForm {
     description: '',
     allowedModels: [],
     defaultModelId: '',
-    mcpIds: [],
+    connectorIds: [],
     networkMode: 'NONE',
     maxStorageMiB: 512,
     maxUploadMiB: 128
@@ -351,7 +352,7 @@ function openCreate(): void {
   resetDraft({ ...emptyDraft(), nodeId });
   workspaces.value = [];
   models.value = [];
-  mcpOptions.value = [];
+  connectorOptions.value = [];
   editDialogOpen.value = true;
   if (nodeId !== '') {
     void loadWorkspaces(nodeId);
@@ -371,11 +372,11 @@ async function openEdit(row: AdminConversationTemplateSummary): Promise<void> {
     resetDraft(formFromDraft(current.draft));
     workspaces.value = [];
     models.value = [];
-    mcpOptions.value = [];
+    connectorOptions.value = [];
     await Promise.all([
       loadWorkspaces(current.draft.nodeId),
       loadModelOptions(current.draft.nodeId),
-      loadMcpOptions(current.draft.nodeId, current.draft.workspaceId)
+      loadConnectorOptions(current.draft.nodeId, current.draft.workspaceId)
     ]);
     if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
     editDialogOpen.value = true;
@@ -425,13 +426,13 @@ function closeEditDialog(): void {
   editRequestContext = nextRequestContext(editRequestContext);
   workspaceRequestContext = nextRequestContext(workspaceRequestContext);
   modelRequestContext = nextRequestContext(modelRequestContext);
-  mcpRequestContext = nextRequestContext(mcpRequestContext);
+  connectorRequestContext = nextRequestContext(connectorRequestContext);
   editingTemplateId.value = undefined;
   workspaces.value = [];
   models.value = [];
-  mcpOptions.value = [];
+  connectorOptions.value = [];
   modelLoading.value = false;
-  mcpLoading.value = false;
+  connectorLoading.value = false;
   saving.value = false;
   testing.value = false;
 }
@@ -450,7 +451,7 @@ function formFromDraft(value: ConversationTemplateDraft): DraftForm {
     description: value.description,
     allowedModels: value.allowedModels.map((model) => model.modelId),
     defaultModelId: value.defaultModelId,
-    mcpIds: [...value.mcpIds],
+    connectorIds: [...value.connectorIds],
     networkMode: value.networkMode,
     maxStorageMiB: conversationTemplateBytesToMiB(value.quotas.maxStorageBytes),
     maxUploadMiB: conversationTemplateBytesToMiB(value.quotas.maxUploadBytes),
@@ -466,7 +467,7 @@ function draftInput(): Record<string, unknown> {
     description: draft.description,
     allowedModels: conversationTemplateModelReferences(draft.allowedModels, models.value),
     defaultModelId: draft.defaultModelId,
-    mcpIds: [...draft.mcpIds],
+    connectorIds: [...draft.connectorIds],
     networkMode: draft.networkMode,
     quotas: {
       maxStorageBytes: conversationTemplateMiBToBytes(draft.maxStorageMiB),
@@ -701,12 +702,6 @@ function nodeLabel(nodeId: string): string {
 function workspaceLabel(workspaceId: string): string {
   const workspace = detailWorkspaces.value.find((candidate) => candidate.id === workspaceId);
   return workspace?.displayName || workspace?.path || workspaceId;
-}
-
-function mcpOptionLabel(option: ConversationTemplateMcpOption): string {
-  return option.displayName === option.serverName
-    ? option.displayName
-    : `${option.displayName} (${option.serverName})`;
 }
 
 function formatDate(value: number): string {
@@ -960,21 +955,23 @@ onMounted(() => {
           </MarFormItem>
         </div>
         <div class="form-grid">
-          <MarFormItem :label="translate('conversationTemplates.mcpIds')">
+          <MarFormItem :label="translate('conversationTemplates.connectorIds')">
             <MarSelect
-              v-model="draft.mcpIds"
+              v-model="draft.connectorIds"
               multiple
               filterable
-              :loading="mcpLoading"
+              :loading="connectorLoading"
               :disabled="draft.workspaceId === ''"
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
             >
               <MarOption
-                v-for="option in mcpOptions"
-                :key="option.catalogEntryId"
-                :label="mcpOptionLabel(option)"
-                :value="option.catalogEntryId"
+                v-for="option in connectorOptions"
+                :key="option.id"
+                :label="
+                  option.name.startsWith('connectors.') ? translate(option.name) : option.name
+                "
+                :value="option.id"
               />
             </MarSelect>
           </MarFormItem>

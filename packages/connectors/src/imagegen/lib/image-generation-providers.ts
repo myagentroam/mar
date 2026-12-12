@@ -23,12 +23,6 @@ const openAiTool = imageGenerationTool({
   promptLimit: 32_000,
   controls: ['transparent_background']
 });
-const arkTool = imageGenerationTool({
-  name: 'ark_imagegen',
-  promptLimit: 32_768,
-  controls: [],
-  outputNote: 'Output is one 2K PNG without a watermark; group generation is unavailable.'
-});
 
 // Adapters select MAR controls and translate normalized input. They do not own network or artifacts.
 const providers: Readonly<Record<string, ImageProviderAdapter>> = {
@@ -52,22 +46,6 @@ const providers: Readonly<Record<string, ImageProviderAdapter>> = {
         ? {}
         : { background: input.request.transparentBackground ? 'transparent' : 'opaque' }),
       output_format: 'png'
-    })
-  },
-  BYTED_ARK: {
-    ...arkTool,
-    buildBody: ({ modelId, request, imageUrls }) => ({
-      model: modelId,
-      prompt: request.prompt,
-      ...(imageUrls.length === 0
-        ? {}
-        : { image: imageUrls.length === 1 ? imageUrls[0] : imageUrls }),
-      size: '2K',
-      output_format: 'png',
-      response_format: 'b64_json',
-      watermark: false,
-      stream: false,
-      sequential_image_generation: 'disabled'
     })
   }
 };

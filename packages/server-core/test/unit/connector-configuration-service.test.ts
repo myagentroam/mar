@@ -52,26 +52,6 @@ const manifest: ConnectorManifest = {
           }
         },
         required: ['provider', 'authType', 'modelId', 'credentialId']
-      },
-      {
-        properties: {
-          provider: { type: 'string', const: 'BYTED_ARK', 'x-labelKey': 'connectors.provider' },
-          modelId: { type: 'string', 'x-labelKey': 'connectors.model' },
-          url: { type: 'string', format: 'ark-url', 'x-labelKey': 'connectors.url' },
-          apiKey: {
-            type: 'string',
-            writeOnly: true,
-            minLength: 1,
-            'x-labelKey': 'connectors.apiKey'
-          },
-          socks5Url: {
-            type: 'string',
-            format: 'socks5-url',
-            writeOnly: true,
-            'x-labelKey': 'connectors.proxy'
-          }
-        },
-        required: ['provider', 'modelId', 'url', 'apiKey']
       }
     ]
   },
@@ -509,7 +489,7 @@ describe('ConnectorConfigurationService', () => {
     expect(JSON.stringify(selected)).not.toContain('secret');
   });
 
-  it('chooses workspace over node and ignores all overrides for hosted execution', async () => {
+  it('chooses workspace over node for ordinary and hosted execution', async () => {
     const { service } = setup({
       instances: [
         storedRow('i1', {
@@ -533,6 +513,9 @@ describe('ConnectorConfigurationService', () => {
     });
     expect(run[0]?.config).not.toHaveProperty('apiKey');
     expect(await service.selectForExecution({ ...scope, scene: 'HOSTED' })).toHaveLength(1);
+    expect(
+      await service.selectForExecution({ ...scope, workspaceId: 'other', scene: 'HOSTED' })
+    ).toEqual([]);
   });
 
   it('resolves exactly one static binding only for an authorized, enabled, unchanged instance', async () => {
@@ -650,7 +633,7 @@ describe('ConnectorConfigurationService', () => {
     expect(await service.selectForExecution(scope)).toHaveLength(0);
   });
 
-  it('selects each supported ImageGen branch and omits incomplete or legacy-incompatible Ark config', async () => {
+  it('selects each supported ImageGen branch and omits retired configurations', async () => {
     const api = setup({
       instances: [
         storedRow('api', {
@@ -698,23 +681,8 @@ describe('ConnectorConfigurationService', () => {
     expect((await codex.selectForExecution(scope))[0]?.bindings).toEqual([
       { name: 'codex', type: 'CODEX_OAUTH', credentialId: 'cred-1' }
     ]);
-    expect(await ark.selectForExecution(scope)).toHaveLength(1);
-    const proxiedArkSetup = setup({
-      instances: [
-        storedRow('ark', {
-          provider: 'BYTED_ARK',
-          modelId: 'seedream',
-          url: 'https://ark.example/v1/images',
-          apiKey: 'ark-key',
-          socks5Url: 'socks5://proxy.example:1080'
-        })
-      ]
-    });
-    const proxiedArk = new ConnectorConfigurationService(
-      { raw: { execute: proxiedArkSetup.execute } as unknown as Pool },
-      { catalog: [manifest], access: proxiedArkSetup.access }
-    );
-    expect(await proxiedArk.forLegacyExecution(scope, true, true)).toBeNull();
+    expect(await ark.selectForExecution(scope)).toEqual([]);
+    expect(await ark.forLegacyExecution(scope, true, true)).toBeNull();
   });
 
   it('identifies custom sources without catalog access and only reports sync for eligible targets', async () => {
@@ -1001,7 +969,7 @@ describe('ConnectorConfigurationService', () => {
     expect((initial as Record<string, unknown>)['binding_revision']).toBe(2);
   });
 
-  it('does not carry API keys across a branch change and requires a new Ark key for URL changes', async () => {
+  it('does not carry API keys across a branch change', async () => {
     const initial = storedRow('i1', {
       provider: 'OPENAI',
       authType: 'API_KEY',
@@ -1043,7 +1011,7 @@ describe('ConnectorConfigurationService', () => {
       second.update(7, 'ark', {
         expectedRevision: 1,
         configVersion: 1,
-        config: { provider: 'BYTED_ARK', modelId: 'seedream', url: 'https://new.example/v1/images' }
+        config: { provider: 'OPENAI', authType: 'API_KEY', modelId: 'gpt-image-2' }
       })
     ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
   });

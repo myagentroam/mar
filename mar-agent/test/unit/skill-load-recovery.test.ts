@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +54,7 @@ async function fixture() {
             enabled: true,
             contextWindowTokens: 200_000,
             maxOutputTokens: 4096,
+            titleGeneration: false,
             codeMode: true,
             inputCapabilities: ['TEXT'],
             outputCapabilities: ['TEXT'],
@@ -72,7 +73,18 @@ async function fixture() {
               type: 'client_tool.call',
               name: 'code_exec',
               callId: last.content,
-              arguments: toolSource
+              arguments: last.content.endsWith(' guide')
+                ? toolSource.replace('tools.skill_load', 'tools.guide')
+                : toolSource
+            };
+            yield { type: 'completed', reason: 'tool_use' };
+          } else if (last?.role === 'user' && last.content === 'Advance one round.') {
+            await respond?.(request);
+            yield {
+              type: 'client_tool.call',
+              name: 'code_exec',
+              callId: 'advance',
+              arguments: 'observe.text(1)'
             };
             yield { type: 'completed', reason: 'tool_use' };
           } else if ((await respond?.(request)) === 'cancelled') {
@@ -95,7 +107,7 @@ async function fixture() {
       }
     };
     cleanups.push(close);
-    return { agent, store, requests, close };
+    return { agent, host, store, requests, close };
   };
   return { open, workspace };
 }
@@ -144,6 +156,97 @@ async function expectPrivateHistory(instance: Instance, sessionId: string) {
 }
 
 describe('background Skill load recovery', () => {
+  it.each(['compact', 'withdraw', 'upgrade'] as const)(
+    'checks background catalog guidance at ordinary request boundaries: %s',
+    async (action) => {
+      const { open, workspace } = await fixture();
+      const gate = Promise.withResolvers<void>();
+      const initial = await open(
+        async () => firstBody,
+        async (request) => {
+          if (request.messages.at(-1)?.content === 'Advance one round.') {
+            gate.resolve();
+            await expectCellReceipt(initial, session.id, first.executionId, 'completed');
+          }
+          return undefined;
+        }
+      );
+      const path = join(workspace, 'guide.md');
+      await writeFile(path, firstBody);
+      const binding = initial.host.bindExecutionExtensions({
+        skillCatalogs: [
+          {
+            source: 'test',
+            revision: '1',
+            files: [{ name: 'recovery-workflow', path, boundary: workspace, loader: 'guide' }],
+            describe: () => 'Guide available'
+          }
+        ],
+        tools: [
+          {
+            name: 'guide',
+            description: 'Load guidance',
+            allowedCallers: ['programmatic'],
+            inputSchema: {
+              type: 'object',
+              properties: { name: { type: 'string' } },
+              required: ['name']
+            }
+          }
+        ],
+        async executeTool(_call, context) {
+          await gate.promise;
+          return context.loadSkill!('recovery-workflow');
+        }
+      });
+      const session = await initial.agent.createSession({ workspace, title: 'Scoped skills' });
+      const first = session.run({ prompt: 'Load background version guide' });
+      try {
+        await expect(first.result()).resolves.toMatchObject({ status: 'completed' });
+        if (action === 'compact') {
+          gate.resolve();
+          await expectCellReceipt(initial, session.id, first.executionId, 'completed');
+          await expect(session.compact({}).result()).resolves.toMatchObject({
+            status: 'completed'
+          });
+          expect(JSON.stringify(initial.requests.at(-1)?.messages)).not.toContain(
+            'Private recovery guidance'
+          );
+          await expect(session.run({ prompt: 'Continue.' }).result()).resolves.toMatchObject({
+            status: 'completed'
+          });
+          expect(initial.requests.at(-1)?.messages.some((m) => m.content.includes(firstBody))).toBe(
+            true
+          );
+        } else {
+          const current = binding.extensions!;
+          initial.host.bindExecutionExtensions(
+            action === 'withdraw'
+              ? {}
+              : {
+                  ...current,
+                  skillCatalogs: current.skillCatalogs!.map((c) => ({ ...c, revision: '2' }))
+                }
+          );
+          const offset = initial.requests.length;
+          await expect(
+            session.run({ prompt: 'Advance one round.' }).result()
+          ).resolves.toMatchObject({ status: 'completed' });
+          expect(initial.requests.slice(offset)).toHaveLength(2);
+          expect(
+            initial.requests
+              .slice(offset)
+              .flatMap((r) => r.messages)
+              .some((m) => m.content.includes(firstBody))
+          ).toBe(false);
+        }
+        await expectPrivateHistory(initial, session.id);
+      } finally {
+        gate.resolve();
+      }
+    }
+  );
+
   it('restores the full accepted body when no model request followed the cell receipt', async () => {
     const { open, workspace } = await fixture();
     const { load, releases } = gatedLoad(firstBody);

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
+  legacyConversationTemplateDraftSchema,
   conversationTemplateDraftSchema,
   mcpRuntimeDescriptorSchema,
   mcpInstallationConfigurationSchema,
@@ -29,7 +30,7 @@ export interface TemplateManifestSymlink {
 export type TemplateManifestEntry = TemplateManifestFile | TemplateManifestSymlink;
 
 export interface TemplateVersionManifest {
-  readonly schemaVersion: 2;
+  readonly schemaVersion: 3;
   readonly templateId: string;
   readonly versionId: string;
   readonly versionNumber: number;
@@ -42,8 +43,6 @@ export interface TemplateVersionManifest {
   readonly directories: readonly string[];
   readonly entries: readonly TemplateManifestEntry[];
   readonly contentHash: string;
-  readonly mcpServers: readonly TemplateManifestMcpServer[];
-  readonly mcpConfigHash: string;
 }
 
 export interface TemplateManifestMcpServer {
@@ -60,6 +59,7 @@ export interface TemplateManifestMcpServer {
 const RUNTIME_LINK_ROOTS = ['/usr', '/bin', '/sbin', '/lib', '/lib64'] as const;
 const RESERVED_SANDBOX_ROOTS = [
   '/workspace',
+  '/connectors',
   '/home/mar',
   '/runtime',
   '/usr',
@@ -76,25 +76,24 @@ const RESERVED_SANDBOX_ROOTS = [
 // Database identity and host-policy binding remain the consuming service's responsibility.
 export type ParsedTemplateVersionManifest = Pick<
   TemplateVersionManifest,
-  | 'schemaVersion'
-  | 'sourceWorkspacePath'
-  | 'draft'
-  | 'directories'
-  | 'entries'
-  | 'contentHash'
-  | 'mcpServers'
-  | 'mcpConfigHash'
->;
+  'sourceWorkspacePath' | 'draft' | 'directories' | 'entries' | 'contentHash'
+> & {
+  schemaVersion: 2 | 3;
+  mcpServers: readonly TemplateManifestMcpServer[];
+  mcpConfigHash: string;
+};
 
 export function parseTemplateVersionManifest(input: unknown): ParsedTemplateVersionManifest {
   if (
     !record(input) ||
-    input['schemaVersion'] !== 2 ||
+    (input['schemaVersion'] !== 2 && input['schemaVersion'] !== 3) ||
     typeof input['sourceWorkspacePath'] !== 'string' ||
     !Array.isArray(input['directories']) ||
     !Array.isArray(input['entries']) ||
     typeof input['contentHash'] !== 'string' ||
-    typeof input['mcpConfigHash'] !== 'string'
+    (input['schemaVersion'] === 2
+      ? typeof input['mcpConfigHash'] !== 'string'
+      : 'mcpServers' in input || 'mcpConfigHash' in input)
   )
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
   const sourceWorkspacePath = input['sourceWorkspacePath'];
@@ -105,7 +104,11 @@ export function parseTemplateVersionManifest(input: unknown): ParsedTemplateVers
     isReservedTemplateSourcePath(sourceWorkspacePath)
   )
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
-  const draft = conversationTemplateDraftSchema.safeParse(input['draft']);
+  const draft = (
+    input['schemaVersion'] === 2
+      ? legacyConversationTemplateDraftSchema
+      : conversationTemplateDraftSchema
+  ).safeParse(input['draft']);
   if (!draft.success) throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
   const directories = input['directories'].map(safeManifestRelativePath);
   if (
@@ -118,14 +121,15 @@ export function parseTemplateVersionManifest(input: unknown): ParsedTemplateVers
   if (new Set(entries.map((entry) => entry.relativePath)).size !== entries.length)
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
   return {
-    schemaVersion: 2,
+    schemaVersion: input['schemaVersion'],
     sourceWorkspacePath,
     draft: draft.data,
     directories,
     entries,
     contentHash: input['contentHash'],
-    mcpServers: publishedMcpServers(input['mcpServers']),
-    mcpConfigHash: input['mcpConfigHash']
+    mcpServers: input['schemaVersion'] === 2 ? publishedMcpServers(input['mcpServers']) : [],
+    mcpConfigHash:
+      input['schemaVersion'] === 2 ? (input['mcpConfigHash'] as string) : templateMcpConfigHash([])
   };
 }
 

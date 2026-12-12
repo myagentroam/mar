@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   cleanupHostedConversationRuntimeFixtures,
   createConversation,
+  draft,
   hostedHistoryPage,
   modelOne,
   modelOneAlternative,
@@ -12,8 +13,13 @@ afterEach(cleanupHostedConversationRuntimeFixtures);
 
 describe('Hosted conversation model purpose', () => {
   it('filters Composer choices and default selection without removing auxiliary runtime models', async () => {
-    const fixture = await runtimeFixture();
     const auxiliary = { ...modelOne, id: 'auxiliary', conversationModel: false };
+    const fixture = await runtimeFixture({
+      versionDraft: {
+        ...draft,
+        allowedModels: [...draft.allowedModels, { modelId: auxiliary.id, name: 'Auxiliary' }]
+      }
+    });
     const catalog = [auxiliary, modelOne];
     const conversation = await createConversation(fixture, catalog);
     expect(conversation.modelId).toBe(modelOne.id);
@@ -47,7 +53,15 @@ describe('Hosted conversation model purpose', () => {
   });
 
   it('keeps history readable after purpose changes and requires an explicit replacement model', async () => {
-    const fixture = await runtimeFixture();
+    const fixture = await runtimeFixture({
+      versionDraft: {
+        ...draft,
+        allowedModels: [
+          ...draft.allowedModels,
+          { modelId: modelOneAlternative.id, name: modelOneAlternative.name }
+        ]
+      }
+    });
     const conversation = await createConversation(fixture);
     const catalog = [{ ...modelOne, conversationModel: false }, modelOneAlternative];
     const turn = {

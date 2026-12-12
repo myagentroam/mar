@@ -561,51 +561,6 @@ describe('Server MAR Agent runtime model service', () => {
     expect(issue).not.toHaveBeenCalled();
   });
 
-  it('uses the configured Ark URL unchanged for both generation and editing', async () => {
-    const url = 'https://images.example.test/custom/generate';
-    const service = new MarAgentRuntimeModelService({
-      models: {
-        storedConfigurationsForUser: vi.fn(async () => [
-          {
-            ...model('static-model', { type: 'INLINE_API_KEY', value: 'text-key' }),
-            responsesPreviousResponseId: false
-          }
-        ])
-      },
-      connectors: {
-        selectForExecution: vi.fn(async () => []),
-        forLegacyExecution: vi.fn(async () => ({
-          id: 'ark-image',
-          name: 'Ark image',
-          enabled: true,
-          provider: 'BYTED_ARK' as const,
-          config: { url, modelId: 'explicit-image-model', apiKey: 'image-key' }
-        }))
-      },
-      tickets: { issue: vi.fn() },
-      capability: () => ({
-        apiVersion: 1,
-        websocket: true,
-        contextGcWithThought: true,
-        httpVersions: ['1.1']
-      }),
-      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
-      id: () => 'scope-1'
-    });
-    const result = await service.prepare({
-      userId: 7,
-      nodeId: 'node-1',
-      workspaceId: 'workspace-1',
-      selectedModelId: 'static-model'
-    });
-    expect(result.model?.imageGeneration).toMatchObject({
-      provider: 'BYTED_ARK',
-      generateEndpoint: url,
-      editEndpoint: url,
-      imageModelId: 'explicit-image-model',
-      credential: { type: 'INLINE_API_KEY', value: 'image-key' }
-    });
-  });
   it('keeps static keys compatible and groups credential-reference models onto one scoped ticket', async () => {
     const values = [
       model('static-model', { type: 'INLINE_API_KEY', value: 'static-secret' }),
@@ -725,7 +680,7 @@ describe('Server MAR Agent runtime model service', () => {
       config: Object.fromEntries(
         Array.from({ length: size }, (_, n) => [`field${n}`, 'x'.repeat(16384)])
       ),
-      scenes: ['RUN'] as const,
+      scenes: ['RUN', 'HOSTED'] as const,
       bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
     }));
     const packages = selections.map((s) => ({
@@ -772,6 +727,17 @@ describe('Server MAR Agent runtime model service', () => {
       'custom-1',
       'custom-3'
     ]);
+    const hosted = {
+      userId: 7,
+      nodeId: 'node',
+      workspaceId: 'ws',
+      scene: 'HOSTED' as const,
+      templateId: 't',
+      conversationId: 'c'
+    };
+    expect((await service.prepare(hosted)).connectors).toBeUndefined();
+    const allowed = await service.prepare({ ...hosted, connectorIds: ['instance-2', 'unknown'] });
+    expect(allowed.connectors?.map((c) => c.instanceId)).toEqual(['instance-2']);
     expect(omitted.mock.calls).toEqual([
       ['custom-0', '1.0.0'],
       ['custom-2', '1.0.0']

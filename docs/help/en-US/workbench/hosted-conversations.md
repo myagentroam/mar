@@ -1,11 +1,11 @@
 ---
 title: Start a Conversation from a Template
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-12
 ---
 
 # Start a Conversation from a Template
 
-**Conversation** mode creates and continues conversations from templates that an administrator published and granted to you. The target Linux Node hosts each conversation with separate persistent storage and a Bubblewrap isolation environment. Each run receives a temporary virtual HOME that contains no host or session-storage content. The template provides a complete read-only Workspace image and controls models, MCP servers, network mode, and quotas.
+**Conversation** mode creates and continues conversations from templates that an administrator published and granted to you. The target Linux Node hosts each conversation with separate persistent storage and a Bubblewrap isolation environment. Each run receives a temporary virtual HOME that contains no host or session-storage content. The template provides a complete read-only Workspace image and controls models, associated connectors, network mode, and quotas.
 
 ## Create a conversation
 
@@ -19,7 +19,7 @@ Creation binds the template version available at that time. Later draft edits do
 
 ## Switch an existing conversation's template
 
-While the conversation is idle, select its template name in the Composer, choose another published template granted to you on the same Node, and confirm. The new template applies to the next run. History, uploads, outputs, and unsent drafts stay in the conversation, and the new template can read its existing content. Template files, instructions, MCP servers, and network settings change; paths to template files in older replies may no longer be valid.
+While the conversation is idle, select its template name in the Composer, choose another published template granted to you on the same Node, and confirm. The new template applies to the next run. History, uploads, outputs, and unsent drafts stay in the conversation, and the new template can read its existing content. Template files, instructions, associated connectors, and network settings change; paths to template files in older replies may no longer be valid.
 
 The current model is retained when the target allows it; otherwise the target's allowed default is selected. Insufficient storage quota, no available model, or a definitive request failure leaves the original binding unchanged. Switching is unavailable during a run, sending, uploading, rollback, or another conflicting write. After saving, wait for realtime updates to become ready. If the response is interrupted, wait for the page to confirm the binding instead of submitting again.
 
@@ -88,7 +88,7 @@ If a rule should apply to every user and conversation created from the template,
 - `/workspace/inbox` and `/workspace/output` are writable overlays. The same directories under the original-path alias refer to those overlays. Attachments and the current conversation's `AGENTS.md` belong in `inbox/`; current final results and assets belong in `output/`, and prior versions worth retaining may go under `output/bak/`.
 - `/tmp` is temporary working storage for the current conversation. Later Runs in the same conversation can reuse it, but the host may clear it at any time. Its contents do not appear in related files and do not count toward persistent quota. `/workspace/output/tmp` has no special lifecycle or semantics.
 - Node injects a non-editable hosted-workflow instruction describing the actual directory permissions and network capabilities. Workspace instructions still load but cannot expand Host-enforced boundaries.
-- **No network** blocks sandboxed processes from using the network and disables Web and remote HTTP MCP. **Unrestricted** allows sandboxed processes, Web capabilities, and remote HTTP MCP captured in the published template version to reach networks available to the Node. Local stdio MCP can start in either mode but cannot use the network in **No network** mode.
+- **No network** blocks network access for sandboxed processes and disables Web tools. **Unrestricted** allows them to reach networks available to the Node. Only associated connectors you are authorized to use are available.
 
 ## Realtime and availability states
 

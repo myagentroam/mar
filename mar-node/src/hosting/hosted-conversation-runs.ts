@@ -1,7 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { AgentError } from '@myagentroam/agent';
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
-import type { ResolvedMcpServer } from '../mcp/model.js';
 import {
   marAgentGeneratedImagesDirectory,
   hostedConversationGeneratedImagesDisplayDirectory
@@ -10,7 +9,6 @@ import {
   allowedModels,
   selectModel,
   networkModels,
-  resolveMcpServers,
   runtimeModels,
   systemInstruction,
   type TemplateVersionSnapshot,
@@ -18,7 +16,10 @@ import {
 } from './hosted-conversation-templates.js';
 import type { HostedConversationRuntime } from './runtime-contracts.js';
 import type { ConnectorVersionReference } from '../connectors/sync.js';
-import { connectorBindingsForScene } from '../connectors/version-reference.js';
+import {
+  connectorBindingsForScene,
+  hostedConnectorDirectory
+} from '../connectors/version-reference.js';
 import {
   hostedConversationMessageInputSchema,
   steerComposerMessage,
@@ -76,7 +77,6 @@ interface HostedConversationRunsOptions {
   readonly uploads: HostedConversationUploads;
   readonly runtime: HostedConversationRuntime;
   readonly templates: HostedConversationTemplates;
-  readonly secretEnvironment: NodeJS.ProcessEnv | undefined;
   readonly modelUsage:
     | ((
         grant: import('@myagentroam/protocol').ModelUsageGrant,
@@ -197,7 +197,6 @@ export class HostedConversationRuns {
     const paths = this.options.store.pathsForConversation(payload.userId, conversation.id);
     let version: TemplateVersionSnapshot;
     let selected: MarAgentRuntimeModelConfiguration;
-    let mcpServers: readonly ResolvedMcpServer[] | undefined;
     let upgrade:
       | {
           readonly previousVersionId: string;
@@ -216,7 +215,6 @@ export class HostedConversationRuns {
           conversation.templateId
         );
         selected = selectModel(version, models, input.modelId ?? version.modelPolicy.defaultId);
-        mcpServers = resolveMcpServers(version, this.options.secretEnvironment ?? process.env);
         this.options.templates.pathMounts(paths, version);
         this.options.templates.processExecutor(paths, version);
         upgrade = { previousVersionId, targetVersionId };
@@ -231,6 +229,21 @@ export class HostedConversationRuns {
       );
       selected = selectModel(version, models, input.modelId ?? conversation.modelId);
     }
+    // The Node may observe a new publication after Server preparation. Never widen the selected version.
+    const connectors = (payload.connectors ?? []).filter((c) =>
+      version.draft.connectorIds.includes(c.instanceId)
+    );
+    const references = payload.connectorReferences ?? [];
+    const selectedPackages = new Set(connectors.map((c) => c.packageId));
+    const pins = references.filter((ref) => selectedPackages.has(ref.package.id));
+    await Promise.allSettled(
+      references.filter((ref) => !selectedPackages.has(ref.package.id)).map((ref) => ref.release())
+    );
+    const connectorMounts = pins.map((ref) => ({
+      physicalPath: ref.directory,
+      logicalPath: hostedConnectorDirectory(ref.package.id),
+      writable: false
+    }));
     const attachments = await Promise.all(
       input.attachmentIds.map((fileId) =>
         this.options.uploads.requireAttachment(payload.userId, conversation.id, fileId)
@@ -284,26 +297,22 @@ export class HostedConversationRuns {
           : { searchBackendAvailable: payload.searchBackendAvailable }),
         ...(payload.compact === undefined ? {} : { compact: payload.compact }),
         ...(payload.runtimeScopeId === undefined ? {} : { runtimeScopeId: payload.runtimeScopeId }),
-        ...(payload.connectors === undefined ? {} : { connectors: payload.connectors }),
-        ...(payload.connectorReferences === undefined
-          ? {}
-          : { connectorReferences: payload.connectorReferences }),
+        connectors,
+        connectorReferences: pins,
         systemInstruction: systemInstruction(version, generatedImagesLogicalPath),
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
         temporaryDirectory,
-        pathMounts,
+        pathMounts: [...pathMounts, ...connectorMounts],
         processExecutor: this.options.templates.processExecutor(
           paths,
           version,
           temporaryDirectory,
           generatedImagesDirectory,
-          generatedImagesLogicalPath
+          generatedImagesLogicalPath,
+          connectorMounts
         ),
-        mcpServers: (
-          mcpServers ?? resolveMcpServers(version, this.options.secretEnvironment ?? process.env)
-        ).map((server) => ({ ...server, authorizationIdentity: `user:${payload.userId}` })),
         webAccess: version.draft.networkMode !== 'NONE',
         onEvent: runtimeEvents.emit
       };

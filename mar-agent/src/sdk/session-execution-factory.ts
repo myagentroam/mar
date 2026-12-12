@@ -676,7 +676,8 @@ export function createSessionExecutionFactory(ports: {
           usageFailed: () =>
             coreExtensions.diagnose({ code: 'MAR_AGENT_MODEL_USAGE_FAILED', sessionId })
         });
-        let instructionSkills: ReadonlyMap<string, unknown> | undefined;
+        const rootExecution = sessionSource.type !== 'subagent' && mode !== 'compact';
+        let hasSkills = false;
         const toolCatalog = new ExecutionToolCatalog({
           catalog: mcpCatalog,
           registry: mcpRegistry,
@@ -687,7 +688,8 @@ export function createSessionExecutionFactory(ports: {
           codeExecute: description.capabilities.includes('code.execute'),
           capture: captureTools,
           servers: () => coreExtensions.mcp.servers(),
-          hasSkills: () => (instructionSkills?.size ?? 0) > 0
+          deferredTools: extensions.deferredTools ?? [],
+          hasSkills: () => hasSkills
         });
         const updateMcpRegistry = () => toolCatalog.updateRegistry();
         updateMcpRegistry();
@@ -697,13 +699,32 @@ export function createSessionExecutionFactory(ports: {
           workspace: instructionWorkspace,
           availableTools: new Set(availableTools.map((tool) => tool.name)),
           hostSkills: extensions.skills ?? [],
+          skillCatalogs: rootExecution ? (extensions.skillCatalogs ?? []) : [],
+          toolDescriptions: new Map(availableTools.map((t) => [t.name, t.description])),
           ...(settings.workspaceMapping === undefined
             ? {}
             : { workspaceDisplayPath: logicalWorkspace })
         });
         const instructionEntries = instructionContext?.entries ?? [];
         const currentInstructionSnapshot = renderAgentInstructions(instructionEntries, false);
-        instructionSkills = instructionContext?.skills;
+        // An old catalog must not lend guidance to another version, owner or execution scope.
+        const catalogKeys = new Set<string>();
+        for (const skill of instructionContext.skills.values()) {
+          const group = skill.source === 'host' ? undefined : skill.catalog;
+          if (group) catalogKeys.add(group.contextKey);
+          if (!group?.loader) hasSkills = true;
+        }
+        const stale = (key: string) => key.startsWith('catalog/') && !catalogKeys.has(key);
+        const world = modelContext.worldState;
+        const entries = world.entries.filter(
+          (entry) =>
+            entry.kind !== 'loaded-skill' ||
+            !stale(entry.block!.id.slice('runtime:loaded-skill:'.length))
+        );
+        if (entries.length !== world.entries.length) {
+          await modelContext.commitWorldState({ ...world, entries });
+          selected.resetContinuation?.();
+        }
         const baseTools = () => toolCatalog.base();
         const residentRequestTools = () => {
           const resident = mcpRegistry.projectDirect(baseTools());
@@ -1189,7 +1210,17 @@ export function createSessionExecutionFactory(ports: {
                 }
               }),
             buildCandidate: async () => {
+              // A previous cell can finish after admission. Check this exact snapshot on every
+              // ordinary request, never during Compact (which intentionally has no catalog).
               const skillLoads = sessionRuntime.pendingSkillContext();
+              const withdrawn = new Map<string, string>();
+              for (const [key, content] of skillLoads) {
+                if (!stale(key)) continue;
+                withdrawn.set(key, content);
+                skillLoads.delete(key);
+              }
+              if (withdrawn.size)
+                await modelContext.commitWorldState(modelContext.worldState, withdrawn);
               const capturedDiscoveryRevision = discoveryRevision;
               const provider = coreExtensions.services.resolve(SESSION_CONTEXT_PROVIDER);
               const candidate = await prepareExecutionRoundRequest({

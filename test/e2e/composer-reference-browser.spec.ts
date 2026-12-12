@@ -7,7 +7,7 @@ import { startPromptCompletionViteFixture } from './support/prompt-completion-vi
 // @test-covers packages/web-core/src/service/composer-send-history-service.ts
 // @test-covers packages/web-core/src/service/quick-prompt-service.ts
 
-type ReferenceHarnessWindow = Window & {
+type ReferenceHarnessWindow = typeof window & {
   __referenceHarness: {
     calls: string[];
     updates: number;
@@ -140,9 +140,7 @@ test('Composer recall after reload replaces only text and never submits or resto
   await editor.fill('second input');
   await editor.press('Enter');
   await expect
-    .poll(() =>
-      page.evaluate(() => (window as unknown as ReferenceHarnessWindow).__referenceHarness.sends)
-    )
+    .poll(() => page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends))
     .toBe(2);
   await page.reload();
   await editor.fill('#review');
@@ -165,9 +163,7 @@ test('Composer recall after reload replaces only text and never submits or resto
   await expect(page.getByText('selected.ts', { exact: true })).toBeVisible();
   await expect(page.getByText('Fixture Skill', { exact: true })).toBeVisible();
   expect(
-    await page.evaluate(
-      () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.sends
-    )
+    await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends)
   ).toBe(0);
 });
 
@@ -189,7 +185,7 @@ test('mixed results render once and session selection removes the trigger in one
   await expect(options.nth(0).locator('[data-mar-icon="recent-sessions"]')).toBeVisible();
   await expect(options.nth(1)).toContainText('alpha.ts');
   const before = await page.evaluate(
-    () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.updates
+    () => (window as ReferenceHarnessWindow).__referenceHarness.updates
   );
   await options.nth(0).click();
   await expect(editor).toHaveValue('before  after');
@@ -197,9 +193,7 @@ test('mixed results render once and session selection removes the trigger in one
   await expect(sessionTag).toBeVisible();
   await expect(sessionTag.locator('[data-mar-icon="recent-sessions"]')).toBeVisible();
   expect(
-    await page.evaluate(
-      () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.updates
-    )
+    await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.updates)
   ).toBe(before + 1);
   await editor.press('Control+z');
   await expect(editor).toHaveValue('before @alphaSuffix after');
@@ -266,16 +260,14 @@ test('session-only queries need no tabs and desktop empty picker does not send',
   await page.keyboard.type('p');
   await expect(page.locator('.file-reference-picker [role=option]')).toHaveCount(1);
   const calls = await page.evaluate(
-    () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.calls as string[]
+    () => (window as ReferenceHarnessWindow).__referenceHarness.calls as string[]
   );
   expect(calls.at(-1)).toContain('/api/agent-sessions?');
   expect(calls.at(-1)).toContain('query=alp');
   await editor.fill('@session nonexistent');
   await editor.press('Enter');
   expect(
-    await page.evaluate(
-      () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.sends
-    )
+    await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends)
   ).toBe(0);
 });
 
@@ -310,9 +302,7 @@ test('mobile Enter remains a newline while the picker is open', async ({ page })
   await editor.press('Enter');
   await expect(editor).toHaveValue('@alpha\n');
   expect(
-    await page.evaluate(
-      () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.sends
-    )
+    await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends)
   ).toBe(0);
 });
 
@@ -324,9 +314,7 @@ test('an insertion cancels the old prediction and composition cannot select', as
   await expect(options).toHaveCount(2);
   await page.locator('[data-completion-action]').click();
   await expect
-    .poll(() =>
-      page.evaluate(() => (window as unknown as ReferenceHarnessWindow).__referenceHarness.pending)
-    )
+    .poll(() => page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.pending))
     .toBe(true);
   await editor.evaluate((element) =>
     element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
@@ -343,9 +331,7 @@ test('an insertion cancels the old prediction and composition cannot select', as
     page.getByRole('button', { name: 'Remove Session reference Alpha session' })
   ).toBeVisible();
   expect(
-    await page.evaluate(
-      () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.aborted
-    )
+    await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.aborted)
   ).toBe(1);
 });
 
@@ -365,7 +351,7 @@ test('mixed reference tags serialize as XML and support click and Backspace remo
   await expect(fileTag).toBeVisible();
   await editor.press('Enter');
   const messages = await page.evaluate(
-    () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.messages as string[]
+    () => (window as ReferenceHarnessWindow).__referenceHarness.messages as string[]
   );
   expect(messages).toHaveLength(1);
   expect(messages[0]).toContain('<mar_references>');

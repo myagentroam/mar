@@ -55,16 +55,22 @@ const personalPlan = {
 
 test('Core v46 upgrades account notes in place and accepts only one concurrent writer', async () => {
   await withDatabase('workbench-notes', async (pool) => {
+    const migrate = async (version: number) => {
+      const connection = await pool.getConnection();
+      try {
+        await CORE_MYSQL_MIGRATIONS.find((step) => step.version === version)!.up(connection);
+      } finally {
+        connection.release();
+      }
+    };
     // Build only the affected v45 table with the same migrations as a full installation.
     await pool.query(CORE_MYSQL_SCHEMA_V9.users!);
-    for (const version of [38, 39, 44])
-      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === version)!.up(pool);
+    for (const version of [38, 39, 44]) await migrate(version);
     await pool.execute(`INSERT INTO users
       (id,username,enabled,must_change_password,notification_preferences,created_at,updated_at)
       VALUES (61,'notes-first',TRUE,FALSE,JSON_OBJECT('push', TRUE),1,1),
              (62,'notes-second',TRUE,FALSE,NULL,1,1)`);
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 46)!;
-    await migration.up(pool);
+    await migrate(46);
     const store = new WorkbenchNotesStore(pool);
     const initial = { revision: 0, scratchpad: '', notes: [] };
     expect(await store.read(61)).toEqual(initial);
@@ -76,7 +82,7 @@ test('Core v46 upgrades account notes in place and accepts only one concurrent w
     expect(saved).toHaveLength(1);
     expect(saved[0]?.revision).toBe(1);
     expect(await store.read(62)).toEqual(initial);
-    await migration.up(pool);
+    await migrate(46);
     expect(await store.read(61)).toEqual(saved[0]);
     const [rows] = await pool.query<mysql.RowDataPacket[]>(
       "SELECT JSON_UNQUOTE(JSON_EXTRACT(notification_preferences, '$.push')) AS push FROM users WHERE id=61"

@@ -1856,7 +1856,7 @@ for (const theme of ['daylight', 'dark']) {
         ['loading', 'Loading Nodes…'],
         ['failed', 'Node list unavailable'],
         ['no-nodes', 'No nodes']
-      ]) {
+      ] as const) {
         await state.selectOption(fixtureState);
         await expect(treeStatus).toHaveText(text);
         await expect(tree.locator('.tree-filter-empty')).toHaveCount(0);
@@ -2494,7 +2494,7 @@ for (const theme of ['daylight', 'dark']) {
 function setFixtureWorkspaceConnection(page: Page, connected: boolean) {
   return page.evaluate((online) => {
     (
-      window as Window & { setWorkspaceConnection: (connected: boolean) => void }
+      window as typeof window & { setWorkspaceConnection: (connected: boolean) => void }
     ).setWorkspaceConnection(online);
   }, connected);
 }
@@ -2612,7 +2612,7 @@ for (const theme of ['daylight', 'dark']) {
       expect(
         await page.evaluate(() =>
           (
-            window as Window & { failWorkspaceRecoveryRead: () => number }
+            window as typeof window & { failWorkspaceRecoveryRead: () => number }
           ).failWorkspaceRecoveryRead()
         )
       ).toBe(1);

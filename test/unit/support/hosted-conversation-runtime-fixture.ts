@@ -77,7 +77,7 @@ export const draft: ConversationTemplateDraft = {
   description: 'Research template',
   allowedModels: [{ modelId: 'model-1', name: 'Model One' }],
   defaultModelId: 'model-1',
-  mcpIds: [],
+  connectorIds: [],
   networkMode: 'NONE',
   quotas: {
     maxStorageBytes: 1_000_000,
@@ -125,9 +125,11 @@ export const httpMcpSnapshot = {
 export async function runtimeFixture(
   options: {
     readonly assertCanCreate?: () => Promise<void>;
+    readonly acquireConnectors?: ConstructorParameters<
+      typeof HostedConversationNodeService
+    >[0]['acquireConnectors'];
     readonly versionDraft?: ConversationTemplateDraft;
     readonly mcpServers?: readonly Record<string, unknown>[];
-    readonly secretEnvironment?: NodeJS.ProcessEnv;
     readonly readImage?: (runId: string, imageRef: string) => Promise<unknown | undefined>;
   } = {}
 ) {
@@ -179,9 +181,7 @@ export async function runtimeFixture(
     now: () => now,
     id: () => `conversation-${++id}`,
     ...(options.assertCanCreate === undefined ? {} : { assertCanCreate: options.assertCanCreate }),
-    ...(options.secretEnvironment === undefined
-      ? {}
-      : { secretEnvironment: options.secretEnvironment }),
+    ...(options.acquireConnectors ? { acquireConnectors: options.acquireConnectors } : {}),
     readImage: options.readImage ?? (async () => undefined),
     emitWatchEvent: (payload) => watchFrames.push(payload),
     nextWorkbenchEvent: (payload) => ({
@@ -293,8 +293,16 @@ export async function seedVersion(
         .join('\n')
     )
     .digest('hex');
+  const { connectorIds: _currentOnly, ...legacyDraft } = versionDraft;
   const manifest = {
-    schemaVersion: 2,
+    ...(mcpServers.length
+      ? {
+          schemaVersion: 2,
+          draft: { ...legacyDraft, mcpIds: mcpServers.map((server) => server['id']) },
+          mcpServers,
+          mcpConfigHash
+        }
+      : { schemaVersion: 3, draft: versionDraft }),
     templateId: versionDraft.templateId,
     versionId: id,
     versionNumber: version,
@@ -303,9 +311,6 @@ export async function seedVersion(
     publishedByUserId: 1,
     publishedAt: 1_000 + version,
     sourceWorkspacePath,
-    draft: versionDraft,
-    mcpServers,
-    mcpConfigHash,
     directories: [],
     entries,
     contentHash
@@ -348,20 +353,30 @@ export async function seedVersion(
 }
 
 export function deferredRun(runId: string) {
-  let complete!: (value: {
+  let finish!: (value: {
     status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     completedAt: number;
     title?: string;
   }) => void;
+  let resolveTitle!: (title: string | undefined) => void;
   const completion = new Promise<{
     status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     completedAt: number;
     title?: string;
-  }>((resolve) => (complete = resolve));
+  }>((resolve) => (finish = resolve));
+  const automaticTitle = new Promise<string | undefined>((resolve) => (resolveTitle = resolve));
   return {
-    complete,
+    complete(value: {
+      status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
+      completedAt: number;
+      title?: string;
+    }) {
+      finish(value);
+      resolveTitle(value.title);
+    },
     handle: {
       run: { id: runId, status: 'RUNNING' as const, startedAt: 2_000, completedAt: null },
+      automaticTitle,
       completion,
       cancel: vi.fn(() => true)
     }

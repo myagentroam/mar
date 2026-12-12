@@ -1368,7 +1368,7 @@ for (const [entry, input] of [
       });
       expect(finishedEntrance).toBe(true);
       await expect(tab).toBeFocused();
-      await pausedEntrance.evaluate((style) => style.remove());
+      await pausedEntrance.evaluate((style) => (style as HTMLStyleElement).remove());
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await expect(opener).toBeFocused();

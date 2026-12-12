@@ -19,6 +19,16 @@ const image = {
   credentialBindings: { apiKey: { type: 'API_KEY', ticket: 'signed' } }
 };
 describe('connector protocol', () => {
+  it('preserves the source name without trusting arbitrary preparation fields', () => {
+    const item = { ...image, sourceId: 'office' };
+    expect(preparedExecutionSchema.parse({ connectors: [{ ...item, future: true }] })).toEqual({
+      connectors: [item]
+    });
+    expect(
+      preparedExecutionSchema.safeParse({ connectors: [{ ...item, sourceId: '../office' }] })
+        .success
+    ).toBe(false);
+  });
   it('projects the same bounded connector list for relay and background runs', () => {
     const input = { connectors: [{ ...image, future: true }] };
     expect(preparedExecutionSchema.parse(input)).toEqual({ connectors: [image] });

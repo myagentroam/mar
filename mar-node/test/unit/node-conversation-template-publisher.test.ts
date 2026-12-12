@@ -69,7 +69,10 @@ describe('Node conversation template publication', () => {
       content_hash: string;
       mcp_config_hash: string;
     };
-    await expect(row.manifest).toMatchFileSnapshot('./support/template-version-manifest-v2.txt');
+    expect(JSON.parse(row.manifest)).toMatchObject({
+      draft: { connectorIds: [] },
+      schemaVersion: 3
+    });
     expect(
       await readFile(
         join(fixture.store.templateVersionDirectory(row.storage_key), 'manifest.json'),
@@ -77,15 +80,10 @@ describe('Node conversation template publication', () => {
       )
     ).toBe(`${row.manifest}\n`);
     expect(row.manifest_hash).toBe(createHash('sha256').update(row.manifest).digest('hex'));
-    expect(row.manifest_hash).toBe(
-      '888eabbe6c7987c1bb446b6e67098047865dab96bb802602f8d60417bc4ed029'
-    );
     expect(row.content_hash).toBe(
       'c182488cea50bb4b8975c47b544e20729671000c49354bf1e2594c720fdab0b8'
     );
-    expect(row.mcp_config_hash).toBe(
-      '1cc721806e02d0c9554fda333d2f02f9554d7d1b87fc8a98827c49f677556d66'
-    );
+    expect(row.mcp_config_hash).toBe(createHash('sha256').update('[]').digest('hex'));
     await expect(
       fixture.operations['conversation.template.version.inspect']!({
         templateId: 'template-1',
@@ -291,9 +289,9 @@ describe('Node conversation template publication', () => {
     const versionRoot = fixture.store.templateVersionDirectory(row.storage_key);
     const manifest = JSON.parse(row.manifest) as Record<string, unknown>;
     expect(manifest).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
       sourceWorkspacePath: fixture.sourceWorkspacePath,
-      mcpConfigHash: row.mcp_config_hash,
+
       entries: expect.arrayContaining([
         expect.objectContaining({
           kind: 'SYMLINK',
@@ -310,25 +308,7 @@ describe('Node conversation template publication', () => {
           relativePath: 'node_modules/.bin/cached-package',
           linkTarget: '../cached-package/index.js'
         })
-      ]),
-      mcpServers: [
-        {
-          id: 'mcp-local',
-          serverName: 'local-research',
-          origin: 'NODE',
-          transport: 'STDIO',
-          runtime: {
-            transport: 'STDIO',
-            command: 'node',
-            args: ['server.js'],
-            environment: { TOKEN: { secretName: 'MCP_TOKEN' } }
-          },
-          configuration: {
-            arguments: ['--workspace'],
-            environment: { EXTRA_TOKEN: { secretName: 'MCP_EXTRA_TOKEN' } }
-          }
-        }
-      ]
+      ])
     });
     expect(JSON.stringify(manifest)).not.toContain('resolved-secret-value');
     expect(JSON.stringify(manifest)).not.toContain('README.md');
@@ -407,52 +387,31 @@ describe('Node conversation template publication', () => {
     ).toEqual({ count: 1 });
   });
 
-  it('discovers effective MCP options and rejects incompatible or missing selections', async () => {
+  it('does not discover MCP installations during source inspection or template publication', async () => {
     const fixture = await publisherFixture();
-    await expect(
-      fixture.operations['conversation.template.source.inspect']!({
-        mode: 'DRAFT_TEST',
-        draft: fixture.draft
-      })
-    ).resolves.toMatchObject({
-      valid: true,
-      mcpServers: [
-        {
-          id: 'mcp-local',
-          serverName: 'local-research',
-          transport: 'STDIO',
-          origin: 'NODE'
-        },
-        {
-          id: 'mcp-remote',
-          serverName: 'remote-research',
-          transport: 'HTTP',
-          origin: 'WORKSPACE'
-        }
-      ]
+    const inspection = await fixture.operations['conversation.template.source.inspect']!({
+      mode: 'DRAFT_TEST',
+      draft: fixture.draft
     });
-    await expect(
-      fixture.operations['conversation.template.source.inspect']!({
-        mode: 'DRAFT_TEST',
-        draft: { ...fixture.draft, mcpIds: ['mcp-remote'] }
-      })
-    ).resolves.toMatchObject({ valid: false, code: 'CONVERSATION_TEMPLATE_MCP_INVALID' });
-    await expect(
-      fixture.operations['conversation.template.source.inspect']!({
-        mode: 'DRAFT_TEST',
-        draft: {
-          ...fixture.draft,
-          networkMode: 'UNRESTRICTED',
-          mcpIds: ['mcp-local', 'mcp-remote']
-        }
-      })
-    ).resolves.toMatchObject({ valid: true });
-    await expect(
-      fixture.operations['conversation.template.source.inspect']!({
-        mode: 'DRAFT_TEST',
-        draft: { ...fixture.draft, mcpIds: ['mcp-missing'] }
-      })
-    ).resolves.toMatchObject({ valid: false, code: 'CONVERSATION_TEMPLATE_MCP_INVALID' });
+    expect(inspection).toMatchObject({ valid: true });
+    expect(inspection).not.toHaveProperty('mcpServers');
+    await fixture.operations['conversation.template.publish']!({
+      templateId: 'template-1',
+      jobId: 'without-mcp',
+      draft: fixture.draft,
+      requestedByUserId: 7
+    });
+    const completed = await waitForSuccessfulPublish(
+      fixture.operations,
+      'template-1',
+      'without-mcp'
+    );
+    const row = fixture.database.raw
+      .prepare('SELECT manifest,mcp_config_hash FROM conversation_template_versions WHERE id=?')
+      .get(completed.version.id) as { manifest: string; mcp_config_hash: string };
+    expect(JSON.parse(row.manifest)).not.toHaveProperty('mcpServers');
+    expect(JSON.parse(row.manifest)).not.toHaveProperty('mcpConfigHash');
+    expect(row.mcp_config_hash).toBe(createHash('sha256').update('[]').digest('hex'));
   });
 
   it('rejects reserved root directories and symlink escapes without sealing a partial version', async () => {
@@ -1169,7 +1128,7 @@ async function publisherFixture(sourceWorkspacePathOverride?: string) {
     description: 'Research template',
     allowedModels: [{ modelId: 'model-1', name: 'Model One' }],
     defaultModelId: 'model-1',
-    mcpIds: ['mcp-local'],
+    connectorIds: [],
     networkMode: 'NONE',
     quotas: {
       maxStorageBytes: 1_000_000,

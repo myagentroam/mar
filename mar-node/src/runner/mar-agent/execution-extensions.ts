@@ -10,6 +10,8 @@ export function combineExecutionExtensions(
     throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Host tool names conflict.');
   return {
     tools,
+    skillCatalogs: sources.flatMap((source) => source.skillCatalogs ?? []),
+    deferredTools: sources.flatMap((source) => source.deferredTools ?? []),
     skills: sources.flatMap((source) => source.skills ?? []),
     isToolAvailable: (name, context) => {
       const source = sources.find((source) => source.tools?.some((tool) => tool.name === name));

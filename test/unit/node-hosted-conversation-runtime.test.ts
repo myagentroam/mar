@@ -42,6 +42,68 @@ import {
 afterEach(cleanupHostedConversationRuntimeFixtures);
 
 describe('Node hosted conversation runtime', () => {
+  it('mounts only the current template version’s authorized package pins read-only', async () => {
+    const dropped = vi.fn(async () => undefined);
+    const fixture = await runtimeFixture({
+      versionDraft: { ...draft, connectorIds: ['office-instance'] },
+      acquireConnectors: async (selections) =>
+        selections.map((c) => ({
+          package: {
+            id: c.packageId,
+            version: c.version,
+            contentHash: 'a'.repeat(64),
+            size: 10,
+            configVersion: 1,
+            runtimeApiVersion: 1
+          },
+          directory: '/packages/' + c.packageId,
+          manifest: {
+            id: c.packageId,
+            name: 'Office',
+            version: c.version,
+            configVersion: 1,
+            runtimeApiVersion: 1,
+            manifestVersion: 1,
+            scenes: ['HOSTED']
+          },
+          installedAt: 1,
+          release: c.packageId === 'imagegen' ? dropped : vi.fn(async () => undefined)
+        }))
+    });
+    const conversation = await createConversation(fixture);
+    const connectors = ['custom-office', 'imagegen'].map((packageId, i) => ({
+      packageId,
+      version: '1.0.0',
+      instanceId: i ? 'stale-image' : 'office-instance',
+      bindingRevision: 1,
+      configVersion: 1,
+      config: {},
+      scenes: ['HOSTED']
+    }));
+    await fixture.service.operations()['conversation.hosted.message']!({
+      conversationId: conversation.id,
+      clientMessageId: 'office',
+      prompt: 'Edit PDF',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [modelOne],
+      __marAgentConnectors: connectors
+    });
+    const run = fixture.runtime.startRun.mock.calls[0]![0];
+    expect(run.connectors).toEqual([connectors[0]]);
+    expect(run.connectorReferences).toHaveLength(1);
+    expect(dropped).toHaveBeenCalledOnce();
+    const mounts = [
+      {
+        physicalPath: '/packages/custom-office',
+        logicalPath: '/connectors/custom-office',
+        writable: false
+      }
+    ];
+    expect(run.pathMounts.filter((m) => m.logicalPath.startsWith('/connectors/'))).toEqual(mounts);
+    expect(fixture.processExecutorFactory.mock.calls.at(-1)![0].connectorMounts).toEqual(mounts);
+    fixture.pendingRuns[0]!.complete({ status: 'SUCCEEDED', completedAt: 3000 });
+  });
   it('reads only the authenticated conversation image namespace', async () => {
     const image = {
       name: 'generated.png',
@@ -489,7 +551,6 @@ describe('Node hosted conversation runtime', () => {
         modelId: 'model-1',
         clientMessageId: 'message-1',
         prompt: 'Create a report.',
-        mcpServers: [],
         webAccess: false,
         models: [expect.objectContaining({ id: 'model-1' })]
       })
@@ -630,19 +691,17 @@ describe('Node hosted conversation runtime', () => {
     expect(fixture.runtime.createSession).toHaveBeenCalledTimes(1);
   });
 
-  it('projects NONE and UNRESTRICTED across models, Host Web, Bubblewrap and MCP', async () => {
+  it('projects NONE and UNRESTRICTED across models and Host Web without activating legacy MCP snapshots', async () => {
     const cases = [
       {
         networkMode: 'NONE',
         hostedWebSearch: false,
-        webAccess: false,
-        mcpTransports: ['STDIO']
+        webAccess: false
       },
       {
         networkMode: 'UNRESTRICTED',
         hostedWebSearch: true,
-        webAccess: true,
-        mcpTransports: ['STDIO', 'HTTP']
+        webAccess: true
       }
     ] as const;
 
@@ -650,16 +709,10 @@ describe('Node hosted conversation runtime', () => {
       const fixture = await runtimeFixture({
         versionDraft: {
           ...draft,
-          mcpIds: ['mcp-stdio', 'mcp-http'],
+          connectorIds: [],
           networkMode: expected.networkMode
         },
-        mcpServers: [stdioMcpSnapshot, httpMcpSnapshot],
-        secretEnvironment: {
-          MCP_TOKEN: 'stdio-runtime-secret',
-          MCP_EXTRA_TOKEN: 'stdio-config-secret',
-          MCP_HTTP_TOKEN: 'http-runtime-secret',
-          MCP_HTTP_EXTRA_TOKEN: 'http-config-secret'
-        }
+        mcpServers: [stdioMcpSnapshot, httpMcpSnapshot]
       });
       const conversation = await createConversation(fixture, [hostedWebModel]);
       expect(fixture.runtime.createSession.mock.calls[0]![0].models[0]!.hostedWebSearch).toBe(
@@ -679,28 +732,7 @@ describe('Node hosted conversation runtime', () => {
       const run = fixture.runtime.startRun.mock.calls[0]![0];
       expect(run.models[0]!.hostedWebSearch).toBe(expected.hostedWebSearch);
       expect(run.webAccess).toBe(expected.webAccess);
-      expect(run.mcpServers.map((server) => server.transport)).toEqual(expected.mcpTransports);
-      expect(run.mcpServers[0]).toMatchObject({
-        name: 'local-research',
-        lifecycle: 'EXECUTION',
-        transport: 'STDIO',
-        args: ['server.js', '--workspace'],
-        environment: {
-          TOKEN: 'stdio-runtime-secret',
-          EXTRA_TOKEN: 'stdio-config-secret'
-        }
-      });
-      if (expected.networkMode === 'UNRESTRICTED')
-        expect(run.mcpServers[1]).toMatchObject({
-          name: 'remote-research',
-          lifecycle: 'EXECUTION',
-          transport: 'HTTP',
-          url: 'https://mcp.example.test/tools',
-          headers: {
-            Authorization: 'http-runtime-secret',
-            'X-Extra-Token': 'http-config-secret'
-          }
-        });
+      expect(run).not.toHaveProperty('mcpServers');
       expect(fixture.processExecutorFactory).toHaveBeenLastCalledWith(
         expect.objectContaining({
           workspaceDirectory: expect.stringMatching(/\/content$/u),
@@ -722,31 +754,29 @@ describe('Node hosted conversation runtime', () => {
     }
   });
 
-  it('rejects a Run when an immutable MCP snapshot secret is unavailable', async () => {
+  it('runs a legacy MCP snapshot without resolving its secret references or injecting MCP', async () => {
     const fixture = await runtimeFixture({
-      versionDraft: { ...draft, mcpIds: ['mcp-stdio'], networkMode: 'NONE' },
-      mcpServers: [stdioMcpSnapshot],
-      secretEnvironment: {}
+      versionDraft: { ...draft, connectorIds: [], networkMode: 'NONE' },
+      mcpServers: [stdioMcpSnapshot]
     });
     const conversation = await createConversation(fixture);
 
-    await expect(
-      fixture.service.operations()['conversation.hosted.message']!({
-        conversationId: conversation.id,
-        clientMessageId: 'message-missing-mcp-secret',
-        prompt: 'Use MCP.',
-        attachmentIds: [],
-        __requestUserId: 7,
-        __marAgentModel: modelOne,
-        __marAgentModels: [modelOne]
-      })
-    ).rejects.toThrow('CONVERSATION_TEMPLATE_MCP_INVALID');
-    expect(fixture.runtime.startRun).not.toHaveBeenCalled();
+    await fixture.service.operations()['conversation.hosted.message']!({
+      conversationId: conversation.id,
+      clientMessageId: 'message-no-legacy-mcp',
+      prompt: 'Continue without the legacy tool.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: modelOne,
+      __marAgentModels: [modelOne]
+    });
+    expect(fixture.runtime.startRun).toHaveBeenCalledOnce();
+    expect(fixture.runtime.startRun.mock.calls[0]![0]).not.toHaveProperty('mcpServers');
     const page = (await fixture.service.operations()['conversation.hosted.list']!({
       limit: 20,
       __requestUserId: 7
     })) as { items: HostedConversationSummary[] };
-    expect(page.items[0]?.activity).toMatchObject({ status: 'IDLE', version: 0 });
+    expect(page.items[0]?.activity).toMatchObject({ status: 'RUNNING', version: 1 });
   });
 
   it('advances last activity when a message is accepted and when its settlement completes', async () => {

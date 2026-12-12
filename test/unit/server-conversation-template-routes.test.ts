@@ -30,7 +30,7 @@ const draftInput: Omit<ConversationTemplateDraft, 'templateId' | 'revision' | 'u
   description: '',
   allowedModels: [{ modelId: 'coding-config-id', name: 'Coding' }],
   defaultModelId: 'coding-config-id',
-  mcpIds: ['mcp-local'],
+  connectorIds: [],
   networkMode: 'NONE',
   quotas: {
     maxStorageBytes: 1000,
@@ -67,6 +67,15 @@ describe('Server conversation template routes', () => {
       models: [{ modelId: 'coding-config-id', name: 'Coding' }]
     });
     expect(fixture.templates.listModelOptions).toHaveBeenCalledWith('node-1');
+    const options = await app.inject({
+      method: 'GET',
+      url: '/api/admin/conversation-templates/connector-options?nodeId=node-1&workspaceId=workspace-1',
+      headers: { cookie: headers.cookie }
+    });
+    expect(options.json()).toEqual({
+      connectors: [{ id: 'i1', name: 'Office', sourceId: 'office' }]
+    });
+    expect(fixture.templates.listConnectorOptions).toHaveBeenCalledWith(1, 'node-1', 'workspace-1');
 
     const invalid = await app.inject({
       method: 'GET',
@@ -415,6 +424,7 @@ function routeFixture() {
   const templates = {
     listForUser: vi.fn(async () => []),
     listAdmin: vi.fn(async () => []),
+    listConnectorOptions: vi.fn(async () => [{ id: 'i1', name: 'Office', sourceId: 'office' }]),
     listModelOptions: vi.fn(async () => [{ modelId: 'coding-config-id', name: 'Coding' }]),
     detail: vi.fn(async () => ({})),
     create: vi.fn(

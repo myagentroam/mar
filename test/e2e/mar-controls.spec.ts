@@ -235,7 +235,7 @@ for (const [theme, width] of [
         '400'
       );
     }
-    await emphasis.evaluate((el) => el.remove());
+    await emphasis.evaluate((el) => (el as HTMLStyleElement).remove());
     await quantity.press('ArrowUp');
     await expect(quantity).toHaveValue('3');
     await expect(page.getByRole('button', { name: /increase/i })).toBeDisabled();
@@ -299,7 +299,7 @@ for (const [reducedMotion, title] of [
       }
       const start = sample();
       for (const animation of hover)
-        animation.currentTime = animation.effect!.getComputedTiming().endTime / 2;
+        animation.currentTime = Number(animation.effect!.getComputedTiming().endTime) / 2;
       const middle = background();
       for (const animation of animations) animation.finish();
       return { before, start, middle, end: sample(), targetX: option.getBoundingClientRect().x };

@@ -6,8 +6,6 @@ import {
   type MarAgentRuntimeModelConfiguration
 } from '@myagentroam/protocol';
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
-import { assertMcpServerNames } from '../mcp/naming.js';
-import type { ResolvedMcpServer } from '../mcp/model.js';
 import type { NodeDatabase } from '../database.js';
 import type {
   HostedConversationStore,
@@ -17,8 +15,7 @@ import {
   parseTemplateVersionManifest,
   templateContentHash,
   templateMcpConfigHash,
-  templateManifestHash,
-  type TemplateManifestMcpServer
+  templateManifestHash
 } from '../service/conversation-template-manifest.js';
 
 export interface HostedConversationProcessExecutorInput {
@@ -28,6 +25,7 @@ export interface HostedConversationProcessExecutorInput {
   readonly outputDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
+  readonly connectorMounts?: readonly WorkspacePathMount[];
   readonly temporaryDirectory: string;
   readonly networkMode: ConversationTemplateDraft['networkMode'];
 }
@@ -40,7 +38,6 @@ export interface TemplateVersionSnapshot {
   readonly sourceWorkspacePath: string;
   readonly draft: TemplateDraftSnapshot;
   readonly modelPolicy: TemplateModelPolicy;
-  readonly mcpServers: readonly TemplateManifestMcpServer[];
 }
 
 export type TemplateDraftSnapshot = Omit<
@@ -126,7 +123,8 @@ export class HostedConversationTemplates {
     version: TemplateVersionSnapshot,
     temporaryDirectory = paths.temporaryRootDirectory,
     generatedImagesDirectory?: string,
-    generatedImagesLogicalPath?: string
+    generatedImagesLogicalPath?: string,
+    connectorMounts: readonly WorkspacePathMount[] = []
   ): LocalProcessExecutor {
     return this.processExecutorFactory({
       workspaceDirectory: version.templateDirectory,
@@ -137,6 +135,7 @@ export class HostedConversationTemplates {
         ? {}
         : { generatedImagesDirectory, generatedImagesLogicalPath }),
       temporaryDirectory,
+      ...(connectorMounts.length ? { connectorMounts } : {}),
       networkMode: version.draft.networkMode
     });
   }
@@ -235,8 +234,7 @@ export class HostedConversationTemplates {
       modelPolicy: {
         allowedIds: allowedModels.map((model) => model.modelId),
         defaultId: defaultModelId
-      },
-      mcpServers
+      }
     };
   }
 }
@@ -292,54 +290,6 @@ export function networkModels(
   );
 }
 
-export function resolveMcpServers(
-  version: TemplateVersionSnapshot,
-  environment: NodeJS.ProcessEnv
-): readonly ResolvedMcpServer[] {
-  const resolveReferences = (
-    references: Readonly<Record<string, { readonly secretName: string }>> | undefined
-  ): Readonly<Record<string, string>> => {
-    const resolved: Record<string, string> = {};
-    for (const [name, reference] of Object.entries(references ?? {})) {
-      const value = environment[reference.secretName];
-      if (value === undefined) throw new Error('CONVERSATION_TEMPLATE_MCP_INVALID');
-      resolved[name] = value;
-    }
-    return resolved;
-  };
-  assertMcpServerNames(version.mcpServers.map((server) => ({ name: server.serverName })));
-  return version.mcpServers.flatMap((server): readonly ResolvedMcpServer[] => {
-    if (server.runtime.transport === 'HTTP') {
-      // HTTP runs outside the process sandbox. A restricted template cannot route it through stdio.
-      if (version.draft.networkMode !== 'UNRESTRICTED') return [];
-      return [
-        {
-          name: server.serverName,
-          transport: 'HTTP',
-          url: server.runtime.url,
-          headers: {
-            ...resolveReferences(server.runtime.headers),
-            ...resolveReferences(server.configuration.headers)
-          }
-        }
-      ];
-    }
-    return [
-      {
-        name: server.serverName,
-        lifecycle: 'EXECUTION',
-        transport: 'STDIO',
-        command: server.runtime.command,
-        args: [...server.runtime.args, ...(server.configuration.arguments ?? [])],
-        environment: {
-          ...resolveReferences(server.runtime.environment),
-          ...resolveReferences(server.configuration.environment)
-        }
-      }
-    ];
-  });
-}
-
 export function systemInstruction(
   version: TemplateVersionSnapshot,
   generatedImagesDisplayDirectory?: string
@@ -347,8 +297,8 @@ export function systemInstruction(
   const draft = version.draft;
   const network =
     draft.networkMode === 'NONE'
-      ? 'Network access is disabled. Local processes, Web Search, Web Fetch, model-hosted web, and remote HTTP MCP cannot use the network.'
-      : 'Local processes, Node-local Web Fetch, available Web Search, model-hosted web, and published remote HTTP MCP may access networks reachable from this Node.';
+      ? 'Network access is disabled. Local processes, Web Search, Web Fetch, and model-hosted web cannot use the network.'
+      : 'Local processes, Node-local Web Fetch, available Web Search, and model-hosted web may access networks reachable from this Node.';
   return [
     'This is a Node-hosted conversation. The Host-declared mounts are the complete file boundary.',
     'The Host enforces this file boundary, and local processes run inside an operating-system sandbox.',

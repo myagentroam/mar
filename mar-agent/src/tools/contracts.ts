@@ -13,6 +13,8 @@ export interface ClientToolDefinition extends ModelToolDefinition {
   allowedCallers?: readonly ToolCaller[];
   /** Runtime-only allowlist of scalars and bounded string arrays in public tool.started input. */
   eventInputFields?: readonly string[];
+  /** Opt in only to the fixed success receipt, never arbitrary observation text. */
+  eventObservation?: 'success';
   /** Runtime-only exposure override; retains both permitted entry points with Code Mode enabled. */
   codeModeExposure?: 'both';
   /** Runtime-only scheduling policy; defaults to safe. Serial calls are exclusive barriers. */
@@ -32,6 +34,8 @@ export interface ToolCall {
   permission?: import('./permission-contract.js').ToolPermission | null;
 }
 export interface ToolExecutionContext {
+  /** Present only for a Host tool with its own captured, named file guidance. */
+  loadSkill?(name: string): Promise<ToolExecutionResult>;
   mode: ExecutionMode;
   signal: AbortSignal;
   waitInterrupt?: import('./wait.js').ToolWaitInterrupt | undefined;

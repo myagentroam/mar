@@ -18,7 +18,10 @@ import { requestHostedConversationNode } from './hosted-http-support.js';
 interface HostedConversationContextDependencies {
   readonly searchBackendAvailable?: () => boolean;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
-  readonly templates: Pick<ConversationTemplateService, 'assertCanUse' | 'runtimeContext'>;
+  readonly templates: Pick<
+    ConversationTemplateService,
+    'assertCanUse' | 'runtimeContext' | 'publishedConnectorIds'
+  >;
   readonly models: Pick<MarAgentModelService, 'runtimeConfigurationsForUser' | 'runtimeForUser'>;
   readonly marAgentRuntimeModels?: Pick<MarAgentRuntimeModelService, 'prepare'>;
   readonly nodeControl: Pick<HostedNodeControl, 'requestHostedConversationNode'>;
@@ -210,13 +213,21 @@ async function prepareHostedSessionContext(
   return { conversation, runtime };
 }
 
-function prepareBoundHostedModels(
+async function prepareBoundHostedModels(
   input: HostedConversationContextDependencies,
   actor: CurrentUserSession,
   binding: AuthorizedHostedBinding,
   sessionId?: string,
   includeConnectors = false
 ) {
+  const versionId =
+    binding.template.status === 'DELETED'
+      ? binding.probe.conversation.activeVersionId
+      : binding.template.currentVersionId;
+  const connectorIds =
+    includeConnectors && versionId && input.marAgentRuntimeModels
+      ? await input.templates.publishedConnectorIds(binding.template.id, versionId)
+      : [];
   return hostedRuntimeModels({
     ...(input.searchBackendAvailable === undefined
       ? {}
@@ -228,6 +239,7 @@ function prepareBoundHostedModels(
     ...(includeConnectors
       ? {
           scene: 'HOSTED' as const,
+          connectorIds,
           conversationId: binding.probe.conversation.id,
           templateId: binding.probe.conversation.templateId
         }
@@ -261,6 +273,7 @@ export async function hostedRuntimeModels(input: {
   readonly scene?: import('@myagentroam/protocol').ConnectorScene;
   readonly conversationId?: string;
   readonly templateId?: string;
+  readonly connectorIds?: readonly string[];
   readonly selectedModelId?: string;
   readonly models: Pick<MarAgentModelService, 'runtimeConfigurationsForUser' | 'runtimeForUser'>;
   readonly marAgentRuntimeModels?: Pick<MarAgentRuntimeModelService, 'prepare'>;
@@ -282,6 +295,7 @@ export async function hostedRuntimeModels(input: {
       ...(input.scene === undefined ? {} : { scene: input.scene }),
       // Only a bound message can prepare hosted connectors. Creation, switching and Watch are catalog operations.
       connectorsEnabled: input.scene === 'HOSTED',
+      ...(input.connectorIds === undefined ? {} : { connectorIds: input.connectorIds }),
       ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
       ...(input.selectedModelId === undefined ? {} : { selectedModelId: input.selectedModelId })

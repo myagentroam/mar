@@ -26,7 +26,9 @@ async function openTree(page: Page, theme: 'dark' | 'daylight', width: number) {
 async function setFixtureState(page: Page, state: 'ready' | 'fail') {
   await page.evaluate((nextState) => {
     const controller = (
-      window as Window & { sessionTreeLoadingFixture: { ready: () => void; fail: () => void } }
+      window as typeof window & {
+        sessionTreeLoadingFixture: { ready: () => void; fail: () => void };
+      }
     ).sessionTreeLoadingFixture;
     controller[nextState]();
   }, state);

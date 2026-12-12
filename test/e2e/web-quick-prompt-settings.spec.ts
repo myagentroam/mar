@@ -229,7 +229,7 @@ test('Quick prompt settings invalidate an in-flight save on close without reopen
     await expect(dialogRoot).toHaveCount(0);
     await expect(page.locator('.mar-ui-message')).toHaveCount(0);
     expect(reads).toBe(initialReads);
-    await pause.evaluate((style) => style.remove());
+    await pause.evaluate((style) => (style as HTMLStyleElement).remove());
     const nextDialog = await edit(page, 'second');
     await expect(nextDialog.getByRole('textbox', { name: /Prompt$/ })).toHaveValue('Second body');
     await expect(nextDialog.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();

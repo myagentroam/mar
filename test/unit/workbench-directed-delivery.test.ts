@@ -18,21 +18,24 @@ type NodeSocket = Parameters<ReturnType<typeof createTestNodeControl>['attach']>
 
 function fixture() {
   const authorize = vi.fn(() => true);
+  const getNode = (id: string) =>
+    id === nodeId
+      ? {
+          id,
+          ownerUserId: user.userId,
+          displayName: null,
+          registeredAddress: '127.0.0.1',
+          metadata: '{}',
+          disabled: false,
+          lastHeartbeatAt: null
+        }
+      : undefined;
   const control = createTestNodeControl(
     {
       registerNode: () => undefined,
+      getNode,
       authenticateNode: (id, credential) =>
-        id === nodeId && credential === 'test-credential'
-          ? {
-              id,
-              ownerUserId: user.userId,
-              displayName: null,
-              registeredAddress: '127.0.0.1',
-              metadata: '{}',
-              disabled: false,
-              lastHeartbeatAt: null
-            }
-          : undefined,
+        credential === 'test-credential' ? getNode(id) : undefined,
       updateNodeHeartbeat: () => {},
       listNodes: () => [],
       listNodesForUser: () => [],

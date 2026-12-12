@@ -2,7 +2,6 @@ import { lockMysqlUsers } from './mysql-reference-store.js';
 import {
   connectorManifestSchema,
   connectorPackageSchema,
-  imageGenerationUrlSchema,
   modelSocks5UrlSchema,
   type ConnectorPackage
 } from '@myagentroam/protocol';
@@ -34,6 +33,8 @@ export interface ConnectorBindingSelection {
 }
 
 export interface ConnectorSelection {
+  readonly displayName?: string;
+  readonly sourceId?: string;
   readonly descriptor?: ConnectorPackage;
   readonly packageId: string;
   readonly version: string;
@@ -270,14 +271,6 @@ export class ConnectorConfigurationService {
             instanceId
           ]);
       }
-      if (
-        manifest.id === 'imagegen' &&
-        current.config['provider'] === 'BYTED_ARK' &&
-        input.config?.['url'] !== undefined &&
-        input.config['url'] !== current.config['url'] &&
-        typeof input.config['apiKey'] !== 'string'
-      )
-        throw new Error('CONNECTOR_CONFIG_INVALID');
       const config =
         input.config === undefined && !current.upload
           ? current.config
@@ -520,11 +513,7 @@ export class ConnectorConfigurationService {
   }
 
   async selectForExecution(scope: ConnectorExecutionScope): Promise<ConnectorSelection[]> {
-    const { winners } = await this.#sources(
-      scope.userId,
-      scope.scene === 'HOSTED' ? undefined : scope,
-      scope.scene
-    );
+    const { winners } = await this.#sources(scope.userId, scope, scope.scene);
     const selected: ConnectorSelection[] = [];
     for (const item of winners) {
       const packageId = item.packageId;
@@ -549,8 +538,10 @@ export class ConnectorConfigurationService {
         )
       );
       selected.push({
+        displayName: manifest.name,
         ...(item.upload ? { descriptor: item.upload.descriptor } : {}),
         packageId,
+        ...(item.upload ? { sourceId: item.upload.sourceId } : {}),
         version: manifest.version,
         configVersion: manifest.configVersion,
         instanceId: item.id,
@@ -630,15 +621,6 @@ export class ConnectorConfigurationService {
     if (!item || item.bindingRevision !== selected.bindingRevision)
       throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     const config = item.config;
-    if (config['provider'] === 'BYTED_ARK') {
-      if (
-        typeof config['url'] !== 'string' ||
-        typeof config['apiKey'] !== 'string' ||
-        typeof config['socks5Url'] === 'string'
-      )
-        return null;
-      return legacyImageModel(item, 'BYTED_ARK', config);
-    }
     if (config['authType'] === 'API_KEY') {
       if (
         !supportsOpenAiImages ||
@@ -646,13 +628,13 @@ export class ConnectorConfigurationService {
         (typeof config['socks5Url'] === 'string' && !supportsSocks5Proxy)
       )
         return null;
-      return legacyImageModel(item, 'OPENAI', config);
+      return legacyImageModel(item, config);
     }
     if (config['authType'] !== 'CODEX_OAUTH') return null;
     const credentialId = config['credentialId'];
     if (typeof credentialId !== 'string') return null;
     // selectForExecution has already checked current user scope and credential status.
-    return legacyImageModel(item, 'OPENAI', config);
+    return legacyImageModel(item, config);
   }
 
   async #authorizedCurrent(
@@ -958,12 +940,13 @@ export function connectorTemplateFromManifest(manifest: ConnectorManifest): Conn
   return {
     id: manifest.id,
     name: manifest.name,
+    ...(manifest.description ? { description: manifest.description } : {}),
     version: manifest.version,
     configVersion: manifest.configVersion,
     ...(manifest.configSchema ? { configSchema: manifest.configSchema } : {}),
     scenes: manifest.scenes,
     capabilities: [
-      ...(manifest.skills?.length ? ['SKILL' as const] : []),
+      ...(manifest.setup || manifest.skills?.length ? ['SKILL' as const] : []),
       ...(manifest.tools?.length ? ['TOOL' as const] : []),
       ...(manifest.scripts?.length ? ['SCRIPT' as const] : [])
     ]
@@ -1079,8 +1062,7 @@ function validateConfig(
         (field.maxLength !== undefined && value.length > field.maxLength) ||
         (field.enum && !field.enum.includes(value)) ||
         (field.const && value !== field.const) ||
-        (field.format === 'socks5-url' && !modelSocks5UrlSchema.safeParse(value).success) ||
-        (field.format === 'ark-url' && !imageGenerationUrlSchema.safeParse(value).success)
+        (field.format === 'socks5-url' && !modelSocks5UrlSchema.safeParse(value).success)
       )
         throw new Error('CONNECTOR_CONFIG_INVALID');
     } else if (typeof value !== 'boolean') throw new Error('CONNECTOR_CONFIG_INVALID');
@@ -1269,18 +1251,11 @@ function resolveRequestedEnabled(
 }
 function legacyImageModel(
   item: StoredConnector,
-  provider: 'OPENAI' | 'BYTED_ARK',
   values: Readonly<Record<string, string | boolean>>
 ): ImageGenerationModel {
+  const provider = 'OPENAI';
   const base = { id: item.id, name: item.name, enabled: item.enabled, ownership: item.ownership };
   const modelId = typeof values['modelId'] === 'string' ? values['modelId'] : '';
-  if (provider === 'BYTED_ARK') {
-    return {
-      ...base,
-      provider,
-      config: { modelId, url: String(values['url']), apiKey: String(values['apiKey']) }
-    };
-  }
   if (values['authType'] === 'CODEX_OAUTH') {
     return {
       ...base,

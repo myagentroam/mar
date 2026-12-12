@@ -45,6 +45,13 @@ export function hostedConversationSandboxProfile(
       access: 'READ_ONLY'
     });
 
+  for (const mount of input.connectorMounts ?? [])
+    mounts.push({
+      source: mount.physicalPath,
+      destination: mount.logicalPath,
+      access: 'READ_ONLY'
+    });
+
   if (input.sourceWorkspacePath !== undefined)
     mounts.splice(
       1,

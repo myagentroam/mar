@@ -280,7 +280,7 @@ test('Dialog and scrim fade together before the modal releases the page', async 
     .getByText('Complete failed usage request', { exact: true })
     .evaluate((button: HTMLButtonElement) => button.click());
 
-  await closingFrame.evaluate((style) => style.remove());
+  await closingFrame.evaluate((style) => (style as HTMLStyleElement).remove());
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
   await expect(page.getByText('Closed 1', { exact: true })).toBeVisible();
@@ -365,7 +365,7 @@ test('Dialog backdrop dismisses only when both ends of the pointer gesture are o
   for (const [start, end] of [
     [outside, inside],
     [inside, outside]
-  ]) {
+  ] as const) {
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y);
@@ -418,7 +418,7 @@ test('MessageBox ignores Enter while an Escape dismissal is animating', async ({
   await expect(prompt).toHaveAttribute('data-closing', 'true');
   await page.keyboard.press('Enter');
 
-  await holdExit.evaluate((style) => style.remove());
+  await holdExit.evaluate((style) => (style as HTMLStyleElement).remove());
   await expect(prompt).toHaveCount(0);
   await expect(page.getByLabel('Prompt result')).toHaveText('cancel');
   await expect(trigger).toBeFocused();

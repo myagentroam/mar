@@ -183,7 +183,7 @@ for (const [width, itemsPerSegment, running] of [
       const cachedSession = route.request().url().includes('cached-session');
       const liveRunning = running && !(cachedSession && cachedRunFinished);
       const session = {
-        ...sessions[cachedSession ? 0 : 1],
+        ...sessions[cachedSession ? 0 : 1]!,
         activity: liveRunning ? 'RUNNING' : 'IDLE'
       };
       const submissions = session.id === 'cached-session' && generation > 0 ? sends : [];

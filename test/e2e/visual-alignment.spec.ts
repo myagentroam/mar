@@ -942,12 +942,14 @@ for (const theme of ['daylight', 'dark']) {
     for (const [control, surface] of [
       [hosted, hosted],
       [workspace.getByRole('combobox'), workspace]
-    ]) {
+    ] as const) {
       await control.focus();
       await page.keyboard.press('Tab');
       await page.keyboard.press('Shift+Tab');
       await expect(control).toBeFocused();
-      await expect(surface).toHaveCSS('outline', `${focusColor} solid 2px`);
+      await expect(surface).toHaveCSS('outline-color', focusColor);
+      await expect(surface).toHaveCSS('outline-style', 'solid');
+      await expect(surface).toHaveCSS('outline-width', '2px');
     }
   });
 }

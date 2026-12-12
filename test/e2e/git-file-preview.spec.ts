@@ -332,7 +332,7 @@ for (const [locale, theme, width, historyLabel, filesLabel, copyLabel, copiedLab
         return !rejectCopy;
       });
       await page.addInitScript(() => {
-        const { copyCommitInFixture } = window as Window & {
+        const { copyCommitInFixture } = window as typeof window & {
           copyCommitInFixture(hash: string): Promise<boolean>;
         };
         const clipboardDenied = new Error('Clipboard access denied');

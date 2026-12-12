@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import {
   conversationTemplateDraftSchema,
+  persistedConversationTemplateDraftSchema,
   conversationTemplateSourceInspectionSchema,
   conversationTemplateSummarySchema,
   conversationTemplateVersionSchema,
@@ -63,7 +64,7 @@ const CREATE_DRAFT_KEYS = new Set([
   'icon',
   'allowedModels',
   'defaultModelId',
-  'mcpIds',
+  'connectorIds',
   'networkMode',
   'quotas'
 ]);
@@ -76,7 +77,11 @@ export class ConversationTemplateService {
     private readonly resources: TemplateResourcePolicy,
     private readonly models: Pick<MarAgentModelService, 'listTemplateOptionsForNode'>,
     private readonly now: () => number = Date.now,
-    private readonly id: () => string = randomUUID
+    private readonly id: () => string = randomUUID,
+    private readonly connectors?: Pick<
+      import('./connector-configuration-service.js').ConnectorConfigurationService,
+      'selectForExecution'
+    >
   ) {
     this.publisher = new ConversationTemplatePublisher(
       database,
@@ -88,7 +93,7 @@ export class ConversationTemplateService {
         const draft = draftFromRow(row);
         await this.resources.assertCanUseWorkspace(actorUserId, draft.nodeId, draft.workspaceId);
         await this.resources.assertCanHostConversationTemplate(draft.nodeId);
-        return this.normalizeModels(draft);
+        return this.normalizeDraft(actorUserId, draft);
       },
       async (templateId) => {
         await this.requireTemplateRow(templateId, true);
@@ -185,6 +190,39 @@ export class ConversationTemplateService {
     return { templates: rows.map(adminTemplateSummary), ...metadata };
   }
 
+  async listConnectorOptions(actor: number, nodeId: string, workspaceId: string) {
+    await this.resources.assertCanUseWorkspace(actor, nodeId, workspaceId);
+    await this.resources.assertCanHostConversationTemplate(nodeId);
+    return this.connectorOptions(actor, nodeId, workspaceId);
+  }
+
+  private async connectorOptions(userId: number, nodeId: string, workspaceId: string) {
+    const available =
+      (await this.connectors?.selectForExecution({
+        userId,
+        nodeId,
+        workspaceId,
+        scene: 'HOSTED'
+      })) ?? [];
+    return available.map(({ instanceId, displayName, packageId, sourceId }) => ({
+      id: instanceId,
+      name: displayName ?? packageId,
+      sourceId: sourceId ?? packageId
+    }));
+  }
+
+  // Use the immutable publication, not an edited draft or another template's grant.
+  async publishedConnectorIds(templateId: string, versionId: string) {
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      `SELECT connector_ids FROM conversation_template_publish_jobs WHERE template_id=? AND version_id=? AND status='SUCCEEDED'`,
+      [templateId, versionId]
+    );
+    const ids = rows[0]?.['connector_ids'];
+    return ids == null
+      ? []
+      : conversationTemplateDraftSchema.innerType().shape.connectorIds.parse(jsonValue(ids));
+  }
+
   async listModelOptions(nodeId: string): Promise<readonly ConversationTemplateModelReference[]> {
     await this.resources.assertCanHostConversationTemplate(nodeId);
     return this.models.listTemplateOptionsForNode(nodeId);
@@ -226,8 +264,8 @@ export class ConversationTemplateService {
       candidate.workspaceId
     );
     await this.resources.assertCanHostConversationTemplate(candidate.nodeId);
-    const draft = await this.normalizeModels(candidate);
-    await requireValidInspection(await inspect(draft, 'VALIDATE'), draft);
+    const draft = await this.normalizeDraft(actorUserId, candidate);
+    await requireValidInspection(await inspect(draft, 'VALIDATE'));
     try {
       await withMysqlTransaction(this.database.raw, async (connection) => {
         await lockMysqlUsers(connection, [actorUserId]);
@@ -313,8 +351,8 @@ export class ConversationTemplateService {
       candidate.workspaceId
     );
     await this.resources.assertCanHostConversationTemplate(candidate.nodeId);
-    const draft = await this.normalizeModels(candidate);
-    await requireValidInspection(await inspect(draft, 'VALIDATE'), draft);
+    const draft = await this.normalizeDraft(actorUserId, candidate);
+    await requireValidInspection(await inspect(draft, 'VALIDATE'));
     let result: ResultSetHeader;
     try {
       [result] = await withMysqlTransaction(this.database.raw, async (connection) => {
@@ -399,7 +437,7 @@ export class ConversationTemplateService {
       candidate.workspaceId
     );
     await this.resources.assertCanHostConversationTemplate(candidate.nodeId);
-    const draft = await this.normalizeModels(candidate);
+    const draft = await this.normalizeDraft(actorUserId, candidate);
     const result = conversationTemplateSourceInspectionSchema.parse(
       await inspect(draft, 'DRAFT_TEST')
     );
@@ -579,9 +617,16 @@ export class ConversationTemplateService {
     );
   }
 
-  private async normalizeModels(
+  private async normalizeDraft(
+    actorUserId: number,
     draft: ConversationTemplateDraft
   ): Promise<ConversationTemplateDraft> {
+    if (draft.connectorIds.length) {
+      const options = await this.connectorOptions(actorUserId, draft.nodeId, draft.workspaceId);
+      const visible = new Set(options.map((item) => item.id));
+      if (draft.connectorIds.some((id) => !visible.has(id)))
+        throw new Error('CONVERSATION_TEMPLATE_CONNECTOR_INVALID');
+    }
     const available = new Map(
       (await this.models.listTemplateOptionsForNode(draft.nodeId)).map((model) => [
         model.modelId,
@@ -646,15 +691,9 @@ function draftRevision(raw: unknown): number {
   return Number(revision);
 }
 
-async function requireValidInspection(
-  raw: unknown,
-  draft: ConversationTemplateDraft
-): Promise<void> {
+async function requireValidInspection(raw: unknown): Promise<void> {
   const inspection = conversationTemplateSourceInspectionSchema.parse(raw);
   if (!inspection.valid) throw new Error(inspection.code ?? 'CONVERSATION_TEMPLATE_INPUT_INVALID');
-  const availableMcpIds = new Set(inspection.mcpServers.map((server) => server.id));
-  if (draft.mcpIds.some((mcpId) => !availableMcpIds.has(mcpId)))
-    throw new Error('CONVERSATION_TEMPLATE_MCP_INVALID');
 }
 
 function templateSummary(row: RowDataPacket): ConversationTemplateSummary {
@@ -697,7 +736,7 @@ function adminTemplateSummary(row: RowDataPacket): AdminConversationTemplateSumm
 
 function draftFromRow(row: RowDataPacket): ConversationTemplateDraft {
   const value = jsonValue(row['draft_config']);
-  return conversationTemplateDraftSchema.parse(value);
+  return persistedConversationTemplateDraftSchema.parse(value);
 }
 
 function assertImmutableSource(row: RowDataPacket, draft: ConversationTemplateDraft): void {

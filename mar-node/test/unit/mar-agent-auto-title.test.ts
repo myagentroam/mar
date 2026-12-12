@@ -1082,7 +1082,6 @@ describe('Node host auto title', () => {
                 access: 'full-access',
                 temporaryDirectory: f.home,
                 webAccess: false,
-                mcpServers: [],
                 pathMounts: [],
                 processExecutor: { spawn: vi.fn() } as never
               })

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { AgentError } from '../error.js';
 import { coreMcpCatalog } from '../extensions/mcp.js';
 import type { ExtensionToolBinding } from '../extensions/tools.js';
-import type { AgentHost } from '../host/contracts.js';
+import type { AgentHost, HostExecutionExtensions } from '../host/contracts.js';
 import type {
   ClientToolDefinition,
   McpToolCatalog,
@@ -89,6 +89,7 @@ export class ExecutionToolCatalog {
       codeExecute: boolean;
       capture(): ReadonlyMap<string, ExtensionToolBinding>;
       servers(): McpToolCatalog['servers'];
+      deferredTools: NonNullable<HostExecutionExtensions['deferredTools']>;
       hasSkills(): boolean;
     }
   ) {}
@@ -104,13 +105,18 @@ export class ExecutionToolCatalog {
         : tool.name !== 'view_image' || this.input.model.inputCapabilities.includes('IMAGE');
   }
   updateRegistry(): void {
+    const bindings = this.input.capture();
+    // Reuse search and projection, not MCP dispatch. Only active native bindings are eligible.
+    const deferred = this.input.deferredTools.flatMap(({ name, source, revision }) => {
+      const binding = bindings.get(name);
+      return binding?.source.kind === 'host'
+        ? [{ definition: binding.definition, source, revision }]
+        : [];
+    });
     this.input.registry.update(
-      coreMcpCatalog(
-        [...this.input.catalog.servers, ...this.input.servers()],
-        this.input.capture()
-      ),
+      coreMcpCatalog([...this.input.catalog.servers, ...this.input.servers()], bindings),
       (tool) => this.eligible(tool.definition),
-      { nativeToolNames: true }
+      { nativeToolNames: true, deferred }
     );
   }
   available(): ClientToolDefinition[] {
@@ -120,7 +126,11 @@ export class ExecutionToolCatalog {
   }
   base(): ClientToolDefinition[] {
     return [...this.input.capture().values()]
-      .filter((binding) => binding.mcp === undefined)
+      .filter(
+        (binding) =>
+          binding.mcp === undefined &&
+          !this.input.registry.isDeferredHostTool(binding.definition.name)
+      )
       .map((binding) => binding.definition)
       .filter(
         (tool) => this.eligible(tool) && (tool.name !== 'skill_load' || this.input.hasSkills())

@@ -1,3 +1,8 @@
+---
+name: voice-asr
+description: Transcribe a user-selected audio file to a new UTF-8 text file.
+---
+
 # Voice transcription
 
 Use `mar-voice-asr` when the user explicitly asks to transcribe an audio file. It uploads the selected file to OpenAI using the configured transcription service. Confirm the user intends to share the audio when context is ambiguous.

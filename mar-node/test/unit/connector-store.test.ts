@@ -37,6 +37,60 @@ describe('ConnectorStore', () => {
     expect(restarted.get(descriptor.id, descriptor.version)).toBeUndefined();
   });
 
+  it.each(['normal', 'full', 'expanded'])(
+    'qualifies installed business frontmatter only, preserving body and archive: %s',
+    async (kind) => {
+      const store = new ConnectorStore(await temporaryRoot());
+      await store.initialize();
+      const text =
+        kind === 'normal'
+          ? '---\nname: pdf\ndescription: Handle pdf\n---\nRead pdf/notes.md'
+          : kind === 'full'
+            ? 'x'.repeat(65532) + 'TAIL'
+            : '---\ntags: [' + 'a,'.repeat(18000) + ']\n---\nBody';
+      const files = {
+        'connector.json': JSON.stringify({
+          id: 'custom-example',
+          sourceId: 'office',
+          name: 'Office',
+          version: '1.0.0',
+          configVersion: 1,
+          manifestVersion: 1,
+          runtimeApiVersion: 1,
+          scenes: ['RUN'],
+          skills: [{ name: 'pdf' }],
+          setup: true
+        }),
+        'SKILL.md': text,
+        'skills/pdf/SKILL.md': text
+      };
+      const archive = Buffer.from(
+        JSON.stringify({
+          files: Object.entries(files).map(([path, content]) => ({
+            path,
+            content: Buffer.from(content).toString('base64')
+          }))
+        })
+      );
+      const descriptor = { ...packageFor(archive), id: 'custom-example' };
+      if (kind === 'expanded') {
+        await expect(store.install(descriptor, archive)).rejects.toThrow(
+          'CONNECTOR_MANIFEST_INVALID'
+        );
+        expect(store.get(descriptor.id, descriptor.version)).toBeUndefined();
+        return;
+      }
+      const installed = await store.install(descriptor, archive);
+      expect(await readFile(path.join(installed.directory, 'skills/pdf/SKILL.md'), 'utf8')).toBe(
+        kind === 'normal'
+          ? text.replace('name: pdf', 'name: cr-office-pdf')
+          : '---\nname: cr-office-pdf\n---\n' + text
+      );
+      expect(await readFile(path.join(installed.directory, 'SKILL.md'), 'utf8')).toBe(text);
+      expect(packageFor(archive).contentHash).toBe(installed.package.contentHash);
+    }
+  );
+
   it('rejects path traversal and same-version content replacement without exposing a partial install', async () => {
     const root = await temporaryRoot();
     const store = new ConnectorStore(path.join(root, 'server'));
