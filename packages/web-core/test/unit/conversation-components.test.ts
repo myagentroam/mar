@@ -1913,6 +1913,10 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       turns,
       runs: [{ id: 'run', status: 'SUCCEEDED', startedAt: 2_000, completedAt: 22_000 }]
     });
+    // Neither a message nor the round footer needs a collapsible process subtree.
+    expect(html).not.toContain('process-body');
+    expect(html).toContain('data-entry-key="session-1:first"');
+    expect(html).toContain('data-entry-key="session-1:last"');
     expect(html.match(/class="conversation-run-duration"/gu)).toHaveLength(1);
     expect(html).toContain(i18n.global.t('conversationActivity.total', { value: '20s' }));
     const historical = await render(ConversationTimeline, {
@@ -2481,6 +2485,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html.match(/class="process-heading"/gu)).toHaveLength(2);
     expect(html).toContain('data-process-id="process-one"');
     expect(html).toContain('data-process-id="process-two"');
+    expect(html.match(/\bprocess-body\b/gu)).toHaveLength(2);
     const markers = [
       'data-process-id="process-one"',
       'data-process-id="process-two"',
