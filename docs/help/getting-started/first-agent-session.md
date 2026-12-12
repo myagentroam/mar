@@ -1,6 +1,6 @@
 ---
 title: 开始第一次 Agent 会话
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 <a id="开始第一次-agent-对话"></a>
@@ -12,7 +12,7 @@ lastUpdated: 2026-12-12
 ## 前置条件
 
 - 已选择工作区，节点详情至少显示一个可用 Agent。
-- 内置 MAR Agent：管理员已配置并启用模型，并授权你使用相应凭据；无需安装外部 CLI。
+- 内置 MAR Agent：无需安装外部 CLI。你需要一个已启用的[对话模型](../runners/mar-agent.md#对话模型与辅助模型)。可以使用自己的个人模型，或请管理员授予你组织模型的使用权。若模型绑定了凭据，你还须在凭据的使用范围内。
 - Codex、Claude Code 或 OpenCode：对应 CLI 已在节点服务账号下登录或完成模型服务配置。
 
 ## 步骤

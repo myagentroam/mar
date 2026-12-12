@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # Manage Nodes with marctl
@@ -52,7 +52,9 @@ Credentials are signed by the Server. An ordinary Server restart does not invali
 
 ## Work with Sessions in a Workspace
 
-In a Workspace terminal or Agent Run, omit the Session ID for `show/config/history/graph/rename/prompt` to use the current Session. An explicit ID takes precedence. Without a current Session, the command fails rather than guessing. `send/goal/stop/wait/approval` require a target Session ID; `list` queries only the current Workspace.
+In a Workspace terminal or Agent Run, omit the Session ID for `show/view/config/history/graph/rename/prompt` to use the current Session. An explicit ID takes precedence. Without a current Session, the command fails rather than guessing. `list` queries only the current Workspace.
+
+Specify the target Session for `send`, `goal`, `stop`, and `approval decide`. Without `--run`, `wait` can omit the target to wait for the current Session’s direct children. Specify a Session ID to wait for that Session alone. To wait for a particular Run, use `wait <session-id> --run <run-id> --timeout 30s`.
 
 Use `marctl agents rename [<session-id>] --title 'fixer#42 Updated title' --json` to rename a Session. The trimmed title must be nonempty and at most 160 characters. There is no parent-tree restriction. Renaming uses the Web title-update flow without starting or interrupting execution. Use `agents current --json` to read the current title.
 
@@ -131,9 +133,14 @@ An update must change at least one of the name, schedule, or task prompt. Your o
 
 Use `prompt get/set/clear` to read, set, or clear persistent instructions for an existing regular Workspace Session. Omit the ID to use the current Session. For `set`, use `-m` or `--message-file` (including stdin); blank text does not clear the instructions. Changes do not affect the title, permissions, or active work. They apply to future work, including queued messages when they start, and do not erase the Agent's existing history.
 
-The `show` field `pendingApprovals` lists summaries of approval requests for the active Run: `runId`, `approvalId`, `name`, `summary`, and `truncated`. `pendingApprovalsTruncated` means the list is incomplete; use `history` for the full record. Raw tool inputs are not included. `wait --until approval` returns early with `stopReason: APPROVAL_REQUIRED` and the summaries when approval is needed, without stopping the task. If the task has already ended, its final state takes precedence. Older Nodes that do not support this option return an explicit error.
+The `show` field `pendingApprovals` lists summaries of approval requests for the active Run: `runId`, `approvalId`, `name`, `summary`, and `truncated`. `pendingApprovalsTruncated` means the list is incomplete; use `history` for the full record. Raw tool inputs are not included. Add `--until approval` to a Run-specific wait with a positive timeout. The command returns early with `stopReason: APPROVAL_REQUIRED` and the summaries when approval is needed, without stopping the task. If the task has already ended, its final state takes precedence. Older Nodes that do not support this option return an explicit error.
 
-To decide, provide the Session ID, root Run ID, approval ID, and `approve` or `reject`. Existing account and operation permissions still apply; a collaboration message does not grant approval authority. The receipt confirms that the decision was accepted, not that the task is complete; continue checking or wait for its result. Expired, duplicate, or mismatched requests are rejected. If a network interruption leaves the result unclear, check state or history before retrying. A missing request does not mean it was approved.
+**Check the target Session, the pending operation, and your permissions first.** A collaboration message does not grant approval authority. Both commands require the Session ID, approval ID, and a decision (`approve` or `reject`). Only one takes a Run ID:
+
+- `send <session-id> --approval <approval-id> --decision approve`: Node finds the Run from the pending request. Do not pass `--run`.
+- `approval decide <session-id> --run <run-id> --approval <approval-id> --decision approve`: supply the root Run ID with `--run`.
+
+To reject the request, replace `approve` with `reject`. A successful receipt confirms that the decision was accepted, not that the task is complete; continue checking or wait for its result. Expired, duplicate, or mismatched requests are rejected. If a network interruption leaves the result unclear, check state or history before retrying. A missing request does not mean it was approved.
 
 ```text
 marctl help agents
@@ -174,7 +181,7 @@ Create Sessions as needed. Titles such as `fixer#<task-id> <description>` and `r
 
 When a message is provided, `send` defaults to `--steer`: new input may return a wait early without stopping the background task, and Node may interrupt the current Agent execution to deliver it. Use `--queue` to defer a message until current work and earlier queued messages finish; if a Goal is active, it must also finish first. An explicit stop still takes effect. Goal updates and approval decisions are not message delivery. Conflicting, repeated, or obsolete options are rejected before input is read or a request is sent. `start` and `send` generate a `clientMessageId` by default or accept `--client-message-id`. Receipts report acceptance and delivery in `message.status` and `message.result`; acceptance does not mean the message was processed. If delivery is uncertain, inspect history before retrying. Match a queued message with `queueItemId` or `clientMessageId`.
 
-`send --approval <approval-id> --decision approve|reject` can decide an approval alone or with a message or Goal update. Node verifies the approval and target Session. An approval-only decision does not start a model request.
+`send <session-id> --approval <approval-id> --decision approve|reject` can decide an approval alone or with a message or Goal update. Node verifies the approval and target Session. An approval-only decision does not start a model request.
 
 While child Agents work, continue non-overlapping tasks and avoid duplicate delegation. Wait when a result is needed to continue or finish. Communicate blockers, scope conflicts, and decisions promptly.
 

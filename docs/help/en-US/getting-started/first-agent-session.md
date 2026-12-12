@@ -1,6 +1,6 @@
 ---
 title: Start Your First Agent Session
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # Start Your First Agent Session
@@ -10,7 +10,7 @@ Create a session in a registered Workspace and send a small, verifiable request 
 ## Prerequisites
 
 - The Workspace is selected, and its Node reports at least one available Agent.
-- Built-in MAR Agent: an administrator configured and enabled a model and authorized your access to its credentials. No external CLI is needed.
+- Built-in MAR Agent: no external CLI is needed. Use your own enabled [conversation model](../runners/mar-agent.md#conversation-and-auxiliary-models) or ask an administrator for access to an enabled organization model. If the model uses a linked credential, you must also be within its scope.
 - Codex, Claude Code, or OpenCode: the corresponding CLI is signed in or configured for a model provider under the Node service account.
 
 ## Procedure

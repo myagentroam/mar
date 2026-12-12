@@ -166,6 +166,14 @@ export class HostedConversationNodeService {
         store: options.store,
         request: hostedRequest,
         requireWritableConversation: (userId, id) => this.requireWritableConversation(userId, id),
+        withExpiryLease: async (conversationId, uploadId, stillDue, remove) => {
+          // Let an accepted mutation settle without granting a failed commit another idle window.
+          const pending = this.fileOperations.pendingUploadWrite(conversationId, uploadId);
+          if (pending !== undefined) await pending.catch(() => undefined);
+          // Closing and deletion drain accepted writes, then discard all remaining staging.
+          if (this.closing || this.cleanupLocks.has(conversationId) || !stillDue()) return;
+          await this.fileOperations.write(conversationId, uploadId, remove);
+        },
         loadTemplateVersion: (versionId, templateId) =>
           this.templates.loadTemplateVersion(versionId, templateId),
         publish: (id, payload) => this.hostedWatch.publishEvent(id, payload)
@@ -301,8 +309,7 @@ export class HostedConversationNodeService {
     const models = allowedModels(version, runtimeModels(payload.models)).filter(
       (model) => model.conversationModel !== false
     );
-    const selected =
-      models.length === 0 ? undefined : selectModel(version, models, version.modelPolicy.defaultId);
+    const selected = models.length === 0 ? undefined : selectModel(version, models);
     return hostedConversationModelOptionsSchema.parse({
       models: networkModels(models, version.draft.networkMode).map(modelSummary),
       defaultModelId: selected?.id ?? null
@@ -368,11 +375,7 @@ export class HostedConversationNodeService {
       )
     )
       throw new Error('HOSTED_CONVERSATION_MODEL_NOT_AVAILABLE');
-    const selected = selectModel(
-      version,
-      models,
-      requestedModelId ?? version.modelPolicy.defaultId
-    );
+    const selected = selectModel(version, models, requestedModelId);
     const conversationId = this.id();
     const prepared = await this.options.store.prepareConversationEnvironment(
       userId,

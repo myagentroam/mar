@@ -1,13 +1,13 @@
 ---
 title: Context, Compact, and Plan
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # Context, Compact, and Plan
 
 The context indicator at the bottom of a Workspace session shows usage reported by the Agent. It is not account Usage. Before data is available, the indicator shows a `0%` placeholder; details may show `0 / maximum` or `0 / —`. This is not a measured zero or a sign of unlimited capacity.
 
-Hover over the indicator or focus it with the keyboard to see details. When Compact is available, select the indicator and confirm in the dialog. When it is unavailable, selecting it still shows details and the reason. Wait for the operation's status in the conversation; a page refresh alone does not mean it failed.
+Hover over the indicator or focus it with the keyboard to see usage details. If Compact is unavailable, check that the Node is ready, the session is idle, and the Agent supports Compact. Once available, select the indicator and confirm in the dialog. Wait for the operation's status in the conversation; a page refresh alone does not mean it failed.
 
 ## Compact context
 

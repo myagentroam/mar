@@ -1,6 +1,6 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # 使用 marctl 管理节点
@@ -52,7 +52,9 @@ Server 会在每次请求时检查凭据、账号、登录会话（如适用）�
 
 ## 在工作区中协同处理会话
 
-在工作区终端或 Agent 运行中，可省略 `show/config/history/graph/rename/prompt` 的会话 ID，命令会使用当前会话；指定 ID 时以指定会话为准。没有当前会话时命令会报错，不会猜测最近会话。`send/goal/stop/wait/approval` 必须指定目标会话 ID；`list` 只查询当前工作区。
+在工作区终端或 Agent 运行中，可省略 `show/view/config/history/graph/rename/prompt` 的会话 ID，命令会使用当前会话；指定 ID 时以指定会话为准。没有当前会话时命令会报错，不会猜测最近会话。`list` 只查询当前工作区。
+
+`send`、`goal`、`stop` 和 `approval decide` 必须指定目标会话。不带 `--run` 时，`wait` 可省略目标，等待当前会话的直接子会话；只想等某个会话时，写明它的 ID。等待特定运行用 `wait <session-id> --run <run-id> --timeout 30s`。
 
 使用 `marctl agents rename [<session-id>] --title 'fixer#42 Updated title' --json` 修改标题，首尾空白会去除，标题须非空且最多 160 字符。不限制 parent 关系，沿用 Web 改名链路，不启动或打断执行。查询当前标题使用 `agents current --json`。
 
@@ -131,9 +133,14 @@ marctl agents automation runs --task "$TASK_ID" --page 1 --json
 
 在普通工作区会话中，使用 `prompt get/set/clear` 读取、设置或清除持久指令；省略会话 ID 时使用当前会话。`set` 可用 `-m` 或 `--message-file`（支持 stdin）提供内容；空白内容不会清除指令。更改不会改标题、权限或中断正在运行的任务，从之后的执行开始生效；排队消息开始处理时会读取最新指令，也不会删除 Agent 原有历史中的旧指令。
 
-`show` 的 `pendingApprovals` 列出当前运行中待处理的审批摘要：`runId`、`approvalId`、`name`、`summary` 和 `truncated`。`pendingApprovalsTruncated` 表示列表不完整；完整记录可查 `history`。摘要不包含工具原始参数。使用 `wait --until approval` 时，命令会在出现审批请求时提前返回 `stopReason: APPROVAL_REQUIRED` 和摘要，但不会停止任务；如果任务已结束，则返回终态。旧版节点不支持此选项时会明确报错。
+`show` 的 `pendingApprovals` 列出当前运行中待处理的审批摘要：`runId`、`approvalId`、`name`、`summary` 和 `truncated`。`pendingApprovalsTruncated` 表示列表不完整；完整记录可查 `history`。摘要不包含工具原始参数。在等待特定运行的命令中加上 `--until approval` 并指定正数超时时长时，命令会在出现审批请求时提前返回 `stopReason: APPROVAL_REQUIRED` 和摘要，但不会停止任务；如果任务已结束，则返回终态。旧版节点不支持此选项时会明确报错。
 
-审批决定必须明确提供会话 ID、根运行 ID、审批 ID，以及 `approve` 或 `reject`。原有账号和操作权限仍适用；收到协作消息不等于获得审批权限。响应只表示决定已受理，不代表任务完成，请继续查看状态或等待结果。过期、重复或目标不匹配的请求会被拒绝。网络中断后若结果不明，先查状态或历史再决定是否重试；待审批项消失不代表已批准。
+**先核对目标会话、待审批操作和你的权限。** 收到协作消息不等于获得审批权限。两种命令都要提供会话 ID、审批 ID 和决定（`approve` 或 `reject`），但对运行 ID 的要求不同：
+
+- `send <session-id> --approval <approval-id> --decision approve`：节点根据待审批项查找运行，不接受 `--run`。
+- `approval decide <session-id> --run <run-id> --approval <approval-id> --decision approve`：必须用 `--run` 指定根运行 ID。
+
+要拒绝，请将示例中的 `approve` 换成 `reject`。成功回执只表示决定已受理，不代表任务完成，请继续查看状态或等待结果。过期、重复或目标不匹配的请求会被拒绝。网络中断后若结果不明，先查状态或历史再决定是否重试；待审批项消失不代表已批准。
 
 ```text
 marctl help agents
@@ -174,7 +181,7 @@ marctl agents goal clear <session-id> --json
 
 `send` 提供正文时默认使用 `--steer`：新输入可让等待提前返回，但不会停止后台任务；为投递消息，节点也可能中断当前 Agent 执行。要延后处理，使用 `--queue`；排队消息会等当前工作和前面的队列项完成，若目标有活动任务，则还要等该任务结束。显式停止仍会生效。目标更新和审批决定不属于消息投递。命令会在读取输入或发送请求前拒绝冲突、重复或已废弃的选项。`start`、`send` 默认生成 `clientMessageId`，也可通过 `--client-message-id` 指定。回执中的 `message.status` 和 `message.result` 说明消息是否已接受及投递；接受不代表已立即处理。若投递结果不明，先查历史再重试；可用 `queueItemId` 或 `clientMessageId` 对照排队消息。
 
-`send --approval <approval-id> --decision approve|reject` 可单独决定审批，也可与消息或目标更新一起提交。节点仍会检查审批是否有效及目标会话是否匹配。单独提交审批决定不会启动模型请求。
+`send <session-id> --approval <approval-id> --decision approve|reject` 可单独决定审批，也可与消息或目标更新一起提交。节点仍会检查审批是否有效及目标会话是否匹配。单独提交审批决定不会启动模型请求。
 
 使用子 Agent 时，可并行推进不冲突的工作，避免重复委派。只有在需要其结果才能继续或结束任务时才等待；阻塞、范围冲突和需用户决定的事项应及时说明。
 

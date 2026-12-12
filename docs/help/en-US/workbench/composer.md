@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 <a id="messages-and-composer"></a>
@@ -82,15 +82,17 @@ After starting, the queue area shows a **Goal** heading and the Goal. Select **V
 
 ### Steer, update, and exit
 
-| Action                   | Result                                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------- |
-| Regular send             | Adds to the end of the queue; runs after the Goal finishes                                              |
-| `Ctrl+Enter`             | Stops current execution and sends with priority; keeps other queued items and does not replace the Goal |
-| Edit and **Update** Goal | Stops the current turn and starts with the new Goal; **Cancel** or `Esc` discards the edit              |
-| **Remove** Goal          | Ends automatic continuation but does not stop the current turn                                          |
-| **Stop run**             | Interrupts the run and removes the Goal                                                                 |
+| Action                   | Result                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Regular send             | Adds to the end of the queue; runs after the Goal finishes                                                               |
+| `Ctrl+Enter`             | Prioritizes the message. If the task cannot accept more input, it may stop first. Keeps the Goal and other queued items. |
+| Edit and **Update** Goal | Stops the current turn and starts with the new Goal; **Cancel** or `Esc` discards the edit                               |
+| **Remove** Goal          | Ends automatic continuation but does not stop the current turn                                                           |
+| **Stop run**             | Interrupts the run and removes the Goal                                                                                  |
 
-Regular queued messages do not run between Goal continuations or failure retries. After completion, final blocking, or removal, the queue resumes after the current turn closes. After a user stop or unexpected interruption, the Goal does not continue and regular messages remain paused; resuming the queue does not restart the old Goal. To intervene while a Goal is running, use `Ctrl+Enter` or a queue item's **Execute now** action; other queued messages continue waiting. Three consecutive normal turns without tool activity also stop continuation; this does not prove the Goal was achieved, so check the result. Only MAR Agent Goals in regular Workspaces can resume through an [orderly shutdown handoff](sessions.md#automatic-continuation-after-orderly-shutdown). Other Agents, hosted conversations, and unexpected shutdowns do not support this recovery. Removing or stopping a Goal does not start an extra Agent run to write a summary.
+**A priority message does not guarantee a stop.** After you press `Ctrl+Enter` or select **Steer** on a queued message, the current run and its tools may continue. To interrupt the run, select **Stop run** and confirm that it has ended. This also removes the Goal.
+
+Regular queued messages do not run between Goal continuations or failure retries. After completion, final blocking, or removal, the queue resumes after the current turn closes. After a user stop or unexpected interruption, the Goal does not continue and regular messages remain paused; resuming the queue does not restart the old Goal. Three consecutive normal turns without tool activity also stop continuation; this does not prove the Goal was achieved, so check the result. Only MAR Agent Goals in regular Workspaces can resume through an [orderly shutdown handoff](sessions.md#automatic-continuation-after-orderly-shutdown). Other Agents, hosted conversations, and unexpected shutdowns do not support this recovery. Removing or stopping a Goal does not start an extra Agent run to write a summary.
 
 ## Steer on mobile
 

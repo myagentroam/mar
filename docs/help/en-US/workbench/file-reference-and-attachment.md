@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # References, Folders, and Attachments
@@ -9,7 +9,7 @@ lastUpdated: 2026-12-12
 
 ## Add a file, folder, or session reference
 
-1. Type `@` in Composer and select a file or folder. The picker shows a limited number of results; if it reports a limit, narrow your search. Before referencing a folder, make sure its scope is needed for the task.
+1. At the start of the message or after a space, type `@` followed immediately by part of a file name or path, such as `@src`. Select a file or folder from the results. Typing `@` alone does not search files. The picker shows a limited number of results; if it reports a limit, narrow your search. Before referencing a folder, make sure its scope is needed for the task.
 2. In regular work mode, the same picker can search registered main Sessions in the current Node and Workspace. Matching Sessions appear before files. Type `@session` or `@session keyword` to search only Sessions. The current and child Sessions are excluded. Hosted conversations and shared-session entries do not provide the ordinary Session directory.
 3. Selected items appear as removable tags, not message text. Up to 128 file, folder, and Session references can be selected together and restored with the current Workspace draft. Review the tags before sending. Select a tag to remove it, or press Backspace with an empty body to remove the last one.
 
@@ -34,6 +34,8 @@ A quote saves the text you currently see as a snapshot. Unlike an `@` file refer
 - After sending, the quote source and read-only excerpt appear above your message. Long previews show up to 500 characters followed by an ellipsis; the saved snapshot and sent content remain complete.
 
 ## Attachment retention
+
+These time limits apply to attachments in regular Workspaces in **Work**. In [Chat](hosted-conversations.md), uploaded files appear under **Related files** for that conversation.
 
 Sent attachments remain available while the Session is preparing, queued, or executing work, then for 30 minutes after it becomes idle. Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early. Viewing history, switching Sessions, or opening a preview does not extend retention.
 

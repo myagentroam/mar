@@ -12,13 +12,19 @@ export class HostedConversationFileOperations {
     return this.writes.has(conversationId);
   }
 
+  pendingUploadWrite(conversationId: string, uploadId: string): Promise<unknown> | undefined {
+    for (const write of this.writes.get(conversationId) ?? [])
+      if (write.uploadId === uploadId) return write.completion;
+    return undefined;
+  }
+
   async write(
     conversationId: string,
     uploadId: string | undefined,
     operation: () => Promise<unknown>
   ): Promise<unknown> {
     const writes = this.writes.get(conversationId) ?? new Set<FileWrite>();
-    if (uploadId !== undefined && [...writes].some((write) => write.uploadId === uploadId))
+    if (uploadId !== undefined && this.pendingUploadWrite(conversationId, uploadId) !== undefined)
       throw new Error('HOSTED_CONVERSATION_FILE_CONFLICT');
     // Admission precedes the operation's first asynchronous preparation.
     const write: FileWrite = {

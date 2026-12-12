@@ -1,6 +1,6 @@
 ---
 title: Start a Conversation from a Template
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # Start a Conversation from a Template
@@ -10,7 +10,7 @@ Use **Chat** to work on documents or analyze attachments with a published templa
 ## Create a conversation
 
 1. Open **Chat**. If you're reading a conversation, select **New chat** below the history search field.
-2. Choose a template and model below the message box. Your browser remembers your last template, and the only available template may already be selected. Check that the selection is appropriate for your data.
+2. Check the template and model below the message box. Your browser remembers your last template, and the only available template may already be selected. If you don't specify a model, Chat uses the template's default conversation model. If it's unavailable or now reserved for auxiliary tasks, Chat picks the first conversation model you can use in the template's order. If your data requires a specific model, select it before sending.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
 
@@ -83,6 +83,7 @@ Your first text message may appear as a temporary title. If you send only attach
 - **First send interrupted:** Check history and the messages first. If the conversation exists but the first message hasn't been sent, the draft and attachments remain available. Send manually after reconnecting. On the same page, select **New chat** to return to an unfinished first draft. If creation is uncertain, avoid switching templates or models or reloading the catalog, which could cause a retry to create another conversation.
 - **Reconnecting or read-only:** You can still read loaded messages. The page tries to reconnect. If **Failed to load. Retry** appears, select it in the conversation. Switching conversations or leaving the page doesn't cancel submitted actions. Check the result before resending.
 - **Template update failed or model unavailable:** A failed upgrade preserves history and the previous version. The next send tries the update again. If the model is unavailable, check the available models or switch templates. Disabling, archiving, or deleting a template prevents new conversations with it, but doesn't delete existing ones.
+- **Upload interrupted:** Reopen the conversation and check **Related files** before retrying to avoid uploading a duplicate. An unfinished upload can temporarily prevent template switching. After an hour of inactivity, the Node removes the temporary file without affecting completed uploads. If you still need the file, select it again and upload it.
 - **Files aren't updating:** Reopen the conversation. If the issue persists, share [redacted diagnostics](../troubleshooting/quick-diagnosis.md).
 
 ## Availability

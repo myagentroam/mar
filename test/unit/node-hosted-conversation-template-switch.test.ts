@@ -1,7 +1,8 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { workbenchNodeOperationSchema } from '../../packages/protocol/src/index.js';
+import { ConversationHostingMaintenanceService } from '../../mar-node/src/service/conversation-hosting-maintenance-service.js';
 import {
   cleanupHostedConversationRuntimeFixtures,
   createConversation,
@@ -61,6 +62,67 @@ async function fixture(initialDraft = draft) {
 }
 
 describe('Node hosted conversation template switch', () => {
+  it('unblocks maintenance and template switching after an abandoned upload expires', async () => {
+    const f = await fixture();
+    const conversationId = f.conversation.id;
+    const paths = f.store.pathsForConversation(7, conversationId);
+    const operations = f.service.operations();
+    const maintenance = new ConversationHostingMaintenanceService({
+      store: f.store,
+      inactiveRetentionDays: 1,
+      now: () => f.conversation.lastActivityAt + 2 * 86_400_000,
+      isConversationInUse: (id) => f.service.isConversationInUse(id),
+      beginConversationCleanup: (id) => f.service.beginConversationCleanup(id),
+      releaseConversation: (conversation) => f.service.releaseConversationForCleanup(conversation)
+    });
+    const preview = () =>
+      maintenance.operations()['conversation.hosting.cleanup.preview']!({ inactiveDays: 1 });
+    const request = {
+      conversationId,
+      __requestUserId: 7,
+      clientRequestId: 'abandoned',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      size: 3
+    };
+    const create = async () =>
+      (await operations['conversation.hosted.files.upload.create']!(request)) as {
+        upload: { uploadId: string; name: string };
+      };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { upload } = await create();
+      const target = { conversationId, __requestUserId: 7, uploadId: upload.uploadId };
+      await vi.advanceTimersByTimeAsync(60 * 60_000 - 1);
+      expect(() => f.switchTemplate(f.request)).toThrow('HOSTED_CONVERSATION_STATE_INVALID');
+      await expect(preview()).resolves.toMatchObject({
+        preview: { candidateConversationCount: 0 }
+      });
+      expect((await create()).upload.uploadId).toBe(upload.uploadId);
+      expect(operations['conversation.hosted.files.upload.status']!(target)).toMatchObject({
+        upload: { status: 'UPLOADING' }
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(f.service.isConversationInUse(conversationId)).toBe(false));
+      expect(await readdir(paths.uploadsDirectory)).toEqual([]);
+      expect(() => operations['conversation.hosted.files.upload.status']!(target)).toThrow(
+        'HOSTED_CONVERSATION_UPLOAD_NOT_FOUND'
+      );
+      await expect(preview()).resolves.toMatchObject({
+        preview: { candidateConversationCount: 1 }
+      });
+      await f.switchTemplate(f.request);
+      expect(f.store.requireConversation(7, conversationId).templateId).toBe(f.target.templateId);
+      const retry = await create();
+      expect(retry.upload.uploadId).not.toBe(upload.uploadId);
+      expect(retry.upload.name).toBe(request.name);
+    } finally {
+      vi.useRealTimers();
+      await maintenance.dispose();
+      await f.service.dispose();
+    }
+  });
+
   it('rejects a delayed rollback authorized for the former template before reading or changing history', async () => {
     const f = await fixture();
     try {
