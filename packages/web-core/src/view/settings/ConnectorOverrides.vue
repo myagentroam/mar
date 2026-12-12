@@ -96,7 +96,6 @@ function effectiveStatus(row: ConnectorOverride) {
   if (!row.enabled) return 'connectorAdministrativelyDisabled';
   if (!row.effectiveEnabled) return 'disabled';
   if (row.requiresTrust) return 'connectorTrustNeeded';
-  if (row.conflictCode) return 'connectorConflict';
   return row.shadowed ? 'connectorShadowed' : 'enabled';
 }
 
@@ -141,12 +140,7 @@ function rowLabel(row: ConnectorOverride): string {
         sortable
         :label="translate('marAgentModels.connectorName')"
       >
-        <template #default="{ row }"
-          ><span>{{ rowLabel(row) }}</span>
-          <div v-if="row.conflictCode" class="connector-conflict">
-            {{ translate('marAgentModels.connectorSourceConflict') }}
-          </div></template
-        >
+        <template #default="{ row }">{{ rowLabel(row) }}</template>
       </MarTableColumn>
       <MarTableColumn min-width="145" :label="translate('marAgentModels.connectorEffective')">
         <template #default="{ row }">
@@ -204,9 +198,5 @@ function rowLabel(row: ConnectorOverride): string {
 .connector-overrides h3 {
   font-size: var(--mar-font-size-title);
   margin: 0;
-}
-.connector-conflict {
-  color: var(--mar-color-warning-text);
-  overflow-wrap: anywhere;
 }
 </style>

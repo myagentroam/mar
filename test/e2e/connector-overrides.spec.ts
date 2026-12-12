@@ -26,8 +26,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           revision: null,
           syncStatus: 'READY',
           targetVersion: '1.0.0',
-          installedVersion: '1.0.0',
-          conflictCode: 'CONNECTOR_SOURCE_CONFLICT'
+          installedVersion: '1.0.0'
         },
         {
           instanceId: 'org-imagegen',
@@ -40,7 +39,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           revision: null,
           syncStatus: 'PENDING',
           targetVersion: '1.0.0',
-          conflictCode: 'CONNECTOR_SOURCE_CONFLICT'
+          shadowed: true
         }
       ]
     };
@@ -71,10 +70,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
                     mode: 'OFF',
                     effectiveEnabled: false,
                     source: 'NODE',
-                    revision: 'r2',
-                    conflictCode: undefined
+                    revision: 'r2'
                   },
-                  { ...initial.overrides[1], conflictCode: undefined }
+                  { ...initial.overrides[1], shadowed: undefined }
                 ]
               }
       });
@@ -94,13 +92,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(rows.nth(0)).toContainText(locale === 'zh-CN' ? '组织 8' : 'Organization 8');
     await expect(rows.nth(1)).toContainText('17');
     await expect(rows.nth(1)).toContainText(locale === 'zh-CN' ? '同步中' : 'Syncing');
-    await expect(rows.first()).toContainText(
-      locale === 'zh-CN' ? '多个开启来源' : 'Multiple enabled sources'
-    );
-
-    await expect(
-      rows.first().getByText(locale === 'zh-CN' ? '来源冲突' : 'Source conflict', { exact: true })
-    ).toBeVisible();
+    const enabled = locale === 'zh-CN' ? '启用' : 'Enabled';
+    const shadowed = locale === 'zh-CN' ? '已被覆盖' : 'Shadowed';
+    await expect(rows.first().getByText(enabled, { exact: true })).toBeVisible();
+    await expect(rows.nth(1).getByText(shadowed, { exact: true })).toBeVisible();
+    await expect(rows.getByText(enabled, { exact: true })).toHaveCount(1);
     const refresh = page.getByRole('button', { name: locale === 'zh-CN' ? '刷新' : 'Refresh' });
     await refresh.click();
     await expect.poll(() => reads).toBe(2);
@@ -114,12 +110,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     staleReadRelease?.();
 
     await expect(rows.first()).toContainText(locale === 'zh-CN' ? '停用' : 'Disabled');
-    await expect(rows.first()).not.toContainText(
-      locale === 'zh-CN' ? '多个开启来源' : 'Multiple enabled sources'
-    );
-    await expect(rows.nth(1)).not.toContainText(
-      locale === 'zh-CN' ? '多个开启来源' : 'Multiple enabled sources'
-    );
+    await expect(rows.nth(1).getByText(enabled, { exact: true })).toBeVisible();
+    await expect(rows.getByText(shadowed, { exact: true })).toHaveCount(0);
   });
 }
 

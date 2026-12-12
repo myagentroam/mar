@@ -122,12 +122,12 @@ test('connector ownership resolves a granted descendant before its ancestor and 
     const database = new MysqlServerDatabase(pool);
     await database.initialize();
     await pool.execute(
-      `INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (4,'Upper',1,1,1),(5,'Middle',4,1,1),(3,'Lower',5,1,1)`
+      `INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (4,'Upper',1,1,1),(5,'Middle',4,1,1),(13,'Lower',5,1,1)`
     );
     await pool.execute(
-      `INSERT INTO users(id,username,role,organization_id,created_at,updated_at) VALUES (2,'connector-user','MEMBER',3,1,1)`
+      `INSERT INTO users(id,username,role,organization_id,created_at,updated_at) VALUES (2,'connector-user','MEMBER',13,1,1)`
     );
-    for (const owner of [4, 3]) {
+    for (const owner of [4, 13]) {
       const id = 'image-' + owner;
       await pool.execute(
         `INSERT INTO mar_agent_image_models (id,name,owner_type,owner_organization_id,package_id,config_version,config,created_by,created_at,updated_at) VALUES (?,?,'ORGANIZATION',?,'imagegen',1,?,1,1,1)`,
@@ -161,12 +161,12 @@ test('connector ownership resolves a granted descendant before its ancestor and 
       (await service.selectForExecution({ userId: 2, nodeId: 'node', scene: 'RUN' })).map(
         (item) => item.instanceId
       );
-    expect(await selected()).toEqual(['image-3']);
+    expect(await selected()).toEqual(['image-13']);
     await pool.execute('UPDATE organizations SET parent_organization_id=1 WHERE id=5');
-    expect(await selected()).toEqual([]);
-    // The same IDs in separate branches do not compete unless both grants reach this user.
-    await pool.execute(`DELETE FROM resource_grants WHERE id='grant-3'`);
+    // Independent branches use numeric owner ID, not depth or lexicographic instance ID.
     expect(await selected()).toEqual(['image-4']);
+    await pool.execute(`DELETE FROM resource_grants WHERE id='grant-4'`);
+    expect(await selected()).toEqual(['image-13']);
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);

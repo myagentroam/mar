@@ -139,9 +139,6 @@ export const modelManagementEnUS = {
     connectorEffective: 'Effective',
     connectorSyncStatus: 'Node sync',
     connectorAdministrativelyDisabled: 'Instance disabled',
-    connectorConflict: 'Source conflict',
-    connectorSourceConflict:
-      'Multiple enabled sources conflict for this connector; disable the extra configuration.',
     connectorSource: {
       DEFAULT: 'Instance default',
       NODE: 'Node setting',

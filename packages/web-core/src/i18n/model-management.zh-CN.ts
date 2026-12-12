@@ -127,8 +127,6 @@ export const modelManagementZhCN = {
     connectorEffective: '最终状态',
     connectorSyncStatus: 'Node 同步',
     connectorAdministrativelyDisabled: '实例已停用',
-    connectorConflict: '来源冲突',
-    connectorSourceConflict: '同一连接器在此目标存在多个开启来源，请关闭多余配置。',
     connectorSource: { DEFAULT: '实例默认', NODE: 'Node 设置', WORKSPACE: 'Workspace 设置' },
     connectorSourceId: '来源 ID',
     connectorSync: {

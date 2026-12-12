@@ -170,7 +170,6 @@ export const connectorOverrideSchema = z.object({
   effectiveEnabled: z.boolean(),
   shadowed: z.literal(true).optional(),
   requiresTrust: z.literal(true).optional(),
-  conflictCode: z.literal('CONNECTOR_SOURCE_CONFLICT').optional(),
   source: z.enum(['DEFAULT', 'NODE', 'WORKSPACE']),
   revision: id.nullable(),
   syncStatus: z.enum(['READY', 'PENDING', 'FAILED', 'INCOMPATIBLE', 'OFFLINE', 'NOT_DISTRIBUTED']),

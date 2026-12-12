@@ -379,16 +379,9 @@ export class ConnectorConfigurationService {
 
   async getOverrides(actorUserId: number, target: ConnectorTarget): Promise<ConnectorOverride[]> {
     if (!(await this.options.access.canManageTarget(actorUserId, target))) return [];
-    const { visible, conflicts, shadowed } = await this.#sources(actorUserId, target);
+    const { visible, shadowed } = await this.#sources(actorUserId, target);
     return visible.map(({ item, override, nodeOverride }) =>
-      this.#overrideProjection(
-        item,
-        target,
-        override,
-        nodeOverride,
-        conflicts.has(item.id),
-        shadowed.has(item.id)
-      )
+      this.#overrideProjection(item, target, override, nodeOverride, shadowed.has(item.id))
     );
   }
 
@@ -452,7 +445,7 @@ export class ConnectorConfigurationService {
       }
       // Read our own write before releasing the lock. The receipt must describe this revision,
       // including competition from other authorized owners, not a later writer's override.
-      const { visible, conflicts, shadowed } = await this.#sources(actorUserId, target, undefined, {
+      const { visible, shadowed } = await this.#sources(actorUserId, target, undefined, {
         connection,
         admitted: locked
       });
@@ -463,7 +456,6 @@ export class ConnectorConfigurationService {
         target,
         row.override,
         row.nodeOverride,
-        conflicts.has(instanceId),
         shadowed.has(instanceId)
       );
       await connection.commit();
@@ -710,7 +702,6 @@ export class ConnectorConfigurationService {
     target: ConnectorTarget,
     override: StoredOverride | null,
     nodeOverride: StoredOverride | null,
-    conflict: boolean,
     shadowed: boolean
   ): ConnectorOverride {
     const workspace = target.workspaceId ? override : null;
@@ -737,7 +728,6 @@ export class ConnectorConfigurationService {
       source: requested.source,
       ...(item.upload?.trusted === false ? { requiresTrust: true as const } : {}),
       ...(shadowed ? { shadowed: true as const } : {}),
-      ...(conflict ? { conflictCode: 'CONNECTOR_SOURCE_CONFLICT' as const } : {}),
       revision: override ? String(override.revision) : null,
       ...(notDistributed
         ? {
@@ -1219,7 +1209,6 @@ async function resolveSources(
   }
   const ancestry = ids.size ? await access.organizationAncestors([...ids]) : undefined;
   const winners: StoredConnector[] = [];
-  const conflicts = new Set<string>();
   const shadowed = new Set(candidates.map(({ item }) => item.id));
   for (const layer of finalists) {
     const ancestors = new Set<number>();
@@ -1228,17 +1217,27 @@ async function resolveSources(
         if (ownership.ownerType === 'ORGANIZATION')
           for (const id of ancestry.get(ownership.ownerOrganizationId) ?? []) ancestors.add(id);
       }
-    const best = layer.filter(
-      ({ ownership }) =>
-        ownership.ownerType === 'PERSONAL' || !ancestors.has(ownership.ownerOrganizationId)
-    );
-    for (const item of best) {
-      shadowed.delete(item.id);
-      if (best.length === 1) winners.push(item);
-      else conflicts.add(item.id);
+    // Eliminate ancestors first: mixing pairwise ancestry and ID comparisons would make
+    // the winner depend on SQL row order when a third organization is on another branch.
+    let winner: StoredConnector | undefined;
+    for (const item of layer) {
+      const owner = item.ownership;
+      if (owner.ownerType === 'ORGANIZATION' && ancestors.has(owner.ownerOrganizationId)) continue;
+      if (!winner || compareSourceIds(item, winner) < 0) winner = item;
+    }
+    if (winner) {
+      shadowed.delete(winner.id);
+      winners.push(winner);
     }
   }
-  return { winners, conflicts, shadowed };
+  return { winners, shadowed };
+}
+function compareSourceIds(a: StoredConnector, b: StoredConnector): number {
+  if (a.ownership.ownerType === 'ORGANIZATION' && b.ownership.ownerType === 'ORGANIZATION') {
+    const byOwner = a.ownership.ownerOrganizationId - b.ownership.ownerOrganizationId;
+    if (byOwner !== 0) return byOwner;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 function resolveRequestedEnabled(
   defaultEnabled: boolean,

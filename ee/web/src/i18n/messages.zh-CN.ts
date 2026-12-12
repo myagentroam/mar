@@ -681,7 +681,6 @@ export const zhCN = {
     connectorSyncStatus: modelManagementZhCN.marAgentModels.connectorSyncStatus,
     connectorAdministrativelyDisabled:
       modelManagementZhCN.marAgentModels.connectorAdministrativelyDisabled,
-    connectorSourceConflict: modelManagementZhCN.marAgentModels.connectorSourceConflict,
     connectorSource: modelManagementZhCN.marAgentModels.connectorSource,
     connectorSync: modelManagementZhCN.marAgentModels.connectorSync,
     connectorMode: modelManagementZhCN.marAgentModels.connectorMode,

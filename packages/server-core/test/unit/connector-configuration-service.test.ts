@@ -789,6 +789,26 @@ describe('ConnectorConfigurationService', () => {
       'custom-1'
     ]);
     expect((await service.getOverrides(7, scope))[2]?.shadowed).toBe(true);
+
+    // Distinct runtime packages still compete by source ID in a workspace write receipt.
+    Object.assign(instances[1]!, {
+      owner_type: 'ORGANIZATION',
+      owner_user_id: null,
+      owner_organization_id: 20
+    });
+    const enable = (id: string) =>
+      service.putOverride(7, id, scope, {
+        mode: 'ON',
+        expectedVersion: '1.0.0',
+        expectedRevision: null
+      });
+    await enable('gamma');
+    const receipt = await enable('beta');
+    expect(receipt).toMatchObject({ source: 'WORKSPACE', sourceId: 'beta', shadowed: true });
+    expect(await service.getOverrides(7, scope)).toContainEqual(receipt);
+    expect(await service.selectForExecution(scope)).toMatchObject([
+      { instanceId: 'gamma', packageId: 'custom-2' }
+    ]);
   });
 
   it('projects requested override state independently from the hard enabled switch', async () => {
@@ -852,18 +872,19 @@ describe('ConnectorConfigurationService', () => {
     const enable = (id: string) =>
       service.putOverride(7, id, target, { mode: 'ON', expectedRevision: null });
     await enable('1');
-    const conflict = await enable('2');
-    expect(conflict.conflictCode).toBe('CONNECTOR_SOURCE_CONFLICT');
+    const sibling = await enable('2');
+    expect(sibling).toMatchObject({ mode: 'ON', shadowed: true });
+    expect(sibling).not.toHaveProperty('conflictCode');
     expect(access.canManageTarget).toHaveBeenCalledTimes(2);
     expect(access.canUseInstance).toHaveBeenCalledTimes(4);
-    expect(await service.getOverrides(7, target)).toContainEqual(conflict);
-    access.organizationAncestors.mockResolvedValue(new Map([[1, new Set([2])]]));
-    const ancestor = await service.putOverride(7, '2', target, {
+    expect(await service.getOverrides(7, target)).toContainEqual(sibling);
+    access.organizationAncestors.mockResolvedValue(new Map([[2, new Set([1])]]));
+    const descendant = await service.putOverride(7, '2', target, {
       mode: 'ON',
-      expectedRevision: conflict.revision
+      expectedRevision: sibling.revision
     });
-    expect(ancestor.shadowed).toBe(true);
-    expect(await service.getOverrides(7, target)).toContainEqual(ancestor);
+    expect(descendant.shadowed).toBeUndefined();
+    expect(await service.getOverrides(7, target)).toContainEqual(descendant);
   });
 
   it('resolves enabled sources by target, personal ownership, then actual ancestry in both views', async () => {
@@ -882,7 +903,8 @@ describe('ConnectorConfigurationService', () => {
     const personal = storedRow('personal', config);
     const node: Array<Record<string, unknown>> = [];
     const child = org(3);
-    const { service, access } = setup({ instances: [child, personal, org(7), org(9)], node });
+    const instances = [org(7), personal, org(9), child];
+    const { service, access } = setup({ instances, node });
     access.organizationAncestors.mockResolvedValue(
       new Map([
         [3, new Set([7, 9])],
@@ -894,10 +916,17 @@ describe('ConnectorConfigurationService', () => {
         winner
       ]);
       const rows = await service.getOverrides(7, scope);
-      expect(
-        rows.filter((row) => row.enabled && !row.shadowed).map((row) => row.instanceId)
-      ).toEqual([winner]);
-      expect(rows.every((row) => !row.conflictCode)).toBe(true);
+      expect(rows.map((row) => row.instanceId).sort()).toEqual(
+        instances.map((item) => item.id).sort()
+      );
+      expect(rows.find((row) => row.instanceId === winner)).toMatchObject({
+        enabled: true,
+        effectiveEnabled: true
+      });
+      for (const row of rows) {
+        expect(row.shadowed).toBe(row.enabled && row.instanceId !== winner ? true : undefined);
+        expect(row).not.toHaveProperty('conflictCode');
+      }
     };
     await check('personal');
     expect(access.organizationAncestors).not.toHaveBeenCalled();
@@ -912,25 +941,29 @@ describe('ConnectorConfigurationService', () => {
         [7, new Set([9])]
       ])
     );
-    expect(await service.selectForExecution(scope)).toEqual([]);
-    const rows = await service.getOverrides(7, scope);
-    expect(rows.filter((row) => row.conflictCode).map((row) => row.instanceId)).toEqual(['3', '7']);
-    expect(rows.find((row) => row.instanceId === '9')?.shadowed).toBe(true);
-    access.organizationAncestors.mockResolvedValue(new Map([[3, new Set([7, 9])]]));
+    await check('3');
+    instances.reverse();
+    await check('3');
+    // An ancestor with a smaller ID must be eliminated before comparing unrelated branches.
+    access.organizationAncestors.mockResolvedValue(new Map([[9, new Set([3])]]));
+    await check('7');
+    access.organizationAncestors.mockResolvedValue(new Map());
     child.config = '{}';
+    expect(await service.selectForExecution(scope)).toEqual([]);
+    access.organizationAncestors.mockResolvedValue(new Map([[3, new Set([7, 9])]]));
     expect(await service.selectForExecution(scope)).toEqual([]);
   });
 
-  it('reports only visible same-layer package conflicts in override projections', async () => {
+  it('breaks same-owner ties by instance ID in both execution and override projections', async () => {
     const { service } = setup({
       instances: [
-        storedRow('i1', {
+        storedRow('i2', {
           provider: 'OPENAI',
           authType: 'API_KEY',
           modelId: 'gpt-image-1',
           apiKey: 'a'
         }),
-        storedRow('i2', {
+        storedRow('i1', {
           provider: 'OPENAI',
           authType: 'API_KEY',
           modelId: 'gpt-image-1',
@@ -944,10 +977,8 @@ describe('ConnectorConfigurationService', () => {
     });
     const rows = await service.getOverrides(7, { nodeId: 'node-a' });
     expect(rows).toHaveLength(2);
-    expect(rows.map((item) => item.conflictCode)).toEqual([
-      'CONNECTOR_SOURCE_CONFLICT',
-      'CONNECTOR_SOURCE_CONFLICT'
-    ]);
+    expect(rows.filter((row) => row.shadowed).map((row) => row.instanceId)).toEqual(['i2']);
+    expect(await service.selectForExecution(scope)).toMatchObject([{ instanceId: 'i1' }]);
   });
 
   it('clears an explicit null proxy and invalidates binding revisions for config changes', async () => {
