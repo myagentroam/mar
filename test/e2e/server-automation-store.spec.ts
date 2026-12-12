@@ -287,6 +287,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       generation: webhookTask.webhookGeneration,
       workspaceId: scope.workspaceId,
       channel: 'github' as const,
+      target: {
+        event: 'pull_request' as const,
+        action: 'synchronize' as const,
+        repository: 'org/repo',
+        number: 42,
+        sha: 'a'.repeat(40)
+      },
       deliveryId: 'delivery-1'
     };
     await expect(
@@ -295,7 +302,8 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     const signing = await secrets.create(webhookScope, null);
     const enabled = await store.update(scope, webhookTask.id, webhookTask.revision, {
       enabled: true,
-      webhookEnabled: true
+      webhookEnabled: true,
+      webhookContextEnabled: true
     });
     const webhookClaim = await store.claimWebhook(webhookScope, delivery);
     if (typeof webhookClaim === 'string') throw new Error('Expected a fresh delivery claim');
@@ -310,6 +318,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     expect(await store.historyDetail(scope, webhookClaim.id)).toMatchObject({
       state: 'SUBMITTED',
       webhookChannel: 'github',
+      snapshot: { webhookContext: { provider: 'github', target: delivery.target } },
       run: { runId: 'run-1', sessionId: 'session-1' }
     });
     expect(
@@ -372,8 +381,12 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       endedAt: now + 100,
       run: { runId: 'failed-run', sessionId: 'session-1' }
     });
-    const queued = await store.claimWebhook(webhookScope, { ...delivery, deliveryId: 'queued' });
+    const queuedDelivery = { ...delivery, target: undefined, deliveryId: 'queued' };
+    const queued = await store.claimWebhook(webhookScope, queuedDelivery);
     if (typeof queued === 'string') throw new Error('Expected a fresh delivery claim');
+    expect((await store.historyDetail(scope, queued.id))?.snapshot.webhookContext).toEqual({
+      provider: 'github'
+    });
     expect(await store.beginSubmission(queued)).toBe(true);
     await store.accepted(queued, { queueItemId: 'queue-1', sessionId: 'session-1' });
     expect(
@@ -396,34 +409,36 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       endedAt: null,
       run: null
     });
-    expect(await store.claimWebhook(webhookScope, { ...delivery, deliveryId: 'queued' })).toBe(
-      'duplicate'
-    );
-    const pending = await store.claimWebhook(webhookScope, {
-      ...delivery,
-      deliveryId: 'delivery-2'
-    });
+    expect(await store.claimWebhook(webhookScope, queuedDelivery)).toBe('duplicate');
+    const nextTarget = { ...delivery.target, sha: 'b'.repeat(40) };
+    const nextDelivery = { ...delivery, target: nextTarget, deliveryId: 'delivery-2' };
+    const pending = await store.claimWebhook(webhookScope, nextDelivery);
     if (typeof pending === 'string') throw new Error('Expected a fresh delivery claim');
     expect(await store.beginSubmission(pending)).toBe(true);
     await store.recoverInterrupted();
+    expect(await store.historyDetail(scope, pending.id)).toMatchObject({
+      state: 'FAILED',
+      reason: 'SCHEDULE_RESTART_OUTCOME_UNKNOWN',
+      run: null,
+      snapshot: { webhookContext: { provider: 'github', target: nextTarget } }
+    });
     expect(await store.pendingAdmissions(scope, webhookTask.id, enabled.revision)).toEqual([
       pending.id
     ]);
     await expect(store.remove(scope, webhookTask.id, enabled.revision)).rejects.toThrow(
       'SCHEDULE_ADMISSION_IN_PROGRESS'
     );
-    expect(await store.claimWebhook(webhookScope, { ...delivery, deliveryId: 'delivery-2' })).toBe(
-      'pending'
-    );
+    expect(await store.claimWebhook(webhookScope, nextDelivery)).toBe('pending');
     await store.settleAdmissionFence(scope, webhookTask.id, {
       executionId: pending.id,
       state: 'FENCED'
     });
-    expect(await store.historyDetail(scope, pending.id)).toMatchObject({ state: 'CANCELLED' });
-    const retried = await store.claimWebhook(webhookScope, {
-      ...delivery,
-      deliveryId: 'delivery-2'
+    expect(await store.historyDetail(scope, pending.id)).toMatchObject({
+      state: 'CANCELLED',
+      run: null,
+      snapshot: { webhookContext: { provider: 'github', target: nextTarget } }
     });
+    const retried = await store.claimWebhook(webhookScope, nextDelivery);
     if (typeof retried === 'string')
       throw new Error('Expected the fenced delivery to be retryable');
     expect(retried.id).not.toBe(pending.id);
@@ -433,9 +448,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       executionId: retried.id,
       state: 'UNKNOWN'
     });
-    expect(await store.claimWebhook(webhookScope, { ...delivery, deliveryId: 'delivery-2' })).toBe(
-      'pending'
-    );
+    expect(await store.claimWebhook(webhookScope, nextDelivery)).toBe('pending');
     expect(
       await store.receiveRunFact(scope, retried.id, {
         kind: 'queueRemoved',
@@ -447,9 +460,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       state: 'CANCELLED',
       endedAt: null
     });
-    expect(await store.claimWebhook(webhookScope, { ...delivery, deliveryId: 'delivery-2' })).toBe(
-      'duplicate'
-    );
+    expect(await store.claimWebhook(webhookScope, nextDelivery)).toBe('duplicate');
     const revokedDelivery = { ...delivery, deliveryId: 'revoked' };
     const signingValue = await secrets.reveal(webhookScope, signing.id);
     const authenticated = await secrets.matchingScope(
@@ -487,6 +498,9 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     const oldestDelivery = { ...delivery, taskId: retained.id, deliveryId: 'oldest' };
     const oldest = await store.claimWebhook(retainedScope, oldestDelivery);
     if (typeof oldest === 'string') throw new Error('Expected a fresh delivery claim');
+    expect((await store.historyDetail(scope, oldest.id))?.snapshot).not.toHaveProperty(
+      'webhookContext'
+    );
     expect(await store.beginSubmission(oldest)).toBe(true);
     expect(
       await store.receiveRunFact(scope, oldest.id, {

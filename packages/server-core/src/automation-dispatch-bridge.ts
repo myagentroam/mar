@@ -7,7 +7,11 @@ import {
   type ExecutionPrepareRequest
 } from '@myagentroam/protocol';
 import type { AutomationDispatchInput } from './automation-scheduler.js';
-import type { AutomationScope, AutomationStore } from './automation-store.js';
+import {
+  claimedWebhookContext,
+  type AutomationScope,
+  type AutomationStore
+} from './automation-store.js';
 import type { ExecutionPreparer } from './scheduled-run-authorization-channel.js';
 
 export type AutomationExecutionPreparer = (
@@ -75,10 +79,7 @@ export class AutomationDispatchBridge {
       workspaceId: task.workspaceId,
       ownerUserId: task.ownerUserId,
       objective: task.objective,
-      // The claimed revision, not the ingress lookup, owns the opt-in decision.
-      ...(delivery && task.webhookContextEnabled
-        ? { webhookContext: { provider: delivery.channel, target: delivery.target } }
-        : {}),
+      ...claimedWebhookContext(input.claim),
       source: delivery === undefined ? 'timed' : 'webhook',
       target:
         task.sessionId === null

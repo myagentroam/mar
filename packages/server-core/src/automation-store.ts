@@ -4,6 +4,7 @@ import {
   scheduledTaskPatchSchema,
   scheduledRulesKey,
   scheduledTimesAfter,
+  type AutomationDispatch,
   type AutomationWebhookDelivery,
   type AutomationFenceResult,
   type AutomationRunsBefore,
@@ -151,7 +152,9 @@ type HistoryRow = RowDataPacket & {
   status: string;
   code: string | null;
   webhook_channel: AutomationWebhookDelivery['channel'] | null;
-  snapshot: { name: string; sessionId: string | null } | string;
+  snapshot:
+    | ({ name: string; sessionId: string | null } & Pick<AutomationDispatch, 'webhookContext'>)
+    | string;
   session_id: string | null;
   run_id: string | null;
   started_at: number | null;
@@ -230,6 +233,16 @@ export interface AutomationClaim {
   readonly expiresAt: number | null;
   readonly matchedTriggers: readonly number[];
   readonly delivery?: AutomationWebhookDelivery;
+}
+
+// History and dispatch must use the same opt-in decision from the claimed revision.
+export function claimedWebhookContext({
+  task,
+  delivery
+}: Pick<AutomationClaim, 'task' | 'delivery'>): Pick<AutomationDispatch, 'webhookContext'> {
+  return delivery && task.webhookContextEnabled
+    ? { webhookContext: { provider: delivery.channel, target: delivery.target } }
+    : {};
 }
 
 export type AutomationSubmissionReceipt =
@@ -649,6 +662,7 @@ export class AutomationStore {
     const now = this.now();
     const task: AutomationTask = {
       ...input,
+      webhookContextEnabled: input.webhookContextEnabled ?? false,
       id: randomUUID(),
       webhookEnabled: false,
       webhookGeneration: 1,
@@ -1147,7 +1161,8 @@ export class AutomationStore {
       ownerUserId: task.ownerUserId,
       timezone: task.timezone,
       matchedTriggers,
-      target: task.newSession
+      target: task.newSession,
+      ...claimedWebhookContext(occurrence)
     };
     await connection.execute(
       `INSERT INTO workspace_automation_runs (id,task_id,revision,due_at,trigger_key,expires_at,webhook_channel,delivery_id,snapshot,status)
