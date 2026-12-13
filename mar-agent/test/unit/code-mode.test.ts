@@ -726,7 +726,7 @@ describe('QuickJS Code Mode', () => {
     );
   });
 
-  it('projects direct-only and dual-exposure tools with the full bounded programmatic input directory', () => {
+  it('projects direct-only built-ins with the full bounded programmatic input directory', () => {
     const controls = new Set(['code_exec', 'code_exec_wait', 'question', 'sleep']);
     const legacyControls = new Set(['agent_start', 'agent_wait', 'agent_message', 'agent_cancel']);
     for (const tool of BUILTIN_TOOL_DEFINITIONS)
@@ -789,13 +789,9 @@ describe('QuickJS Code Mode', () => {
     expect(names).not.toContain('read');
     expect(names).not.toContain('skill_load');
     expect(names).not.toContain('tool_search');
-    expect(names).toContain('apply_patch');
     expect(names).toEqual([
-      'exec',
-      'exec_wait',
       'code_exec',
       'code_exec_wait',
-      'apply_patch',
       'question',
       'thought',
       'sleep',
@@ -837,13 +833,19 @@ describe('QuickJS Code Mode', () => {
     expect(withoutCodeMode.some((tool) => tool.name === 'code_exec')).toBe(false);
     expect(withoutCodeMode.some((tool) => tool.name === 'programmatic_only')).toBe(false);
     expect(withoutCodeMode.some((tool) => tool.name === 'read')).toBe(true);
-    expect(withoutCodeMode.some((tool) => tool.name === 'exec')).toBe(true);
+    expect(withoutCodeMode.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(['exec', 'exec_wait', 'apply_patch'])
+    );
     expect(withoutCodeMode.some((tool) => tool.name === 'skill_load')).toBe(true);
     expect(withoutCodeMode.some((tool) => tool.name === 'tool_search')).toBe(true);
   });
 
   it('hides transport input modes only in programmatic tool declarations', () => {
-    const raw = { ...applyPatchToolDefinition, name: 'mcp__fixture__raw' };
+    const raw = {
+      ...applyPatchToolDefinition,
+      name: 'mcp__fixture__raw',
+      codeModeExposure: 'both' as const
+    };
     const direct = { ...raw, name: 'direct_raw', allowedCallers: ['direct'] as const };
     const tools = [codeModeToolDefinition, raw, direct, readToolDefinition];
     const original = structuredClone(tools);
