@@ -100,10 +100,15 @@ export function collectCodeModeCandidates(
     if (!callTarget || !resultTarget) continue;
     const evidenceSequence = group.result.record.sequence;
     const replacements: ContextGcReplacement[] = [];
-    if (code && !existingTargets.has(contextGcTargetKey(callTarget)))
+    if (
+      group.toolName === 'code_exec' &&
+      code &&
+      hasGenericContextGcPreview(code.code) &&
+      !existingTargets.has(contextGcTargetKey(callTarget))
+    )
       replacements.push({
         kind: 'TOOL_CALL_INPUT',
-        toolName: group.toolName as 'code_exec',
+        toolName: group.toolName,
         callId: group.callId,
         target: callTarget,
         replacementArguments: contextGcCodeModeInputReplacement(

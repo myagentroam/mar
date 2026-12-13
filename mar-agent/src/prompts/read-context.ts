@@ -5,6 +5,7 @@ export interface ParsedReadContextItem {
   readonly path: string;
   readonly pathTruncated: boolean;
   readonly content: string;
+  readonly history?: true;
   readonly metadata: Record<string, unknown>;
   readonly contentStart: number;
   readonly contentEnd: number;
@@ -47,6 +48,35 @@ function metadataValues(values: Record<string, string>): Record<string, unknown>
     } else throw new Error('MAR_AGENT_MARKUP_INVALID');
   }
   return result;
+}
+
+// Only a structural marker can replace <content>. Decoded file text is never a marker.
+function isReadHistory(body: string): boolean {
+  const current = /^<mar_history([^<>]*)>\s*<note>([^<]+)<\/note>\s*<\/mar_history>$/u.exec(body);
+  if (current) {
+    const attrs = parseMarkupAttributes(current[1]!);
+    if (
+      attrs.type !== 'read' ||
+      !/^[0-9]+$/u.test(attrs.originalBytes ?? '') ||
+      !Number.isSafeInteger(Number(attrs.originalBytes))
+    )
+      return false;
+    decodeMarkupText(current[2]!);
+    if (attrs.status === 'superseded') return Object.keys(attrs).length === 3;
+    return (
+      attrs.status === 'outdated' &&
+      Object.keys(attrs).length === 4 &&
+      ['modified', 'deleted', 'moved'].includes(attrs.operation ?? '')
+    );
+  }
+  // Older checkpoints replay their saved text verbatim.
+  const legacy =
+    /^<mar_context_gc([^<>]*)>\s*<instruction>([^<]*)<\/instruction>\s*<\/mar_context_gc>$/u.exec(
+      body
+    );
+  if (!legacy || parseMarkupAttributes(legacy[1]!).kind !== 'stale_read') return false;
+  decodeMarkupText(legacy[2]!);
+  return true;
 }
 
 export function parseReadContextOutput(value: string): ParsedReadContextOutput | undefined {
@@ -100,17 +130,13 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
         if (contentEnd < 0) return undefined;
         const body = value.slice(contentStart, contentEnd);
         let content: string;
+        let history = false;
         if (body === '<content />') content = '';
         else if (body.startsWith('<content>') && body.endsWith('</content>'))
           content = decodeMarkupText(body.slice(9, -10));
         else {
-          const reclaimed =
-            /^<mar_context_gc([^<>]*)>\s*<instruction>([^<]*)<\/instruction>\s*<\/mar_context_gc>$/u.exec(
-              body
-            );
-          if (!reclaimed || parseMarkupAttributes(reclaimed[1]!).kind !== 'stale_read')
-            return undefined;
-          decodeMarkupText(reclaimed[2]!);
+          if (!isReadHistory(body)) return undefined;
+          history = true;
           content = body;
         }
         const end = value.indexOf('\n' + '</mar_read_result>', contentEnd);
@@ -146,6 +172,7 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
           path: attrs.path,
           pathTruncated: attrs.pathTruncated === 'true',
           content,
+          ...(history ? { history: true as const } : {}),
           metadata,
           contentStart,
           contentEnd

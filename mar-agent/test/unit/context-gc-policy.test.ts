@@ -678,9 +678,9 @@ describe('context GC high-water policy', () => {
     >;
     expect(Object.keys(replacement).sort()).toEqual(['action', 'command']);
     expect(replacement.action).toBe('start');
-    expect(replacement.command).toEqual(expect.stringContaining('not executable'));
-    expect(replacement.command).toContain('<command_preview>head-');
-    expect(replacement.command).toContain('-tail</command_preview>');
+    expect(replacement.command).toEqual(expect.stringMatching(/do not replay/i));
+    expect(replacement.command).toContain('<command>head-');
+    expect(replacement.command).toContain('-tail</command>');
     expect(replacement.command).not.toContain('x'.repeat(257));
   });
 
@@ -706,7 +706,7 @@ describe('context GC high-water policy', () => {
     expect(replacement.stderrPreviewComplete).toBe(true);
     expect(replacement).not.toHaveProperty('stdoutSha256');
     expect(replacement).not.toHaveProperty('stderrSha256');
-    expect(replacement.contextGc).toContain('preview is not the complete result');
+    expect(replacement.note).toContain('Check each stream’s completeness');
   });
 
   it('marks a short exec preview incomplete when bytes were dropped before persistence', () => {
@@ -960,15 +960,15 @@ describe('context GC high-water policy', () => {
     });
   });
 
-  it.each([513, 875, 878])(
+  it.each([513, 689, 691])(
     'does not expand a %i-character command or a small terminal result to reclaim its larger counterpart',
     (length) => {
       const fixture = records();
       // The longest case fits as plain JSON, but not as serialized Responses arguments.
       const command = 'x'.repeat(length);
-      if (length === 878)
+      if (length === 691)
         expect(contextGcExecInputReplacement({ command })).toMatchObject({
-          command: expect.stringContaining('terminal_exec_input')
+          command: expect.stringContaining('type="command"')
         });
       addTerminalExec(fixture, 'long-output', 'line '.repeat(2_000), command);
       addTerminalExec(fixture, 'long-input', 'done', 'arg '.repeat(2_000));
@@ -989,7 +989,7 @@ describe('context GC high-water policy', () => {
       expect(message(after, 'long-output', 'tool_call').arguments).toEqual({ command });
       expect(message(after, 'long-output', 'tool').content).toContain('stdoutPreview');
       expect(message(after, 'long-input', 'tool_call').arguments).toMatchObject({
-        command: expect.stringContaining('terminal_exec_input')
+        command: expect.stringContaining('type="command"')
       });
       expect(message(after, 'long-input', 'tool')).toEqual(message(before, 'long-input', 'tool'));
     }

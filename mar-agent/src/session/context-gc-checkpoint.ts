@@ -34,10 +34,12 @@ import {
   contextGcReadRangeCovers,
   contextGcCoveredReadReplacement,
   contextGcSkillOutputReplacement,
+  hasCompleteSkillGuidance,
   contextGcToolOutputReplacement,
   contextGcWebOutputReplacement,
   isGenericContextGcTool,
   matchesContextGcExecOutputReplacement,
+  hasGenericContextGcPreview,
   normalizeContextGcCodeModeInput,
   normalizeContextGcExecResult
 } from './context-gc-replacements.js';
@@ -491,6 +493,8 @@ function replacementMatchesRecords(
   let source = recordsBySequence.get(replacement.target.sequence);
   if (!source || !isRecord(source.payload)) return false;
   let sourceToolSequence = source.sequence;
+  let observed: ReturnType<typeof codeObservationEvidence>;
+  let observationTruncated = false;
   if (replacement.target.observationId) {
     const selected = observationsFromRecord(source)?.find(
       (value) => value.id === replacement.target.observationId
@@ -498,7 +502,12 @@ function replacementMatchesRecords(
     if (!selected) return false;
     if (selected.type === 'tool_result') {
       const evidence = codeObservationEvidence(records, source, selected);
-      if (!evidence) return false;
+      if (!evidence || selected.source.callId !== replacement.callId) return false;
+      if (replacement.kind === 'TOOL_OUTPUT' || replacement.kind === 'WEB_OUTPUT') {
+        if (selected.source.toolName !== replacement.toolName) return false;
+        observed = evidence;
+        observationTruncated = selected.result.truncated === true;
+      }
       sourceToolSequence = evidence.completed.sequence;
       source = {
         ...source,
@@ -508,7 +517,10 @@ function replacementMatchesRecords(
           content: selected.result.content
         }
       };
-    } else source = { ...source, payload: { ...source.payload, content: selected.value } };
+    } else {
+      if (replacement.kind !== 'CODE_MODE_OUTPUT') return false;
+      source = { ...source, payload: { ...source.payload, content: selected.value } };
+    }
   }
   if (!isRecord(source.payload)) return false;
   if (replacement.kind === 'READ_OUTPUT_ITEMS') {
@@ -522,6 +534,7 @@ function replacementMatchesRecords(
     const originalItems = new Map(parsed.items.map((item) => [item.index, item]));
     return replacement.items.every((item) => {
       const original = originalItems.get(item.index);
+      if (original?.history) return false;
       const evidence = appliedPatchEvidenceForPath(
         records,
         recordsBySequence,
@@ -569,9 +582,7 @@ function replacementMatchesRecords(
                 prior.items.some((existing) => existing.index === next.index)
             )
         );
-        return (
-          covered && item.replacement === contextGcCoveredReadReplacement(original, later.callId)
-        );
+        return covered && item.replacement === contextGcCoveredReadReplacement(original);
       }
       return (
         original?.pathTruncated === false &&
@@ -638,6 +649,7 @@ function replacementMatchesRecords(
       codeCellCompletionSequence(records, evidence.completed) !== undefined &&
       evidence.call.sequence === replacement.target.sequence &&
       input !== undefined &&
+      hasGenericContextGcPreview(input.code) &&
       isDeepStrictEqual(
         replacement.replacementArguments,
         contextGcCodeModeInputReplacement(
@@ -834,36 +846,50 @@ function replacementMatchesRecords(
       );
     }
     if (replacement.toolName === 'skill') {
-      const original = successfulToolEvidence(
-        records,
-        recordsBySequence,
-        source.sequence,
-        'skill',
-        replacement.callId
-      );
-      let successorCallId: unknown;
-      try {
-        successorCallId = JSON.parse(replacement.replacementContent).supersededByCallId;
-      } catch {
-        return false;
-      }
-      if (typeof successorCallId !== 'string') return false;
-      const successor = successfulToolEvidence(
-        records,
-        recordsBySequence,
-        replacement.evidenceSequence,
-        'skill',
-        successorCallId
-      );
+      const original =
+        observed ??
+        successfulToolEvidence(
+          records,
+          recordsBySequence,
+          source.sequence,
+          'skill',
+          replacement.callId
+        );
+      // Do not use model-facing summary text as a source of successor identity.
+      const successorCallId = replacement.supersededByCallId;
+      if (!successorCallId) return false;
       const successorRecord = recordsBySequence.get(replacement.evidenceSequence);
-      const successorObservationId = isRecord(successor?.result.payload)
-        ? successor.result.payload.observationId
-        : undefined;
+      if (!successorRecord || !isRecord(successorRecord.payload)) return false;
+      // Repeated observations of the same load can have different visibility limits.
+      const successorObservationId = replacement.supersededByObservationId;
+      const observations = observationsFromRecord(successorRecord);
+      const selected = observations?.find((item) => item.id === successorObservationId);
       if (
-        !successorRecord ||
-        !isRecord(successorRecord.payload) ||
-        (observationsFromRecord(successorRecord) !== undefined &&
-          typeof successorObservationId !== 'string')
+        observations &&
+        (selected?.type !== 'tool_result' ||
+          selected.source.callId !== successorCallId ||
+          selected.source.toolName !== 'skill')
+      )
+        return false;
+      if (!observations && successorObservationId) return false;
+      const successor =
+        selected?.type === 'tool_result'
+          ? codeObservationEvidence(records, successorRecord, selected)
+          : successfulToolEvidence(
+              records,
+              recordsBySequence,
+              replacement.evidenceSequence,
+              'skill',
+              successorCallId
+            );
+      if (
+        !successor ||
+        !isRecord(successor.result.payload) ||
+        !hasCompleteSkillGuidance(
+          successor.completed.payload,
+          successor.result.payload.content,
+          selected?.type === 'tool_result' && selected.result.truncated === true
+        )
       )
         return false;
       const successorKey = contextGcTargetKey({
@@ -879,7 +905,6 @@ function replacementMatchesRecords(
       });
       if (
         !original ||
-        !successor ||
         !resultVisibleAfter(source, replacement.target.observationId, successor.result) ||
         !isRecord(original.call.payload) ||
         !isRecord(successor.call.payload) ||
@@ -895,19 +920,21 @@ function replacementMatchesRecords(
         replacement.replacementContent ===
         contextGcSkillOutputReplacement(
           original.call.payload.arguments.name,
-          source.payload.content,
-          successor.callId
+          source.payload.content
         )
       );
     }
-    const evidence = successfulToolEvidence(
-      records,
-      recordsBySequence,
-      replacement.evidenceSequence,
-      replacement.toolName,
-      replacement.callId
-    );
+    const evidence =
+      observed ??
+      successfulToolEvidence(
+        records,
+        recordsBySequence,
+        replacement.evidenceSequence,
+        replacement.toolName,
+        replacement.callId
+      );
     return (
+      replacement.evidenceSequence === source.sequence &&
       isGenericContextGcTool(replacement.toolName) &&
       evidence !== undefined &&
       evidence.result.sequence === replacement.target.sequence &&
@@ -919,7 +946,7 @@ function replacementMatchesRecords(
         contextGcToolOutputReplacement(
           replacement.toolName,
           source.payload.content,
-          evidence.completed.payload.truncated
+          evidence.completed.payload.truncated || observationTruncated
         )
     );
   }
@@ -1002,12 +1029,9 @@ function replacementMatchesRecords(
     );
   }
   if (replacement.kind === 'WEB_OUTPUT') {
-    const sourceEvidence = successfulToolEvidence(
-      records,
-      recordsBySequence,
-      source.sequence,
-      replacement.toolName
-    );
+    const sourceEvidence =
+      observed ??
+      successfulToolEvidence(records, recordsBySequence, source.sequence, replacement.toolName);
     if (
       !sourceEvidence ||
       sourceEvidence.callId !== replacement.callId ||
@@ -1030,7 +1054,7 @@ function replacementMatchesRecords(
       contextGcWebOutputReplacement(
         replacement.toolName,
         sourceEvidence.result.payload.content,
-        sourceEvidence.completed.payload.truncated
+        sourceEvidence.completed.payload.truncated || observationTruncated
       )
     );
   }
@@ -1634,6 +1658,8 @@ function isContextGcReplacement(value: unknown): value is ContextGcReplacement {
         'target',
         'replacementContent',
         'retainedToolNames',
+        'supersededByCallId',
+        'supersededByObservationId',
         'evidenceSequence'
       ]) &&
       value.target.role === 'tool' &&
@@ -1646,6 +1672,11 @@ function isContextGcReplacement(value: unknown): value is ContextGcReplacement {
       (value.target.toolName === undefined || value.target.toolName === value.toolName) &&
       (isNonemptyString(value.replacementContent) ||
         (value.toolName === 'tool_search' && value.replacementContent === '')) &&
+      (value.supersededByCallId === undefined ||
+        (value.toolName === 'skill' && isNonemptyString(value.supersededByCallId))) &&
+      (value.supersededByObservationId === undefined ||
+        (isNonemptyString(value.supersededByCallId) &&
+          isNonemptyString(value.supersededByObservationId))) &&
       (value.retainedToolNames === undefined ||
         (value.toolName === 'tool_search' &&
           Array.isArray(value.retainedToolNames) &&

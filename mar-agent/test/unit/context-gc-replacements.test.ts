@@ -32,18 +32,42 @@ const exec: ContextGcExecResult = {
 };
 
 describe('context GC structured records and message placeholders', () => {
-  it('keeps replacement wording independent of the protection policy', () => {
-    const input = {
-      code: 'await tools.exec({ command: "test" });',
-      inputMode: 'freeform' as const
-    };
+  it.each(['freeform', 'json'] as const)(
+    'previews only the ends of completed %s cells',
+    (inputMode) => {
+      const head = '</source>'.padEnd(512, '&');
+      const tail = '😀'.repeat(512);
+      const render = (code: string) => contextGcCodeModeInputReplacement({ code, inputMode });
+      const wrap = (code: string) => (inputMode === 'json' ? { code } : code);
+      expect(render(head + tail)).toEqual(wrap(head + tail));
+      const code = head + '\n' + 'omitted body'.repeat(300) + '\n' + tail;
+      const result = render(code);
+      const preview = typeof result === 'string' ? result : (result as { code: string }).code;
+      expect(result).toEqual(wrap(preview));
+      expect(preview).toContain('<mar_history type="code" status="completed"');
+      expect(preview).toContain('originalBytes="' + Buffer.byteLength(code) + '"');
+      expect(preview).toContain('lines="3"');
+      expect(preview).toContain(
+        '<source>&lt;/source&gt;' +
+          '&amp;'.repeat(503) +
+          '\n...[middle omitted]...\n' +
+          tail +
+          '</source>'
+      );
+      expect(preview).not.toMatch(/omitted body|inputMode|context_gc|protection period/iu);
+    }
+  );
+
+  it('describes visible history without internal policy or checkpoint fields', () => {
     for (const summary of [
-      contextGcCodeModeInputReplacement(input),
-      contextGcCodeModeOutputReplacement(text, false),
-      contextGcWebOutputReplacement('web_fetch', text, false),
-      contextGcToolOutputReplacement('extension', text, false)
-    ])
-      expect(summary).toContain('after the protection period.');
+      contextGcCodeModeOutputReplacement(text, true),
+      contextGcWebOutputReplacement('web_fetch', text, true),
+      contextGcToolOutputReplacement('extension', text, true),
+      contextGcExecOutputReplacement(exec)
+    ]) {
+      expect(JSON.parse(summary).note).toMatch(/preview/i);
+      expect(summary).not.toMatch(/contextGc|context GC|reclaimed|protection period/i);
+    }
   });
 
   it('keeps generic output and values intact through 1,024 Unicode characters', () => {
@@ -54,7 +78,7 @@ describe('context GC structured records and message placeholders', () => {
 
   it('keeps the same 512 Unicode characters at each end of standard output previews', () => {
     const original = '😀'.repeat(512) + 'MIDDLE' + '界'.repeat(512);
-    const expected = '😀'.repeat(512) + '\n...[context GC omitted middle]...\n' + '界'.repeat(512);
+    const expected = '😀'.repeat(512) + '\n...[middle omitted]...\n' + '界'.repeat(512);
     for (const rendered of [
       contextGcToolOutputReplacement('extension', original, false),
       contextGcCodeModeOutputReplacement(original, false),
@@ -106,7 +130,8 @@ describe('context GC structured records and message placeholders', () => {
       }
     });
     const value = contextGcStaleReadReplacement(input);
-    expect(value).toContain('formatVersion="2"');
+    expect(value).toContain('type="read" status="outdated"');
+    expect(value).not.toContain('formatVersion');
     expect(value).not.toContain('Sha256');
   });
 
@@ -119,7 +144,7 @@ describe('context GC structured records and message placeholders', () => {
       originalBytes: Buffer.byteLength(text),
       preview: text,
       previewComplete: true,
-      contextGc: expect.any(String)
+      note: expect.any(String)
     });
   });
 
@@ -146,15 +171,15 @@ describe('context GC structured records and message placeholders', () => {
       const key = 'command' in input ? 'command' : 'data';
       expect(Object.keys(value).sort()).toEqual(Object.keys(input).sort());
       expect(value[key]).toEqual(
-        expect.stringContaining('<mar_context_gc kind="terminal_exec_input"')
+        expect.stringContaining(key === 'command' ? 'type="command"' : 'type="stdin"')
       );
-      expect(value[key]).toEqual(expect.stringContaining('not executable'));
+      expect(value[key]).toEqual(expect.stringMatching(/do not replay/i));
       if (key === 'command') {
-        expect(value[key]).toContain('<command_preview>head-&lt;&amp;\r\n');
-        expect(value[key]).toContain('-tail&gt;</command_preview>');
+        expect(value[key]).toContain('<command>head-&lt;&amp;\r\n');
+        expect(value[key]).toContain('-tail&gt;</command>');
         expect(value[key]).not.toContain('x'.repeat(257));
       } else {
-        expect(value[key]).not.toContain('command_preview');
+        expect(value[key]).not.toContain('command');
         expect(value[key]).not.toContain('x'.repeat(100));
       }
       for (const field of Object.keys(original))
@@ -169,7 +194,7 @@ describe('context GC structured records and message placeholders', () => {
     const input = { command: head + 'script body '.repeat(100) + tail };
     const retained = contextGcExecInputReplacement(input) as typeof input;
     expect(retained.command).toContain(
-      `<command_preview>${head}\n...[context GC omitted middle]...\n${tail}</command_preview>`
+      `<command>${head}\n...[middle omitted]...\n${tail}</command>`
     );
     expect(retained.command).not.toContain('script body');
   });
@@ -179,7 +204,7 @@ describe('context GC structured records and message placeholders', () => {
     expect(contextGcExecInputReplacement({ command: text })).toEqual({ command: text });
     expect(contextGcExecInputReplacement({ data: text }, 'exec_wait')).toEqual({ data: text });
     expect(contextGcExecInputReplacement({ data: text + 'x' }, 'exec_wait')).toMatchObject({
-      data: expect.stringContaining('terminal_exec_input')
+      data: expect.stringContaining('type="stdin"')
     });
   });
 
@@ -207,9 +232,9 @@ describe('context GC structured records and message placeholders', () => {
       stdoutBytes: Buffer.byteLength(text),
       stdoutPreview: text,
       stderrPreview: '',
-      contextGc: expect.any(String)
+      note: expect.any(String)
     });
-    expect(value.contextGcFormatVersion).toBe(3);
+    expect(value).not.toHaveProperty('contextGcFormatVersion');
     expect(value).not.toHaveProperty('stdoutSha256');
     expect(value).not.toHaveProperty('stderrSha256');
     expect(value).not.toHaveProperty('waitOutcome');
@@ -235,7 +260,16 @@ describe('context GC structured records and message placeholders', () => {
     const { cached, ...previous } = JSON.parse(current);
     expect(cached).toBe(true);
     expect(previous).toMatchObject({ waitOutcome: 'interrupted', reason: 'superseded' });
-    const waitOnly = { ...previous, contextGcFormatVersion: 4 };
+    const previousCached = contextGcExecOutputReplacement(result, 5);
+    expect(JSON.parse(previousCached)).toMatchObject({ cached: true, contextGcFormatVersion: 5 });
+    expect(matchesContextGcExecOutputReplacement(result, previousCached)).toBe(true);
+    const waitOnly = JSON.parse(contextGcExecOutputReplacement(result, 4));
+    expect(waitOnly).toMatchObject({
+      contextGcFormatVersion: 4,
+      waitOutcome: 'interrupted',
+      reason: 'superseded'
+    });
+    expect(waitOnly).not.toHaveProperty('cached');
     expect(matchesContextGcExecOutputReplacement(result, current)).toBe(true);
     expect(matchesContextGcExecOutputReplacement(result, JSON.stringify(waitOnly))).toBe(true);
     expect(
@@ -280,7 +314,7 @@ describe('context GC structured records and message placeholders', () => {
       modelContextTruncated: true,
       modelContextBytes: Buffer.byteLength(text),
       modelContextPreview: text,
-      contextGcFormatVersion: 3
+      note: expect.stringMatching(/truncated/)
     });
   });
 
@@ -296,7 +330,7 @@ describe('context GC structured records and message placeholders', () => {
       waitOutcome: 'interrupted',
       reason: 'steer',
       modelContextTruncated: true,
-      contextGcFormatVersion: 4
+      note: expect.stringMatching(/truncated/)
     });
   });
 
@@ -349,21 +383,21 @@ describe('context GC structured records and message placeholders', () => {
       status: 'running',
       latestMessage: { textBytes: Buffer.byteLength(text), truncated: false },
       latestActivity: source.latestActivity,
-      contextGc: { kind: 'superseded_subagent_snapshot', terminalStatus: 'completed' }
+      history: { note: expect.any(String), terminalStatus: 'completed' }
     });
-    expect(value.contextGc.formatVersion).toBe(2);
-    expect(value.contextGc).not.toHaveProperty('originalSha256');
+    expect(value.history).not.toHaveProperty('formatVersion');
+    expect(value.history).not.toHaveProperty('originalSha256');
     expect(value.latestMessage).not.toHaveProperty('textSha256');
     expect(value.latestMessage).not.toHaveProperty('text');
   });
 
   it('retains escaped mar_ placeholders in free-text inputs, not in structured metadata', () => {
     const value = contextGcCodeModeInputReplacement(
-      { inputMode: 'json', code: 'observe.text("done");' },
+      { inputMode: 'json', code: 'observe.text("done");'.repeat(120) },
       [{ command: text }]
     );
     expect(value).toMatchObject({
-      code: expect.stringContaining('<mar_context_gc kind="completed_code_mode_input"')
+      code: expect.stringContaining('<mar_history type="code"')
     });
     expect((value as { code: string }).code).toContain('&lt;message&gt; &amp;');
   });

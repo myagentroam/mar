@@ -97,7 +97,7 @@ export function todoInputReplacement(
   successorRevision: number
 ): unknown {
   return {
-    contextGc: 'Todo input was superseded by a successful later revision.',
+    note: 'Earlier todo update omitted. A later revision replaced it.',
     revision,
     count,
     supersededByRevision: successorRevision
@@ -110,7 +110,7 @@ export function todoSnapshotReplacement(
   successorRevision: number
 ): string {
   return JSON.stringify({
-    contextGc: 'Todo snapshot was superseded by a successful later revision.',
+    note: 'Earlier todo list omitted. A later revision replaced it.',
     revision,
     count,
     supersededByRevision: successorRevision

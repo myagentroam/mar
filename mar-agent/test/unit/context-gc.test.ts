@@ -30,6 +30,20 @@ import {
 import type { SessionRecord } from '../../src/session/store/index.js';
 import { parseReadContextOutput, replaceReadContextItems } from '../../src/prompts/read-context.js';
 
+// Persisted v3 fixtures predate the wait and cached flags and used a different gap marker.
+function legacyExecOutput(legacy: Record<string, unknown>) {
+  return JSON.stringify({
+    ...legacy,
+    stdoutPreview: String(legacy.stdoutPreview).replace(
+      '[middle omitted]',
+      '[context GC omitted middle]'
+    ),
+    contextGcFormatVersion: 3,
+    contextGc:
+      'Detailed terminal input/output was reclaimed after the process reached a stable terminal state. An incomplete preview is not the complete result.'
+  });
+}
+
 function records() {
   let sequence = 0;
   const values: SessionRecord[] = [];
@@ -1059,7 +1073,10 @@ describe('context GC planner', () => {
         ({ record }) => record.sequence === result.sequence
       )?.message;
       expect(projectedResult?.role).toBe('tool');
-      expect(projectedResult?.content).toContain('Detailed web tool output was reclaimed');
+      expect(JSON.parse(projectedResult!.content)).toMatchObject({
+        previewComplete: false,
+        note: expect.stringMatching(/preview/)
+      });
     }
   );
 
@@ -1534,12 +1551,12 @@ describe('context GC planner', () => {
       const oldReplacements = selected!.draft.replacements.map((item) => {
         if (item.kind === 'EXEC_OUTPUT' && item.target.sequence === startResult.sequence) {
           const output = JSON.parse(item.replacementContent);
-          expect(output).toMatchObject({ status: 'running', ...wait, contextGcFormatVersion: 4 });
+          expect(output).toMatchObject({ status: 'running', ...wait, note: expect.any(String) });
           expect(output).not.toHaveProperty('exitCode');
-          const { waitOutcome: _, reason: __, ...legacy } = output;
+          const { waitOutcome: _, reason: __, note: _note, ...legacy } = output;
           return {
             ...item,
-            replacementContent: JSON.stringify({ ...legacy, contextGcFormatVersion: 3 })
+            replacementContent: legacyExecOutput(legacy)
           };
         }
         if (
@@ -1548,7 +1565,7 @@ describe('context GC planner', () => {
           item.target.sequence === startCall.sequence
         ) {
           expect(item.replacementArguments).toMatchObject({
-            command: expect.stringContaining('<command_preview>long-running-command\nbody ')
+            command: expect.stringContaining('<command>long-running-command\nbody ')
           });
           return {
             ...item,
@@ -1633,7 +1650,7 @@ describe('context GC planner', () => {
       const replacement = selected!.draft.replacements.find(
         (item) => item.kind === 'EXEC_OUTPUT' && item.target.sequence === output.sequence
       )!;
-      const { cached, ...legacy } = JSON.parse(replacement.replacementContent);
+      const { cached, note: _note, ...legacy } = JSON.parse(replacement.replacementContent);
       if (status === 'completed') expect(cached).toBe(true);
       else expect(cached).toBeUndefined();
       expect(legacy).not.toHaveProperty('waitOutcome');
@@ -1648,7 +1665,7 @@ describe('context GC planner', () => {
               item === replacement
                 ? {
                     ...item,
-                    replacementContent: JSON.stringify({ ...legacy, contextGcFormatVersion: 3 })
+                    replacementContent: legacyExecOutput(legacy)
                   }
                 : item
             )

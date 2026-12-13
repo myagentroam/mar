@@ -293,9 +293,9 @@ describe('Code Mode observation GC parity', () => {
     );
     expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
     const rendered = JSON.stringify(replacement);
-    expect(rendered.match(/terminal_exec_input/g)).toHaveLength(2);
-    expect(rendered).toContain('&lt;command_preview&gt;echo fixture');
-    expect(rendered).toContain('echo done&lt;/command_preview&gt;');
+    expect(rendered.match(/&lt;mar_history type=/g)).toHaveLength(2);
+    expect(rendered).toContain('&lt;command&gt;echo fixture');
+    expect(rendered).toContain('echo done&lt;/command&gt;');
     expect(rendered).not.toContain('S'.repeat(257));
     expect(rendered.includes(startInput.command)).toBe(false);
     expect(rendered.includes(waitInput.data)).toBe(false);
@@ -347,10 +347,10 @@ describe('Code Mode observation GC parity', () => {
     ['running', 5000],
     ['active', 5000],
     ['failed', 5000],
-    ['markup-expands', 880],
-    ['arguments-expand', 925],
-    ['freeform', 925],
-    ['rounding', 937]
+    ['markup-expands', 710],
+    ['arguments-expand', 742],
+    ['freeform', 742],
+    ['rounding', 753]
   ] as const)(
     'summarizes nested exec inputs only for an eligible lifecycle and a smaller retained input: %s',
     (state, length) => {
@@ -362,7 +362,7 @@ describe('Code Mode observation GC parity', () => {
       if (length < 5000) {
         // These fit the direct field. Only JSON cells add another argument encoding.
         expect(contextGcExecInputReplacement(input)).toMatchObject({
-          command: expect.stringContaining('terminal_exec_input')
+          command: expect.stringContaining('type="command"')
         });
       }
       const result = {
@@ -460,7 +460,7 @@ describe('Code Mode observation GC parity', () => {
       );
       expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
       const summary = JSON.stringify(replacement);
-      expect(summary.includes('terminal_exec_input')).toBe(preview);
+      expect(summary.includes('&lt;mar_history type=')).toBe(preview);
       expect(summary.includes(command)).toBe(!preview);
       expect(
         validateContextGcCheckpoint(
@@ -991,6 +991,115 @@ describe('Code Mode observation GC parity', () => {
       )
     ).toBeDefined();
   });
+  it.each(['skill', 'web_fetch', 'extension'])(
+    'uses the selected observation for %s history',
+    (name) => {
+      const { values, add } = records();
+      modelContext(add, {
+        role: 'tool_call',
+        name: 'code_exec',
+        callId: 'cell',
+        arguments: { code: 'run()' },
+        content: ''
+      });
+      const input = { name: 'guide' };
+      const observations: CodeObservation[] = [];
+      for (const id of ['first', 'second']) {
+        const call = { toolName: name, parentCallId: 'cell', callId: id };
+        add('tool.started', { type: 'tool.started', ...call, input });
+        add('tool.completed', { type: 'tool.completed', ...call, truncated: false });
+        observations.push({
+          type: 'tool_result',
+          id,
+          outcome: 'completed',
+          source: { callId: id, toolName: name, input },
+          result: { content: id.repeat(4000), truncated: id === 'second' }
+        });
+      }
+      if (name !== 'skill')
+        observations.push({
+          type: 'tool_result',
+          id: 'repeat',
+          outcome: 'completed',
+          source: { callId: 'first', toolName: name, input },
+          result: { content: 'first'.repeat(2500), truncated: true }
+        });
+      add('tool.completed', {
+        type: 'tool.completed',
+        toolName: 'code_exec',
+        callId: 'cell',
+        truncated: true,
+        data: { cellId: 'cell', status: 'completed' }
+      });
+      const cellResult = modelContext(add, {
+        role: 'tool',
+        callId: 'cell',
+        observations,
+        content: renderObservations(observations)
+      });
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(add);
+      const planned = plan(values);
+      if (name === 'skill') {
+        expect(planned).toBeUndefined();
+        // The same load can appear first in full and later as an incomplete copy.
+        const last = observations[1]!;
+        if (last.type !== 'tool_result') throw new Error('Expected a Skill observation');
+        observations.splice(1, 0, {
+          ...last,
+          id: 'full',
+          result: { content: 'second'.repeat(6000) }
+        });
+        Object.assign(cellResult.payload as object, { content: renderObservations(observations) });
+        const selected = plan(values)!;
+        expect(selected.draft.replacements).toMatchObject([
+          { supersededByCallId: 'second', supersededByObservationId: 'full' }
+        ]);
+        const checkpoint = add('context.gc.completed', {
+          ...selected.draft,
+          checkpointId: 'repeated',
+          generation: 1
+        });
+        expect(validateContextGcCheckpoint(values, checkpoint)).toBeDefined();
+        const forged = {
+          ...checkpoint,
+          payload: {
+            ...(checkpoint.payload as object),
+            replacements: [
+              { ...selected.draft.replacements[0], supersededByObservationId: 'second' }
+            ]
+          }
+        };
+        expect(validateContextGcCheckpoint(values, forged)).toBeUndefined();
+        return;
+      }
+      expect(planned?.draft.replacements).toHaveLength(3);
+      const checkpoint = add('context.gc.completed', {
+        ...planned!.draft,
+        checkpointId: 'observed',
+        generation: 1
+      });
+      expect(validateContextGcCheckpoint(values, checkpoint)).toBeDefined();
+      const first = planned!.draft.replacements.find(
+        (item) => item.target.observationId === 'first'
+      )!;
+      const { observationId: _omitted, ...target } = first.target;
+      const forged = {
+        ...checkpoint,
+        payload: { ...(checkpoint.payload as object), replacements: [{ ...first, target }] }
+      };
+      expect(validateContextGcCheckpoint(values, forged)).toBeUndefined();
+      for (const item of planned!.draft.replacements) {
+        if (item.kind !== 'WEB_OUTPUT' && item.kind !== 'TOOL_OUTPUT')
+          throw new Error('Unexpected replacement');
+        const id = item.target.observationId;
+        expect(JSON.parse(item.replacementContent)).toMatchObject({
+          truncated: id !== 'first',
+          preview: expect.stringContaining(id === 'second' ? 'second' : 'first')
+        });
+      }
+    }
+  );
+
   it('only replaces an older Skill after a same-name complete successor is visible and mature', () => {
     const f = records();
     const skill = (id: string, name: string, content: string) => {
@@ -1036,7 +1145,9 @@ describe('Code Mode observation GC parity', () => {
       expect.arrayContaining([
         expect.objectContaining({
           kind: 'TOOL_OUTPUT',
-          target: expect.objectContaining({ sequence: old.sequence })
+          target: expect.objectContaining({ sequence: old.sequence }),
+          supersededByCallId: 'skill-current',
+          replacementContent: expect.not.stringContaining('skill-current')
         })
       ])
     );
@@ -1051,6 +1162,29 @@ describe('Code Mode observation GC parity', () => {
       generation: 1
     });
     expect(validateContextGcCheckpoint(f.values, checkpoint)).toBeDefined();
+    for (const invalid of [{ content: '' }, { content: '{"success":true}' }]) {
+      const incomplete = f.values.map((record) =>
+        record === current
+          ? { ...record, payload: { ...(current.payload as object), ...invalid } }
+          : record
+      );
+      expect(validateContextGcCheckpoint(incomplete, checkpoint)).toBeUndefined();
+      expect(plan(incomplete.slice(0, -1))).toBeUndefined();
+    }
+    const forged = {
+      ...checkpoint,
+      payload: {
+        ...selected!.draft,
+        checkpointId: 'skill',
+        generation: 1,
+        replacements: selected!.draft.replacements.map((item) =>
+          item.kind === 'TOOL_OUTPUT' && item.toolName === 'skill'
+            ? { ...item, supersededByCallId: 'other-skill' }
+            : item
+        )
+      }
+    };
+    expect(validateContextGcCheckpoint(f.values, forged)).toBeUndefined();
   });
   it.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'])(
     'aggregates medium values in one cell while preserving short input, aliases and other observations under %s',
@@ -1146,7 +1280,7 @@ describe('Code Mode observation GC parity', () => {
       const fixture = records();
       for (let i = 0; i < 4; i++) {
         const id = `source-${i}`;
-        const code = '/* ' + 'completed work '.repeat(140) + ' */';
+        const code = '/* ' + 'completed work '.repeat(200) + ' */';
         if (modelProtocol === 'OPENAI_RESPONSES')
           modelContext(fixture.add, {
             role: 'provider',
@@ -1226,7 +1360,8 @@ describe('Code Mode observation GC parity', () => {
     'keeps original call code when retained instructions expand its input under %s',
     (modelProtocol) => {
       const fixture = records();
-      const code = 'observe.result(await tools.exec(state.get("arguments")));';
+      const code =
+        '/*' + 'x'.repeat(1100) + '*/observe.result(await tools.exec(state.get("arguments")));';
       const call = modelContext(fixture.add, {
         role: 'tool_call',
         name: 'code_exec',

@@ -84,7 +84,7 @@ describe('inline media window', () => {
     const released = await projection.prepare(request([a, b]));
     expect(released.messages.map((m) => m.images?.length)).toEqual([0, 1]);
     expect(released.messages[0]?.content).toContain('view_image({"resourceId":"a"})');
-    expect(released.messages[1]?.content).not.toContain('Image released');
+    expect(released.messages[1]?.content).not.toContain('<mar_history');
     expect(projection.historyView([a, b]).map((message) => message.content)).toEqual(
       released.messages.map((message) => message.content)
     );

@@ -224,9 +224,7 @@ export function contextGcSubagentOutputReplacement(input: {
     ...(input.source.latestActivity === undefined
       ? {}
       : { latestActivity: input.source.latestActivity }),
-    contextGc: {
-      kind: 'superseded_subagent_snapshot',
-      formatVersion: 2,
+    history: {
       originalBytes: Buffer.byteLength(input.sourceContent),
       terminalStatus: input.terminal.status,
       terminalTurnId:
@@ -234,8 +232,8 @@ export function contextGcSubagentOutputReplacement(input: {
         contextGcSubagentSnapshotTurnId(input.terminal),
       note:
         input.terminal.status === 'completed'
-          ? 'This intermediate child-agent snapshot was superseded by retained completed evidence; complete Turn results remain in retained completed snapshots.'
-          : 'This duplicate child-agent snapshot was superseded by a retained non-completed terminal snapshot. Only fields exactly covered by the retained snapshot were reclaimed.'
+          ? 'Earlier agent update. See the completed result for this turn.'
+          : 'Duplicate details omitted. See the final agent update for this turn.'
     }
   });
 }

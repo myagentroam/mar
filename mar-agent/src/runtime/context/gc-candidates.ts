@@ -135,6 +135,8 @@ export function buildToolGroups(
         },
         result: {
           record,
+          // A cell can independently shorten each observation after the tool completed.
+          observationTruncated: observation.result.truncated === true,
           message: {
             role: 'tool',
             callId: message.callId!,

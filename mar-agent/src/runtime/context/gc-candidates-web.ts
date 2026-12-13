@@ -11,6 +11,7 @@ import {
   contextGcWebOutputReplacement,
   contextGcToolOutputReplacement,
   contextGcSkillOutputReplacement,
+  hasCompleteSkillGuidance,
   hasGenericContextGcPreview,
   isGenericContextGcTool,
   type ContextGcWebToolName
@@ -75,7 +76,7 @@ export function collectWebCandidates(
           replacementContent: contextGcWebOutputReplacement(
             group.toolName,
             group.result.message.content,
-            group.completed.payload.truncated
+            group.completed.payload.truncated || group.result.observationTruncated === true
           ),
           evidenceSequence
         }
@@ -254,6 +255,11 @@ export function collectToolOutputCandidates(
       const laterTarget = targetFor(candidate.result!.record, candidate.result!.message);
       return (
         laterTarget &&
+        hasCompleteSkillGuidance(
+          candidate.completed!.payload,
+          candidate.result!.message.content,
+          candidate.result!.observationTruncated
+        ) &&
         (candidate.call!.message.arguments as { name: string }).name === args.name &&
         !existingTargets.has(contextGcTargetKey(laterTarget))
       );
@@ -273,11 +279,14 @@ export function collectToolOutputCandidates(
           kind: 'TOOL_OUTPUT',
           toolName: 'skill',
           callId: group.callId,
+          supersededByCallId: successor.callId,
+          ...(successor.result!.message.observationId
+            ? { supersededByObservationId: successor.result!.message.observationId }
+            : {}),
           target,
           replacementContent: contextGcSkillOutputReplacement(
             args.name,
-            group.result!.message.content,
-            successor.callId
+            group.result!.message.content
           ),
           evidenceSequence
         }
@@ -321,7 +330,7 @@ export function collectToolOutputCandidates(
           replacementContent: contextGcToolOutputReplacement(
             group.toolName,
             group.result.message.content,
-            group.completed.payload.truncated
+            group.completed.payload.truncated || group.result.observationTruncated === true
           ),
           evidenceSequence
         }

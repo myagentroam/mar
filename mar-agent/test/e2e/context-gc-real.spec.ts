@@ -89,7 +89,7 @@ function captureAdapter(
     async *start(request, signal) {
       const ordinal = capture.requests.length + 1;
       const serializedMessages = JSON.stringify(request.messages);
-      const gcApplied = serializedMessages.includes('<mar_context_gc kind=');
+      const gcApplied = serializedMessages.includes('<mar_history type=');
       const requestCapture: RequestCapture = {
         phase,
         ordinal,
@@ -213,6 +213,7 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
     if (!configured) throw new Error('MAR_AGENT_E2E_RESPONSES_MODEL_MISSING');
     const model: AgentModelConfiguration = {
       ...configured,
+      contextGcMode: 'auto',
       contextWindowTokens,
       maxOutputTokens: Math.min(configured.maxOutputTokens, 4_096),
       hostedWebSearch: false
@@ -313,9 +314,9 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
     const usage = checkpoint!.payload.trigger.contextInputTokens;
     const window = checkpoint!.payload.trigger.contextWindowTokens;
     // Reclamation is a local protocol projection estimate, not provider-measured tokens.
-    expect(checkpoint!.payload.metrics.reclaimedTokens).toBeGreaterThan(window / 10);
+    expect(checkpoint!.payload.metrics.reclaimedTokens).toBeGreaterThan(window * 0.15);
     expect(checkpoint!.payload.metrics.minimumRequiredReclaimedTokens).toBe(
-      Math.floor(window / 10) + 1
+      Math.floor(window * 0.15) + 1
     );
     expect(usage / window).toBeGreaterThanOrEqual(0.5);
     expect(usage / window).toBeLessThan(0.85);

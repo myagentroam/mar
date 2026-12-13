@@ -101,7 +101,7 @@ export function collectDeterministicCandidates(
       const parsed = parseReadContextOutput(read.result!.message.content);
       if (!parsed) continue;
       const selected = parsed.items.flatMap((item) => {
-        if (item.pathTruncated) return [];
+        if (item.history || item.pathTruncated) return [];
         const itemKey = `${read.result!.record.recordId}:${read.result!.message.observationId ?? ''}:${item.index}`;
         if (claimedReadItems.has(itemKey) || candidateReadItems.has(itemKey)) return [];
         const pathKey = contextGcLogicalPathKey(item.path, input.workspace, input.platform);
@@ -191,7 +191,7 @@ export function collectDeterministicCandidates(
   for (const [index, old] of visibleReads.entries()) {
     for (const item of old.items) {
       const itemKey = `${old.target.recordId}:${old.target.observationId ?? ''}:${item.index}`;
-      if (claimedReadItems.has(itemKey) || item.content.startsWith('<mar_context_gc ')) continue;
+      if (claimedReadItems.has(itemKey) || item.history) continue;
       const pathKey = contextGcLogicalPathKey(item.path, input.workspace, input.platform);
       if (!pathKey) continue;
       const later = visibleReads
@@ -223,7 +223,7 @@ export function collectDeterministicCandidates(
           {
             index: item.index,
             path: item.path,
-            replacement: contextGcCoveredReadReplacement(item, successor.group.callId),
+            replacement: contextGcCoveredReadReplacement(item),
             evidenceSequence,
             supersededByCallId: successor.group.callId
           }
