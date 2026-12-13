@@ -931,7 +931,7 @@ describe('exec_wait', () => {
     );
   });
 
-  it('uses separate defaults with the same accepted start and poll range', () => {
+  it('uses the same default and range for start and poll', () => {
     expect(execToolDefinition.inputSchema.properties.timeoutMs).toMatchObject({
       maximum: TOOL_EXECUTION_LIMITS.execMaxTimeoutMs,
       description: expect.stringContaining('Omitted means no process timeout')
@@ -940,7 +940,7 @@ describe('exec_wait', () => {
     expect(execToolDefinition.inputSchema.properties.yieldMs).toMatchObject({
       default: 30_000,
       minimum: 0,
-      maximum: 300_000,
+      maximum: 600_000,
       description: expect.stringContaining('floor: 10000')
     });
     expect(execWaitToolDefinition.allowedCallers).toEqual(['direct', 'programmatic']);
@@ -948,9 +948,9 @@ describe('exec_wait', () => {
       required: ['processId'],
       properties: {
         yieldMs: {
-          default: 60_000,
+          default: 30_000,
           minimum: 0,
-          maximum: 300_000,
+          maximum: 600_000,
           description: expect.stringContaining('Values below 10000 are treated as 10000.')
         }
       }
@@ -958,12 +958,12 @@ describe('exec_wait', () => {
     expect(execToolInput('exec_wait', { processId: 'p' })).toEqual({
       action: 'poll',
       processId: 'p',
-      yieldMs: 60_000
+      yieldMs: 30_000
     });
     expect(execToolInput('exec_wait', { processId: 'p', yieldMs: null })).toEqual({
       action: 'poll',
       processId: 'p',
-      yieldMs: 60_000
+      yieldMs: 30_000
     });
     for (const yieldMs of [10_000, 60_000])
       expect(execToolInput('exec_wait', { processId: 'p', yieldMs })).toEqual({
@@ -971,10 +971,10 @@ describe('exec_wait', () => {
         processId: 'p',
         yieldMs
       });
-    expect(execToolInput('exec_wait', { processId: 'p', yieldMs: 300_000 })).toEqual({
+    expect(execToolInput('exec_wait', { processId: 'p', yieldMs: 600_000 })).toEqual({
       action: 'poll',
       processId: 'p',
-      yieldMs: 300_000
+      yieldMs: 600_000
     });
   });
 

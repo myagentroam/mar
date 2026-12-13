@@ -327,7 +327,7 @@ describe('exec live output and model observation separation', () => {
           one.exitCode = 0;
           one.emit('close', 0, null);
         } else {
-          await vi.advanceTimersByTimeAsync(10_000);
+          await vi.advanceTimersByTimeAsync(TOOL_EXECUTION_LIMITS.defaultYieldMs);
         }
         await vi.waitFor(() => expect(two.stdout.listenerCount('data')).toBe(1), { timeout: 2500 });
         two.stdout.write(twoText);
@@ -344,7 +344,7 @@ describe('exec live output and model observation separation', () => {
           two.exitCode = 0;
           two.emit('close', 0, null);
         } else {
-          await vi.advanceTimersByTimeAsync(10_000);
+          await vi.advanceTimersByTimeAsync(TOOL_EXECUTION_LIMITS.defaultYieldMs);
         }
         await vi.waitFor(
           () =>
@@ -448,7 +448,7 @@ describe('exec live output and model observation separation', () => {
           })
         )
       );
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(TOOL_EXECUTION_LIMITS.defaultYieldMs);
       await vi.waitFor(
         () =>
           expect(events).toContainEqual(

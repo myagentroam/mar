@@ -658,19 +658,24 @@ observe.text('after');`
   });
 
   it.each([
-    { label: 'omitted', options: {} },
-    { label: 'null', options: { action: null } },
-    { label: 'poll', options: { action: 'poll' } }
+    { label: 'omitted', options: {}, expected: 31_000 },
+    { label: 'null', options: { action: null }, expected: 31_000 },
+    { label: 'poll', options: { action: 'poll' }, expected: 31_000 },
+    { label: 'floor', options: { yieldMs: 1 }, expected: 11_000 },
+    { label: 'explicit', options: { yieldMs: 60_000 }, expected: 61_000 },
+    { label: 'capped grace', options: { yieldMs: 599_999 }, expected: 600_000 },
+    { label: 'maximum', options: { yieldMs: 600_000 }, expected: 600_000 }
   ])(
-    'uses a thirty-second window for both the initial wait and the subsequent $label poll action',
-    async ({ options }) => {
+    'bounds initial and subsequent cell waits including grace: $label',
+    async ({ options, expected }) => {
+      const source = 'yieldMs' in options ? '// @options: ' + JSON.stringify(options) + '\n1' : '1';
       vi.useFakeTimers();
       const cells = new CodeCells();
       let finish!: () => void;
       try {
         let settled = false;
         const starting = cells
-          .start('1', context(), async () => {
+          .start(source, context(), async () => {
             await new Promise<void>((resolve) => {
               finish = resolve;
             });
@@ -680,7 +685,7 @@ observe.text('after');`
             settled = true;
             return result;
           });
-        await vi.advanceTimersByTimeAsync(29999);
+        await vi.advanceTimersByTimeAsync(expected - 1);
         expect(settled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
         expect(settled).toBe(true);
@@ -693,7 +698,7 @@ observe.text('after');`
             settled = true;
             return result;
           });
-        await vi.advanceTimersByTimeAsync(29999);
+        await vi.advanceTimersByTimeAsync(expected - 1);
         expect(settled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
         expect(settled).toBe(true);
@@ -706,15 +711,15 @@ observe.text('after');`
     }
   );
 
-  it('returns a nested ten-second wait result without an intermediate cell wait', async () => {
+  it('returns a nested thirty-second wait result without an intermediate cell wait', async () => {
     vi.useFakeTimers();
     const cells = new CodeCells();
     try {
       const starting = cells.start('1', context(), async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10200));
+        await new Promise((resolve) => setTimeout(resolve, 30200));
         return { content: 'process-handle' };
       });
-      await vi.advanceTimersByTimeAsync(10200);
+      await vi.advanceTimersByTimeAsync(30200);
       expect(data(await starting).status).toBe('completed');
     } finally {
       await cells.dispose();
@@ -722,13 +727,13 @@ observe.text('after');`
     }
   });
 
-  it('allows a five-minute subsequent wait while keeping the initial wait capped at thirty seconds', async () => {
+  it('rejects waits above ten minutes and supports early completion', async () => {
     const cells = new CodeCells();
     let finish!: () => void;
     const input = context();
     try {
       await expect(
-        cells.start('// @options: {"yieldMs":30001}\n1', input, async () => ({ content: '' }))
+        cells.start('// @options: {"yieldMs":600001}\n1', input, async () => ({ content: '' }))
       ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
       const started = await cells.start('// @options: {"yieldMs":0}\n1', input, async () => {
         await new Promise<void>((resolve) => {
@@ -737,7 +742,7 @@ observe.text('after');`
         return { content: '' };
       });
       const cellId = data(started).cellId;
-      await expect(cells.wait({ cellId, yieldMs: 300001 }, input)).rejects.toMatchObject({
+      await expect(cells.wait({ cellId, yieldMs: 600001 }, input)).rejects.toMatchObject({
         code: 'MAR_AGENT_TOOL_INPUT_INVALID'
       });
       vi.useFakeTimers();
@@ -746,7 +751,7 @@ observe.text('after');`
         settled = true;
         return result;
       });
-      await vi.advanceTimersByTimeAsync(299999);
+      await vi.advanceTimersByTimeAsync(300999);
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(data(await waiting).status).toBe('running');
@@ -1074,7 +1079,7 @@ observe.text('after');`
       { cellId: 1, action: null },
       { cellId: '', action: null },
       { cellId: data(started).cellId, yieldMs: -1 },
-      { cellId: data(started).cellId, yieldMs: limits.codeMaxWaitYieldMs + 1, action: null },
+      { cellId: data(started).cellId, yieldMs: limits.maxYieldMs + 1, action: null },
       { cellId: data(started).cellId, yieldMs: 0.5, action: null },
       { cellId: data(started).cellId, action: false },
       { cellId: data(started).cellId, action: 'unknown' }

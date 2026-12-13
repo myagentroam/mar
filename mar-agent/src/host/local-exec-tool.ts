@@ -213,7 +213,7 @@ export class ExecTool {
       'initial',
       id,
       managed,
-      input.yieldMs ?? TOOL_EXECUTION_LIMITS.execDefaultYieldMs,
+      input.yieldMs ?? TOOL_EXECUTION_LIMITS.defaultYieldMs,
       signal,
       waitInterrupt,
       onOutput

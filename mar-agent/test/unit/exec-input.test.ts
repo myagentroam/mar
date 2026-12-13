@@ -67,15 +67,15 @@ describe('exec input diagnostics', () => {
     expect(execToolInput('exec', { command: 'test', timeoutMs: 1e10, yieldMs: 1e10 })).toEqual({
       command: 'test',
       timeoutMs: TOOL_EXECUTION_LIMITS.execMaxTimeoutMs,
-      yieldMs: TOOL_EXECUTION_LIMITS.execMaxYieldMs
+      yieldMs: TOOL_EXECUTION_LIMITS.maxYieldMs
     });
     expect(execToolInput('exec_wait', { processId: 'p', action: null, yieldMs: null })).toEqual({
       action: 'poll',
       processId: 'p',
-      yieldMs: 60_000
+      yieldMs: 30_000
     });
     expect(execToolInput('exec_wait', { processId: 'p', yieldMs: 1e10 })).toMatchObject({
-      yieldMs: TOOL_EXECUTION_LIMITS.execMaxYieldMs
+      yieldMs: TOOL_EXECUTION_LIMITS.maxYieldMs
     });
     expect(execToolInput('exec_wait', { processId: 'p', action: 'write', data: '' })).toEqual({
       action: 'write',
@@ -94,7 +94,9 @@ describe('exec input diagnostics', () => {
     [9_999, 10_000],
     [10_000, 10_000],
     [30_001, 30_001],
-    [300_000, 300_000]
+    [300_000, 300_000],
+    [600_000, 600_000],
+    [600_001, 600_000]
   ])('normalizes %i ms to %i ms for both process waits', (yieldMs, expected) => {
     expect(execToolInput('exec', { command: 'test', yieldMs })).toMatchObject({
       yieldMs: expected

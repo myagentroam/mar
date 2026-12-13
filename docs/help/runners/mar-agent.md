@@ -302,17 +302,19 @@ JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例�
 
 **Code Mode** 默认关闭。管理员可在模型配置中开启；当前运行环境也必须支持。主 Agent 和子 Agent 分别使用所选模型的设置。开启后默认启用 **Code Mode Only**：可编排的工具通过 `code_exec` 调用；仅支持直接调用的工具仍使用原入口。关闭 Code Mode 会恢复直接调用。此模式只改变调用入口，不扩大权限；既有授权、工具权限和节点安全限制仍然生效。更改从下一次执行开始生效。
 
-在 Code Mode 中，可直接调用 `exec` 或通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。`apply_patch` 支持直接和程序化调用。
+在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。`apply_patch` 支持直接和程序化调用。
 
-成功的 cell 可用 `state` 在同一会话的后续 cell 和执行间传递小型 JSON 数据。成功 Compact 后从空状态开始；此前启动的 cell 不能把旧状态写回来。这不清空 Todo 清单，也不会撤销已完成的工具操作。
+cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
 
 `code_exec`、`code_exec_wait`、`question` 和仅限直接调用的工具不能在 cell 内调用。使用 `tools.tool_search` 查找延迟加载的工具；找到的工具从下一次模型请求起可用。每个 cell 的输入和文本输出各限 1 MiB，最多调用 128 次工具；同步 JavaScript 最多运行 120 秒，异步等待不占用该时限。取消、超时或输出超限可能发生在部分操作已完成之后；失败不会回滚已完成的更改。Code Mode 不会把有写入权限的工具变成只读，也不替代节点和操作系统的权限控制。
 
-后台命令返回 `processId` 后，调用 `exec_wait` 获取输出；该工具支持 `action: "write"` 和 `action: "cancel"`。首次命令等待默认 30 秒，后续等待默认 60 秒，最长 300 秒；低于 10000 ms（包括 0）的 `yieldMs` 按 10 秒处理。取消等待不会终止进程，等待时长也不会延长进程自身的超时。尽快领取需要保留的终态输出，较早结果可能被清理。
+后台命令返回 `processId` 后，用 `exec_wait` 获取输出。首次等待和后续轮询均默认 30 秒，最长 600 秒；低于 10000 毫秒（包括 0）的 `yieldMs` 按 10 秒处理。等待到期或被打断不会终止进程，也不会延长进程自身的超时。若状态仍为 `running`，用同一 ID 继续轮询，无需重新执行命令。
 
-后台 cell 默认等待 30 秒。若调用 `cell.yield_control()`，当前等待会结束，但代码继续运行；使用返回的 `cellId` 调用 `code_exec_wait` 查看进度或结果，传 `action: "cancel"` 才会取消 cell。结束一次执行不会自动取消已登记的 cell；会话资源回收、超时或节点关闭会终止它，重启会话后无法恢复代码。旧 cell 在原执行结束后不能再发起新的协作或审批请求。
+用 `action: "write"` 发送输入。`action: "cancel"` 会终止运行中的进程；若进程已经结束，该操作会清除缓存的结果。尽快领取需要保留的终态输出，较早结果可能被清理。
+
+启动或查询 cell 时，`yieldMs` 默认 30000 毫秒。设为 0 可立即查看当前状态。非零等待至少按 10 秒计算，再为内部工具返回结果预留 1 秒，合计最长 600 秒。若调用 `cell.yield_control()`，当前等待会结束，但代码继续运行；使用返回的 `cellId` 调用 `code_exec_wait` 查看进度或结果，传 `action: "cancel"` 才会取消 cell。结束一次执行不会自动取消已登记的 cell；会话资源回收、超时或节点关闭会终止它，重启会话后无法恢复代码。旧 cell 在原执行结束后不能再发起新的协作或审批请求。
 
 始终完整复制工具返回的 ID：`cellId` 以 `c_` 开头，使用 `code_exec_wait`；`processId` 以 `p_` 开头，使用 `exec_wait`。ID 类型不匹配时会返回 `MAR_AGENT_RESOURCE_HANDLE_TYPE_MISMATCH`，不会自动改用另一工具。等待输出或看到命令卡不代表后台进程或 cell 已完成；取消等待也不等于取消进程。
 
