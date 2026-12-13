@@ -215,7 +215,7 @@ export class HostedConversationRuns {
           targetVersionId,
           conversation.templateId
         );
-        selected = selectModel(version, models, input.modelId ?? version.modelPolicy.defaultId);
+        selected = selectModel(version, models, input.modelId);
         this.options.templates.pathMounts(paths, version);
         this.options.templates.processExecutor(paths, version);
         upgrade = { previousVersionId, targetVersionId };

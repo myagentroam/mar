@@ -773,6 +773,30 @@ describe('Node hosted conversation watch', () => {
     ).resolves.toMatchObject({ conversation: { modelId: 'model-2' } });
   });
 
+  it('falls back when the upgraded template default is no longer a conversation model', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    await seedUpgradeVersion(fixture.database, fixture.store, {
+      allowedModels: [
+        { modelId: 'model-1', name: 'Model One' },
+        { modelId: 'model-2', name: 'Model Two' }
+      ],
+      defaultModelId: 'model-1'
+    });
+
+    await fixture.service.operations()['conversation.hosted.message']!({
+      conversationId,
+      clientMessageId: 'message-upgrade-fallback',
+      prompt: 'Use the upgraded template.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [{ ...model, conversationModel: false }, modelTwo]
+    });
+    expect(fixture.runtime.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: 'model-2' })
+    );
+  });
+
   it('returns an empty model range when the latest version allows no available model', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
