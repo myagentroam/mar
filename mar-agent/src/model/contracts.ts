@@ -106,7 +106,15 @@ export interface ModelRetryState {
 
 /** Content-free adapter observations, before retry prelude buffering. */
 export type ModelStreamActivity =
-  'parsedEvents' | 'reasoningDeltas' | 'summaryDeltas' | 'toolInputDeltas' | 'blankToolInputDeltas';
+  | 'parsedEvents'
+  | 'reasoningDeltas'
+  | 'summaryDeltas'
+  | { kind: 'toolInput'; call: ModelToolInputCall | undefined; blank: boolean };
+
+/** A fresh identity per call, never the provider item, its ID or its input. */
+export interface ModelToolInputCall {
+  readonly toolName: string | undefined;
+}
 
 export interface ModelRequest {
   /** Local watchdog counters only; never serialized upstream. */

@@ -95,7 +95,6 @@ onBeforeUnmount(() => {
 function effectiveStatus(row: ConnectorOverride) {
   if (!row.enabled) return 'connectorAdministrativelyDisabled';
   if (!row.effectiveEnabled) return 'disabled';
-  if (row.requiresTrust) return 'connectorTrustNeeded';
   return row.shadowed ? 'connectorShadowed' : 'enabled';
 }
 

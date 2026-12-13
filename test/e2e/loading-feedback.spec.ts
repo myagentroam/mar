@@ -263,8 +263,9 @@ for (const theme of ['daylight', 'dark']) {
       const pagePreview = page.getByTestId('file-page-content').getByRole('status');
       const previews = [preview, pagePreview];
       const history = page.getByTestId('history-older');
+      const initial = page.getByTestId('history-initial');
+      await expectReadIndicator(initial.locator('.mar-busy-indicator'), 1.25);
       const indicators = [
-        page.getByTestId('history-initial').locator('.mar-busy-indicator'),
         history.locator('.mar-busy-indicator'),
         page.getByTestId('management-append').locator('.mar-busy-indicator')
       ];
@@ -274,14 +275,16 @@ for (const theme of ['daylight', 'dark']) {
         await expect(loading).toHaveAttribute('aria-label', /.+/);
         await expectReadIndicator(loading.locator('.mar-busy-indicator'), 1.25);
       }
-      const surface = (await pagePreview.locator('..').boundingBox())!;
-      const spinner = (await pagePreview.locator('.mar-busy-indicator').boundingBox())!;
-      expect(Math.abs(spinner.x + spinner.width / 2 - surface.x - surface.width / 2)).toBeLessThan(
-        1
-      );
-      expect(
-        Math.abs(spinner.y + spinner.height / 2 - surface.y - surface.height / 2)
-      ).toBeLessThan(1);
+      for (const container of [pagePreview.locator('..'), initial]) {
+        const surface = (await container.boundingBox())!;
+        const spinner = (await container.locator('.mar-busy-indicator').boundingBox())!;
+        expect(
+          Math.abs(spinner.x + spinner.width / 2 - surface.x - surface.width / 2)
+        ).toBeLessThan(1);
+        expect(
+          Math.abs(spinner.y + spinner.height / 2 - surface.y - surface.height / 2)
+        ).toBeLessThan(1);
+      }
       for (const indicator of indicators) await expectReadIndicator(indicator, 0.875);
       const runtime = page.getByTestId('runtime-indicator');
       await expectReadIndicator(runtime, 0.75, '--mar-conversation-activity-fg');
@@ -346,7 +349,6 @@ for (const theme of ['daylight', 'dark']) {
       await expect(retry).toHaveCount(0);
       await expect(boundary.getByRole('button')).toHaveCount(0);
       await page.getByRole('button', { name: 'Fail initial history load' }).click();
-      const initial = page.getByTestId('history-initial');
       const reload = initial.locator('button.conversation-reload');
       await expect(reload).toHaveText('Failed to load. Retry');
       await expectNeutralRetry(reload);

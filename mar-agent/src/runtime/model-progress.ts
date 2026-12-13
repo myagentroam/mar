@@ -1,5 +1,10 @@
 import { AgentError } from '../error.js';
-import type { ModelEvent, ModelRetryState, ModelStreamActivity } from '../model/contracts.js';
+import type {
+  ModelEvent,
+  ModelRetryState,
+  ModelStreamActivity,
+  ModelToolInputCall
+} from '../model/contracts.js';
 import { RecoverableModelError } from '../model/errors/common.js';
 import { modelRetryDelay, modelRetryMaxAttempts } from '../model/http.js';
 
@@ -20,12 +25,22 @@ function emptyCounters() {
 }
 
 export type ModelProgressDiagnostic = ReturnType<typeof emptyCounters> & {
+  toolName?: string;
+  consecutiveBlankToolInputDeltas?: number;
+  lastNonBlankToolInputIdleMs?: number;
   visibleIdleMs: number;
   generationIdleMs: number;
   lastVisibleType?: ModelEvent['type'];
   attempt: number;
 };
 export type ModelProgressReporter = (sample: ModelProgressDiagnostic) => void | Promise<void>;
+
+interface InputProgress {
+  toolName: string | undefined;
+  attempt: number;
+  blanks: number;
+  lastNonBlankMs?: number;
+}
 
 /** One logical step owns the deadline, deduplication and counters across retried streams. */
 class VisibleProgressBudget {
@@ -46,10 +61,13 @@ class VisibleProgressBudget {
     if (isVisibleProgress(event, this.seen)) {
       this.resetWindow();
       this.lastVisibleType = event.type;
-    } else if (generated) {
+      return true;
+    }
+    if (generated) {
       this.counters.generationEvents++;
       if (event.type === 'text.delta') this.counters.blankTextDeltas++;
     }
+    return false;
   }
 }
 
@@ -100,11 +118,40 @@ export async function* observeModelProgress(
   if (visible.remainingMs === 0) throw visibleTimeout();
   const controller = new AbortController();
   const signal = AbortSignal.any([parent, controller.signal]);
+  // Aggregate counts span retries, but a tool belongs only to its own stream and
+  // visible window. Object identity keeps interleaved calls to the same tool apart.
+  let inputs: WeakMap<ModelToolInputCall, InputProgress> | undefined;
+  let latest: InputProgress | undefined;
+  let startedAt = 0;
+  const windowMs = (elapsed: number) =>
+    MODEL_VISIBLE_PROGRESS_TIMEOUT_MS - Math.max(0, visible.remainingMs - elapsed);
   const iterator = start(
     signal,
     report
-      ? (kind) => {
-          visible.counters[kind]++;
+      ? (activity) => {
+          if (typeof activity === 'string') {
+            visible.counters[activity]++;
+            return;
+          }
+          const { call, blank } = activity;
+          visible.counters.toolInputDeltas++;
+          if (blank) visible.counters.blankToolInputDeltas++;
+          if (!call) {
+            latest = undefined;
+            return;
+          }
+          inputs ??= new WeakMap();
+          let progress = inputs.get(call);
+          if (!progress || progress.attempt !== currentAttempt()) {
+            progress = { blanks: 0, toolName: call.toolName, attempt: currentAttempt() };
+            inputs.set(call, progress);
+          }
+          if (blank) progress.blanks++;
+          else {
+            progress.blanks = 0;
+            progress.lastNonBlankMs = windowMs(performance.now() - startedAt);
+          }
+          latest = progress;
         }
       : undefined
   )[Symbol.asyncIterator]();
@@ -115,18 +162,27 @@ export async function* observeModelProgress(
   const writes = new Set<Promise<void>>();
   const sample = (elapsed: number) => {
     if (!report || parent.aborted) return;
-    const visibleIdleMs =
-      MODEL_VISIBLE_PROGRESS_TIMEOUT_MS - Math.max(0, visible.remainingMs - elapsed);
+    const visibleIdleMs = windowMs(elapsed);
     if (visibleIdleMs < visible.nextSampleMs) return;
     visible.nextSampleMs =
       (Math.floor(visibleIdleMs / SAMPLE_INTERVAL_MS) + 1) * SAMPLE_INTERVAL_MS;
-    const snapshot = {
+    const snapshot: ModelProgressDiagnostic = {
       ...visible.counters,
       visibleIdleMs: Math.floor(visibleIdleMs),
       generationIdleMs: Math.floor(MODEL_PROGRESS_TIMEOUT_MS - Math.max(0, remainingMs - elapsed)),
       ...(visible.lastVisibleType ? { lastVisibleType: visible.lastVisibleType } : {}),
       attempt: currentAttempt()
     };
+    if (latest && latest.attempt === snapshot.attempt) {
+      const { toolName, blanks, lastNonBlankMs } = latest;
+      if (toolName && /^[a-zA-Z0-9_.-]{1,128}$/.test(toolName)) snapshot.toolName = toolName;
+      snapshot.consecutiveBlankToolInputDeltas = blanks;
+      if (lastNonBlankMs !== undefined)
+        snapshot.lastNonBlankToolInputIdleMs = Math.max(
+          0,
+          Math.floor(visibleIdleMs - lastNonBlankMs)
+        );
+    }
     const write = (async () => {
       await report(snapshot);
     })().catch(() => undefined);
@@ -138,7 +194,7 @@ export async function* observeModelProgress(
     for (;;) {
       signal.throwIfAborted();
       const waitMs = Math.min(remainingMs, visible.remainingMs);
-      const startedAt = performance.now();
+      startedAt = performance.now();
       let abort: (() => void) | undefined;
       // One timer per pull, even on high-frequency token streams.
       const schedule = (elapsed: number): NodeJS.Timeout => {
@@ -194,7 +250,10 @@ export async function* observeModelProgress(
       if (next.done) return;
       const generated = isGenerationProgress(next.value, hostedStates);
       if (generated) remainingMs = MODEL_PROGRESS_TIMEOUT_MS;
-      visible.observe(next.value, generated);
+      if (visible.observe(next.value, generated) && report) {
+        inputs = undefined;
+        latest = undefined;
+      }
       yield next.value;
     }
   } catch (error) {

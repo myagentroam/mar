@@ -90,8 +90,17 @@ export async function startResponsesServer(
         serialized.includes('第二轮') &&
         serialized.includes('"name":"exec"') &&
         !serialized.includes(`"call_id":"${outputWorkResumeCallId}"`);
+      // The TTS handle can resolve only its own fixture key. Never echo a handle or response body.
+      const checkBinding = shellQuote(
+        'const { NODE_CONNECTOR_ENDPOINT, NODE_CONNECTOR_MAR_VOICE_TTS_HANDLE } = process.env;' +
+          'const read = name => fetch(NODE_CONNECTOR_ENDPOINT + "/credentials/" + name, ' +
+          '{ redirect: "error", headers: { Authorization: "Bearer " + NODE_CONNECTOR_MAR_VOICE_TTS_HANDLE } });' +
+          'if ((await read("ttsApiKey")).status !== 200 || (await read("asrApiKey")).status !== 404) process.exit(73);'
+      );
       const outputWorkResumeCommand =
         `test "$(cat /tmp/progress.txt)" = 'first-run-progress' && ` +
+        `node /connectors/speech-tools/skills/tts/scripts/mar-voice-tts.mjs --list-voices | grep -q '"defaultVoice":"cedar"' && ` +
+        `node --input-type=module -e ${checkBinding} && ` +
         `printf 'HOSTED_OUTPUT_WORK_RESUME=ok\\n'`;
       const generatedImageCopyCommand =
         generatedImagesLogicalPath === undefined

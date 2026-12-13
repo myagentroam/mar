@@ -210,11 +210,13 @@ If page fetching is unavailable, check the Node service environment using [Insta
 
 Under **Admin → MAR Agent models → Connectors**, the list shows only existing instances you can manage. Select **New**, choose a built-in connector and its owner, then configure it and select **Create**. ImageGen and Speech Tools each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
 
-**Speech Tools** is available only in regular workspace runs. Enter the OpenAI API keys for transcription and synthesis separately, choose a default voice (initially `alloy`), and optionally set a shared SOCKS5 proxy. Both Skills share grants and switches. Transcription uploads selected audio; synthesis sends selected text.
+**Speech Tools** is available in both Run and Plan modes in a Workspace and in hosted conversations. If a connector still works only in Run mode after a Server upgrade, ask an administrator to [upgrade the Node](../deployment/upgrade.md). Enter the OpenAI API keys for transcription and synthesis separately, choose a default voice (initially `alloy`), and optionally set a shared SOCKS5 proxy. All three Skills share grants and switches. Transcription uploads selected audio; synthesis sends selected text.
+
+For hosted conversations, ask an administrator to associate the instance with the [conversation template](../administration/conversation-templates.md) and publish it. Transcription, synthesis, and voice listing require network access in the template.
 
 Ask the Agent “Which voice is the default, and what other voices are available?” Listing voices generates no audio. Say “Read this text in `marin` just this once” to override the default for one recording. If a voice is unavailable, choose another one from the list.
 
-For trimming, conversion or loudness adjustment alone, the audio-processing skill uses `ffmpeg` and `ffprobe` locally on the Node without uploading files. If they are missing, contact the Node administrator; transcription and synthesis still work. After upgrading, create the new instance and review grants and target switches. Separate legacy instances are not merged automatically.
+For trimming, conversion or loudness adjustment alone, the audio-processing skill uses `ffmpeg` and `ffprobe` locally on the Node without uploading files. If they are missing, contact the Node administrator; transcription and synthesis still work. If you previously configured transcription and synthesis separately, create a Speech Tools instance and check its grants and target switches. Separate instances are not merged automatically.
 
 Saved API keys are never shown. Leave a key blank when editing to keep it. Only users who can manage the instance can edit its saved SOCKS5 proxy. The field stays masked. Leave it unchanged to keep the proxy, or select all and enter the complete replacement URL. Clear an optional proxy and save to connect directly. Neither the list nor the details show keys or proxy addresses.
 
@@ -222,7 +224,7 @@ Switch off **Enabled** to disable the instance on all nodes and workspaces. If y
 
 **ImageGen** uses either an OpenAI API key or Codex OAuth. API keys support an optional SOCKS5 proxy. Codex OAuth selects an existing Codex credential. Changing the owner during creation clears entered secrets and the selected credential. Changing the authentication type discards values and validation state from the inactive branch. If your saved provider is no longer supported, select a new authentication method and supply its credentials.
 
-In Node or Workspace details, set **Activation** to **Default**, **On**, or **Off**. With **Default**, a Workspace follows its Node and a Node uses the instance default. These settings do not change instance parameters or grants. Shared targets omit personal instances, but your personal image generation default can still take precedence over organization defaults. If **Effective** shows **Shadowed** or a pending version review, the instance is not active. A disabled, unauthorized, incompatible, or unsynchronized connector remains unavailable.
+In Node or Workspace details, set **Activation** to **Default**, **On**, or **Off**. With **Default**, a Workspace follows its Node and a Node uses the instance default. These settings do not change instance parameters or grants. Shared targets omit personal instances, but your personal image generation default can still take precedence over organization defaults. If **Effective** shows **Shadowed**, the instance is not active. A disabled, unauthorized, incompatible, or unsynchronized connector remains unavailable.
 
 Run preparation resolves connectors by user authorization, target scope, and overrides. Workspace settings take precedence over node settings, then defaults. Within the highest enabled layer, a personal instance wins over an organization instance, and a child organization wins over its ancestors. If unrelated organizations still tie, the instance with the lowest organization ID wins. Other enabled instances appear as **Shadowed**. Custom connectors compete by manifest ID and never replace built-ins. An unavailable connector or failed tool call never falls back to another owner, provider, or API; other available connectors and text tasks can continue. The built-in `cr-imagegen-imagegen` Skill guides image generation and editing, which the Agent performs only when requested or explicitly authorized.
 
@@ -233,7 +235,9 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 
 ### Custom connector development and publishing
 
-The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. A custom package may declare `["RUN", "HOSTED"]` for [conversation templates](../administration/conversation-templates.md) only if it has no configuration or credential bindings and its scripts do not need host credentials or the configuration bridge; Hosted conversations do not provide those host secrets or settings.
+The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace.
+
+Custom connectors do not need to declare execution modes. Even if an older package lists only `RUN` in `scenes`, it also works in Plan mode and can be associated with [conversation templates](../administration/conversation-templates.md). Check the template’s network settings if a script needs settings, credentials, or external services.
 
 Keep workflow scripts in `skills/<name>/scripts/` and describe how to run them in that Skill’s `SKILL.md`. Reserve the package’s `scripts/` directory for setup and diagnostics described in the root `SKILL.md`. Show the interpreter, arguments, inputs and output location. For example, replace `<baseDirectory>` in `node "<baseDirectory>/scripts/main.mjs"` with the directory of the loaded Skill, not the workspace. Quote the path and keep the working directory in the workspace. Check that the interpreter is available on the target Node or in the hosted sandbox.
 
@@ -258,7 +262,7 @@ New instances start with both switches off. Review the source and scripts first:
 
 After saving, check **Effective** and **Node sync** in the target’s details. Workspace settings take precedence over Node settings. An explicit **Off** overrides the default.
 
-To replace the package, check the connector and version in the list, select **Update version** on that row, and choose the new ZIP file. Confirming with **Update version** publishes the package immediately without changing its owner. If the outcome is unclear, refresh the list and check the version before retrying. If the instance has saved credentials, is enabled by default, or has any target set to **On**, a manager must sign in, review the new version, confirm trust in **Edit**, and save before distribution resumes.
+The new version keeps the same owner, settings, credentials, grants, and enabled targets. Check the source and scripts before uploading. Select **Update version** on the connector’s row, choose the new ZIP, and select **Update version** to publish. New tasks can use the release after the Node syncs it. You do not need to edit or save the instance again. If the outcome is unclear, refresh the list and check the version before retrying.
 
 The web installer needs no user API key. To call the MAR API from another application, open **Settings → API key management**, create a key and select the single **Connector management** permission to view, upload, publish updates, edit configuration and delete instances. Set an expiry or keep it valid indefinitely. Save the value in a secret manager when creating or rotating it; it is shown once. Rotation invalidates the previous value. Revoke exposed keys. Each key can work with multiple packages you currently manage. It cannot manage keys, read runtime secrets or register a Node.
 
@@ -271,8 +275,7 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
   "version": "1.0.0",
   "configVersion": 1,
   "manifestVersion": 1,
-  "runtimeApiVersion": 1,
-  "scenes": ["RUN"]
+  "runtimeApiVersion": 1
 }
 ```
 
@@ -287,7 +290,7 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: applicati
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 ```
 
-Uploads default to personal ownership. Append `?organizationId=17` to the POST URL for an organization you manage, substituting its ID. To update, increase the three-part numeric version, rebuild the ZIP and run `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"` using the instance ID from the receipt or list. Upload publishes immediately. Updates replace only the package, preserving settings, credentials, grants and target overrides. Incompatible configuration contracts are rejected. A user API key cannot confirm trust.
+Uploads default to personal ownership. Append `?organizationId=17` to the POST URL for an organization you manage, substituting its ID. To update, increase the three-part numeric version, rebuild the ZIP and run `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"` using the instance ID from the receipt or list. Upload publishes immediately. Updates replace only the package, preserving settings, credentials, grants and target overrides. Incompatible configuration contracts are rejected.
 
 With the same key, GET `/api/connectors/instances` for the revision and PATCH `/api/connectors/instances/:id` with `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}` using current values. The example enables the instance only. Include `"defaultEnabled":true` in the PATCH request to enable it by default as well. Omitting the field keeps the existing setting. Omit credentials to keep them. A user API key cannot retrieve saved credentials or proxies. DELETE `/api/connectors/instances/:id` with `{"expectedRevision":1}` to remove the instance, its custom package, grants and overrides.
 

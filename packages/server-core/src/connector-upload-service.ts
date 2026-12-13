@@ -14,10 +14,8 @@ import {
 } from './connector-configuration-service.js';
 import { prepareUpload } from './connector-upload.js';
 
-const columns = (
-  lockForUpdate = false
-) => `SELECT ${lockForUpdate ? 'JSON_KEYS(m.config) AS configured_fields,m.default_enabled,' : ''} m.id,m.package_id,m.owner_type,m.owner_user_id,m.owner_organization_id,m.enabled,m.revision,
- u.source_id,u.manifest,u.trusted FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id`;
+const columns = `SELECT m.id,m.package_id,m.owner_type,m.owner_user_id,m.owner_organization_id,m.enabled,m.revision,
+ u.source_id,u.manifest FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id`;
 function ownership(row: RowDataPacket): ResourceOwnership {
   return row['owner_type'] === 'PERSONAL'
     ? { ownerType: 'PERSONAL', ownerUserId: Number(row['owner_user_id']) }
@@ -44,7 +42,7 @@ function info(
 function entitled(targets: string) {
   return `FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id
     LEFT JOIN connector_node_overrides n ON n.instance_id=m.id AND n.node_id=?
-    WHERE m.enabled=1 AND u.trusted=1 AND EXISTS (
+    WHERE m.enabled=1 AND EXISTS (
       SELECT 1 FROM (${targets}) t
       LEFT JOIN connector_workspace_overrides w ON w.instance_id=t.instance_id
         AND w.node_id=? AND w.workspace_id=t.workspace_id
@@ -62,7 +60,7 @@ export class ConnectorUploadService {
 
   async managed(actor: number) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `${columns()} WHERE (m.owner_user_id=? OR m.owner_type='ORGANIZATION')`,
+      `${columns} WHERE (m.owner_user_id=? OR m.owner_type='ORGANIZATION')`,
       [actor]
     );
     const result = [];
@@ -99,7 +97,7 @@ export class ConnectorUploadService {
         id = `custom-${randomUUID()}`;
       } else {
         const [rows] = await connection.execute<RowDataPacket[]>(
-          `${columns(true)} WHERE m.id=? FOR UPDATE`,
+          `${columns} WHERE m.id=? FOR UPDATE`,
           [instanceId]
         );
         previous = rows[0];
@@ -133,6 +131,7 @@ export class ConnectorUploadService {
             now
           ]
         );
+        // The original schema requires this column. It is no longer read for admission.
         await connection.execute(
           `INSERT INTO connector_uploads(instance_id,source_id,owner_key,manifest,descriptor,archive,trusted)
           VALUES (?,?,?,?,?,?,1)`,
@@ -149,28 +148,12 @@ export class ConnectorUploadService {
           !isDeepStrictEqual(old.credentials, manifest.credentials)
         )
           throw new Error('CONNECTOR_UPLOAD_INCOMPATIBLE');
-        // Inspect names only under the instance lock. Public options do not grant code access to a secret.
-        const configured = new Set(previous!['configured_fields'] as string[]);
-        const hasSecrets = Object.values(old.credentials ?? {}).some(({ field }) =>
-          configured.has(field)
-        );
-        // A default can activate replacement code without any override or saved secret.
-        // Publishing again must not clear a pending review, even if credentials were removed later.
         await connection.execute(
-          `UPDATE connector_uploads SET manifest=?,descriptor=?,archive=?,trusted=trusted AND NOT (
-          ? OR
-          EXISTS(SELECT 1 FROM connector_node_overrides WHERE instance_id=? AND mode='ON') OR
-          EXISTS(SELECT 1 FROM connector_workspace_overrides WHERE instance_id=? AND mode='ON')) WHERE instance_id=?`,
-          [
-            ...artifact,
-            hasSecrets || Boolean(previous!['default_enabled']),
-            instanceId,
-            instanceId,
-            instanceId
-          ]
+          'UPDATE connector_uploads SET manifest=?,descriptor=?,archive=? WHERE instance_id=?',
+          [...artifact, instanceId]
         );
       }
-      const [rows] = await connection.execute<RowDataPacket[]>(`${columns()} WHERE m.id=?`, [
+      const [rows] = await connection.execute<RowDataPacket[]>(`${columns} WHERE m.id=?`, [
         instanceId
       ]);
       const result = info(rows[0]!);

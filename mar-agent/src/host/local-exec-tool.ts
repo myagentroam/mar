@@ -189,6 +189,8 @@ export class ExecTool {
           shell: this.shell ?? true,
           shellLogin: input.login ?? true,
           environment: this.environment,
+          // Start with no ambient keys. The Host adds only explicit execution and Session values.
+          environmentKeys: [],
           displayCwd: cwd.displayPath,
           detached: process.platform !== 'win32',
           ...(owner === undefined ? {} : { owner }),

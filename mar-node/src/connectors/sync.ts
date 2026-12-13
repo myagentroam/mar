@@ -129,6 +129,7 @@ export class ConnectorSyncService {
       .sort((left, right) => left.id.localeCompare(right.id));
     return {
       apiVersion: CONNECTOR_RUNTIME_API_VERSION,
+      unifiedExecution: true,
       packages,
       ...(failures.length === 0 ? {} : { failures })
     };

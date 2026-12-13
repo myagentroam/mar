@@ -63,7 +63,8 @@ const template = {
   name: id,
   version,
   configVersion: revision,
-  scenes,
+  // Older packages declared a mode list. It is metadata, not an execution grant.
+  scenes: scenes.default(() => [...connectorSceneSchema.options]),
   configSchema: connectorConfigSchema.optional()
 };
 export const connectorTemplateSchema = z.object({
@@ -152,6 +153,8 @@ export const connectorPackagesResponseSchema = z.object({ packages });
 export type ConnectorPackagesResponse = z.infer<typeof connectorPackagesResponseSchema>;
 export const connectorCapabilitySchema = z.object({
   apiVersion: revision,
+  // Accepts execution-scoped grants independently of the manifest's legacy scene list.
+  unifiedExecution: z.boolean().optional(),
   packages,
   failures: z.array(z.object({ id: packageId, code: id })).optional()
 });
@@ -179,7 +182,6 @@ export const connectorInstanceSchema = z.object({
   ...switches,
   config: parameters,
   pendingConfiguration: z.boolean().optional(),
-  requiresTrust: z.boolean().optional(),
   unavailable: z.boolean().optional(),
   configured: z.record(name, z.boolean())
 });
@@ -204,7 +206,6 @@ export const connectorPatchSchema = z
   .extend({
     expectedRevision: revision,
     expectedVersion: version.optional(),
-    trustVersion: z.boolean().optional(),
     configVersion: revision,
     config: edits.optional()
   })
@@ -226,7 +227,6 @@ export const connectorOverrideSchema = z.object({
   mode,
   effectiveEnabled: z.boolean(),
   shadowed: z.literal(true).optional(),
-  requiresTrust: z.literal(true).optional(),
   source: z.enum(['DEFAULT', 'NODE', 'WORKSPACE']),
   revision: id.nullable(),
   syncStatus: z.enum(['READY', 'PENDING', 'FAILED', 'INCOMPATIBLE', 'OFFLINE', 'NOT_DISTRIBUTED']),
@@ -259,6 +259,7 @@ export const preparedConnectorSchema = z.object({
   instanceId: id,
   bindingRevision: revision,
   config: parameters,
+  // Only the Server determines where this particular prepared binding can be consumed.
   scenes,
   credentialBindings: z.record(name, connectorCredentialBindingSchema).optional()
 });

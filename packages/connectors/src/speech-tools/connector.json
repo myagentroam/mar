@@ -1,11 +1,11 @@
 {
   "id": "speech-tools",
   "name": "connectors.speechTools.name",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
-  "scenes": ["RUN"],
+  "scenes": ["RUN", "PLAN", "HOSTED"],
   "description": "Transcribe audio, synthesize speech with OpenAI, or process local audio with FFmpeg.",
   "skills": [
     {

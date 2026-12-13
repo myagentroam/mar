@@ -164,6 +164,83 @@ it('samples pending pulls once a minute, excludes consumer time and isolates dia
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('samples the latest call independently across interleaved inputs and visible windows', async () => {
+  vi.useFakeTimers();
+  const report = vi.fn<ModelProgressReporter>();
+  const a = { toolName: 'code_exec' };
+  const b = { toolName: 'code_exec' };
+  const run = collect(
+    observeModelProgress(
+      async function* (signal, activity) {
+        const input = (call: typeof a, blank: boolean) =>
+          activity?.({ kind: 'toolInput', call, blank });
+        input(a, false);
+        yield { type: 'output.delta' };
+        input(a, true);
+        input(b, true);
+        await pause(65_000, signal);
+        input(a, true);
+        await pause(60_000, signal);
+        input(a, false);
+        yield { type: 'output.delta' };
+        await pause(60_000, signal);
+        yield { type: 'text.delta', itemId: 'answer', phase: 'final_answer', delta: 'Done' };
+        await pause(65_000, signal);
+      },
+      new AbortController().signal,
+      undefined,
+      report
+    )
+  );
+  await vi.advanceTimersByTimeAsync(250_000);
+  await run.done;
+  expect(run.failure()).toBeUndefined();
+  const samples = report.mock.calls.map(([sample]) => sample);
+  expect(samples[0]).toMatchObject({
+    toolName: 'code_exec',
+    toolInputDeltas: 3,
+    blankToolInputDeltas: 2,
+    consecutiveBlankToolInputDeltas: 1
+  });
+  expect(samples[0]).not.toHaveProperty('lastNonBlankToolInputIdleMs');
+  expect(samples[1]).toMatchObject({
+    consecutiveBlankToolInputDeltas: 2,
+    lastNonBlankToolInputIdleMs: 120_000
+  });
+  expect(samples[2]).toMatchObject({
+    consecutiveBlankToolInputDeltas: 0,
+    lastNonBlankToolInputIdleMs: 55_000
+  });
+  expect(samples[3]).not.toHaveProperty('toolName');
+  expect(samples[3]).not.toHaveProperty('consecutiveBlankToolInputDeltas');
+});
+
+it('clears stale attribution on orphaned input without resetting totals', async () => {
+  vi.useFakeTimers();
+  const report = vi.fn<ModelProgressReporter>();
+  const run = collect(
+    observeModelProgress(
+      async function* (signal, activity) {
+        activity?.({ kind: 'toolInput', call: { toolName: 'read' }, blank: false });
+        yield { type: 'output.delta' };
+        activity?.({ kind: 'toolInput', call: undefined, blank: true });
+        await pause(61_000, signal);
+      },
+      new AbortController().signal,
+      undefined,
+      report
+    )
+  );
+  await vi.advanceTimersByTimeAsync(61_000);
+  await run.done;
+  expect(run.failure()).toBeUndefined();
+  const sample = report.mock.calls[0]?.[0];
+  expect(sample).toMatchObject({ toolInputDeltas: 2, blankToolInputDeltas: 1 });
+  expect(sample).not.toHaveProperty('toolName');
+  expect(sample).not.toHaveProperty('consecutiveBlankToolInputDeltas');
+  expect(sample).not.toHaveProperty('lastNonBlankToolInputIdleMs');
+});
+
 it('keeps pulling while a diagnostic write is pending and joins it before close', async () => {
   vi.useFakeTimers();
   const parent = new AbortController();

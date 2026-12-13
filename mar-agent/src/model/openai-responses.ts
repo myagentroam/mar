@@ -31,6 +31,7 @@ import type {
   ModelAttemptDiagnostic,
   ModelEvent,
   ModelRequest,
+  ModelToolInputCall,
   ModelTurnSession,
   ModelTurnSessionOptions
 } from './contracts.js';
@@ -494,8 +495,9 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
       );
     }
     let completed = false;
-    const functionCalls = new Map<string, { callId: string; name: string }>();
-    const customCalls = new Map<string, { callId: string; name: string; input: string }>();
+    type PendingCall = { callId: string; name: string; diagnostic: ModelToolInputCall };
+    const functionCalls = new Map<string, PendingCall>();
+    const customCalls = new Map<string, PendingCall & { input: string }>();
     const textProjection = new ResponsesTextProjection();
     const emittedReasoning = new Set<string>();
     const emittedFunctionCalls = new Set<string>();
@@ -539,27 +541,20 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
             yield observeModelStreamEvent(projectedText.event, modelStreamEventObservedAt(raw));
         } else if (
           type === 'response.output_item.added' &&
-          text(record(event.item).type) === 'function_call'
+          ['function_call', 'custom_tool_call'].includes(text(record(event.item).type) ?? '')
         ) {
           const item = record(event.item);
           const itemId = text(item.id);
-          if (itemId)
-            functionCalls.set(itemId, {
+          if (itemId) {
+            const name = text(item.name);
+            const call = {
               callId: text(item.call_id) ?? itemId,
-              name: text(item.name) ?? 'unknown'
-            });
-        } else if (
-          type === 'response.output_item.added' &&
-          text(record(event.item).type) === 'custom_tool_call'
-        ) {
-          const item = record(event.item);
-          const itemId = text(item.id);
-          if (itemId)
-            customCalls.set(itemId, {
-              callId: text(item.call_id) ?? itemId,
-              name: text(item.name) ?? 'unknown',
-              input: text(item.input) ?? ''
-            });
+              name: name ?? 'unknown',
+              diagnostic: { toolName: name && toolPlans.has(name) ? name : undefined }
+            };
+            if (item.type === 'function_call') functionCalls.set(itemId, call);
+            else customCalls.set(itemId, { ...call, input: text(item.input) ?? '' });
+          }
         } else if (
           (type === 'response.output_item.added' || type === 'response.output_item.done') &&
           text(record(event.item).type) === 'reasoning'
@@ -574,17 +569,20 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
         ) {
           const delta = text(event.delta);
           if (!delta) continue;
-          if (type === 'response.custom_tool_call_input.delta') {
-            const known = customCalls.get(text(event.item_id) ?? '');
-            if (known) known.input += delta;
-          }
           if (type === 'response.reasoning_text.delta')
             request.onStreamActivity?.('reasoningDeltas');
           else if (type === 'response.reasoning_summary_text.delta')
             request.onStreamActivity?.('summaryDeltas');
           else {
-            request.onStreamActivity?.('toolInputDeltas');
-            if (!delta.trim()) request.onStreamActivity?.('blankToolInputDeltas');
+            const id = text(event.item_id) ?? '';
+            const custom = type === 'response.custom_tool_call_input.delta';
+            const known = custom ? customCalls.get(id) : undefined;
+            if (known) known.input += delta;
+            request.onStreamActivity?.({
+              kind: 'toolInput',
+              call: (custom ? known : functionCalls.get(id))?.diagnostic,
+              blank: !delta.trim()
+            });
           }
           yield observeModelStreamEvent({ type: 'output.delta' }, modelStreamEventObservedAt(raw));
         } else if (type === 'response.created')

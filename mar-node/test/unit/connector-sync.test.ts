@@ -39,6 +39,7 @@ describe('ConnectorSyncService', () => {
     });
     try {
       await refresh(service);
+      expect(service.capability()).toMatchObject({ apiVersion: 1, unifiedExecution: true });
       expect(service.capability().packages).toHaveLength(131);
       for (const bad of [frames[0]!, frames[0]! + frames[0]! + end, frames[0]! + end + '{']) {
         snapshot = bad;

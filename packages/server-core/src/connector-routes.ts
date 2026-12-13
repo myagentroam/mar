@@ -205,13 +205,11 @@ export function registerConnectorRoutes(input: ConnectorRoutes) {
   type Instance = { id: string };
   app.patch(
     `${root}/instances/:id`,
-    management<Instance>(async (actor, { id }, body, reply, request) => {
+    management<Instance>(async (actor, { id }, body, reply) => {
       const parsed = connectorPatchSchema.safeParse(body);
       if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_CONFIG_INVALID');
-      if (parsed.data.trustVersion && request.headers.authorization !== undefined)
-        return sendError(reply, 403, 'USER_API_KEY_FORBIDDEN');
       const instance = await configuration.update(actor, id, parsed.data);
-      audit(actor, id, parsed.data.trustVersion ? 'trusted' : 'updated', instance);
+      audit(actor, id, 'updated', instance);
       return { instance };
     })
   );

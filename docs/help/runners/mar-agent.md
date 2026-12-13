@@ -206,11 +206,13 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 **管理 → MAR Agent 模型 → 连接器管理** 只列出你有权管理的已有实例。选择 **新建**，选择内置连接器类型和归属，填写配置后点击 **创建**。每个个人或组织对 ImageGen 和语音工具（Speech Tools）各最多创建一个实例。组织实例由有权管理员管理，并通过连接器授权授予使用权。脚本连接器获授权后，凭据句柄并非安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。连接器配置与 MAR Agent 文本模型、OAuth 凭据目录、Compact、Skill 安装及 MCP 配置相互独立。
 
-**语音工具**仅用于普通工作区运行。分别填写语音识别和合成的 OpenAI API Key，选择默认音色（初始为 `alloy`），可选填共用的 SOCKS5 代理。两个 Skill 一起授权、启停。识别会上传所选音频，合成会发送所选文本。
+**语音工具**可在工作区的运行和计划模式以及托管对话中使用。若升级 Server 后连接器仍只在运行模式可用，请让管理员[升级节点](../deployment/upgrade.md)。分别填写语音识别和合成的 OpenAI API Key，选择默认音色（初始为 `alloy`），可选填共用的 SOCKS5 代理。三个 Skill 一起授权、启停。识别会上传所选音频，合成会发送所选文本。
+
+在托管对话中，请让管理员在[对话模板](../administration/conversation-templates.md)中关联该实例并发布。识别、合成和查询音色需要模板允许联网。
 
 可以问 Agent：「默认用什么音色？还支持哪些？」查询列表不会生成音频。说「这次用 `marin` 朗读这段文字」只影响本次合成，下次未指定时仍用默认音色。若音色不可用，请从列表中另选。
 
-只需剪辑、转码或调整响度时，音频处理 Skill 在节点本地使用 `ffmpeg` 和 `ffprobe`，不上传文件。缺少这两个程序时请联系节点管理员，不影响识别与合成。升级后请新建此实例，重新核对授权和目标开关；原有独立实例不会自动合并。
+只需剪辑、转码或调整响度时，音频处理 Skill 在节点本地使用 `ffmpeg` 和 `ffprobe`，不上传文件。缺少这两个程序时请联系节点管理员，不影响识别与合成。如果之前分别配置了识别和合成，请新建语音工具实例并检查授权和目标开关，原有独立实例不会自动合并。
 
 编辑时，已保存的 API Key 不会回显，留空即可保留。只有能管理该实例的用户才能编辑已保存的 SOCKS5 代理。代理输入框始终隐藏地址，不修改即可保留；如需更换，请全选后输入完整地址。清空可选代理并保存后将改为直连。列表和详情不显示密钥或代理地址。
 
@@ -218,7 +220,7 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 新建时切换归属会清空已输入的密钥、代理和凭据选择。**ImageGen** 使用 OpenAI API Key 或 Codex OAuth。API Key 可配置 SOCKS5 代理；Codex OAuth 选择已登记的 Codex 凭据。切换认证类型会丢弃不适用分支的草稿。若原配置已不受支持，请重新选择认证方式并提供相应凭据。
 
-在节点或工作区详情的 **启用设置** 中选择 **默认**、**开启** 或 **关闭**。选择 **默认** 时，工作区跟随节点，节点使用实例的默认值。这些设置不改变实例参数或授权。共享目标不列出个人实例，但你的个人图片生成默认配置仍可覆盖同层的组织配置。若 **最终状态** 为 **已被覆盖** 或 **待确认新版本**，该实例不会生效。实例已停用、未授权或节点不兼容、尚未同步时也无法使用。
+在节点或工作区详情的 **启用设置** 中选择 **默认**、**开启** 或 **关闭**。选择 **默认** 时，工作区跟随节点，节点使用实例的默认值。这些设置不改变实例参数或授权。共享目标不列出个人实例，但你的个人图片生成默认配置仍可覆盖同层的组织配置。若 **最终状态** 为 **已被覆盖**，该实例不会生效。实例已停用、未授权或节点不兼容、尚未同步时也无法使用。
 
 运行准备按用户授权、目标范围和覆盖解析每个连接器；同一连接器先比较开启层级（工作区>节点> 默认），同层按个人 > 下级组织 > 上级组织选择。如果还剩多个没有上下级关系的组织，系统选用组织 ID 最小的实例，其他开启的实例显示为“已被覆盖”。自定义连接器按清单 ID 比较，不会覆盖内置连接器。目标连接器不可用或工具调用失败时，不会改用另一个归属、Provider 或 API；其他可用连接器和文本任务仍可继续。ImageGen 的 `cr-imagegen-imagegen` Skill 提供使用指引，Agent 只在用户请求或明确授权时生成或编辑图片。
 
@@ -229,7 +231,9 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 ### 自定义连接器开发与发布
 
-Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从工作区执行。无配置、无凭据绑定，且脚本不依赖宿主凭据或配置桥的自定义包，才可声明 `["RUN", "HOSTED"]` 供[对话模板](../administration/conversation-templates.md)关联；托管对话不提供这些宿主密钥或配置。
+Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从工作区执行。
+
+自定义连接器无需声明运行模式。即使旧包的 `scenes` 只写了 `RUN`，也能用于计划模式和[对话模板](../administration/conversation-templates.md)。托管对话中，若脚本需要读取配置、凭据或访问外部服务，请先核对模板的网络设置。
 
 业务脚本放在 `skills/<name>/scripts/`，调用方法写进对应的 `SKILL.md`。包根 `scripts/` 只放环境安装、检查和诊断脚本，使用方法写进根 `SKILL.md`。写明解释器、参数、输入和输出位置。例如，运行 `node "<baseDirectory>/scripts/main.mjs"` 时，将 `<baseDirectory>` 替换成当前加载的 Skill 目录，保留路径引号，工作目录仍为工作区。先确认执行节点或托管沙箱中有相应解释器。
 
@@ -254,7 +258,7 @@ Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `
 
 保存后在目标详情中核对 **最终状态** 和 **节点同步**。工作区设置优先于节点设置，明确选择 **关闭** 可覆盖默认启用。
 
-要替换安装包，请在列表中核对连接器和版本，点击该行的 **更新版本**，选择新的 ZIP 文件。点击 **更新版本** 确认后即发布，归属不变。若未收到结果，请刷新列表核对版本后再决定是否重试。已有凭据、默认启用或有目标单独开启时，管理者须登录网页，在 **编辑** 中核对并确认信任新版本，保存后才会分发。
+新版本会沿用原来的归属、配置、凭据、授权和启用范围。请在上传前核对来源和脚本。在列表中找到要替换的连接器，点击 **更新版本**，选择新版 ZIP，再点击 **更新版本** 即发布。节点同步后，新任务就能使用新版本，无需再次编辑或保存。若未收到结果，请刷新列表核对版本后再决定是否重试。
 
 通过网页安装不需要用户 API Key。如需从外部调用 MAR API，可在 **设置 → API Key 管理** 创建一把 Key，按需勾选唯一的「连接器管理」权限（查看、上传、更新发布、修改配置和删除），设置有效期或长期使用。创建和轮换时仅显示一次，请保存到秘密管理器；轮换立即替换旧值，泄露时撤销。每把 Key 可操作本人当前有权管理的多个包，不能管理其他 Key、读取运行密钥或代替节点注册令牌。
 
@@ -267,8 +271,7 @@ Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `
   "version": "1.0.0",
   "configVersion": 1,
   "manifestVersion": 1,
-  "runtimeApiVersion": 1,
-  "scenes": ["RUN"]
+  "runtimeApiVersion": 1
 }
 ```
 
@@ -283,7 +286,7 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: applicati
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 ```
 
-默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。用户 API Key 不能确认信任。
+默认个人；组织上传在 POST 地址后加 `?organizationId=17`（替换为实际 ID）。更新时递增三段数字版本、重新打包，用 `curl --fail -X PUT -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base/$instanceId"`，`instanceId` 来自上传回执或列表。上传即发布。更新只替换包，保留配置、密钥、授权和目标设置，不兼容的配置格式会被拒绝。
 
 使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。示例只启用实例。要同时默认启用，在请求中加入 `"defaultEnabled":true`；省略此字段会保留原设置。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。
 

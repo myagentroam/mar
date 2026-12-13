@@ -172,7 +172,7 @@ export class MarAgentRuntimeModelFactory {
       binding.instanceId !== context.instanceId ||
       binding.bindingRevision !== context.bindingRevision ||
       // The Node can narrow a workspace message to Plan after Server preparation.
-      // The loader already matched both the prepared and installed scene sets.
+      // The loader has already checked the scope of the prepared grant.
       (binding.scene !== context.scene && !(binding.scene === 'RUN' && context.scene === 'PLAN')) ||
       binding.conversationId !== context.conversationId ||
       binding.templateId !== context.templateId ||

@@ -932,7 +932,11 @@ function timelineEntryFor(record, payload) {
       ].includes(payload.lastVisibleType)
     )
       entry.lastVisibleType = payload.lastVisibleType;
+    if (typeof payload.toolName === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(payload.toolName))
+      entry.toolName = payload.toolName;
     for (const key of [
+      'consecutiveBlankToolInputDeltas',
+      'lastNonBlankToolInputIdleMs',
       'attempt',
       'visibleIdleMs',
       'generationIdleMs',

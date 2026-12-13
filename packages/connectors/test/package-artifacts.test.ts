@@ -33,7 +33,7 @@ describe('built-in connector artifacts', () => {
       expect(branch.properties.modelId?.maxLength).toBe(256);
     }
     const speech = manifests.find(({ id }) => id === 'speech-tools')!;
-    expect(speech.scenes).toEqual(['RUN']);
+    expect(speech.scenes).toEqual(['RUN', 'PLAN', 'HOSTED']);
     expect(speech.tools ?? []).toEqual([]);
     expect(
       connectorManifestSchema.safeParse({

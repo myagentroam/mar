@@ -144,7 +144,6 @@ test('distinguishes same-version custom sources without catalog access', async (
     enabled: true,
     mode: index === 1 ? 'ON' : 'INHERIT',
     effectiveEnabled: index === 1,
-    ...(index === 1 ? { requiresTrust: true } : {}),
     source: index === 1 ? 'NODE' : 'DEFAULT',
     revision: index === 1 ? 'current' : null,
     syncStatus: 'NOT_DISTRIBUTED',
@@ -172,8 +171,8 @@ test('distinguishes same-version custom sources without catalog access', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByText(/Not distributed to this target/)).toHaveCount(2);
   await expect(page.getByText(/Syncing/)).toHaveCount(0);
-  await expect(page.getByText('Review new version', { exact: true })).toBeVisible();
-  await expect(page.getByText('Enabled', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Review new version', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Enabled', { exact: true })).toBeVisible();
   await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
     route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })
   );
