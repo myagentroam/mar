@@ -393,12 +393,15 @@ onBeforeUnmount(() => {
         <div
           v-if="loadingInitial && !initialLoadFailed && !reloading"
           class="conversation-load-older conversation-loading-initial"
-          :class="{ 'is-centered': !hasTurns }"
+          :class="{ 'is-centered': !hasTurns, 'mar-page-loading-state': !hasTurns }"
           role="status"
           aria-live="polite"
           :aria-label="translate('generated.conversationScroll.loadingConversationHistory')"
         >
-          <MarBusyIndicator class="history-busy-indicator mar-read-loading-indicator" />
+          <MarBusyIndicator
+            class="history-busy-indicator"
+            :class="{ 'mar-read-loading-indicator': hasTurns }"
+          />
         </div>
         <MarButton
           v-if="initialLoadFailed || reloading"
