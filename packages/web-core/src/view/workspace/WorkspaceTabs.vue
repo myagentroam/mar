@@ -715,7 +715,6 @@ function activate(tab: WorkspaceTab): void {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
   pointer-events: none;
 }
 
