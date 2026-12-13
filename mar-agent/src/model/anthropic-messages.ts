@@ -14,7 +14,13 @@ import {
   resolveModelDefaultReasoningEffort,
   type AgentModelConfiguration
 } from './configuration.js';
-import type { ModelAdapter, ModelEvent, ModelRequest, ModelStopReason } from './contracts.js';
+import type {
+  ModelAdapter,
+  ModelEvent,
+  ModelRequest,
+  ModelStopReason,
+  ModelToolInputCall
+} from './contracts.js';
 import { classifyMessagesError } from './errors/anthropic-messages.js';
 import {
   isRecoverableModelError,
@@ -232,6 +238,7 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
         type: string;
         id: string;
         name?: string | undefined;
+        diagnostic: ModelToolInputCall | undefined;
         json: string;
         text: string;
         signature: string;
@@ -341,6 +348,17 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
           type: blockType,
           id,
           name: text(block.name),
+          diagnostic:
+            Number.isSafeInteger(index) &&
+            index >= 0 &&
+            ['tool_use', 'server_tool_use', 'mcp_tool_use'].includes(blockType)
+              ? {
+                  toolName:
+                    blockType === 'tool_use' && request.allowTools !== false
+                      ? request.tools.find((tool) => tool.name === block.name)?.name
+                      : undefined
+                }
+              : undefined,
           json: Object.keys(record(block.input)).length ? JSON.stringify(block.input) : '',
           text: text(block.text) ?? text(block.thinking) ?? '',
           signature: text(block.signature) ?? '',
@@ -416,8 +434,23 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
       } else if (type === 'content_block_delta') {
         const delta = record(event.delta);
         const block = blocks.get(index);
-        if (block === undefined) continue;
         const deltaType = text(delta.type);
+        if (deltaType === 'input_json_delta') {
+          const value = text(delta.partial_json);
+          if (!value) continue;
+          // Orphaned input counts for diagnostics but cannot advance generation
+          // or inherit the last call's identity.
+          request.onStreamActivity?.({
+            kind: 'toolInput',
+            call: block?.diagnostic,
+            blank: !value.trim()
+          });
+          if (!block) continue;
+          block.json += value;
+          yield observeModelStreamEvent({ type: 'output.delta' }, modelStreamEventObservedAt(raw));
+          continue;
+        }
+        if (block === undefined) continue;
         if (deltaType === 'text_delta') {
           const value = text(delta.text) ?? '';
           block.text += value;
@@ -442,17 +475,6 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
               'Anthropic returned an invalid thinking signature delta.'
             );
           block.signature += delta.signature;
-        } else if (deltaType === 'input_json_delta') {
-          const value = text(delta.partial_json) ?? '';
-          block.json += value;
-          if (value.length > 0) {
-            request.onStreamActivity?.('toolInputDeltas');
-            if (!value.trim()) request.onStreamActivity?.('blankToolInputDeltas');
-            yield observeModelStreamEvent(
-              { type: 'output.delta' },
-              modelStreamEventObservedAt(raw)
-            );
-          }
         } else if (deltaType === 'citations_delta') {
           const citation = record(delta.citation);
           const url = text(citation.url);

@@ -473,6 +473,9 @@ describe('session analyzer', () => {
           visibleIdleMs: 60_000,
           parsedEvents: 32,
           toolInputDeltas: 20,
+          toolName: 'code_exec',
+          consecutiveBlankToolInputDeltas: 12,
+          lastNonBlankToolInputIdleMs: 49900,
           lastVisibleType: 'PRIVATE_BODY',
           raw: 'PRIVATE_BODY'
         },
@@ -481,7 +484,15 @@ describe('session analyzer', () => {
     ]);
     const report = await analyzeSessionDirectory(directory);
     expect(report.timeline).toMatchObject([
-      { type: 'model.progress', visibleIdleMs: 60_000, parsedEvents: 32, toolInputDeltas: 20 }
+      {
+        type: 'model.progress',
+        visibleIdleMs: 60_000,
+        parsedEvents: 32,
+        toolInputDeltas: 20,
+        toolName: 'code_exec',
+        consecutiveBlankToolInputDeltas: 12,
+        lastNonBlankToolInputIdleMs: 49900
+      }
     ]);
     expect(report.executions[0].attemptCount).toBe(1);
     expect(JSON.stringify(report)).not.toContain('PRIVATE_BODY');

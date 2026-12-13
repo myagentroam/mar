@@ -1106,15 +1106,32 @@ describe('Responses retry boundaries', () => {
     }
   );
 
-  it.each([false, true])(
-    'reconnects once after five minutes of private generation, stalls again=%s',
-    async (stallsAgain) => {
-      const deltas = Array.from({ length: 4 }, () => ({
-        type: 'response.reasoning_text.delta',
-        item_id: 'private',
-        delta: 'x'
-      }));
-      const delays = deltas.map((_, index) => 30_000 + index * 60_000);
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true]
+  ] as const)(
+    'reconnects once after five minutes of private generation, stalls again=%s, tool input=%s',
+    async (stallsAgain, toolInput) => {
+      const deltas = toolInput
+        ? [
+            {
+              type: 'response.output_item.added',
+              item: { type: 'function_call', name: 'code_exec', id: 'private-id' }
+            },
+            ...['private body', ' ', '  ', '   '].map((delta) => ({
+              type: 'response.function_call_arguments.delta',
+              item_id: 'private-id',
+              delta
+            }))
+          ]
+        : Array.from({ length: 4 }, () => ({
+            type: 'response.reasoning_text.delta',
+            item_id: 'private',
+            delta: 'x'
+          }));
+      const delays = [30_000, 90_000, 150_000, 210_000];
+      if (toolInput) delays.unshift(0);
       const server = await startResponsesWebSocketServer([], {
         responsesByRequest: [
           completed('seed', 'Seed'),
@@ -1130,7 +1147,7 @@ describe('Responses retry boundaries', () => {
       const agent = await createMarAgent({
         mode: 'normal',
         host,
-        models: [configuration(server.baseUrl)]
+        models: [{ ...configuration(server.baseUrl), ...(toolInput ? { codeMode: true } : {}) }]
       });
       try {
         const session = await agent.createSession({
@@ -1182,10 +1199,18 @@ describe('Responses retry boundaries', () => {
             purpose: 'EXECUTION',
             attempt: stallsAgain ? 2 : 1,
             visibleIdleMs: 300_000,
-            parsedEvents: 4,
-            reasoningDeltas: 4,
+            parsedEvents: toolInput ? 5 : 4,
+            reasoningDeltas: toolInput ? 0 : 4,
             generationEvents: 4,
-            toolInputDeltas: 0
+            toolInputDeltas: toolInput ? 4 : 0,
+            ...(toolInput
+              ? {
+                  toolName: 'code_exec',
+                  blankToolInputDeltas: 3,
+                  consecutiveBlankToolInputDeltas: 3,
+                  lastNonBlankToolInputIdleMs: 270_000
+                }
+              : {})
           });
           expect(JSON.stringify(samples)).not.toContain('private');
           const failures = records.filter(
