@@ -5,7 +5,6 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
-import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarLink } from '@myagentroam/mar-ui/link';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
 import {
@@ -98,7 +97,6 @@ watch(
   },
   { flush: 'sync' }
 );
-const trust = ref(false);
 const documentationAvailable = useDocumentationAvailability();
 const packagePicker = ref<HTMLInputElement>();
 const packageHintId = useId();
@@ -267,7 +265,6 @@ function clearDraft(): void {
   draft.file = undefined;
   credentials.value = [];
   selectedTemplate.value = undefined;
-  trust.value = false;
   draft.enabled = true;
   draft.defaultEnabled = true;
   draft.config = {};
@@ -399,7 +396,7 @@ async function save(): Promise<void> {
       await service.upload(draft.file, { instanceId: updatingId.value });
       if (active()) {
         dialog.value = false;
-        showMessage(translate('marAgentModels.connectorUploaded'), 'success');
+        showMessage(translate('marAgentModels.connectorUpdated'), 'success');
       }
       if (!disposed) await load();
       return;
@@ -458,12 +455,7 @@ async function save(): Promise<void> {
     } else {
       await service.update(instance.id, {
         expectedRevision: instance.revision,
-        ...(template.custom
-          ? {
-              expectedVersion: template.version,
-              ...(instance.requiresTrust && trust.value ? { trustVersion: true } : {})
-            }
-          : {}),
+        ...(template.custom ? { expectedVersion: template.version } : {}),
         configVersion: template.configVersion,
         enabled: draft.enabled,
         defaultEnabled: draft.defaultEnabled,
@@ -547,7 +539,6 @@ const rows = computed(() =>
 function status(instance: ConnectorInstance) {
   if (instance.unavailable) return 'marAgentModels.connectorUnavailable';
   if (instance.pendingConfiguration) return 'marAgentModels.connectorPending';
-  if (instance.requiresTrust) return 'marAgentModels.connectorTrustNeeded';
   return 'marAgentModels.connectorSecretConfigured';
 }
 function closeDetails() {
@@ -815,9 +806,6 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.connectorDefaultEnabled')">
           <MarSwitch v-model="draft.defaultEnabled" :disabled="saving || !writable" />
         </MarFormItem>
-        <MarCheckbox v-if="editing?.requiresTrust" v-model="trust">{{
-          translate('marAgentModels.connectorTrust', { value0: selectedTemplate?.version ?? '' })
-        }}</MarCheckbox>
         <ConnectorConfigEditor
           v-if="configSchema"
           v-model="draft.config"

@@ -556,7 +556,7 @@ test('custom proxy choices stay masked and late reads cannot replace connector d
   await expect(dialog).not.toContainText(proxy);
 });
 
-test('ZIP upload refreshes the list; update keeps configuration and pins trust to the reviewed version', async ({
+test('ZIP upload refreshes the list; updates immediately retain the configuration and pin subsequent edits to the new version', async ({
   page
 }) => {
   const item = {
@@ -601,8 +601,7 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
     revision: 1,
     defaultEnabled: false,
     config: {},
-    configured: { authKey: false, proxy: false, socks5Url: false },
-    requiresTrust: false
+    configured: { authKey: false, proxy: false, socks5Url: false }
   };
   let uploaded = false;
   const releaseUpdate = Promise.withResolvers<void>();
@@ -623,7 +622,6 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
         expect(req.method()).toBe('PUT');
         await releaseUpdate.promise;
         item.version = '1.1.0';
-        instance.requiresTrust = true;
       } else expect(req.method()).toBe('POST');
       uploaded = true;
       return route.fulfill({ json: { upload: item } });
@@ -637,8 +635,7 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
       revision: instance.revision + 1,
       pendingConfiguration: false,
       // The credential named proxy binds authKey, not the public proxy field or socks5Url.
-      configured: { authKey: true, proxy: true, socks5Url: false },
-      requiresTrust: false
+      configured: { authKey: true, proxy: true, socks5Url: false }
     });
     return route.fulfill({ json: { instance } });
   });
@@ -723,7 +720,11 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
     releaseUpdate.resolve();
   }
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('Review new version')).toBeVisible();
+  await expect(page.getByRole('cell', { name: '1.1.0', exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Version published. Existing settings and enabled targets are unchanged.')
+  ).toBeVisible();
+  await expect(page.getByText('Review new version')).toHaveCount(0);
   await button('Edit').click();
   await expect(defaultSwitch).toBeChecked();
   await defaultSwitch.uncheck();
@@ -735,7 +736,7 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
   await expect(dialog.getByRole('alert').filter({ hasText: /required/i })).toBeVisible();
   expect(writes).toHaveLength(1);
   await profile.fill('production');
-  await page.getByRole('checkbox', { name: /I reviewed version 1.1.0/ }).check();
+  await expect(page.getByRole('checkbox', { name: /I reviewed version/ })).toHaveCount(0);
   await button('Save').click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(writes).toMatchObject([
@@ -744,8 +745,9 @@ test('ZIP upload refreshes the list; update keeps configuration and pins trust t
       defaultEnabled: true,
       config: { authKey: 'fixture', verbose: false, notify: true }
     },
-    { expectedVersion: '1.1.0', defaultEnabled: false, trustVersion: true }
+    { expectedVersion: '1.1.0', defaultEnabled: false }
   ]);
+  expect(writes[1]).not.toHaveProperty('trustVersion');
   expect(writes[1]).toHaveProperty('config', { verbose: true, notify: false, proxy: 'production' });
   await page.route('**/api/connectors/instances', (route) =>
     route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })

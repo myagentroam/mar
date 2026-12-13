@@ -149,7 +149,15 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     this.#publishModelResource = options.publishModelResource;
     this.#createAgent = options.createAgent ?? createAgent;
     this.#generateTitle = options.generateTitle ?? generateSessionTitle;
-    this.#createHost = options.createHost ?? ((input) => new LocalAgentHost(input));
+    this.#createHost =
+      options.createHost ??
+      (({ extensions, ...input }) => {
+        const host = new LocalAgentHost(input);
+        // Each hosted run owns a fresh Host. Only an execution binding supplies script
+        // handles to its child processes; static extensions only describe the catalog.
+        if (extensions) host.bindExecutionExtensions(extensions);
+        return host;
+      });
     this.#openCatalog = options.openCatalog ?? openAgentSessionCatalog;
     this.#now = options.now ?? Date.now;
     this.#onEvent = options.onEvent;

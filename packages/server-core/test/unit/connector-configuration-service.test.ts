@@ -424,7 +424,9 @@ describe('ConnectorConfigurationService', () => {
     });
     expect(access.canManageTarget).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(await service.selectForExecution(scope)).toMatchObject([{ instanceId: 'script-0' }]);
+    expect(await service.selectForExecution(scope)).toMatchObject([
+      { instanceId: 'script-0', legacyNodeScenes: ['RUN'] }
+    ]);
     expect(execute).toHaveBeenCalledTimes(2);
     expect(access.canUseInstance).toHaveBeenCalledTimes(128);
     expect(access.isPersonalTarget).toHaveBeenCalledTimes(2);
@@ -583,6 +585,70 @@ describe('ConnectorConfigurationService', () => {
     ).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
   });
 
+  it('keeps an existing ZIP credential bound to the published version after removing review', async () => {
+    const descriptor = {
+      id: 'custom-demo',
+      version: '1.1.0',
+      runtimeApiVersion: 1,
+      configVersion: 1
+    };
+    const upload = {
+      ...descriptor,
+      name: 'Demo',
+      manifestVersion: 1,
+      scenes: ['RUN'],
+      scripts: [{ name: 'demo', file: 'scripts/demo.sh', credentials: ['auth'] }],
+      credentials: { auth: { type: 'API_KEY', field: 'key' } },
+      configSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { key: { type: 'string', writeOnly: true, 'x-labelKey': 'key' } }
+      }
+    };
+    const { service } = setup({
+      instances: [
+        storedRow(
+          'demo',
+          { key: 'fixture' },
+          {
+            package_id: descriptor.id,
+            source_id: 'demo',
+            trusted: 0,
+            revision: 2,
+            manifest: upload,
+            descriptor: { ...descriptor, size: 5, contentHash: 'a'.repeat(64) }
+          }
+        )
+      ]
+    });
+    const request = {
+      ...scope,
+      scene: 'HOSTED' as const,
+      templateId: 'template',
+      conversationId: 'chat',
+      instanceId: 'demo',
+      bindingRevision: 1,
+      name: 'auth',
+      type: 'API_KEY' as const
+    };
+    await expect(
+      service.resolveCredentialBinding({ ...request, packageVersion: '1.1.0' })
+    ).resolves.toEqual({ type: 'API_KEY', value: 'fixture' });
+    await expect(
+      service.resolveCredentialBinding({ ...request, packageVersion: '1.0.0' })
+    ).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+    // Previous Nodes reject these custom manifests even if the requested execution is RUN.
+    for (const scenes of [
+      ['RUN', 'HOSTED'],
+      ['RUN', 'PLAN']
+    ]) {
+      upload.scenes = scenes;
+      expect(await service.selectForExecution(scope)).toMatchObject([
+        { instanceId: 'demo', legacyNodeScenes: [] }
+      ]);
+    }
+  });
+
   it('does not use a Codex management scope check for runtime binding revalidation', async () => {
     const credentials = {
       assertUserInScope: vi.fn(async () => undefined),
@@ -728,7 +794,7 @@ describe('ConnectorConfigurationService', () => {
             manifestVersion: 1,
             configVersion: 1,
             runtimeApiVersion: 1,
-            scenes: ['RUN']
+            scenes: index === 1 ? ['RUN', 'HOSTED'] : ['RUN']
           },
           descriptor: {
             id,
@@ -765,11 +831,21 @@ describe('ConnectorConfigurationService', () => {
       {
         name: 'Package gamma',
         sourceId: 'gamma',
-        syncStatus: 'NOT_DISTRIBUTED',
-        requiresTrust: true
+        syncStatus: 'PENDING'
       }
     ]);
+    expect(rows[2]).not.toHaveProperty('requiresTrust');
     expect(access.canManageInstance).not.toHaveBeenCalled();
+    expect(await service.selectForExecution(scope)).toMatchObject([
+      { instanceId: 'beta', legacyNodeScenes: ['RUN', 'HOSTED'] },
+      { instanceId: 'gamma', legacyNodeScenes: ['RUN'] }
+    ]);
+    // An existing RUN-only upload with the old pending flag is eligible without a new write.
+    for (const scene of ['RUN', 'PLAN', 'HOSTED'] as const) {
+      expect(
+        (await service.selectForExecution({ ...scope, scene })).map((c) => c.instanceId)
+      ).toEqual(['beta', 'gamma']);
+    }
     const setDefault = (expectedRevision: number, defaultEnabled: boolean) =>
       service.update(7, 'alpha', {
         expectedRevision,
@@ -793,7 +869,6 @@ describe('ConnectorConfigurationService', () => {
     // A second installation of the same source has its own runtime package ID.
     Object.assign(instances[2]!, {
       source_id: 'beta',
-      trusted: 1,
       owner_type: 'ORGANIZATION',
       owner_user_id: null,
       owner_organization_id: 15

@@ -29,7 +29,8 @@ const SANDBOX_CPU_SECONDS = 300;
 const SANDBOX_PROCESS_LIMIT = 64;
 const SANDBOX_OPEN_FILE_LIMIT = 256;
 const SANDBOX_FILE_SIZE_BYTES = 1024 * 1024 * 1024;
-const SAFE_ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
+// Leave space for the Host's namespace around a bounded extension identifier.
+const SAFE_ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,255}$/u;
 // Fontconfig and LibreOffice resolve required host configuration through absolute /etc paths
 // and /usr symlinks. Keep this allowlist read-only and never broaden it to the full /etc tree.
 const READ_ONLY_SYSTEM_CONFIGURATION_DIRECTORIES = ['/etc/fonts', '/etc/libreoffice'] as const;

@@ -76,6 +76,23 @@ describe('custom connector boundary', () => {
       content: Buffer.from(file[1]).toString('base64')
     });
   });
+  it.each([{ scenes: undefined }, { scenes: ['PLAN'] }, { scenes: ['RUN', 'HOSTED'] }])(
+    'accepts script configuration independently of legacy scenes: %j',
+    ({ scenes }) => {
+      const pkg = prepareUpload(
+        bundle({
+          scenes,
+          configSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { label: { type: 'string', 'x-labelKey': 'label' } }
+          }
+        }),
+        'custom-id'
+      );
+      expect(pkg.manifest.configSchema?.properties?.label).toBeDefined();
+    }
+  );
   it('indexes Skill resources without commands and validates explicit bindings', () => {
     const skill: [string, string] = ['skills/greet/SKILL.md', 'Use the greeting script.'];
     const upload = (fields: object) => prepareUpload(bundle(fields, [skill]), 'custom-id');
@@ -124,9 +141,9 @@ describe('custom connector boundary', () => {
   it.each([
     { entry: 'scripts/hello.sh' },
     { tools: ['exec'] },
-    { scenes: ['PLAN'] },
+    { scenes: ['UNKNOWN'] },
     { sourceId: 'spoofed' },
-    { scenes: ['RUN', 'HOSTED'], credentials: {} },
+    { scenes: ['RUN', 'RUN'] },
     { id: 'imagegen' },
     { id: 'speech-tools' },
     { scripts: [{ name: 'git', file: 'scripts/missing' }] },

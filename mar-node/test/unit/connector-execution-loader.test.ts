@@ -496,52 +496,66 @@ describe('ConnectorExecutionLoader', () => {
     }
   });
 
-  it('keeps custom public fields intact when a proxy is bound', async () => {
-    const item = await fixture(
-      {
-        ...baseManifest,
-        id: 'custom-example',
-        configSchema: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            hasSocks5Url: { type: 'string', 'x-labelKey': 'label' },
-            relay: { type: 'string', format: 'socks5-url', writeOnly: true, 'x-labelKey': 'relay' }
-          }
+  it.each(['RUN', 'PLAN', 'HOSTED'] as const)(
+    'binds script credentials and keeps public fields intact in %s even for older RUN manifests',
+    async (scene) => {
+      const item = await fixture(
+        {
+          ...baseManifest,
+          id: 'custom-example',
+          configSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              hasSocks5Url: { type: 'string', 'x-labelKey': 'label' },
+              relay: {
+                type: 'string',
+                format: 'socks5-url',
+                writeOnly: true,
+                'x-labelKey': 'relay'
+              }
+            }
+          },
+          credentials: { proxy: { type: 'SOCKS5_URL', field: 'relay' } },
+          scripts: [{ name: 'custom-run', file: 'scripts/run.sh', credentials: ['proxy'] }]
         },
-        credentials: { proxy: { type: 'SOCKS5_URL', field: 'relay' } },
-        scripts: [{ name: 'custom-run', file: 'scripts/run.sh', credentials: ['proxy'] }]
-      },
-      { 'scripts/run.sh': 'exit 0' }
-    );
-    const register = vi.fn(async () => ({
-      endpoint: 'http://127.0.0.1',
-      handle: 'handle',
-      release: vi.fn()
-    }));
-    try {
-      const execution = await loader({ register }).load(
-        [
-          {
-            ...prepared,
-            packageId: item.reference.package.id,
+        { 'scripts/run.sh': 'exit 0' }
+      );
+      const register = vi.fn(async () => ({
+        endpoint: 'http://127.0.0.1',
+        handle: 'handle',
+        release: vi.fn()
+      }));
+      try {
+        const execution = await loader({ register }).load(
+          [
+            {
+              ...prepared,
+              packageId: item.reference.package.id,
+              scenes: [scene],
+              config: { hasSocks5Url: 'user setting' },
+              credentialBindings: { proxy: { type: 'SOCKS5_URL', ticket: 'fixture' } }
+            }
+          ],
+          { ...context(item.reference), scene }
+        );
+        expect(execution.environment).toMatchObject({
+          NODE_CONNECTOR_CUSTOM_RUN_HANDLE: 'handle',
+          NODE_CONNECTOR_ENDPOINT: 'http://127.0.0.1'
+        });
+        await execution.dispose();
+        expect((await register.mock.results[0]!.value).release).toHaveBeenCalledOnce();
+        expect(register).toHaveBeenCalledWith(
+          expect.objectContaining({
             config: { hasSocks5Url: 'user setting' },
-            credentialBindings: { proxy: { type: 'SOCKS5_URL', ticket: 'fixture' } }
-          }
-        ],
-        context(item.reference)
-      );
-      await execution.dispose();
-      expect(register).toHaveBeenCalledWith(
-        expect.objectContaining({
-          config: { hasSocks5Url: 'user setting' },
-          allowedNames: ['proxy']
-        })
-      );
-    } finally {
-      await rm(item.root, { recursive: true, force: true });
+            allowedNames: ['proxy']
+          })
+        );
+      } finally {
+        await rm(item.root, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   it('needs no handle for a script whose only optional credential is unset', async () => {
     const item = await fixture(
@@ -648,25 +662,26 @@ describe('ConnectorExecutionLoader', () => {
     }
   });
 
-  it('rejects Plan/Hosted script activation and does not classify cancellation as isolated failure', async () => {
-    const scriptManifest: ConnectorManifest = {
-      ...baseManifest,
-      scenes: ['RUN', 'PLAN'],
-      scripts: [{ name: 'not-for-plan', file: 'script.sh', credentials: [] }]
-    };
-    const scriptFixture = await fixture(scriptManifest, { 'script.sh': 'true\n' });
+  it('allows Plan scripts without widening the prepared execution scope', async () => {
+    const item = await fixture(
+      { ...baseManifest, scripts: [{ name: 'demo', file: 'script.sh', credentials: [] }] },
+      { 'script.sh': 'true\n' }
+    );
     try {
+      const selection = { ...prepared, scenes: ['RUN', 'PLAN'] as PreparedConnector['scenes'] };
+      const plan = await loader().load([selection], { ...context(item.reference), scene: 'PLAN' });
+      expect(plan.diagnostics).toEqual([]);
+      await plan.dispose();
       await expect(
-        loader().load([{ ...prepared, scenes: ['RUN', 'PLAN'] }], {
-          ...context(scriptFixture.reference),
-          scene: 'PLAN'
-        })
+        loader().load([selection], { ...context(item.reference), scene: 'HOSTED' })
       ).rejects.toThrow('CONNECTOR_VERSION_UNAVAILABLE');
-      expect(scriptFixture.release).toHaveBeenCalledOnce();
+      expect(item.release).toHaveBeenCalledTimes(2);
     } finally {
-      await rm(scriptFixture.root, { recursive: true, force: true });
+      await rm(item.root, { recursive: true, force: true });
     }
+  });
 
+  it('does not classify cancellation as isolated failure', async () => {
     const controller = new AbortController();
     const cancelKey = `__connectorCancelled_${Date.now()}`;
     const cancelFixture = await fixture(

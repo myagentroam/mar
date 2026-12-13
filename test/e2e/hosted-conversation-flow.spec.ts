@@ -605,12 +605,33 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
 
     await writeFile(join(knowledge, 'guide.md'), 'template version two\n');
     await writeFile(join(workspace, 'AGENTS.template.md'), 'Use template version two.\n');
+    // A shared script connector needs its own grant in addition to template access.
+    const { instance: speech } = await writeJson<{ instance: { id: string } }>(
+      admin,
+      'POST',
+      '/api/connectors/instances',
+      {
+        packageId: 'speech-tools',
+        configVersion: 1,
+        enabled: true,
+        defaultEnabled: true,
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: rootOrganizationId },
+        config: { asrApiKey: 'hosted-asr-fixture', ttsApiKey: 'hosted-tts-fixture', voice: 'cedar' }
+      },
+      201
+    );
+    await resources.createGrant(adminUserId, 'CONNECTOR', speech.id, null, {
+      targetType: 'USER',
+      targetUserId: adminUserId
+    });
     const updatedTemplate = await writeJson<{ draft: { revision: number } }>(
       admin,
       'PUT',
       `/api/admin/conversation-templates/${templateId}`,
       {
         ...draft,
+        connectorIds: [instance.id, speech.id],
+        networkMode: 'UNRESTRICTED',
         draftRevision: createdTemplate.draft.revision
       }
     );
@@ -645,6 +666,9 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         JSON.stringify(snapshot).includes('Second hosted reply')
     );
     expect(upgradedSnapshot.conversation.status).toBe('ACTIVE');
+    const upgradedRequests = JSON.stringify(modelRequests.slice(requestsAfterImageCopy));
+    expect(upgradedRequests).toContain('cr-speech-tools-tts');
+    expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
       .flatMap((turn) => turn.items)
       .find(
@@ -759,7 +783,10 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         JSON.stringify(snapshot).includes('Recovered member reply')
     );
     expect(recoveredMember.conversation.status).toBe('ACTIVE');
-    // The same version cannot grant the author's personal connector to another user.
+    // Template membership does not grant either the shared script or the personal connector.
+    expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
+      'cr-speech-tools-tts'
+    );
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
       'contact the Node administrator'
     );

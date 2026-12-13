@@ -673,6 +673,7 @@ describe('Server MAR Agent runtime model service', () => {
   it('budgets the signed connector payload as a whole and continues after an oversized package', async () => {
     const selections = [17, 9, 9, 1].map((size, index) => ({
       packageId: `custom-${index}`,
+      legacyNodeScenes: ['RUN', 'HOSTED'] as const,
       version: '1.0.0',
       configVersion: 1,
       instanceId: `instance-${index}`,
@@ -680,7 +681,6 @@ describe('Server MAR Agent runtime model service', () => {
       config: Object.fromEntries(
         Array.from({ length: size }, (_, n) => [`field${n}`, 'x'.repeat(16384)])
       ),
-      scenes: ['RUN', 'HOSTED'] as const,
       bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
     }));
     const packages = selections.map((s) => ({
@@ -714,7 +714,9 @@ describe('Server MAR Agent runtime model service', () => {
         httpVersions: ['1.1']
       }),
       nodeCapabilities: () =>
-        ({ connectors: { apiVersion: 1, packages } }) as unknown as NodeCapabilities,
+        ({
+          connectors: { apiVersion: 1, unifiedExecution: true, packages }
+        }) as unknown as NodeCapabilities,
       onConnectorBudgetExceeded: omitted
     });
     const output = await service.prepare({
@@ -759,9 +761,14 @@ describe('Server MAR Agent runtime model service', () => {
       configVersion: 1,
       instanceId: 'instance-1',
       bindingRevision: 4,
+      legacyNodeScenes: ['RUN'] as const,
       config: { modelId: 'gpt-transcribe' },
-      scenes: ['RUN'] as const,
       bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
+    };
+    let capabilities: NonNullable<NodeCapabilities['connectors']> = {
+      apiVersion: 1,
+      unifiedExecution: true,
+      packages: [descriptor]
     };
     const issueStatic = vi.fn(async () => 'signed-static-ticket');
     const service = new MarAgentRuntimeModelService({
@@ -787,7 +794,7 @@ describe('Server MAR Agent runtime model service', () => {
       }),
       nodeCapabilities: () =>
         ({
-          connectors: { apiVersion: 1, packages: [descriptor] }
+          connectors: capabilities
         }) as unknown as NodeCapabilities,
       id: () => 'runtime-scope'
     });
@@ -807,10 +814,37 @@ describe('Server MAR Agent runtime model service', () => {
         instanceId: 'instance-1',
         bindingRevision: 4,
         config: { modelId: 'gpt-transcribe' },
-        scenes: ['RUN'],
+        scenes: ['RUN', 'PLAN'],
         credentialBindings: { apiKey: { type: 'API_KEY', ticket: 'signed-static-ticket' } }
       }
     ]);
+    expect(issueStatic).toHaveBeenCalledOnce();
+    const target = {
+      userId: 7,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      selectedModelId: 'main'
+    };
+    const plan = await service.prepare({ ...target, scene: 'PLAN' });
+    expect(plan.connectors?.[0]).toMatchObject({
+      instanceId: selection.instanceId,
+      scenes: ['PLAN']
+    });
+    expect(issueStatic).toHaveBeenNthCalledWith(2, expect.objectContaining({ scene: 'PLAN' }));
+    const hosted = await service.prepare({
+      ...target,
+      scene: 'HOSTED',
+      templateId: 'tpl',
+      conversationId: 'chat',
+      connectorIds: [selection.instanceId]
+    });
+    expect(hosted.connectors?.[0]).toMatchObject({
+      instanceId: selection.instanceId,
+      scenes: ['HOSTED']
+    });
+    expect(issueStatic).toHaveBeenCalledWith(
+      expect.objectContaining({ scene: 'HOSTED', templateId: 'tpl', conversationId: 'chat' })
+    );
     expect(result.models[0]).not.toHaveProperty('connectors');
     expect(result.models[0]).not.toHaveProperty('imageGeneration');
     expect(issueStatic).toHaveBeenCalledWith({
@@ -827,6 +861,24 @@ describe('Server MAR Agent runtime model service', () => {
       scene: 'RUN'
     });
 
+    // A previous Node reports the same API version, but rejects Plan and hosted script
+    // bindings before activating any package. Never issue unsupported tickets to it.
+    capabilities = { apiVersion: 1, packages: [descriptor] };
+    expect((await service.prepare({ ...target, scene: 'PLAN' })).connectors).toBeUndefined();
+    expect(
+      (
+        await service.prepare({
+          ...target,
+          scene: 'HOSTED',
+          templateId: 'tpl',
+          conversationId: 'chat',
+          connectorIds: [selection.instanceId]
+        })
+      ).connectors
+    ).toBeUndefined();
+    expect(issueStatic).toHaveBeenCalledTimes(3);
+    expect((await service.prepare(target)).connectors?.[0]?.scenes).toEqual(['RUN']);
+    expect(issueStatic).toHaveBeenCalledTimes(4);
     const pendingService = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [
@@ -854,7 +906,7 @@ describe('Server MAR Agent runtime model service', () => {
     await expect(
       pendingService.prepare({ userId: 7, nodeId: 'node-1', workspaceId: 'workspace-1' })
     ).resolves.not.toHaveProperty('connectors');
-    expect(issueStatic).toHaveBeenCalledOnce();
+    expect(issueStatic).toHaveBeenCalledTimes(4);
   });
 
   it('preserves explicit model-level runtime capabilities', async () => {

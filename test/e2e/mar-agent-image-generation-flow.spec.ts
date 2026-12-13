@@ -455,7 +455,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       await expectRunReleased(app, admin.headers.cookie, nodeId, diagnosis.json().run.id);
       expect(modelServer.toolResult()).toBe('details delivered');
       expect(imageRequests).toHaveLength(2);
-      if (provider === 'API_KEY' && process.platform === 'linux') {
+      if (process.platform === 'linux') {
         voice = await startVoiceUpstream(workspacePath);
         const created = await app.inject({
           method: 'POST',
@@ -482,7 +482,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
           revision: item.revision,
           proxies: { socks5Url: voice.proxy.url }
         });
-        const runVoice = async (phase: 'synthesize' | 'disabled') => {
+        const runVoice = async (phase: 'synthesize' | 'list' | 'disabled') => {
           modelServer.voicePhase = phase;
           const message = await app.inject({
             method: 'POST',
@@ -496,17 +496,25 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
               content:
                 phase === 'synthesize'
                   ? 'Load all three Speech Tools skills. Transcribe source.wav and synthesize the transcript.'
-                  : 'Check that the voice connector is disabled.'
+                  : phase === 'list'
+                    ? 'List the available speech voices without generating audio.'
+                    : 'Check that the voice connector is disabled.'
             }
           });
           expect(message.statusCode, message.body).toBe(202);
           await expectRunReleased(app, admin.headers.cookie, nodeId, message.json().run.id);
           expect(modelServer.toolResult()).toContain('voice-ok-' + phase);
-          if (phase === 'synthesize') {
+          if (phase !== 'disabled') {
             expect(modelServer.toolResult()).toContain('defaultVoice');
             expect(modelServer.toolResult()).toContain('cedar');
           }
         };
+        if (provider === 'CODEX_OAUTH') {
+          // This session started with /plan. Listing voices reads settings without writing files.
+          await runVoice('list');
+          expect(voice.calls).toEqual([]);
+          return;
+        }
         await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
         await runVoice('synthesize');
         expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
@@ -567,7 +575,7 @@ class ImageToolAnthropicServer {
   #sawImageSkillGuidance = false;
   #toolResult = '';
   #sequence = 0;
-  voicePhase?: 'synthesize' | 'disabled';
+  voicePhase?: 'synthesize' | 'list' | 'disabled';
   constructor(private readonly prefix: string) {}
 
   async listen(): Promise<string> {
@@ -609,7 +617,7 @@ class ImageToolAnthropicServer {
       const body = JSON.parse(await readRequest(request)) as AnthropicRequest;
       if (this.voicePhase) {
         const phase = this.voicePhase;
-        if (phase === 'synthesize' && toolResult(body.messages, 'load-asr') === undefined) {
+        if (phase !== 'disabled' && toolResult(body.messages, 'load-asr') === undefined) {
           const catalog = JSON.stringify(body.messages);
           if (
             !catalog.includes('Skill cr-speech-tools-asr:') ||
@@ -619,7 +627,7 @@ class ImageToolAnthropicServer {
             return sendText(response, this.#nextId(), this.#toolResult);
           }
         }
-        if (phase === 'synthesize')
+        if (phase !== 'disabled')
           for (const kind of ['asr', 'tts', 'audio-processing']) {
             const id = 'load-' + kind;
             const result = toolResult(body.messages, id);
@@ -654,6 +662,8 @@ class ImageToolAnthropicServer {
               `${tts} --input transcript.txt --output out.wav`,
               `${tts} --list-voices`
             );
+          } else if (phase === 'list') {
+            checks.push(`${voiceScript(body.messages, 'tts')} --list-voices`);
           } else {
             checks.push(
               'test -z "$NODE_CONNECTOR_ENDPOINT" && test -z "$NODE_CONNECTOR_MAR_VOICE_ASR_HANDLE" && test -z "$NODE_CONNECTOR_MAR_VOICE_TTS_HANDLE"'
@@ -1097,7 +1107,7 @@ async function seedPreviousImageInstallation(url: string) {
   }
 }
 
-test('user API key connector CRUD preserves configuration across ZIP releases and installs only trusted code', async () => {
+test('user API key connector CRUD preserves configuration and distributes compatible ZIP releases without another confirmation', async () => {
   test.setTimeout(240000);
   const db = resolvePlaywrightTestDatabase(`${requiredEnvironment('MAR_TEST_RUN_ID')}-zip`);
   const directory = await mkdtemp(join(tmpdir(), 'mar-upload-'));
@@ -1229,7 +1239,6 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
         id === 'hosted-zip'
           ? {
               ...manifest,
-              scenes: ['RUN', 'HOSTED'],
               credentials: undefined,
               configSchema: undefined,
               scripts: [{ name: id, file: script, credentials: [] }]
@@ -1313,7 +1322,6 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       ).statusCode
     ).toBe(200);
     expect((await app.inject({ url: publicOnly, headers: bearer })).json().instance).toMatchObject({
-      requiresTrust: false,
       revision: 2,
       config: { label: 'public' }
     });
@@ -1399,9 +1407,9 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       enabled: true,
       revision: 2,
       config: { label: 'keep' },
-      configured: { auth: true },
-      requiresTrust: true
+      configured: { auth: true }
     });
+    expect(detail.json().instance).not.toHaveProperty('requiresTrust');
     const stale = await app.inject({
       method: 'PATCH',
       url: resource,
@@ -1409,19 +1417,10 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       payload: { ...update, expectedRevision: 2 }
     });
     expect(stale.statusCode).toBe(409);
-    const trust = {
-      configVersion: 1,
-      expectedVersion: '1.1.0',
-      expectedRevision: 2,
-      trustVersion: true
-    };
-    expect(
-      (await app.inject({ method: 'PATCH', url: resource, headers: bearer, payload: trust }))
-        .statusCode
-    ).toBe(403);
-    expect(
-      (await app.inject({ method: 'PATCH', url: resource, headers, payload: trust })).statusCode
-    ).toBe(200);
+    // A pending flag left by an older server must not block the installed release.
+    await pool.execute('UPDATE connector_uploads SET trusted=0 WHERE instance_id=?', [
+      first.instanceId
+    ]);
     const sync = (
       node as unknown as {
         connectorSync: import('../../mar-node/src/connectors/sync.js').ConnectorSyncService;
@@ -1552,14 +1551,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     await publisher.publish(1, await archive('world', '1.2.0'), second.instanceId);
     expect(await configuration.getInstance(1, second.instanceId)).toMatchObject({
       defaultEnabled: true,
-      requiresTrust: true
-    });
-    await distributed(nodeId, second.packageId, '1.2.0', false);
-    await configuration.update(1, second.instanceId, {
-      expectedRevision: 3,
-      expectedVersion: '1.2.0',
-      configVersion: 1,
-      trustVersion: true
+      revision: 3
     });
     await distributed(nodeId, second.packageId, '1.2.0', true);
     const off = await configuration.putOverride(
@@ -1599,7 +1591,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
       syncStatus: 'NOT_DISTRIBUTED'
     });
     await configuration.update(1, second.instanceId, {
-      expectedRevision: 4,
+      expectedRevision: 3,
       expectedVersion: '1.2.0',
       configVersion: 1,
       enabled: false
@@ -1698,8 +1690,6 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
     );
     expect((await publisher.publish(1, teamV2, teamId)).instanceId).toBe(teamId);
     expect(await resources.canUseConnector(2, teamId, owner)).toBe(true);
-    await distributed(otherNode, team.packageId, '1.1.0', false);
-    await configuration.update(1, teamId, trust);
     await distributed(otherNode, team.packageId, '1.1.0', true);
     await grants.removeGrant(1, grant);
     expect(await resources.canUseConnector(2, teamId, owner)).toBe(false);
@@ -1722,7 +1712,7 @@ test('user API key connector CRUD preserves configuration across ZIP releases an
           method: 'DELETE',
           url: resource,
           headers: bearer,
-          payload: { expectedRevision: 3 }
+          payload: { expectedRevision: 2 }
         })
       ).statusCode
     ).toBe(200);

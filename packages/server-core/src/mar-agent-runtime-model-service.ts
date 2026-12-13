@@ -204,16 +204,18 @@ export class MarAgentRuntimeModelService {
       ...(context.conversationId === undefined ? {} : { conversationId: context.conversationId }),
       ...(context.templateId === undefined ? {} : { templateId: context.templateId })
     });
+    // Plan may be selected locally after workspace preparation. Never mix workspace
+    // grants with a conversation grant, even on a Node supporting all modes.
+    const scope: ConnectorScene[] = context.scene === 'RUN' ? ['RUN', 'PLAN'] : [context.scene];
     const result: PreparedConnector[] = [];
     let bytes = 2; // Array brackets; measure each signed entry once, including the comma.
     for (const selection of selections) {
-      if (
-        (context.scene === 'HOSTED' &&
-          (!context.connectorIds?.includes(selection.instanceId) ||
-            !selection.scenes.includes('HOSTED'))) ||
-        (context.scene === 'PLAN' && selection.packageId !== 'imagegen')
-      )
+      if (context.scene === 'HOSTED' && !context.connectorIds?.includes(selection.instanceId))
         continue;
+      const scenes = nodeCapabilities?.connectors?.unifiedExecution
+        ? scope
+        : scope.filter((scene) => selection.legacyNodeScenes.includes(scene));
+      if (!scenes.includes(context.scene)) continue;
       const descriptor =
         selection.descriptor ??
         this.#packages.find(
@@ -282,7 +284,7 @@ export class MarAgentRuntimeModelService {
           instanceId: selection.instanceId,
           bindingRevision: selection.bindingRevision,
           config: { ...selection.config },
-          scenes: [...selection.scenes],
+          scenes,
           ...(Object.keys(credentialBindings).length === 0 ? {} : { credentialBindings })
         };
         const size = Buffer.byteLength(JSON.stringify(entry)) + (result.length ? 1 : 0);

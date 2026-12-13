@@ -59,17 +59,26 @@ it.skipIf(process.platform !== 'linux')(
       mounts: [{ source, destination: '/project', access: 'READ_ONLY' as const }],
       workingDirectory: { kind: 'REQUEST' as const }
     };
+    // Explicit names may contain an application prefix and suffix around a 128-byte identifier.
+    const scopedKey = 'SCOPED_PREFIX_' + 'A'.repeat(128) + '_HANDLE';
     const spec = await compileBubblewrapPolicy({ profile }, backend, {
       command: '/bin/true',
       cwd: join(source, 'sub'),
-      environment: { SAFE: 'yes', PATH: 'host-secret', HIDDEN: 'host-secret' },
-      environmentKeys: ['SAFE', 'PATH'],
+      environment: {
+        SAFE: 'yes',
+        PATH: 'host-secret',
+        HIDDEN: 'host-secret',
+        [scopedKey]: 'scoped'
+      },
+      environmentKeys: ['SAFE', 'PATH', scopedKey],
       detached: true
     });
     expect(spec.arguments).toContain('--unshare-net');
     expect(spec.arguments).toContainEqual('/project/sub');
     expect(spec.arguments).toContainEqual(source);
     expect(spec.arguments).toContainEqual('yes');
+    expect(spec.arguments).toContain(scopedKey);
+    expect(spec.arguments).toContain('scoped');
     expect(spec.arguments).not.toContain('host-secret');
     await expect(
       compileBubblewrapPolicy(

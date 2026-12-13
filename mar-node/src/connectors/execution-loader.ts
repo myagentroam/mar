@@ -142,12 +142,6 @@ export class ConnectorExecutionLoader {
       const conflicts = new Set<string>();
       for (const { manifest, prepared: selection, reference } of active) {
         validateManifest(manifest, selection, reference);
-        if (
-          context.scene !== 'RUN' &&
-          manifest.scripts?.length &&
-          (context.scene !== 'HOSTED' || manifest.credentials || manifest.configSchema)
-        )
-          throw connectorError('CONNECTOR_VERSION_UNAVAILABLE');
         validateConnectorConfiguration(manifest, selection);
         const claims = [
           'connector:' + (selection.sourceId ?? manifest.id),
@@ -278,7 +272,6 @@ export class ConnectorExecutionLoader {
           for (const script of manifest.scripts ?? []) {
             // The Skill invokes its own file. The host supplies only execution-scoped bindings.
             resolvePackageFile(reference.directory, script.file);
-            if (hosted) continue;
             const allowedNames = script.credentials.filter((name) => {
               const credential = manifest.credentials?.[name];
               return (
@@ -393,11 +386,7 @@ function resolveActiveConnectors(
   return prepared.map((selection) => {
     if (!selection.scenes.includes(scene)) throw connectorError('CONNECTOR_VERSION_UNAVAILABLE');
     const reference = refs.get(`${selection.packageId}\0${selection.version}`);
-    if (
-      reference === undefined ||
-      !reference.manifest.scenes.includes(scene) ||
-      reference.package.configVersion !== selection.configVersion
-    )
+    if (reference === undefined || reference.package.configVersion !== selection.configVersion)
       throw connectorError('CONNECTOR_VERSION_UNAVAILABLE');
     return { prepared: selection, manifest: reference.manifest, reference };
   });
@@ -413,8 +402,6 @@ function validateManifest(
     manifest.id.startsWith('custom-') &&
     (manifest.entry ||
       manifest.tools?.length ||
-      manifest.scenes.includes('PLAN') ||
-      (manifest.scenes.includes('HOSTED') && (!!manifest.configSchema || !!manifest.credentials)) ||
       Object.values(manifest.credentials ?? {}).some((c) => c.type === 'CODEX_OAUTH'))
   )
     throw connectorError('CONNECTOR_MANIFEST_INVALID');

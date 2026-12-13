@@ -85,6 +85,7 @@ export const modelManagementEnUS = {
     connectorPackage: 'Connector package',
     connectorChoose: 'Choose file',
     connectorUpdate: 'Update version',
+    connectorUpdated: 'Version published. Existing settings and enabled targets are unchanged.',
     connectorUploaded:
       'Package published. Review its configuration and enable it on the intended target.',
     connectorUploadHint: 'ZIP files only, up to 10 MiB.',
@@ -94,9 +95,6 @@ export const modelManagementEnUS = {
       'The version changed after installation. Review the current version before editing.',
     connectorVersion: 'Version',
     connectorPending: 'Needs configuration',
-    connectorTrust:
-      'I reviewed version {value0} and trust it to use the saved configuration and enabled targets.',
-    connectorTrustNeeded: 'Review new version',
     connectorUnavailable: 'Unavailable',
     connectorShadowed: 'Shadowed',
     connectorObjectId: 'Object ID',

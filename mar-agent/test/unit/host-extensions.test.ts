@@ -179,7 +179,12 @@ it('scopes process credentials to the originating execution without exposing the
     workspace: paths.workspace,
     processExecutor: {
       spawn: async (request) => {
-        observed.push(request.environment['EXECUTION_TEST_TOKEN']);
+        // An executor with an explicit allowlist must see the scoped value but not the host environment.
+        const token = request.environment['EXECUTION_TEST_TOKEN'];
+        expect(request.environmentKeys).toEqual(
+          token === undefined ? [] : ['EXECUTION_TEST_TOKEN']
+        );
+        observed.push(token);
         return directLocalProcessExecutor.spawn(request);
       }
     }

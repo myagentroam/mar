@@ -1,6 +1,7 @@
 import { lockMysqlUsers } from './mysql-reference-store.js';
 import {
   connectorManifestSchema,
+  connectorSceneSchema,
   connectorPackageSchema,
   modelSocks5UrlSchema,
   type ConnectorPackage
@@ -43,8 +44,8 @@ export interface ConnectorSelection {
   readonly instanceId: string;
   readonly bindingRevision: number;
   readonly config: Readonly<Record<string, string | boolean>>;
-  readonly scenes: readonly ConnectorScene[];
   readonly bindings: readonly ConnectorBindingSelection[];
+  readonly legacyNodeScenes: readonly ConnectorScene[];
 }
 
 export interface ConnectorExecutionScope extends ConnectorTarget {
@@ -119,7 +120,6 @@ interface StoredConnector extends ConnectorInstance {
     sourceId: string;
     manifest: ConnectorManifest;
     descriptor: ConnectorPackage;
-    trusted: boolean;
   };
   readonly name: string;
   readonly bindingRevision: number;
@@ -293,14 +293,8 @@ export class ConnectorConfigurationService {
       const manifest = this.#requiredManifest(current);
       if (input.configVersion !== manifest.configVersion)
         throw new Error('CONNECTOR_CONFIG_INVALID');
-      if (current.upload) {
-        if (input.expectedVersion !== manifest.version)
-          throw new Error('CONNECTOR_REVISION_CONFLICT');
-        if (input.trustVersion)
-          await connection.execute('UPDATE connector_uploads SET trusted=1 WHERE instance_id=?', [
-            instanceId
-          ]);
-      }
+      if (current.upload && input.expectedVersion !== manifest.version)
+        throw new Error('CONNECTOR_REVISION_CONFLICT');
       const config =
         input.config === undefined && !current.upload
           ? current.config
@@ -335,9 +329,6 @@ export class ConnectorConfigurationService {
       );
       updated = {
         ...current,
-        ...(current.upload && input.trustVersion
-          ? { upload: { ...current.upload, trusted: true } }
-          : {}),
         packageId: manifest.id,
         configVersion: manifest.configVersion,
         config,
@@ -402,7 +393,7 @@ export class ConnectorConfigurationService {
 
   async getOverrides(actorUserId: number, target: ConnectorTarget): Promise<ConnectorOverride[]> {
     if (!(await this.options.access.canManageTarget(actorUserId, target))) return [];
-    const { visible, shadowed } = await this.#sources(actorUserId, target);
+    const { visible, shadowed } = await this.#sources(actorUserId, target, 'overrides');
     return visible.map(({ item, override, nodeOverride }) =>
       this.#overrideProjection(item, target, override, nodeOverride, shadowed.has(item.id))
     );
@@ -468,7 +459,7 @@ export class ConnectorConfigurationService {
       }
       // Read our own write before releasing the lock. The receipt must describe this revision,
       // including competition from other authorized owners, not a later writer's override.
-      const { visible, shadowed } = await this.#sources(actorUserId, target, undefined, {
+      const { visible, shadowed } = await this.#sources(actorUserId, target, 'overrides', {
         connection,
         admitted: locked
       });
@@ -496,7 +487,7 @@ export class ConnectorConfigurationService {
   async #sources(
     userId: number,
     target: ConnectorTarget | undefined,
-    scene?: ConnectorScene,
+    purpose: 'overrides' | 'execution',
     write?: OverrideWrite
   ) {
     const visible: Array<{
@@ -506,12 +497,17 @@ export class ConnectorConfigurationService {
     }> = [];
     const candidates: Array<{ item: StoredConnector; specificity: number }> = [];
     let personalTarget = write?.admitted.ownership.ownerType === 'PERSONAL' ? true : undefined;
-    for (const stored of await this.#storedForUser(userId, scene !== undefined, target, write)) {
+    for (const stored of await this.#storedForUser(
+      userId,
+      purpose === 'execution',
+      target,
+      write
+    )) {
       const admitted = write?.admitted.id === stored.id;
       const item = admitted ? write.admitted : stored;
-      if (scene !== undefined && !item.enabled) continue;
+      if (purpose === 'execution' && !item.enabled) continue;
       const manifest = this.#findManifest(item);
-      if (!manifest || (scene !== undefined && !manifest.scenes.includes(scene))) continue;
+      if (!manifest) continue;
       if (!admitted && !(await this.options.access.canUseInstance(userId, item.id, item.ownership)))
         continue;
       const personal = item.ownership.ownerType === 'PERSONAL';
@@ -525,13 +521,13 @@ export class ConnectorConfigurationService {
       if (defaultsOnly && (item.upload || manifest.scripts?.length)) continue;
       const workspaceOverride = defaultsOnly ? null : stored.workspaceOverride;
       const nodeOverride = defaultsOnly ? null : stored.nodeOverride;
-      if (scene === undefined && !defaultsOnly)
+      if (purpose === 'overrides' && !defaultsOnly)
         visible.push({
           item,
           override: target?.workspaceId ? workspaceOverride : nodeOverride,
           nodeOverride
         });
-      if (!item.enabled || item.upload?.trusted === false) continue;
+      if (!item.enabled) continue;
       const chosen = resolveRequestedEnabled(
         item.defaultEnabled,
         workspaceOverride,
@@ -544,7 +540,7 @@ export class ConnectorConfigurationService {
   }
 
   async selectForExecution(scope: ConnectorExecutionScope): Promise<ConnectorSelection[]> {
-    const { winners } = await this.#sources(scope.userId, scope, scope.scene);
+    const { winners } = await this.#sources(scope.userId, scope, 'execution');
     const selected: ConnectorSelection[] = [];
     for (const item of winners) {
       const packageId = item.packageId;
@@ -578,8 +574,8 @@ export class ConnectorConfigurationService {
         instanceId: item.id,
         bindingRevision: item.bindingRevision,
         config,
-        scenes: manifest.scenes,
-        bindings: this.#bindings(manifest, item.config)
+        bindings: this.#bindings(manifest, item.config),
+        legacyNodeScenes: legacyNodeScenes(manifest, !!item.upload)
       });
     }
     return selected;
@@ -597,7 +593,7 @@ export class ConnectorConfigurationService {
   ): Promise<{ type: 'API_KEY' | 'SOCKS5_URL'; value: string }> {
     const item = await this.#authorizedCurrent(input);
     const manifest = this.#requiredManifest(item);
-    if (item.upload && (!item.upload.trusted || manifest.version !== input.packageVersion))
+    if (item.upload && manifest.version !== input.packageVersion)
       throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     const binding = manifest.credentials?.[input.name];
     if (
@@ -681,7 +677,6 @@ export class ConnectorConfigurationService {
       throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     await this.options.access.assertTargetAccess(input, item.id, item.ownership);
     const manifest = this.#requiredManifest(item);
-    if (!manifest.scenes.includes(input.scene)) throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     if (
       item.ownership.ownerType === 'PERSONAL' &&
       (item.upload || manifest.scripts?.length) &&
@@ -726,8 +721,7 @@ export class ConnectorConfigurationService {
       !!target.workspaceId
     );
     // A Node might already have this package for another workspace. This row describes this target only.
-    const notDistributed =
-      item.upload && (!item.enabled || !item.upload.trusted || !requested.effectiveEnabled);
+    const notDistributed = item.upload && (!item.enabled || !requested.effectiveEnabled);
     return {
       name: this.#requiredManifest(item).name,
       ...(item.upload ? { custom: true, sourceId: item.upload.sourceId } : {}),
@@ -738,7 +732,6 @@ export class ConnectorConfigurationService {
       mode: requested.mode,
       effectiveEnabled: requested.effectiveEnabled,
       source: requested.source,
-      ...(item.upload?.trusted === false ? { requiresTrust: true as const } : {}),
       ...(shadowed ? { shadowed: true as const } : {}),
       revision: override ? String(override.revision) : null,
       ...(notDistributed
@@ -782,7 +775,7 @@ export class ConnectorConfigurationService {
     const [rows] = await (write?.connection ?? this.database.raw).execute<RowDataPacket[]>(
       `SELECT m.id,m.name,m.owner_type,m.owner_user_id,m.owner_organization_id,m.package_id,m.config_version,m.config,
         m.enabled,m.default_enabled,m.revision,m.binding_revision,m.created_by,m.created_at,m.updated_at,
-        u.manifest,u.descriptor,u.trusted,u.source_id
+        u.manifest,u.descriptor,u.source_id
         ${target ? ',n.mode AS node_mode,n.revision AS node_revision' : ''}
         ${target?.workspaceId ? ',w.mode AS workspace_mode,w.revision AS workspace_revision' : ''}
        FROM mar_agent_image_models m LEFT JOIN connector_uploads u ON u.instance_id=m.id
@@ -811,7 +804,7 @@ export class ConnectorConfigurationService {
   ): Promise<StoredConnector | null> {
     const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT id,name,owner_type,owner_user_id,owner_organization_id,package_id,config_version,config,
-        enabled,default_enabled,revision,binding_revision,created_by,created_at,updated_at, u.manifest,u.descriptor,u.trusted,u.source_id
+        enabled,default_enabled,revision,binding_revision,created_by,created_at,updated_at, u.manifest,u.descriptor,u.source_id
        FROM mar_agent_image_models LEFT JOIN connector_uploads u ON u.instance_id=mar_agent_image_models.id WHERE id=?${lock ? ' FOR UPDATE' : ''}`,
       [id]
     );
@@ -860,9 +853,7 @@ export class ConnectorConfigurationService {
           typeof item.config[binding.field] === 'string' && item.config[binding.field] !== '';
       }
     return {
-      ...(item.upload
-        ? { requiresTrust: !item.upload.trusted, pendingConfiguration: item.revision === 1 }
-        : {}),
+      ...(item.upload ? { pendingConfiguration: item.revision === 1 } : {}),
       id: item.id,
       packageId: item.packageId,
       configVersion: item.configVersion,
@@ -966,6 +957,22 @@ function joinedOverride(row: RowDataPacket, level: 'node' | 'workspace'): Stored
   return mode == null ? null : { mode, revision: String(row[`${level}_revision`]) };
 }
 
+// Older v1 loaders reject the entire run during preflight, even for one incompatible
+// package. This projection is only for those Nodes, never for template or user access.
+function legacyNodeScenes(
+  manifest: ConnectorManifest,
+  uploaded: boolean
+): readonly ConnectorScene[] {
+  const configured = !!(manifest.configSchema || manifest.credentials);
+  if (
+    uploaded &&
+    (manifest.scenes.includes('PLAN') || (configured && manifest.scenes.includes('HOSTED')))
+  )
+    return [];
+  if (!manifest.scripts?.length) return manifest.scenes;
+  return manifest.scenes.filter((scene) => scene === 'RUN' || (scene === 'HOSTED' && !configured));
+}
+
 export function connectorTemplateFromManifest(manifest: ConnectorManifest): ConnectorTemplate {
   return {
     id: manifest.id,
@@ -974,7 +981,7 @@ export function connectorTemplateFromManifest(manifest: ConnectorManifest): Conn
     version: manifest.version,
     configVersion: manifest.configVersion,
     ...(manifest.configSchema ? { configSchema: manifest.configSchema } : {}),
-    scenes: manifest.scenes,
+    scenes: [...connectorSceneSchema.options],
     capabilities: [
       ...(manifest.setup || manifest.skills?.length ? ['SKILL' as const] : []),
       ...(manifest.tools?.length ? ['TOOL' as const] : []),
@@ -1016,8 +1023,7 @@ function parseStoredConnector(row: RowDataPacket): StoredConnector {
           upload: {
             sourceId: String(row['source_id']),
             manifest: connectorManifestSchema.parse(row['manifest']),
-            descriptor: connectorPackageSchema.parse(row['descriptor']),
-            trusted: Boolean(row['trusted'])
+            descriptor: connectorPackageSchema.parse(row['descriptor'])
           }
         }
       : {}),

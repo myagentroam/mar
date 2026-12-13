@@ -66,12 +66,8 @@ function packageTargets(community: boolean) {
   JOIN mar_agent_image_models m ON m.id=g.connector_id AND m.owner_type='ORGANIZATION'
   JOIN target_users t ON g.target_user_id=t.id OR g.target_organization_id IN
     (SELECT ancestor FROM lineage WHERE org=t.organization_id)
-  WHERE g.resource_type='CONNECTOR' AND (t.connector_ids IS NULL OR (
-    JSON_CONTAINS(t.connector_ids,JSON_QUOTE(m.id)) AND EXISTS (
-      SELECT 1 FROM connector_uploads u WHERE u.instance_id=m.id
-        AND JSON_CONTAINS(u.manifest,'"HOSTED"','$.scenes')
-    )
-  ))`;
+  WHERE g.resource_type='CONNECTOR' AND (t.connector_ids IS NULL OR
+    JSON_CONTAINS(t.connector_ids,JSON_QUOTE(m.id)))`;
 }
 
 /** EE supplies resource and target policies; Core owns configuration, inheritance and binding revisions. */
