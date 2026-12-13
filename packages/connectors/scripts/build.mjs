@@ -70,7 +70,6 @@ for (const directoryName of packages) {
     files.set(
       script.file,
       await connectorScriptBytes({
-        packageId: manifest.id,
         sourcePath: scriptSource,
         targetPath: script.file,
         cwd: sourceDirectory

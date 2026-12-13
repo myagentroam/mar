@@ -101,7 +101,6 @@ interface MarAgentHostedConversationRuntimeOptions {
   readonly invalidateWebSession?: (homeDirectory: string, sessionId?: string) => void;
   readonly modelFactory?: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly connectorLoader?: ConnectorExecutionLoader;
-  readonly connectorCommandNames?: readonly string[];
   readonly registerNativeImages?: (
     runId: string,
     roots: readonly string[],
@@ -138,7 +137,6 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
   readonly #active = new Map<string, ActiveExecution>();
   readonly #modelFactory: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly #connectorLoader: ConnectorExecutionLoader | undefined;
-  readonly #connectorCommandNames: readonly string[];
   readonly #registerNativeImages:
     | ((
         runId: string,
@@ -167,7 +165,6 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         }
       });
     this.#connectorLoader = options.connectorLoader;
-    this.#connectorCommandNames = options.connectorCommandNames ?? [];
   }
 
   async createSession(
@@ -551,9 +548,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
             const image = result.images?.length === 1 ? result.images[0] : undefined;
             if (image?.dataBase64 === undefined) throw new Error('MAR_AGENT_TOOL_OUTPUT_INVALID');
             return { mimeType: image.mimeType, data: Buffer.from(image.dataBase64, 'base64') };
-          },
-          commandEnvironment: { PATH: hostedEnvironment().PATH ?? '' },
-          reservedCommandNames: this.#connectorCommandNames
+          }
         });
       }
       const webAccess = 'webAccess' in input && input.webAccess;

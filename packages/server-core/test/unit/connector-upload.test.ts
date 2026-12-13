@@ -47,7 +47,14 @@ const manifest = {
 };
 const file: [string, string] = ['scripts/hello.sh', '#!/bin/sh\necho hello'];
 function bundle(overrides: object = {}, extra: [string, string][] = []) {
-  return zip([['connector.json', JSON.stringify({ ...manifest, ...overrides })], file, ...extra]);
+  return zip([
+    ['connector.json', JSON.stringify({ ...manifest, ...overrides })],
+    file,
+    ...(extra.some(([path]) => path === 'SKILL.md')
+      ? []
+      : [['SKILL.md', 'Setup'] as [string, string]]),
+    ...extra
+  ]);
 }
 describe('custom connector boundary', () => {
   it('uses one business switch, not a read-secret or package-specific operation', () => {
@@ -68,6 +75,22 @@ describe('custom connector boundary', () => {
       path: file[0],
       content: Buffer.from(file[1]).toString('base64')
     });
+  });
+  it('indexes Skill resources without commands and validates explicit bindings', () => {
+    const skill: [string, string] = ['skills/greet/SKILL.md', 'Use the greeting script.'];
+    const upload = (fields: object) => prepareUpload(bundle(fields, [skill]), 'custom-id');
+    expect(upload({ scripts: undefined }).manifest.skills?.[0]?.name).toBe('greet');
+    expect(upload({}).manifest.scripts?.[0]?.name).toBe('custom-hello');
+    expect(() => upload({ manifestVersion: 3 })).toThrow('CONNECTOR_UPLOAD_INVALID');
+    expect(() => upload({ scripts: [{ name: 'oops', file: 'missing.sh' }] })).toThrow(
+      'CONNECTOR_UPLOAD_INVALID'
+    );
+    expect(() =>
+      upload({ scripts: [{ ...manifest.scripts[0], credentials: ['unknown'] }] })
+    ).toThrow('CONNECTOR_UPLOAD_INVALID');
+    expect(() =>
+      prepareUpload(zip([['connector.json', JSON.stringify(manifest)], file]), 'custom-id')
+    ).toThrow('CONNECTOR_UPLOAD_INVALID');
   });
   it('rejects public proxies, default secrets and ambiguous credential aliases at upload', () => {
     const relay = { type: 'string', format: 'socks5-url', 'x-labelKey': 'relay' };
@@ -142,7 +165,7 @@ describe('custom connector boundary', () => {
         assets.map(([path, text]) => ({ path, content: Buffer.from(text).toString('base64') }))
       )
     );
-    // A command and Skill can share a name, including in packages with a legacy script path.
+    // Binding names and Skill names are independent.
     for (const path of [file[0], 'skills/pdf/scripts/helper.py']) {
       const command = { name: 'pdf', file: path };
       const registered = prepareUpload(

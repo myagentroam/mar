@@ -2,10 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { build } from 'esbuild';
 
-/** Voice commands need embedded IPC and transport code; other package scripts are opaque bytes. */
-export async function connectorScriptBytes({ packageId, sourcePath, targetPath, cwd }) {
-  if (packageId !== 'speech-tools' || !['.js', '.mjs'].includes(extname(sourcePath)))
-    return await readFile(sourcePath);
+/** Bundle declared ES module entry points with their dependencies; copy other scripts verbatim. */
+export async function connectorScriptBytes({ sourcePath, targetPath, cwd }) {
+  if (extname(sourcePath) !== '.mjs') return await readFile(sourcePath);
   const result = await build({
     entryPoints: [sourcePath],
     bundle: true,

@@ -1,7 +1,7 @@
 {
   "id": "speech-tools",
   "name": "connectors.speechTools.name",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
@@ -25,14 +25,12 @@
     {
       "name": "mar-voice-asr",
       "file": "skills/asr/scripts/mar-voice-asr.mjs",
-      "credentials": ["asrApiKey", "proxy"],
-      "description": "Transcribe a user-selected audio file to a new UTF-8 text file."
+      "credentials": ["asrApiKey", "proxy"]
     },
     {
       "name": "mar-voice-tts",
       "file": "skills/tts/scripts/mar-voice-tts.mjs",
-      "credentials": ["ttsApiKey", "proxy"],
-      "description": "List available voices or read a short UTF-8 text file into a WAV using the default or a requested voice."
+      "credentials": ["ttsApiKey", "proxy"]
     }
   ],
   "credentials": {

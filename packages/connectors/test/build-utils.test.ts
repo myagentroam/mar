@@ -11,17 +11,26 @@ afterEach(async () => {
 });
 
 describe('connector script packaging', () => {
+  it('bundles a declared ES module with local imports independently of the package identity', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mar-skill-script-'));
+    directories.push(directory);
+    const sourcePath = join(directory, 'run.mjs');
+    await writeFile(join(directory, 'helper.mjs'), 'export const greeting = "bundled helper";');
+    await writeFile(sourcePath, "import { greeting } from './helper.mjs'; console.log(greeting);");
+    const bytes = await connectorScriptBytes({ sourcePath, targetPath: 'run.mjs', cwd: directory });
+    expect(Buffer.from(bytes).toString()).toContain('bundled helper');
+  });
+
   it.each([
     ['connector.py', '#!/usr/bin/env python3\nprint("portable")\n'],
     ['connector.sh', '#!/bin/sh\nprintf portable\\n\n']
-  ])('copies arbitrary executable script %s byte-for-byte', async (filename, source) => {
+  ])('copies arbitrary script %s byte-for-byte', async (filename, source) => {
     const directory = await mkdtemp(join(tmpdir(), 'mar-connector-script-'));
     directories.push(directory);
     const input = join(directory, filename);
     const expected = Buffer.from(source);
     await writeFile(input, expected);
     const output = await connectorScriptBytes({
-      packageId: 'imagegen',
       sourcePath: input,
       targetPath: filename,
       cwd: directory

@@ -185,7 +185,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
     const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-image-generation-e2e-'));
     const workspacePath = join(directory, 'workspace');
     const agentHome = join(directory, 'home');
-    const previousHome = process.env['HOME'];
+    const inherited = new Map<string, string | undefined>();
     const modelServer = new ImageToolAnthropicServer(toolPrefix);
     const testDatabase = resolvePlaywrightTestDatabase(
       `${requiredEnvironment('MAR_TEST_RUN_ID')}-image-generation-${provider}`
@@ -298,6 +298,13 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         });
       };
 
+      // Isolate the credential bridge without changing the caller's command search path.
+      inherited.set('HOME', process.env['HOME']);
+      for (const key of Object.keys(process.env)) {
+        if (!key.startsWith('NODE_CONNECTOR_')) continue;
+        inherited.set(key, process.env[key]);
+        delete process.env[key];
+      }
       process.env['HOME'] = agentHome;
       const nodeDisplayName = `MAR Agent image generation ${randomUUID()}`;
       const registration = await app.inject({
@@ -489,7 +496,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
               content:
                 phase === 'synthesize'
                   ? 'Load all three Speech Tools skills. Transcribe source.wav and synthesize the transcript.'
-                  : 'Check that both voice commands are absent.'
+                  : 'Check that the voice connector is disabled.'
             }
           });
           expect(message.statusCode, message.body).toBe(202);
@@ -526,8 +533,10 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       await voice?.close();
       globalThis.fetch = originalFetch;
       await connector?.stop();
-      if (previousHome === undefined) delete process.env['HOME'];
-      else process.env['HOME'] = previousHome;
+      for (const [key, value] of inherited) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
       try {
         await serverApp?.close();
       } finally {
@@ -600,6 +609,16 @@ class ImageToolAnthropicServer {
       const body = JSON.parse(await readRequest(request)) as AnthropicRequest;
       if (this.voicePhase) {
         const phase = this.voicePhase;
+        if (phase === 'synthesize' && toolResult(body.messages, 'load-asr') === undefined) {
+          const catalog = JSON.stringify(body.messages);
+          if (
+            !catalog.includes('Skill cr-speech-tools-asr:') ||
+            /mar-voice-(asr|tts)/u.test(catalog)
+          ) {
+            this.#toolResult = 'Missing speech Skill or command exposed before Skill load';
+            return sendText(response, this.#nextId(), this.#toolResult);
+          }
+        }
         if (phase === 'synthesize')
           for (const kind of ['asr', 'tts', 'audio-processing']) {
             const id = 'load-' + kind;
@@ -620,10 +639,27 @@ class ImageToolAnthropicServer {
         const id = 'voice-' + phase;
         const output = toolResult(body.messages, id);
         if (output === undefined) {
-          const command =
-            phase === 'synthesize'
-              ? 'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"; mar-voice-asr --input source.wav --output transcript.txt && mar-voice-tts --input transcript.txt --output custom.wav --voice marin && mar-voice-tts --input transcript.txt --output out.wav && mar-voice-tts --list-voices'
-              : '! command -v mar-voice-asr && ! command -v mar-voice-tts && test -z "$NODE_CONNECTOR_ENDPOINT"';
+          // An outer workspace may already supply commands with these names. Neither
+          // enabling nor disabling the Skill should change their resolution.
+          const lookup = 'command -v mar-voice-asr || :; command -v mar-voice-tts || :';
+          const inherited = (await executeFile('sh', ['-c', lookup])).stdout.trimEnd();
+          const checks = [`test "$(${lookup})" = ${shellQuote(inherited)}`];
+          if (phase === 'synthesize') {
+            const asr = voiceScript(body.messages, 'asr');
+            const tts = voiceScript(body.messages, 'tts');
+            checks.push(
+              'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"',
+              `${asr} --input source.wav --output transcript.txt`,
+              `${tts} --input transcript.txt --output custom.wav --voice marin`,
+              `${tts} --input transcript.txt --output out.wav`,
+              `${tts} --list-voices`
+            );
+          } else {
+            checks.push(
+              'test -z "$NODE_CONNECTOR_ENDPOINT" && test -z "$NODE_CONNECTOR_MAR_VOICE_ASR_HANDLE" && test -z "$NODE_CONNECTOR_MAR_VOICE_TTS_HANDLE"'
+            );
+          }
+          const command = checks.join(' && ');
           return sendTools(response, this.#nextId(), [
             {
               id,
@@ -670,7 +706,7 @@ class ImageToolAnthropicServer {
           catalog.includes('contact the Node administrator') ||
           !catalog.includes('Install dependencies only if the user explicitly requests it') ||
           !catalog.includes('Skill cr-imagegen-imagegen:') ||
-          !catalog.includes('Tool openai_imagegen:') ||
+          catalog.includes('Tool openai_imagegen:') ||
           catalog.includes("Identify each reference's role.")
         )
           return sendText(
@@ -783,6 +819,29 @@ function sendEvents(response: ServerResponse, events: readonly unknown[]): void 
   });
   for (const event of events) response.write(`data: ${JSON.stringify(event)}\n\n`);
   response.end();
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function voiceScript(messages: unknown, kind: 'asr' | 'tts'): string {
+  const skill = `cr-speech-tools-${kind}`;
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!isRecord(message)) continue;
+    const content = message['content'];
+    for (const block of Array.isArray(content) ? content : [content]) {
+      const text = isRecord(block) ? block['text'] : block;
+      if (typeof text !== 'string') continue;
+      for (const match of text.matchAll(
+        /<mar_skill name="([^"]+)"[^>]* baseDirectory="([^"]+)"/gu
+      )) {
+        if (match[1] === skill)
+          return `node ${shellQuote(join(match[2]!, 'scripts', `mar-voice-${kind}.mjs`))}`;
+      }
+    }
+  }
+  throw new Error(`Missing baseDirectory for ${skill}`);
 }
 
 function toolResult(messages: unknown, toolUseId: string): string | undefined {

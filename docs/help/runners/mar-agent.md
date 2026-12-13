@@ -206,7 +206,7 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 **管理 → MAR Agent 模型 → 连接器管理** 只列出你有权管理的已有实例。选择 **新建**，选择内置连接器类型和归属，填写配置后点击 **创建**。每个个人或组织对 ImageGen 和语音工具（Speech Tools）各最多创建一个实例。组织实例由有权管理员管理，并通过连接器授权授予使用权。脚本连接器获授权后，凭据句柄并非安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。连接器配置与 MAR Agent 文本模型、OAuth 凭据目录、Compact、Skill 安装及 MCP 配置相互独立。
 
-**语音工具**仅用于普通工作区运行。分别填写语音识别和合成的 OpenAI API Key，选择默认音色（初始为 `alloy`），可选填共用的 SOCKS5 代理。两条命令一起授权、启停。识别会上传所选音频，合成会发送所选文本。
+**语音工具**仅用于普通工作区运行。分别填写语音识别和合成的 OpenAI API Key，选择默认音色（初始为 `alloy`），可选填共用的 SOCKS5 代理。两个 Skill 一起授权、启停。识别会上传所选音频，合成会发送所选文本。
 
 可以问 Agent：「默认用什么音色？还支持哪些？」查询列表不会生成音频。说「这次用 `marin` 朗读这段文字」只影响本次合成，下次未指定时仍用默认音色。若音色不可用，请从列表中另选。
 
@@ -231,9 +231,9 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从工作区执行。无配置、无凭据绑定，且脚本不依赖宿主凭据或配置桥的自定义包，才可声明 `["RUN", "HOSTED"]` 供[对话模板](../administration/conversation-templates.md)关联；托管对话不提供这些宿主密钥或配置。
 
-包根 `scripts/` 仅放连接器环境的安装、检查和诊断脚本。业务脚本放在所属的 `skills/<name>/scripts/` 下。注册命令时，在 `connector.json` 的 `scripts[].file` 中填写相对包根的完整路径。未注册的脚本只是配套资源，打包不会自动执行脚本。
+业务脚本放在 `skills/<name>/scripts/`，调用方法写进对应的 `SKILL.md`。包根 `scripts/` 只放环境安装、检查和诊断脚本，使用方法写进根 `SKILL.md`。写明解释器、参数、输入和输出位置。例如，运行 `node "<baseDirectory>/scripts/main.mjs"` 时，将 `<baseDirectory>` 替换成当前加载的 Skill 目录，保留路径引号，工作目录仍为工作区。先确认执行节点或托管沙箱中有相应解释器。
 
-Windows 下，连接器命令可使用 `#!/usr/bin/env node`、`#!/usr/bin/env python3` 等常见写法。无首行解释器声明的 `.py` 优先查找 `python`，指定 `python3` 时优先查找 `python3`。只有找不到首选程序或它无法运行 Python 3 时，才查找另一名称。MAR 不会自动安装 Python，也不会在脚本失败后换解释器重跑。Shell 脚本需要对应的 `sh` 或 `bash`。
+打包不会运行脚本，也不会向 `PATH` 注册命令。普通脚本无需写入清单。若要读取运行配置或凭据，在 `connector.json` 的 `scripts` 中声明绑定：`file` 是相对包根的路径，`name` 是绑定名，`credentials` 只列脚本所需的凭据名称。
 
 新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行节点上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。旧包没有此文件仍可使用。
 
@@ -268,15 +268,14 @@ Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
-  "scenes": ["RUN"],
-  "scripts": [{ "name": "hello-greet", "file": "skills/greet/scripts/hello.sh" }]
+  "scenes": ["RUN"]
 }
 ```
 
 ```sh
 mkdir -p skills/greet/scripts
-printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the command is missing, check Node synchronization.' > SKILL.md
-printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Run hello-greet.' > skills/greet/SKILL.md
+printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the script is missing, check Node synchronization.' > SKILL.md
+printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Replace <baseDirectory> with this Skill directory. Run sh "<baseDirectory>/scripts/hello.sh" from the workspace. Expect hello.' > skills/greet/SKILL.md
 printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
 zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
@@ -288,9 +287,9 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 
 使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。示例只启用实例。要同时默认启用，在请求中加入 `"defaultEnabled":true`；省略此字段会保留原设置。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。
 
-ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。命令与技能不要求固定前缀，只有清单声明的脚本会注册为命令。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
+ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。至少提供一个业务 Skill 或根 `SKILL.md`。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
 
-示例中的 `hello-greet` 只输出问候语，不需要也不会获得句柄。如果为它添加运行配置或绑定脚本所需的凭据，节点才会按命令名提供 `NODE_CONNECTOR_HELLO_GREET_HANDLE`。同一次执行中的其他命令也可能读到凭据原文，请只启用可信代码。脚本可用该句柄作 Bearer 令牌，向 `NODE_CONNECTOR_ENDPOINT` 下的 `/config` 和 `/credentials/<name>` 发送 GET 请求。
+问候脚本只输出 `hello`，不需要句柄。若后续添加了运行配置，在清单中声明 `"scripts": [{"name":"hello-greet","file":"skills/greet/scripts/hello.sh"}]`。节点按绑定名提供 `NODE_CONNECTOR_HELLO_GREET_HANDLE`。只启用可信代码，同一次执行中的其他进程也能利用句柄读取凭据原文。只把句柄作为 Bearer 令牌发送给 `NODE_CONNECTOR_ENDPOINT`：`GET /config` 返回非秘密配置，`GET /credentials/<name>` 返回一项已声明且已绑定的凭据。不要打印句柄或密钥、跟随重定向或将秘密写入包内。
 
 ## Code Mode 工具编排
 
