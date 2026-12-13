@@ -23,6 +23,7 @@ import type { ExecutionEventPayload } from './session-execution.js';
 
 /** Capture immutable round tool identities, parent scope and resource capabilities. */
 export function createExecutionToolScope(input: {
+  media: import('../tools/local/media.js').ExecutionMedia;
   readonly store: Pick<
     SessionStore,
     | 'readResource'
@@ -134,6 +135,7 @@ export function createExecutionToolScope(input: {
         : coreExtensions.services.resolve(SESSION_CONTEXT_PROVIDER)?.wake;
     const toolContext: ToolRuntimeContext = {
       imageStore: store,
+      media: input.media,
       host: host,
       permissionPolicy,
       writeToolResultResource: (text) => store.writeToolResultResource(sessionId, text),

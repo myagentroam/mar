@@ -92,7 +92,7 @@ export async function compileBubblewrapPolicy(
   const mounts = await resolveMounts(profile);
   const runtimeMounts = await trustedRuntimeMounts(request.runtimeDirectories ?? [], mounts);
   const cwd = await workingDirectory(request, mounts, profile.workingDirectory);
-  const command = sandboxCommand(shellRequest, mounts);
+  const command = sandboxCommand(shellRequest, [...mounts, ...runtimeMounts]);
   return {
     executable: bubblewrapPath,
     arguments: compileArguments(profile, mounts, cwd, shellRequest, runtimeMounts),

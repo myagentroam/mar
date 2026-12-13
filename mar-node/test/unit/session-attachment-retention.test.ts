@@ -5,6 +5,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RunAttachmentService } from '../../src/service/run-attachment-service.js';
 import { SessionIdentityService } from '../../src/session/session-identity-service.js';
 
+import { withNonImageAttachmentPrompt } from '../../src/session/attachments.js';
+it('retains source order and distinct admitted files rather than parsing message tags', () => {
+  const files = [
+    { name: 'notes.txt', path: '.mar/temp-files/text', mime: 'text/plain' },
+    { name: 'one.png', path: '.mar/temp-files/a', mime: 'image/png' },
+    { name: 'recording', path: '.mar/temp-files/b', mime: 'audio/wav' },
+    { name: 'recording', path: '.mar/temp-files/c', mime: 'video/mp4' }
+  ];
+  const prompt = withNonImageAttachmentPrompt(
+    'inspect',
+    files.map((f) => f.path),
+    files
+  );
+  expect(prompt).toContain('audio/wav');
+  expect(prompt).toContain('video/mp4');
+  expect(prompt.indexOf('audio/wav')).toBeLessThan(prompt.indexOf('video/mp4'));
+});
 const directories: string[] = [];
 const services: RunAttachmentService[] = [];
 const file = { name: 'notes.txt', mime: 'text/plain', dataBase64: 'aGVsbG8=' };

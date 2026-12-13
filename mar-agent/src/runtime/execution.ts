@@ -53,7 +53,8 @@ export interface ExecutionLoopInput<TScope = unknown> {
   readonly afterModel?: (
     runningTools: boolean,
     closedPrefixLength: number,
-    acceptedRequest?: ModelRequest
+    acceptedRequest?: ModelRequest,
+    outputsOnly?: boolean
   ) => Promise<void>;
   readonly closeRollout?: () => Promise<void>;
   readonly checkpoint: (
@@ -480,7 +481,8 @@ export class ExecutionLoop<TScope = unknown> {
       await input.afterModel?.(
         stop !== 'cancelled' && pendingTools.length > 0,
         pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
-        emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request
+        emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request,
+        pendingTools.some((call) => call.outputsOnly)
       );
       const toolResults = discardedToolResults
         ? await discardedToolResults
@@ -513,7 +515,8 @@ export class ExecutionLoop<TScope = unknown> {
         await input.publish({ type: 'thought.recorded', callId: result.call.callId, title });
         thoughtCallIds.push(result.call.callId);
       }
-      await input.checkpoint(latestUsage, thoughtCallIds);
+      const outputsOnly = pendingTools.some((call) => call.outputsOnly);
+      if (!outputsOnly) await input.checkpoint(latestUsage, thoughtCallIds);
       if (input.signal.aborted) {
         const aborted = toolResults.find(
           (result): result is Extract<ExecutedToolCall, { failed: true }> => result.failed
@@ -531,7 +534,7 @@ export class ExecutionLoop<TScope = unknown> {
         this.finalAnswer = '';
         return { finalAnswer: '', ...(latestUsage === undefined ? {} : { usage: latestUsage }) };
       }
-      if (input.mailbox.hasPending() && (await input.mailbox.append())) {
+      if (!outputsOnly && input.mailbox.hasPending() && (await input.mailbox.append())) {
         this.finalAnswer = '';
         modelRetryState = { attempts: 0 };
         continue;
@@ -597,6 +600,7 @@ export class ExecutionLoop<TScope = unknown> {
       name: result.call.name,
       isError: result.failed,
       content: result.content,
+      ...(!result.failed && result.output.media ? { media: result.output.media } : {}),
       ...(result.calls ? { calls: result.calls } : {}),
       ...(result.observations ? { observations: result.observations } : {}),
       ...(toolSearchTools === undefined ? {} : { toolSearchTools }),
@@ -609,6 +613,7 @@ export class ExecutionLoop<TScope = unknown> {
         name: result.call.name,
         isError: result.failed,
         content: message.content,
+        ...(message.media ? { media: message.media } : {}),
         ...(message.calls ? { calls: message.calls } : {}),
         ...(message.observations ? { observations: message.observations } : {}),
         ...(message.images?.length

@@ -546,6 +546,60 @@ describe('Node hosted conversation files', () => {
     );
   });
 
+  it.each([true, false])('preserves mixed inbox order with image capability=%s', async (images) => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const operations = fixture.service.operations();
+    const attachmentIds: string[] = [];
+    for (const [name, mimeType] of [
+      ['a.wav', 'audio/wav'],
+      ['x.txt', 'text/plain'],
+      ['i.png', 'image/png'],
+      ['v.mp4', 'video/mp4'],
+      ['b.wav', 'audio/wav']
+    ] as const) {
+      const context = { conversationId, __requestUserId: 7 };
+      const {
+        upload: { uploadId }
+      } = (await operations['conversation.hosted.files.upload.create']!({
+        ...context,
+        clientRequestId: 'upload-' + name,
+        name,
+        mimeType,
+        size: 1
+      })) as { upload: { uploadId: string } };
+      await sendHostedUploadBody(fixture.service, { ...context, uploadId }, Buffer.from('x'));
+      const {
+        upload: { file }
+      } = (await operations['conversation.hosted.files.upload.complete']!({
+        ...context,
+        uploadId
+      })) as { upload: { file: { id: string } } };
+      attachmentIds.push(file.id);
+    }
+    const selected = {
+      ...model,
+      inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO', ...(images ? ['IMAGE'] : [])]
+    };
+    await operations['conversation.hosted.message']!({
+      conversationId,
+      clientMessageId: 'mixed',
+      prompt: 'inspect',
+      attachmentIds,
+      __requestUserId: 7,
+      __marAgentModel: selected,
+      __marAgentModels: [selected]
+    });
+    const run = fixture.runtime.startRun.mock.calls[0]![0];
+    expect(run).not.toHaveProperty('media');
+    expect(run.prompt).toBe(
+      'inspect\n\nAttachments:\n- /workspace/inbox/a.wav\n- /workspace/inbox/x.txt\n- /workspace/inbox/i.png\n- /workspace/inbox/v.mp4\n- /workspace/inbox/b.wav'
+    );
+    expect(run.images ?? []).toEqual(
+      images ? [{ name: 'i.png', mimeType: 'image/png', dataBase64: 'eA==' }] : []
+    );
+  });
+
   it('allocates stable suffixes for repeated upload names without overwriting attachments', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);

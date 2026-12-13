@@ -33,6 +33,20 @@ const model = {
 } as const;
 
 describe('public model boundary', () => {
+  it('preserves independently selected input modalities and rejects duplicate entries', () => {
+    const parse = (inputCapabilities: string[]) =>
+      parseModelCatalog({
+        version: 1,
+        models: [{ ...model, protocol: 'OPENAI_RESPONSES', inputCapabilities }]
+      }).models[0]!.inputCapabilities;
+    for (const caps of [
+      ['TEXT', 'VIDEO'],
+      ['TEXT', 'AUDIO'],
+      ['TEXT', 'IMAGE', 'AUDIO', 'VIDEO']
+    ])
+      expect(parse(caps)).toEqual(caps);
+    expect(() => parse(['TEXT', 'VIDEO', 'VIDEO'])).toThrow();
+  });
   it('rejects custom adapter injection through the public factory', async () => {
     await expect(
       createAgent({

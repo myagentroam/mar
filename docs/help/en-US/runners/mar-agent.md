@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-14
 ---
 
 # Configure and Use MAR Agent
@@ -13,7 +13,7 @@ See [Upgrade MyAgentRoam](../deployment/upgrade.md) for coordinated version chan
 
 API-key models using OpenAI Responses or Anthropic Messages can configure an independent **SOCKS5 proxy** using `socks5://[username:password@]host:port`. URL-encode special characters in credentials. Editing fetches the saved proxy on demand; leaving it unchanged preserves it, clearing and saving selects a direct connection, and duplicated models inherit an editable copy. The execution Node connects to the proxy: `localhost` means that Node, not your browser or Server. Proxy failures never fall back to a direct connection. This setting applies to Responses HTTP/1.1, HTTP/2 and WebSocket, and to Anthropic requests. The Node must advertise model SOCKS5 support; upgrade it otherwise. Subscription models always use their OAuth credential’s proxy, without a model-level override. The complete URL is fetched only for authorized editing and never enters model lists, logs or session records; do not share screenshots containing proxy passwords. Auxiliary tasks use the proxy of their selected model. Tools such as Web Fetch do not inherit model proxies.
 
-Choose **Off** or **Automatic** in the model’s **Context GC** field. The default is Off. Off disables routine reclamation but not automatic Compact or image reclamation at the hard limit. In Automatic mode, the next request after a successful `thought` or a normally completed turn can check for eligible reclamation. After upgrading, the former GC with thought setting becomes Automatic. Existing Automatic and Off settings are retained. Both settings require a Node that supports per-model Context GC controls. Changes apply to subsequent executions.
+Choose **Off** or **Automatic** in the model’s **Context GC** field. The default is Off. Off disables routine reclamation but not automatic Compact or media reclamation at the hard limit. In Automatic mode, the next request after a successful `thought` or a normally completed turn can check for eligible reclamation. After upgrading, the former GC with thought setting becomes Automatic. Existing Automatic and Off settings are retained. Both settings require a Node that supports per-model Context GC controls. Changes apply to subsequent executions.
 
 Regardless of the Context GC setting, MAR Agent can use `thought` when a conclusion is worth reusing. The Workbench shows only a short title in your language in Reasoning, not the detailed note or a tool call. Compact does not require a Thought.
 
@@ -36,6 +36,18 @@ Every user can use the **My model order** tab to arrange their authorized models
 After saving, select **Test** and choose an online Node whose version, runtime-credential capability, and transport support match the model. The Node performs a real minimal request without creating a Workspace Session or Run. The test dialog stays open after success or failure and shows the result, code, HTTP status, message, Server request ID, and—when the Node provides upstream details—the upstream request ID, content type, `Retry-After`, and response body as selectable plain text. The bounded body may include a truncation notice; HTML is never rendered. Starting another test or changing the model or Node clears the previous result. A failed test still shows the normal error notification, while the diagnostic details remain in the dialog. Lists and test results never reveal API keys or OAuth tokens. Leaving an existing inline key or Codex credential selection blank while editing preserves it. Managing a model and managing its linked Codex credential require separate permissions.
 
 For Codex (legacy) and ChatGPT models, **Speed** offers **Default / Fast / Ultrafast**. The standard Responses `service_tier` parameter is saved with the model and applies to HTTP and WebSocket requests. Existing Fast settings become Fast; other existing models and new imports start with Default. Availability and usage or charges depend on the upstream model and account; unsupported options are not silently downgraded. The standalone CLI retains `--fast-mode` and `--no-fast-mode` as compatibility options.
+
+### Analyze recordings and videos
+
+When adding or editing a model that uses OpenAI Responses, select **Audio input** for recordings or **Video input** for visuals. Both options are off by default. Select both to hear the video soundtrack. Image input is not required. Save and use the model on the next run.
+
+In the standalone CLI, replace `<id>` with the model configuration ID and run `maragent models edit <id> --audio --video` to enable both. Use `--no-audio` or `--no-video` to turn either one off. If you use an older node, upgrade it before enabling audio or video input.
+
+Before sending, check that you can share the content with the model service. The model initially sees only file references for audio and video attachments. It receives media only after the Agent is allowed to use `audio_read` or `video_read`. A recording may be sent in full. The node extracts frames and audio on demand without uploading the original video to the model. Audio and video use lossy compression, not image resource URLs. Repeated reads increase traffic and usage.
+
+Attach a short recording or video, or place a large file in an authorized workspace and give the Agent its path. For example: “Check one frame every two seconds to locate the error, then zoom in on the three seconds before and after it.” If a limit is reached, request a shorter interval or a lower frame rate. Keep the source file so you can ask the Agent to revisit an older interval after it leaves the context.
+
+FFmpeg is installed automatically with the node. If the decoder cannot start, ask the node administrator to check that the installation is complete and the node can run the executable. If the service rejects media requests, switch to a compatible connection or turn off the corresponding option before retrying.
 
 ## What if the session stops showing new replies?
 

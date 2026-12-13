@@ -330,6 +330,7 @@ export function executeRoundTools(
   calls: readonly ClientToolCall[],
   scope: RoundToolScope
 ): Promise<ExecutedToolCall[]> {
+  scope.context.outputsOnly = calls.some((c) => c.outputsOnly);
   return scheduleToolCallBatch(calls, scope.tools, createRoundToolExecutor(scope));
 }
 
@@ -392,6 +393,7 @@ export function createStreamingToolRound(
   }[] = [];
   return {
     enqueue(call) {
+      if (call.outputsOnly) scope.context.outputsOnly = true;
       const entry = {
         name: call.name,
         call,

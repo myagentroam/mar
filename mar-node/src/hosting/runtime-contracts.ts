@@ -20,15 +20,21 @@ export interface HostedConversationRuntimeRun {
   readonly completedAt: null;
 }
 
+interface HostedInputAttachments {
+  readonly images?: readonly import('@myagentroam/agent').RunInputImage[];
+}
 export interface HostedConversationRuntimeHandle {
-  readonly steer?: (input: {
-    readonly prompt: string;
-    readonly modelText: string;
-    readonly clientMessageId: string;
-    readonly modelId?: string;
-    readonly runtimeScopeId?: string;
-    readonly connectorBindings?: readonly ConnectorBindingIdentity[];
-  }) => Promise<import('@myagentroam/agent').SteerResult>;
+  readonly acceptsImages?: boolean;
+  readonly steer?: (
+    input: HostedInputAttachments & {
+      readonly prompt: string;
+      readonly modelText: string;
+      readonly clientMessageId: string;
+      readonly modelId?: string;
+      readonly runtimeScopeId?: string;
+      readonly connectorBindings?: readonly ConnectorBindingIdentity[];
+    }
+  ) => Promise<import('@myagentroam/agent').SteerResult>;
   readonly run: HostedConversationRuntimeRun;
   /** Resolves with the durable SDK title independently of the Run's terminal result. */
   readonly automaticTitle?: Promise<string | undefined>;
@@ -71,7 +77,7 @@ export interface HostedConversationRuntimeRollbackInput extends HostedConversati
   readonly beforeInput?: { readonly turnId: string; readonly clientMessageId: string };
 }
 
-export interface HostedConversationRuntimeRunInput {
+export interface HostedConversationRuntimeRunInput extends HostedInputAttachments {
   /** Cancels preparation before the SDK Execution takes over. */
   readonly signal?: AbortSignal;
   readonly searchBackendAvailable?: boolean;

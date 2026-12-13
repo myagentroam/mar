@@ -136,6 +136,7 @@ export interface ExecutionSource {
 }
 
 export interface ToolExecutionResult {
+  media?: readonly import('../model/media.js').ModelMedia[];
   calls?: readonly import('../session/code-observation-contract.js').CodeToolCallRecord[];
   content: string;
   observations?: readonly import('../session/code-observation-contract.js').CodeObservation[];

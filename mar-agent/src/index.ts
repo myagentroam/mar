@@ -1,3 +1,9 @@
+export type {
+  HostMediaPort,
+  HostMediaSource,
+  MediaSelection,
+  FrameSelection
+} from './host/media.js';
 export { AgentError } from './error.js';
 export type {
   AgentModelConfiguration,

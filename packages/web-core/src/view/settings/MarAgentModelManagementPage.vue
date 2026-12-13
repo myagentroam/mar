@@ -98,7 +98,7 @@ interface ModelDraft {
   modelId: string;
   contextWindowTokens: number;
   maxOutputTokens: number;
-  inputCapabilities: ('TEXT' | 'IMAGE')[];
+  inputCapabilities: MarAgentModelSummary['inputCapabilities'];
   outputCapabilities: ['TEXT'];
   reasoningEfforts: ReasoningEffort[];
   defaultReasoningEffort: ReasoningEffort;
@@ -862,18 +862,34 @@ async function finishModelMutationRefresh(refresh: Promise<unknown | undefined> 
     );
 }
 
+const effectiveProtocol = computed(() =>
+  isOAuthProtocol(draft.protocol) ? 'OPENAI_RESPONSES' : draft.protocol
+);
+const inputOptions = computed(() =>
+  effectiveProtocol.value === 'OPENAI_RESPONSES'
+    ? (['IMAGE', 'AUDIO', 'VIDEO'] as const)
+    : (['IMAGE'] as const)
+);
+function toggleInput(capability: 'IMAGE' | 'AUDIO' | 'VIDEO', enabled: boolean) {
+  const next = new Set(draft.inputCapabilities);
+  if (enabled) next.add(capability);
+  else next.delete(capability);
+  draft.inputCapabilities = [...next];
+}
 function modelSaveBody(): Record<string, unknown> {
   const oauth = isOAuthProtocol(draft.protocol);
   const grok = draft.protocol === 'GROK';
   const body: Record<string, unknown> = {
     socks5Url: oauth ? null : draft.socks5Url.trim() || null,
     name: draft.name.trim(),
-    protocol: oauth ? 'OPENAI_RESPONSES' : draft.protocol,
+    protocol: effectiveProtocol.value,
     baseUrl: oauth ? oauthBaseUrl(draft.protocol) : draft.baseUrl.trim(),
     modelId: draft.modelId.trim(),
     contextWindowTokens: draft.contextWindowTokens,
     maxOutputTokens: draft.maxOutputTokens,
-    inputCapabilities: draft.inputCapabilities,
+    inputCapabilities: draft.inputCapabilities.filter(
+      (cap) => effectiveProtocol.value === 'OPENAI_RESPONSES' || cap === 'TEXT' || cap === 'IMAGE'
+    ),
     outputCapabilities: draft.outputCapabilities,
     reasoningEfforts: draft.reasoningEfforts,
     defaultReasoningEffort: draft.defaultReasoningEffort,
@@ -2074,12 +2090,19 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.capabilities')">
           <div class="model-capabilities">
             <MarCheckbox
-              :model-value="draft.inputCapabilities.includes('IMAGE')"
-              @change="
-                (value: boolean | string | number) =>
-                  (draft.inputCapabilities = Boolean(value) ? ['TEXT', 'IMAGE'] : ['TEXT'])
-              "
-              >{{ translate('marAgentModels.image') }}</MarCheckbox
+              v-for="cap in inputOptions"
+              :key="cap"
+              :model-value="draft.inputCapabilities.includes(cap)"
+              @change="(value) => toggleInput(cap, Boolean(value))"
+              >{{
+                translate(
+                  cap === 'IMAGE'
+                    ? 'marAgentModels.image'
+                    : cap === 'AUDIO'
+                      ? 'marAgentModels.audio'
+                      : 'marAgentModels.video'
+                )
+              }}</MarCheckbox
             >
             <MarCheckbox v-model="draft.conversationModel">{{
               translate('marAgentModels.conversationModel')

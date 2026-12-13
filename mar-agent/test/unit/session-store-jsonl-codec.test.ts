@@ -17,6 +17,46 @@ const record = {
 };
 
 describe('JSONL record codec', () => {
+  it('admits mixed windows only in current journals and rejects future or embedded media', () => {
+    const window = {
+      ...record,
+      type: 'resource.window',
+      payload: { version: 2, consideredThrough: { sourceId: 'input:x', mediaIndex: 1 } }
+    };
+    expect(decodeJsonlRecord(JSON.stringify(window), 2).payload).toEqual(window.payload);
+    for (const [payload, code] of [
+      [
+        { media: [{ type: 'audio', audio: { resourceInputVersion: 2 } }] },
+        'MAR_AGENT_SESSION_VERSION_UNSUPPORTED'
+      ],
+      [
+        {
+          media: [
+            {
+              type: 'audio',
+              audio: {
+                resourceId,
+                resourceInputVersion: 1,
+                mimeType: 'audio/mp4',
+                byteSize: 3,
+                durationSeconds: 1,
+                sampleRate: 24000,
+                channels: 1,
+                dataBase64: 'YWJj'
+              }
+            }
+          ]
+        },
+        'MAR_AGENT_SESSION_CORRUPT'
+      ]
+    ] as const)
+      expect(() => decodeJsonlRecord(JSON.stringify({ ...record, payload }), 2)).toThrowError(
+        expect.objectContaining({ code })
+      );
+    expect(() =>
+      decodeJsonlRecord(JSON.stringify({ ...window, payload: { version: 3 } }), 2)
+    ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_VERSION_UNSUPPORTED' }));
+  });
   it('decodes fixed v1 records to logical records and writes equivalent v2 lines', async () => {
     const fixture = fileURLToPath(new URL('../fixtures/jsonl-v1/records.jsonl', import.meta.url));
     const lines = (await readFile(fixture, 'utf8')).trimEnd().split('\n');

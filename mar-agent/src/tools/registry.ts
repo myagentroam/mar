@@ -14,11 +14,14 @@ import { viewImageToolDefinition } from './local/view-image.js';
 import { executeSleep, sleepToolDefinition } from './agent/sleep.js';
 import { executeThought, thoughtToolDefinition } from './agent/thought.js';
 
+import { audioRead, videoRead, runMedia } from './local/media.js';
 export const BUILTIN_TOOL_DEFINITIONS: readonly ClientToolDefinition[] = [
   skillToolDefinition,
   toolSearchToolDefinition,
   readToolDefinition,
   viewImageToolDefinition,
+  audioRead,
+  videoRead,
   execToolDefinition,
   execWaitToolDefinition,
   codeModeToolDefinition,
@@ -42,6 +45,8 @@ export const AGENT_TOOL_HANDLERS: ReadonlyMap<string, RuntimeHandler> = new Map<
 >([
   [skillToolDefinition.name, executeSkill],
   ['sleep', executeSleep],
+  [audioRead.name, (args, ctx) => runMedia('audio_read', args, ctx)],
+  [videoRead.name, (args, ctx) => runMedia('video_read', args, ctx)],
   ['tool_search', executeToolSearch],
   ['todo', executeTodo],
   [thoughtToolDefinition.name, executeThought],

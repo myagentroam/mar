@@ -1,0 +1,51 @@
+/** Media is attached to the original input/result, never duplicated as a user turn. */
+export interface MediaBytes {
+  resourceInputVersion?: 1;
+  mimeType: string;
+  byteSize: number;
+  resourceId?: string;
+  dataBase64?: string;
+}
+export interface MediaAudio extends MediaBytes {
+  durationSeconds: number;
+  sampleRate: number;
+  channels: number;
+}
+export interface MediaFrame extends MediaBytes {
+  timestampSeconds: number;
+}
+export type ModelMedia = (
+  | { type: 'audio'; audio: MediaAudio }
+  | { type: 'video_reference'; videoId: string }
+  | {
+      type: 'video_metadata';
+      durationSeconds: number;
+      width: number;
+      height: number;
+      fps: number;
+      hasAudio: boolean;
+    }
+  | {
+      type: 'video_segment';
+      startSeconds: number;
+      endSeconds: number;
+      frames: readonly MediaFrame[];
+      audio?: MediaAudio & { startSeconds: number };
+    }
+) & { position?: number };
+
+/** A sampled segment is one observation, including its soundtrack. */
+export async function mapMediaBytes(
+  item: ModelMedia,
+  map: (part: MediaBytes, internal: boolean) => Promise<MediaBytes>
+): Promise<ModelMedia> {
+  if (item.type === 'audio') return { ...item, audio: await project(item.audio, false) };
+  if (item.type !== 'video_segment') return item;
+  const frames: MediaFrame[] = [];
+  for (const frame of item.frames) frames.push(await project(frame, true));
+  return { ...item, frames, ...(item.audio ? { audio: await project(item.audio, true) } : {}) };
+  async function project<T extends MediaBytes>(part: T, internal: boolean) {
+    const { dataBase64: _discard, ...ref } = part;
+    return { ...ref, ...(await map(part, internal)) } as T;
+  }
+}

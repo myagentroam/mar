@@ -97,6 +97,7 @@ export const marAgentRuntimeCredentialCapabilitySchema = z.object({
   unifiedCompactControl: z.boolean().optional(),
   conversationModels: z.boolean().optional(),
   resourceInput: z.boolean().optional(),
+  mediaInput: z.boolean().optional(),
   httpVersions: z
     .array(runtimeCredentialHttpVersionSchema)
     .min(1)
@@ -648,7 +649,15 @@ export const runnerDefinitions: Readonly<Record<RunnerName, RunnerDefinition>> =
 };
 
 export const marAgentModelProtocolSchema = z.enum(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES']);
-export const marAgentInputCapabilitySchema = z.enum(['TEXT', 'IMAGE']);
+export const marAgentInputCapabilitySchema = z.enum(['TEXT', 'IMAGE', 'AUDIO', 'VIDEO']);
+const inputCapabilitiesSchema = z
+  .array(marAgentInputCapabilitySchema)
+  .min(1)
+  .max(4)
+  .refine(
+    (items) => items.includes('TEXT') && new Set(items).size === items.length,
+    'Input capabilities must be unique and include TEXT'
+  );
 export const marAgentOutputCapabilitySchema = z.literal('TEXT');
 export const marAgentReasoningEffortSchema = z.enum([
   'low',
@@ -923,7 +932,7 @@ const marAgentModelShape = {
   modelId: z.string().trim().min(1).max(256),
   contextWindowTokens: z.number().int().positive(),
   maxOutputTokens: z.number().int().positive(),
-  inputCapabilities: z.array(marAgentInputCapabilitySchema).min(1).max(2),
+  inputCapabilities: inputCapabilitiesSchema,
   outputCapabilities: z.tuple([marAgentOutputCapabilitySchema]),
   reasoningEfforts: z.array(marAgentReasoningEffortSchema).max(6),
   defaultReasoningEffort: marAgentReasoningEffortSchema.optional(),
@@ -941,8 +950,6 @@ const marAgentModelShape = {
 } as const;
 function refineMarAgentModel<T extends z.AnyZodObject>(schema: T) {
   return schema.superRefine((value, context) => {
-    if (!value.inputCapabilities.includes('TEXT'))
-      context.addIssue({ code: 'custom', message: 'TEXT input is required' });
     if (value.maxOutputTokens >= value.contextWindowTokens)
       context.addIssue({ code: 'custom', message: 'output must be smaller than context' });
     if (new Set(value.reasoningEfforts).size !== value.reasoningEfforts.length)
@@ -1015,7 +1022,7 @@ export interface MarAgentModelSummary {
   modelId: string;
   contextWindowTokens: number;
   maxOutputTokens: number;
-  inputCapabilities: ('TEXT' | 'IMAGE')[];
+  inputCapabilities: z.infer<typeof marAgentInputCapabilitySchema>[];
   outputCapabilities: ['TEXT'];
   reasoningEfforts: MarAgentReasoningEffort[];
   defaultReasoningEffort?: MarAgentReasoningEffort;
@@ -1545,7 +1552,7 @@ const codexModelCandidateSchema = z
     reasoningEfforts: z.array(marAgentReasoningEffortSchema).max(6),
     defaultReasoningEffort: marAgentReasoningEffortSchema.optional(),
     unsupportedReasoningEfforts: z.array(z.string().trim().min(1).max(128)).max(16),
-    inputCapabilities: z.array(marAgentInputCapabilitySchema).min(1).max(2),
+    inputCapabilities: inputCapabilitiesSchema,
     hostedWebSearch: z.boolean(),
     warnings: z.array(z.string().trim().min(1).max(512)).max(32),
     requiredInputs: z.array(z.literal('contextWindowTokens')).max(1)
@@ -1568,8 +1575,6 @@ const codexModelCandidateSchema = z
       new Set(model.unsupportedReasoningEfforts).size !== model.unsupportedReasoningEfforts.length
     )
       context.addIssue({ code: 'custom', message: 'unsupported reasoning efforts must be unique' });
-    if (new Set(model.inputCapabilities).size !== model.inputCapabilities.length)
-      context.addIssue({ code: 'custom', message: 'input capabilities must be unique' });
     if (new Set(model.requiredInputs).size !== model.requiredInputs.length)
       context.addIssue({ code: 'custom', message: 'required inputs must be unique' });
     if (

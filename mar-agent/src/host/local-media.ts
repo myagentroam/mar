@@ -1,0 +1,297 @@
+import { ffmpegInput } from './ffmpeg-input.js';
+import ffmpegPath from 'ffmpeg-static';
+import { access, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { dirname, isAbsolute } from 'node:path';
+import { AgentError } from '../error.js';
+import type { WorkspacePathResolver } from '../tools/shared/path-resolver.js';
+import type { LocalProcessExecutor } from '../process/contracts.js';
+import type { HostMediaPort, HostMediaSource, FrameSelection } from './media.js';
+import type { MediaFrame } from '../model/media.js';
+
+const formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,wav';
+const maxPayload = 12 * 1024 * 1024 - 1024;
+function invalid(reason: string): never {
+  throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', reason);
+}
+function tooLarge(): never {
+  throw new AgentError(
+    'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+    'Media exceeds the read limit. Request a shorter range, smaller frames or lower frame rate.'
+  );
+}
+async function executable(path: unknown = ffmpegPath): Promise<string> {
+  try {
+    if (typeof path !== 'string' || !isAbsolute(path)) throw new Error();
+    await access(path, constants.X_OK);
+    return path;
+  } catch {
+    throw new AgentError(
+      'MAR_AGENT_TOOL_NOT_AVAILABLE',
+      'The bundled FFmpeg executable is unavailable. Check the installation and execute permissions.'
+    );
+  }
+}
+function identity(s: Awaited<ReturnType<typeof stat>>) {
+  if (!s.isFile()) invalid('Expected a regular media file.');
+  return `${s.birthtimeMs}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
+}
+function filters(width: number, height: number, spec: FrameSelection, count: number) {
+  const c = spec.crop ?? { x: 0, y: 0, width, height };
+  const size = spec.size ?? c;
+  if (c.x + c.width > width || c.y + c.height > height)
+    invalid('Crop is outside the displayed video.');
+  if (
+    count > 64 ||
+    count < 1 ||
+    size.width * size.height > 16777216 ||
+    count * size.width * size.height > 67108864
+  )
+    tooLarge();
+  return [
+    `fps=${spec.fps}:start_time=0:round=up`,
+    `crop=${c.width}:${c.height}:${c.x}:${c.y}:exact=1`,
+    `scale=${size.width}:${size.height}`
+  ].join(',');
+}
+// FFmpeg's mjpeg muxer produces consecutive JPEGs. The encoder emits no embedded thumbnails.
+function splitFrames(data: Buffer, start: number, fps: number) {
+  const frames: MediaFrame[] = [];
+  const marker = Buffer.from([255, 217]);
+  let offset = 0;
+  while (offset < data.length) {
+    const end = data.indexOf(marker, offset);
+    if (end < 0 || data.readUInt16BE(offset) !== 0xffd8) invalid('Incomplete video frame.');
+    const bytes = data.subarray(offset, end + 2);
+    offset = end + 2;
+    frames.push({
+      timestampSeconds: start + frames.length / fps,
+      mimeType: 'image/jpeg',
+      byteSize: bytes.length,
+      dataBase64: bytes.toString('base64')
+    });
+  }
+  if (!frames.length) invalid('No frames available for this interval.');
+  return frames;
+}
+
+/** Only the Host resolves files and launches decoders, using the same executor as local tools. */
+export class LocalMedia implements HostMediaPort {
+  constructor(
+    private readonly paths: WorkspacePathResolver,
+    private readonly executor: LocalProcessExecutor,
+    private readonly mounted: boolean
+  ) {}
+  async open(
+    input: Parameters<HostMediaPort['open']>[0],
+    signal: AbortSignal
+  ): Promise<HostMediaSource> {
+    signal.throwIfAborted();
+    const decoder = await executable();
+    const file = 'path' in input ? await this.paths.resolveWithDisplay(input.path) : undefined;
+    const bytes = 'audio' in input ? Buffer.from(input.audio.dataBase64!, 'base64') : undefined;
+    const original = file ? await stat(file.physicalPath) : undefined;
+    const stamp = original && identity(original);
+    const check = async () => {
+      if (file && identity(await stat(file.physicalPath)) !== stamp)
+        invalid('Source changed. Open the media again.');
+    };
+    const source = file ? (this.mounted ? file.displayPath : file.physicalPath) : 'pipe:0';
+    const run = async (args: string[], limit: number, abort: AbortSignal, probe = false) => {
+      abort.throwIfAborted();
+      await check();
+      const deadline = AbortSignal.any([abort, AbortSignal.timeout(30000)]);
+      const child = await this.executor.spawn({
+        command: decoder,
+        args: [
+          '-v',
+          probe ? 'info' : 'error',
+          '-hide_banner',
+          '-nostats',
+          '-protocol_whitelist',
+          file ? 'file' : 'pipe',
+          '-format_whitelist',
+          formats,
+          ...args
+        ],
+        cwd: this.paths.root,
+        environment: {},
+        shell: false,
+        detached: process.platform !== 'win32',
+        signal: deadline,
+        ...(this.mounted && !decoder.startsWith('/usr/')
+          ? { runtimeDirectories: [dirname(decoder)] }
+          : {})
+      });
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const stop = () => {
+        if (child.pid) child.kill('SIGKILL');
+      };
+      deadline.addEventListener('abort', stop, { once: true });
+      try {
+        const exit = new Promise<number | null>((resolve, reject) => {
+          child.once('error', () =>
+            reject(
+              new AgentError('MAR_AGENT_HOST_OPERATION_FAILED', 'Unable to start media decoder.')
+            )
+          );
+          child.once('close', resolve);
+        });
+        child.stdin.on('error', () => {});
+        child.stdin.end(bytes);
+        const [output, unused] = probe
+          ? [child.stderr, child.stdout]
+          : [child.stdout, child.stderr];
+        unused.resume();
+        output.on('data', (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > limit) stop();
+          else chunks.push(chunk);
+        });
+        if (deadline.aborted) stop();
+        const status = await exit;
+        abort.throwIfAborted();
+        if (total > limit) tooLarge();
+        if (status !== 0)
+          invalid(
+            deadline.aborted
+              ? 'Media decoder timed out.'
+              : 'Cannot decode this local media format or interval.'
+          );
+        await check();
+        return Buffer.concat(chunks, total);
+      } finally {
+        deadline.removeEventListener('abort', stop);
+      }
+    };
+    const header = await run(
+      ['-i', source, '-map', '0:v?', '-map', '0:a?', '-t', '0', '-c', 'copy', '-f', 'null', '-'],
+      256 * 1024,
+      signal,
+      true
+    );
+    const { video, audio, durationSeconds, width, height, fps } = ffmpegInput(
+      header.toString(),
+      'audio' in input ? input.audio.durationSeconds : undefined
+    );
+    const hasAudio = !!audio;
+    return {
+      width,
+      height,
+      fps,
+      durationSeconds,
+      hasAudio,
+      read: async (spec, abort) => {
+        const { startSeconds: start, endSeconds: end } = spec;
+        const seconds = end - start;
+        if (!(start >= 0 && start < end && end <= durationSeconds))
+          invalid('Invalid media interval.');
+        const prefix = [
+          '-nostdin',
+          '-threads',
+          '2',
+          ...(file ? ['-ss', String(start)] : []),
+          '-i',
+          source,
+          ...(file ? [] : ['-ss', String(start)])
+        ];
+        let remaining = maxPayload;
+        let frames: MediaFrame[] = [];
+        if (spec.frames && video) {
+          // Output -t rounds to the video time base and may drop the final partial
+          // interval. Bound frames by their actual sample timestamps instead.
+          let count = Math.ceil(spec.frames.fps * seconds);
+          if (count > 1 && start + (count - 1) / spec.frames.fps >= end) count--;
+          const filter = filters(width, height, spec.frames, count);
+          const data = await run(
+            [
+              ...prefix,
+              '-map',
+              `0:${video.index}`,
+              '-vf',
+              filter,
+              '-frames:v',
+              String(count),
+              '-threads',
+              '2',
+              '-q:v',
+              '6',
+              '-f',
+              'mjpeg',
+              'pipe:1'
+            ],
+            remaining,
+            abort
+          );
+          frames = splitFrames(data, start, spec.frames.fps);
+          remaining -= data.length;
+        }
+        if (!spec.audio || !audio) return { frames };
+        if (seconds > 1200 || seconds < 0.0125)
+          invalid('Request an audio interval between 0.0125 and 1200 seconds.');
+        // One compressed, streamable M4A profile for recordings and video soundtracks.
+        // Preserve stereo separation without forwarding arbitrary multichannel layouts.
+        const sampleRate = 24000,
+          channels = audio.channels === 1 ? 1 : 2;
+        if (seconds * sampleRate * channels * 2 > 48 * 1048576) tooLarge();
+        const data =
+          bytes &&
+          'audio' in input &&
+          input.audio.mimeType === 'audio/mp4' &&
+          input.audio.sampleRate === sampleRate &&
+          input.audio.channels === channels &&
+          start === 0 &&
+          end === durationSeconds
+            ? bytes
+            : await run(
+                [
+                  ...prefix,
+                  // A short soundtrack can end before the requested video interval.
+                  // Reject header-only M4A output rather than publishing it as audio.
+                  '-abort_on',
+                  'empty_output',
+                  '-t',
+                  String(seconds),
+                  '-map',
+                  `0:${audio.index}`,
+                  '-map_metadata',
+                  '-1',
+                  '-map_chapters',
+                  '-1',
+                  '-ac',
+                  String(channels),
+                  '-ar',
+                  String(sampleRate),
+                  '-c:a',
+                  'aac',
+                  '-b:a',
+                  channels === 1 ? '48k' : '80k',
+                  '-movflags',
+                  '+frag_keyframe+empty_moov+default_base_moof',
+                  '-f',
+                  'mp4',
+                  'pipe:1'
+                ],
+                remaining,
+                abort
+              );
+        abort.throwIfAborted();
+        await check();
+        if (!data.length || data.length > remaining) tooLarge();
+        return {
+          frames,
+          audio: {
+            startSeconds: start,
+            durationSeconds: seconds,
+            sampleRate,
+            channels,
+            mimeType: 'audio/mp4',
+            byteSize: data.length,
+            dataBase64: data.toString('base64')
+          }
+        };
+      }
+    };
+  }
+}

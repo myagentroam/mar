@@ -1,5 +1,12 @@
 import { historyMarkup } from '../session/context-gc-markup.js';
-import { inlineMediaBytes, inlineMediaLimit } from '../model/inline-media-budget.js';
+import { mapMediaBytes, type ModelMedia } from '../model/media.js';
+import { planMedia, emptyCost, accumulate, type Cost } from '../session/media-window.js';
+import {
+  mediaCost,
+  mediaLimits,
+  inlineMediaBytes,
+  inlineMediaLimit
+} from '../model/inline-media-budget.js';
 import type { SessionModelMessage as ModelMessage } from '../session/model-request.js';
 import type { SessionModelRequest as ModelRequest } from '../session/model-request.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -16,6 +23,7 @@ import {
 import {
   INLINE_MEDIA_POLICY as policy,
   inlineMediaHistory,
+  cursorIndex,
   inlineMediaSource,
   type InlineMediaCursor,
   type InlineMediaGcCandidate,
@@ -27,6 +35,7 @@ interface Entry {
   source: Source;
   imageIndex: number;
   image?: ModelImage;
+  media?: ModelMedia;
   unavailable?: boolean;
   active: boolean;
   rollout: number;
@@ -35,7 +44,74 @@ interface ImageSlot {
   entry: Entry;
   evicted: boolean;
 }
+interface SlotContent {
+  mediaIndex?: number;
+  position?: number;
+  image?: ModelImage;
+  media?: ModelMedia;
+}
+// Position is the original attachment order. References and metadata have no payload slot.
+function slots(message: ModelMessage) {
+  const items: SlotContent[] = (message.images ?? []).map((image) => ({ image }));
+  let references = 0;
+  for (const [mediaIndex, media] of (message.media ?? []).entries()) {
+    if (media.type === 'video_reference') references++;
+    if (media.type !== 'audio' && media.type !== 'video_segment') continue;
+    const position = media.position === undefined ? items.length : media.position - references;
+    // A model switch may have hidden all images. Keep the durable slot even if splice
+    // clamps the visible position to the end of the shorter array.
+    items.splice(position, 0, { media, mediaIndex, position });
+  }
+  return items.map((item, index) => ({ ...item, index: item.position ?? index }));
+}
+// Preserve the relative order of survivors even when an earlier image or recording is gone.
+function withoutImages(message: ModelMessage, removed: ReadonlySet<number>) {
+  if (!message.media?.length || !removed.size) return message;
+  return {
+    ...message,
+    media: message.media.map((part, index) => {
+      if (part.position === undefined) return part;
+      const imagesBefore = part.position - index;
+      const skipped = [...removed].filter((i) => i < imagesBefore).length;
+      return skipped ? { ...part, position: part.position - skipped } : part;
+    })
+  };
+}
+function projectMedia(
+  message: ModelMessage,
+  select: (m: ModelMedia, index: number) => ModelMedia | undefined
+) {
+  if (!message.media?.length) return message;
+  const notices: string[] = [];
+  const media = message.media.flatMap((m, index) => {
+    const selected = select(m, index);
+    if (selected)
+      return [
+        selected.position === undefined || !notices.length
+          ? selected
+          : { ...selected, position: selected.position - notices.length }
+      ];
+    notices.push(
+      m.type === 'audio'
+        ? `Audio omitted; listen again with resourceId ${m.audio.resourceId ?? 'unavailable'}.`
+        : m.type === 'video_segment'
+          ? `Video ${m.startSeconds}–${m.endSeconds}s omitted. Request this interval again.`
+          : 'Video input unavailable.'
+    );
+    return [];
+  });
+  if (!notices.length) return { ...message, media };
+  const suffix = '\n' + notices.join('\n');
+  return {
+    ...message,
+    media,
+    content: message.content + suffix,
+    ...(message.textBlocks ? { textBlocks: [...message.textBlocks, { text: suffix }] } : {})
+  };
+}
 interface Options {
+  audio?: boolean;
+  video?: boolean;
   records?: readonly SessionRecord[];
   persist?: (state: InlineMediaState) => Promise<void>;
 }
@@ -77,6 +153,7 @@ function projectRetainedImages(
   unavailable?: ReadonlySet<number>
 ): ModelMessage {
   if (!removed.size) return { ...message, images };
+  message = withoutImages(message, removed);
   if (message.observations) {
     const observations = message.observations.map((observation) => {
       const removedIndices = observationImages(observation).filter((index) => removed.has(index));
@@ -112,18 +189,20 @@ export class ResourceInputProjection {
   readonly #candidates = new WeakMap<readonly ModelMessage[], number>();
   readonly #resourceReads = new Map<string, ReturnType<SessionStore['readResource']>>();
   #cachedBytes = 0;
+  #mixed = false;
   #considered = -1;
   #rollout = 0;
   #evicted = -1;
 
   constructor(
     private readonly useResourceUrl: boolean,
-    private readonly store: Pick<SessionStore, 'readResource'>,
+    private readonly store: Pick<SessionStore, 'readResource' | 'readMedia'>,
     private readonly sessionId: string,
     history: readonly ModelMessage[],
     private readonly options: Options = {}
   ) {
     const restored = inlineMediaHistory(options.records ?? []);
+    this.#mixed = restored.state?.version === 2;
     this.#rollout = restored.rollouts;
     for (const cursor of restored.cursors)
       this.#entries[this.#entry(cursor.sourceId, cursor.imageIndex)]!.rollout = cursor.rollout;
@@ -148,7 +227,7 @@ export class ResourceInputProjection {
 
   #position(cursor: InlineMediaCursor | undefined): number {
     if (!cursor) return -1;
-    const position = this.#sources.get(cursor.sourceId)?.[cursor.imageIndex];
+    const position = this.#sources.get(cursor.sourceId)?.[cursorIndex(cursor)];
     if (position === undefined)
       throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Inline media boundary is missing.');
     return position;
@@ -156,10 +235,14 @@ export class ResourceInputProjection {
 
   observe(messages: readonly ModelMessage[]): void {
     for (const message of messages)
-      for (const [index, image] of (message.images ?? []).entries()) {
+      for (const { index, image, media } of slots(message)) {
         const entry = this.#entries[this.#entry(inlineMediaSource(message), index)]!;
         if (entry.image && !isDeepStrictEqual(entry.image, image)) delete entry.unavailable;
-        entry.image = image;
+        if (media) {
+          entry.media = media;
+          this.#mixed = true;
+        }
+        if (image) entry.image = image;
         entry.active = true;
       }
   }
@@ -170,13 +253,14 @@ export class ResourceInputProjection {
     for (const entry of this.#entries) {
       entry.active = false;
       delete entry.image;
+      delete entry.media;
     }
     this.observe(messages);
   }
 
   hasPendingImages(messages: readonly ModelMessage[]): boolean {
     return messages.some((message) =>
-      (message.images ?? []).some((_, index) => {
+      slots(message).some(({ index }) => {
         const position = this.#sources.get(inlineMediaSource(message))?.[index];
         return position === undefined || position > this.#considered;
       })
@@ -194,9 +278,18 @@ export class ResourceInputProjection {
     fromEvicted = -1
   ): ModelMessage[] {
     return messages.map((message) => {
-      const positions = this.#sources
+      const all = this.#sources
         .get(inlineMediaSource(message))
         ?.filter((position) => position > fromEvicted);
+      const positions = all?.filter((i) => !this.#entries[i]!.media);
+      const mediaPositions = all?.filter((i) => !!this.#entries[i]!.media) ?? [];
+      message = projectMedia(message, (m) => {
+        if (m.type !== 'audio' && m.type !== 'video_segment') return m;
+        const pos = mediaPositions.shift();
+        return pos === undefined || (pos > evicted && !this.#entries[pos]!.unavailable)
+          ? m
+          : undefined;
+      });
       const images =
         message.images ??
         positions?.flatMap((position) => {
@@ -231,14 +324,17 @@ export class ResourceInputProjection {
       for (let index = through; index >= 0; index--) {
         const entry = this.#entries[index]!;
         if (typeof entry.source === 'string' && (!retained || retained.has(entry.source)))
-          return { sourceId: entry.source, imageIndex: entry.imageIndex };
+          return {
+            sourceId: entry.source,
+            ...(this.#mixed ? { mediaIndex: entry.imageIndex } : { imageIndex: entry.imageIndex })
+          };
       }
       return undefined;
     };
     const consideredThrough = cursor(this.#considered);
     const evictedThrough = cursor(this.#evicted);
     return {
-      version: 1,
+      version: this.#mixed ? 2 : 1,
       ...(consideredThrough ? { consideredThrough } : {}),
       ...(evictedThrough ? { evictedThrough } : {})
     };
@@ -268,22 +364,28 @@ export class ResourceInputProjection {
   captureReplay(messages: readonly ModelMessage[]) {
     const references = structuredClone(messages);
     const evicted = this.#evicted;
-    const sources = new Map<Source, Array<ImageSlot | undefined>>();
+    const sources = new Map<Source, Map<number, ImageSlot | undefined>>();
     let hasOmissions = false;
     const visibleMessages = references.map((message, index) => {
       const original = messages[index]!;
-      if (!original.images?.length) return message;
+      if (!original.images?.length && !original.media?.length) return message;
       sources.set(
         inlineMediaSource(message),
-        original.images.map((_, imageIndex) => {
-          const slot = this.#slot(original, imageIndex);
-          return slot && { ...slot, entry: { ...slot.entry } };
-        })
+        new Map(
+          slots(original).map(({ index }) => {
+            const slot = this.#slot(original, index);
+            return [index, slot && { ...slot, entry: { ...slot.entry } }] as const;
+          })
+        )
       );
       // For the preflight only. Materialization must resolve the original image indices,
       // not the renumbered observations and images produced by the reference-only view.
       const visible = this.#historyView([original], evicted)[0]!;
-      if (visible.images?.length === original.images.length) return message;
+      if (
+        visible.images?.length === original.images?.length &&
+        visible.media?.length === original.media?.length
+      )
+        return message;
       hasOmissions = true;
       return structuredClone(visible);
     });
@@ -307,22 +409,31 @@ export class ResourceInputProjection {
         const prepared = await this.#prepare(
           request,
           [],
-          (message, index) => sources.get(inlineMediaSource(message))?.[index],
-          (id) => {
+          (message, index) => sources.get(inlineMediaSource(message))?.get(index),
+          (id, kind) => {
             signal?.throwIfAborted();
             assertWindow();
-            let pending = reads.get(id);
+            const key = kind ? `${kind}:${id}` : id;
+            let pending = reads.get(key);
             if (!pending) {
               pending = (
-                this.#resourceReads.get(id) ?? this.store.readResource(this.sessionId, id)
+                kind
+                  ? this.#readBytes(id, kind)
+                  : (this.#resourceReads.get(id) ?? this.store.readResource(this.sessionId, id))
               ).then((resource) => {
                 // A URL history may never have been constrained by the inline window. Bound
                 // distinct backing bytes here; adapters still check the exact encoded request.
                 if (resource?.dataBase64) loadedBytes += inlineMediaBytes(resource);
-                if (loadedBytes > policy.requestInlineMediaHardLimit) inlineMediaLimit();
+                if (
+                  loadedBytes >
+                  (request.messages.some((m) => m.media?.length)
+                    ? mediaLimits.hard
+                    : policy.requestInlineMediaHardLimit)
+                )
+                  inlineMediaLimit();
                 return resource;
               });
-              reads.set(id, pending);
+              reads.set(key, pending);
             }
             return pending;
           }
@@ -333,11 +444,20 @@ export class ResourceInputProjection {
     };
   }
 
+  #allowed(m: ModelMedia, tools: boolean) {
+    if (m.type === 'audio') return this.options.audio === false ? undefined : m;
+    if (this.options.video === false || !tools) return undefined;
+    if (m.type === 'video_segment' && this.options.audio === false && m.audio) return undefined;
+    return m;
+  }
   async #prepare(
     request: ModelRequest,
     mirroredImages: readonly ModelImage[],
     slotFor: (message: ModelMessage, index: number) => ImageSlot | undefined,
-    replayRead?: (id: string) => ReturnType<SessionStore['readResource']>
+    replayRead?: (
+      id: string,
+      kind?: 'segment' | 'audio'
+    ) => ReturnType<SessionStore['readResource']>
   ): Promise<ModelRequest> {
     // Unlike ordinary requests, replay has not gone through dispatch-time media GC.
     const map: typeof mapInOrder = replayRead
@@ -353,13 +473,49 @@ export class ResourceInputProjection {
     const top = (request.images ?? []).filter(
       (image) => !mirroredImages.some((mirror) => isDeepStrictEqual(image, mirror))
     );
+    const readMedia = replayRead ?? this.#readBytes.bind(this);
     const messages = await map(request.messages, async (message) => {
+      const items = slots(message);
+      const imageSlots = items.filter((item) => item.image);
+      if (message.media?.length) {
+        // Key by occurrence, not object identity. References and metadata have no payload slot.
+        const payloads: number[] = [];
+        for (const item of items)
+          if (item.mediaIndex !== undefined) payloads[item.mediaIndex] = item.index;
+        const kept: ModelMedia[] = [];
+        for (const [index, m] of message.media.entries()) {
+          const payload = payloads[index];
+          const part = this.#allowed(m, request.allowTools !== false);
+          if (!part) continue;
+          if (payload === undefined) {
+            kept[index] = part;
+            continue;
+          }
+          const slot = slotFor(message, payload);
+          if (slot && (slot.evicted || slot.entry.unavailable)) continue;
+          try {
+            kept[index] = await mapMediaBytes(part, async (b, internal) => {
+              if (b.dataBase64) return b;
+              const bytes =
+                b.resourceId && (await readMedia(b.resourceId, internal ? 'segment' : 'audio'));
+              if (!bytes || !bytes.dataBase64)
+                throw new AgentError('MAR_AGENT_IMAGE_UNAVAILABLE', 'Media resource unavailable.');
+              return { ...b, dataBase64: bytes.dataBase64 };
+            });
+          } catch (error) {
+            if (!(error instanceof AgentError) || error.code !== 'MAR_AGENT_IMAGE_UNAVAILABLE')
+              throw error;
+            if (slot) slot.entry.unavailable = true;
+          }
+        }
+        message = projectMedia(message, (_, index) => kept[index]);
+      }
       if (!message.images?.length) return message;
       const removed = new Set<number>();
       const unavailable = new Set<number>();
       const images: ModelImage[] = [];
       await map(message.images, async (image, index) => {
-        const slot = slotFor(message, index);
+        const slot = slotFor(message, imageSlots[index]!.index);
         if (!this.useResourceUrl && slot?.evicted && isDeepStrictEqual(slot.entry.image, image))
           removed.add(index);
         else {
@@ -404,93 +560,63 @@ export class ResourceInputProjection {
     mirroredImages: readonly ModelImage[] = [],
     hardOnly = false
   ): Promise<InlineMediaGcCandidate | undefined> {
-    if (this.useResourceUrl) return undefined;
-    if (hardOnly && !request?.images?.length && !request?.messages.some((m) => m.images?.length))
-      return undefined;
-    const size = async (image: ModelImage, entry?: Entry) => {
-      if (entry?.unavailable && isDeepStrictEqual(entry.image, image)) return 0;
-      const sized =
-        image.byteSize !== undefined || image.dataBase64 !== undefined
-          ? image
-          : await this.#project(image, entry);
-      return sized ? inlineMediaBytes(sized) : 0;
+    const history = new Map<number, Cost>(),
+      fresh = emptyCost();
+    const add = (cost: Cost, position?: number) => {
+      if (position === undefined || position > this.#considered) accumulate(fresh, cost);
+      else if (position > this.#evicted)
+        history.set(position, accumulate(history.get(position) ?? emptyCost(), cost));
     };
-    const actualSize = async (image: ModelImage, entry?: Entry) => {
-      const projected = await this.#project(image, entry);
-      return projected ? inlineMediaBytes(projected) : 0;
+    const imageCost = async (image: ModelImage, entry?: Entry) => {
+      const actual = await this.#project(image, entry);
+      return { ...emptyCost(), encoded: actual ? inlineMediaBytes(actual) : 0 };
     };
-    let freshBytes = 0;
-    let requestBytes = 0;
-    const requestHistory = new Map<number, { bytes: number; total: number }>();
-    if (request) {
-      for (const message of request.messages)
-        for (const [index, image] of (message.images ?? []).entries()) {
-          const position = this.#sources.get(inlineMediaSource(message))?.[index];
-          const entry = position === undefined ? undefined : this.#entries[position];
-          const original = entry && isDeepStrictEqual(entry.image, image);
-          if (original && position! <= this.#evicted) continue;
-          const bytes = await actualSize(image, entry);
-          requestBytes += bytes;
-          if (original && position! <= this.#considered) {
-            requestHistory.set(position!, {
-              bytes,
-              total: (requestHistory.get(position!)?.total ?? 0) + bytes
-            });
-          } else freshBytes += bytes;
-        }
-      for (const image of request.images ?? []) {
-        if (mirroredImages.some((mirror) => isDeepStrictEqual(image, mirror))) continue;
-        const bytes = await actualSize(image);
-        freshBytes += bytes;
-        requestBytes += bytes;
+    for (const m of request?.messages ?? []) {
+      for (const part of slots(m)) {
+        const pos = this.#sources.get(inlineMediaSource(m))?.[part.index];
+        const entry = pos === undefined ? undefined : this.#entries[pos];
+        const original =
+          entry && isDeepStrictEqual(part.image ?? part.media, entry.image ?? entry.media);
+        if (original && (pos! <= this.#evicted || entry.unavailable)) continue;
+        if (part.media) {
+          const media = this.#allowed(part.media, request?.allowTools !== false);
+          if (media) add({ ...mediaCost(media), mixed: 1 }, original ? pos : undefined);
+        } else if (!this.useResourceUrl && part.image)
+          add(await imageCost(part.image, entry), original ? pos : undefined);
       }
-      if (freshBytes > policy.requestInlineMediaHardLimit) inlineMediaLimit();
     }
-    const hard = requestBytes > policy.requestInlineMediaHardLimit;
-    // A hard-only check must not read historical resources omitted from a legal request.
-    if (hardOnly && !hard) return undefined;
-    const history = await Promise.all(
-      this.#entries.map(async (entry, index) => ({
-        index,
-        bytes:
-          requestHistory.get(index)?.bytes ??
-          (entry.active && entry.image && index > this.#evicted && index <= this.#considered
-            ? await size(entry.image, entry)
-            : 0)
-      }))
-    );
-    const beforeBytes = history.reduce((sum, entry) => sum + entry.bytes, 0);
-    if (!hard && beforeBytes <= policy.historicalInlineMediaTarget) return undefined;
-    const target = hard
-      ? Math.max(0, policy.historicalInlineMediaTarget - freshBytes)
-      : policy.historicalInlineMediaTarget;
-    let afterBytes = beforeBytes;
-    let evicted = this.#evicted;
-    for (const item of history) {
-      if (afterBytes <= target && (!hard || requestBytes <= policy.requestInlineMediaHardLimit))
-        break;
-      if (!item.bytes) continue;
-      if (!hard && this.#rollout - this.#entries[item.index]!.rollout < 2) break;
-      afterBytes -= item.bytes;
-      requestBytes -= requestHistory.get(item.index)?.total ?? 0;
-      evicted = item.index;
-    }
-    if (afterBytes > target || (hard && requestBytes > policy.requestInlineMediaHardLimit))
-      return undefined;
-    const entry = this.#entries[evicted];
-    if (!entry || typeof entry.source !== 'string' || evicted <= this.#evicted) return undefined;
+    if (!this.useResourceUrl)
+      for (const image of request?.images ?? []) {
+        if (!mirroredImages.some((mirror) => isDeepStrictEqual(image, mirror)))
+          add(await imageCost(image));
+      }
+    if (!request)
+      for (const [i, e] of this.#entries.entries()) {
+        if (!e.active || e.unavailable || i <= this.#evicted || i > this.#considered) continue;
+        if (e.image && !this.useResourceUrl)
+          add(
+            e.image.byteSize !== undefined || e.image.dataBase64 !== undefined
+              ? { ...emptyCost(), encoded: inlineMediaBytes(e.image) }
+              : await imageCost(e.image, e),
+            i
+          );
+        if (e.media) add({ ...mediaCost(e.media), mixed: 1 }, i);
+      }
+    const plan = planMedia(this.#entries, this.#rollout, history, fresh, hardOnly, this.#mixed);
+    if (!plan) return;
+    const { index: evicted, ...receipt } = plan;
+    const entry = this.#entries[evicted]!;
+    if (typeof entry.source !== 'string') return;
     return {
-      reason: hard
-        ? 'HARD_LIMIT'
-        : beforeBytes > policy.historicalInlineMediaTrigger
-          ? 'SOFT_LIMIT'
-          : 'TEXT_GC',
+      ...receipt,
       state: {
         ...this.checkpoint(),
-        evictedThrough: { sourceId: entry.source, imageIndex: entry.imageIndex }
+        evictedThrough: {
+          sourceId: entry.source,
+          ...(this.#mixed ? { mediaIndex: entry.imageIndex } : { imageIndex: entry.imageIndex })
+        }
       },
-      beforeBytes,
-      afterBytes,
+
       project: (messages: readonly ModelMessage[]) =>
         this.#historyView(messages, evicted, this.#evicted)
     };
@@ -508,25 +634,39 @@ export class ResourceInputProjection {
     this.#cachedBytes = 0;
   }
 
-  #readBytes(resourceId: string): ReturnType<SessionStore['readResource']> {
-    const cached = this.#resourceReads.get(resourceId);
+  #readBytes(
+    resourceId: string,
+    kind?: 'segment' | 'audio'
+  ): ReturnType<SessionStore['readResource']> {
+    const key = kind ? `${kind}:${resourceId}` : resourceId;
+    const cached = this.#resourceReads.get(key);
     if (cached) return cached;
-    const pending = this.store.readResource(this.sessionId, resourceId).then(
+    const pending = (
+      kind
+        ? (this.store.readMedia?.(this.sessionId, resourceId, kind) ?? Promise.resolve(undefined))
+        : this.store.readResource(this.sessionId, resourceId)
+    ).then(
       (resource) => {
-        if (this.#resourceReads.get(resourceId) === pending) {
+        if (this.#resourceReads.get(key) === pending) {
           const bytes = resource?.dataBase64 ? inlineMediaBytes(resource) : 0;
-          if (!bytes || this.#cachedBytes + bytes > policy.requestInlineMediaHardLimit)
-            this.#resourceReads.delete(resourceId);
+          if (
+            !bytes ||
+            this.#cachedBytes + bytes >
+              (this.#mixed ? mediaLimits.hard : policy.requestInlineMediaHardLimit)
+          )
+            this.#resourceReads.delete(key);
           else this.#cachedBytes += bytes;
         }
-        return resource;
+        return resource?.dataBase64
+          ? { mimeType: resource.mimeType, dataBase64: resource.dataBase64 }
+          : undefined;
       },
       (error: unknown) => {
-        if (this.#resourceReads.get(resourceId) === pending) this.#resourceReads.delete(resourceId);
+        if (this.#resourceReads.get(key) === pending) this.#resourceReads.delete(key);
         throw error;
       }
     );
-    this.#resourceReads.set(resourceId, pending);
+    this.#resourceReads.set(key, pending);
     return pending;
   }
 

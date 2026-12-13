@@ -230,6 +230,9 @@ export class ExtensionRequestBridge {
         content: message.content,
         ...(source && message.role === source.original.role
           ? {
+              ...(source.original.media && source.original.callId === message.callId
+                ? { media: source.original.media }
+                : {}),
               ...(source.original.contextKind === undefined
                 ? {}
                 : { contextKind: source.original.contextKind }),

@@ -33,7 +33,15 @@ export async function resourceMetadata(
       !value ||
       typeof value !== 'object' ||
       Array.isArray(value) ||
-      typeof resource.resourceId !== 'string' ||
+      resource.resourceId !== resourceId ||
+      (resource.mediaKind !== undefined && !['audio', 'segment'].includes(resource.mediaKind)) ||
+      (resource.mediaKind === 'audio' &&
+        (!resource.audioInfo ||
+          ![
+            resource.audioInfo.sampleRate,
+            resource.audioInfo.channels,
+            resource.audioInfo.durationSeconds
+          ].every((value) => Number.isFinite(value) && value > 0))) ||
       typeof resource.mimeType !== 'string' ||
       typeof resource.byteSize !== 'number' ||
       typeof resource.sha256 !== 'string' ||
@@ -58,11 +66,18 @@ export async function resourceMetadata(
 
 export async function persistResource(
   directory: string,
-  image: ModelImage
+  image: ModelImage,
+  mediaKind?: SessionResource['mediaKind'],
+  audioInfo?: SessionResource['audioInfo']
 ): Promise<SessionResource> {
   if (image.resourceId !== undefined && image.dataBase64 === undefined) {
     const existing = await resourceMetadata(directory, image.resourceId);
-    if (existing !== undefined && existing.mimeType === image.mimeType) return existing;
+    if (
+      existing !== undefined &&
+      existing.mediaKind === mediaKind &&
+      existing.mimeType === image.mimeType
+    )
+      return existing;
     throw new AgentError('MAR_AGENT_IMAGE_UNAVAILABLE', 'Session image resource is missing.');
   }
   const data = Buffer.from(image.dataBase64 ?? '', 'base64');
@@ -71,7 +86,13 @@ export async function persistResource(
       'MAR_AGENT_SESSION_INPUT_INVALID',
       'Image resource data is not canonical base64.'
     );
-  if (!mimeTypes.has(image.mimeType))
+  if (
+    !(mediaKind !== 'audio' && mimeTypes.has(image.mimeType)) &&
+    !(
+      mediaKind &&
+      ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4', 'audio/webm'].includes(image.mimeType)
+    )
+  )
     throw new AgentError(
       'MAR_AGENT_SESSION_INPUT_INVALID',
       'Unsupported image resource format. Use PNG, JPEG, GIF, or WebP.'
@@ -87,7 +108,10 @@ export async function persistResource(
       'Image resource exceeds supported limits.'
     );
   const sha256 = createHash('sha256').update(data).digest('hex');
-  const resourceId = resourceIdentity(image.mimeType, sha256);
+  const resourceId = resourceIdentity(
+    mediaKind ? `${mediaKind}:${image.mimeType}` : image.mimeType,
+    sha256
+  );
   if (image.resourceId !== undefined && image.resourceId !== resourceId)
     throw new AgentError(
       'MAR_AGENT_SESSION_INPUT_INVALID',
@@ -101,6 +125,8 @@ export async function persistResource(
   }
   const resource: SessionResource = {
     ...existing,
+    ...(mediaKind ? { mediaKind } : {}),
+    ...(audioInfo ? { audioInfo } : {}),
     resourceInputVersion: 1,
     resourceId,
     mimeType: image.mimeType,
@@ -120,7 +146,7 @@ export async function setResourceUrl(
   published: { url: string; urlExpiresAt: number }
 ): Promise<SessionResource> {
   const resource = await resourceMetadata(directory, resourceId);
-  if (!resource)
+  if (!resource || resource.mediaKind !== undefined)
     throw new AgentError('MAR_AGENT_IMAGE_UNAVAILABLE', 'Session image resource is missing.');
   if (resource.url !== undefined) return resource;
   if (
@@ -134,19 +160,36 @@ export async function setResourceUrl(
   return result;
 }
 
-export async function readResource(directory: string, resourceId: string) {
+export async function readResource(
+  directory: string,
+  resourceId: string,
+  kind?: SessionResource['mediaKind']
+) {
   const resource = await resourceMetadata(directory, resourceId);
-  if (!resource) return undefined;
+  if (!resource || resource.mediaKind !== kind) return undefined;
   const bytes = await readInputImageBytes(directory, {
     ...resource,
     name: 'image',
     fileName: `${resourceId}.bin`
   });
-  return { mimeType: resource.mimeType, dataBase64: bytes.toString('base64') };
+  if (
+    kind &&
+    (bytes.length !== resource.byteSize ||
+      resourceIdentity(
+        `${kind}:${resource.mimeType}`,
+        createHash('sha256').update(bytes).digest('hex')
+      ) !== resourceId)
+  )
+    throw new AgentError('MAR_AGENT_IMAGE_UNAVAILABLE', 'Media resource is damaged.');
+  return {
+    ...(kind ? { byteSize: resource.byteSize, ...resource.audioInfo } : {}),
+    mimeType: resource.mimeType,
+    dataBase64: bytes.toString('base64')
+  };
 }
 
 /** Resource identities are SDK-owned metadata, never interpreted as file paths. */
-function resourceIds(records: readonly SessionRecord[]): Set<string> {
+export function resourceIds(records: readonly Pick<SessionRecord, 'payload'>[]): Set<string> {
   const ids = new Set<string>();
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -161,7 +204,16 @@ function resourceIds(records: readonly SessionRecord[]): Set<string> {
       idPattern.test(item.resourceId)
     )
       ids.add(item.resourceId);
-    for (const key of ['images', 'input', 'pendingInputs', 'payload', 'retainedModelContext'])
+    for (const key of [
+      'images',
+      'media',
+      'frames',
+      'audio',
+      'input',
+      'pendingInputs',
+      'payload',
+      'retainedModelContext'
+    ])
       if (item[key] !== undefined) visit(item[key]);
   };
   for (const record of records) visit(record.payload);

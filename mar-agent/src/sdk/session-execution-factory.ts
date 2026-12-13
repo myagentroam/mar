@@ -1,3 +1,5 @@
+import { ExecutionMedia } from '../tools/local/media.js';
+import { mediaEnabled } from '../model/tool-declarations.js';
 import type { ModelImage } from '../model/image.js';
 import { restoreMessages } from '../runtime/context/restore.js';
 import { latestModelUsage, reasoningEffortBaseline } from '../runtime/context/usage.js';
@@ -134,6 +136,8 @@ export function createSessionExecutionFactory(ports: {
     | 'readContextualWorldState'
     | 'hasRetainedSessionLease'
     | 'readResource'
+    | 'persistMedia'
+    | 'readMedia'
     | 'writeContextualWorldState'
     | 'persistInputImages'
     | 'readInputImages'
@@ -474,6 +478,7 @@ export function createSessionExecutionFactory(ports: {
           appendedAfter: (boundary, ids) => executionOwner.appendedAfter(boundary, ids)
         });
         const messages = modelContext.messages;
+        const media = new ExecutionMedia(host.media, store, sessionId, selectedModel);
         const pendingInputs = restored.pendingInputs;
         const waitInterrupt = createToolWaitInterrupt(() => pendingInputs.size > 0);
         const restoredRecordIds = new Set(contextRecords.map((record) => record.recordId));
@@ -530,6 +535,8 @@ export function createSessionExecutionFactory(ports: {
           messages,
           {
             records: contextRecords,
+            audio: mediaEnabled(selectedModel, 'audio_read'),
+            video: mediaEnabled(selectedModel, 'video_read'),
             persist: async (state) => {
               await withRecordProjection(() =>
                 store.append(sessionId, {
@@ -811,6 +818,7 @@ export function createSessionExecutionFactory(ports: {
             )
           );
         const captureRoundToolScope = createExecutionToolScope({
+          media,
           store,
           host,
           sessionId,
@@ -871,7 +879,10 @@ export function createSessionExecutionFactory(ports: {
               preparingRequestMessages !== undefined
                 ? normalizeMessagesForModel(
                     [...preparingRequestMessages, ...messages.slice(preparingRequestBaseLength)],
-                    { supportsImages: selectedModel.inputCapabilities.includes('IMAGE') }
+                    {
+                      supportsImages: selectedModel.inputCapabilities.includes('IMAGE'),
+                      supportsVideo: mediaEnabled(selectedModel, 'video_read')
+                    }
                   )
                 : projectSessionRequestMessages(
                     // The live projection owns attachment placement even after GC inserts history.
@@ -880,7 +891,8 @@ export function createSessionExecutionFactory(ports: {
                     mode !== 'compact' && selectedModel.inputCapabilities.includes('IMAGE'),
                     baseTools().some((tool) => tool.name === 'code_exec'),
                     permissionPolicy.mode === 'auto',
-                    projectTools(toolCatalog.tools)
+                    projectTools(toolCatalog.tools),
+                    mediaEnabled(selectedModel, 'video_read')
                   )
           }
         });
@@ -1099,7 +1111,9 @@ export function createSessionExecutionFactory(ports: {
                 worldEntries.filter(({ kind }) => kind !== 'provided-context'),
                 selectedModel.inputCapabilities.includes('IMAGE'),
                 tools.some((tool) => tool.name === 'code_exec'),
-                permissionPolicy.mode === 'auto'
+                permissionPolicy.mode === 'auto',
+                [],
+                mediaEnabled(selectedModel, 'video_read')
               ),
               tools: projectSessionRequestTools(selectedModel, tools, residentRequestTools())
             }),
@@ -1188,6 +1202,8 @@ export function createSessionExecutionFactory(ports: {
           >();
           // A rebuilt candidate must not select context on the basis of input removed by a request hook.
           const excludedContextInputs = new Set<string>();
+          // Until a provider accepts an outputs-only batch, neither input nor maintenance can replace its prefix.
+          let outputsOnly = false;
           const prepareRound = createExecutionRoundPreparer<
             {
               candidateRequest: ModelRequest;
@@ -1202,24 +1218,29 @@ export function createSessionExecutionFactory(ports: {
             PreparedExecutionRound<RoundToolScope>
           >({
             prepareInputs: (includeSessionContext) =>
-              contextCoordinator.prepareInputs({
-                includeSessionContext,
-                appendMailbox: appendMailboxMessages,
-                appendSessionContext: async () => {
-                  await appendExtensionContext(
-                    coreExtensions.services.resolve(SESSION_CONTEXT_PROVIDER)
-                  );
-                },
-                refreshTools: () => {
-                  updateMcpRegistry();
-                  if (discoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
-                    restoreMcpDiscovery();
-                  else toolCatalog.refresh();
-                },
-                updateEnvironment: () => {
-                  executionEnvironment = { ...currentEnvironment, ...currentLocalTimeContext() };
-                }
-              }),
+              outputsOnly
+                ? Promise.resolve()
+                : contextCoordinator.prepareInputs({
+                    includeSessionContext,
+                    appendMailbox: appendMailboxMessages,
+                    appendSessionContext: async () => {
+                      await appendExtensionContext(
+                        coreExtensions.services.resolve(SESSION_CONTEXT_PROVIDER)
+                      );
+                    },
+                    refreshTools: () => {
+                      updateMcpRegistry();
+                      if (discoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
+                        restoreMcpDiscovery();
+                      else toolCatalog.refresh();
+                    },
+                    updateEnvironment: () => {
+                      executionEnvironment = {
+                        ...currentEnvironment,
+                        ...currentLocalTimeContext()
+                      };
+                    }
+                  }),
             buildCandidate: async () => {
               // A previous cell can finish after admission. Check this exact snapshot on every
               // ordinary request, never during Compact (which intentionally has no catalog).
@@ -1278,6 +1299,7 @@ export function createSessionExecutionFactory(ports: {
               return { ...candidate, discoveryRevision: capturedDiscoveryRevision };
             },
             adoptLateInput: async () => {
+              if (outputsOnly) return false;
               const lateCoreChange =
                 inputs.hasBoundaryCompactPending && (await appendMailboxMessages());
               const lateBlocking = compactRequests.drain((input) =>
@@ -1304,13 +1326,14 @@ export function createSessionExecutionFactory(ports: {
                 return { retry: true as const };
               resourceInput.observe(candidateRequest.messages);
               if (
-                await contextCoordinator.prepareRequest(
+                !outputsOnly &&
+                (await contextCoordinator.prepareRequest(
                   { request, toolScope },
                   request.messages,
                   modelLifecycle.usage,
                   (hardOnly) =>
                     resourceInput.gcCandidate(request, candidateRequest.images, hardOnly)
-                )
+                ))
               )
                 return { retry: true as const };
               const prepared = await resourceInput.prepare(
@@ -1420,9 +1443,11 @@ export function createSessionExecutionFactory(ports: {
             },
             recoverySignal: () => controller.signal,
             compactContext: () => compactContext({ overflowRecovery: true }),
-            afterModel: async (runningTools, closedPrefixLength, request) => {
+            afterModel: async (runningTools, closedPrefixLength, request, locked) => {
+              outputsOnly = !!locked;
+              media.startBatch(outputsOnly ? request : undefined);
               await modelLifecycle.afterModel(closedPrefixLength, request);
-              if (runningTools) contextCoordinator.prepareDuringTools();
+              if (runningTools && !outputsOnly) contextCoordinator.prepareDuringTools();
             },
             observeContextTokens: (tokens) => modelLifecycle.observeTokens(tokens),
             observeUsage: (usage) => modelLifecycle.observeUsage(usage),

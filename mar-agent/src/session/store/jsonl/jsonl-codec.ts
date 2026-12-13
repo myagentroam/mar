@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { AgentError } from '../../../error.js';
 import { inputImageReference } from './images.js';
 import type { SessionRecord } from '../types.js';
@@ -47,14 +48,16 @@ function decodeRecord(value: unknown, encoding: number): LogicalSessionRecord {
   if (!isObject(value)) throw corruptRecord();
   if (isObject(value.payload)) {
     const payload = value.payload;
+    // Mixed windows were introduced after the v1 journal. Never reinterpret a future legacy record.
+    const mediaVersion = encoding;
     if (value.type === 'context.gc.completed') {
       rejectFuture(payload.version, 1);
       if (isObject(payload.inlineMedia) && isObject(payload.inlineMedia.state))
-        rejectFuture(payload.inlineMedia.state.version, 1);
+        rejectFuture(payload.inlineMedia.state.version, mediaVersion);
     } else if (value.type === 'resource.window') {
-      rejectFuture(payload.version, 1);
+      rejectFuture(payload.version, mediaVersion);
     } else if (value.type === 'compact.completed' && isObject(payload.inlineMediaState)) {
-      rejectFuture(payload.inlineMediaState.version, 1);
+      rejectFuture(payload.inlineMediaState.version, mediaVersion);
     }
   }
   const version = value.schemaVersion;
@@ -108,10 +111,89 @@ function decodePayload(type: string, payload: unknown, encoding: number): unknow
   };
 }
 
+// Only SDK-owned media fields are decoded. Persistent parts are private references,
+// never inline data or URLs, including in deferred inputs and Compact snapshots.
+const seconds = z.number().nonnegative();
+const positive = z.number().int().positive();
+const resource = z.strictObject({
+  resourceInputVersion: z.literal(1),
+  resourceId: z.string().regex(/^[a-f0-9]{64}$/),
+  byteSize: positive,
+  mimeType: z.string()
+});
+const audio = resource.extend({
+  mimeType: z.enum(['audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/webm']),
+  startSeconds: seconds.optional(),
+  durationSeconds: z.number().positive(),
+  channels: positive,
+  sampleRate: positive
+});
+const position = z.number().int().nonnegative().optional();
+const storedMedia = z.array(
+  z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('audio'), position, audio }),
+    z.strictObject({
+      type: z.literal('video_reference'),
+      position,
+      videoId: z.string().min(1).max(64)
+    }),
+    z.strictObject({
+      type: z.literal('video_metadata'),
+      position,
+      durationSeconds: z.number().positive(),
+      width: positive,
+      height: positive,
+      fps: z.number().positive(),
+      hasAudio: z.boolean()
+    }),
+    z.strictObject({
+      type: z.literal('video_segment'),
+      position,
+      startSeconds: seconds,
+      endSeconds: z.number().positive(),
+      audio: audio.extend({ startSeconds: seconds }).optional(),
+      frames: z
+        .array(
+          resource.extend({
+            mimeType: z.enum(['image/jpeg', 'image/png']),
+            timestampSeconds: seconds
+          })
+        )
+        .max(64)
+    })
+  ])
+);
+function admitMedia(value: unknown) {
+  if (value === undefined) return;
+  const result = storedMedia.safeParse(value);
+  if (!result.success) {
+    if (Array.isArray(value))
+      for (const item of value)
+        if (isObject(item)) {
+          if (isObject(item.audio)) rejectFuture(item.audio.resourceInputVersion, 1);
+          if (Array.isArray(item.frames))
+            for (const frame of item.frames)
+              if (isObject(frame)) rejectFuture(frame.resourceInputVersion, 1);
+        }
+    throw corruptRecord();
+  }
+  for (const m of result.data)
+    if (m.type === 'video_segment') {
+      if (m.endSeconds <= m.startSeconds || (!m.audio && !m.frames.length)) throw corruptRecord();
+      let last = -1;
+      for (const { timestampSeconds: t } of m.frames) {
+        if (t < m.startSeconds || t >= m.endSeconds || t <= last) throw corruptRecord();
+        last = t;
+      }
+    }
+}
 function decodeImageField(
   payload: Record<string, unknown>,
   _encoding: number
 ): Record<string, unknown> {
+  admitMedia(payload.media);
+  if (typeof payload.inputRef === 'string' && isObject(payload.input))
+    admitMedia(payload.input.media);
   if (!Array.isArray(payload.images)) return payload;
   return {
     ...payload,

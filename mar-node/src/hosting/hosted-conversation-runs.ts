@@ -1,3 +1,10 @@
+import { openRegularFile } from './hosted-conversation-file-identity.js';
+import { readBoundedFileBytes } from '../util/bounded-file-read.js';
+import {
+  isRunnerImageMime,
+  MAX_COMPOSER_ATTACHMENT_BYTES,
+  MAX_COMPOSER_ATTACHMENTS_BYTES
+} from '../session/attachments.js';
 import { hostedPackages } from '../runner/mar-agent/runtime-packages.js';
 import { mkdir } from 'node:fs/promises';
 import { AgentError } from '@myagentroam/agent';
@@ -251,6 +258,11 @@ export class HostedConversationRuns {
         this.options.uploads.requireAttachment(payload.userId, conversation.id, fileId)
       )
     );
+    const sources = await this.prepareAttachments(
+      payload.userId,
+      attachments,
+      selected.inputCapabilities.includes('IMAGE')
+    );
     const prompt = attachmentPrompt(steerPrompt ?? input.prompt, attachments);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
@@ -291,6 +303,7 @@ export class HostedConversationRuns {
         userPrompt: input.prompt,
         prompt,
         attachmentIds: input.attachmentIds,
+        ...sources,
         access: 'full-access',
         modelId: selected.id,
         models: networkModels(allowedModels(version, models), version.draft.networkMode),
@@ -473,6 +486,45 @@ export class HostedConversationRuns {
   private readonly expectedInterruptions = new Set<string>();
   private closed = false;
 
+  // Only admitted uploads can become inline images. Oversized files remain available by path.
+  private async prepareAttachments(
+    userId: number,
+    files: readonly ConversationFileProjection[],
+    acceptsImages: boolean
+  ) {
+    const images: import('@myagentroam/agent').RunInputImage[] = [];
+    let remaining = MAX_COMPOSER_ATTACHMENTS_BYTES;
+    for (const file of files) {
+      if (isRunnerImageMime(file.mimeType)) {
+        if (
+          !acceptsImages ||
+          images.length >= 5 ||
+          file.size === 0 ||
+          file.size > Math.min(remaining, MAX_COMPOSER_ATTACHMENT_BYTES)
+        )
+          continue;
+        const { handle } = await openRegularFile(this.options.store.filePath(userId, file));
+        try {
+          const bytes = await readBoundedFileBytes(
+            handle,
+            file.size,
+            'HOSTED_CONVERSATION_FILE_INVALID'
+          );
+          if (bytes.length !== file.size) throw new Error('HOSTED_CONVERSATION_FILE_INVALID');
+          remaining -= bytes.length;
+          images.push({
+            name: file.displayName,
+            mimeType: file.mimeType,
+            dataBase64: bytes.toString('base64')
+          });
+        } finally {
+          await handle.close();
+        }
+      }
+    }
+    return images.length ? { images } : {};
+  }
+
   async replaceMessage(
     payload: {
       readonly userId: number;
@@ -505,12 +557,18 @@ export class HostedConversationRuns {
             this.options.uploads.requireAttachment(payload.userId, conversation.id, fileId)
           )
         );
+        const sources = await this.prepareAttachments(
+          payload.userId,
+          attachments,
+          handle.acceptsImages === true
+        );
         // Stop may be accepted while resolving attachments. Do not dispatch a new steer after it.
         if (this.expectsInterruption(conversation.id, handle.run.id))
           throw new Error('HOSTED_CONVERSATION_RUN_ACTIVE');
         result = await handle.steer({
           prompt: input.prompt,
           modelText: attachmentPrompt(steerPrompt, attachments),
+          ...sources,
           clientMessageId: input.clientMessageId,
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           ...(payload.runtimeScopeId === undefined

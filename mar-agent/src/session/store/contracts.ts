@@ -228,6 +228,15 @@ export interface SessionStore {
     sessionId: string,
     images: readonly SessionInputImage[]
   ): Promise<SessionInputImageMetadata[]>;
+  persistMedia?(
+    sessionId: string,
+    item: import('../../model/media.js').ModelMedia
+  ): Promise<import('../../model/media.js').ModelMedia>;
+  readMedia?(
+    sessionId: string,
+    resourceId: string,
+    kind: 'segment' | 'audio'
+  ): Promise<import('../../model/media.js').MediaAudio | undefined>;
   persistResource(
     sessionId: string,
     image: import('../../model/image.js').ModelImage

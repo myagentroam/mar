@@ -102,7 +102,18 @@ export class MarAgentRuntimeModelService {
   }
 
   async prepare(context: RuntimeModelContext): Promise<PreparedMarAgentRuntimeModels> {
-    const stored = await this.#models.storedConfigurationsForUser(context.userId);
+    const available = await this.#models.storedConfigurationsForUser(context.userId);
+    const capability = this.#capability(context.nodeId);
+    // Filter before issuing tickets: older Nodes reject the whole catalog on an unknown enum.
+    const stored = capability?.mediaInput
+      ? available
+      : available.filter((model) => !needsMediaInput(model));
+    if (
+      stored.length !== available.length &&
+      (stored.length === 0 ||
+        available.some((model) => model.id === context.selectedModelId && needsMediaInput(model)))
+    )
+      throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
     const resourceUrlsEnabled = (await this.#models.resourceInputEnabled?.()) ?? true;
     const selected =
       context.selectedModelId === undefined
@@ -113,7 +124,6 @@ export class MarAgentRuntimeModelService {
     if (selected !== undefined && (!selected.enabled || selected.conversationModel === false))
       throw new Error('MAR_AGENT_MODEL_DISABLED');
     const runtimeScopeId = this.#id();
-    const capability = this.#capability(context.nodeId);
     // GC belongs to Agent executions, not the shared transport projection used for one-off requests.
     if (stored.length > 0) assertContextGcCapability(capability);
     if (
@@ -497,6 +507,9 @@ function assertContextGcCapability(
     });
 }
 
+function needsMediaInput(model: MarAgentStoredModelConfiguration) {
+  return model.inputCapabilities.includes('AUDIO') || model.inputCapabilities.includes('VIDEO');
+}
 function runtimeModel(
   model: MarAgentStoredModelConfiguration,
   ticket: RuntimeCredentialTicket | undefined,
@@ -507,6 +520,8 @@ function runtimeModel(
     readonly contextGcMode?: ReturnType<typeof encodeMarAgentRuntimeContextGcMode>;
   }
 ): MarAgentRuntimeModelConfiguration {
+  if (!capability?.mediaInput && needsMediaInput(model))
+    throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (model.socks5Url !== undefined && capability?.modelSocks5Proxy !== true)
     throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (model.inputCapabilities.includes('IMAGE') && capability?.resourceInput !== true)

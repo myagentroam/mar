@@ -75,6 +75,8 @@ export async function startResponsesWebSocketServer(
     readonly handshakeStatuses?: readonly number[];
     readonly rawResponseFrames?: readonly Buffer[];
     readonly responsesByConnection?: readonly (readonly (readonly unknown[])[])[];
+    /** Echo opaque client-generated IDs without replacing the SDK ID generator. */
+    readonly respond?: (request: unknown, index: number) => readonly unknown[];
     readonly responsesByRequest?: readonly (readonly unknown[])[];
     readonly responseFrameDelaysByRequest?: readonly (readonly number[])[];
     readonly maxClientFrameBytes?: number;
@@ -150,6 +152,7 @@ export async function startResponsesWebSocketServer(
           return;
         }
         const responseEvents =
+          options.respond?.(requests[globalRequestIndex], globalRequestIndex) ??
           options.responsesByRequest?.[globalRequestIndex] ??
           options.responsesByConnection?.[connectionIndex]?.[requestIndex++] ??
           (Array.isArray(events[0])

@@ -452,7 +452,9 @@ function copyDefinition(spec: ClientToolDefinition, builtin = false): ClientTool
     name: spec.name,
     description: spec.description,
     inputSchema: structuredClone(spec.inputSchema),
-    ...(spec.nativeType ? { nativeType: spec.nativeType } : {}),
+    ...(spec.nativeType && (builtin || spec.nativeType !== 'video_read')
+      ? { nativeType: spec.nativeType }
+      : {}),
     ...(spec.outputSchema ? { outputSchema: structuredClone(spec.outputSchema) } : {}),
     ...(spec.allowedCallers ? { allowedCallers: [...spec.allowedCallers] } : {}),
     ...(spec.eventInputFields ? { eventInputFields: [...spec.eventInputFields] } : {}),

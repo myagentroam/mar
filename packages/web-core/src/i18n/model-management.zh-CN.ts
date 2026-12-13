@@ -211,6 +211,8 @@ export const modelManagementZhCN = {
     serviceTierFast: 'Fast',
     serviceTierUltrafast: 'Ultrafast',
     image: '图片输入',
+    audio: '音频输入',
+    video: '视频输入',
     webSearch: '支持 Web 搜索',
     responsesContinuation: 'Responses 服务端续接',
     enabled: '启用',

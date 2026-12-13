@@ -178,7 +178,7 @@ export function createExecutionCompaction(ports: {
       );
       // Freeze the ordinary projection and visual window at the same cut. A speculative
       // Compact must not pick up later rounds or lose the screenshots its reasoning refers to.
-      const nativeRequest = ports.model.inputCapabilities.includes('IMAGE')
+      const nativeRequest = ports.model.inputCapabilities.some((c) => c !== 'TEXT')
         ? ports.resourceInput.captureReplay(request.messages)
         : { messages: structuredClone(request.messages) };
       const requestTools = structuredClone(request.tools);

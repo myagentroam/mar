@@ -1,3 +1,4 @@
+import { mediaEnabled } from '../model/tool-declarations.js';
 import { AgentError } from '../error.js';
 import type { ExtensionOperationContext } from '../extensions/operation.js';
 import type { ExtensionPromptFacts } from '../extensions/prompt-composition.js';
@@ -48,6 +49,10 @@ export function createSessionExtensionPrompt(ports: {
             (tool.agentScope === 'ROOT_ONLY' || tool.name === 'question')
           ) &&
           !(tool.name === 'question' && mode !== 'plan') &&
+          !(
+            (tool.name === 'audio_read' || tool.name === 'video_read') &&
+            (mode === 'compact' || !mediaEnabled(model, tool.name))
+          ) &&
           !(tool.name === 'view_image' && !model.inputCapabilities.includes('IMAGE')) &&
           !(
             ['code_exec', 'code_exec_wait'].includes(tool.name) &&

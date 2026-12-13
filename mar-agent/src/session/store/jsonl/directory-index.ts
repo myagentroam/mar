@@ -116,6 +116,31 @@ export async function readSessionIndex(path: string): Promise<SessionIndex | und
     if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw cause;
   }
+  return parseSessionIndex(raw);
+}
+
+// Membership and history replacement advance the directory revision. Migration
+// does not, so only reuse snapshots for already migrated sessions. Read the prefix and remaining
+// bytes from one handle to avoid mixing two atomic publications.
+export async function readScanIndex(path: string, previous?: number) {
+  const file = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(64);
+    const { bytesRead } = await file.read(head);
+    const prefix = head.toString('utf8', 0, bytesRead);
+    if (
+      previous !== undefined &&
+      prefix.startsWith(`{"version":2,"revision":${previous},"sessions":[`)
+    )
+      return;
+    const raw = Buffer.concat([head.subarray(0, bytesRead), await file.readFile()]);
+    return parseSessionIndex(raw.toString('utf8'));
+  } finally {
+    await file.close();
+  }
+}
+
+function parseSessionIndex(raw: string): SessionIndex {
   try {
     const value = JSON.parse(raw) as SessionIndex;
     if (Number.isSafeInteger(value?.version) && value.version !== 1 && value.version !== 2)

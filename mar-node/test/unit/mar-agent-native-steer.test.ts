@@ -126,7 +126,7 @@ describe('MAR native steer integration', () => {
       const request: RunnerSteerInput = {
         expectedExecutionId: 'node-execution',
         prompt: entry.text,
-        modelText: 'model guidance',
+        modelText: 'model guidance: voice.wav',
         clientMessageId: entry.clientMessageId,
         modelId: 'test',
         effort: 'low',
@@ -152,7 +152,7 @@ describe('MAR native steer integration', () => {
       expect(steer).toHaveBeenCalledExactlyOnceWith({
         expectedExecutionId: handle.executionId,
         prompt: entry.text,
-        modelText: 'model guidance',
+        modelText: 'model guidance: voice.wav',
         clientMessageId: entry.clientMessageId,
         images: []
       });

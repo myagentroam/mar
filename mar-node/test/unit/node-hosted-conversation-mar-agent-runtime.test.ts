@@ -81,7 +81,11 @@ describe('MAR Agent hosted conversation runtime', () => {
         webAccess: false
       });
       await started;
-      const steer = { prompt: 'next', modelText: 'next', clientMessageId: 'next' };
+      const steer = {
+        prompt: 'next',
+        modelText: 'next /workspace/inbox/clip.mp4',
+        clientMessageId: 'next'
+      };
       await expect(
         handle.steer?.({
           ...steer,
@@ -96,6 +100,10 @@ describe('MAR Agent hosted conversation runtime', () => {
       expect(activeSession.steer).not.toHaveBeenCalled();
       await handle.steer?.(steer);
       expect(activeSession.steer).toHaveBeenCalledOnce();
+      expect(activeSession.steer).toHaveBeenCalledWith(
+        expect.objectContaining({ modelText: steer.modelText })
+      );
+      expect(vi.mocked(activeSession.steer).mock.calls[0]?.[0]).not.toHaveProperty('media');
       expect(handle.cancel()).toBe(true);
       expect(generateTitle.mock.calls[0]![0].signal?.aborted).toBe(false);
       if (closing === 'shutdown') expect(handle.cancel('shutdown')).toBe(true);

@@ -1,3 +1,4 @@
+import { mediaEnabled } from '../model/tool-declarations.js';
 import { createHash } from 'node:crypto';
 import { AgentError } from '../error.js';
 import { coreMcpCatalog } from '../extensions/mcp.js';
@@ -20,7 +21,10 @@ import { ExecutionToolSources } from './extension-tools.js';
 
 /** Initializes one Execution's catalog before Extension attachment owns its bindings. */
 export async function initializeExecutionToolCatalog(input: {
-  host: Pick<AgentHost, 'listMcpToolCatalog' | 'listMcpTools' | 'listExecutionExtensions'>;
+  host: Pick<
+    AgentHost,
+    'media' | 'listMcpToolCatalog' | 'listMcpTools' | 'listExecutionExtensions'
+  >;
   context: McpToolCatalogContext;
   models: ReadonlyMap<string, ResolvedModelConfiguration>;
   messages: SessionModelMessage[];
@@ -54,7 +58,9 @@ export async function initializeExecutionToolCatalog(input: {
       'MAR_AGENT_TOOL_INPUT_INVALID',
       'Host tools cannot use the MCP namespace.'
     );
-  const builtins = BUILTIN_TOOL_DEFINITIONS;
+  const builtins = host.media
+    ? BUILTIN_TOOL_DEFINITIONS
+    : BUILTIN_TOOL_DEFINITIONS.filter((t) => t.name !== 'audio_read' && t.name !== 'video_read');
   const tools = [
     ...builtins,
     ...(extensions.tools ?? []),
@@ -97,6 +103,8 @@ export class ExecutionToolCatalog {
     toolCallers(tool);
     if (this.input.child && (tool.agentScope === 'ROOT_ONLY' || tool.name === 'question'))
       return false;
+    if (tool.name === 'audio_read' || tool.name === 'video_read')
+      return this.input.mode !== 'compact' && mediaEnabled(this.input.model, tool.name);
     if (tool.name === 'tool_search') return this.input.registry.hasDeferred;
     return tool.name === 'code_exec' || tool.name === 'code_exec_wait'
       ? this.input.model.codeMode && this.input.codeExecute

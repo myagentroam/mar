@@ -1,3 +1,9 @@
+export type {
+  HostMediaPort,
+  HostMediaSource,
+  MediaSelection,
+  FrameSelection
+} from './host/media.js';
 export type { ExtensionEnvironmentBackend } from './extensions/environment.js';
 export type { ExtensionFilesBackend } from './extensions/files.js';
 export type { ExtensionMcpBackend, ExtensionMcpConnectionBackend } from './extensions/mcp.js';

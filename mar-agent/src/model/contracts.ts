@@ -11,7 +11,7 @@ export interface ModelToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  nativeType?: 'tool_search';
+  nativeType?: 'tool_search' | 'video_read';
   inputMode?: 'json' | 'freeform';
 }
 
@@ -42,6 +42,7 @@ export interface ModelContextualBlock {
 }
 
 export interface ModelMessage {
+  media?: readonly import('./media.js').ModelMedia[];
   /** Model-facing tool-result status; independent of the actual execution outcome. */
   isError?: boolean;
   role: 'user' | 'assistant' | 'tool' | 'tool_call' | 'provider';
@@ -181,6 +182,7 @@ export type ModelEvent =
       name: string;
       arguments: unknown;
       argumentError?: string;
+      outputsOnly?: true;
       inputMode?: 'json' | 'freeform';
     }
   | {

@@ -6,8 +6,8 @@ import {
 import type { NodeMessageAttachmentInput } from '../runtime-model.js';
 import { isPlainRecord } from '../util/records.js';
 
-const MAX_COMPOSER_ATTACHMENT_BYTES = 5 * 1024 * 1024;
-const MAX_COMPOSER_ATTACHMENTS_BYTES = 10 * 1024 * 1024;
+export const MAX_COMPOSER_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const MAX_COMPOSER_ATTACHMENTS_BYTES = 10 * 1024 * 1024;
 
 export type RunnerImageAttachment = NodeMessageAttachmentInput & {
   readonly mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
@@ -104,7 +104,10 @@ export function parseRunnerImageAttachments(value: unknown): readonly RunnerImag
 export function isRunnerImageAttachment(
   attachment: NodeMessageAttachmentInput
 ): attachment is RunnerImageAttachment {
-  return COMPOSER_IMAGE_MIME_TYPES.has(attachment.mime as RunnerImageAttachment['mime']);
+  return isRunnerImageMime(attachment.mime);
+}
+export function isRunnerImageMime(mime: string): boolean {
+  return COMPOSER_IMAGE_MIME_TYPES.has(mime as RunnerImageAttachment['mime']);
 }
 
 export function isImageAttachment(attachment: NodeMessageAttachmentInput): boolean {

@@ -221,14 +221,18 @@ async function modelsCommand(
     modelId: required(option('--model', existing?.modelId), '--model'),
     contextWindowTokens: integer('--context', existing?.contextWindowTokens ?? 256_000),
     maxOutputTokens: integer('--max-output', existing?.maxOutputTokens ?? 32_000),
-    inputCapabilities: booleanFlag(
-      arguments_,
-      '--image',
-      '--no-image',
-      existing?.inputCapabilities.includes('IMAGE') ?? false
-    )
-      ? ['TEXT', 'IMAGE']
-      : ['TEXT'],
+    inputCapabilities: [
+      'TEXT',
+      ...(['IMAGE', 'AUDIO', 'VIDEO'] as const).filter((capability) => {
+        const flag = capability.toLowerCase();
+        return booleanFlag(
+          arguments_,
+          `--${flag}`,
+          `--no-${flag}`,
+          existing?.inputCapabilities.includes(capability) ?? false
+        );
+      })
+    ],
     outputCapabilities: ['TEXT'],
     reasoningEfforts,
     defaultReasoningEffort:

@@ -224,6 +224,8 @@ export const modelManagementEnUS = {
     serviceTierFast: 'Fast',
     serviceTierUltrafast: 'Ultrafast',
     image: 'Image input',
+    audio: 'Audio input',
+    video: 'Video input',
     webSearch: 'Web search',
     responsesContinuation: 'Server-side Responses continuation',
     enabled: 'Enabled',

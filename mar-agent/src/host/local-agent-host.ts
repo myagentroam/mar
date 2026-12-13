@@ -66,6 +66,9 @@ export interface LocalAgentExecutionExtensions extends HostExecutionExtensions {
 }
 
 export class LocalAgentHost implements AgentHost {
+  get media() {
+    return this.#tools.media;
+  }
   readonly modelUsage: import('../model/usage-observer.js').ModelUsageObserver | undefined;
   readonly extensionPorts: import('./contracts.js').AgentHostExtensionPorts;
   readonly #home: string;
