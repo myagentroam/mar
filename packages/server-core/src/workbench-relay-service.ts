@@ -183,11 +183,12 @@ export class WorkbenchRelayService {
         this.sendSerialized(socket, serialized);
   }
 
-  /** Only a ready physical browser socket suppresses offline delivery. */
+  /** marctl shares the relay, but its control sockets do not represent an online user. */
   hasUserConnection(userId: number): boolean {
     for (const [socket, user] of this.browsers)
       if (
         user.userId === userId &&
+        !user.cliTerminal &&
         !this.shareSockets.has(socket) &&
         socket.readyState === socket.OPEN
       )
