@@ -2,10 +2,12 @@ import { AgentError } from '../../error.js';
 import { todoItemsFromSnapshot, type TodoSnapshot } from '../todo.js';
 import type { SessionRecord } from './types.js';
 
-/** Durable state at Compact; Code Mode deliberately has an empty baseline in this version. */
+/** Durable non-model state at Compact. Older v1 checkpoints omitted code and reset it. */
 export interface SessionStateBaseline {
   readonly version: 1;
   readonly todo: TodoSnapshot;
+  /** Validated lazily by Code Mode, independently of Todo and Extension reads. */
+  readonly code?: unknown;
   readonly extensions: readonly Record<string, unknown>[];
 }
 
@@ -58,7 +60,12 @@ export function stateBaselineFromCheckpoint(
     !baseline.extensions.every(extensionStateIdentity)
   )
     throw invalidStateLocator();
-  return { version: 1, todo: { revision, items }, extensions: baseline.extensions };
+  return {
+    version: 1,
+    todo: { revision, items },
+    code: baseline.code,
+    extensions: baseline.extensions
+  };
 }
 
 export function advanceStateLocators(

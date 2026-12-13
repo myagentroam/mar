@@ -1,6 +1,10 @@
 import { AgentError } from '../../error.js';
 import { cloneCoreJson, type ExtensionCheckpoint } from '../extension-checkpoint.js';
-import { restoreCodeModeState, type CodeModeStateSnapshot } from '../code-state.js';
+import {
+  restoreCodeModeSnapshot,
+  restoreCodeModeState,
+  type CodeModeStateSnapshot
+} from '../code-state.js';
 import { isCompactCheckpoint } from './execution-state.js';
 import { stateBaselineFromCheckpoint } from './state-baseline.js';
 import type { SessionRecord } from './types.js';
@@ -20,7 +24,10 @@ export function restoreLegacyCodeModeState(
   const compactRecordId = records.findLast(isCompactCheckpoint)?.recordId;
   return {
     ...(compactRecordId === undefined ? {} : { compactRecordId }),
-    entries: restoreCodeModeState(records.slice((boundary?.index ?? -1) + 1))
+    entries: restoreCodeModeState(
+      records.slice((boundary?.index ?? -1) + 1),
+      restoreCodeModeSnapshot(boundary?.baseline.code)
+    )
   };
 }
 
@@ -57,20 +64,27 @@ export function updateSessionCurrentState(
 ): void {
   if (!cache) return;
   if (isCompactCheckpoint(record)) {
-    // The durable checkpoint itself starts a new state window, even if it was already empty.
-    cache.codeState = { compactRecordId: record.recordId, entries: [] };
-    if (cache.extensionCheckpoints) {
-      try {
-        const baseline = stateBaselineFromCheckpoint(JSON.parse(serialized));
-        if (!baseline) delete cache.extensionCheckpoints;
-        else {
-          const index: ExtensionCheckpointIndex = new Map();
-          for (const payload of baseline.extensions) indexExtensionCheckpoint(index, payload);
-          cache.extensionCheckpoints = index;
-        }
-      } catch {
+    if (!cache.codeState && !cache.extensionCheckpoints) return;
+    try {
+      const baseline = stateBaselineFromCheckpoint(JSON.parse(serialized));
+      if (!baseline) {
+        delete cache.codeState;
         delete cache.extensionCheckpoints;
+        return;
       }
+      if (cache.codeState)
+        cache.codeState = {
+          compactRecordId: record.recordId,
+          entries: restoreCodeModeSnapshot(baseline.code)
+        };
+      if (cache.extensionCheckpoints) {
+        const index: ExtensionCheckpointIndex = new Map();
+        for (const payload of baseline.extensions) indexExtensionCheckpoint(index, payload);
+        cache.extensionCheckpoints = index;
+      }
+    } catch {
+      delete cache.codeState;
+      delete cache.extensionCheckpoints;
     }
   } else if (record.type === 'code.state.updated' && cache.codeState !== undefined) {
     try {

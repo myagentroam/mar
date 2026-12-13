@@ -22,6 +22,8 @@ import { acquireFileLock } from '../../../storage/file-lock.js';
 import { todoItemsFromSnapshot, type TodoSnapshot } from '../../todo.js';
 import {
   applyCodeModeStateMutations,
+  codeModeSnapshot,
+  restoreCodeModeSnapshot,
   parseCodeModeStateMutations,
   restoreCodeModeState,
   type CodeModeStateEntry,
@@ -1565,15 +1567,17 @@ export class JsonlSessionStore implements SessionStore {
     this.#assertOpen();
     const lease = this.#shared.writerLeases.get(sessionId);
     if (lease?.historyFailure) throw lease.historyFailure.error;
-    if (lease?.owner === undefined) return this.#restoreCodeModeStateSnapshot(sessionId);
-    lease.codeState ??= await this.#restoreCodeModeStateSnapshot(sessionId);
+    if (lease?.owner === undefined)
+      return this.#restoreCodeModeStateSnapshot(await this.#stateMetadata(sessionId));
+    lease.codeState ??= await this.#restoreCodeModeStateSnapshot(
+      await this.#stateMetadata(sessionId)
+    );
     return {
       ...lease.codeState,
       entries: applyCodeModeStateMutations(lease.codeState.entries, [])
     };
   }
-  async #restoreCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot> {
-    const meta = await this.#stateMetadata(sessionId);
+  async #restoreCodeModeStateSnapshot(meta: SessionMeta): Promise<CodeModeStateSnapshot> {
     if (meta.stateFormat === undefined)
       return restoreLegacyCodeModeState(await this.#readLegacyStateRecords(meta));
     const resume = meta.resume;
@@ -1587,12 +1591,16 @@ export class JsonlSessionStore implements SessionStore {
       )
     )
       throw invalidStateLocator();
-    const updates = await this.#readLocatedStateRecords(meta, locator.code, 'code.state.updated');
+    const { baseline, records: updates } = await this.#readStateWindow(
+      meta,
+      locator.code,
+      'code.state.updated'
+    );
     return {
       ...(locator.compactRecordId === undefined
         ? {}
         : { compactRecordId: locator.compactRecordId }),
-      entries: restoreCodeModeState(updates)
+      entries: restoreCodeModeState(updates, restoreCodeModeSnapshot(baseline?.code))
     };
   }
   async readExtensionCheckpoint(
@@ -1627,27 +1635,16 @@ export class JsonlSessionStore implements SessionStore {
     const locator = resume?.state;
     if (!Array.isArray(locator?.extensions)) throw invalidStateLocator();
     const index: ExtensionCheckpointIndex = new Map();
-    if (resume?.compactSequence !== undefined) {
-      const [checkpoint] = await this.#readLocatedStateRecords(
-        meta,
-        [resume.compactSequence],
-        'compact.completed'
-      );
-      if (!isCompactCheckpoint(checkpoint) || checkpoint?.recordId !== locator.compactRecordId)
-        throw invalidStateLocator();
-      const baseline = stateBaselineFromCheckpoint(checkpoint);
-      if (!baseline) throw invalidStateLocator();
-      for (const payload of baseline.extensions) indexExtensionCheckpoint(index, payload);
-    }
     if (
       locator.extensions.some((entry) => !entry || entry.sequence <= (resume?.compactSequence ?? 0))
     )
       throw invalidStateLocator();
-    const records = await this.#readLocatedStateRecords(
+    const { baseline, records } = await this.#readStateWindow(
       meta,
       locator.extensions.map((entry) => entry.sequence),
       'extension.checkpoint.updated'
     );
+    for (const payload of baseline?.extensions ?? []) indexExtensionCheckpoint(index, payload);
     for (const [i, entry] of locator.extensions.entries()) {
       const payload = records[i]?.payload;
       if (
@@ -1730,8 +1727,37 @@ export class JsonlSessionStore implements SessionStore {
     return recovered;
   }
 
+  /** Fetch a private checkpoint and its deltas together, opening each segment once. */
+  async #readStateWindow(meta: SessionMeta, sequences: readonly number[], type: string) {
+    const compact = meta.resume?.compactSequence;
+    if (compact === undefined)
+      return {
+        baseline: undefined,
+        records: await this.#readLocatedStateRecords(meta, sequences, type)
+      };
+    const [checkpoint, ...records] = await this.#readLocatedStateRecords(
+      meta,
+      [compact, ...sequences],
+      type,
+      compact
+    );
+    if (
+      !isCompactCheckpoint(checkpoint) ||
+      checkpoint?.recordId !== meta.resume?.state?.compactRecordId
+    )
+      throw invalidStateLocator();
+    const baseline = stateBaselineFromCheckpoint(checkpoint);
+    if (!baseline) throw invalidStateLocator();
+    return { baseline, records };
+  }
+
   /** Load only the indexed records' bounded segments, grouping records in the same segment. */
-  async #readLocatedStateRecords(meta: SessionMeta, sequences: readonly number[], type: string) {
+  async #readLocatedStateRecords(
+    meta: SessionMeta,
+    sequences: readonly number[],
+    type: string,
+    compact?: number
+  ) {
     const groups = new Map<number, Set<number>>();
     for (const sequence of sequences) {
       const segment = meta.segments?.find(
@@ -1768,7 +1794,11 @@ export class JsonlSessionStore implements SessionStore {
         : readRecordsFromTail(path, undefined, encoding);
       for await (const record of records) {
         if (!wanted.delete(record.sequence)) continue;
-        if (record.type !== type || record.sessionId !== meta.id) throw invalidStateLocator();
+        if (
+          record.type !== (record.sequence === compact ? 'compact.completed' : type) ||
+          record.sessionId !== meta.id
+        )
+          throw invalidStateLocator();
         selected.set(record.sequence, record);
         if (wanted.size === 0) break;
       }
@@ -1840,11 +1870,8 @@ export class JsonlSessionStore implements SessionStore {
       this.#withWriteAdmission(sessionId, async () => {
         const current = await this.#readCodeModeStateSnapshot(sessionId);
         const expected = input.expectedSnapshot?.entries ?? input.expectedState;
-        if (
-          (input.expectedSnapshot &&
-            current.compactRecordId !== input.expectedSnapshot.compactRecordId) ||
-          (expected && !isDeepStrictEqual(current.entries, expected))
-        )
+        // Compact changes the recovery point, not the state observed by a running cell.
+        if (expected && !isDeepStrictEqual(current.entries, expected))
           throw new AgentError(
             'MAR_AGENT_CODE_STATE_CONFLICT',
             'Session state changed while this cell was running.'
@@ -1856,9 +1883,7 @@ export class JsonlSessionStore implements SessionStore {
           type: 'code.state.updated',
           payload: {
             mutations: parsed,
-            ...(snapshotDue
-              ? { snapshot: state.map((entry) => ({ operation: 'set', ...entry })) }
-              : {})
+            ...(snapshotDue ? { snapshot: codeModeSnapshot(state) } : {})
           },
           executionId: input.executionId,
           turnId: input.turnId
@@ -2097,13 +2122,20 @@ export class JsonlSessionStore implements SessionStore {
         const legacyState = legacyRecords && deriveExecutionState(legacyRecords);
         const todo = legacyState?.todo ?? (await this.#readIndexedTodo(meta, []));
         if (!todo) throw invalidStateLocator();
+        const lease = this.#shared.writerLeases.get(sessionId);
         const extensionIndex =
-          this.#shared.writerLeases.get(sessionId)?.extensionCheckpoints ??
+          lease?.extensionCheckpoints ??
           (legacyRecords
             ? restoreLegacyExtensionCheckpoints(legacyRecords)
             : await this.#restoreExtensionCheckpoints(meta));
+        const code =
+          lease?.codeState ??
+          (legacyRecords
+            ? restoreLegacyCodeModeState(legacyRecords)
+            : await this.#restoreCodeModeStateSnapshot(meta));
         const stateBaseline: SessionStateBaseline = {
           version: 1,
+          code: codeModeSnapshot(code.entries),
           todo,
           extensions: Array.from(extensionIndex.values()).flatMap((namespace) => [
             ...namespace.values()

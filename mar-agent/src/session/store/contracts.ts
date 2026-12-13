@@ -182,7 +182,7 @@ export interface SessionStore {
   readContextualWorldState(sessionId: string): Promise<unknown | undefined>;
   writeContextualWorldState(sessionId: string, state: unknown): Promise<void>;
   readCodeModeState(sessionId: string): Promise<CodeModeStateEntry[]>;
-  /** Capture the state and Compact identity together so retained cells can fence their writes. */
+  /** Capture the committed entries used for optimistic concurrency checks. */
   readCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot>;
   commitCodeModeState(
     sessionId: string,

@@ -247,15 +247,18 @@ describe('Session writer state cache', () => {
     expect(historyReads()).toBeGreaterThan(0);
   });
 
-  it('rejects a pre-Compact cell even when both state snapshots are empty', async () => {
+  it('checks actual state rather than the number of Compacts during a cell', async () => {
     const { store, id } = await fixture();
     const before = await store.readCodeModeStateSnapshot(id);
     expect(before.entries).toEqual([]);
-    await store.compact(id, { summary: 'Start a new state window' });
+    await store.compact(id, { summary: 'First' });
+    await store.compact(id, { summary: 'Second', automatic: true });
+    await store.commitCodeModeState(id, set('current'), { ...execution, expectedSnapshot: before });
+    await store.compact(id, { summary: 'Third' });
     await expect(
       store.commitCodeModeState(id, set('stale'), { ...execution, expectedSnapshot: before })
     ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_STATE_CONFLICT' });
-    expect(await store.readCodeModeState(id)).toEqual([]);
+    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 'current' }]);
   });
 
   it('publishes the latest Todo and Extension state in Compact and loads only its segment', async () => {
@@ -409,7 +412,9 @@ describe('Session writer state cache', () => {
         contextRecords: [compact],
         todo
       });
-      expect(await restored.readCodeModeState(id)).toEqual([]);
+      expect(await restored.readCodeModeState(id)).toEqual(
+        withState ? [{ key: 'value', value: 'legacy' }] : []
+      );
       expect(await restored.read(id)).toContainEqual(legacy);
       if (withState) {
         expect(await restored.readExtensionCheckpoint(id, 'example', 'remove')).toEqual({
@@ -692,7 +697,7 @@ describe('Session writer state cache', () => {
       });
       expect(await reopened.readCodeModeStateSnapshot(id)).toEqual({
         compactRecordId: checkpoint.recordId,
-        entries: []
+        entries: [{ key: 'value', value: 'old' }]
       });
       const recovered = await reopened.acquireSessionLease(id, owner);
       releases.push(recovered);
@@ -729,7 +734,44 @@ describe('Session writer state cache', () => {
     }
   );
 
-  it('restores only the Code Mode tail after Compact without opening older segments', async () => {
+  it('honors the empty baseline of older checkpoints and rejects duplicate keys in new ones', async () => {
+    const { store, id, release, home } = await fixture();
+    await store.commitCodeModeState(id, set('before'), execution);
+    const baseline = { version: 1, todo: { revision: 0, items: [] }, extensions: [] };
+    await store.append(id, {
+      type: 'compact.completed',
+      payload: { summary: 'Older format', stateBaseline: baseline }
+    });
+    expect(await store.readCodeModeState(id)).toEqual([]);
+    await release();
+    await store.close();
+    const reopened = await openStore(home);
+    expect(await reopened.readCodeModeState(id)).toEqual([]);
+    await reopened.append(id, {
+      type: 'compact.completed',
+      payload: {
+        summary: 'Invalid snapshot',
+        stateBaseline: { ...baseline, code: [...set(1), ...set(2)] }
+      }
+    });
+    await expect(reopened.readCodeModeState(id)).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+    expect(await reopened.readExtensionCheckpoint(id, 'example', 'key')).toEqual({ revision: 0 });
+  });
+
+  it('does not publish a Compact that would discard corrupt Code Mode state', async () => {
+    const { store, id } = await fixture();
+    await store.append(id, { type: 'code.state.updated', payload: { mutations: 'invalid' } });
+    await expect(store.compact(id, { summary: 'Invalid' })).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+    expect((await store.read(id)).some((record) => record.type === 'compact.completed')).toBe(
+      false
+    );
+  });
+
+  it('restores the Code Mode baseline and tail after Compact without opening older segments', async () => {
     const { home, store, id, release } = await fixture();
     await store.commitCodeModeState(id, set('old'), execution);
     const large = 'x'.repeat(1024 * 1024);
@@ -741,10 +783,10 @@ describe('Session writer state cache', () => {
       cancelled.reason
     );
     expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 'old' }]);
-    await store.append(id, { type: 'code.state.updated', payload: { mutations: 'invalid' } });
+
     await store.compact(id, { summary: 'New window' });
     resetReads();
-    expect(await store.readCodeModeState(id)).toEqual([]);
+    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 'old' }]);
     expect(historyReads()).toBe(0);
     await store.commitCodeModeState(id, set('new'), execution);
     await store.commitCodeModeState(id, set('newer'), execution);
@@ -871,7 +913,7 @@ describe('Session writer state cache', () => {
     });
     await store.compact(id, { summary: 'Reset conversation state', ...execution });
     resetReads();
-    expect(await store.readCodeModeState(id)).toEqual([]);
+    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 1 }]);
     expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
       revision: 1,
       value: 1
@@ -881,7 +923,7 @@ describe('Session writer state cache', () => {
     const fork = await store.forkSession(id, { boundaryTurnId: 'turn', title: 'State fork' });
     const forkLease = await store.acquireSessionLease(fork.id, {});
     releases.push(forkLease);
-    expect(await store.readCodeModeState(fork.id)).toEqual([]);
+    expect(await store.readCodeModeState(fork.id)).toEqual([{ key: 'value', value: 1 }]);
     expect(await store.readExtensionCheckpoint(fork.id, 'extension', 'key')).toEqual({
       revision: 1,
       value: 1
@@ -900,7 +942,7 @@ describe('Session writer state cache', () => {
     await store.rollbackSession(id, { boundaryTurnId: 'turn' });
     const rolledBack = await store.acquireSessionLease(id, owner);
     releases.push(rolledBack);
-    expect(await store.readCodeModeState(id)).toEqual([]);
+    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 1 }]);
     expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
       revision: 1,
       value: 1
