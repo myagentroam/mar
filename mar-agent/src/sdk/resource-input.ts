@@ -1,3 +1,4 @@
+import { historyMarkup } from '../session/context-gc-markup.js';
 import { inlineMediaBytes, inlineMediaLimit } from '../model/inline-media-budget.js';
 import type { SessionModelMessage as ModelMessage } from '../session/model-request.js';
 import type { SessionModelRequest as ModelRequest } from '../session/model-request.js';
@@ -55,12 +56,16 @@ function releasedImageNotice(
 ): string {
   return indices
     .map((index) => {
-      if (unavailable?.has(index)) return 'Image unavailable; omitted from context.';
+      if (unavailable?.has(index))
+        return historyMarkup('image', {
+          status: 'unavailable',
+          note: 'Image unavailable; omitted from context.'
+        });
       const resourceId = message.images?.[index]?.resourceId;
       const hint = resourceId
         ? ` Reopen with view_image(${JSON.stringify({ resourceId })}) if needed.`
         : '';
-      return `<mar_context_gc kind="image">Image released.${hint}</mar_context_gc>`;
+      return historyMarkup('image', { status: 'omitted', note: 'Earlier image omitted.' + hint });
     })
     .join('\n');
 }

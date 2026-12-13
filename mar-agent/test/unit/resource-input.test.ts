@@ -112,7 +112,7 @@ describe('ResourceInputProjection', () => {
     expect(replay.messages[0]?.observations).toEqual([
       expect.objectContaining({
         imageIndices: [0],
-        value: expect.stringContaining('Image released.')
+        value: expect.stringContaining('type="image" status="omitted"')
       })
     ]);
     expect(replay.messages[0]?.content).toContain('Image unavailable; omitted from context.');

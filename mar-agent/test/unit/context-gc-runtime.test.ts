@@ -738,7 +738,9 @@ describe('context GC runtime integration', () => {
         await restored.run({ prompt: 'Continue after the persisted GC.' }).result()
       ).toMatchObject({ status: 'completed' });
       const messages = resumedAdapter.requests[0]!.messages;
-      expect(messages.some((message) => message.content.includes('kind="stale_read"'))).toBe(true);
+      expect(
+        messages.some((message) => message.content.includes('type="read" status="outdated"'))
+      ).toBe(true);
       expect(JSON.stringify(messages)).not.toContain('old context old context');
       expect(
         messages.some((message) => message.content.includes('# Retained Session resources'))
@@ -1202,7 +1204,7 @@ describe('context GC runtime integration', () => {
       );
       expect(
         second.requests[finalFixtureRollout - 1]?.messages.some((message) =>
-          message.content.includes('kind="stale_read"')
+          message.content.includes('type="read" status="outdated"')
         )
       ).toBe(true);
     } finally {
@@ -1283,7 +1285,7 @@ describe('context GC runtime integration', () => {
       expect(adapter.requests[finalFixtureRollout - 1]!.tools).toEqual(adapter.requests[0]!.tools);
       expect(
         adapter.requests[finalFixtureRollout - 1]?.messages.some((message) =>
-          message.content.includes('kind="stale_read"')
+          message.content.includes('type="read" status="outdated"')
         )
       ).toBe(true);
       expect(
@@ -1291,7 +1293,7 @@ describe('context GC runtime integration', () => {
           (message) =>
             message.role === 'tool_call' &&
             typeof message.arguments === 'string' &&
-            message.arguments.includes('kind="successful_apply_patch_input"')
+            message.arguments.includes('type="patch" status="applied"')
         )
       ).toBe(true);
       expect(JSON.stringify(adapter.requests[finalFixtureRollout - 1]?.messages)).not.toContain(
@@ -1418,7 +1420,9 @@ describe('context GC runtime integration', () => {
         content: 'finished'
       });
       expect(
-        restoredMessages.some((message) => message.content.includes('kind="stale_read"'))
+        restoredMessages.some((message) =>
+          message.content.includes('type="read" status="outdated"')
+        )
       ).toBe(true);
       expect(JSON.stringify(restoredMessages)).not.toContain('old context old context');
       expect(JSON.stringify(restoredMessages)).not.toContain('resumed-cell');

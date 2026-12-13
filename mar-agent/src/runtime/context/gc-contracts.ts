@@ -60,7 +60,7 @@ export interface ToolGroup {
   readonly callId: string;
   toolName: string;
   call?: { message: ModelMessage; record: SessionRecord };
-  result?: { message: ModelMessage; record: SessionRecord };
+  result?: { message: ModelMessage; record: SessionRecord; observationTruncated?: boolean };
   aliases: Array<{ message: ModelMessage; record: SessionRecord }>;
   completed?: SessionRecord;
   failed?: SessionRecord;

@@ -1,5 +1,6 @@
-import { contextGcMarkup, contextGcRetainedInputMarkup } from './context-gc-markup.js';
+import { historyMarkup, contextGcRetainedInputMarkup } from './context-gc-markup.js';
 import { modelTokenBudgetBytes } from '../runtime/token-budget.js';
+import { readCodePreamble } from '../tools/code-mode/heredoc.js';
 import type { ParsedReadContextItem } from '../prompts/read-context.js';
 import {
   parseApplyPatchResult,
@@ -9,10 +10,14 @@ import {
 const RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS = 256;
 const EXEC_COMMAND_PREVIEW_CHARACTERS = 256;
 const EXEC_INPUT_COMPLETE_CHARACTERS = EXEC_COMMAND_PREVIEW_CHARACTERS * 2;
-const OUTPUT_PREVIEW_CHARACTERS = 512;
+const TEXT_PREVIEW_CHARACTERS = 512;
+const HEREDOC_PREVIEW_CHARACTERS = 512;
 
 export function hasGenericContextGcPreview(originalContent: string): boolean {
-  return [...originalContent].length > OUTPUT_PREVIEW_CHARACTERS * 2;
+  // Each Unicode code point occupies one or two UTF-16 units. Count only ambiguous lengths.
+  const limit = TEXT_PREVIEW_CHARACTERS * 2;
+  if (originalContent.length <= limit) return false;
+  return originalContent.length > limit * 2 || [...originalContent].length > limit;
 }
 
 import type { ContextGcWebToolName } from './context-gc-contract.js';
@@ -38,18 +43,59 @@ export function normalizeContextGcCodeModeInput(
   return undefined;
 }
 
+/** Planning and checkpoint validation share one preview of the submitted cell, never padded JS. */
+export function contextGcCodePreview(code: string) {
+  const { region } = readCodePreamble(code);
+  // A comment in an older cell need not be a valid declaration. Keep its original preview rules.
+  if (!region || 'error' in region)
+    return hasGenericContextGcPreview(code)
+      ? { source: unicodeHeadTail(code, TEXT_PREVIEW_CHARACTERS) }
+      : undefined;
+
+  const js = code.slice(region.end);
+  const blocks = Object.entries(region.raw).map(([name, body]) => ({
+    name,
+    body,
+    characters: [...body],
+    budget: 0
+  }));
+  // Short blocks return spare capacity to the shared budget. Render in declaration order.
+  let remaining = HEREDOC_PREVIEW_CHARACTERS;
+  const shortestFirst = [...blocks].sort((a, b) => a.characters.length - b.characters.length);
+  for (const [index, block] of shortestFirst.entries()) {
+    block.budget = Math.min(
+      block.characters.length,
+      Math.ceil(remaining / (blocks.length - index))
+    );
+    remaining -= block.budget;
+  }
+  if (!hasGenericContextGcPreview(js) && blocks.every((b) => b.characters.length === b.budget))
+    return undefined;
+  return {
+    source: unicodeHeadTail(js, TEXT_PREVIEW_CHARACTERS),
+    heredocs: blocks.map(({ name, body, characters, budget }) => ({
+      name,
+      originalBytes: Buffer.byteLength(body),
+      preview: characters.length === budget ? body : truncatedHeadTail(characters, budget)
+    }))
+  };
+}
+
 export function contextGcCodeModeInputReplacement(
   input: ContextGcCodeModeInput,
-  retainedInputs: readonly unknown[] = []
+  retainedInputs: readonly unknown[] = [],
+  preview = contextGcCodePreview(input.code)
 ): unknown {
-  const content = contextGcMarkup('completed_code_mode_input', {
-    originalBytes: Buffer.byteLength(input.code),
-    lines: lineCount(input.code),
-    inputMode: input.inputMode,
-    contextGc:
-      'Completed Code Mode source was reclaimed after the protection period. The paired output, images, completion evidence, and nested tool side effects remain in history.',
-    retainedInputs
-  });
+  const content = preview
+    ? historyMarkup('code', {
+        status: 'completed',
+        originalBytes: Buffer.byteLength(input.code),
+        lines: lineCount(input.code),
+        note: 'This cell already ran. Incomplete source preview; do not replay.',
+        ...preview,
+        retainedInputs
+      })
+    : input.code;
   return input.inputMode === 'freeform' ? content : { code: content };
 }
 
@@ -57,15 +103,27 @@ export function contextGcCodeModeOutputReplacement(
   originalContent: string,
   truncated: boolean
 ): string {
-  const preview = unicodeHeadTail(originalContent, OUTPUT_PREVIEW_CHARACTERS);
+  return outputPreview('Cell output', originalContent, truncated);
+}
+
+function outputPreview(
+  label: string,
+  originalContent: string,
+  truncated: boolean,
+  toolName?: string
+): string {
+  const preview = unicodeHeadTail(originalContent, TEXT_PREVIEW_CHARACTERS);
+  const previewComplete = !truncated && preview === originalContent;
   return JSON.stringify({
+    toolName,
     originalBytes: Buffer.byteLength(originalContent),
     lines: lineCount(originalContent),
     truncated,
     preview,
-    previewComplete: !truncated && preview === originalContent,
-    contextGc:
-      'Detailed Code Mode output was reclaimed after the protection period. An incomplete preview is not the complete cell output. The source was not replayed and nested tool side effects were not changed.'
+    previewComplete,
+    note: previewComplete
+      ? label + ' shown in full.'
+      : label + ' preview only. Some content is omitted.'
   });
 }
 
@@ -148,10 +206,10 @@ export function contextGcApplyPatchInputReplacement(
         }/-${file.deletedLines})`
     )
     .join('; ');
-  return contextGcMarkup('successful_apply_patch_input', {
-    formatVersion: 2,
+  return historyMarkup('patch', {
+    status: 'applied',
     originalBytes: Buffer.byteLength(original),
-    contextGc: `Applied successfully: ${summary}. Totals: ${result.totals.files} files, +${result.totals.addedLines}/-${result.totals.deletedLines}. The original patch body was reclaimed.`
+    note: `Patch applied: ${summary}. Totals: ${result.totals.files} files, +${result.totals.addedLines}/-${result.totals.deletedLines}. Patch body omitted.`
   });
 }
 
@@ -160,13 +218,11 @@ export function contextGcStaleReadReplacement(input: {
   readonly content: string;
   readonly operation: Exclude<ContextGcPatchFile['operation'], 'added'>;
 }): string {
-  return contextGcMarkup('stale_read', {
-    path: input.path,
-    formatVersion: 2,
+  return historyMarkup('read', {
+    status: 'outdated',
     originalBytes: Buffer.byteLength(input.content),
     operation: input.operation,
-    contextGc:
-      'This read predates a successful apply_patch. Re-read the path before relying on its contents.'
+    note: 'The file changed after this read. Read the path again if you need its current contents.'
   });
 }
 
@@ -183,7 +239,7 @@ export function contextGcReadRangeCovers(
     !later.pathTruncated &&
     later.metadata.previewComplete === true &&
     later.metadata.oversizedLine === undefined &&
-    !later.content.startsWith('<mar_context_gc ') &&
+    !later.history &&
     typeof oldStart === 'number' &&
     typeof oldEnd === 'number' &&
     typeof newStart === 'number' &&
@@ -193,18 +249,11 @@ export function contextGcReadRangeCovers(
   );
 }
 
-export function contextGcCoveredReadReplacement(
-  original: ParsedReadContextItem,
-  successorCallId: string
-): string {
-  return contextGcMarkup('stale_read', {
-    path: original.path,
-    formatVersion: 2,
+export function contextGcCoveredReadReplacement(original: ParsedReadContextItem): string {
+  return historyMarkup('read', {
+    status: 'superseded',
     originalBytes: Buffer.byteLength(original.content),
-    startLine: original.metadata.startLine,
-    endLine: original.metadata.endLine,
-    supersededByCallId: successorCallId,
-    contextGc: 'This visible range was covered by a later read.'
+    note: 'A later read includes this entire range.'
   });
 }
 
@@ -213,17 +262,7 @@ export function contextGcWebOutputReplacement(
   originalContent: string,
   truncated: boolean
 ): string {
-  const preview = unicodeHeadTail(originalContent, OUTPUT_PREVIEW_CHARACTERS);
-  return JSON.stringify({
-    toolName,
-    originalBytes: Buffer.byteLength(originalContent),
-    lines: lineCount(originalContent),
-    truncated,
-    preview,
-    previewComplete: !truncated && preview === originalContent,
-    contextGc:
-      'Detailed web tool output was reclaimed after the protection period. An incomplete preview is not the complete search result or page, and GC did not access the network.'
-  });
+  return outputPreview('Web result', originalContent, truncated, toolName);
 }
 
 /** Tools with their own evidence and lifecycle policies are never handled as generic output. */
@@ -255,32 +294,34 @@ export function contextGcToolOutputReplacement(
   originalContent: string,
   truncated: boolean
 ): string {
-  const preview = unicodeHeadTail(originalContent, OUTPUT_PREVIEW_CHARACTERS);
-  return JSON.stringify({
-    toolName,
-    originalBytes: Buffer.byteLength(originalContent),
-    lines: lineCount(originalContent),
-    truncated,
-    preview,
-    previewComplete: !truncated && preview === originalContent,
-    contextGc:
-      'Detailed tool output was reclaimed after the protection period. An incomplete preview is not the complete result; the tool was not replayed.'
-  });
+  return outputPreview('Tool output', originalContent, truncated, toolName);
 }
 
-export function contextGcSkillOutputReplacement(
-  name: string,
-  originalContent: string,
-  successorCallId: string
-): string {
+// Only visible, complete guidance can stand in for a prior load. A load receipt
+// confirms delivery, not that its instructions appear in this tool result.
+export function hasCompleteSkillGuidance(
+  completed: unknown,
+  content: unknown,
+  observationTruncated?: boolean
+): boolean {
+  return (
+    isRecord(completed) &&
+    completed.truncated === false &&
+    !observationTruncated &&
+    typeof content === 'string' &&
+    content.trim().length > 0 &&
+    !/^\s*\{\s*"success"\s*:\s*true\s*\}\s*$/u.test(content)
+  );
+}
+
+export function contextGcSkillOutputReplacement(name: string, originalContent: string): string {
   const firstLine = originalContent.split('\n', 1)[0] ?? '';
   return JSON.stringify({
     name,
     ...(firstLine.startsWith('<mar_skill ') && firstLine.length <= 1024
       ? { source: firstLine }
       : {}),
-    supersededByCallId: successorCallId,
-    contextGc: 'This guidance was replaced by a later visible load of the same Skill.'
+    note: 'A later load of this Skill contains the guidance.'
   });
 }
 
@@ -301,14 +342,17 @@ export function contextGcExecInputReplacement(
     if (characters.length <= EXEC_INPUT_COMPLETE_CHARACTERS) continue;
     const commandPreview =
       format !== 'legacy' && toolName === 'exec' && key === 'command'
-        ? truncatedHeadTail(characters, EXEC_COMMAND_PREVIEW_CHARACTERS)
+        ? truncatedHeadTail(characters, EXEC_INPUT_COMPLETE_CHARACTERS)
         : undefined;
-    const replacement = contextGcMarkup('terminal_exec_input', {
-      contextGc:
-        `Historical ${toolName} ${key} content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.` +
-        (commandPreview ? ' Only the start and end of the command are shown.' : ''),
-      commandPreview
-    });
+    const replacement =
+      format === 'legacy'
+        ? legacyExecInput(toolName, key)
+        : historyMarkup(key === 'command' ? 'command' : 'stdin', {
+            note: commandPreview
+              ? 'Previously executed command. Incomplete preview; do not replay.'
+              : 'Previous input omitted. Do not replay this placeholder.',
+            ...(commandPreview ? { command: commandPreview } : {})
+          });
     if (
       commandPreview &&
       ([...replacement].length >= characters.length ||
@@ -318,6 +362,17 @@ export function contextGcExecInputReplacement(
     retained = { ...retained, [key]: replacement };
   }
   return retained;
+}
+
+// Validation only: old checkpoints used a non-executable placeholder without a preview.
+function legacyExecInput(toolName: string, key: string): string {
+  return (
+    '<mar_context_gc kind="terminal_exec_input">\n  <instruction>Historical ' +
+    toolName +
+    ' ' +
+    key +
+    ' content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.</instruction>\n</mar_context_gc>'
+  );
 }
 
 function shrinksExecCommand(
@@ -342,14 +397,30 @@ function shrinksExecCommand(
 
 export function contextGcExecOutputReplacement(
   result: ContextGcExecResult,
-  maximumVersion: 3 | 4 | 5 = 5
+  legacyVersion?: 3 | 4 | 5
 ): string {
+  const maximumVersion = legacyVersion ?? 5;
   const cached = maximumVersion >= 5 && result.cached === true;
   const wait =
     maximumVersion >= 4 && result.waitOutcome !== undefined
       ? { waitOutcome: result.waitOutcome, reason: result.reason }
       : undefined;
-  const contextGcFormatVersion = cached ? 5 : wait === undefined ? 3 : 4;
+  // Versions 3–5 are reproduced only for exact validation of historical exec records.
+  const metadata =
+    legacyVersion === undefined
+      ? {
+          note:
+            result.source === 'MODEL_CONTEXT_TRUNCATED'
+              ? 'Terminal output preview only. The original JSON was truncated.'
+              : 'Terminal output preview. Check each stream’s completeness before relying on it.'
+        }
+      : {
+          contextGcFormatVersion: cached ? 5 : wait === undefined ? 3 : 4,
+          contextGc:
+            result.source === 'MODEL_CONTEXT_TRUNCATED'
+              ? 'The model-visible terminal result was truncated after execution and is no longer valid JSON. Detailed terminal input/output was reclaimed after the process reached a stable terminal state.'
+              : 'Detailed terminal input/output was reclaimed after the process reached a stable terminal state. An incomplete preview is not the complete result.'
+        };
   if (result.source === 'MODEL_CONTEXT_TRUNCATED')
     return JSON.stringify({
       status: result.status,
@@ -366,16 +437,23 @@ export function contextGcExecOutputReplacement(
       modelContextBytes: Buffer.byteLength(result.modelContextContent),
       modelContextPreview: unicodeHeadTail(
         result.modelContextContent,
-        RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS
+        RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS,
+        legacyVersion !== undefined
       ),
-      contextGcFormatVersion,
-      contextGc:
-        'The model-visible terminal result was truncated after execution and is no longer valid JSON. Detailed terminal input/output was reclaimed after the process reached a stable terminal state.'
+      ...metadata
     });
   const stdout = result.stdout;
   const stderr = result.stderr;
-  const stdoutPreview = unicodeHeadTail(stdout, OUTPUT_PREVIEW_CHARACTERS);
-  const stderrPreview = unicodeHeadTail(stderr, OUTPUT_PREVIEW_CHARACTERS);
+  const stdoutPreview = unicodeHeadTail(
+    stdout,
+    TEXT_PREVIEW_CHARACTERS,
+    legacyVersion !== undefined
+  );
+  const stderrPreview = unicodeHeadTail(
+    stderr,
+    TEXT_PREVIEW_CHARACTERS,
+    legacyVersion !== undefined
+  );
   return JSON.stringify({
     status: result.status,
     ...wait,
@@ -401,9 +479,7 @@ export function contextGcExecOutputReplacement(
       result.stderrDroppedBytes === 0 &&
       result.stderrBytes === Buffer.byteLength(stderr) &&
       stderrPreview === stderr,
-    contextGcFormatVersion,
-    contextGc:
-      'Detailed terminal input/output was reclaimed after the process reached a stable terminal state. An incomplete preview is not the complete result.'
+    ...metadata
   });
 }
 
@@ -414,6 +490,7 @@ export function matchesContextGcExecOutputReplacement(
 ): boolean {
   return (
     content === contextGcExecOutputReplacement(result) ||
+    content === contextGcExecOutputReplacement(result, 5) ||
     // Version 4 retained exceptional wait metadata, but not the cached replay marker.
     (result.cached === true &&
       result.waitOutcome !== undefined &&
@@ -528,16 +605,21 @@ function parseContextGcExecMetadata(
   };
 }
 
-function unicodeHeadTail(value: string, count: number): string {
+function unicodeHeadTail(value: string, count: number, legacy = false): string {
   const characters = [...value];
   if (characters.length <= count * 2) return value;
-  return truncatedHeadTail(characters, count);
+  return truncatedHeadTail(characters, count * 2, legacy);
 }
 
-function truncatedHeadTail(characters: readonly string[], count: number): string {
-  return `${characters.slice(0, count).join('')}\n...[context GC omitted middle]...\n${characters
-    .slice(-count)
-    .join('')}`;
+function truncatedHeadTail(characters: readonly string[], budget: number, legacy = false): string {
+  const gap = legacy ? 'context GC omitted middle' : 'middle omitted';
+  return (
+    characters.slice(0, Math.ceil(budget / 2)).join('') +
+    '\n...[' +
+    gap +
+    ']...\n' +
+    characters.slice(characters.length - Math.floor(budget / 2)).join('')
+  );
 }
 
 function lineCount(value: string): number {

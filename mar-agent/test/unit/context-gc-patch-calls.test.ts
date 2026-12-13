@@ -170,7 +170,7 @@ it.each(['input', 'patch'])(
       );
       expect(visible).not.toContain('STALE_0 STALE_0');
       expect(visible).not.toContain('STALE_1 STALE_1');
-      expect(visible).toContain('stale_read');
+      expect(visible).toContain('outdated');
     } finally {
       await store.close();
       await rm(home, { recursive: true, force: true });

@@ -85,6 +85,9 @@ export type ContextGcReplacement =
       readonly target: ContextGcTarget;
       readonly replacementContent: string;
       readonly retainedToolNames?: readonly string[];
+      /** A Skill successor may share its evidence record with other observations. */
+      readonly supersededByCallId?: string;
+      readonly supersededByObservationId?: string;
       readonly evidenceSequence: number;
     }
   | {

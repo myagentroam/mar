@@ -108,7 +108,7 @@ function captureAdapter(
       const replacedCodeModeCallIds = new Set(
         codeModeCalls
           .filter((message) =>
-            JSON.stringify(message.arguments).includes('completed_code_mode_input')
+            JSON.stringify(message.arguments).includes('<mar_history type=\\"code\\"')
           )
           .map((message) => message.callId)
       );
@@ -116,22 +116,16 @@ function captureAdapter(
         (message) =>
           message.role === 'tool' &&
           replacedCodeModeCallIds.has(message.callId) &&
-          message.content.includes(
-            'Detailed Code Mode output was reclaimed after the protection period.'
-          )
+          message.content.includes('Cell output preview only.')
       );
-      const gcApplied = serializedMessages.includes('<mar_context_gc kind=');
+      const gcApplied = serializedMessages.includes('<mar_history type=');
       const requestCapture: RequestCapture = {
         phase,
         ordinal,
         gcApplied,
         containsSourceMarker: codeModeInputs.includes(sourceMarker),
-        containsCodeInputReplacement: serializedMessages.includes(
-          '<mar_context_gc kind=\\"completed_code_mode_input\\"'
-        ),
-        containsCodeOutputReplacement: serializedMessages.includes(
-          'Detailed Code Mode output was reclaimed after the protection period.'
-        ),
+        containsCodeInputReplacement: serializedMessages.includes('<mar_history type=\\"code\\"'),
+        containsCodeOutputReplacement: serializedMessages.includes('Cell output preview only.'),
         pairedCodeModeReplacement,
         estimatedInputTokens: estimatedRequestTokens(request, model)
       };
@@ -283,6 +277,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
     if (!configured) throw new Error('MAR_AGENT_E2E_RESPONSES_MODEL_MISSING');
     const model: AgentModelConfiguration = {
       ...configured,
+      contextGcMode: 'auto',
       contextWindowTokens,
       maxOutputTokens: Math.min(configured.maxOutputTokens, 4_096),
       hostedWebSearch: false,
@@ -329,7 +324,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
             'Read every affected module completely with independent tools.read calls inside Promise.all. Do not inspect source with direct read, exec, rg, or cat.',
             'Use result.data.results[0].text as each source string. Confirm each source contains its CATALOG-AUDIT prefix and the same suspicious calculation; do not parse the numbered display in result.content.',
             'Save only a bounded summary in state under key catalog842: issueId, sourceFiles, suspected expression, replacement expression, per-file audit-line counts, and status=diagnosed. Do not put complete source text in state.',
-            `The cell source must contain the literal marker ${sourceMarker}. Emit one observe.text object containing phase=diagnosis, status=diagnosed, and evidence entries with each path and its complete source text. The test, not the cell, measures the real output size.`,
+            `In a JS comment, put 800 literal dots on each side of this marker so it lies inside the source body: ${sourceMarker}. Emit one observe.text object containing phase=diagnosis, status=diagnosed, and evidence entries with each path and its complete source text. The test, not the cell, measures the real output size.`,
             'Do not patch files or run tests in this phase. Finish by reporting only that diagnosis state was established.'
           ].join('\n')
         })
@@ -429,7 +424,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
             modelId: model.id,
             reasoningEffort: 'high',
             prompt:
-              'Without tools, confirm only that the completed issue remains retained after context maintenance.'
+              'Without tools, confirm only that the completed issue remains retained in the conversation history.'
           })
         );
         initialEvents.push(...projected.events);
@@ -454,10 +449,10 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
     expect(checkpoint!.metrics.reclaimedTokens).toBeGreaterThan(4_096);
     // Reclamation is a local protocol projection estimate, not provider-measured tokens.
     expect(checkpoint!.metrics.reclaimedTokens).toBeGreaterThan(
-      checkpoint!.trigger.contextWindowTokens / 10
+      checkpoint!.trigger.contextWindowTokens * 0.15
     );
     expect(checkpoint!.metrics.minimumRequiredReclaimedTokens).toBe(
-      Math.floor(checkpoint!.trigger.contextWindowTokens / 10) + 1
+      Math.floor(checkpoint!.trigger.contextWindowTokens * 0.15) + 1
     );
     expect(checkpoint!.replacements).toEqual(
       expect.arrayContaining([
@@ -563,7 +558,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
           modelId: model.id,
           reasoningEffort: 'high',
           prompt: [
-            'Continue from restored state after Context GC.',
+            'Continue from the restored session.',
             'Do not read source files, call read/rg/cat, reopen modified files, repeat a source patch, or rerun either previously passed test command.',
             'Using only retained task state, create handoff.json with apply_patch. Include issueId, sourceFiles, targetedCommand, fullCommand, status, and verificationArtifact using the exact established values.',
             'After creating it, run only one new bounded command that parses handoff.json as JSON. If retained state is insufficient, stop as blocked rather than repeating work.'

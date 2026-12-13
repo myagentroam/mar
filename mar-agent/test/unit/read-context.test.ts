@@ -207,6 +207,19 @@ describe('read markup', () => {
     });
   });
 
+  it('distinguishes a historical read from identical text in a file', () => {
+    const marker =
+      '<mar_history type="read" status="outdated" originalBytes="12" operation="modified"><note>Read again.</note></mar_history>';
+    const raw = formatReadContextItem(0, { path: 'a.ts', previewComplete: true }, marker);
+    expect(parseReadContextOutput(raw)?.items[0]?.history).toBeFalsy();
+    const replace = (replacement: string) =>
+      parseReadContextOutput(replaceReadContextItems(raw, [{ index: 0, replacement }]));
+    expect(replace(marker)?.items[0]).toMatchObject({ content: marker, history: true });
+    expect(replace(marker.replace('outdated', 'completed'))).toBeUndefined();
+    expect(replace(marker.replace('<note>', '<note><source>'))).toBeUndefined();
+    expect(replace(marker.replace('type="read"', 'type="read" forged="true"'))).toBeUndefined();
+  });
+
   it('keeps GC replacement structure, metadata and later items parseable', () => {
     const first = formatReadContextItem(0, { path: 'a.ts', previewComplete: true }, '1\told');
     const second = formatReadContextItem(1, { path: 'b.ts', previewComplete: true }, '1\tkeep');

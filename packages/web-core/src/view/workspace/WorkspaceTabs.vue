@@ -715,16 +715,15 @@ function activate(tab: WorkspaceTab): void {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
   pointer-events: none;
 }
 
 .workspace-tab[data-drop-edge='before']::after {
-  border-left: 2px solid var(--mar-drop-indicator);
+  border-left: 1px solid var(--mar-drop-indicator);
 }
 
 .workspace-tab[data-drop-edge='after']::after {
-  border-right: 2px solid var(--mar-drop-indicator);
+  border-right: 1px solid var(--mar-drop-indicator);
 }
 
 .workspace-tab.active {

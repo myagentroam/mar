@@ -1,6 +1,6 @@
 import { permissionStopFromError } from '../permissions.js';
 import { RuntimeResourceHandles } from '../runtime-resource-handles.js';
-import { textToolInputError } from '../shared/text-input.js';
+import { parseCodeInput, type CodeProgram } from './source.js';
 import { AgentError, describeAgentError } from '../../error.js';
 import { truncateModelText } from '../../runtime/token-budget.js';
 import type {
@@ -217,40 +217,13 @@ export class CodeCells {
     value: unknown,
     context: ToolExecutionContext,
     run: (
-      code: string,
+      program: CodeProgram,
       context: ToolExecutionContext,
       output: CellOutput
     ) => Promise<ToolExecutionResult>
   ) {
-    const source =
-      typeof value === 'string'
-        ? value
-        : value &&
-            typeof value === 'object' &&
-            !Array.isArray(value) &&
-            Object.keys(value).length === 1 &&
-            'code' in value
-          ? value.code
-          : undefined;
-    if (typeof source !== 'string') throw textToolInputError('code', value);
-    if (!source.trim() || Buffer.byteLength(source) > limits.codeMaxInputBytes)
-      throw new AgentError(
-        'MAR_AGENT_TOOL_INPUT_INVALID',
-        'Code must be a nonempty bounded JavaScript string.'
-      );
-    let settings = options({}, false);
-    const pragma = /^\/\/ @options:\s*([^\r\n]*)(?:\r?\n|$)/u.exec(source);
-    if (pragma) {
-      try {
-        settings = options(JSON.parse(pragma[1]!), false);
-      } catch (error) {
-        if (error instanceof AgentError) throw error;
-        throw new AgentError(
-          'MAR_AGENT_TOOL_INPUT_INVALID',
-          'Code Exec options must be valid JSON.'
-        );
-      }
-    }
+    const { source, options: input, program } = parseCodeInput(value);
+    const settings = options(input, false);
     context.signal.throwIfAborted();
     if (this.#closed || this.#disposing.has(context.sessionId))
       throw new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Exec resources are being released.');
@@ -299,7 +272,7 @@ export class CodeCells {
       .then(async () => {
         releaseSession = await context.codeMode?.retainSession?.();
         return run(
-          source,
+          program,
           { ...context, signal: controller.signal, waitInterrupt: undefined },
           {
             call: (value) => cell.calls.set(value.callId, value),
