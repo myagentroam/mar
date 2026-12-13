@@ -7,6 +7,7 @@ import {
   contextGcStaleReadReplacement,
   contextGcToolOutputReplacement,
   contextGcWebOutputReplacement,
+  hasGenericContextGcPreview,
   matchesContextGcExecOutputReplacement,
   normalizeContextGcExecResult,
   type ContextGcExecResult
@@ -45,17 +46,49 @@ describe('context GC structured records and message placeholders', () => {
       expect(summary).toContain('after the protection period.');
   });
 
-  it('uses a shared 768 Unicode character preview for generic output and values', () => {
-    const original = '😀'.repeat(768) + 'MIDDLE' + '界'.repeat(768);
+  it('keeps generic output and values intact through 1,024 Unicode characters', () => {
+    const original = '😀'.repeat(1024);
+    expect(hasGenericContextGcPreview(original)).toBe(false);
+    expect(hasGenericContextGcPreview(original + '界')).toBe(true);
+  });
+
+  it('keeps the same 512 Unicode characters at each end of standard output previews', () => {
+    const original = '😀'.repeat(512) + 'MIDDLE' + '界'.repeat(512);
+    const expected = '😀'.repeat(512) + '\n...[context GC omitted middle]...\n' + '界'.repeat(512);
     for (const rendered of [
       contextGcToolOutputReplacement('extension', original, false),
-      contextGcCodeModeOutputReplacement(original, false, true)
+      contextGcCodeModeOutputReplacement(original, false),
+      contextGcWebOutputReplacement('web_fetch', original, false)
     ]) {
       const value = JSON.parse(rendered);
-      expect(value.preview).toBe(
-        '😀'.repeat(768) + '\n...[context GC omitted middle]...\n' + '界'.repeat(768)
-      );
+      expect(value.preview).toBe(expected);
       expect(value.previewComplete).toBe(false);
+    }
+    const bytes = Buffer.byteLength(original);
+    expect(
+      JSON.parse(
+        contextGcExecOutputReplacement({
+          ...exec,
+          stdout: original,
+          stderr: original,
+          stdoutBytes: bytes,
+          stderrBytes: bytes
+        })
+      )
+    ).toMatchObject({ stdoutPreview: expected, stderrPreview: expected });
+  });
+
+  it('never marks an already truncated result complete even when its visible text fits', () => {
+    for (const rendered of [
+      contextGcToolOutputReplacement('extension', text, true),
+      contextGcCodeModeOutputReplacement(text, true),
+      contextGcWebOutputReplacement('web_fetch', text, true)
+    ]) {
+      expect(JSON.parse(rendered)).toMatchObject({
+        truncated: true,
+        preview: text,
+        previewComplete: false
+      });
     }
   });
 
@@ -99,7 +132,7 @@ describe('context GC structured records and message placeholders', () => {
   it.each([
     {
       tool: 'exec',
-      input: { command: 'head-<&\r\n' + 'x'.repeat(2_000) + '-tail', login: false }
+      input: { command: 'head-<&\r\n' + 'x'.repeat(2_000) + '-tail>', login: false }
     },
     {
       tool: 'exec_wait',
@@ -116,22 +149,47 @@ describe('context GC structured records and message placeholders', () => {
         expect.stringContaining('<mar_context_gc kind="terminal_exec_input"')
       );
       expect(value[key]).toEqual(expect.stringContaining('not executable'));
-      if (key === 'command') expect(value[key]).toContain('>head-&lt;&amp;</');
-      else expect(value[key]).not.toContain('command_preview');
-      expect(value[key]).not.toContain('-tail');
-      expect(value[key]).not.toContain('x'.repeat(100));
+      if (key === 'command') {
+        expect(value[key]).toContain('<command_preview>head-&lt;&amp;\r\n');
+        expect(value[key]).toContain('-tail&gt;</command_preview>');
+        expect(value[key]).not.toContain('x'.repeat(257));
+      } else {
+        expect(value[key]).not.toContain('command_preview');
+        expect(value[key]).not.toContain('x'.repeat(100));
+      }
       for (const field of Object.keys(original))
         if (field !== key) expect(value[field]).toEqual(original[field as keyof typeof original]);
       expect(input).toEqual(original);
     }
   );
 
-  it('bounds the first-line preview by Unicode characters without copying the second line', () => {
-    const input = { command: '😀'.repeat(160) + 'END\n' + 'script body '.repeat(100) };
+  it('keeps 256 Unicode characters at each end across command lines', () => {
+    const head = 'set -eu\n' + '😀'.repeat(248);
+    const tail = '界'.repeat(251) + '\ndone';
+    const input = { command: head + 'script body '.repeat(100) + tail };
     const retained = contextGcExecInputReplacement(input) as typeof input;
-    expect(retained.command).toContain(`<command_preview>${'😀'.repeat(160)}</command_preview>`);
-    expect(retained.command).not.toContain('END');
+    expect(retained.command).toContain(
+      `<command_preview>${head}\n...[context GC omitted middle]...\n${tail}</command_preview>`
+    );
     expect(retained.command).not.toContain('script body');
+  });
+
+  it('keeps short command and stdin fields intact and never previews long stdin', () => {
+    const text = '😀'.repeat(512);
+    expect(contextGcExecInputReplacement({ command: text })).toEqual({ command: text });
+    expect(contextGcExecInputReplacement({ data: text }, 'exec_wait')).toEqual({ data: text });
+    expect(contextGcExecInputReplacement({ data: text + 'x' }, 'exec_wait')).toMatchObject({
+      data: expect.stringContaining('terminal_exec_input')
+    });
+  });
+
+  it('keeps commands when the escaped preview and placeholder would cost more', () => {
+    const { command: placeholder } = contextGcExecInputReplacement({
+      command: 'x'.repeat(2_000)
+    }) as { command: string };
+    for (const command of ['x'.repeat(513), 'x'.repeat(placeholder.length), '&'.repeat(2_000)]) {
+      expect(contextGcExecInputReplacement({ command })).toEqual({ command });
+    }
   });
 
   it('does not add an action to an exec_wait poll or change malformed input shape', () => {

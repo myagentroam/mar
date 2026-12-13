@@ -1,4 +1,5 @@
-import { contextGcMarkup } from './context-gc-markup.js';
+import { contextGcMarkup, contextGcRetainedInputMarkup } from './context-gc-markup.js';
+import { modelTokenBudgetBytes } from '../runtime/token-budget.js';
 import type { ParsedReadContextItem } from '../prompts/read-context.js';
 import {
   parseApplyPatchResult,
@@ -6,14 +7,12 @@ import {
 } from '../tools/shared/patch-result.js';
 
 const RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS = 256;
-const EXEC_INPUT_COMPLETE_CHARACTERS = 512;
-const EXEC_COMMAND_PREVIEW_CHARACTERS = 160;
-const EXEC_OUTPUT_PREVIEW_CHARACTERS = 512;
-const CODE_MODE_OUTPUT_PREVIEW_CHARACTERS = 512;
-const GENERIC_OUTPUT_PREVIEW_CHARACTERS = 768;
+const EXEC_COMMAND_PREVIEW_CHARACTERS = 256;
+const EXEC_INPUT_COMPLETE_CHARACTERS = EXEC_COMMAND_PREVIEW_CHARACTERS * 2;
+const OUTPUT_PREVIEW_CHARACTERS = 512;
 
 export function hasGenericContextGcPreview(originalContent: string): boolean {
-  return [...originalContent].length > GENERIC_OUTPUT_PREVIEW_CHARACTERS * 2;
+  return [...originalContent].length > OUTPUT_PREVIEW_CHARACTERS * 2;
 }
 
 import type { ContextGcWebToolName } from './context-gc-contract.js';
@@ -56,13 +55,9 @@ export function contextGcCodeModeInputReplacement(
 
 export function contextGcCodeModeOutputReplacement(
   originalContent: string,
-  truncated: boolean,
-  value = false
+  truncated: boolean
 ): string {
-  const preview = unicodeHeadTail(
-    originalContent,
-    value ? GENERIC_OUTPUT_PREVIEW_CHARACTERS : CODE_MODE_OUTPUT_PREVIEW_CHARACTERS
-  );
+  const preview = unicodeHeadTail(originalContent, OUTPUT_PREVIEW_CHARACTERS);
   return JSON.stringify({
     originalBytes: Buffer.byteLength(originalContent),
     lines: lineCount(originalContent),
@@ -218,14 +213,14 @@ export function contextGcWebOutputReplacement(
   originalContent: string,
   truncated: boolean
 ): string {
-  const preview = unicodeHeadTail(originalContent, EXEC_OUTPUT_PREVIEW_CHARACTERS);
+  const preview = unicodeHeadTail(originalContent, OUTPUT_PREVIEW_CHARACTERS);
   return JSON.stringify({
     toolName,
     originalBytes: Buffer.byteLength(originalContent),
     lines: lineCount(originalContent),
     truncated,
     preview,
-    previewComplete: preview === originalContent,
+    previewComplete: !truncated && preview === originalContent,
     contextGc:
       'Detailed web tool output was reclaimed after the protection period. An incomplete preview is not the complete search result or page, and GC did not access the network.'
   });
@@ -260,7 +255,7 @@ export function contextGcToolOutputReplacement(
   originalContent: string,
   truncated: boolean
 ): string {
-  const preview = unicodeHeadTail(originalContent, GENERIC_OUTPUT_PREVIEW_CHARACTERS);
+  const preview = unicodeHeadTail(originalContent, OUTPUT_PREVIEW_CHARACTERS);
   return JSON.stringify({
     toolName,
     originalBytes: Buffer.byteLength(originalContent),
@@ -289,33 +284,60 @@ export function contextGcSkillOutputReplacement(
   });
 }
 
+type ExecInputProjection = 'direct' | 'legacy' | `nested-${ContextGcCodeModeInput['inputMode']}`;
+
 export function contextGcExecInputReplacement(
   arguments_: unknown,
   toolName: string = 'exec',
-  format: 'current' | 'legacy' = 'current'
+  format: ExecInputProjection = 'direct'
 ): unknown {
   if (!isRecord(arguments_)) return arguments_;
   // Historical projection only: preserve the call shape, never create a new executable call.
-  const retained = { ...arguments_ };
+  let retained = arguments_;
   for (const key of ['command', 'data'] as const) {
     const value = arguments_[key];
-    if (typeof value === 'string' && [...value].length > EXEC_INPUT_COMPLETE_CHARACTERS) {
-      // The first line identifies the command without carrying multiline script or stdin bodies.
-      const commandPreview =
-        format === 'current' && toolName === 'exec' && key === 'command'
-          ? [...value.split(/[\r\n\u2028\u2029]/u, 1)[0]!]
-              .slice(0, EXEC_COMMAND_PREVIEW_CHARACTERS)
-              .join('')
-          : undefined;
-      retained[key] = contextGcMarkup('terminal_exec_input', {
-        contextGc:
-          `Historical ${toolName} ${key} content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.` +
-          (commandPreview ? ' Only a truncated first-line preview is shown.' : ''),
-        commandPreview: commandPreview || undefined
-      });
-    }
+    if (typeof value !== 'string') continue;
+    const characters = [...value];
+    if (characters.length <= EXEC_INPUT_COMPLETE_CHARACTERS) continue;
+    const commandPreview =
+      format !== 'legacy' && toolName === 'exec' && key === 'command'
+        ? truncatedHeadTail(characters, EXEC_COMMAND_PREVIEW_CHARACTERS)
+        : undefined;
+    const replacement = contextGcMarkup('terminal_exec_input', {
+      contextGc:
+        `Historical ${toolName} ${key} content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.` +
+        (commandPreview ? ' Only the start and end of the command are shown.' : ''),
+      commandPreview
+    });
+    if (
+      commandPreview &&
+      ([...replacement].length >= characters.length ||
+        !shrinksExecCommand(value, replacement, format))
+    )
+      continue;
+    retained = { ...retained, [key]: replacement };
   }
   return retained;
+}
+
+function shrinksExecCommand(
+  original: string,
+  replacement: string,
+  format: ExecInputProjection
+): boolean {
+  // A fragment shares its token rounding with the enclosing message. Require a whole
+  // token of savings, including when a retained cell is itself a JSON argument string.
+  const encode = (command: string) =>
+    JSON.stringify(format === 'direct' ? command : contextGcRetainedInputMarkup({ command }));
+  const after = encode(replacement);
+  const minimum = modelTokenBudgetBytes(1);
+  const wrapped = format === 'nested-json';
+  const requiredBytes = Buffer.byteLength(wrapped ? JSON.stringify(after) : after) + minimum;
+  // Escaping cannot shorten the original. Only near the boundary do we need to encode it.
+  if (Buffer.byteLength(original) >= requiredBytes) return true;
+  const before = encode(original);
+  if (Buffer.byteLength(before) - Buffer.byteLength(after) < minimum) return false;
+  return !wrapped || Buffer.byteLength(JSON.stringify(before)) >= requiredBytes;
 }
 
 export function contextGcExecOutputReplacement(
@@ -352,8 +374,8 @@ export function contextGcExecOutputReplacement(
     });
   const stdout = result.stdout;
   const stderr = result.stderr;
-  const stdoutPreview = unicodeHeadTail(stdout, EXEC_OUTPUT_PREVIEW_CHARACTERS);
-  const stderrPreview = unicodeHeadTail(stderr, EXEC_OUTPUT_PREVIEW_CHARACTERS);
+  const stdoutPreview = unicodeHeadTail(stdout, OUTPUT_PREVIEW_CHARACTERS);
+  const stderrPreview = unicodeHeadTail(stderr, OUTPUT_PREVIEW_CHARACTERS);
   return JSON.stringify({
     status: result.status,
     ...wait,
@@ -509,6 +531,10 @@ function parseContextGcExecMetadata(
 function unicodeHeadTail(value: string, count: number): string {
   const characters = [...value];
   if (characters.length <= count * 2) return value;
+  return truncatedHeadTail(characters, count);
+}
+
+function truncatedHeadTail(characters: readonly string[], count: number): string {
   return `${characters.slice(0, count).join('')}\n...[context GC omitted middle]...\n${characters
     .slice(-count)
     .join('')}`;

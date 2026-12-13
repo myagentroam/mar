@@ -216,7 +216,7 @@ Ask the Agent “Which voice is the default, and what other voices are available
 
 For trimming, conversion or loudness adjustment alone, the audio-processing skill uses `ffmpeg` and `ffprobe` locally on the Node without uploading files. If they are missing, contact the Node administrator; transcription and synthesis still work. After upgrading, create the new instance and review grants and target switches. Separate legacy instances are not merged automatically.
 
-Saved API keys are never shown. Leave a key blank when editing to keep it. Only users who can manage the instance can view its saved SOCKS5 proxy in the editor. The proxy is masked by default. The eye button reveals the full address, including any username and password. Clear an optional proxy and save to connect directly. Neither the list nor the details show keys or proxy addresses.
+Saved API keys are never shown. Leave a key blank when editing to keep it. Only users who can manage the instance can edit its saved SOCKS5 proxy. The field stays masked. Leave it unchanged to keep the proxy, or select all and enter the complete replacement URL. Clear an optional proxy and save to connect directly. Neither the list nor the details show keys or proxy addresses.
 
 Switch off **Enabled** to disable the instance on all nodes and workspaces. If you switch off only **Enabled by default**, you can still enable it on individual nodes or workspaces. Enabling an instance by default does not grant access.
 

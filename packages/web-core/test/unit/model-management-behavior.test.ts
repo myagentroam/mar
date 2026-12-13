@@ -160,6 +160,7 @@ describe('Model management component behavior', () => {
         const input = control(view, labels.codexProxy, 'MarInput');
         expect(input.props['modelValue']).toBe(proxy);
         expect(input.props['type']).toBe('password');
+        expect(input.props['showPassword']).toBeFalsy();
         const rule = (
           view.findAll('MarForm')[0]!.props['rules'] as Record<
             string,
@@ -826,7 +827,11 @@ describe('Model management component behavior', () => {
         'XAI_OAUTH'
       );
       expect(control(view, messages.chatgptLocalNode, 'MarSelect')).toBeUndefined();
-      expect(textContent(view.findAll('MarDialog')[0]!)).toContain(messages.grokProxyHint);
+      const proxy = control(view, messages.codexProxy, 'MarInput');
+      expect(proxy.props['type']).toBe('password');
+      expect(proxy.props['showPassword']).toBeFalsy();
+      expect(proxy.props['placeholder']).toBe(messages.codexProxyPlaceholder);
+      expect(textContent(view.findAll('MarDialog')[0]!)).toContain(messages.grokExperimentalHint);
       await trigger(
         control(view, messages.credentialType, 'MarSelect'),
         'onUpdate:modelValue',

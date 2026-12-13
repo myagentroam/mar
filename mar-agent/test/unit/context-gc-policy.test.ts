@@ -680,7 +680,8 @@ describe('context GC high-water policy', () => {
     expect(replacement.action).toBe('start');
     expect(replacement.command).toEqual(expect.stringContaining('not executable'));
     expect(replacement.command).toContain('<command_preview>head-');
-    expect(replacement.command).not.toContain('-tail');
+    expect(replacement.command).toContain('-tail</command_preview>');
+    expect(replacement.command).not.toContain('x'.repeat(257));
   });
 
   it('marks exec output preview completeness and retained line counts', () => {
@@ -812,11 +813,16 @@ describe('context GC high-water policy', () => {
     ).toBeUndefined();
   });
 
-  it.each(['exec', 'exec_wait'])(
-    'uses model-truncated %s terminal evidence for the complete lifecycle',
-    (waitTool) => {
+  it.each([
+    ['exec', 400],
+    ['exec_wait', 400],
+    ['exec_wait', 0]
+  ] as const)(
+    'uses model-truncated %s terminal evidence for the complete lifecycle (%i progress lines)',
+    (waitTool, lines) => {
       const fixture = records();
       const processId = 'process-large';
+      const stdout = 'progress\n'.repeat(lines);
       const startCall = modelContext(fixture.add, {
         role: 'tool_call',
         content: '',
@@ -834,7 +840,7 @@ describe('context GC high-water policy', () => {
           status: 'running',
           processId,
           truncated: false,
-          stdoutBytes: 0,
+          stdoutBytes: Buffer.byteLength(stdout),
           stderrBytes: 0,
           stdoutDroppedBytes: 0,
           stderrDroppedBytes: 0
@@ -846,10 +852,10 @@ describe('context GC high-water policy', () => {
         content: JSON.stringify({
           status: 'running',
           processId,
-          stdout: '',
+          stdout,
           stderr: '',
           truncated: false,
-          stdoutBytes: 0,
+          stdoutBytes: Buffer.byteLength(stdout),
           stderrBytes: 0,
           stdoutDroppedBytes: 0,
           stderrDroppedBytes: 0
@@ -897,16 +903,13 @@ describe('context GC high-water policy', () => {
         cacheReadTokens: 0,
         outputTokens: 10
       });
-      expect(
-        selected?.draft.replacements.map((replacement) => replacement.target.sequence)
-      ).toEqual(
-        expect.arrayContaining([
-          startCall.sequence,
-          startResult.sequence,
-          pollCall.sequence,
-          pollResult.sequence
-        ])
+      const targets = selected!.draft.replacements.map(
+        (replacement) => replacement.target.sequence
       );
+      expect(targets).toEqual(
+        expect.arrayContaining([startCall.sequence, pollCall.sequence, pollResult.sequence])
+      );
+      expect(targets.includes(startResult.sequence)).toBe(lines > 0);
       const terminal = selected?.draft.replacements.find(
         (replacement) =>
           replacement.kind === 'EXEC_OUTPUT' && replacement.target.sequence === pollResult.sequence
@@ -957,10 +960,91 @@ describe('context GC high-water policy', () => {
     });
   });
 
+  it.each([513, 875, 878])(
+    'does not expand a %i-character command or a small terminal result to reclaim its larger counterpart',
+    (length) => {
+      const fixture = records();
+      // The longest case fits as plain JSON, but not as serialized Responses arguments.
+      const command = 'x'.repeat(length);
+      if (length === 878)
+        expect(contextGcExecInputReplacement({ command })).toMatchObject({
+          command: expect.stringContaining('terminal_exec_input')
+        });
+      addTerminalExec(fixture, 'long-output', 'line '.repeat(2_000), command);
+      addTerminalExec(fixture, 'long-input', 'done', 'arg '.repeat(2_000));
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
+      const before = buildContextProjection(fixture.values);
+      const selected = plan(fixture.values, { contextInputTokens: 6_000 })!;
+      const checkpoint = fixture.add('context.gc.completed', {
+        ...selected.draft,
+        checkpointId: 'asymmetric-exec',
+        generation: 1
+      });
+      expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
+      const after = buildContextProjection(fixture.values);
+      const message = (projection: typeof before, id: string, role: string) =>
+        projection.entries.find(
+          (entry) => entry.message.callId === id && entry.message.role === role
+        )!.message;
+      expect(message(after, 'long-output', 'tool_call').arguments).toEqual({ command });
+      expect(message(after, 'long-output', 'tool').content).toContain('stdoutPreview');
+      expect(message(after, 'long-input', 'tool_call').arguments).toMatchObject({
+        command: expect.stringContaining('terminal_exec_input')
+      });
+      expect(message(after, 'long-input', 'tool')).toEqual(message(before, 'long-input', 'tool'));
+    }
+  );
+
+  it('restores a committed first-line command preview unchanged across the next GC', () => {
+    const fixture = records();
+    const usage = { contextInputTokens: 6_000 };
+    addTerminalExec(fixture, 'first', 'line '.repeat(2_000), `verify\n${'arg '.repeat(1_000)}`);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
+    const first = plan(fixture.values, usage)!.draft;
+    const command = [
+      '<mar_context_gc kind="terminal_exec_input">',
+      '  <instruction>Historical exec command content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed. Only a truncated first-line preview is shown.</instruction>',
+      '  <command_preview>verify</command_preview>',
+      '</mar_context_gc>'
+    ].join('\n');
+    fixture.add('context.gc.completed', {
+      ...first,
+      checkpointId: 'first-line',
+      generation: 1,
+      replacements: first.replacements.map((item) =>
+        item.kind === 'TOOL_CALL_INPUT' ? { ...item, replacementArguments: { command } } : item
+      )
+    });
+    const restored = buildContextProjection(fixture.values);
+    expect(
+      restored.entries.find(({ message }) => message.role === 'tool_call')?.message.arguments
+    ).toEqual({ command });
+
+    addTerminalExec(fixture, 'second', 'line '.repeat(2_000));
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
+    const next = fixture.add('context.gc.completed', {
+      ...plan(fixture.values, usage)!.draft,
+      checkpointId: 'next',
+      generation: 2
+    });
+    const validated = validateContextGcCheckpoint(
+      fixture.values,
+      next,
+      '/workspace',
+      restored.checkpoint!.replacements
+    );
+    expect(validated?.replacements).toContainEqual(
+      expect.objectContaining({
+        callId: 'first',
+        replacementArguments: { command }
+      })
+    );
+  });
+
   it('counts exec command previews against the strict reclaim threshold', () => {
     const fixture = records();
     const command = `verify ${'argument '.repeat(20)}\n${'body '.repeat(400)}`;
-    addTerminalExec(fixture, 'preview', 'line '.repeat(1_200), command);
+    addTerminalExec(fixture, 'preview', 'line '.repeat(1_300), command);
     const usage = { contextInputTokens: 6_000 };
     for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++)
       successfulRollout(fixture.add, usage.contextInputTokens);
@@ -1002,13 +1086,17 @@ describe('context GC high-water policy', () => {
 
   it.each([
     [600, 1],
-    [700, 1]
+    [700, 1],
+    [700, 5]
   ])(
-    'uses the fixed threshold for a protected candidate retry hint (%i lines)',
+    'only counts positive exec candidates for retry hints (%i lines, %i rollouts left)',
     (length, retry) => {
       const fixture = records();
+      addTerminalExec(fixture, 'no-savings', 'ok');
+      for (let i = 0; i < retry - 1; i++) successfulRollout(fixture.add, 6_000);
       addTerminalExec(fixture, 'protected', 'line '.repeat(length));
-      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - retry; i++)
+        successfulRollout(fixture.add, 6_000);
       const projection = buildContextProjection(fixture.values);
       const inspection = inspectContextGc({
         records: fixture.values,

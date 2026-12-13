@@ -96,8 +96,8 @@ export function collectExecCandidates(
         replacements.splice(0);
         break;
       }
-      if (callTarget && !existingTargets.has(contextGcTargetKey(callTarget)))
-        replacements.push({
+      if (callTarget && !existingTargets.has(contextGcTargetKey(callTarget))) {
+        const replacement: ContextGcReplacement = {
           kind: 'TOOL_CALL_INPUT',
           toolName: invocation.group.toolName as 'exec' | 'exec_wait',
           callId: invocation.group.callId,
@@ -111,7 +111,16 @@ export function collectExecCandidates(
             .filter((target): target is ContextGcTarget => target !== undefined),
           evidenceSequence,
           terminalCallId
-        });
+        };
+        // Unchanged inputs still carry provider aliases. For a rewritten command the
+        // provider's argument encoding can outweigh a small saving in the field itself.
+        if (
+          replacement.replacementArguments === invocation.input ||
+          candidateSavings({ replacements: [replacement], observedRollouts: 0, evidenceSequence }) >
+            0
+        )
+          replacements.push(replacement);
+      }
       if (!existingTargets.has(contextGcTargetKey(resultTarget)))
         replacements.push({
           kind: 'EXEC_OUTPUT',
@@ -126,26 +135,41 @@ export function collectExecCandidates(
     const mature: ContextGcReplacement[] = [];
     const awaitingRollouts: ContextGcReplacement[] = [];
     let observedRollouts = Infinity;
+    let lifecycleRetry = Infinity;
     for (const replacement of replacements) {
       const protection = input.protection!.after(
         Math.max(evidenceSequence, replacement.target.sequence)
       );
+      // Don't inflate a small result to reclaim a large command or another poll.
+      if (
+        replacements.length > 1 &&
+        replacement.kind === 'EXEC_OUTPUT' &&
+        candidateSavings({
+          replacements: [replacement],
+          observedRollouts: protection,
+          evidenceSequence
+        }) <= 0
+      )
+        continue;
       if (contextGcProtectionMature(protection)) {
         mature.push(replacement);
         observedRollouts = Math.min(observedRollouts, protection);
       } else {
         awaitingRollouts.push(replacement);
-        retryAfterRollouts = Math.min(
-          retryAfterRollouts,
-          CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS - protection
-        );
+        lifecycleRetry = Math.min(lifecycleRetry, CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS - protection);
       }
     }
-    if (awaitingRollouts.length)
-      protectedTokens += Math.max(
-        0,
-        candidateSavings({ replacements: awaitingRollouts, observedRollouts: 0, evidenceSequence })
-      );
+    if (awaitingRollouts.length) {
+      const savings = candidateSavings({
+        replacements: awaitingRollouts,
+        observedRollouts: 0,
+        evidenceSequence
+      });
+      if (savings > 0) {
+        protectedTokens += savings;
+        retryAfterRollouts = Math.min(retryAfterRollouts, lifecycleRetry);
+      }
+    }
     if (!mature.length) continue;
     const candidate: ContextCandidate = {
       replacements: mature,

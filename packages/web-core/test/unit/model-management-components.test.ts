@@ -86,7 +86,7 @@ describe('Shared model, credential and image management', () => {
       );
       expect(messages.grokProtocol).toBe(messages.grokSubscriptionCredential);
       expect(messages.grokExperimentalHint).toBeTruthy();
-      expect(messages.grokProxyHint).toBeTruthy();
+      expect(messages.codexProxyPlaceholder).toMatch(/^socks5:\/\//u);
       expect(messages.grokUsageTitle).toBe(
         locale === 'zh-CN' ? 'X订阅额度' : 'X subscription usage'
       );

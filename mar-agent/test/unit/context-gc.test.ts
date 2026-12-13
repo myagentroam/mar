@@ -861,6 +861,42 @@ describe('context GC planner', () => {
     }
   );
 
+  it.each([
+    ['CODE_MODE_OUTPUT', 'observe.text(1)', 'output '.repeat(2_000)],
+    ['TOOL_CALL_INPUT', 'source '.repeat(2_000), 'ok']
+  ] as const)(
+    'does not expand the other side of a legacy cell when reclaiming %s',
+    (expected, code, content) => {
+      const fixture = records();
+      fixture.add('execution.header', { modelId: 'coding', contextWindowTokens: 10_000 });
+      const callId = 'asymmetric-cell';
+      modelContext(fixture.add, {
+        role: 'tool_call',
+        name: 'code_exec',
+        callId,
+        content: '',
+        arguments: { code }
+      });
+      fixture.add('tool.completed', {
+        type: 'tool.completed',
+        toolName: 'code_exec',
+        callId,
+        truncated: false,
+        data: { cellId: 'cell', status: 'completed' }
+      });
+      modelContext(fixture.add, { role: 'tool', callId, content });
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add);
+      const selected = plan(fixture.values)!;
+      expect(selected.draft.replacements.map(({ kind }) => kind)).toEqual([expected]);
+      const checkpoint = fixture.add('context.gc.completed', {
+        ...selected.draft,
+        checkpointId: 'asymmetric-cell',
+        generation: 1
+      });
+      expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
+    }
+  );
+
   it('protects a complete terminal exec lifecycle until the protection period ends', () => {
     const fixture = records();
     fixture.add('execution.header', {
@@ -1512,9 +1548,7 @@ describe('context GC planner', () => {
           item.target.sequence === startCall.sequence
         ) {
           expect(item.replacementArguments).toMatchObject({
-            command: expect.stringContaining(
-              '<command_preview>long-running-command</command_preview>'
-            )
+            command: expect.stringContaining('<command_preview>long-running-command\nbody ')
           });
           return {
             ...item,

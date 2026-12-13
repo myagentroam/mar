@@ -24,6 +24,7 @@ import { modelSocks5UrlSchema } from '@myagentroam/protocol';
 import type { CodexCredentialSummary, ImageGenerationModel } from '@myagentroam/protocol';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service';
 import { translate } from '../../service/locale-preference-service';
+import { socks5InputProps } from '../../util/socks5-input';
 import { createManagementOrderState } from '../../service/management-order-state';
 import { errorMessage } from '../../util/workbench-presentation';
 
@@ -494,17 +495,7 @@ onMounted(load);
           prop="socks5Url"
           :label="translate('marAgentModels.codexProxy')"
         >
-          <MarInput
-            v-model="draft.socks5Url"
-            name="imageSocks5Url"
-            autocomplete="off"
-            autocapitalize="none"
-            autocorrect="off"
-            :spellcheck="false"
-            maxlength="2048"
-            :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
-          />
-          <p class="form-hint">{{ translate('marAgentModels.modelProxyHint') }}</p>
+          <MarInput v-model="draft.socks5Url" name="imageSocks5Url" v-bind="socks5InputProps()" />
         </MarFormItem>
         <MarFormItem prop="modelId" :label="translate('marAgentModels.imageGenerationModel')"
           ><MarInput v-model="draft.modelId" maxlength="256"
@@ -616,12 +607,6 @@ onMounted(load);
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-body);
   margin: 0 0 12px;
-}
-.form-hint {
-  margin: 6px 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
 }
 .image-generation-management {
   min-width: 0;
