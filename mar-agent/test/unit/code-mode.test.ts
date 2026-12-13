@@ -726,7 +726,7 @@ describe('QuickJS Code Mode', () => {
     );
   });
 
-  it('projects direct-only built-ins with the full bounded programmatic input directory', () => {
+  it('projects both patch entries with the full bounded programmatic input directory', () => {
     const controls = new Set(['code_exec', 'code_exec_wait', 'question', 'sleep']);
     const legacyControls = new Set(['agent_start', 'agent_wait', 'agent_message', 'agent_cancel']);
     for (const tool of BUILTIN_TOOL_DEFINITIONS)
@@ -792,6 +792,7 @@ describe('QuickJS Code Mode', () => {
     expect(names).toEqual([
       'code_exec',
       'code_exec_wait',
+      'apply_patch',
       'question',
       'thought',
       'sleep',
@@ -804,7 +805,14 @@ describe('QuickJS Code Mode', () => {
     expect(description).not.toContain('outputSchema');
     expect(description).not.toContain('ToolResults');
     expect(programmaticNames).toEqual(
-      expect.arrayContaining(['programmatic_only', 'exec', 'skill_load', 'tool_search'])
+      expect.arrayContaining([
+        'programmatic_only',
+        'apply_patch',
+        'exec',
+        'exec_wait',
+        'skill_load',
+        'tool_search'
+      ])
     );
     for (const name of controls) {
       expect(names).toContain(name);
