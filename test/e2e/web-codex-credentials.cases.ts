@@ -212,9 +212,7 @@ async function startGrokLogin(page: Page, name: string): Promise<ReturnType<Page
   await page.getByRole('option', { name: 'X订阅', exact: true }).click();
   await dialog.getByRole('textbox').first().fill(name);
   await dialog
-    .locator('.mar-ui-form-item')
-    .filter({ hasText: 'SOCKS5 代理' })
-    .getByRole('textbox')
+    .getByLabel('SOCKS5 代理', { exact: true })
     .fill('socks5://grok-user:grok-password@proxy.example.test:1080');
   await expect(dialog.getByText('实验性功能。', { exact: false })).toBeVisible();
   await dialog.getByRole('button', { name: '开始设备登录', exact: true }).click();
@@ -479,10 +477,7 @@ test('Codex credentials appear only after device login and support refresh, test
 
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   const editCredential = page.getByRole('dialog', { name: '编辑 OAuth 凭据' });
-  const proxyInput = editCredential
-    .locator('.mar-ui-form-item')
-    .filter({ hasText: 'SOCKS5 代理' })
-    .getByRole('textbox');
+  const proxyInput = editCredential.getByLabel('SOCKS5 代理', { exact: true });
   const saveCredential = editCredential.getByRole('button', { name: '保存', exact: true });
   await expect(proxyInput).toHaveValue(
     'socks5://proxy-user:proxy-password@proxy.example.test:1080'

@@ -225,8 +225,18 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     const editDialog = page.getByRole('dialog');
     await expect(proxy).toHaveValue(savedProxy);
     await expect(proxy).toHaveAttribute('type', 'password');
-    await editDialog.getByRole('button', { name: labels.reveal }).click();
-    await expect(proxy).toHaveAttribute('type', 'text');
+    await proxy.focus();
+    const proxyField = editDialog
+      .locator('.mar-ui-form-item')
+      .filter({ has: page.getByLabel(labels.proxy, { exact: true }) });
+    await expect(proxyField).toHaveCount(1);
+    await expect(proxyField.locator('.mar-form-hint')).toHaveCount(0);
+    await expect(proxy).toHaveAttribute(
+      'placeholder',
+      locale === 'zh-CN' ? 'socks5://主机:端口' : 'socks5://host:port'
+    );
+    await expect(proxyField.getByRole('button')).toHaveCount(0);
+    await expect(proxy).toHaveAccessibleDescription('');
     await proxy.fill('socks5://unsaved.test:1080');
     await expect(
       editDialog.getByRole('textbox', { name: locale === 'zh-CN' ? 'API Key' : 'API key' })

@@ -59,6 +59,7 @@ import {
   type CodexImportDraft
 } from '../../service/codex-credential-management-service';
 import { translate } from '../../service/locale-preference-service';
+import { socks5InputProps } from '../../util/socks5-input';
 import { createManagementOrderState } from '../../service/management-order-state';
 import {
   createModelManagementCollectionService,
@@ -1986,25 +1987,11 @@ onBeforeUnmount(() => {
           ></MarInput>
         </MarFormItem>
         <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="socks5Url">
-          <template v-if="!isOAuthProtocol(draft.protocol)">
-            <MarInput
-              v-model="draft.socks5Url"
-              :aria-describedby="`${hintPrefix}-proxy`"
-              type="password"
-              show-password
-              :password-toggle-label="translate('marAgentModels.showPassword')"
-              maxlength="2048"
-              autocomplete="off"
-              :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
-            >
-              <template #password-icon="{ visible }"
-                ><MarIcon :name="visible ? 'view' : 'view-off'"
-              /></template>
-            </MarInput>
-            <p :id="`${hintPrefix}-proxy`" class="mar-form-hint">
-              {{ translate('marAgentModels.modelProxyHint') }}
-            </p>
-          </template>
+          <MarInput
+            v-if="!isOAuthProtocol(draft.protocol)"
+            v-model="draft.socks5Url"
+            v-bind="socks5InputProps()"
+          />
           <p v-else class="mar-form-hint">
             {{ translate('marAgentModels.modelProxyCredentialHint') }}
           </p>
@@ -2350,20 +2337,7 @@ onBeforeUnmount(() => {
           {{ translate('marAgentModels.grokExperimentalHint') }}
         </p>
         <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="socks5Url">
-          <MarInput
-            v-model="credentialDraft.socks5Url"
-            :aria-describedby="`${hintPrefix}-credential`"
-            :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
-          />
-          <span :id="`${hintPrefix}-credential`" class="mar-form-hint">
-            {{
-              translate(
-                credentialDraft.type === 'XAI_OAUTH'
-                  ? 'marAgentModels.grokProxyHint'
-                  : 'marAgentModels.codexProxyHint'
-              )
-            }}
-          </span>
+          <MarInput v-model="credentialDraft.socks5Url" v-bind="socks5InputProps()" />
         </MarFormItem>
       </MarForm>
       <template #footer>

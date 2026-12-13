@@ -838,7 +838,6 @@ export const zhCN = {
     codexProxyNone: '未配置',
     codexProxyAuthenticated: '已配置用户名',
     codexProxyPlaceholder: modelManagementZhCN.marAgentModels.codexProxyPlaceholder,
-    codexProxyHint: modelManagementZhCN.marAgentModels.codexProxyHint,
     codexProxyInvalid: modelManagementZhCN.marAgentModels.codexProxyInvalid,
     codexRefresh: modelManagementZhCN.marAgentModels.codexRefresh,
     codexRefreshSucceeded: modelManagementZhCN.marAgentModels.codexRefreshSucceeded,

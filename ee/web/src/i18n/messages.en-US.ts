@@ -846,7 +846,6 @@ export const enUS = {
     codexProxyNone: 'Not configured',
     codexProxyAuthenticated: 'Username configured',
     codexProxyPlaceholder: modelManagementEnUS.marAgentModels.codexProxyPlaceholder,
-    codexProxyHint: modelManagementEnUS.marAgentModels.codexProxyHint,
     codexProxyInvalid: modelManagementEnUS.marAgentModels.codexProxyInvalid,
     codexRefresh: modelManagementEnUS.marAgentModels.codexRefresh,
     codexRefreshSucceeded: modelManagementEnUS.marAgentModels.codexRefreshSucceeded,

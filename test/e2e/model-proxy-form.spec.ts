@@ -80,7 +80,33 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         name: locale === 'zh-CN' ? '能力' : 'Capabilities',
         exact: true
       });
-      await expect(capabilities.getByRole('checkbox')).toHaveCount(10);
+      const capabilityNames =
+        locale === 'zh-CN'
+          ? [
+              '图片输入',
+              '对话模型',
+              '支持 Subagent',
+              '统一 Compact',
+              '会话标题命名',
+              'Code Mode',
+              '使用资源 URL',
+              '支持 Web 搜索',
+              'Responses 服务端续接'
+            ]
+          : [
+              'Image input',
+              'Conversation model',
+              'Supports Subagent',
+              'Unified Compact',
+              'Session title generation',
+              'Code Mode',
+              'Use resource URLs',
+              'Web search',
+              'Server-side Responses continuation'
+            ];
+      await expect(capabilities.getByRole('checkbox')).toHaveCount(capabilityNames.length);
+      for (const name of capabilityNames)
+        await expect(capabilities.getByRole('checkbox', { name, exact: true })).toHaveCount(1);
       const layout = await capabilities.evaluate((group) => {
         const bounds = group.getBoundingClientRect();
         const boxes = Array.from(group.querySelectorAll('.mar-ui-checkbox'), (option) =>
@@ -129,19 +155,18 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       const input = dialog.getByLabel(proxyLabel, { exact: true });
       await expect(input).toHaveValue(proxy);
       await expect(input).toHaveAttribute('type', 'password');
-      const proxyField = dialog.locator('.mar-ui-input').filter({
+      const proxyField = dialog.locator('.mar-ui-form-item').filter({
         has: page.getByLabel(proxyLabel, { exact: true })
       });
-      const toggle = proxyField.getByRole('button', {
-        name: locale === 'zh-CN' ? '显示密码' : 'Show password',
-        exact: true
-      });
-      await toggle.focus();
-      await toggle.press('Space');
-      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-      await expect(input).toHaveAttribute('type', 'text');
-      await toggle.press('Space');
-      await expect(input).toHaveAttribute('type', 'password');
+      await input.focus();
+      await expect(proxyField).toHaveCount(1);
+      await expect(proxyField.locator('.mar-form-hint')).toHaveCount(0);
+      await expect(input).toHaveAttribute(
+        'placeholder',
+        locale === 'zh-CN' ? 'socks5://主机:端口' : 'socks5://host:port'
+      );
+      await expect(proxyField.getByRole('button')).toHaveCount(0);
+      await expect(input).toHaveAccessibleDescription('');
       await input.fill('http://proxy.invalid:1080');
       await dialog.getByRole('button', { name: save, exact: true }).click();
       await expect(input).toHaveAttribute('aria-invalid', 'true');
@@ -208,7 +233,7 @@ test('proxy transport tests require a compatible Node and use standard Select st
     const bounds = row.getBoundingClientRect();
     const style = getComputedStyle(popup);
     const probe = document.createElement('span');
-    probe.style.color = 'var(--mar-ui-fill-row-hover)';
+    probe.style.color = 'var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover))';
     row.append(probe);
     const hover = getComputedStyle(probe).color;
     probe.remove();
