@@ -58,6 +58,62 @@ describe('context GC structured records and message placeholders', () => {
     }
   );
 
+  it.each(['freeform', 'json'] as const)(
+    'shares 512 literal characters across blocks without clipping short %s JavaScript',
+    (inputMode) => {
+      const js = 'const first = raw.pre; //' + '界'.repeat(700) + '\r\nobserve.text(raw.script);';
+      const pre = '</heredoc> &\r\n// @endheredoc\r\n';
+      const code = [
+        '// @options: {"yieldMs":0}',
+        '// @heredoc',
+        "raw.pre = <<'PY'",
+        pre + 'PY',
+        "raw.script = <<'PY'",
+        '😀'.repeat(3000),
+        'PY',
+        "raw.last = <<'X'",
+        '尾'.repeat(3000),
+        'X',
+        '// @endheredoc',
+        js
+      ].join('\r\n');
+      const result = contextGcCodeModeInputReplacement({ inputMode, code }, [{ command: '<cmd>' }]);
+      const text = inputMode === 'json' ? (result as { code: string }).code : String(result);
+      expect(text).toContain(`<source>${js}</source>`);
+      expect(text).toContain(`originalBytes="${Buffer.byteLength(code)}"`);
+      expect(text).toContain(`<heredoc name="pre" originalBytes="${Buffer.byteLength(pre)}"`);
+      expect(text).toContain('&lt;/heredoc&gt; &amp;\r\n// @endheredoc\r\n');
+      expect(text).toContain('<heredoc name="script" originalBytes="12002"');
+      expect(text).toContain('<heredoc name="last" originalBytes="9002"');
+      expect(text).toContain('😀');
+      expect(text).toContain('尾');
+      expect(text.match(/[😀尾]/gu)).toHaveLength(512 - pre.length - 4);
+      expect(text).toContain('<tool_input>{"command":"&lt;cmd&gt;"}</tool_input>');
+    }
+  );
+
+  it('reserves both ends for long JavaScript and keeps fitting heredocs intact', () => {
+    const head = '😀'.repeat(512);
+    const tail = '尾'.repeat(512);
+    const prefix = "// @heredoc\nraw.x = <<'X'\n" + 'a'.repeat(511) + '\nX\n// @endheredoc\n';
+    const render = (code: string) =>
+      contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' });
+    expect(render(prefix + head + tail)).toBe(prefix + head + tail);
+    const preview = render(prefix + head + 'omit me' + tail);
+    expect(preview).toContain(`<source>${head}\n...[middle omitted]...\n${tail}</source>`);
+    expect(preview).toContain('a'.repeat(511) + '\n</heredoc>');
+    const legacy = '// @heredoc\n// ordinary JS comment\n' + head + tail;
+    expect(render(legacy)).toContain('<source>// @heredoc\n// ordinary JS comment');
+  });
+
+  it('does not multiply the literal budget even with more blocks than characters', () => {
+    const blocks = Array.from({ length: 515 }, (_, i) => `raw.b${i} = <<'T'\n😀😀\nT`);
+    const code = ['// @heredoc', ...blocks, '// @endheredoc', 'observe.text(1);'].join('\n');
+    const text = String(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' }));
+    expect(text.match(/😀/gu)).toHaveLength(512);
+    expect(text).toContain('<heredoc name="b514" originalBytes="9"');
+  });
+
   it('describes visible history without internal policy or checkpoint fields', () => {
     for (const summary of [
       contextGcCodeModeOutputReplacement(text, true),

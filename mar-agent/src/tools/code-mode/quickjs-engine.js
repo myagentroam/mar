@@ -586,6 +586,12 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       vm.setProp(vm.global, 'cell', cell);
       cell.dispose();
 
+      // Transfer heredocs as JSON data, not executable source. Ordinary cells have no raw binding.
+      if (input.raw) {
+        const raw = parse(input.raw);
+        vm.setProp(vm.global, 'raw', raw);
+        raw.dispose();
+      }
       const lock = evalGuest(`
         const rawTools = globalThis.tools;
         const consumeToolCall = globalThis.__consumeToolCall;
@@ -614,8 +620,12 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
               { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' }); };
           return target[name];
         }});
-        for (const name of ['tools', 'observe', 'state', 'cell']) {
+        for (const name of ['tools', 'observe', 'state', 'cell', 'raw']) {
           const value = globalThis[name];
+          if (name === 'raw') {
+            if (!value) continue;
+            Object.setPrototypeOf(value, null);
+          }
           Object.freeze(value);
           Object.defineProperty(globalThis, name, {
             value, writable: false, configurable: false, enumerable: true

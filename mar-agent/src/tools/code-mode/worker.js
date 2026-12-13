@@ -26,6 +26,7 @@ lines.on('line', async (line) => {
     engine = await createQuickJSEngine({ coreModuleUrl, variantModuleUrl });
     const result = await engine.execute({
       code: frame.code,
+      raw: frame.raw,
       tools: frame.tools,
       parameterlessTools: frame.parameterlessTools,
       state: frame.state,

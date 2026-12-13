@@ -1,5 +1,6 @@
 import { historyMarkup, contextGcRetainedInputMarkup } from './context-gc-markup.js';
 import { modelTokenBudgetBytes } from '../runtime/token-budget.js';
+import { readCodePreamble } from '../tools/code-mode/heredoc.js';
 import type { ParsedReadContextItem } from '../prompts/read-context.js';
 import {
   parseApplyPatchResult,
@@ -10,12 +11,13 @@ const RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS = 256;
 const EXEC_COMMAND_PREVIEW_CHARACTERS = 256;
 const EXEC_INPUT_COMPLETE_CHARACTERS = EXEC_COMMAND_PREVIEW_CHARACTERS * 2;
 const TEXT_PREVIEW_CHARACTERS = 512;
+const HEREDOC_PREVIEW_CHARACTERS = 512;
 
 export function hasGenericContextGcPreview(originalContent: string): boolean {
-  // Bound the eligibility check; only rendering needs to inspect the whole string.
-  let count = 0;
-  for (const _ of originalContent) if (++count > TEXT_PREVIEW_CHARACTERS * 2) return true;
-  return false;
+  // Each Unicode code point occupies one or two UTF-16 units. Count only ambiguous lengths.
+  const limit = TEXT_PREVIEW_CHARACTERS * 2;
+  if (originalContent.length <= limit) return false;
+  return originalContent.length > limit * 2 || [...originalContent].length > limit;
 }
 
 import type { ContextGcWebToolName } from './context-gc-contract.js';
@@ -41,23 +43,59 @@ export function normalizeContextGcCodeModeInput(
   return undefined;
 }
 
+/** Planning and checkpoint validation share one preview of the submitted cell, never padded JS. */
+export function contextGcCodePreview(code: string) {
+  const { region } = readCodePreamble(code);
+  // A comment in an older cell need not be a valid declaration. Keep its original preview rules.
+  if (!region || 'error' in region)
+    return hasGenericContextGcPreview(code)
+      ? { source: unicodeHeadTail(code, TEXT_PREVIEW_CHARACTERS) }
+      : undefined;
+
+  const js = code.slice(region.end);
+  const blocks = Object.entries(region.raw).map(([name, body]) => ({
+    name,
+    body,
+    characters: [...body],
+    budget: 0
+  }));
+  // Short blocks return spare capacity to the shared budget. Render in declaration order.
+  let remaining = HEREDOC_PREVIEW_CHARACTERS;
+  const shortestFirst = [...blocks].sort((a, b) => a.characters.length - b.characters.length);
+  for (const [index, block] of shortestFirst.entries()) {
+    block.budget = Math.min(
+      block.characters.length,
+      Math.ceil(remaining / (blocks.length - index))
+    );
+    remaining -= block.budget;
+  }
+  if (!hasGenericContextGcPreview(js) && blocks.every((b) => b.characters.length === b.budget))
+    return undefined;
+  return {
+    source: unicodeHeadTail(js, TEXT_PREVIEW_CHARACTERS),
+    heredocs: blocks.map(({ name, body, characters, budget }) => ({
+      name,
+      originalBytes: Buffer.byteLength(body),
+      preview: characters.length === budget ? body : truncatedHeadTail(characters, budget)
+    }))
+  };
+}
+
 export function contextGcCodeModeInputReplacement(
   input: ContextGcCodeModeInput,
-  retainedInputs: readonly unknown[] = []
+  retainedInputs: readonly unknown[] = [],
+  preview = contextGcCodePreview(input.code)
 ): unknown {
-  // Preview the cell, not individual calls: even a cell without tools can contain long code.
-  const source = unicodeHeadTail(input.code, TEXT_PREVIEW_CHARACTERS);
-  const content =
-    source === input.code
-      ? input.code
-      : historyMarkup('code', {
-          status: 'completed',
-          originalBytes: Buffer.byteLength(input.code),
-          lines: lineCount(input.code),
-          note: 'This cell already ran. Incomplete source preview; do not replay.',
-          source,
-          retainedInputs
-        });
+  const content = preview
+    ? historyMarkup('code', {
+        status: 'completed',
+        originalBytes: Buffer.byteLength(input.code),
+        lines: lineCount(input.code),
+        note: 'This cell already ran. Incomplete source preview; do not replay.',
+        ...preview,
+        retainedInputs
+      })
+    : input.code;
   return input.inputMode === 'freeform' ? content : { code: content };
 }
 
@@ -304,7 +342,7 @@ export function contextGcExecInputReplacement(
     if (characters.length <= EXEC_INPUT_COMPLETE_CHARACTERS) continue;
     const commandPreview =
       format !== 'legacy' && toolName === 'exec' && key === 'command'
-        ? truncatedHeadTail(characters, EXEC_COMMAND_PREVIEW_CHARACTERS)
+        ? truncatedHeadTail(characters, EXEC_INPUT_COMPLETE_CHARACTERS)
         : undefined;
     const replacement =
       format === 'legacy'
@@ -570,17 +608,17 @@ function parseContextGcExecMetadata(
 function unicodeHeadTail(value: string, count: number, legacy = false): string {
   const characters = [...value];
   if (characters.length <= count * 2) return value;
-  return truncatedHeadTail(characters, count, legacy);
+  return truncatedHeadTail(characters, count * 2, legacy);
 }
 
-function truncatedHeadTail(characters: readonly string[], count: number, legacy = false): string {
+function truncatedHeadTail(characters: readonly string[], budget: number, legacy = false): string {
   const gap = legacy ? 'context GC omitted middle' : 'middle omitted';
   return (
-    characters.slice(0, count).join('') +
+    characters.slice(0, Math.ceil(budget / 2)).join('') +
     '\n...[' +
     gap +
     ']...\n' +
-    characters.slice(-count).join('')
+    characters.slice(characters.length - Math.floor(budget / 2)).join('')
   );
 }
 

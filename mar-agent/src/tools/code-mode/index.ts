@@ -17,6 +17,7 @@ import { projectProgrammaticTool } from '../../session/code-mode-search-projecti
 export { projectCodeModeSearchResult } from '../../session/code-mode-search-projection.js';
 import { orderToolDefinitions, stableToolDefinition } from '../definition-projection.js';
 import { CodeCells, type CellOutput } from './cells.js';
+import { parseCodeInput, type CodeProgram } from './source.js';
 import { newObservationId } from './observations.js';
 import { renderObservations } from '../../session/code-observation-projection.js';
 import type {
@@ -46,6 +47,15 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
+
+Prefer heredocs for multiline or escape-heavy text. Before JavaScript (after optional // @options:), put one or more raw.name blocks in one region. End each with its exact tag alone, unindented. No JS escaping or interpolation; the final newline is preserved.
+
+// @heredoc
+raw.cmd = <<'SH'
+echo "\${HOME}"
+SH
+// @endheredoc
+await tools.exec({command: raw.cmd});
 
 Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
@@ -217,8 +227,8 @@ export class CodeModeTool {
   readonly #cells = new CodeCells();
   readonly #worker = quickjsWorkerAssets();
   start(value: unknown, context: ToolExecutionContext) {
-    return this.#cells.start(value, context, (code, detached, output) =>
-      this.execute(code, detached, output)
+    return this.#cells.start(value, context, (program, detached, output) =>
+      this.#execute(program, detached, output)
     );
   }
   wait(value: unknown, context: ToolExecutionContext) {
@@ -243,25 +253,14 @@ export class CodeModeTool {
     context: ToolExecutionContext,
     output?: CellOutput
   ): Promise<ToolExecutionResult> {
-    const code =
-      typeof value === 'string'
-        ? value
-        : value &&
-            typeof value === 'object' &&
-            !Array.isArray(value) &&
-            Object.keys(value).length === 1 &&
-            'code' in value
-          ? value.code
-          : undefined;
-    if (
-      typeof code !== 'string' ||
-      !code.trim() ||
-      Buffer.byteLength(code) > limits.codeMaxInputBytes
-    )
-      throw new AgentError(
-        'MAR_AGENT_TOOL_INPUT_INVALID',
-        'Code must be a nonempty JavaScript string within the cell input limit.'
-      );
+    return this.#execute(parseCodeInput(value).program, context, output);
+  }
+
+  async #execute(
+    program: CodeProgram,
+    context: ToolExecutionContext,
+    output?: CellOutput
+  ): Promise<ToolExecutionResult> {
     if (!context.codeMode)
       throw new AgentError(
         'MAR_AGENT_TOOL_NOT_AVAILABLE',
@@ -281,7 +280,7 @@ export class CodeModeTool {
     });
     this.#active.set(controller, { sessionId: context.sessionId, done });
     try {
-      return await this.#run(code, { ...context, signal }, controller, output);
+      return await this.#run(program, { ...context, signal }, controller, output);
     } finally {
       this.#active.delete(controller);
       release();
@@ -301,7 +300,7 @@ export class CodeModeTool {
   }
 
   async #run(
-    code: string,
+    program: CodeProgram,
     context: ToolExecutionContext,
     controller: AbortController,
     output?: CellOutput
@@ -744,7 +743,7 @@ export class CodeModeTool {
       if (context.signal.aborted) abort();
       else
         await write({
-          code,
+          ...program,
           tools: [...available],
           parameterlessTools,
           state: context.codeMode!.state ?? [],

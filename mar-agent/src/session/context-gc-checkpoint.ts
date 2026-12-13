@@ -39,7 +39,7 @@ import {
   contextGcWebOutputReplacement,
   isGenericContextGcTool,
   matchesContextGcExecOutputReplacement,
-  hasGenericContextGcPreview,
+  contextGcCodePreview,
   normalizeContextGcCodeModeInput,
   normalizeContextGcExecResult
 } from './context-gc-replacements.js';
@@ -644,12 +644,13 @@ function replacementMatchesRecords(
       replacement.toolName
     );
     const input = normalizeContextGcCodeModeInput(source.payload.arguments);
+    const preview = input && contextGcCodePreview(input.code);
     return (
       evidence?.callId === replacement.callId &&
       codeCellCompletionSequence(records, evidence.completed) !== undefined &&
       evidence.call.sequence === replacement.target.sequence &&
       input !== undefined &&
-      hasGenericContextGcPreview(input.code) &&
+      preview !== undefined &&
       isDeepStrictEqual(
         replacement.replacementArguments,
         contextGcCodeModeInputReplacement(
@@ -701,7 +702,8 @@ function replacementMatchesRecords(
                   }
                 }
               )
-            : []
+            : [],
+          preview
         )
       )
     );

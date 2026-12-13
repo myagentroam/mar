@@ -10,6 +10,7 @@ import {
   codeCellCompletionSequence,
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
+  contextGcCodePreview,
   hasGenericContextGcPreview,
   normalizeContextGcCodeModeInput
 } from '../../session/context-gc-replacements.js';
@@ -100,15 +101,15 @@ export function collectCodeModeCandidates(
     if (!callTarget || !resultTarget) continue;
     const evidenceSequence = group.result.record.sequence;
     const replacements: ContextGcReplacement[] = [];
-    if (
+    const preview =
       group.toolName === 'code_exec' &&
       code &&
-      hasGenericContextGcPreview(code.code) &&
-      !existingTargets.has(contextGcTargetKey(callTarget))
-    )
+      !existingTargets.has(contextGcTargetKey(callTarget)) &&
+      contextGcCodePreview(code.code);
+    if (preview)
       replacements.push({
         kind: 'TOOL_CALL_INPUT',
-        toolName: group.toolName,
+        toolName: 'code_exec',
         callId: group.callId,
         target: callTarget,
         replacementArguments: contextGcCodeModeInputReplacement(
@@ -139,7 +140,8 @@ export function collectCodeModeCandidates(
                   }
                 }
               )
-            : []
+            : [],
+          preview
         ),
         providerAliasTargets: group.aliases
           .map(({ record, message }) => targetFor(record, message))
