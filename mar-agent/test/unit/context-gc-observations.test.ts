@@ -1357,12 +1357,16 @@ describe('Code Mode observation GC parity', () => {
           const args = message.arguments;
           const text =
             modelProtocol === 'OPENAI_RESPONSES' ? args : (args as { code: string }).code;
-          expect(text).toContain(`<source>${js}</source>`);
-          expect(text).toContain('<heredoc name="body"');
+          if (format === 'legacy') {
+            expect(text).toContain('<source>// @heredoc\nraw.body');
+            expect(text).not.toContain('<heredoc name=');
+          } else {
+            expect(text).toContain(`<source>${js}</source>`);
+            expect(text).toContain('<heredoc name="body"');
+          }
         }
-        const forged = JSON.parse(
-          JSON.stringify(checkpoint).replace('<heredoc name=', '<heredoc renamed=')
-        );
+        const marker = format === 'heredoc' ? '<heredoc name=' : '<source>';
+        const forged = JSON.parse(JSON.stringify(checkpoint).replace(marker, '<forged>'));
         expect(validateContextGcCheckpoint(fixture.values, forged)).toBeUndefined();
       }
       expect(restored.messages.filter((m) => m.role === 'tool')).toEqual(

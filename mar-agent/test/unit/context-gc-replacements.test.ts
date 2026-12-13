@@ -92,22 +92,23 @@ describe('context GC structured records and message placeholders', () => {
     }
   );
 
-  it('retains the original preview boundaries of historical multiline options', () => {
-    const js = 'const start = raw.body; //' + 'x'.repeat(700);
-    const source = [
-      '// @options:',
-      '{}',
-      '// @heredoc',
-      "raw.body = <<'T'",
-      'a'.repeat(3000),
-      'T',
-      '// @endheredoc',
-      js
-    ].join('\n');
-    const preview = contextGcCodeModeInputReplacement({ code: source, inputMode: 'freeform' });
-    expect(preview).toContain(`<source>${js}</source>`);
-    expect(preview).toContain('<heredoc name="body"');
-  });
+  it.each(['// @options:\n{}', '// @options:'])(
+    'previews split or empty options as ordinary source (%s)',
+    (options) => {
+      const code = [
+        options,
+        '// @heredoc',
+        "hdoc.body = <<'T'",
+        'a'.repeat(3000),
+        'T',
+        '// @endheredoc',
+        'observe.text(hdoc.body);'
+      ].join('\n');
+      const preview = contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' });
+      expect(preview).toContain(`<source>${options}\n// @heredoc`);
+      expect(preview).not.toContain('<heredoc name=');
+    }
+  );
 
   it('reserves both ends for long JavaScript and keeps fitting heredocs intact', () => {
     const head = '😀'.repeat(512);
