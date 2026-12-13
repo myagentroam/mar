@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 import type { FormInstance, FormRules } from '@myagentroam/mar-ui/form';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
-import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
@@ -44,7 +43,6 @@ interface Opening {
   refreshSequence: number;
   revokingGrantIds: Set<string>;
   instance: ConnectorInstance;
-  scriptCapability: boolean;
   grants: readonly Grant[];
   organizations: readonly OrganizationSummary[];
   users: readonly User[];
@@ -94,12 +92,11 @@ const rules: FormRules = {
 function query(instance: ConnectorInstance): string {
   return new URLSearchParams({ resourceType: 'CONNECTOR', connectorId: instance.id }).toString();
 }
-async function open(instance: ConnectorInstance, scriptCapability = false): Promise<void> {
+async function open(instance: ConnectorInstance): Promise<void> {
   const state = reactive<Opening>({
     refreshSequence: 0,
     revokingGrantIds: new Set<string>(),
     instance,
-    scriptCapability,
     grants: [],
     organizations: [],
     users: [],
@@ -229,12 +226,6 @@ defineExpose({ open });
     width="min(640px, calc(100vw - 32px))"
   >
     <p>{{ opening.instance.packageId }}</p>
-    <MarAlert
-      v-if="opening.scriptCapability"
-      type="warning"
-      :title="translate('marAgentModels.connectorScriptCredentialRisk')"
-      :closable="false"
-    />
     <div v-mar-loading:region="opening.loading">
       <MarForm
         ref="form"
@@ -257,7 +248,6 @@ defineExpose({ open });
         >
           <MarCascader
             v-model="opening.draft.targetOrganizationId"
-            style="width: 100%"
             :placeholder="translate('marAgentModels.selectOrganization')"
             :clear-icon="marIcon('clear-input')"
             :options="organizationOptions"

@@ -101,7 +101,6 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
       >
         <MarCascader
           v-model="connectorOwnership.draft.ownerOrganizationId"
-          style="width: 100%"
           filterable
           :options="connectorOwnership.organizationOptions.value"
           :props="{ checkStrictly: true, emitPath: false }"
@@ -137,7 +136,6 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
         <MarCascader
           v-model="modelOwnership.draft.ownerOrganizationId"
           :disabled="editing"
-          style="width: 100%"
           filterable
           :options="modelOwnership.organizationOptions.value"
           :props="{ checkStrictly: true, emitPath: false }"
@@ -175,7 +173,6 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
         <MarCascader
           v-model="catalogOwnership.draft.ownerOrganizationId"
           :disabled="!writable"
-          style="width: 100%"
           filterable
           :options="catalogOwnership.organizationOptions.value"
           :props="{ checkStrictly: true, emitPath: false }"
@@ -209,7 +206,6 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
       >
         <MarCascader
           v-model="credentialDraft.ownerOrganizationId"
-          style="width: 100%"
           filterable
           :options="organizationOptions"
           :props="{ checkStrictly: true, emitPath: false }"
@@ -251,13 +247,13 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
     <template #model-extensions="{ refresh }"
       ><ModelGrantExtension ref="grants" :request="request" :writable="writable" :refresh="refresh"
     /></template>
-    <template #connector-actions="{ instance, template }">
+    <template #connector-actions="{ instance }">
       <MarButton
         v-if="instance.ownership.ownerType === 'ORGANIZATION'"
         link
         :icon="marIcon('share')"
         :disabled="!writable"
-        @click="connectorGrants?.open(instance, template?.capabilities.includes('SCRIPT') === true)"
+        @click="connectorGrants?.open(instance)"
         >{{ translate('common.grant') }}</MarButton
       >
     </template>

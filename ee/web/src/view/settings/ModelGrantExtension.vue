@@ -318,7 +318,6 @@ defineExpose({ open: openGrants });
           <MarCascader
             v-model="opening.draft.targetOrganizationId"
             :disabled="!writable || opening.loading || opening.saving"
-            style="width: 100%"
             :placeholder="translate('marAgentModels.selectOrganization')"
             filterable
             :options="organizationOptions"

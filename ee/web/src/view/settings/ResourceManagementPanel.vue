@@ -105,7 +105,6 @@ function detailsExtension(
         <MarCascader
           v-else
           v-model="editOrganizationId"
-          style="width: 100%"
           filterable
           :placeholder="translate('generated.resourceSharingPage.selectAnOrganization')"
           :options="organizationOptions"
@@ -122,7 +121,6 @@ function detailsExtension(
         <MarCascader
           v-else
           v-model="registrationOwner"
-          style="width: 100%"
           filterable
           :placeholder="translate('generated.resourceSharingPage.selectAnOwner')"
           :options="registrationOwnerOptions"

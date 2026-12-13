@@ -585,63 +585,93 @@ describe('Enterprise management components', () => {
     }
   });
 
-  it('warns about raw script credentials only for SCRIPT-capable connector grants', async () => {
-    const request = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith('/api/resource-grants?'))
-        return {
-          grants: [{ id: 'connector-grant', targetType: 'ORGANIZATION', targetOrganizationId: 3 }]
-        };
-      if (path === '/api/resource-grants' && init?.method === 'POST') return {};
-      if (path === '/api/organizations') return { organizations };
-      if (path === '/api/enterprise/users') return { users: [] };
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    const exposed = ref<{
-      open: (instance: never, scriptCapability?: boolean) => Promise<void>;
-    }>();
-    const view = renderComponent(
-      defineComponent({
-        setup: () => () =>
-          h(ConnectorGrantExtension, {
-            ref: exposed,
-            request: request as never,
-            writable: true
-          })
-      })
-    );
-    const instance = {
-      id: 'connector-1',
-      packageId: 'imagegen',
-      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 3 }
-    } as never;
-    try {
-      await exposed.value!.open(instance, true);
-      await flushComponent();
-      expect(textContent(view.root)).toContain('Credential handles are not a security sandbox');
-      expect(request).toHaveBeenCalledWith(
-        '/api/resource-grants?resourceType=CONNECTOR&connectorId=connector-1'
-      );
-      await trigger(view.findAll('MarCascader')[0]!, 'onUpdate:modelValue', 3);
-      const grant = button(view, 'Grant');
-      expect(button(view, 'Revoke').props['icon']).toBeDefined();
-      await trigger(grant, 'onClick');
-      await flushComponent();
-      expect(request).toHaveBeenCalledWith('/api/resource-grants', {
-        method: 'POST',
-        body: JSON.stringify({
-          resourceType: 'CONNECTOR',
-          connectorId: 'connector-1',
-          targetType: 'ORGANIZATION',
-          targetOrganizationId: 3
-        })
+  it.each([
+    ['speech-tools', 'connectors.speechTools.name', 'SCRIPT'],
+    ['imagegen', 'connectors.imagegen.name', 'TOOL']
+  ])(
+    'grants access from the %s row without a credential banner',
+    async (packageId, name, capability) => {
+      const request = vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === '/api/admin/mar-agent/models') return { models: [] };
+        if (path === '/api/connectors/catalog')
+          return {
+            catalog: [
+              {
+                id: packageId,
+                name,
+                version: '1.0.0',
+                configVersion: 1,
+                scenes: ['RUN'],
+                capabilities: ['SKILL', capability]
+              }
+            ]
+          };
+        if (path === '/api/connectors/instances')
+          return {
+            instances: [
+              {
+                id: 'connector-1',
+                packageId,
+                revision: 1,
+                configVersion: 1,
+                ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 3 },
+                enabled: true,
+                defaultEnabled: true,
+                config: {},
+                configured: {}
+              }
+            ]
+          };
+        if (path.startsWith('/api/resource-grants?'))
+          return {
+            grants: [{ id: 'connector-grant', targetType: 'ORGANIZATION', targetOrganizationId: 9 }]
+          };
+        if (path === '/api/resource-grants' && init?.method === 'POST') return {};
+        if (path === '/api/organizations') return { organizations };
+        if (path === '/api/enterprise/users') return { users: [] };
+        throw new Error(`Unexpected request: ${path}`);
       });
-      await exposed.value!.open(instance, false);
-      await flushComponent();
-      expect(textContent(view.root)).not.toContain('Credential handles are not a security sandbox');
-    } finally {
-      view.unmount();
+      const view = renderComponent(EnterpriseModels, {
+        request,
+        writable: true,
+        nodes: [],
+        edition: 'ENTERPRISE',
+        role: 'ADMIN',
+        organizationId: 1
+      });
+      try {
+        await flushComponent();
+        await trigger(view.findAll('MarTabs')[0]!, 'onUpdate:modelValue', 'connectors');
+        expect(textContent(view.root)).toContain(translate(name));
+        await trigger(button(view, 'Grant'), 'onClick');
+        const dialog = view.findAll('MarDialog')[0]!;
+        expect(textContent(dialog)).toContain(packageId);
+        expect(view.findAll('MarAlert')).toHaveLength(0);
+        expect(request).toHaveBeenCalledWith(
+          '/api/resource-grants?resourceType=CONNECTOR&connectorId=connector-1'
+        );
+        await trigger(view.findAll('MarCascader')[0]!, 'onUpdate:modelValue', 3);
+        const grant = view
+          .findAll('MarButton')
+          .find(
+            (node) => node.props['type'] === 'primary' && textContent(node).trim() === 'Grant'
+          )!;
+        expect(button(view, 'Revoke').props['icon']).toBeDefined();
+        await trigger(grant, 'onClick');
+        expect(request).toHaveBeenCalledWith('/api/resource-grants', {
+          method: 'POST',
+          body: JSON.stringify({
+            resourceType: 'CONNECTOR',
+            connectorId: 'connector-1',
+            targetType: 'ORGANIZATION',
+            targetOrganizationId: 3
+          })
+        });
+      } finally {
+        view.unmount();
+      }
     }
-  });
+  );
 
   it('loads model grants and submits their organization target through the rendered control', async () => {
     const model = { id: 'model-a', name: 'Assistant', modelId: 'vendor/assistant' };

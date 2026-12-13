@@ -123,8 +123,6 @@ export const modelManagementEnUS = {
       'Delete this connector, its grants, target overrides and any uploaded package?',
     connectorGrants: 'Connector access grants',
     connectorGrantCreated: 'Connector access granted.',
-    connectorScriptCredentialRisk:
-      'This connector includes a script. Credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to that script. Use dedicated, quota-limited, rotatable credentials.',
     connectorOverrides: 'Connector target settings',
     connectorOwnerPersonal: 'Personal',
     connectorOwnerOrganization: 'Organization {value0}',

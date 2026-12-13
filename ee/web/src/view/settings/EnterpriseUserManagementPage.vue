@@ -660,7 +660,6 @@ onUnmounted(() => {
             }}</span>
             <MarCascader
               v-model="userForm.organizationId"
-              style="width: 100%"
               :disabled="creatingUser || userForm.role === 'ADMIN'"
               filterable
               :placeholder="

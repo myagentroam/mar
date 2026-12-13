@@ -113,8 +113,6 @@ export const modelManagementZhCN = {
     connectorRemoveConfirm: '删除此连接器及其授权、目标覆盖和已上传的包？',
     connectorGrants: '连接器授权',
     connectorGrantCreated: '连接器授权已创建。',
-    connectorScriptCredentialRisk:
-      '此连接器包含脚本。凭据句柄不是安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。',
     connectorOverrides: '连接器目标设置',
     connectorOwnerPersonal: '个人',
     connectorOwnerOrganization: '组织 {value0}',

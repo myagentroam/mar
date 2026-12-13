@@ -128,7 +128,6 @@ async function submitCreate(input: CoreInput<string>): Promise<void> {
         <MarCascader
           v-model="organizationId"
           :disabled="disabled"
-          style="width: 100%"
           filterable
           :placeholder="translate('generated.environmentSecretManager.selectAnOrganization2')"
           :options="organizationOptions"

@@ -672,7 +672,6 @@ export const zhCN = {
     connectorRemoveConfirm: modelManagementZhCN.marAgentModels.connectorRemoveConfirm,
     connectorGrants: modelManagementZhCN.marAgentModels.connectorGrants,
     connectorGrantCreated: modelManagementZhCN.marAgentModels.connectorGrantCreated,
-    connectorScriptCredentialRisk: modelManagementZhCN.marAgentModels.connectorScriptCredentialRisk,
     connectorOverrides: modelManagementZhCN.marAgentModels.connectorOverrides,
     connectorOwnerPersonal: modelManagementZhCN.marAgentModels.connectorOwnerPersonal,
     connectorOwnerOrganization: modelManagementZhCN.marAgentModels.connectorOwnerOrganization,
