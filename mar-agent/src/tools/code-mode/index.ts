@@ -48,9 +48,9 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
 
-For multiline commands, embedded scripts, patches, or escape-heavy text, start the cell with a Code Mode heredoc (// @heredoc) after any // @options: line. Even a quoted shell heredoc cannot prevent JavaScript from interpreting backticks, \${...}, or backslashes first.
+Use Code Mode heredocs for multiline commands, embedded scripts, patches, and escape-heavy text. JavaScript processes backslash escapes (e.g. \\n, \\') and template interpolation (\${...}) before the text reaches its destination.
 
-Declare one or more hdoc.name blocks in a single region before JavaScript. End each with its exact tag alone, unindented. The final newline is preserved.
+To use heredocs, start the cell with // @heredoc after any // @options: line. Declare one or more hdoc.name blocks in a single region before JavaScript. End each with its exact tag alone, unindented. The final newline is preserved.
 
 // @heredoc
 hdoc.cmd = <<'SH'
