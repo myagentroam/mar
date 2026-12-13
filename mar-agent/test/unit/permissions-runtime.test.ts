@@ -168,7 +168,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
         ],
         final
       ],
-      [effect, wrapped]
+      [{ ...effect, codeModeExposure: 'both' }, wrapped]
     );
     expect(await f.session.run({ prompt: 'Work.', permissionMode: 'auto' }).result()).toMatchObject(
       {
@@ -200,8 +200,12 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     );
     expect(code.inputSchema.properties).toHaveProperty('permission');
     expect(
-      f.requests[0]!.tools.find((tool) => tool.name === 'exec')?.inputSchema.properties
+      f.requests[0]!.tools.find((tool) => tool.name === effect.name)?.inputSchema.properties
     ).toHaveProperty('permission');
+    expect(f.requests[0]!.tools.some((tool) => tool.name === 'exec')).toBe(false);
+    expect(
+      directory.find((tool: ClientToolDefinition) => tool.name === 'exec').inputSchema.properties
+    ).not.toHaveProperty('permission');
     expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
       expect.objectContaining({ content: expect.stringContaining('MAR_AGENT_PERMISSION_DENIED') })
     );

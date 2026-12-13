@@ -107,15 +107,15 @@ describe('Code Mode exec exposure', () => {
         ).toContain('EXEC_ENTRY_OK');
         for (const request of requests) {
           const exec = request.tools.find((tool) => tool.name === 'exec');
-          expect(exec).toBeDefined();
-          if (permissionMode === 'auto') {
-            expect(exec!.inputSchema.properties).toHaveProperty('permission');
-          }
           const codeExec = request.tools.find((tool) => tool.name === 'code_exec');
           if (!codeMode) {
+            expect(exec).toBeDefined();
+            if (permissionMode === 'auto')
+              expect(exec!.inputSchema.properties).toHaveProperty('permission');
             expect(codeExec).toBeUndefined();
             continue;
           }
+          expect(exec).toBeUndefined();
           expect(codeExec).toBeDefined();
           if (permissionMode === 'auto') expect(codeExec!.inputMode).toBe('json');
           const description = codeExec!.description;

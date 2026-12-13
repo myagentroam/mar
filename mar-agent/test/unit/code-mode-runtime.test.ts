@@ -309,8 +309,8 @@ describe('Code Mode SDK and protocol integration', () => {
           })
         );
         for (const request of requests) {
-          expect(request.tools.some((tool) => tool.name === 'exec_wait')).toBe(true);
-          expect(request.tools.some((tool) => tool.name === 'exec')).toBe(true);
+          expect(request.tools.some((tool) => tool.name === 'exec_wait')).toBe(false);
+          expect(request.tools.some((tool) => tool.name === 'exec')).toBe(false);
           const description = request.tools.find((tool) => tool.name === 'code_exec')!.description;
           const directory = JSON.parse(description.split('\nProgrammatic tools: ')[1]!);
           expect(directory).toEqual(
@@ -1070,7 +1070,7 @@ describe('Code Mode SDK and protocol integration', () => {
   });
 
   it.each([{ protocol: 'OPENAI_RESPONSES' as const }, { protocol: 'ANTHROPIC_MESSAGES' as const }])(
-    'projects dual patch exposure and executes both entry points for $protocol',
+    'lists apply_patch only in Code Mode without changing caller permissions for $protocol',
     async (overrides) => {
       const { home, workspace } = await fixture();
       const requests: ModelRequest[] = [];
@@ -1145,11 +1145,8 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(await readFile(join(workspace, 'output.txt'), 'utf8')).toBe('done\n');
         for (const request of requests) {
           expect(request.tools.map((tool) => tool.name)).toEqual([
-            'apply_patch',
             'code_exec',
             'code_exec_wait',
-            'exec',
-            'exec_wait',
             'sleep',
             'thought'
           ]);
@@ -1158,6 +1155,7 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(effectiveInstructions(request)).not.toContain('# Subagents');
           const description = request.tools.find((tool) => tool.name === 'code_exec')!.description;
           const directory = JSON.parse(description.split('\nProgrammatic tools: ')[1]!);
+          expect(directory).toContainEqual(expect.objectContaining({ name: 'apply_patch' }));
           expect(directory).toContainEqual(
             expect.objectContaining({
               name: 'read',
@@ -1774,7 +1772,8 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(childCodeModeDescription).not.toContain('callableNames');
         expect(childCodeModeDescription).not.toContain('ToolResults');
         expect(childCodeModeDescription).toContain('"agent_start"');
-        expect(child.tools.some((tool) => tool.name === 'exec')).toBe(true);
+        expect(childCodeModeDescription).toContain('"exec"');
+        expect(child.tools.some((tool) => tool.name === 'exec')).toBe(false);
         expect(child.messages).toContainEqual(
           expect.objectContaining({
             role: 'user',

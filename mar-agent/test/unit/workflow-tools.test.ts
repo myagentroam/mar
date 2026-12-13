@@ -54,15 +54,13 @@ describe('workflow tools', () => {
   });
 
   it('documents model-visible execution and recovery behavior', () => {
-    expect(execToolDefinition.description).toContain('bounded stdout/stderr');
-    expect(execToolDefinition.description).toContain('with processId, not exec');
+    expect(execToolDefinition.description).toContain('bounded data.stdout and data.stderr');
+    expect(execToolDefinition.description).toContain('Use exec_wait with processId');
     expect(execWaitToolDefinition.allowedCallers).toEqual(['direct', 'programmatic']);
-    expect(execWaitToolDefinition.codeModeExposure).toBe('both');
-    expect(execWaitToolDefinition.description).toContain(
-      'Cancelling a wait does not terminate the process'
-    );
-    expect(execWaitToolDefinition.description).toContain('incremental stdout/stderr');
-    expect(execWaitToolDefinition.description).toContain('cannot start a process');
+    expect(execWaitToolDefinition.codeModeExposure).toBeUndefined();
+    expect(execWaitToolDefinition.description).toContain('does not stop the process');
+    expect(execWaitToolDefinition.description).toContain('incremental data.stdout and data.stderr');
+    expect(execWaitToolDefinition.description).toContain('Cannot start a process');
     expect(execToolDefinition.description).toContain('truncated');
     const patchDescription = applyPatchToolDefinition.description;
     expect(patchDescription).toContain('Split long or hard-to-review patches');
