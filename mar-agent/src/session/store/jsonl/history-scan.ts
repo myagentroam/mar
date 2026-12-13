@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { open } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
+import { jsonLines } from '../../../shared/streams/json-lines.js';
 import { AgentError } from '../../../error.js';
 import {
   historySearchMessage,
@@ -75,7 +75,6 @@ export async function scanJsonlHistory(
     ],
     { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
   );
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   let finishedInput = false;
   let partial = false;
   let offset = 0;
@@ -84,7 +83,7 @@ export async function scanJsonlHistory(
     new AgentError('MAR_AGENT_SESSION_SEARCH_FAILED', 'Session keyword search failed.');
   const abort = () => {
     child.stdin.destroy();
-    lines.close();
+    child.stdout.destroy();
     child.kill();
   };
   signal.addEventListener('abort', abort, { once: true });
@@ -149,7 +148,7 @@ export async function scanJsonlHistory(
   };
   const literal = new RegExp(escapeRegex(input.query), 'iu');
   const consume = async () => {
-    for await (const line of lines) {
+    for await (const line of jsonLines(child.stdout)) {
       signal.throwIfAborted();
       const colon = line.indexOf(':');
       const start = Number(line.slice(0, colon));

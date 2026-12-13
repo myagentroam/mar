@@ -16,6 +16,24 @@ afterEach(async () => {
 });
 
 describe('session analyzer', () => {
+  it('counts physical JSONL records across UTF-8 chunks and diagnoses only the malformed line', async () => {
+    const directory = await createSessionDirectory();
+    const first = JSON.stringify(record(1, 'usage.updated', { inputTokens: 17, note: 'BODY' }));
+    const line = first.replace(
+      'BODY',
+      'x'.repeat(65535 - first.indexOf('BODY')) + '\u2028🌏\u2029'
+    );
+    await writeFile(
+      join(directory, 'events-000001.jsonl'),
+      [line, '{broken', JSON.stringify(record(2, 'usage.updated', { inputTokens: 23 }))].join(
+        '\r\n'
+      )
+    );
+    const report = await analyzeSessionDirectory(directory);
+    expect(report.range.recordCount).toBe(2);
+    expect(report.usage.inputTokens).toBe(40);
+    expect(report.diagnostics.malformedLines).toEqual([expect.objectContaining({ line: 2 })]);
+  });
   it('reports summary requests, GC adoption and Compact installation without counting reuse twice', async () => {
     const directory = await createSessionDirectory();
     const ordinary = { contextInputTokens: 220, outputTokens: 5, cacheReadTokens: 200 };

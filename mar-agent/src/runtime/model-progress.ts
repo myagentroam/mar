@@ -10,6 +10,9 @@ import { modelRetryDelay, modelRetryMaxAttempts } from '../model/http.js';
 
 const MODEL_PROGRESS_TIMEOUT_MS = 180_000;
 const MODEL_VISIBLE_PROGRESS_TIMEOUT_MS = 300_000;
+// A long indent or slow private reasoning alone is not a stalled code call.
+const CODE_BLANK_RUN_MS = 90_000;
+const CODE_BLANK_RUN_DELTAS = 4096;
 const SAMPLE_INTERVAL_MS = 60_000;
 
 function emptyCounters() {
@@ -95,16 +98,21 @@ export async function* observeModelProgress(
   const firstAttempt = (retryState?.attempts ?? 0) + 1;
   const currentAttempt = () => Math.max(firstAttempt, retryState?.attempts ?? 0);
   let visibleFailure: AgentError | undefined;
-  const visibleTimeout = () => {
+  const canRecover = () => !visible.recoveryUsed && currentAttempt() < maxAttempts;
+  const visibleTimeout = (blankInput = false) => {
     if (visibleFailure) return visibleFailure;
-    const retry = retryState && !visible.recoveryUsed && currentAttempt() < maxAttempts;
+    const retry = retryState && canRecover();
     if (retry) retryState.retryDelayMs = modelRetryDelay(null, currentAttempt() - 1);
     const Timeout = retry ? RecoverableModelError : AgentError;
     visibleFailure = new Timeout(
       'MAR_AGENT_MODEL_TIMEOUT',
-      `Model request produced no visible progress for ${MODEL_VISIBLE_PROGRESS_TIMEOUT_MS / 60_000} minutes.`,
+      blankInput
+        ? 'Model kept generating only whitespace for code_exec input.'
+        : `Model request produced no visible progress for ${MODEL_VISIBLE_PROGRESS_TIMEOUT_MS / 60_000} minutes.`,
       {
-        details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }
+        details: {
+          reason: blankInput ? 'MODEL_TOOL_INPUT_STALL' : 'MODEL_VISIBLE_PROGRESS_TIMEOUT'
+        }
       }
     );
     return visibleFailure;
@@ -122,48 +130,73 @@ export async function* observeModelProgress(
   // visible window. Object identity keeps interleaved calls to the same tool apart.
   let inputs: WeakMap<ModelToolInputCall, InputProgress> | undefined;
   let latest: InputProgress | undefined;
+  let remainingMs = MODEL_PROGRESS_TIMEOUT_MS;
   let startedAt = 0;
   const windowMs = (elapsed: number) =>
     MODEL_VISIBLE_PROGRESS_TIMEOUT_MS - Math.max(0, visible.remainingMs - elapsed);
-  const iterator = start(
-    signal,
-    report
-      ? (activity) => {
-          if (typeof activity === 'string') {
-            visible.counters[activity]++;
-            return;
-          }
-          const { call, blank } = activity;
-          visible.counters.toolInputDeltas++;
-          if (blank) visible.counters.blankToolInputDeltas++;
-          if (!call) {
-            latest = undefined;
-            return;
-          }
-          inputs ??= new WeakMap();
-          let progress = inputs.get(call);
-          if (!progress || progress.attempt !== currentAttempt()) {
-            progress = { blanks: 0, toolName: call.toolName, attempt: currentAttempt() };
-            inputs.set(call, progress);
-          }
-          if (blank) progress.blanks++;
-          else {
-            progress.blanks = 0;
-            progress.lastNonBlankMs = windowMs(performance.now() - startedAt);
-          }
-          latest = progress;
-        }
-      : undefined
-  )[Symbol.asyncIterator]();
+  // Diagnostics count per call even across interleaving. Early recovery instead
+  // requires an uninterrupted run from one call, including the time threshold.
+  let blankRun: { input: InputProgress; startMs: number; count: number } | undefined;
+  const onActivity = (activity: ModelStreamActivity) => {
+    if (typeof activity === 'string') {
+      visible.counters[activity]++;
+      if (activity !== 'parsedEvents') blankRun = undefined;
+      return;
+    }
+    const { call, blank } = activity;
+    visible.counters.toolInputDeltas++;
+    if (blank) visible.counters.blankToolInputDeltas++;
+    if (!call) {
+      latest = undefined;
+      blankRun = undefined;
+      return;
+    }
+    inputs ??= new WeakMap();
+    let progress = inputs.get(call);
+    if (!progress || progress.attempt !== currentAttempt()) {
+      progress = { blanks: 0, toolName: call.toolName, attempt: currentAttempt() };
+      inputs.set(call, progress);
+    }
+    const elapsed = performance.now() - startedAt;
+    const now = windowMs(elapsed);
+    latest = progress;
+    if (blank) progress.blanks++;
+    else {
+      progress.blanks = 0;
+      progress.lastNonBlankMs = now;
+    }
+    if (!blank || progress.toolName !== 'code_exec' || !canRecover()) {
+      blankRun = undefined;
+      return;
+    }
+    if (blankRun?.input !== progress) blankRun = { input: progress, startMs: now, count: 0 };
+    blankRun.count++;
+    if (
+      blankRun.count >= CODE_BLANK_RUN_DELTAS &&
+      now - blankRun.startMs >= CODE_BLANK_RUN_MS &&
+      // A delayed timer must not turn an expired pull into an early recovery.
+      elapsed < Math.min(remainingMs, visible.remainingMs) &&
+      !signal.aborted
+    ) {
+      // Abort before the adapter can retry locally or finish an incomplete call.
+      const timeout = visibleTimeout(true);
+      controller.abort(timeout);
+      throw timeout;
+    }
+  };
+  const iterator = start(signal, onActivity)[Symbol.asyncIterator]();
   const hostedStates = new Map<string, string>();
-  let remainingMs = MODEL_PROGRESS_TIMEOUT_MS;
   // Enqueue in Execution order, but join only on stream exit. Waiting for disk
   // between deltas would pause the watchdog and stall otherwise ready pulls.
   const writes = new Set<Promise<void>>();
   const sample = (elapsed: number) => {
     if (!report || parent.aborted) return;
     const visibleIdleMs = windowMs(elapsed);
-    if (visibleIdleMs < visible.nextSampleMs) return;
+    if (
+      visibleIdleMs < visible.nextSampleMs &&
+      visibleFailure?.details?.reason !== 'MODEL_TOOL_INPUT_STALL'
+    )
+      return;
     visible.nextSampleMs =
       (Math.floor(visibleIdleMs / SAMPLE_INTERVAL_MS) + 1) * SAMPLE_INTERVAL_MS;
     const snapshot: ModelProgressDiagnostic = {
@@ -250,7 +283,8 @@ export async function* observeModelProgress(
       if (next.done) return;
       const generated = isGenerationProgress(next.value, hostedStates);
       if (generated) remainingMs = MODEL_PROGRESS_TIMEOUT_MS;
-      if (visible.observe(next.value, generated) && report) {
+      if (visible.observe(next.value, generated)) {
+        blankRun = undefined;
         inputs = undefined;
         latest = undefined;
       }
@@ -261,7 +295,7 @@ export async function* observeModelProgress(
     parent.throwIfAborted();
     // A rejected pull can beat the timer, or synchronous generation-abort
     // listeners can cross the visible deadline. Settle the same decision once.
-    if (visible.remainingMs === 0) {
+    if (visibleFailure || visible.remainingMs === 0) {
       const timeout = visibleTimeout();
       controller.abort(timeout);
       if (timeout.retryable) {

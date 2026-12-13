@@ -85,6 +85,57 @@ function expectCellEnvelope(result: ToolExecutionResult, status: 'completed') {
 }
 
 describe('QuickJS Code Mode', () => {
+  it.each([
+    ['line', '\u2028'],
+    ['paragraph', '\u2029'],
+    ['literal escape', '\\u2028\\u2029']
+  ])('preserves separators in worker replies without replay: %s', async (_label, separator) => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const input = context();
+    const text = 'left' + separator + '🌏' + separator + 'right';
+    const invoke = vi.fn(async () => ({ content: text, data: { text } }));
+    input.codeMode!.invoke = invoke;
+    try {
+      const result = await host.executeTool(
+        {
+          name: 'code_exec',
+          arguments:
+            'const r = await tools.read_value({value:1}); observe.text(r.content); observe.text(r.data.text);'
+        },
+        input
+      );
+      expect(observedValues(result)).toEqual([text, text]);
+      expect(invoke).toHaveBeenCalledOnce();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it('keeps Unicode separators in the initial heredoc frame and parallel tool calls', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const text = 'one\u2028two\u2029three\n';
+    try {
+      const result = await host.executeTool(
+        {
+          name: 'code_exec',
+          arguments: [
+            '// @heredoc',
+            "hdoc.body = <<'END'",
+            text + 'END',
+            '// @endheredoc',
+            'const out=await Promise.all([hdoc.body,"other"].map(value=>tools.read_value({value})));',
+            'for(const r of out) observe.text(r.content);'
+          ].join('\n')
+        },
+        context()
+      );
+      expect(observedValues(result)).toEqual([text, 'other']);
+    } finally {
+      await host.dispose();
+    }
+  });
   it('normalizes omitted and undefined inputs for the bound parameterless tools', async () => {
     const { home, workspace } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: home, workspace });
@@ -731,7 +782,9 @@ describe('QuickJS Code Mode', () => {
     const legacyControls = new Set(['agent_start', 'agent_wait', 'agent_message', 'agent_cancel']);
     for (const tool of BUILTIN_TOOL_DEFINITIONS)
       expect(tool.allowedCallers, tool.name).toEqual(
-        controls.has(tool.name) || legacyControls.has(tool.name) || tool.name === 'thought'
+        controls.has(tool.name) ||
+          legacyControls.has(tool.name) ||
+          ['thought', 'audio_read', 'video_read'].includes(tool.name)
           ? ['direct']
           : ['direct', 'programmatic']
       );
@@ -790,6 +843,8 @@ describe('QuickJS Code Mode', () => {
     expect(names).not.toContain('skill_load');
     expect(names).not.toContain('tool_search');
     expect(names).toEqual([
+      'audio_read',
+      'video_read',
       'code_exec',
       'code_exec_wait',
       'apply_patch',

@@ -55,7 +55,6 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       const vm = context;
       let wake;
       let bridgeFailure;
-      const pending = new Set();
       const deferreds = new Set();
       const unconsumedToolCalls = new Set();
       const sleepTimers = new Set();
@@ -67,6 +66,26 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       const notify = () => {
         wake?.();
         wake = undefined;
+      };
+      // Another reply can wake the guest before a chained Promise.finally runs.
+      // Publish settlement and retire the operation in the same host microtask.
+      const settle = (deferred, deliver) => {
+        if (disposed || input.signal.aborted) return;
+        try {
+          deliver();
+        } catch (error) {
+          bridgeFailure =
+            error?.code === 'MAR_AGENT_CODE_TIMEOUT'
+              ? error
+              : diagnostic(
+                  'MAR_AGENT_CODE_ENGINE_FAILED',
+                  String(error?.message ?? error).slice(0, 4096)
+                );
+        } finally {
+          deferreds.delete(deferred);
+          if (deferred.alive) deferred.dispose();
+          notify();
+        }
       };
       const fail = (handle, locateSource = false) => {
         let error;
@@ -258,75 +277,61 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           unconsumedToolCalls.add(operationId);
           const deferred = vm.newPromise();
           deferreds.add(deferred);
-          const job = Promise.resolve()
+          void Promise.resolve()
             .then(() =>
               input.onToolCall({ name, arguments: parsed.value, callId: String(operationId) })
             )
             .then(
               (output) => {
-                if (disposed || input.signal.aborted) return;
-                runGuest(() => {
-                  const handle = parse(output);
-                  try {
-                    const fingerprint = snapshot(handle);
-                    origins.push({
-                      handle: handle.dup(),
-                      snapshot: fingerprint,
-                      errorSnapshot: false,
-                      operationId: String(operationId)
-                    });
-                    deferred.resolve(handle);
-                  } finally {
-                    handle.dispose();
-                  }
-                });
+                settle(deferred, () =>
+                  runGuest(() => {
+                    const handle = parse(output);
+                    try {
+                      const fingerprint = snapshot(handle);
+                      origins.push({
+                        handle: handle.dup(),
+                        snapshot: fingerprint,
+                        errorSnapshot: false,
+                        operationId: String(operationId)
+                      });
+                      deferred.resolve(handle);
+                    } finally {
+                      handle.dispose();
+                    }
+                  })
+                );
               },
               (error) => {
-                if (disposed || input.signal.aborted) return;
-                runGuest(() => {
-                  const handle = vm.newError({
-                    name: 'Error',
-                    message: String(error?.message ?? error).slice(0, 4096)
-                  });
-                  try {
-                    const code = vm.newString(
-                      String(error?.code ?? 'MAR_AGENT_HOST_OPERATION_FAILED')
-                    );
-                    try {
-                      vm.setProp(handle, 'code', code);
-                    } finally {
-                      code.dispose();
-                    }
-                    const fingerprint = snapshot(handle, true);
-                    origins.push({
-                      handle: handle.dup(),
-                      snapshot: fingerprint,
-                      errorSnapshot: true,
-                      operationId: String(operationId)
+                settle(deferred, () =>
+                  runGuest(() => {
+                    const handle = vm.newError({
+                      name: 'Error',
+                      message: String(error?.message ?? error).slice(0, 4096)
                     });
-                    deferred.reject(handle);
-                  } finally {
-                    handle.dispose();
-                  }
-                });
+                    try {
+                      const code = vm.newString(
+                        String(error?.code ?? 'MAR_AGENT_HOST_OPERATION_FAILED')
+                      );
+                      try {
+                        vm.setProp(handle, 'code', code);
+                      } finally {
+                        code.dispose();
+                      }
+                      const fingerprint = snapshot(handle, true);
+                      origins.push({
+                        handle: handle.dup(),
+                        snapshot: fingerprint,
+                        errorSnapshot: true,
+                        operationId: String(operationId)
+                      });
+                      deferred.reject(handle);
+                    } finally {
+                      handle.dispose();
+                    }
+                  })
+                );
               }
-            )
-            .catch((error) => {
-              bridgeFailure =
-                error?.code === 'MAR_AGENT_CODE_TIMEOUT'
-                  ? error
-                  : diagnostic(
-                      'MAR_AGENT_CODE_ENGINE_FAILED',
-                      String(error?.message ?? error).slice(0, 4096)
-                    );
-            })
-            .finally(() => {
-              pending.delete(job);
-              deferreds.delete(deferred);
-              if (deferred.alive) deferred.dispose();
-              notify();
-            });
-          pending.add(job);
+            );
           const operation = vm.newObject();
           const id = vm.newNumber(operationId);
           vm.setProp(operation, 'id', id);
@@ -559,28 +564,11 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           };
         const deferred = vm.newPromise();
         deferreds.add(deferred);
-        let timer;
-        const job = new Promise((resolve) => {
-          timer = setTimeout(resolve, duration);
-          sleepTimers.add(timer);
-        })
-          .then(() => {
-            sleepTimers.delete(timer);
-            if (!disposed && !input.signal.aborted) deferred.resolve(vm.undefined);
-          })
-          .catch((error) => {
-            bridgeFailure = diagnostic(
-              'MAR_AGENT_CODE_ENGINE_FAILED',
-              String(error?.message ?? error).slice(0, 4096)
-            );
-          })
-          .finally(() => {
-            pending.delete(job);
-            deferreds.delete(deferred);
-            if (deferred.alive) deferred.dispose();
-            notify();
-          });
-        pending.add(job);
+        const timer = setTimeout(() => {
+          sleepTimers.delete(timer);
+          settle(deferred, () => deferred.resolve(vm.undefined));
+        }, duration);
+        sleepTimers.add(timer);
         return deferred.handle;
       });
       vm.setProp(vm.global, 'cell', cell);
@@ -657,7 +645,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           if (promiseState.type === 'rejected') fail(promiseState.error);
           if (promiseState.type === 'fulfilled') {
             promiseState.value.dispose();
-            if (pending.size)
+            if (deferreds.size)
               throw diagnostic(
                 'MAR_AGENT_CODE_INCOMPLETE',
                 'Unawaited asynchronous operations remain; completed tool operations are not rolled back.'
@@ -670,7 +658,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
             return { stateMutations };
           }
           if (runtime.hasPendingJob()) continue;
-          if (!pending.size)
+          if (!deferreds.size)
             throw diagnostic(
               'MAR_AGENT_CODE_INCOMPLETE',
               'JavaScript returned an unresolved promise without active operations.'

@@ -164,6 +164,137 @@ it('samples pending pulls once a minute, excludes consumer time and isolates dia
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each([
+  [179_999, 'MODEL_TOOL_INPUT_STALL'],
+  [180_000, 'MODEL_PROGRESS_TIMEOUT'],
+  [300_000, 'MODEL_VISIBLE_PROGRESS_TIMEOUT']
+] as const)(
+  'honors the original deadlines when a blank delta arrives after %i ms',
+  async (elapsed, reason) => {
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const state = { attempts: 0 };
+      const report = vi.fn<ModelProgressReporter>();
+      const run = collect(
+        observeModelProgress(
+          async function* (_signal, activity) {
+            const call = { toolName: 'code_exec' };
+            for (let i = 0; i < 4095; i++) activity?.({ kind: 'toolInput', call, blank: true });
+            yield { type: 'output.delta' };
+            // The final pull settles before a delayed watchdog timer can run.
+            now += elapsed;
+            activity?.({ kind: 'toolInput', call, blank: true });
+            yield { type: 'output.delta' };
+          },
+          new AbortController().signal,
+          state,
+          report
+        )
+      );
+      await run.done;
+      expect(run.failure()).toMatchObject({ details: { reason } });
+      expect(run.events).toEqual([{ type: 'output.delta' }]);
+      expect(report).toHaveBeenCalledOnce();
+      expect(report).toHaveBeenCalledWith(
+        expect.objectContaining({ toolName: 'code_exec', consecutiveBlankToolInputDeltas: 4096 })
+      );
+      if (reason === 'MODEL_PROGRESS_TIMEOUT') expect(state).not.toHaveProperty('retryDelayMs');
+    } finally {
+      clock.mockRestore();
+    }
+  }
+);
+
+it('recovers sustained blank code input once, even without diagnostics, within the shared step budget', async () => {
+  vi.useFakeTimers();
+  const state = { attempts: 0 };
+  const parent = new AbortController();
+  const start = () =>
+    collect(
+      observeModelProgress(
+        async function* (signal, activity) {
+          state.attempts++;
+          const call = { toolName: 'code_exec' };
+          activity?.({ kind: 'toolInput', call, blank: false });
+          for (let i = 0; i < 4095; i++) activity?.({ kind: 'toolInput', call, blank: true });
+          await pause(90_000, signal);
+          activity?.({ kind: 'toolInput', call, blank: true });
+          yield { type: 'output.delta' };
+          for (let i = 0; i < 4; i++) {
+            await pause(60_000, signal);
+            yield { type: 'output.delta' };
+          }
+        },
+        parent.signal,
+        state
+      )
+    );
+  const first = start();
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(first.failure()).toMatchObject({
+    code: 'MAR_AGENT_MODEL_TIMEOUT',
+    details: { reason: 'MODEL_TOOL_INPUT_STALL' },
+    retryable: true
+  });
+  await first.done;
+  expect(state).toHaveProperty('retryDelayMs');
+  expect(first.events).toEqual([]);
+  const retry = start();
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(retry.failure()).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  await retry.done;
+  expect(retry.failure()).toMatchObject({
+    details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+    retryable: false
+  });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([
+  'short burst',
+  'few blanks',
+  'nonblank',
+  'reasoning',
+  'parallel',
+  'unknown',
+  'other tool',
+  'new attempt',
+  'no retry left'
+])('does not interrupt a code input stream for %s', async (scenario) => {
+  vi.useFakeTimers();
+  const state = { attempts: 0, maxAttempts: scenario === 'no retry left' ? 1 : 3 };
+  const run = collect(
+    observeModelProgress(
+      async function* (signal, activity) {
+        const call =
+          scenario === 'unknown'
+            ? undefined
+            : { toolName: scenario === 'other tool' ? 'exec' : 'code_exec' };
+        const blank = () => activity?.({ kind: 'toolInput', call, blank: true });
+        if (scenario === 'short burst') await pause(100_000, signal);
+        for (let i = 0; i < (scenario === 'few blanks' ? 4094 : 4095); i++) blank();
+        if (scenario === 'nonblank') activity?.({ kind: 'toolInput', call, blank: false });
+        if (scenario === 'reasoning') activity?.('reasoningDeltas');
+        if (scenario === 'parallel')
+          activity?.({ kind: 'toolInput', call: { toolName: 'code_exec' }, blank: false });
+        if (scenario === 'new attempt') state.attempts = 2;
+        if (scenario !== 'short burst') await pause(100_000, signal);
+        blank();
+        yield { type: 'output.delta' };
+      },
+      new AbortController().signal,
+      state,
+      vi.fn()
+    )
+  );
+  await vi.advanceTimersByTimeAsync(100_000);
+  await run.done;
+  expect(run.failure()).toBeUndefined();
+  expect(run.events).toEqual([{ type: 'output.delta' }]);
+});
+
 it('samples the latest call independently across interleaved inputs and visible windows', async () => {
   vi.useFakeTimers();
   const report = vi.fn<ModelProgressReporter>();

@@ -14,7 +14,8 @@ export async function reportModelAttempt(
     if (
       diagnostic.state === 'FAILED' &&
       timeout instanceof AgentError &&
-      timeout.details?.reason === 'MODEL_VISIBLE_PROGRESS_TIMEOUT'
+      (timeout.details?.reason === 'MODEL_VISIBLE_PROGRESS_TIMEOUT' ||
+        timeout.details?.reason === 'MODEL_TOOL_INPUT_STALL')
     ) {
       const delay = request.retryState?.retryDelayMs;
       diagnostic = {

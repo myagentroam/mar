@@ -207,6 +207,7 @@ function quickjsWorkerAssets() {
       ...new Set([
         fileURLToPath(new URL('.', import.meta.url)),
         fileURLToPath(new URL('../input-diagnostics/', import.meta.url)),
+        fileURLToPath(new URL('../../shared/streams/', import.meta.url)),
         dependencyRoot(core),
         dependencyRoot(variant),
         dependencyRoot(ffi)
