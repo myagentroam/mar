@@ -784,6 +784,10 @@ describe('Workbench controller composition behavior', () => {
         socket.frame(snapshot(initials()[index]!.body));
         await flushComponent();
         expect(watchReady()).toBe(true);
+        if (view === 'conversations')
+          expect(captured.notificationOptions?.activeTargets?.()).toEqual([
+            { targetType: 'HOSTED_CONVERSATION', nodeId: node.id, conversationId: 'conversation-a' }
+          ]);
       };
 
       captured.liveConnection!.connect();
@@ -836,6 +840,18 @@ describe('Workbench controller composition behavior', () => {
       }
     }
   );
+
+  it('does not read a hosted selection without a snapshot when the Watch cannot start', async () => {
+    const { page } = controller(undefined, 'conversations');
+    const mark = vi.spyOn(captured.notificationService!, 'markConversationRead');
+    await page.hosted.selectHostedConversation({
+      nodeId: 'host-node',
+      id: 'not-loaded'
+    } as Parameters<typeof page.hosted.selectHostedConversation>[0]);
+    expect(page.hosted.hostedConversationWorkspace.snapshot.value).toBeUndefined();
+    expect(captured.notificationOptions?.activeTargets?.()).toEqual([]);
+    expect(mark).not.toHaveBeenCalled();
+  });
 
   it('finishes hosted route restoration when navigation leaves conversations before readiness', async () => {
     window.location.search = '?view=conversations&node=host-node&conversation=old-conversation';
@@ -2397,6 +2413,14 @@ describe('Workbench controller composition behavior', () => {
     page.mainPaneController.state.conversation.loadingInitial.value = false;
     page.aside.asidePaneController.state.conversation.loadingInitial.value = false;
     const visible = () => captured.notificationOptions?.activeTargets?.();
+    page.mainPaneController.state.conversation.initialLoadFailed.value = true;
+    expect(visible()).toEqual([
+      { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'aside' }
+    ]);
+    page.aside.asidePaneController.state.conversation.initialLoadFailed.value = true;
+    expect(visible()).toEqual([]);
+    page.mainPaneController.state.conversation.initialLoadFailed.value = false;
+    page.aside.asidePaneController.state.conversation.initialLoadFailed.value = false;
     expect(visible()).toEqual([
       { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'main' },
       { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'aside' }
@@ -2480,10 +2504,41 @@ describe('Workbench controller composition behavior', () => {
       }))
     );
     captured.setSession!('main');
+    // Reconnect starts with an already rendered Aside, not a failed initial load.
+    const aside = page.aside.asidePaneController.state.conversation;
+    const session = {
+      id: 'aside',
+      workspaceId: workspace.workspaceId,
+      runner: 'codex',
+      activity: 'IDLE'
+    };
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/aside/watch') && init?.method === 'POST') {
+        const { watchId, workbenchConnectionId } = JSON.parse(String(init.body));
+        queueMicrotask(() =>
+          captured.live!.onWatchEvent?.({
+            type: 'watch.session.snapshot',
+            watchType: 'session',
+            ...workspace,
+            sessionId: session.id,
+            watchId,
+            workbenchConnectionId,
+            nodeGeneration: 'generation-a',
+            payload: { unit: 'SEGMENT', segments: [], nextCursor: null }
+          })
+        );
+        return Response.json({ watchId, nodeGeneration: 'generation-a' });
+      }
+      return Response.json({ session });
+    });
+    captured.live!.onReady?.('connection-a', true);
     page.aside.setAsideSurfaceVisible(true);
     expect(page.aside.openAsideSession({ ...workspace, sessionId: 'aside' })).toBe(true);
     page.mainPaneController.state.conversation.loadingInitial.value = false;
-    page.aside.asidePaneController.state.conversation.loadingInitial.value = false;
+    await vi.waitFor(() => expect(aside.initialRenderVersion.value).toBeGreaterThan(0));
+    aside.confirmInitialRender(aside.initialRenderVersion.value);
+    await vi.waitFor(() => expect(aside.loadingInitial.value).toBe(false));
+    expect(aside.initialLoadFailed.value).toBe(false);
     const notifications = ['main', 'aside'].map((sessionId) => ({
       id: sessionId,
       kind: 'run',

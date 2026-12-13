@@ -219,14 +219,14 @@ export function createWorkbenchPageController<
     onWorkspaceRunCompleted: refreshCurrentVisibleTool,
     onNotificationClick: openWorkbenchNotification,
     visibleWorkspaceTargets: () => visibleWorkspaceNotificationTargets(),
-    visibleHostedTarget: () => {
-      const nodeId = hostedConversationWorkspace.selectedNodeId.value;
-      const conversationId = hostedConversationWorkspace.selectedConversationId.value;
-      return nodeId === undefined || conversationId === undefined
-        ? undefined
-        : { nodeId, conversationId };
-    }
+    visibleHostedTarget
   });
+
+  function visibleHostedTarget(): { nodeId: string; conversationId: string } | undefined {
+    // A cancelled or ineligible Watch can settle without delivering the selected conversation.
+    const conversation = hostedConversationWorkspace.snapshot.value?.conversation;
+    return conversation && { nodeId: conversation.nodeId, conversationId: conversation.id };
+  }
 
   const navigationService = baseState.navigation;
   const accountStorage = shallowRef(unboundAccountStorage);
@@ -986,11 +986,15 @@ export function createWorkbenchPageController<
     selectedWorkspace,
     workspaceHost: computed(() => workspaceHost.value),
     view,
-    mainSurfaceVisible,
+    mainSurfaceVisible: computed(
+      () => mainSurfaceVisible.value && !mainPane.conversation.initialLoadFailed.value
+    ),
     draftSessionOpen,
     selectedSessionId,
     mainLoading: mainPane.conversation.loadingInitial,
-    asideVisible,
+    asideVisible: computed(
+      () => asideVisible.value && !asidePane.conversation.initialLoadFailed.value
+    ),
     asideTarget,
     asideLoading,
     markSessionRead: workbenchNotificationService.markSessionRead
@@ -1309,8 +1313,15 @@ export function createWorkbenchPageController<
 
   const hostedConversationSelection = createHostedConversationSelectionService({
     workspace: hostedConversationWorkspace,
-    markRead: (nodeId, conversationId) =>
-      workbenchNotificationService.markConversationRead(nodeId, conversationId),
+    markRead: (nodeId, conversationId) => {
+      const target = visibleHostedTarget();
+      if (
+        view.value === 'conversations' &&
+        target?.nodeId === nodeId &&
+        target.conversationId === conversationId
+      )
+        workbenchNotificationService.markConversationRead(nodeId, conversationId);
+    },
     coordinator: () => watchCoordinator.current
   });
   const selectHostedConversation = hostedConversationSelection.select;

@@ -292,15 +292,30 @@ function handlePointerDown(event: PointerEvent, tab: WorkspaceTab): void {
   beginDragging(event.currentTarget as HTMLElement, event, tab);
 }
 
+function tabDropTarget({ clientX, clientY }: PointerEvent): HTMLElement | undefined {
+  const list = tabList.value;
+  if (!list) return;
+  const hit = document.elementFromPoint(clientX, clientY);
+  if (hit !== list) {
+    const tab = hit?.closest<HTMLElement>('.workspace-tab');
+    return tab?.parentElement === list ? tab : undefined;
+  }
+
+  // The insertion line sits in the gap, including the padding at either end.
+  const gap = parseFloat(getComputedStyle(list).columnGap);
+  for (const x of [clientX - gap, clientX + gap]) {
+    const tab = document.elementFromPoint(x, clientY)?.closest<HTMLElement>('.workspace-tab');
+    if (tab?.parentElement === list && tab.dataset.tabId !== draggingTabId.value) return tab;
+  }
+}
+
 function handlePointerMove(event: PointerEvent): void {
   if (pointerId !== event.pointerId || draggingTabId.value === undefined) return;
   if (!pointerMoved) {
     pointerMoved = Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY) >= 4;
   }
   if (!pointerMoved) return;
-  const target = document
-    .elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>('.workspace-tab');
+  const target = tabDropTarget(event);
   const id = target?.dataset.tabId;
   tabDrop.value =
     target && id !== undefined && id !== draggingTabId.value
@@ -318,9 +333,7 @@ function tabDropEdge(target: HTMLElement, clientX: number): 'before' | 'after' {
 function handlePointerUp(event: PointerEvent): void {
   if (pointerId !== event.pointerId || draggingTabId.value === undefined) return;
   const draggedTabId = draggingTabId.value;
-  const targetTab = document
-    .elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>('.workspace-tab');
+  const targetTab = tabDropTarget(event);
   const targetTabId = targetTab?.dataset.tabId;
   const tabsElement = targetTab?.parentElement;
   if (!pointerMoved && pointerTab !== undefined) {
@@ -330,7 +343,6 @@ function handlePointerUp(event: PointerEvent): void {
   if (
     pointerMoved &&
     targetTab !== undefined &&
-    targetTab !== null &&
     targetTabId !== undefined &&
     tabsElement !== null &&
     tabsElement !== undefined
@@ -626,12 +638,13 @@ function activate(tab: WorkspaceTab): void {
 }
 
 .workspace-tabs {
+  --workspace-tab-gap: 3px;
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
   min-height: 34px;
   align-items: stretch;
-  gap: 3px;
+  gap: var(--workspace-tab-gap);
   overflow-x: auto;
   overflow-y: hidden;
   margin: 0;
@@ -714,7 +727,8 @@ function activate(tab: WorkspaceTab): void {
 .workspace-tab[data-drop-edge]::after {
   content: '';
   position: absolute;
-  inset: 0;
+  /* Both edges of a shared gap must paint the same pixel. */
+  inset: 0 calc((var(--workspace-tab-gap) + 1px) / -2);
   pointer-events: none;
 }
 

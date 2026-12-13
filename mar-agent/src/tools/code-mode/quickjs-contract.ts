@@ -7,7 +7,7 @@ type ProgrammaticToolResult = Omit<ToolExecutionResult, 'content'> & { content?:
 export interface QuickJSEngine {
   execute(input: {
     code: string;
-    raw?: Readonly<Record<string, string>>;
+    hdoc?: Readonly<Record<string, string>>;
     tools: readonly string[];
     parameterlessTools: readonly string[];
     state: readonly CodeModeStateEntry[];

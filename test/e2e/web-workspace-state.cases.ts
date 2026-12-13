@@ -654,9 +654,7 @@ for (const mobile of [false, true]) {
       workspaceId: 'workspace-1',
       sessionId: 'tree-2'
     };
-    let notifications = (
-      mobile ? ['aside-click', 'aside-unread'] : ['aside-click', 'aside-panel', 'aside-unread']
-    ).map((id) => ({
+    const entry = (id: string) => ({
       id,
       target,
       kind: 'run',
@@ -666,21 +664,18 @@ for (const mobile of [false, true]) {
       createdAt: now,
       updatedAt: now,
       expiresAt: now + 60_000
-    }));
+    });
+    let notifications = [entry('aside-click'), entry('same-session')];
     const reads: string[] = [];
     await page.route('**/api/notifications', (route) => json(route, { notifications }));
     await page.route(/\/api\/notifications\/aside-(click|panel)\/read$/, (route) => {
-      const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
-      reads.push(id);
-      notifications = notifications.map((item) =>
-        item.id === id ? { ...item, read: true } : item
-      );
+      reads.push('unexpected single read');
       return json(route, {});
     });
     await page.route('**/api/notifications/session/read', (route) => {
       reads.push(route.request().postDataJSON().sessionId);
       notifications = notifications.map((item) => ({ ...item, read: true }));
-      return json(route, { ids: ['aside-unread'], readAt: now });
+      return json(route, {});
     });
     await clickBrowserNotification(page, 'aside-click');
     await expect(asideText).toBeVisible();
@@ -690,21 +685,31 @@ for (const mobile of [false, true]) {
     }
     await expect(cue).toHaveCount(0);
     const tab = page.getByRole('tab', { name: /project/ });
-    await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
-    expect(reads).toEqual(['aside-click']);
+    await expect.poll(() => reads).toEqual(['tree-2']);
+    await expect(tab.locator('.workspace-tab-unread')).toHaveCount(0);
     await hideAside();
 
+    const center = page.getByRole('button', { name: '会话与通知', exact: true });
     if (!mobile) {
-      await page.getByRole('button', { name: '会话与通知', exact: true }).click();
+      notifications.push(entry('aside-panel'), entry('panel-sibling'));
+      await center.click();
       const activity = page.locator('.workbench-activity-panel:visible');
+      await expect(center.locator('.activity-entry-count')).toHaveText('2');
+      await activity.getByRole('tab', { name: /通知/ }).click();
       await activity.getByRole('button', { name: /^aside-panel/ }).click();
       await expect(asidePanel).toBeFocused();
       await expect(cue).toBeVisible();
       await expect(cue).toHaveCount(0);
-      expect(reads).toEqual(['aside-click', 'aside-panel']);
+      await expect.poll(() => reads).toEqual(['tree-2', 'tree-2']);
+      await expect(tab.locator('.workspace-tab-unread')).toHaveCount(0);
       await hideAside();
       await page.emulateMedia({ reducedMotion: 'reduce' });
     }
+    notifications.push(entry('aside-unread'));
+    await center.click();
+    await expect(center.locator('.activity-entry-count')).toHaveText('1');
+    await center.click();
+    await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
     await tab.click();
     await expect(asideText).toBeVisible();
     if (!mobile) {
@@ -714,7 +719,7 @@ for (const mobile of [false, true]) {
     }
     await expect
       .poll(() => reads)
-      .toEqual(mobile ? ['aside-click', 'tree-2'] : ['aside-click', 'aside-panel', 'tree-2']);
+      .toEqual(mobile ? ['tree-2', 'tree-2'] : ['tree-2', 'tree-2', 'tree-2']);
     await expect(tab.locator('.workspace-tab-unread')).toHaveCount(0);
     await hideAside();
   });
@@ -758,8 +763,13 @@ test('A notification opens in Main without a cue when the desktop cannot show As
       ]
     })
   );
-  await page.route('**/api/notifications/narrow/read', (route) => json(route, {}));
+  const reads: string[] = [];
+  await page.route('**/api/notifications/session/read', (route) => {
+    reads.push(route.request().postDataJSON().sessionId);
+    return json(route, {});
+  });
   await clickBrowserNotification(page, 'narrow');
+  await expect.poll(() => reads).toEqual(['tree-2']);
   await expect(main.getByText(childText, { exact: true })).toBeVisible();
   const cue = aside.locator('.workbench-aside-session-location');
   await expect(cue).toHaveCount(0);

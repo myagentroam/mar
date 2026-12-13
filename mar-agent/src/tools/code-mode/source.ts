@@ -5,7 +5,7 @@ import { readCodePreamble } from './heredoc.js';
 
 export interface CodeProgram {
   code: string;
-  raw?: Record<string, string>;
+  hdoc?: Record<string, string>;
 }
 
 /** Validate the submitted cell before registration. Keep the original for events and input limits. */
@@ -27,23 +27,17 @@ export function parseCodeInput(value: unknown) {
       'Code must be a nonempty bounded JavaScript string.'
     );
 
-  const { optionsText, region } = readCodePreamble(source);
-  let options: unknown = {};
-  if (optionsText !== undefined) {
-    try {
-      options = JSON.parse(optionsText);
-    } catch {
-      throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options must be valid JSON.');
-    }
-  }
+  const { options, optionsError, region } = readCodePreamble(source);
+  if (optionsError)
+    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options must be valid JSON.');
   if (region && 'error' in region)
-    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', region.error);
+    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', region.error.message);
   const program: CodeProgram = { code: source };
   if (region) {
     // Preserve compiler locations without compiling the literal text as JavaScript.
     const prefix = source.slice(0, region.end).replace(/[^\r\n\u2028\u2029]+/gu, ' ');
     program.code = prefix + source.slice(region.end);
-    program.raw = region.raw;
+    program.hdoc = region.blocks;
   }
   return { source, options, program };
 }

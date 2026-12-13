@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -87,7 +87,7 @@ On desktop, check **System notifications** separately and grant browser permissi
 
 Agent messages, pending approvals, and questions can notify you externally only while all workbenches for your account are offline. If you already have the target session in the foreground, there is no duplicate prompt. Going offline later does not replay older notices.
 
-Clicking a notification marks only that item as read and opens the authorized target. It does not approve or answer on your behalf. Browser, operating system, and email delivery may fail without affecting the in-app record.
+Opening a session or conversation from a list, a Workspace tab, or an in-app or system notification marks all its notifications as read. If it fails to open, unread notifications stay unread. Reading a notification does not approve a request or answer a question for you. Browser, operating system, and email delivery may fail without affecting the in-app record.
 
 ## Usage statistics
 

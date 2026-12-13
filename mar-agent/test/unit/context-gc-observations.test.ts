@@ -1278,19 +1278,22 @@ describe('Code Mode observation GC parity', () => {
     ['OPENAI_RESPONSES', 'plain'],
     ['ANTHROPIC_MESSAGES', 'plain'],
     ['OPENAI_RESPONSES', 'heredoc'],
-    ['ANTHROPIC_MESSAGES', 'heredoc']
+    ['ANTHROPIC_MESSAGES', 'heredoc'],
+    ['OPENAI_RESPONSES', 'legacy'],
+    ['ANTHROPIC_MESSAGES', 'legacy']
   ] as const)(
     'retires medium call code independently of tiny observations under %s (%s)',
     (modelProtocol, format) => {
       const fixture = records();
-      const js = 'const start = raw.body; //' + 'x'.repeat(600) + '\nobserve.text(start);';
+      const namespace = format === 'legacy' ? 'raw' : 'hdoc';
+      const js = `const start = ${namespace}.body; //` + 'x'.repeat(600) + '\nobserve.text(start);';
       for (let i = 0; i < 4; i++) {
         const id = `source-${i}`;
         const body = 'completed work '.repeat(200);
         const code =
           format === 'plain'
             ? '/* ' + body + ' */'
-            : `// @heredoc\nraw.body = <<'TXT'\n${body}\nTXT\n// @endheredoc\n${js}`;
+            : `// @heredoc\n${namespace}.body = <<'TXT'\n${body}\nTXT\n// @endheredoc\n${js}`;
         if (modelProtocol === 'OPENAI_RESPONSES')
           modelContext(fixture.add, {
             role: 'provider',
@@ -1347,7 +1350,7 @@ describe('Code Mode observation GC parity', () => {
       });
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
       const restored = requestProjection(structuredClone(fixture.values));
-      if (format === 'heredoc') {
+      if (format !== 'plain') {
         const calls = restored.messages.filter((m) => m.role === 'tool_call');
         expect(calls).toHaveLength(4);
         for (const message of calls) {
@@ -1393,7 +1396,7 @@ describe('Code Mode observation GC parity', () => {
       const prefix =
         format === 'plain'
           ? '/*' + 'x'.repeat(1100) + '*/'
-          : "// @heredoc\nraw.x = <<'X'\n" + '<'.repeat(1100) + '\nX\n// @endheredoc\n';
+          : "// @heredoc\nhdoc.x = <<'X'\n" + '<'.repeat(1100) + '\nX\n// @endheredoc\n';
       const code = prefix + 'observe.result(await tools.exec(state.get("arguments")));';
       const call = modelContext(fixture.add, {
         role: 'tool_call',

@@ -304,18 +304,18 @@ JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例�
 
 在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。`apply_patch` 支持直接和程序化调用。
 
-传递多行或需要大量转义的文本（如命令）时，建议在 `code_exec` 的 JavaScript 正文前使用 Heredoc 原文块。如果有 `// @options:`，将它放在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
+原样传递多行命令、脚本或补丁时，在 `code_exec` 的 JavaScript 正文前用 `hdoc.name` 声明 Heredoc 原文块，避免 JavaScript 转义或插值改变内容。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
 
 ```text
 // @heredoc
-raw.text = <<'TXT'
+hdoc.text = <<'TXT'
 `Image released.${hint}`
 TXT
 // @endheredoc
-observe.text(raw.text);
+observe.text(hdoc.text);
 ```
 
-同一区域可声明多个不同名称的块。结束标签（如 `TXT`）必须顶格独占一行，不能带多余空格。如果正文已有相同的一行，请换一个标签。块内的 `// @endheredoc` 只是文本。原文块不会执行命令；将文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+复用旧示例时，请把原文块的声明和引用都从 `raw.name` 改为 `hdoc.name`。同一区域可声明多个不同名称的块。结束标签（如 `TXT`）必须顶格独占一行，不能带多余空格。如果正文已有相同的一行，请换一个标签。块内的 `// @endheredoc` 只是文本。原文块不会执行命令；将文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
 
 cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 

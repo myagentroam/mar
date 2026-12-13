@@ -43,17 +43,18 @@ async function fixture(files: Record<string, string> = {}) {
 }
 
 describe('Code Exec heredocs', () => {
+  const command = ["python3 - <<'PY'", "print('`Image released.${hint}`')", 'PY', ''].join('\n');
   const example = codeModeToolDefinition.description.match(
-    /^(\/\/ @heredoc\n[\s\S]*?^\/\/ @endheredoc)\n[^\n]+/mu
+    /^(\/\/ @heredoc\n[\s\S]*?^\/\/ @endheredoc)\n[^\n]+\n\/\/ \.\.\./mu
   );
 
   it('allows the declared text to be used without exec', async () => {
     const host = await fixture();
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: example![1] + '\nobserve.text(raw.cmd);' },
+      { name: 'code_exec', arguments: example![1] + '\nobserve.text(hdoc.cmd);' },
       context()
     );
-    expect(data(result).output).toBe('echo "${HOME}"\n');
+    expect(data(result).output).toBe(command);
   });
 
   it('passes the literal command to exec in the tool description example', async () => {
@@ -66,7 +67,7 @@ describe('Code Exec heredocs', () => {
     expect(invoke).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'exec',
-        arguments: { command: 'echo "${HOME}"\n' }
+        arguments: { command }
       }),
       expect.any(AbortSignal)
     );
@@ -79,15 +80,15 @@ describe('Code Exec heredocs', () => {
     const code = [
       '// @options: {"yieldMs":0}',
       '// @heredoc',
-      "raw.pre = <<'PY'",
+      "hdoc.pre = <<'PY'",
       pre + 'PY',
       '',
-      "raw.script = <<'PY'",
+      "hdoc.script = <<'PY'",
       script + 'PY',
-      "raw.__proto__ = <<'EMPTY'",
+      "hdoc.__proto__ = <<'EMPTY'",
       'EMPTY',
       '// @endheredoc',
-      'observe.text([raw.pre + raw.script, raw.__proto__, Object.isFrozen(raw), Object.getPrototypeOf(raw)]);'
+      'observe.text([hdoc.pre + hdoc.script, hdoc.__proto__, Object.isFrozen(hdoc), Object.getPrototypeOf(hdoc), "raw" in globalThis]);'
     ].join('\r\n');
     const first = await host.executeTool({ name: 'code_exec', arguments: { code } }, context());
     expect(data(first).status).toBe('running');
@@ -95,14 +96,14 @@ describe('Code Exec heredocs', () => {
       { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
       context()
     );
-    expect(JSON.parse(data(result).output)).toEqual([pre + script, '', true, null]);
+    expect(JSON.parse(data(result).output)).toEqual([pre + script, '', true, null, false]);
     expect(result.eventData).toMatchObject({ executionSource: { text: code } });
   });
 
   it('counts the entire submitted region toward the input limit', async () => {
     const host = await fixture();
-    const start = "// @heredoc\nraw.text = <<'TEXT'\n";
-    const end = '\nTEXT\n// @endheredoc\nobserve.text(raw.text.length);';
+    const start = "// @heredoc\nhdoc.text = <<'TEXT'\n";
+    const end = '\nTEXT\n// @endheredoc\nobserve.text(hdoc.text.length);';
     const body = 'x'.repeat(limits.codeMaxInputBytes - start.length - end.length);
     const result = await host.executeTool(
       { name: 'code_exec', arguments: start + body + end },
@@ -114,13 +115,13 @@ describe('Code Exec heredocs', () => {
     ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
   });
 
-  it('does not scan JavaScript for markers or install raw in ordinary cells', async () => {
+  it('does not scan JavaScript for markers or install hdoc in ordinary cells', async () => {
     const host = await fixture();
-    const literal = "// @heredoc\nraw.x = <<'END'\n// @endheredoc";
+    const literal = "// @heredoc\nhdoc.x = <<'END'\n// @endheredoc";
     const result = await host.executeTool(
       {
         name: 'code_exec',
-        arguments: 'const raw = `\n' + literal + '\n`; observe.text([raw, "raw" in globalThis]);'
+        arguments: 'const hdoc = `\n' + literal + '\n`; observe.text([hdoc, "hdoc" in globalThis]);'
       },
       context()
     );
@@ -128,13 +129,14 @@ describe('Code Exec heredocs', () => {
   });
 
   it.each([
+    ['old namespace', "raw.x = <<'X'\nX\n// @endheredoc"],
     ['empty region', '// @endheredoc'],
-    ['unquoted tag', 'raw.x = <<EOF\nEOF\n// @endheredoc'],
-    ['double quotes', 'raw.x = <<"EOF"\nEOF\n// @endheredoc'],
+    ['unquoted tag', 'hdoc.x = <<EOF\nEOF\n// @endheredoc'],
+    ['double quotes', 'hdoc.x = <<"EOF"\nEOF\n// @endheredoc'],
     ['JavaScript in region', 'await tools.exec({});\n// @endheredoc'],
-    ['duplicate name', "raw.x = <<'X'\nX\nraw.x = <<'Y'\nY\n// @endheredoc"],
-    ['missing tag', "raw.x = <<'X'\n// @endheredoc"],
-    ['missing region end', "raw.x = <<'X'\nX"]
+    ['duplicate name', "hdoc.x = <<'X'\nX\nhdoc.x = <<'Y'\nY\n// @endheredoc"],
+    ['missing tag', "hdoc.x = <<'X'\n// @endheredoc"],
+    ['missing region end', "hdoc.x = <<'X'\nX"]
   ])('rejects %s before registering or executing a cell', async (_, body) => {
     const cells = new CodeCells();
     const run = vi.fn(async () => ({ content: '' }));
@@ -150,6 +152,17 @@ describe('Code Exec heredocs', () => {
     }
   });
 
+  it('does not consume a second line as the options JSON before a heredoc', async () => {
+    const host = await fixture();
+    const code = ['// @options: ', '{}', example![1], 'observe.text(hdoc.cmd);'].join('\r\n');
+    await expect(
+      host.executeTool({ name: 'code_exec', arguments: code }, context())
+    ).rejects.toMatchObject({
+      code: 'MAR_AGENT_TOOL_INPUT_INVALID',
+      publicMessage: 'Code Exec options must be valid JSON.'
+    });
+  });
+
   it('reports JavaScript syntax errors against the original line numbers', async () => {
     const host = await fixture();
     await expect(
@@ -157,7 +170,7 @@ describe('Code Exec heredocs', () => {
         {
           name: 'code_exec',
           arguments:
-            "// @heredoc\nraw.x = <<'X'\nsecret\nX\n// @endheredoc\nconst broken = {offset: 1, 230};"
+            "// @heredoc\nhdoc.x = <<'X'\nsecret\nX\n// @endheredoc\nconst broken = {offset: 1, 230};"
         },
         context()
       )

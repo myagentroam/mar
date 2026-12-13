@@ -1,4 +1,4 @@
-import { devices, expect, test } from '@playwright/test';
+import { devices, expect, type Locator, test } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -970,6 +970,16 @@ test('Theme action hints do not replace dropdown semantics', async ({ page }) =>
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
 
+function tabLineCenter(indicator: Locator) {
+  return indicator.evaluate((tab) => {
+    const style = getComputedStyle(tab, '::after');
+    const { left, right } = tab.getBoundingClientRect();
+    return tab.getAttribute('data-drop-edge') === 'after'
+      ? right - parseFloat(style.right) - parseFloat(style.borderRightWidth) / 2
+      : left + parseFloat(style.left) + parseFloat(style.borderLeftWidth) / 2;
+  });
+}
+
 test('Workspace tab drag shows the insertion edge on the hovered half', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.goto(`${fixture.url}workbench-style.html?locale=en-US&theme=daylight`);
@@ -995,8 +1005,42 @@ test('Workspace tab drag shows the insertion edge on the hovered half', async ({
   expect(await marker('radius')).toBe('0px');
   expect(await marker('right')).toBe('1px solid rgb(23, 78, 158)');
   expect(await marker('left')).toMatch(/^0px /u);
+  const next = strip.getByRole('tab', { name: 'Workspace 2', exact: true }).locator('..');
+  const nextBox = (await next.boundingBox())!;
+  const gapCenter = (box.x + box.width + nextBox.x) / 2;
+  const indicator = strip.locator('.workspace-tab[data-drop-edge]');
+  expect(await tabLineCenter(indicator)).toBeCloseTo(gapCenter);
+  await page.mouse.move(nextBox.x + nextBox.width / 4, nextBox.y + nextBox.height / 2);
+  await expect(next).toHaveAttribute('data-drop-edge', 'before');
+  expect(await tabLineCenter(indicator)).toBeCloseTo(gapCenter);
   await page.mouse.up();
-  await expect(target).not.toHaveAttribute('data-drop-edge');
+  await expect(indicator).toHaveCount(0);
+});
+
+test('Workspace tab drag accepts the gap and both outer insertion lines', async ({ page }) => {
+  await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=dynamic`);
+  const tabs = page.getByRole('tablist').getByRole('tab');
+  const items = page.locator('.workspace-tab[data-tab-id]');
+  const drag = async (from: number, to: number, edge: 'before' | 'after') => {
+    await tabs.nth(from).hover({ position: { x: 12, y: 12 } });
+    await page.mouse.down();
+    const target = items.nth(to);
+    const box = (await target.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * (edge === 'before' ? 0.25 : 0.75), y);
+    await expect(target).toHaveAttribute('data-drop-edge', edge);
+    const x = await tabLineCenter(target);
+    await page.mouse.move(x, y);
+    await expect(page.locator('.workspace-tab[data-drop-edge]')).toHaveCount(1);
+    await page.mouse.up();
+    await expect(page.locator('.workspace-tab[data-drop-edge]')).toHaveCount(0);
+  };
+  await drag(2, 0, 'after');
+  await expect(tabs.nth(1)).toHaveAccessibleName('Workspace three');
+  await drag(1, 0, 'before');
+  await expect(tabs.first()).toHaveAccessibleName('Workspace three');
+  await drag(0, 2, 'after');
+  await expect(tabs.last()).toHaveAccessibleName('Workspace three');
 });
 
 test('Shared tooltip follows keyboard focus on real tree rows and workspace tabs', async ({

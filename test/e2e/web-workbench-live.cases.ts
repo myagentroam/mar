@@ -217,8 +217,8 @@ for (const language of [
       });
       await expect
         .poll(() => reads.slice(readsBeforeClick))
-        .toEqual(['/api/notifications/unfocused/read']);
-      expect(notifications.find((value) => value.id === 'same-session')?.read).toBe(false);
+        .toEqual(['/api/notifications/session/read']);
+      expect(notifications.find((value) => value.id === 'same-session')?.read).toBe(true);
     }
   );
 }

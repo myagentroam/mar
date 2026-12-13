@@ -276,6 +276,7 @@ export function createWorkbenchNotificationService(
   });
   const applicationBadge = createApplicationBadgeSynchronization(unreadCount);
   let openingNotificationCount = 0;
+  let openingTargetKey: string | undefined;
   let notificationClickGeneration = 0;
   const systemNotifications = createWorkbenchSystemNotificationService(
     username,
@@ -557,6 +558,7 @@ export function createWorkbenchNotificationService(
     const account = username.value;
     const generation = loadGeneration;
     const clickGeneration = ++notificationClickGeneration;
+    openingTargetKey = undefined;
     const id = typeof input === 'string' ? input : input.id;
     openingNotificationCount += 1;
     try {
@@ -574,9 +576,13 @@ export function createWorkbenchNotificationService(
           (typeof input !== 'string' || item.source === 'server')
       );
       if (notification === undefined) return;
-      markRead(notification.id);
+      // Session panes confirm reads after activation, never on the click itself.
+      if (notification.source === 'server' && notification.target.targetType !== 'SCHEDULED_TASK')
+        openingTargetKey = activeTargetKey(notification.target);
+      else markRead(notification.id);
       await options.onNotificationClick?.(notification);
     } finally {
+      if (clickGeneration === notificationClickGeneration) openingTargetKey = undefined;
       if (generation === loadGeneration) openingNotificationCount -= 1;
     }
   }
@@ -966,8 +972,9 @@ export function createWorkbenchNotificationService(
     retryOnFailure = false,
     isCurrent?: () => boolean
   ): Promise<void> {
+    const key = activeTargetKey(target);
     if (
-      openingNotificationCount > 0 ||
+      (openingNotificationCount > 0 && openingTargetKey !== key) ||
       systemNotifications.hasPending() ||
       !isWorkbenchForeground()
     )
@@ -981,7 +988,6 @@ export function createWorkbenchNotificationService(
     const body = workspace
       ? { nodeId, workspaceId: target.workspaceId, sessionId: target.sessionId }
       : { nodeId, conversationId: target.conversationId };
-    const key = activeTargetKey(target);
     const pending = pendingTargetReads.get(key);
     if (pending !== undefined) {
       if (retryOnFailure) pending.retry.isCurrent = isCurrent ?? (() => true);
@@ -1089,6 +1095,7 @@ export function createWorkbenchNotificationService(
       document.removeEventListener?.('visibilitychange', syncWebUpdatePreview);
     systemNotifications.dispose();
     openingNotificationCount = 0;
+    openingTargetKey = undefined;
     applicationBadge.dispose();
     loadGeneration += 1;
     refreshRequested = false;

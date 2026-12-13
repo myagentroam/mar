@@ -308,18 +308,18 @@ All six Agent collaboration tools support direct and programmatic calls. Code Mo
 
 In Code Mode, start commands with `tools.exec`; use the returned `processId` with `tools.exec_wait` to wait for or control a process. Use a `cellId` with `code_exec_wait` to wait for or cancel a cell. Do not interchange the two IDs. A new `poll` on the same process takes over an older wait; the older call returns `waitOutcome: interrupted` and `reason: superseded`, but does not stop the process. `apply_patch` supports direct and programmatic calls.
 
-For multiline or escape-heavy text, such as a shell command, prefer a heredoc before the JavaScript in `code_exec`. If you use `// @options:`, keep it on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
+To pass multiline commands, scripts, or patches literally, declare an `hdoc.name` heredoc before the JavaScript in `code_exec`. This prevents JavaScript escaping or interpolation from changing the text. If you use `// @options:`, put it and its JSON value together on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
 
 ```text
 // @heredoc
-raw.text = <<'TXT'
+hdoc.text = <<'TXT'
 `Image released.${hint}`
 TXT
 // @endheredoc
-observe.text(raw.text);
+observe.text(hdoc.text);
 ```
 
-You can declare multiple blocks with distinct names in one region. Each closing tag (here, `TXT`) must be on its own line with no leading or trailing spaces. Choose a different tag if the text already contains that exact line. Inside a block, `// @endheredoc` is just text. A heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+When reusing an older example, change `raw.name` to `hdoc.name` in both declarations and references. You can declare multiple blocks with distinct names in one region. Each closing tag (here, `TXT`) must be on its own line with no leading or trailing spaces. Choose a different tag if the text already contains that exact line. Inside a block, `// @endheredoc` is just text. A heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
 
 After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
 
