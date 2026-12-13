@@ -734,6 +734,67 @@ describe('Session writer state cache', () => {
     }
   );
 
+  it('reads the shared checkpoint once when compacting a cold session', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    await store.commitCodeModeState(id, set('x'.repeat(60_000)), execution);
+    await store.compact(id, { summary: 'First' });
+    await release();
+    await store.close();
+
+    const reopened = await openStore(home);
+    releases.push(await reopened.acquireSessionLease(id, owner));
+    resetReads();
+    await reopened.compact(id, { summary: 'Second' });
+    expect(historyReads()).toBe(1);
+    expect(await reopened.readCodeModeState(id)).toEqual([
+      { key: 'value', value: 'x'.repeat(60_000) }
+    ]);
+  });
+
+  it('reads a lone cold domain with its checkpoint when Todo has a newer record', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    await store.compact(id, { summary: 'First' });
+    await store.append(id, { type: 'todo.updated', payload: { items: [] } });
+    await store.commitCodeModeState(id, set('new'), execution);
+    await release();
+    await store.close();
+
+    const reopened = await openStore(home);
+    releases.push(await reopened.acquireSessionLease(id, owner));
+    await reopened.readExtensionCheckpoint(id, 'extension', 'key');
+    resetReads();
+    await reopened.compact(id, { summary: 'Second' });
+    // One open for Todo, one for the Code Mode checkpoint and its delta together.
+    expect(historyReads()).toBe(2);
+    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 'new' }]);
+  });
+
+  it('merges newer records for each domain over the shared checkpoint after restart', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    const write = { owner, signal: new AbortController().signal };
+    await store.commitCodeModeState(id, set('base'), execution);
+    await store.writeExtensionCheckpoint(id, 'extension', 'key', 1, 0, write);
+    await store.compact(id, { summary: 'First' });
+    const items = [{ id: 'next', step: 'Next step', status: 'pending' }];
+    await store.append(id, { type: 'todo.updated', payload: { items } });
+    await store.commitCodeModeState(id, [{ operation: 'set', key: 'extra', value: 2 }], execution);
+    await store.writeExtensionCheckpoint(id, 'extension', 'key', 2, 1, write);
+    await release();
+    await store.close();
+
+    const reopened = await openStore(home);
+    await reopened.compact(id, { summary: 'Second', automatic: true });
+    expect((await reopened.readExecutionState(id)).todo).toEqual({ revision: 1, items });
+    expect(await reopened.readCodeModeState(id)).toEqual([
+      { key: 'value', value: 'base' },
+      { key: 'extra', value: 2 }
+    ]);
+    expect(await reopened.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
+      revision: 2,
+      value: 2
+    });
+  });
+
   it('honors the empty baseline of older checkpoints and rejects duplicate keys in new ones', async () => {
     const { store, id, release, home } = await fixture();
     await store.commitCodeModeState(id, set('before'), execution);

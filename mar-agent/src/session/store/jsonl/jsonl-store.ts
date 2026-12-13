@@ -1577,7 +1577,10 @@ export class JsonlSessionStore implements SessionStore {
       entries: applyCodeModeStateMutations(lease.codeState.entries, [])
     };
   }
-  async #restoreCodeModeStateSnapshot(meta: SessionMeta): Promise<CodeModeStateSnapshot> {
+  async #restoreCodeModeStateSnapshot(
+    meta: SessionMeta,
+    sharedBaseline?: SessionStateBaseline
+  ): Promise<CodeModeStateSnapshot> {
     if (meta.stateFormat === undefined)
       return restoreLegacyCodeModeState(await this.#readLegacyStateRecords(meta));
     const resume = meta.resume;
@@ -1594,7 +1597,8 @@ export class JsonlSessionStore implements SessionStore {
     const { baseline, records: updates } = await this.#readStateWindow(
       meta,
       locator.code,
-      'code.state.updated'
+      'code.state.updated',
+      sharedBaseline
     );
     return {
       ...(locator.compactRecordId === undefined
@@ -1628,7 +1632,10 @@ export class JsonlSessionStore implements SessionStore {
     return extensionCheckpointFromPayload(index.get(extensionId)?.get(key));
   }
 
-  async #restoreExtensionCheckpoints(meta: SessionMeta): Promise<ExtensionCheckpointIndex> {
+  async #restoreExtensionCheckpoints(
+    meta: SessionMeta,
+    sharedBaseline?: SessionStateBaseline
+  ): Promise<ExtensionCheckpointIndex> {
     if (meta.stateFormat === undefined)
       return restoreLegacyExtensionCheckpoints(await this.#readLegacyStateRecords(meta));
     const resume = meta.resume;
@@ -1642,7 +1649,8 @@ export class JsonlSessionStore implements SessionStore {
     const { baseline, records } = await this.#readStateWindow(
       meta,
       locator.extensions.map((entry) => entry.sequence),
-      'extension.checkpoint.updated'
+      'extension.checkpoint.updated',
+      sharedBaseline
     );
     for (const payload of baseline?.extensions ?? []) indexExtensionCheckpoint(index, payload);
     for (const [i, entry] of locator.extensions.entries()) {
@@ -1728,11 +1736,16 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   /** Fetch a private checkpoint and its deltas together, opening each segment once. */
-  async #readStateWindow(meta: SessionMeta, sequences: readonly number[], type: string) {
+  async #readStateWindow(
+    meta: SessionMeta,
+    sequences: readonly number[],
+    type: string,
+    sharedBaseline?: SessionStateBaseline
+  ) {
     const compact = meta.resume?.compactSequence;
-    if (compact === undefined)
+    if (compact === undefined || sharedBaseline)
       return {
-        baseline: undefined,
+        baseline: sharedBaseline,
         records: await this.#readLocatedStateRecords(meta, sequences, type)
       };
     const [checkpoint, ...records] = await this.#readLocatedStateRecords(
@@ -1748,7 +1761,7 @@ export class JsonlSessionStore implements SessionStore {
       throw invalidStateLocator();
     const baseline = stateBaselineFromCheckpoint(checkpoint);
     if (!baseline) throw invalidStateLocator();
-    return { baseline, records };
+    return { baseline, records, checkpoint };
   }
 
   /** Load only the indexed records' bounded segments, grouping records in the same segment. */
@@ -2120,19 +2133,32 @@ export class JsonlSessionStore implements SessionStore {
               })
             : undefined;
         const legacyState = legacyRecords && deriveExecutionState(legacyRecords);
-        const todo = legacyState?.todo ?? (await this.#readIndexedTodo(meta, []));
-        if (!todo) throw invalidStateLocator();
         const lease = this.#shared.writerLeases.get(sessionId);
+        // A lone reader can fetch its checkpoint and deltas together. Only prefetch for
+        // multiple readers within this serialized Compact, never across writes.
+        const checkpointReaders = [
+          meta.resume?.todoSequence,
+          lease?.extensionCheckpoints,
+          lease?.codeState
+        ].filter((current) => current === undefined).length;
+        const prior =
+          !legacyRecords && meta.resume?.compactSequence !== undefined && checkpointReaders > 1
+            ? await this.#readStateWindow(meta, [], 'compact.completed')
+            : undefined;
+        const todo =
+          legacyState?.todo ??
+          (await this.#readIndexedTodo(meta, prior?.checkpoint ? [prior.checkpoint] : []));
+        if (!todo) throw invalidStateLocator();
         const extensionIndex =
           lease?.extensionCheckpoints ??
           (legacyRecords
             ? restoreLegacyExtensionCheckpoints(legacyRecords)
-            : await this.#restoreExtensionCheckpoints(meta));
+            : await this.#restoreExtensionCheckpoints(meta, prior?.baseline));
         const code =
           lease?.codeState ??
           (legacyRecords
             ? restoreLegacyCodeModeState(legacyRecords)
-            : await this.#restoreCodeModeStateSnapshot(meta));
+            : await this.#restoreCodeModeStateSnapshot(meta, prior?.baseline));
         const stateBaseline: SessionStateBaseline = {
           version: 1,
           code: codeModeSnapshot(code.entries),
