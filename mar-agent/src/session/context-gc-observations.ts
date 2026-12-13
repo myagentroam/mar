@@ -10,6 +10,7 @@ import {
   contextGcPatchResultFromCompletedPayload,
   contextGcPatchResultFromFailedPayload,
   contextGcExecInputReplacement,
+  type ContextGcCodeModeInput,
   normalizeContextGcExecResult
 } from './context-gc-replacements.js';
 import {
@@ -201,6 +202,7 @@ export function retainedCodeInputs(
   parent: { readonly callId: string; readonly executionId: string | undefined },
   todoEvidenceMature?: (original: SessionRecord, successor: SessionRecord) => boolean,
   execOptions?: {
+    readonly inputMode: ContextGcCodeModeInput['inputMode'];
     readonly activeProcessIds: ReadonlySet<string>;
     readonly evidenceMature: (sequence: number) => boolean;
     readonly selected?: (callId: string, toolName: string, summary: unknown) => boolean;
@@ -326,12 +328,17 @@ export function retainedCodeInputs(
       ? inputs.get(String(call.callId))
       : call.input;
     if (
+      execOptions &&
       (call.toolName === 'exec' || call.toolName === 'exec_wait') &&
       typeof call.callId === 'string' &&
       terminalExecs.has(call.callId)
     ) {
-      const summary = contextGcExecInputReplacement(actualInput, call.toolName);
-      const selected = execOptions?.selected;
+      const summary = contextGcExecInputReplacement(
+        actualInput,
+        call.toolName,
+        `nested-${execOptions.inputMode}`
+      );
+      const selected = execOptions.selected;
       if (!selected || selected(call.callId, call.toolName, summary))
         return [{ callId: call.callId, toolName: call.toolName, input: summary }];
       // Only checkpoint validation selects an already persisted nested summary.

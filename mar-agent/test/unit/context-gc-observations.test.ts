@@ -167,7 +167,7 @@ describe('Code Mode observation GC parity', () => {
   });
   it('uses a later code_exec_wait snapshot and exec_wait terminal to summarize the whole process lifecycle', () => {
     const f = records();
-    const startInput = { command: 'echo fixture\n' + 'S'.repeat(5000) };
+    const startInput = { command: 'echo fixture\n' + 'S'.repeat(5000) + '\necho done' };
     const waitInput = { processId: 'process', data: 'W'.repeat(5000) };
     const execResult = (status: 'running' | 'completed') => ({
       status,
@@ -294,7 +294,9 @@ describe('Code Mode observation GC parity', () => {
     expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
     const rendered = JSON.stringify(replacement);
     expect(rendered.match(/terminal_exec_input/g)).toHaveLength(2);
-    expect(rendered).toContain('&lt;command_preview&gt;echo fixture&lt;/command_preview&gt;');
+    expect(rendered).toContain('&lt;command_preview&gt;echo fixture');
+    expect(rendered).toContain('echo done&lt;/command_preview&gt;');
+    expect(rendered).not.toContain('S'.repeat(257));
     expect(rendered.includes(startInput.command)).toBe(false);
     expect(rendered.includes(waitInput.data)).toBe(false);
     const output = selected?.draft.replacements.find(
@@ -340,12 +342,29 @@ describe('Code Mode observation GC parity', () => {
       })
     ).toBeDefined();
   });
-  it.each(['terminal', 'running', 'active', 'failed'] as const)(
-    'summarizes nested exec inputs only for an eligible process lifecycle: %s',
-    (state) => {
+  it.each([
+    ['terminal', 5000],
+    ['running', 5000],
+    ['active', 5000],
+    ['failed', 5000],
+    ['markup-expands', 880],
+    ['arguments-expand', 925],
+    ['freeform', 925],
+    ['rounding', 937]
+  ] as const)(
+    'summarizes nested exec inputs only for an eligible lifecycle and a smaller retained input: %s',
+    (state, length) => {
       const f = records();
-      const command = `echo ${'Z'.repeat(5000)}`;
+      const command = 'echo '.padEnd(length, 'Z');
       const input = { command };
+      const freeform = state === 'freeform';
+      const preview = state === 'terminal' || freeform;
+      if (length < 5000) {
+        // These fit the direct field. Only JSON cells add another argument encoding.
+        expect(contextGcExecInputReplacement(input)).toMatchObject({
+          command: expect.stringContaining('terminal_exec_input')
+        });
+      }
       const result = {
         status: state === 'running' ? 'running' : 'completed',
         processId: 'process',
@@ -358,12 +377,14 @@ describe('Code Mode observation GC parity', () => {
         stdoutDroppedBytes: 0,
         stderrDroppedBytes: 0
       };
+      const code = 'cell-source '.repeat(5000);
       const cell = modelContext(f.add, {
         role: 'tool_call',
         name: 'code_exec',
         callId: 'cell-exec',
         content: '',
-        arguments: { code: 'cell-source '.repeat(5000) }
+        inputMode: freeform ? 'freeform' : 'json',
+        arguments: freeform ? code : { code }
       });
       f.add('tool.started', {
         type: 'tool.started',
@@ -422,6 +443,7 @@ describe('Code Mode observation GC parity', () => {
         system: 'System.',
         tools: [],
         modelId: 'coding',
+        modelProtocol: 'OPENAI_RESPONSES',
         contextWindowTokens: 10000,
         usage: {
           inputTokens: 6000,
@@ -438,8 +460,8 @@ describe('Code Mode observation GC parity', () => {
       );
       expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
       const summary = JSON.stringify(replacement);
-      expect(summary.includes('terminal_exec_input')).toBe(state === 'terminal');
-      expect(summary.includes(command)).toBe(state !== 'terminal');
+      expect(summary.includes('terminal_exec_input')).toBe(preview);
+      expect(summary.includes(command)).toBe(!preview);
       expect(
         validateContextGcCheckpoint(
           f.values,
@@ -1641,6 +1663,7 @@ describe('Code Mode observation GC parity', () => {
         undefined,
         {
           activeProcessIds,
+          inputMode: 'json',
           evidenceMature: () => true
         }
       );
@@ -1750,6 +1773,7 @@ describe('Code Mode observation GC parity', () => {
           undefined,
           {
             activeProcessIds: new Set(),
+            inputMode: 'json',
             evidenceMature: () => true
           }
         );

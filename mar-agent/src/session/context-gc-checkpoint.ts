@@ -659,6 +659,7 @@ function replacementMatchesRecords(
                   return contextGcProtectionMature(count);
                 },
                 {
+                  inputMode: input.inputMode,
                   activeProcessIds: new Set(),
                   evidenceMature: (sequence) => {
                     const count = protection.after(
@@ -706,11 +707,7 @@ function replacementMatchesRecords(
           toolNameForCallId(records, replacement.callId, source) ?? ''
         ) &&
         replacement.replacementContent ===
-          contextGcCodeModeOutputReplacement(
-            observation.value,
-            observation.truncated === true,
-            true
-          )
+          contextGcCodeModeOutputReplacement(observation.value, observation.truncated === true)
       );
     }
     const evidence = (['code_exec', 'code_exec_wait'] as const)
@@ -729,8 +726,7 @@ function replacementMatchesRecords(
       replacement.replacementContent ===
         contextGcCodeModeOutputReplacement(
           source.payload.content as string,
-          evidence.completed.payload.truncated,
-          false
+          evidence.completed.payload.truncated
         )
     );
   }

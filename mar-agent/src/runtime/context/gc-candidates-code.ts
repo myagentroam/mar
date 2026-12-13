@@ -65,8 +65,7 @@ export function collectCodeModeCandidates(
             target,
             replacementContent: contextGcCodeModeOutputReplacement(
               observation.value,
-              observation.truncated === true,
-              true
+              observation.truncated === true
             ),
             evidenceSequence
           }
@@ -125,6 +124,7 @@ export function collectCodeModeCandidates(
                   return contextGcProtectionMature(maturity);
                 },
                 {
+                  inputMode: code.inputMode,
                   activeProcessIds: input.activeProcessIds,
                   evidenceMature: (sequence) => {
                     const maturity = input.protection!.after(
@@ -158,7 +158,24 @@ export function collectCodeModeCandidates(
     if (replacements.length === 0) continue;
     const protection = input.protection!.after(Math.max(evidenceSequence, completionSequence));
     const observedRollouts = protection;
-    const candidate: ContextCandidate = { replacements, observedRollouts, evidenceSequence };
+    // A legacy text cell shares completion evidence, not savings between source and output.
+    const retained =
+      replacements.length === 1
+        ? replacements
+        : replacements.filter(
+            (replacement) =>
+              candidateSavings({
+                replacements: [replacement],
+                observedRollouts,
+                evidenceSequence
+              }) > 0
+          );
+    if (!retained.length) continue;
+    const candidate: ContextCandidate = {
+      replacements: retained,
+      observedRollouts,
+      evidenceSequence
+    };
     const reclaimedTokens = candidateSavings(candidate);
     if (reclaimedTokens <= 0) continue;
     if (contextGcProtectionMature(protection)) eligible.push(candidate);
