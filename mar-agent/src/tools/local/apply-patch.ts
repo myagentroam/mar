@@ -20,6 +20,7 @@ export type { ApplyPatchFileResult, ApplyPatchResult } from '../contracts.js';
 export const applyPatchToolDefinition: ClientToolDefinition = {
   name: 'apply_patch',
   allowedCallers: ['direct', 'programmatic'],
+  codeModeExposure: 'both',
   parallelSafety: 'safe',
   description: `Apply a patch to one or more files. Group closely related edits when the patch is easy to review. Split long or hard-to-review patches into smaller, valid patches. Oversized patches are rejected.
 

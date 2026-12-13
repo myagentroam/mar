@@ -1070,7 +1070,7 @@ describe('Code Mode SDK and protocol integration', () => {
   });
 
   it.each([{ protocol: 'OPENAI_RESPONSES' as const }, { protocol: 'ANTHROPIC_MESSAGES' as const }])(
-    'lists apply_patch only in Code Mode without changing caller permissions for $protocol',
+    'projects and executes both apply_patch entry points for $protocol',
     async (overrides) => {
       const { home, workspace } = await fixture();
       const requests: ModelRequest[] = [];
@@ -1145,6 +1145,7 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(await readFile(join(workspace, 'output.txt'), 'utf8')).toBe('done\n');
         for (const request of requests) {
           expect(request.tools.map((tool) => tool.name)).toEqual([
+            'apply_patch',
             'code_exec',
             'code_exec_wait',
             'sleep',
