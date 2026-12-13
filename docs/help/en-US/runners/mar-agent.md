@@ -318,22 +318,23 @@ All six Agent collaboration tools support direct and programmatic calls. Code Mo
 
 **Code Mode** is off by default. To use it, an administrator must enable it for the model and the current execution environment must support it. The main Agent and each subagent use their selected model's setting. **Code Mode Only** is enabled by default with Code Mode: tools that support orchestration use `code_exec`; direct-only tools keep their normal entry point. Turning Code Mode off restores direct calls. This changes how tools are called, not what they are authorized to do; existing grants, tool permissions, and Node restrictions still apply. Changes take effect on the next execution.
 
-In Code Mode, start commands with `tools.exec`; use the returned `processId` with `tools.exec_wait` to wait for or control a process. Use a `cellId` with `code_exec_wait` to wait for or cancel a cell. Do not interchange the two IDs. A new `poll` on the same process takes over an older wait; the older call returns `waitOutcome: interrupted` and `reason: superseded`, but does not stop the process. `apply_patch` supports direct and programmatic calls.
+In Code Mode, start commands with `tools.exec`; use the returned `processId` with `tools.exec_wait` to wait for or control a process. Use a `cellId` with `code_exec_wait` to wait for or cancel a cell. Do not interchange the two IDs. A new `poll` on the same process takes over an older wait; the older call returns `waitOutcome: interrupted` and `reason: superseded`, but does not stop the process.
 
-To pass multiline commands, scripts, or patches literally, declare an `hdoc.name` heredoc before the JavaScript in `code_exec`. This prevents JavaScript escaping or interpolation from changing the text. If you use `// @options:`, put it and its JSON value together on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
+With Code Mode on, apply patches with `tools.apply_patch({ input: patchText })` inside a cell. With Code Mode off, call `apply_patch` directly.
+
+To pass a multiline command, script, or patch literally in `code_exec`, declare a heredoc with `const`. You can declare it inside a function or conditional block, not just at the start of a cell. If you use `// @options:`, put it and its JSON value on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
 
 ```text
-// @heredoc
-hdoc.text = <<'TXT'
+const message = <<'HDOC_TEXT'
 `Image released.${hint}`
-TXT
-// @endheredoc
-observe.text(hdoc.text);
+HDOC_TEXT
+
+observe.text(message);
 ```
 
-When reusing an older example, change `raw.name` to `hdoc.name` in both declarations and references. You can declare multiple blocks with distinct names in one region. Each closing tag (here, `TXT`) must be on its own line with no leading or trailing spaces. Choose a different tag if the text already contains that exact line. Inside a block, `// @endheredoc` is just text. A heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. Declaring a heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
 
-After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
+After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Declare the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
 

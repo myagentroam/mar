@@ -1070,7 +1070,7 @@ describe('Code Mode SDK and protocol integration', () => {
   });
 
   it.each([{ protocol: 'OPENAI_RESPONSES' as const }, { protocol: 'ANTHROPIC_MESSAGES' as const }])(
-    'projects and executes both apply_patch entry points for $protocol',
+    'advertises only programmatic apply_patch without revoking direct caller compatibility for $protocol',
     async (overrides) => {
       const { home, workspace } = await fixture();
       const requests: ModelRequest[] = [];
@@ -1145,7 +1145,6 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(await readFile(join(workspace, 'output.txt'), 'utf8')).toBe('done\n');
         for (const request of requests) {
           expect(request.tools.map((tool) => tool.name)).toEqual([
-            'apply_patch',
             'code_exec',
             'code_exec_wait',
             'sleep',
@@ -1341,6 +1340,7 @@ describe('Code Mode SDK and protocol integration', () => {
       expect((await session.run({ prompt: 'Hello.' }).result()).status).toBe('completed');
       expect(requests[0]?.tools.some((tool) => tool.name === 'code_exec')).toBe(false);
       expect(requests[0]?.tools.some((tool) => tool.name === 'exec')).toBe(true);
+      expect(requests[0]?.tools.some((tool) => tool.name === 'apply_patch')).toBe(true);
     } finally {
       await agent.dispose();
     }
@@ -1371,6 +1371,7 @@ describe('Code Mode SDK and protocol integration', () => {
       expect((await session.run({ prompt: 'Hello.' }).result()).status).toBe('completed');
       expect(requests[0]?.tools.some((tool) => tool.name === 'code_exec')).toBe(false);
       expect(requests[0]?.tools.some((tool) => tool.name === 'exec')).toBe(true);
+      expect(requests[0]?.tools.some((tool) => tool.name === 'apply_patch')).toBe(true);
     } finally {
       await agent.dispose();
     }

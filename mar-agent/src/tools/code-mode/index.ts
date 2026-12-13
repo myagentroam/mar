@@ -50,16 +50,15 @@ Orchestration:
 
 Use Code Mode heredocs for multiline commands, embedded scripts, patches, and escape-heavy text. JavaScript processes backslash escapes (e.g. \\n, \\') and template interpolation (\${...}) before the text reaches its destination.
 
-To use heredocs, start the cell with // @heredoc after any // @options: line. Declare one or more hdoc.name blocks in a single region before JavaScript. End each with its exact tag alone, unindented. The final newline is preserved.
+Declare a literal string with const name = <<'TAG' anywhere a const declaration is allowed, including inside functions. Choose a tag that does not occur on its own line in the body. End with that exact tag alone, unindented. The final newline is preserved.
 
-// @heredoc
-hdoc.cmd = <<'SH'
+const cmd = <<'HDOC_SH'
 python3 - <<'PY'
 print('\`Image released.\${hint}\`')
 PY
-SH
-// @endheredoc
-await tools.exec({command: hdoc.cmd});
+HDOC_SH
+
+await tools.exec({command: cmd});
 // ...
 
 Tool calls:

@@ -25,7 +25,7 @@ async function receive(line) {
     engine = await createQuickJSEngine({ coreModuleUrl, variantModuleUrl });
     const result = await engine.execute({
       code: frame.code,
-      hdoc: frame.hdoc,
+      hasHeredocs: frame.hasHeredocs,
       tools: frame.tools,
       parameterlessTools: frame.parameterlessTools,
       state: frame.state,

@@ -314,22 +314,23 @@ JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例�
 
 **Code Mode** 默认关闭。管理员可在模型配置中开启；当前运行环境也必须支持。主 Agent 和子 Agent 分别使用所选模型的设置。开启后默认启用 **Code Mode Only**：可编排的工具通过 `code_exec` 调用；仅支持直接调用的工具仍使用原入口。关闭 Code Mode 会恢复直接调用。此模式只改变调用入口，不扩大权限；既有授权、工具权限和节点安全限制仍然生效。更改从下一次执行开始生效。
 
-在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。`apply_patch` 支持直接和程序化调用。
+在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。
 
-原样传递多行命令、脚本或补丁时，在 `code_exec` 的 JavaScript 正文前用 `hdoc.name` 声明 Heredoc 原文块，避免 JavaScript 转义或插值改变内容。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
+开启 Code Mode 时，在 cell 中用 `tools.apply_patch({ input: patchText })` 提交补丁；关闭时直接调用 `apply_patch`。
+
+要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中用 `const` 声明 Heredoc 原文块。可以在函数或条件分支内声明，不必放在 cell 开头。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
 
 ```text
-// @heredoc
-hdoc.text = <<'TXT'
+const message = <<'HDOC_TEXT'
 `Image released.${hint}`
-TXT
-// @endheredoc
-observe.text(hdoc.text);
+HDOC_TEXT
+
+observe.text(message);
 ```
 
-复用旧示例时，请把原文块的声明和引用都从 `raw.name` 改为 `hdoc.name`。同一区域可声明多个不同名称的块。结束标签（如 `TXT`）必须顶格独占一行，不能带多余空格。如果正文已有相同的一行，请换一个标签。块内的 `// @endheredoc` 只是文本。原文块不会执行命令；将文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。声明原文块不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
 
-cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
+cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请在函数内声明；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
 

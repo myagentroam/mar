@@ -1277,6 +1277,8 @@ describe('Code Mode observation GC parity', () => {
   it.each([
     ['OPENAI_RESPONSES', 'plain'],
     ['ANTHROPIC_MESSAGES', 'plain'],
+    ['OPENAI_RESPONSES', 'const'],
+    ['ANTHROPIC_MESSAGES', 'const'],
     ['OPENAI_RESPONSES', 'heredoc'],
     ['ANTHROPIC_MESSAGES', 'heredoc'],
     ['OPENAI_RESPONSES', 'legacy'],
@@ -1286,14 +1288,21 @@ describe('Code Mode observation GC parity', () => {
     (modelProtocol, format) => {
       const fixture = records();
       const namespace = format === 'legacy' ? 'raw' : 'hdoc';
-      const js = `const start = ${namespace}.body; //` + 'x'.repeat(600) + '\nobserve.text(start);';
+      const js =
+        (format === 'const'
+          ? 'function read() { const body = …;\nreturn body; } const start = read(); //'
+          : `const start = ${namespace}.body; //`) +
+        'x'.repeat(600) +
+        '\nobserve.text(start);';
       for (let i = 0; i < 4; i++) {
         const id = `source-${i}`;
         const body = 'completed work '.repeat(200);
         const code =
           format === 'plain'
             ? '/* ' + body + ' */'
-            : `// @heredoc\n${namespace}.body = <<'TXT'\n${body}\nTXT\n// @endheredoc\n${js}`;
+            : format === 'const'
+              ? js.replace('…;', `<<'HDOC_TXT'\n${body}\nHDOC_TXT`)
+              : `// @heredoc\n${namespace}.body = <<'TXT'\n${body}\nTXT\n// @endheredoc\n${js}`;
         if (modelProtocol === 'OPENAI_RESPONSES')
           modelContext(fixture.add, {
             role: 'provider',
@@ -1365,7 +1374,7 @@ describe('Code Mode observation GC parity', () => {
             expect(text).toContain('<heredoc name="body"');
           }
         }
-        const marker = format === 'heredoc' ? '<heredoc name=' : '<source>';
+        const marker = format === 'heredoc' || format === 'const' ? '<heredoc name=' : '<source>';
         const forged = JSON.parse(JSON.stringify(checkpoint).replace(marker, '<forged>'));
         expect(validateContextGcCheckpoint(fixture.values, forged)).toBeUndefined();
       }

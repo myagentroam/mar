@@ -102,7 +102,8 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
             message === 'unexpected end of string' ? 'Unterminated string literal.' : message;
           const location = compilerSourceLocation(error, input.code);
           message = `${reason.slice(0, 256)}\n${location ? `Line ${location.line}${location.column === undefined ? '' : `, column ${location.column}`}. ` : ''}No tools were executed.`;
-          if (location?.column !== undefined) {
+          // Generated literals may contain the entire private body on a single line.
+          if (!input.hasHeredocs && location?.column !== undefined) {
             const source = input.code.split(/\r\n|[\r\n\u2028\u2029]/u)[location.line - 1];
             const preview = sourcePreview(source, location.column);
             const gutter = String(location.line);
@@ -574,12 +575,6 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       vm.setProp(vm.global, 'cell', cell);
       cell.dispose();
 
-      // Transfer heredocs as JSON data, not executable source. Ordinary cells have no hdoc binding.
-      if (input.hdoc) {
-        const hdoc = parse(input.hdoc);
-        vm.setProp(vm.global, 'hdoc', hdoc);
-        hdoc.dispose();
-      }
       const lock = evalGuest(`
         const rawTools = globalThis.tools;
         const consumeToolCall = globalThis.__consumeToolCall;
@@ -608,12 +603,8 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
               { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' }); };
           return target[name];
         }});
-        for (const name of ['tools', 'observe', 'state', 'cell', 'hdoc']) {
+        for (const name of ['tools', 'observe', 'state', 'cell']) {
           const value = globalThis[name];
-          if (name === 'hdoc') {
-            if (!value) continue;
-            Object.setPrototypeOf(value, null);
-          }
           Object.freeze(value);
           Object.defineProperty(globalThis, name, {
             value, writable: false, configurable: false, enumerable: true

@@ -121,11 +121,9 @@ describe('QuickJS Code Mode', () => {
         {
           name: 'code_exec',
           arguments: [
-            '// @heredoc',
-            "hdoc.body = <<'END'",
+            "const body = <<'END'",
             text + 'END',
-            '// @endheredoc',
-            'const out=await Promise.all([hdoc.body,"other"].map(value=>tools.read_value({value})));',
+            'const out=await Promise.all([body,"other"].map(value=>tools.read_value({value})));',
             'for(const r of out) observe.text(r.content);'
           ].join('\n')
         },
@@ -614,12 +612,19 @@ describe('QuickJS Code Mode', () => {
     try {
       expect(
         await run(`
-        const local = 5;
+        const local = <<'HDOC_OUTER'
+not captured
+HDOC_OUTER
         state.set('scope', function scope() { return typeof local; });
-        state.set('read', async (value) => { return (await tools.read_value({ value })).content; });
+        state.set('read', async (value) => {
+          const prefix = <<'HDOC_TEXT'
+item
+HDOC_TEXT
+          return prefix.trim() + (await tools.read_value({ value })).content;
+        });
         observe.text([state.get('scope')(), await state.get('read')(1)]);
       `)
-      ).toBe('["undefined","1"]');
+      ).toBe('["undefined","item1"]');
       await store.compact(session.id, { summary: 'Keep the helpers' });
       await store.compact(session.id, { summary: 'Keep them again', automatic: true });
       expect(await run('observe.text(state.keys());')).toBe('["scope","read"]');
@@ -633,7 +638,7 @@ describe('QuickJS Code Mode', () => {
         state.set('read', '() => 0');
         observe.text([state.get('read'), state.delete('scope'), state.has('scope')]);
       `)
-      ).toBe('["2","3"]\n["() => 0",true,false]');
+      ).toBe('["item2","item3"]\n["() => 0",true,false]');
     } finally {
       await runner.dispose();
       await store.close();
@@ -840,6 +845,7 @@ describe('QuickJS Code Mode', () => {
     expect(names).toContain('default_direct');
     expect(names).not.toContain('programmatic_only');
     expect(names).not.toContain('read');
+    expect(names).not.toContain('apply_patch');
     expect(names).not.toContain('skill_load');
     expect(names).not.toContain('tool_search');
     expect(names).toEqual([
@@ -847,7 +853,6 @@ describe('QuickJS Code Mode', () => {
       'video_read',
       'code_exec',
       'code_exec_wait',
-      'apply_patch',
       'question',
       'thought',
       'sleep',

@@ -92,6 +92,29 @@ describe('context GC structured records and message placeholders', () => {
     }
   );
 
+  it('preserves intervening JS and shadowed names without counting literal bodies as JS', () => {
+    const long = '😀'.repeat(1500);
+    const code = [
+      '// @options: {"yieldMs": 1000}',
+      'const a = 1;',
+      "{ const x = <<'A'",
+      long,
+      'A',
+      'observe.text(x); }',
+      "{ const x = <<'B'",
+      'end',
+      'B',
+      'observe.text(x + a); }'
+    ].join('\r\n');
+    const text = String(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' }));
+    expect(text).toContain(
+      '<source>const a = 1;\r\n{ const x = …;\r\nobserve.text(x); }\r\n{ const x = …;\r\nobserve.text(x + a); }</source>'
+    );
+    expect(text.match(/<heredoc name="x"/gu)).toHaveLength(2);
+    expect(text).toContain('end\r\n</heredoc>');
+    expect(text.match(/😀/gu)).toHaveLength(512 - 5 - 2);
+  });
+
   it.each(['// @options:\n{}', '// @options:'])(
     'previews split or empty options as ordinary source (%s)',
     (options) => {
