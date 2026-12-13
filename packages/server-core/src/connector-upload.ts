@@ -105,7 +105,7 @@ function filesFromZip(zip: Buffer) {
   return files;
 }
 
-/** User packages can supply RUN commands and instructions, never host modules or OAuth lookups. */
+/** User packages can supply scripts and instructions, never host modules or OAuth lookups. */
 function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
   if (
     m.entry ||
@@ -120,7 +120,7 @@ function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
     ['imagegen', 'speech-tools', 'voice-tts', 'voice-asr'].includes(m.id) ||
     !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/u.test(m.version) ||
     m.configSchema?.oneOf ||
-    (!m.scripts?.length && !m.skills?.length && !m.setup)
+    (!m.skills?.length && !m.setup)
   )
     invalid();
   const fields = m.configSchema?.properties ?? {},
@@ -151,17 +151,17 @@ function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
     )
       invalid();
   }
-  // A resource never becomes a command by being present. Only explicit commands receive wrappers.
-  const commands = new Set<string>();
+  // Script names share the same environment key after case and hyphen normalization.
+  const scriptNames = new Set<string>();
   for (const script of m.scripts ?? []) {
     const key = script.name.toLowerCase().replaceAll('-', '_');
     if (
-      commands.has(key) ||
+      scriptNames.has(key) ||
       !files.get(script.file)?.length ||
       script.credentials.some((k) => !Object.hasOwn(bindings, k))
     )
       invalid();
-    commands.add(key);
+    scriptNames.add(key);
   }
   for (const path of [
     ...(m.setup ? ['SKILL.md'] : []),

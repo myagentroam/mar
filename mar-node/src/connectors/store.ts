@@ -183,8 +183,7 @@ export class ConnectorStore {
       for (const [relativePath, content] of files) {
         const destination = path.join(temporary, ...relativePath.split('/'));
         await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
-        const executable = manifest.scripts?.some((script) => script.file === relativePath);
-        const handle = await open(destination, 'wx', executable ? 0o700 : 0o600);
+        const handle = await open(destination, 'wx', 0o600);
         try {
           await handle.writeFile(content);
         } finally {

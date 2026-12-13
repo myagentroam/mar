@@ -16,7 +16,6 @@ export interface ConnectorCatalogEntry {
   readonly displayDirectory?: string;
   readonly skills: readonly { name: string; directory: string; requiredTools: readonly string[] }[];
   readonly tools: readonly { name: string; exposure: 'direct' | 'deferred' }[];
-  readonly commands: readonly { name: string; description?: string | undefined }[];
 }
 
 const guideTool: ClientToolDefinition = {
@@ -70,11 +69,11 @@ function catalog(entry: ConnectorCatalogEntry, index: number, hosted: boolean): 
         index === 0
           ? [
               '## Available connectors',
-              'A connector groups related Skills, tools, and commands.',
+              'A connector groups related Skills and tools.',
               tools.has(guideTool.name)
                 ? 'Use these Skills directly. If something goes wrong, check the connector details for troubleshooting.'
                 : 'Use these Skills directly.',
-              // One scene-specific rule, even for command-only connectors without a guide.
+              // One scene-specific rule, even for connectors without a guide.
               hosted
                 ? 'Do not install dependencies or give installation instructions here. If a dependency is missing, tell the user what is missing, what it affects and to contact the Node administrator.'
                 : 'Install dependencies only if the user explicitly requests it.',
@@ -90,21 +89,15 @@ function catalog(entry: ConnectorCatalogEntry, index: number, hosted: boolean): 
           (entry.setup && tools.has(guideTool.name) ? ' [details]' : '')
       );
       for (const [name, text] of skills) lines.push('  - Skill ' + name + ': ' + summary(text));
-      for (const tool of entry.tools)
-        if (tools.has(tool.name))
+      // Direct tools already have full definitions in the model request.
+      for (const tool of entry.tools) {
+        if (tool.exposure !== 'deferred') continue;
+        const description = tools.get(tool.name);
+        if (description !== undefined)
           lines.push(
-            '  - Tool ' +
-              tool.name +
-              ': ' +
-              (tool.exposure === 'deferred' ? '[deferred] ' : '') +
-              summary(tools.get(tool.name)?.split('\n')[0] ?? '')
+            `  - Tool ${tool.name}: [deferred] ${summary(description.split('\n')[0] ?? '')}`
           );
-      for (const command of entry.commands)
-        lines.push(
-          '  - Command ' +
-            command.name +
-            (command.description ? ': ' + summary(command.description) : '')
-        );
+      }
       return lines.join('\n');
     }
   };

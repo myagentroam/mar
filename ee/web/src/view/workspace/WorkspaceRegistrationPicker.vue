@@ -140,7 +140,6 @@ function submit(): void {
           <MarCascader
             :id="ownerControlId"
             v-model="ownerOrganizationId"
-            style="width: 100%"
             :disabled="role === 'MEMBER' || loading"
             :options="organizationOptions"
             :props="{ checkStrictly: true, emitPath: false }"

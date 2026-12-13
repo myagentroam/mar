@@ -3,6 +3,7 @@ import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palet
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/mar-ui/components/button/MarButton.vue
+// @test-covers packages/mar-ui/components/cascader/MarCascader.vue
 // @test-covers packages/mar-ui/components/checkbox/MarCheckbox.vue
 // @test-covers packages/mar-ui/components/date-picker/MarDatePicker.vue
 // @test-covers packages/mar-ui/components/form/field-frame.css
@@ -906,11 +907,16 @@ for (const [width, theme, font, control] of [
     }
   });
 
-  test(`Cascader uses a compact no-results row at ${width}px`, async ({ page }, testInfo) => {
+  test(`Cascader fills the form field and uses a compact no-results row at ${width}px`, async ({
+    page
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 850 });
     await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
     const owner = page.getByRole('combobox', { name: 'Owner' });
     await expect(owner).toHaveCSS('font-size', font);
+    const field = page.locator('.mar-ui-form-item__content').filter({ has: owner });
+    const controlWidth = (await field.locator('.mar-ui-cascader__field').boundingBox())!.width;
+    expect(controlWidth).toBeCloseTo((await field.boundingBox())!.width, 0);
     await owner.fill('Unmatched organization');
     const popup = page.getByRole('dialog', { name: 'Select' });
     const empty = popup.getByText('No data', { exact: true });

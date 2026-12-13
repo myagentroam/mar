@@ -19,7 +19,7 @@ const fixture = {
   allowedNames: ['x'],
   resolve: async () => ({ type: 'API_KEY' as const, value: 'fixture-only' })
 };
-it('serves one name per command via loopback HTTP, not a credential directory', async () => {
+it('serves one named credential per request via loopback HTTP, not a credential directory', async () => {
   const [a, b] = await Promise.all([
     ipc.register(fixture),
     ipc.register({ ...fixture, resolve: async () => ({ type: 'API_KEY', value: 'other' }) })

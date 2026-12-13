@@ -71,7 +71,6 @@ const submitFavorite = (input: Parameters<typeof submissions.submitFavorite>[0])
         prop="organizationId"
         ><MarCascader
           v-model="sourceDraft.organizationId"
-          style="width: 100%"
           filterable
           :placeholder="
             translate('generated.skillSourceManagementPage.selectAManageableOrganization')
@@ -102,7 +101,6 @@ const submitFavorite = (input: Parameters<typeof submissions.submitFavorite>[0])
         prop="organizationId"
         ><MarCascader
           v-model="catalogDraft.organizationId"
-          style="width: 100%"
           filterable
           :placeholder="
             translate('generated.skillSourceManagementPage.selectAManageableOrganization2')

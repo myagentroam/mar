@@ -678,7 +678,6 @@ export const enUS = {
     connectorRemoveConfirm: modelManagementEnUS.marAgentModels.connectorRemoveConfirm,
     connectorGrants: modelManagementEnUS.marAgentModels.connectorGrants,
     connectorGrantCreated: modelManagementEnUS.marAgentModels.connectorGrantCreated,
-    connectorScriptCredentialRisk: modelManagementEnUS.marAgentModels.connectorScriptCredentialRisk,
     connectorOverrides: modelManagementEnUS.marAgentModels.connectorOverrides,
     connectorOwnerPersonal: modelManagementEnUS.marAgentModels.connectorOwnerPersonal,
     connectorOwnerOrganization: modelManagementEnUS.marAgentModels.connectorOwnerOrganization,

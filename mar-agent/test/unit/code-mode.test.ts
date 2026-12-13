@@ -569,6 +569,9 @@ describe('QuickJS Code Mode', () => {
         observe.text([state.get('scope')(), await state.get('read')(1)]);
       `)
       ).toBe('["undefined","1"]');
+      await store.compact(session.id, { summary: 'Keep the helpers' });
+      await store.compact(session.id, { summary: 'Keep them again', automatic: true });
+      expect(await run('observe.text(state.keys());')).toBe('["scope","read"]');
       await expect(
         run(`state.set('read', () => 0); throw new Error('discard');`)
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });

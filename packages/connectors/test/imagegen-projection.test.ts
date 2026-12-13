@@ -40,6 +40,7 @@ describe('OPENAI_API image generation', () => {
       try {
         const image = { ...configuration(), provider };
         let codeCatalog = '';
+        let imageDescription: string | undefined;
         let system = '';
         let catalog: string | undefined;
         let toolNames: string[] = [];
@@ -80,11 +81,12 @@ describe('OPENAI_API image generation', () => {
                   path: join(import.meta.dirname, '../src/imagegen/skills/imagegen/SKILL.md')
                 }
               ],
-              describe: ({ skills, tools }) =>
-                [
-                  ...Array.from(skills, ([name, text]) => 'Skill ' + name + ': ' + text),
-                  ...Array.from(tools, ([name, text]) => 'Tool ' + name + ': ' + text)
-                ].join('\n')
+              describe: ({ skills, tools }) => {
+                imageDescription = tools.get('openai_imagegen');
+                return Array.from(skills, ([name, text]) => 'Skill ' + name + ': ' + text).join(
+                  '\n'
+                );
+              }
             }
           ]
         });
@@ -113,7 +115,9 @@ describe('OPENAI_API image generation', () => {
             codeMode ? [] : ['openai_imagegen']
           );
           expect(codeCatalog.includes('"name":"openai_imagegen"')).toBe(codeMode);
-          expect(catalog).toContain('Tool openai_imagegen:');
+          expect(imageDescription).toBeTruthy();
+          expect(catalog).not.toContain(imageDescription);
+          expect(catalog).not.toContain('openai_imagegen');
           expect(catalog).toContain('Skill cr-imagegen-imagegen:');
           expect(system).not.toContain('Guidance for generating or editing one still PNG');
           expect(catalog).toContain('imagegen');

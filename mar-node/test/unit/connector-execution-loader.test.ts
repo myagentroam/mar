@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,6 @@ import {
   requestHttp
 } from '@myagentroam/agent/host/network';
 import type { ConnectorVersionReference } from '../../src/connectors/sync.js';
-import { windowsCommand } from '../../src/connectors/windows-command.js';
 import {
   ConnectorExecutionLoader,
   type ConnectorExecutionLoaderOptions
@@ -121,148 +120,8 @@ function context(reference: ConnectorVersionReference) {
   };
 }
 
-function runWindowsWrapper(cwd: string, bin: string, name: string) {
-  return spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', `${name}.cmd "two words"`], {
-    cwd,
-    windowsVerbatimArguments: true,
-    env: {
-      SystemRoot: process.env.SystemRoot,
-      PATH: bin,
-      PYTHON_MANAGER_AUTOMATIC_INSTALL: 'true'
-    },
-    encoding: 'utf8',
-    timeout: 5000
-  });
-}
-
 describe('ConnectorExecutionLoader', () => {
-  it('maps only common Unix interpreter names in Windows launchers and preserves flags', () => {
-    const node = windowsCommand('a b.js', ['/usr/bin/env', 'node', '--no-warnings']);
-    expect(node).toContain('node.exe');
-    expect(node).not.toContain('/usr/bin/env');
-    expect(node).toContain('--no-warnings "a b.js" %*');
-    const python = windowsCommand('demo.py', ['/usr/bin/env', 'python3', '-B']);
-    expect(python).toContain('python3.exe python.exe');
-    expect(python).toContain('PYTHON_MANAGER_AUTOMATIC_INSTALL=false');
-    expect(python).toContain(' -I -S -c ');
-    expect(python.match(/"demo\.py"/gu)).toHaveLength(1);
-    expect(node).not.toContain(' -I -S -c ');
-    expect(python).toContain('-B "demo.py" %*');
-    expect(windowsCommand('demo.py', ['/usr/bin/env', '-S', 'python3', '-B'])).toBe(python);
-    expect(windowsCommand('demo.py', ['/usr/bin/python3', '-B'])).toBe(python);
-    expect(windowsCommand('demo.py', ['/usr/bin/python'])).toContain('python.exe python3.exe');
-    expect(windowsCommand('demo.sh', ['/bin/bash'])).toContain('bash.exe');
-    expect(windowsCommand('demo.py', ['/opt/env/bin/python'])).toContain('/opt/env/bin/python');
-    expect(windowsCommand('demo.py', ['/usr/bin/python3.12'])).not.toContain('python.exe');
-  });
-
-  it.runIf(process.platform === 'win32')(
-    'rejects missing runtimes and non-Python executables even if --version succeeds',
-    async () => {
-      const { root, reference } = await fixture(
-        {
-          ...baseManifest,
-          scripts: [
-            { name: 'demo-node', file: 'node task.js', credentials: [] },
-            { name: 'demo-python', file: 'prefer.py', credentials: [] },
-            { name: 'demo-shell', file: 'missing.sh', credentials: [] }
-          ]
-        },
-        {
-          'node task.js': `#!/usr/bin/env node --no-warnings\nconsole.log(process.execArgv[0],process.argv[2]);process.exitCode=19;`,
-          'prefer.py': '#!/usr/bin/env python3\nraise SystemExit(19)',
-          'missing.sh': '#!/bin/sh\n'
-        }
-      );
-      const loaded = await loader().load([prepared], context(reference));
-      try {
-        const bin = path.join(root, 'project bin');
-        await mkdir(bin);
-        expect(loaded.diagnostics).toEqual([]);
-        const run = (name: string) => runWindowsWrapper(loaded.commandPath!, bin, name);
-        expect(run('demo-shell')).toMatchObject({
-          status: 9009,
-          stderr: expect.stringContaining('sh')
-        });
-        expect(run('demo-python')).toMatchObject({
-          status: 9009,
-          stderr: expect.stringContaining('python3')
-        });
-        await copyFile(process.execPath, path.join(bin, 'node.exe'));
-        const node = run('demo-node');
-        expect(node.status, node.stderr).toBe(19);
-        expect(node.stdout.trim()).toBe('--no-warnings two words');
-        await copyFile(process.execPath, path.join(bin, 'python.exe'));
-        expect(run('demo-python')).toMatchObject({
-          status: 9009,
-          stderr: expect.stringContaining('python3')
-        });
-      } finally {
-        await loaded.dispose();
-        await rm(root, { recursive: true, force: true });
-      }
-    }
-  );
-
-  it.runIf(process.platform === 'win32')(
-    'executes Windows wrappers using the invocation PATH without retrying failed scripts',
-    async (test) => {
-      const env = { ...process.env, PYTHON_MANAGER_AUTOMATIC_INSTALL: 'false' };
-      const python = ['python', 'python3'].find(
-        (name) =>
-          spawnSync(name, ['-I', '-S', '-c', 'import venv'], { env, timeout: 5000 }).status === 0
-      );
-      if (!python) return test.skip('Requires a local Python 3 with venv');
-      const body = `import os, sys
-print(os.path.basename(sys.executable), sys.argv[1], sys.flags.dont_write_bytecode, os.getenv('PYTHON_MANAGER_AUTOMATIC_INSTALL'))
-raise SystemExit(19)`;
-      const { root, reference } = await fixture(
-        {
-          ...baseManifest,
-          scripts: [
-            { name: 'prefer', file: 'prefer.py', credentials: [] },
-            { name: 'plain', file: 'plain.py', credentials: [] }
-          ]
-        },
-        { 'prefer.py': '#!/usr/bin/env python3 -B\n' + body, 'plain.py': body }
-      );
-      const loaded = await loader().load([prepared], context(reference));
-      try {
-        expect(loaded.diagnostics).toEqual([]);
-        const project = path.join(root, 'project env');
-        const setup = spawnSync(python, ['-I', '-m', 'venv', '--without-pip', project], {
-          env,
-          encoding: 'utf8',
-          timeout: 10000
-        });
-        expect(setup.status, setup.stderr).toBe(0);
-        const bin = path.join(project, 'Scripts');
-        const invoke = (name: string, expected: string) => {
-          const result = runWindowsWrapper(loaded.commandPath!, bin, name);
-          expect(result.status, result.stderr).toBe(19);
-          expect(result.stdout.trim()).toBe(
-            `${expected}.exe two words ${name === 'prefer' ? 1 : 0} false`
-          );
-        };
-        const alternate = path.join(bin, 'python3.exe');
-        await rm(alternate, { force: true });
-        invoke('prefer', 'python');
-        await copyFile(process.execPath, alternate);
-        invoke('prefer', 'python');
-        await copyFile(path.join(bin, 'python.exe'), alternate);
-        invoke('prefer', 'python3');
-        invoke('plain', 'python');
-        await rm(path.join(bin, 'python.exe'));
-        invoke('plain', 'python3');
-      } finally {
-        await loaded.dispose();
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-    30000
-  );
-
-  it('shows one hosted dependency notice even for third-party commands without Skills or guides', async () => {
+  it('shows one hosted dependency notice even for third-party Skills without guides', async () => {
     const items = await Promise.all(
       ['alpha', 'beta'].map((name) =>
         fixture(
@@ -271,9 +130,9 @@ raise SystemExit(19)`;
             id: 'custom-' + name,
             sourceId: name,
             scenes: ['HOSTED'],
-            scripts: [{ name: 'read-' + name, file: 'read.mjs', credentials: [] }]
+            skills: [{ name: 'read', requiredTools: [] }]
           },
-          { 'read.mjs': '' }
+          { 'skills/read/SKILL.md': 'Read', 'skills/read/scripts/read.mjs': '' }
         )
       )
     );
@@ -292,8 +151,9 @@ raise SystemExit(19)`;
         const catalog = loaded.extensions
           .skillCatalogs!.map((item) => item.describe({ skills: new Map(), tools: new Map() }))
           .join('\n');
-        expect(catalog).toContain('/connectors/custom-alpha/read.mjs');
-        expect(catalog).toContain('/connectors/custom-beta/read.mjs');
+        expect(catalog).toContain('- alpha:');
+        expect(catalog).toContain('- beta:');
+        expect(catalog).not.toMatch(/read-alpha|read-beta|read\.mjs/u);
         expect(catalog.match(/Node administrator/gu)).toHaveLength(1);
         expect(catalog).toContain('Do not install dependencies or give installation instructions');
         expect(catalog).not.toContain('only if the user explicitly requests');
@@ -331,12 +191,10 @@ raise SystemExit(19)`;
     try {
       const loaded = await loader().load(
         [{ ...prepared, sourceId: 'office', packageId: reference.package.id, scenes: ['HOSTED'] }],
-        // The test runner itself may have office-check on PATH. Shadowing is tested separately.
-        { ...context(reference), scene: 'HOSTED', commandEnvironment: { PATH: root } }
+        { ...context(reference), scene: 'HOSTED' }
       );
       expect(loaded.diagnostics).toEqual([]);
       expect(loaded.environment).toEqual({});
-      expect(loaded.commandPath).toBeUndefined();
       const office = loaded.extensions.skillCatalogs?.[0];
       expect(office?.files.find((f) => f.name === 'cr-office-pdf')?.displayPath).toBe(
         '/connectors/custom-office/skills/pdf/SKILL.md'
@@ -351,8 +209,10 @@ raise SystemExit(19)`;
       expect(summary).toContain('If something goes wrong');
       expect(summary).toContain('Node administrator');
       expect(summary).not.toMatch(/skill_load|connector_load|tool_search/u);
-      expect(summary).toContain('/connectors/custom-office/scripts/check-env.mjs');
-      expect(summary).toContain('/connectors/custom-office/skills/pdf/scripts/inspect.py');
+      expect(office?.files.find((f) => f.name === 'office')?.displayPath).toBe(
+        '/connectors/custom-office/SKILL.md'
+      );
+      expect(summary).not.toMatch(/office-check|pdf-inspect|check-env\.mjs|inspect\.py/u);
       expect(summary).not.toContain('helper.py');
       expect(summary).not.toContain(root);
       expect(loaded.extensions.tools).toMatchObject([
@@ -386,7 +246,7 @@ raise SystemExit(19)`;
     }
   });
 
-  it('keeps identical skill names in separate packages and blocks command shadowing on the execution PATH', async () => {
+  it('keeps identical skill names in separate packages and allows bindings named after system programs without changing PATH', async () => {
     const items = await Promise.all(
       ['alpha', 'beta', 'shadow'].map((id) =>
         fixture(
@@ -413,13 +273,13 @@ raise SystemExit(19)`;
         })),
         {
           ...context(references[0]!),
-          references,
-          commandEnvironment: { PATH: path.dirname(process.execPath) }
+          references
         }
       );
       expect(loaded.extensions.skillCatalogs?.map((c) => [c.source, c.files[0]?.name])).toEqual([
         ['Connector: alpha', 'cr-alpha-pdf'],
-        ['Connector: beta', 'cr-beta-pdf']
+        ['Connector: beta', 'cr-beta-pdf'],
+        ['Connector: shadow', 'cr-shadow-pdf']
       ]);
       const catalog = loaded.extensions
         .skillCatalogs!.map((item) => item.describe({ skills: new Map(), tools: new Map() }))
@@ -432,12 +292,49 @@ raise SystemExit(19)`;
       expect(catalog).not.toContain('details');
       expect(catalog).not.toContain('Node administrator');
       expect(loaded.extensions.tools?.some((t) => t.name === 'connector_load')).toBe(false);
-      expect(loaded.diagnostics.map((d) => d.packageId)).toEqual(['custom-shadow']);
+      expect(loaded.diagnostics).toEqual([]);
+      expect(loaded.environment).toEqual({});
       await loaded.dispose();
     } finally {
       await Promise.all(items.map((item) => rm(item.root, { recursive: true, force: true })));
     }
   });
+  it('lists only available deferred tools in the connector catalog', async () => {
+    const fixtureResult = await fixture(
+      {
+        ...baseManifest,
+        entry: 'entry.mjs',
+        tools: ['probe_tool', { name: 'lookup_tool', exposure: 'deferred' }]
+      },
+      {
+        'entry.mjs': `export default () => ({ tools: [{ name: 'probe_tool' }, { name: 'lookup_tool' }] });`
+      }
+    );
+    try {
+      const loaded = await loader().load([prepared], context(fixtureResult.reference));
+      try {
+        expect(loaded.extensions.tools?.map((tool) => tool.name)).toEqual([
+          'probe_tool',
+          'lookup_tool'
+        ]);
+        const catalog = loaded.extensions.skillCatalogs![0]!;
+        const tools = new Map([
+          ['probe_tool', 'Direct description'],
+          ['lookup_tool', 'Find records\nAdditional instructions']
+        ]);
+        const summary = catalog.describe({ skills: new Map(), tools });
+        expect(summary).toContain('Tool lookup_tool: [deferred] Find records');
+        expect(summary).not.toMatch(/probe_tool|Direct description|Additional instructions/u);
+        tools.delete('lookup_tool');
+        expect(catalog.describe({ skills: new Map(), tools })).not.toContain('lookup_tool');
+      } finally {
+        await loaded.dispose();
+      }
+    } finally {
+      await rm(fixtureResult.root, { recursive: true, force: true });
+    }
+  });
+
   it('activates only the exact pinned package and releases it with execution resources', async () => {
     const cleanup = `__connectorCleanup_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const manifest = { ...baseManifest, entry: 'entry.mjs', tools: ['probe_tool'] };
@@ -534,7 +431,7 @@ raise SystemExit(19)`;
     }
   );
 
-  it('rejects both owners of a colliding command and rolls back unsupported wrappers without affecting a healthy script', async () => {
+  it('rejects colliding handles and rolls back a failed binding without affecting a healthy script', async () => {
     const register = vi.fn(async () => ({
       endpoint: 'http://127.0.0.1',
       handle: 'fixture',
@@ -546,14 +443,19 @@ raise SystemExit(19)`;
           {
             ...baseManifest,
             id: `custom-${index}`,
-            scripts: [{ name: `custom-${name}`, file: 'scripts/start', credentials: [] }],
+            scripts: [
+              { name: `custom-${name}`, file: 'scripts/start', credentials: [] },
+              ...(name === 'broken'
+                ? [{ name: 'escape', file: '../outside', credentials: [] }]
+                : [])
+            ],
             configSchema: {
               type: 'object',
               additionalProperties: false,
               properties: { label: { type: 'string', 'x-labelKey': 'label' } }
             }
           },
-          { 'scripts/start': name === 'broken' ? 'unsupported' : '#!/bin/sh\necho ok' }
+          { 'scripts/start': 'echo ok' }
         )
       )
     );
@@ -576,18 +478,15 @@ raise SystemExit(19)`;
       ]);
       expect(Object.keys(loaded.environment).sort()).toEqual([
         'NODE_CONNECTOR_CUSTOM_OK_HANDLE',
-        'NODE_CONNECTOR_ENDPOINT',
-        'PATH'
+        'NODE_CONNECTOR_ENDPOINT'
       ]);
-      expect(
-        await readFile(
-          path.join(
-            loaded.commandPath!,
-            process.platform === 'win32' ? 'custom-ok.cmd' : 'custom-ok'
-          ),
-          'utf8'
-        )
-      ).toContain('start');
+      expect(register).toHaveBeenCalledTimes(2);
+      // A failed package must lose its handle while the healthy package is still active.
+      const [failed, healthy] = await Promise.all(
+        register.mock.results.map((result) => result.value)
+      );
+      expect(failed.release).toHaveBeenCalledOnce();
+      expect(healthy.release).not.toHaveBeenCalled();
       await loaded.dispose();
       for (const { release } of fixtures) expect(release).toHaveBeenCalledOnce();
       for (const result of register.mock.results)
@@ -668,15 +567,9 @@ raise SystemExit(19)`;
     );
     const register = vi.fn();
     try {
-      const execution = await loader({ register }).load([prepared], {
-        ...context(item.reference),
-        commandEnvironment: { PATH: 'original' }
-      });
+      const execution = await loader({ register }).load([prepared], context(item.reference));
       expect(register).not.toHaveBeenCalled();
-      expect(Object.keys(execution.environment)).toEqual(['PATH']);
-      expect(execution.environment.PATH).toBe(
-        ['original', execution.commandPath].join(path.delimiter)
-      );
+      expect(execution.environment).toEqual({});
       await execution.dispose();
     } finally {
       await rm(item.root, { recursive: true, force: true });
@@ -863,7 +756,37 @@ raise SystemExit(19)`;
     }
   });
 
-  it('exposes generic shebang and Python commands without starting credential IPC', async () => {
+  it('runs a non-executable script relative to its Skill on paths with spaces, preserving cwd and arguments', async () => {
+    const item = await fixture(
+      { ...baseManifest, skills: [{ name: 'demo', requiredTools: ['exec'] }] },
+      {
+        'skills/demo/SKILL.md': 'Demo',
+        'skills/demo/scripts/print value.mjs':
+          'console.log(JSON.stringify([process.cwd(),process.argv[2]]))'
+      }
+    );
+    try {
+      const loaded = await loader().load([prepared], context(item.reference));
+      try {
+        expect(loaded.diagnostics).toEqual([]);
+        expect(loaded.environment).toEqual({});
+        const base = path.dirname(loaded.extensions.skillCatalogs![0]!.files[0]!.path);
+        const result = spawnSync(
+          process.execPath,
+          [path.join(base, 'scripts/print value.mjs'), 'two words'],
+          { encoding: 'utf8', timeout: 5000 }
+        );
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual([process.cwd(), 'two words']);
+      } finally {
+        await loaded.dispose();
+      }
+    } finally {
+      await rm(item.root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not publish script bindings in the catalog or start IPC for unconfigured scripts', async () => {
     const start = vi.fn(async () => 'http://127.0.0.1:12345');
     const register = vi.fn(async () => ({
       endpoint: 'http://127.0.0.1:12345',
@@ -876,7 +799,11 @@ raise SystemExit(19)`;
         skills: [{ name: 'demo', requiredTools: [] }],
         scripts: [
           { name: 'test-bash', file: 'scripts/test-bash.sh', credentials: [] },
-          { name: 'test-python', file: 'skills/demo/scripts/test-python.py', credentials: [] }
+          {
+            name: 'test-python',
+            file: 'skills/demo/scripts/test-python.py',
+            credentials: []
+          }
         ]
       },
       {
@@ -892,20 +819,13 @@ raise SystemExit(19)`;
       );
       expect(start).not.toHaveBeenCalled();
       expect(register).not.toHaveBeenCalled();
-      const wrapper = path.join(
-        loaded.commandPath!,
-        process.platform === 'win32' ? 'test-bash.cmd' : 'test-bash'
-      );
-      const contents = await readFile(wrapper, 'utf8');
-      expect(contents).toContain('bash');
-      expect(contents).toContain(fixtureResult.root);
-      const pythonWrapper = path.join(
-        loaded.commandPath!,
-        process.platform === 'win32' ? 'test-python.cmd' : 'test-python'
-      );
-      const python = await readFile(pythonWrapper, 'utf8');
-      expect(python).toContain(process.platform === 'win32' ? 'python.exe python3.exe' : 'python3');
-      expect(python).toContain(path.join(fixtureResult.root, 'skills/demo/scripts/test-python.py'));
+      const catalog = loaded.extensions.skillCatalogs![0]!.describe({
+        skills: new Map([['cr-test-connector-demo', 'Demo']]),
+        tools: new Map()
+      });
+      expect(catalog).toContain('Skill cr-test-connector-demo: Demo');
+      expect(catalog).not.toMatch(/test-bash|test-python|scripts/u);
+      expect(loaded.environment).toEqual({});
       await loaded.dispose();
       expect(fixtureResult.release).toHaveBeenCalledTimes(1);
     } finally {

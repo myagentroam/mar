@@ -210,7 +210,7 @@ If page fetching is unavailable, check the Node service environment using [Insta
 
 Under **Admin → MAR Agent models → Connectors**, the list shows only existing instances you can manage. Select **New**, choose a built-in connector and its owner, then configure it and select **Create**. ImageGen and Speech Tools each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
 
-**Speech Tools** is available only in regular workspace runs. Enter the OpenAI API keys for transcription and synthesis separately, choose a default voice (initially `alloy`), and optionally set a shared SOCKS5 proxy. Both commands share grants and switches. Transcription uploads selected audio; synthesis sends selected text.
+**Speech Tools** is available only in regular workspace runs. Enter the OpenAI API keys for transcription and synthesis separately, choose a default voice (initially `alloy`), and optionally set a shared SOCKS5 proxy. Both Skills share grants and switches. Transcription uploads selected audio; synthesis sends selected text.
 
 Ask the Agent “Which voice is the default, and what other voices are available?” Listing voices generates no audio. Say “Read this text in `marin` just this once” to override the default for one recording. If a voice is unavailable, choose another one from the list.
 
@@ -235,9 +235,9 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 
 The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace. A custom package may declare `["RUN", "HOSTED"]` for [conversation templates](../administration/conversation-templates.md) only if it has no configuration or credential bindings and its scripts do not need host credentials or the configuration bridge; Hosted conversations do not provide those host secrets or settings.
 
-Reserve the top-level `scripts/` directory for environment setup, checks and diagnostics. Put workflow scripts in the owning Skill’s `skills/<name>/scripts/` directory. To register a command, set `scripts[].file` in `connector.json` to the full package-relative path. Unregistered scripts are resources. Packaging a script does not run it.
+Keep workflow scripts in `skills/<name>/scripts/` and describe how to run them in that Skill’s `SKILL.md`. Reserve the package’s `scripts/` directory for setup and diagnostics described in the root `SKILL.md`. Show the interpreter, arguments, inputs and output location. For example, replace `<baseDirectory>` in `node "<baseDirectory>/scripts/main.mjs"` with the directory of the loaded Skill, not the workspace. Quote the path and keep the working directory in the workspace. Check that the interpreter is available on the target Node or in the hosted sandbox.
 
-On Windows, connector commands support common shebangs such as `#!/usr/bin/env node` and `#!/usr/bin/env python3`. A `.py` file without a shebang prefers `python`; a `python3` shebang prefers `python3`. The wrapper checks the other name only if the preferred executable is missing or cannot run Python 3. MAR does not install Python automatically or retry a failed script. Shell scripts require the corresponding `sh` or `bash` interpreter.
+Packaging a script neither runs it nor adds a command to `PATH`. An ordinary script needs no manifest entry. If it needs runtime settings or credentials, declare it in `connector.json` under `scripts`: `file` is relative to the package root, `name` identifies the binding and `credentials` lists only the credential names it needs.
 
 Keep each new connector’s root `SKILL.md` concise and self-contained. Describe what it does and how to use it. If no extra dependencies are needed, say so. Otherwise list required and optional programs, resources, runtime versions, Python and npm packages by workflow, with a short example of how to install and verify them on the execution Node. Report only confirmed missing dependencies and the operations they affect. Older packages without this file still work.
 
@@ -272,15 +272,14 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
-  "scenes": ["RUN"],
-  "scripts": [{ "name": "hello-greet", "file": "skills/greet/scripts/hello.sh" }]
+  "scenes": ["RUN"]
 }
 ```
 
 ```sh
 mkdir -p skills/greet/scripts
-printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the command is missing, check Node synchronization.' > SKILL.md
-printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Run hello-greet.' > skills/greet/SKILL.md
+printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the script is missing, check Node synchronization.' > SKILL.md
+printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Replace <baseDirectory> with this Skill directory. Run sh "<baseDirectory>/scripts/hello.sh" from the workspace. Expect hello.' > skills/greet/SKILL.md
 printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
 zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
 base="$MAR_SERVER/api/connectors/uploads"
@@ -292,9 +291,9 @@ Uploads default to personal ownership. Append `?organizationId=17` to the POST U
 
 With the same key, GET `/api/connectors/instances` for the revision and PATCH `/api/connectors/instances/:id` with `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}` using current values. The example enables the instance only. Include `"defaultEnabled":true` in the PATCH request to enable it by default as well. Omitting the field keeps the existing setting. Omit credentials to keep them. A user API key cannot retrieve saved credentials or proxies. DELETE `/api/connectors/instances/:id` with `{"expectedRevision":1}` to remove the instance, its custom package, grants and overrides.
 
-Both the ZIP and its expanded contents are limited to 10 MiB each, with up to 1,024 files. Keep the manifest at the root. You can include README, LICENSE, references and scripts. Commands and Skills need no fixed prefix. Only declared scripts register as commands. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias.
+Both the ZIP and its expanded contents are limited to 10 MiB each, with up to 1,024 files. Keep the manifest at the root. You can include README, LICENSE, references and scripts. Include at least one Skill or a root `SKILL.md`. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias.
 
-The example `hello-greet` command only prints a greeting. It neither needs nor receives a handle. If you add runtime configuration or bind credentials the script uses, the Node derives the handle variable from the command name: `NODE_CONNECTOR_HELLO_GREET_HANDLE`. Enable only trusted code: other commands in the same execution may also read raw credentials. Use the handle as a bearer token for GET requests to `/config` and `/credentials/<name>` at `NODE_CONNECTOR_ENDPOINT`.
+The greeting script only prints `hello` and needs no handle. If you later add runtime settings, declare `"scripts": [{"name":"hello-greet","file":"skills/greet/scripts/hello.sh"}]` in the manifest. The binding name determines the handle variable: `NODE_CONNECTOR_HELLO_GREET_HANDLE`. Only enable trusted code. Other processes in the same run can use handles to read raw credentials. Send the handle as a Bearer token only to `NODE_CONNECTOR_ENDPOINT`: `GET /config` returns non-secret settings and `GET /credentials/<name>` returns one declared, bound credential. Never print handles or secrets, follow redirects or save them in the package.
 
 ## Code Mode tool orchestration
 

@@ -694,6 +694,23 @@ describe('restricted Code Mode engine', () => {
     expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
   });
 
+  it('lists an independent key snapshot without restoring stored functions', async () => {
+    const output = await execute(
+      `
+      const keys = state.keys();
+      state.set('a', 1);
+      state.set('b', () => 2);
+      state.set('a', 3);
+      observe.text([keys, state.keys()]);
+      state.keys().pop();
+      state.delete('bad');
+      observe.text(state.keys());
+    `,
+      { state: [{ key: 'bad', kind: 'function', value: 'not valid source' }] }
+    );
+    expect(output).toEqual(['[["bad"],["bad","a","b"]]', '["a","b"]']);
+  });
+
   it('preserves embedded NULs in function keys and source across cells', async () => {
     const key = 'fn\0suffix';
     const source = 'x => x //\0\n + 5';

@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { restoreMessages } from '../../src/runtime/context/restore.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { openAgentSessionCatalog } from '../../src/sdk/session-catalog.js';
 
@@ -133,7 +134,7 @@ describe('JSONL session store', () => {
       session.id,
       [
         { operation: 'set', key: 'count', value: 1 },
-        { operation: 'set', key: 'retained', value: { ok: true } }
+        { operation: 'set', key: 'privateStateKey', value: { payload: 'privateStateValue' } }
       ],
       { executionId: 'execution-1', turnId: 'turn-1' }
     );
@@ -142,10 +143,16 @@ describe('JSONL session store', () => {
       executionId: 'execution-1',
       turnId: 'turn-1'
     });
-    expect(
-      JSON.stringify((await store.readExecutionState(session.id)).contextRecords)
-    ).not.toContain('"retained"');
-    await expect(store.readCodeModeState(session.id)).resolves.toEqual([]);
+    const { contextRecords } = await store.readExecutionState(session.id);
+    const { messages } = await restoreMessages(store, session.id, contextRecords, {
+      includeImages: false
+    });
+    expect(JSON.stringify(messages)).toContain('A compact summary');
+    expect(JSON.stringify(messages)).not.toMatch(/privateStateKey|privateStateValue/u);
+    await expect(store.readCodeModeState(session.id)).resolves.toEqual([
+      { key: 'count', value: 1 },
+      { key: 'privateStateKey', value: { payload: 'privateStateValue' } }
+    ]);
     await store.commitCodeModeState(session.id, [{ operation: 'set', key: 'count', value: 3 }], {
       executionId: 'execution-1',
       turnId: 'turn-1'
@@ -154,13 +161,17 @@ describe('JSONL session store', () => {
 
     store = await JsonlSessionStore.open(home);
     await expect(store.readCodeModeState(session.id)).resolves.toEqual([
-      { key: 'count', value: 3 }
+      { key: 'count', value: 3 },
+      { key: 'privateStateKey', value: { payload: 'privateStateValue' } }
     ]);
     const forked = await store.forkSession(session.id, {
       boundaryTurnId: 'turn-1',
       title: 'Code state fork'
     });
-    await expect(store.readCodeModeState(forked.id)).resolves.toEqual([{ key: 'count', value: 3 }]);
+    await expect(store.readCodeModeState(forked.id)).resolves.toEqual([
+      { key: 'count', value: 3 },
+      { key: 'privateStateKey', value: { payload: 'privateStateValue' } }
+    ]);
 
     await store.append(session.id, {
       type: 'turn.user',
@@ -172,7 +183,7 @@ describe('JSONL session store', () => {
       session.id,
       [
         { operation: 'set', key: 'count', value: 2 },
-        { operation: 'delete', key: 'retained' }
+        { operation: 'delete', key: 'privateStateKey' }
       ],
       { executionId: 'execution-2', turnId: 'turn-2' }
     );
@@ -182,7 +193,8 @@ describe('JSONL session store', () => {
 
     await store.rollbackSession(session.id, { boundaryTurnId: 'turn-1' });
     await expect(store.readCodeModeState(session.id)).resolves.toEqual([
-      { key: 'count', value: 3 }
+      { key: 'count', value: 3 },
+      { key: 'privateStateKey', value: { payload: 'privateStateValue' } }
     ]);
     await store.clearSession(session.id);
     await expect(store.readCodeModeState(session.id)).resolves.toEqual([]);

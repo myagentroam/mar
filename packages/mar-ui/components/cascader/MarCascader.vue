@@ -293,7 +293,7 @@ function onFocusOut(event: FocusEvent) {
 <style scoped>
 .mar-ui-cascader {
   display: inline-block;
-  inline-size: 14rem;
+  inline-size: 100%;
   min-inline-size: 0;
   max-inline-size: 100%;
 }

@@ -182,7 +182,6 @@ interface MarAgentManagedRunControllerOptions {
   readonly modelFactory?: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly computerUse?: ComputerUseExecutionProvider;
   readonly connectorLoader?: ConnectorExecutionLoader;
-  readonly connectorCommandNames?: readonly string[];
   readonly generateTitle?: typeof generateSessionTitle;
   readonly publishModelResource?: import('./session-runtime.js').NodeModelResourcePublisher;
   readonly attachOrchestrationContext?: import('./session-runtime.js').MarAgentRuntimeResources['attachOrchestrationContext'];
@@ -220,7 +219,6 @@ export class MarAgentManagedRunController {
   readonly #normalizers = new Map<string, MarAgentConversationNormalizer>();
   readonly #computerUse: ComputerUseExecutionProvider | undefined;
   readonly #connectorLoader: ConnectorExecutionLoader | undefined;
-  readonly #connectorCommandNames: readonly string[];
   readonly #generateTitle: typeof generateSessionTitle;
   #sessionStore: Promise<SessionStore> | undefined;
   #disposePromise?: Promise<void>;
@@ -275,7 +273,6 @@ export class MarAgentManagedRunController {
     );
     this.#computerUse = options.computerUse;
     this.#connectorLoader = options.connectorLoader;
-    this.#connectorCommandNames = options.connectorCommandNames ?? [];
     this.#generateTitle = options.generateTitle ?? generateSessionTitle;
   }
 
@@ -705,11 +702,7 @@ export class MarAgentManagedRunController {
                 if (image?.dataBase64 === undefined)
                   throw new Error('MAR_AGENT_TOOL_OUTPUT_INVALID');
                 return { mimeType: image.mimeType, data: Buffer.from(image.dataBase64, 'base64') };
-              },
-              commandEnvironment: {
-                PATH: browserExtensions?.environment?.['PATH'] ?? commandPath ?? ''
-              },
-              reservedCommandNames: this.#connectorCommandNames
+              }
             });
           }
           const extensions = combineExecutionExtensions(

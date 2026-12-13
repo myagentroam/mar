@@ -19,7 +19,7 @@ interface Registration extends ConnectorCredentialIpcRegistration {
   readonly lifetime: AbortController;
 }
 
-/** One lazy Node-owned loopback listener. A command owns only its registration;
+/** One lazy Node-owned loopback listener. Each script binding owns one registration;
  * credentials are resolved on demand, never retained by the HTTP layer. */
 export class ConnectorCredentialIpcService {
   readonly #registrations = new Map<string, Registration>();

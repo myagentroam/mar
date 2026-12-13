@@ -7,7 +7,7 @@ export interface CodeModeStateEntry {
   readonly kind?: 'function';
 }
 
-/** A cell's state basis, including the Compact boundary even when the state is empty. */
+/** Only entries determine conflicts. The checkpoint ID identifies the recovery baseline. */
 export interface CodeModeStateSnapshot {
   readonly entries: CodeModeStateEntry[];
   readonly compactRecordId?: string;
@@ -47,6 +47,26 @@ export function parseCodeModeStateMutations(value: unknown): CodeModeStateMutati
   });
 }
 
+/** Compact and periodic snapshots share one bounded, ordered set-only representation. */
+export function codeModeSnapshot(entries: readonly CodeModeStateEntry[]) {
+  return entries.map((entry) => ({ operation: 'set' as const, ...entry }));
+}
+
+export function restoreCodeModeSnapshot(value: unknown): CodeModeStateEntry[] {
+  // Before Code Mode persistence a Compact baseline had no code field and reset state.
+  if (value === undefined) return [];
+  try {
+    const snapshot = parseCodeModeStateMutations(value);
+    if (snapshot.some((entry) => entry.operation !== 'set')) throw invalidState();
+    const entries = applyCodeModeStateMutations([], snapshot);
+    if (entries.length !== snapshot.length) throw invalidState();
+    return entries;
+  } catch (error) {
+    if (error instanceof AgentError) throw corruptState(error);
+    throw error;
+  }
+}
+
 export function restoreCodeModeState(
   records: readonly StateRecord[],
   initialState: CodeModeStateEntry[] = []
@@ -59,24 +79,16 @@ export function restoreCodeModeState(
       !Object.keys(record.payload).every((key) => key === 'mutations' || key === 'snapshot')
     )
       throw corruptState();
-    let mutations: CodeModeStateMutation[];
     try {
-      mutations = parseCodeModeStateMutations(record.payload.mutations);
+      const mutations = parseCodeModeStateMutations(record.payload.mutations);
       if (record.payload.snapshot === undefined)
         state = applyCodeModeStateMutations(state, mutations);
-      else {
-        const snapshot = parseCodeModeStateMutations(record.payload.snapshot);
-        if (snapshot.some((entry) => entry.operation !== 'set')) throw invalidState();
-        state = applyCodeModeStateMutations([], snapshot);
-        if (state.length !== snapshot.length) throw invalidState();
-      }
     } catch (error) {
-      if (error instanceof AgentError)
-        throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Code Mode state is corrupt.', {
-          cause: error
-        });
+      if (error instanceof AgentError) throw corruptState(error);
       throw error;
     }
+    if (record.payload.snapshot !== undefined)
+      state = restoreCodeModeSnapshot(record.payload.snapshot);
   }
   return state;
 }
@@ -124,8 +136,8 @@ function invalidState() {
   return new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Mode state mutation is invalid.');
 }
 
-function corruptState() {
-  return new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Code Mode state is corrupt.');
+function corruptState(cause?: AgentError) {
+  return new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Code Mode state is corrupt.', { cause });
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

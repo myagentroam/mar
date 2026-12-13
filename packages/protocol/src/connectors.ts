@@ -87,8 +87,8 @@ export const connectorManifestSchema = z
       .array(
         z
           .object({
+            // Binding identifier for the local credential API, not a command name.
             name,
-            description,
             file: z.string().min(1).max(connectorUploadLimits.path),
             credentials: z.array(name).default([])
           })

@@ -35,6 +35,12 @@ describe('built-in connector artifacts', () => {
     const speech = manifests.find(({ id }) => id === 'speech-tools')!;
     expect(speech.scenes).toEqual(['RUN']);
     expect(speech.tools ?? []).toEqual([]);
+    expect(
+      connectorManifestSchema.safeParse({
+        ...speech,
+        scripts: [{ ...speech.scripts![0], exposeCommand: true }]
+      }).success
+    ).toBe(false);
     expect(speech.skills?.map(({ name }) => name).sort()).toEqual([
       'asr',
       'audio-processing',
@@ -92,6 +98,8 @@ describe('built-in connector artifacts', () => {
           if (name === 'audio-processing') {
             expect(body).toContain('ffprobe ');
             expect(body).toContain('ffmpeg -nostdin -n ');
+          } else {
+            expect(body).toContain(`node "<baseDirectory>/scripts/mar-voice-${name}.mjs"`);
           }
         }
       }

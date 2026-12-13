@@ -180,7 +180,6 @@ defineExpose({ open: openShare });
       >
         <MarCascader
           v-model="targetOrganizationId"
-          style="width: 100%"
           filterable
           :placeholder="translate('generated.resourceSharingPage.selectATargetOrganization2')"
           :options="organizationOptions"

@@ -472,6 +472,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         };
       };
       const stateObject = vm.newObject();
+      method(stateObject, 'keys', () => parse([...state.keys()]));
       method(stateObject, 'get', (keyHandle) => {
         const parsed = key(keyHandle);
         if (parsed.error) return parsed;

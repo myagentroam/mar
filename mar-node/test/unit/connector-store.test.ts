@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -59,10 +59,12 @@ describe('ConnectorStore', () => {
           runtimeApiVersion: 1,
           scenes: ['RUN'],
           skills: [{ name: 'pdf' }],
+          scripts: [{ name: 'inspect', file: 'skills/pdf/scripts/read.mjs' }],
           setup: true
         }),
         'SKILL.md': text,
-        'skills/pdf/SKILL.md': text
+        'skills/pdf/SKILL.md': text,
+        'skills/pdf/scripts/read.mjs': 'console.log(42)'
       };
       const archive = Buffer.from(
         JSON.stringify({
@@ -81,6 +83,9 @@ describe('ConnectorStore', () => {
         return;
       }
       const installed = await store.install(descriptor, archive);
+      const script = path.join(installed.directory, 'skills/pdf/scripts/read.mjs');
+      expect(await readFile(script, 'utf8')).toBe('console.log(42)');
+      if (process.platform !== 'win32') expect((await stat(script)).mode & 0o111).toBe(0);
       expect(await readFile(path.join(installed.directory, 'skills/pdf/SKILL.md'), 'utf8')).toBe(
         kind === 'normal'
           ? text.replace('name: pdf', 'name: cr-office-pdf')

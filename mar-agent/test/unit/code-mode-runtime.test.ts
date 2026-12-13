@@ -1004,7 +1004,7 @@ describe('Code Mode SDK and protocol integration', () => {
     }
   );
 
-  it('fences a retained cell across a successful Compact even when state was empty', async () => {
+  it('commits a retained cell across Compact when state is unchanged', async () => {
     const { home, workspace } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: home, workspace });
     const entered = Promise.withResolvers<void>();
@@ -1031,7 +1031,7 @@ describe('Code Mode SDK and protocol integration', () => {
             callId: `compact-cell-${index}`,
             arguments:
               index === 1
-                ? 'await cell.yield_control(); await tools.apply_patch("*** Begin Patch\\n*** Add File: completed.txt\\n+done\\n*** End Patch"); state.set("stale", true);'
+                ? 'await cell.yield_control(); await tools.apply_patch("*** Begin Patch\\n*** Add File: completed.txt\\n+done\\n*** End Patch"); state.set("done", true);'
                 : { cellId }
           };
           yield { type: 'completed', reason: 'tool_use' };
@@ -1043,7 +1043,7 @@ describe('Code Mode SDK and protocol integration', () => {
     };
     const agent = await createMarAgent({ mode: 'normal', host, models: [model] }, () => adapter);
     try {
-      const session = await agent.createSession({ workspace, title: 'Compact state fence' });
+      const session = await agent.createSession({ workspace, title: 'Compact continuity' });
       expect((await session.run({ prompt: 'Start the work.' }).result()).status).toBe('completed');
       await entered.promise;
       cellId = (await host.listSessionResources(session.id)).codeCells![0]!.cellId;
@@ -1055,10 +1055,10 @@ describe('Code Mode SDK and protocol integration', () => {
       const result = requests[4]!.messages.find(
         (message) => message.role === 'tool' && message.callId === 'compact-cell-4'
       );
-      expect(result?.content).toContain('MAR_AGENT_CODE_STATE_CONFLICT');
+      expect(result?.content).toContain('completed');
       const store = await JsonlSessionStore.open(home);
       try {
-        expect(await store.readCodeModeState(session.id)).toEqual([]);
+        expect(await store.readCodeModeState(session.id)).toEqual([{ key: 'done', value: true }]);
         expect(await readFile(join(workspace, 'completed.txt'), 'utf8')).toBe('done\n');
       } finally {
         await store.close();

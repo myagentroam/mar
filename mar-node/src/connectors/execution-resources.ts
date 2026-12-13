@@ -19,7 +19,7 @@ export async function acquireConnectorVersions(
   }
 }
 
-/** Only the Node holds its registration credential. Commands never receive the ticket or control the endpoint. */
+/** Only the Node holds its registration credential. Scripts never receive the ticket or control the endpoint. */
 export function connectorCredentialResolver(
   current: () => NodeConfig | undefined,
   request: typeof fetch = fetch

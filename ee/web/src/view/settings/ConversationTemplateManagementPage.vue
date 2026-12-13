@@ -274,7 +274,6 @@ onBeforeUnmount(() => {
       <div v-if="writable" class="grant-form">
         <MarCascader
           v-model="targetOrganizationId"
-          style="width: 100%"
           filterable
           :placeholder="translate('conversationTemplates.selectOrganization')"
           :aria-label="translate('conversationTemplates.organization')"

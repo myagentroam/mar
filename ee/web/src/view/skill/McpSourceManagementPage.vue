@@ -86,7 +86,6 @@ async function submitCatalog(input: {
         prop="organizationId"
         ><MarCascader
           v-model="sourceDraft.organizationId"
-          style="width: 100%"
           filterable
           :options="organizationOptions"
           :props="{ checkStrictly: true, emitPath: false }"
@@ -111,7 +110,6 @@ async function submitCatalog(input: {
         prop="organizationId"
         ><MarCascader
           v-model="catalogDraft.organizationId"
-          style="width: 100%"
           filterable
           :options="organizationOptions"
           :props="{ checkStrictly: true, emitPath: false }"
