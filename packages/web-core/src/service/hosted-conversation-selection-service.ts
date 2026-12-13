@@ -30,10 +30,10 @@ export function createHostedConversationSelectionService(options: {
     conversationId: string,
     snapshot?: HostedConversationSnapshot
   ): Promise<void> {
-    selectionGeneration += 1;
+    const generation = ++selectionGeneration;
     options.workspace.selectConversation(nodeId, conversationId, snapshot);
-    options.markRead(nodeId, conversationId);
     await options.coordinator()?.beginHostedConversation();
+    if (generation === selectionGeneration) options.markRead(nodeId, conversationId);
   }
 
   function select(

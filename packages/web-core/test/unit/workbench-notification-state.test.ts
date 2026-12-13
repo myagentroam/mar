@@ -830,36 +830,51 @@ describe('Web Workbench notification state', () => {
   );
 
   it.each(['workspace', 'hosted'] as const)(
-    'reads only a clicked %s notification while navigation invokes selection and recovery',
+    'reads all and only the activated %s notifications during navigation and recovery',
     async (kind) => {
       const entry = kind === 'workspace' ? notification : hostedNotification;
       const clicked = entry('clicked');
-      const f = recoveryFixture([clicked, entry('same-target')], async () => {
-        if (kind === 'workspace') f.state.markSessionRead('node-1', 'workspace-1', 'session-1');
-        else f.state.markConversationRead('node-1', 'conversation-1');
-        await f.state.recover();
-      });
+      const f = recoveryFixture(
+        [clicked, entry('same-target'), entry('other', 'another')],
+        async () => {
+          if (kind === 'workspace') f.state.markSessionRead('node-1', 'workspace-1', 'session-1');
+          else f.state.markConversationRead('node-1', 'conversation-1');
+          await f.state.recover();
+        }
+      );
       f.active.target = clicked.target as SessionTarget;
       try {
         await f.state.load();
         await f.state.openNotification({ ...clicked, source: 'server' });
         await f.state.load();
-        expect(f.reads().map(([path]) => path)).toEqual(['/api/notifications/clicked/read']);
-        expect(f.state.notifications.value.find((item) => item.id === 'same-target')?.read).toBe(
-          false
-        );
+        expect(f.reads().map(([path]) => path)).toEqual([
+          kind === 'workspace'
+            ? '/api/notifications/session/read'
+            : '/api/notifications/conversation/read'
+        ]);
+        expect(
+          f.state.notifications.value.filter((item) => !item.read).map((item) => item.id)
+        ).toEqual(['other']);
         await f.state.recover();
-        expect(f.state.unreadCount.value).toBe(0);
+        expect(f.state.unreadCount.value).toBe(1);
       } finally {
         f.state.dispose();
       }
     }
   );
 
-  it('keeps target-wide reads suppressed until overlapping notification navigations finish', async () => {
+  it('allows only the latest activation while overlapping notification navigations defer recovery', async () => {
     const finish: (() => void)[] = [];
-    const entries = [notification('first'), notification('second'), notification('remaining')];
-    const f = recoveryFixture(entries, () => new Promise<void>((resolve) => finish.push(resolve)));
+    const entries = [
+      notification('first', 'old'),
+      notification('second'),
+      notification('remaining')
+    ];
+    const f = recoveryFixture(entries, async (item) => {
+      await new Promise<void>((resolve) => finish.push(resolve));
+      if (item.target?.targetType === 'WORKSPACE_SESSION')
+        await f.state.markSessionRead('node-1', 'workspace-1', item.target.sessionId);
+    });
     try {
       await f.state.load();
       const first = f.state.openNotification({ ...entries[0]!, source: 'server' });
@@ -869,15 +884,14 @@ describe('Web Workbench notification state', () => {
       finish[0]!();
       await first;
       await f.state.recover();
-      expect(f.reads().map(([path]) => path)).toEqual([
-        '/api/notifications/first/read',
-        '/api/notifications/second/read'
-      ]);
-      expect(f.state.unreadCount.value).toBe(1);
+      expect(f.reads()).toHaveLength(0);
+      expect(f.state.unreadCount.value).toBe(3);
       finish[1]!();
       await second;
+      expect(f.reads().map(([path]) => path)).toEqual(['/api/notifications/session/read']);
       await f.state.recover();
-      expect(f.state.unreadCount.value).toBe(0);
+      expect(f.state.unreadCount.value).toBe(1);
+      expect(f.state.hasUnreadSession('node-1', 'workspace-1', 'old')).toBe(true);
     } finally {
       for (const resolve of finish) resolve();
       f.state.dispose();
@@ -1067,7 +1081,9 @@ describe('Web Workbench notification state', () => {
           'session-2',
           'session-1'
         ]);
-        expect(f.state.unreadCount.value).toBe(0);
+        // The notification target was never activated by this navigation.
+        expect(f.state.hasUnreadSession('node-1', 'workspace-1', 'session-3')).toBe(true);
+        expect(f.state.unreadCount.value).toBe(1);
       } finally {
         finishOpening?.();
         await opening;
@@ -1136,6 +1152,8 @@ describe('Web Workbench notification state', () => {
       await expect(f.state.openNotification({ ...clicked, source: 'server' })).rejects.toThrow(
         'Navigation failed'
       );
+      expect(f.reads()).toHaveLength(0);
+      expect(f.state.unreadCount.value).toBe(2);
       await f.state.recover();
       expect(f.state.unreadCount.value).toBe(0);
     } finally {

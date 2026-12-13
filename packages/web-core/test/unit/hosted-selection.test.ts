@@ -75,10 +75,10 @@ describe('Hosted conversation selection', () => {
     expect(() => service.clear()).not.toThrow();
   });
 
-  it('uses the same ordered selection, read and Watch path for a direct target', async () => {
+  it('uses the same ordered selection, Watch and read path for a direct target', async () => {
     const { service, events } = fixture();
     await service.openTarget('node', 'conversation');
-    expect(events).toEqual(['select:node:conversation', 'read:node:conversation', 'begin']);
+    expect(events).toEqual(['select:node:conversation', 'begin', 'read:node:conversation']);
   });
 
   it('preserves direct selection failures for the caller', async () => {
@@ -86,6 +86,7 @@ describe('Hosted conversation selection', () => {
     const error = new Error('watch failed');
     begin.mockRejectedValueOnce(error);
     await expect(service.openTarget('node', 'conversation')).rejects.toBe(error);
+    expect(events).not.toContain('read:node:conversation');
     expect(events).not.toContain('clear');
   });
 
@@ -93,7 +94,7 @@ describe('Hosted conversation selection', () => {
     const { service, begin, events } = fixture();
     begin.mockRejectedValueOnce(new Error('not available'));
     await service.restoreTarget({ nodeId: 'n', conversationId: 'c' }, () => events.push('sync'));
-    expect(events).toEqual(['select:n:c', 'read:n:c', 'stop', 'clear', 'sync']);
+    expect(events).toEqual(['select:n:c', 'stop', 'clear', 'sync']);
   });
 
   it('does not clear a newer selection when route restoration fails late', async () => {
@@ -107,6 +108,17 @@ describe('Hosted conversation selection', () => {
     await restoring;
     expect(events).not.toContain('clear');
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('does not read a superseded conversation when its Watch finishes late', async () => {
+    const { service, begin, events } = fixture();
+    let finish!: () => void;
+    begin.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const old = service.openTarget('node', 'old');
+    await service.openTarget('node', 'new');
+    finish();
+    await old;
+    expect(events.filter((event) => event.startsWith('read:'))).toEqual(['read:node:new']);
   });
 
   it('invalidates a pending restore when selection is explicitly cleared', async () => {

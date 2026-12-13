@@ -156,14 +156,19 @@ async function fixture(
     if (path === '/api/notifications') return { notifications: server.entries };
     if (init?.method === 'POST' && path.endsWith('/read')) {
       server.entries = server.entries.map((entry) =>
-        path === `/api/notifications/${entry.id}/read` ? { ...entry, read: true } : entry
+        path === `/api/notifications/${entry.id}/read` ||
+        (path === '/api/notifications/session/read' &&
+          entry.target?.targetType === 'WORKSPACE_SESSION' &&
+          entry.target.sessionId === JSON.parse(String(init.body)).sessionId)
+          ? { ...entry, read: true }
+          : entry
       );
       return {};
     }
     throw new Error(`Unexpected request: ${path}`);
   });
   const openNotification = vi.fn(async (_value: unknown) => {
-    // Selection callbacks must not turn a system click into a target-wide read.
+    // Only the destination can be read during a system notification jump.
     state.markSessionRead('node-1', 'workspace-1', 'session-1');
     state.markConversationRead('node-1', 'conversation-1');
   });
@@ -606,7 +611,7 @@ describe('Workbench system notifications', () => {
     expect(other.close).not.toHaveBeenCalled();
   });
 
-  it('opens only an authoritative accessible notification for the same account and reads only that item', async () => {
+  it('opens only an authoritative accessible notification for the same account and reads the activated session', async () => {
     const f = await fixture({ enabled: true });
     f.server.entries = [notification('clicked'), notification('same-session')];
     const ack = { postMessage: vi.fn(), close: vi.fn() };
@@ -629,8 +634,8 @@ describe('Workbench system notifications', () => {
     );
     expect(
       f.request.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path]) => path)
-    ).toEqual(['/api/notifications/clicked/read']);
-    expect(f.server.entries.find((entry) => entry.id === 'same-session')?.read).toBe(false);
+    ).toEqual(['/api/notifications/session/read']);
+    expect(f.server.entries.find((entry) => entry.id === 'same-session')?.read).toBe(true);
     click('admin', 'deleted');
     await f.state.load();
     expect(f.openNotification).toHaveBeenCalledOnce();
