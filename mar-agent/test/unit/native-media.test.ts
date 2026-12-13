@@ -195,6 +195,19 @@ it.each([
           id: 'inspect-native',
           apiVersion: '1.0',
           attachSession(context) {
+            if (mixed)
+              context.hooks.intercept('prompt.sections', (input, _call, next) =>
+                next({
+                  ...input,
+                  sections: [
+                    ...input.sections,
+                    {
+                      id: 'inspect-native:dynamic',
+                      text: requests.length >= 3 ? 'DeferredPromptUpdate' : 'InitialPrompt'
+                    }
+                  ]
+                })
+              );
             context.hooks.intercept('model.request', (request, _call, next) => {
               if (++candidates > 10) throw Error('Repeated candidate');
               if (mode === 'http-hook' && requests.length === 3)
@@ -294,11 +307,14 @@ it.each([
           previous_response_id: 'r4',
           input: [{ call_id: 'call-4', type: 'video_read_call_output' }]
         });
-        expect(JSON.stringify(requests.slice(3))).not.toMatch(/DeferredSkillBody|mcp_discovery/);
+        expect(JSON.stringify(requests.slice(3))).not.toMatch(
+          /DeferredSkillBody|mcp_discovery|DeferredPromptUpdate/
+        );
         expect((await session.run({ prompt: 'next' }).result()).status).toBe('completed');
         const next = JSON.stringify(requests.at(-1)?.input);
         expect(next.match(/DeferredSkillBody/g)).toHaveLength(1);
         expect(next).toContain('mcp_discovery');
+        expect(next.match(/DeferredPromptUpdate/g)).toHaveLength(1);
         return;
       }
       if (mode === 'http-expired' || mode === 'http-broken') {

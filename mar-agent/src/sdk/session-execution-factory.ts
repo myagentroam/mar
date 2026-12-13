@@ -861,15 +861,9 @@ export function createSessionExecutionFactory(ports: {
           captureTools,
           promptComposition,
           modelInputImages: () => modelInputImages,
-          preparedPrompt: () => preparedCompactPrompt,
-          clearPreparedPrompt: () => {
-            preparedCompactPrompt = undefined;
-          },
           operation,
           emit
         });
-        let preparedCompactPrompt:
-          Awaited<ReturnType<typeof coreExtensions.composeModelSystem>> | undefined;
         sources.bind(captureRoundToolScope().toolScope);
         let preparingRequestMessages: readonly ModelMessage[] | undefined;
         let preparingRequestBaseLength = 0;
@@ -1296,7 +1290,7 @@ export function createSessionExecutionFactory(ports: {
                 residentTools: residentRequestTools,
                 autoPermission: permissionPolicy.mode === 'auto',
                 signal: controller.signal,
-                capture: captureRoundToolScope,
+                capture: () => captureRoundToolScope(outputsOnly),
                 bind: (scope) => sources.bind(scope),
                 world: () => modelContext.worldState,
                 commitWorld: modelContext.commitWorldState,

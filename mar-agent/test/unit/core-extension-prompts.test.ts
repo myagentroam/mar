@@ -10,23 +10,23 @@ afterEach(cleanupCoreFixtures);
 
 describe('Core structured Prompt composition', () => {
   it.each([
-    ['run', [], 'eea63180d9a6404c0c9601d7091159595ce6175221f52318a1382afa616e4bdf'],
+    ['run', [], '0af0c6082fcf2895f3c922fd4695b94119ad2ff242a1c6868fcb462d0a3d318a'],
     [
       'run',
       ['read', 'exec', 'skill'],
-      '9e99132ded463f7f1808863d392c0dbc188b1730370836a6165720453ac20313'
+      '15f0afd0bdebfbec92449f6cd519e3ee5d9380791c17e5ad7500a47bba1d5f76'
     ],
-    ['plan', [], '795ac7cc540c57e4caffeb16e42fd3e0984a601b603815db2cadca4a420e7648'],
+    ['plan', [], '5f52540558139fe6b3a240ae3489244827a1a4185cfaff8a9430f92930501dc3'],
     [
       'plan',
       ['read', 'exec', 'skill'],
-      'e217a0a568d1ccc85d9bb613ad8248f28f2d5bfcf7c1458812322a36021fd44c'
+      'c77e16d047dfb0557577c197b8170f38e81c0c09f3e60471e98c8d6377c18f2b'
     ],
-    ['compact', [], 'c6a6854c4b0ebcedd491321822e634e610e55fac3985f27b0b86034bb2a3822d'],
+    ['compact', [], '15b5e8df002c3da105ccfa86bb50bd3334d93074e47dd31493d7b5cdc8219630'],
     [
       'compact',
       ['read', 'exec', 'skill'],
-      'c6a6854c4b0ebcedd491321822e634e610e55fac3985f27b0b86034bb2a3822d'
+      '15b5e8df002c3da105ccfa86bb50bd3334d93074e47dd31493d7b5cdc8219630'
     ]
   ] as const)('preserves the current %s Prompt bytes (%j)', (mode, tools, digest) => {
     const input = {
