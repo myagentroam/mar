@@ -45,7 +45,7 @@ export function normalizeContextGcCodeModeInput(
 
 /** Planning and checkpoint validation share one preview of the submitted cell, never padded JS. */
 export function contextGcCodePreview(code: string) {
-  const { region } = readCodePreamble(code);
+  const { region } = readCodePreamble(code, 'history');
   // A comment in an older cell need not be a valid declaration. Keep its original preview rules.
   if (!region || 'error' in region)
     return hasGenericContextGcPreview(code)
@@ -53,7 +53,7 @@ export function contextGcCodePreview(code: string) {
       : undefined;
 
   const js = code.slice(region.end);
-  const blocks = Object.entries(region.raw).map(([name, body]) => ({
+  const blocks = Object.entries(region.blocks).map(([name, body]) => ({
     name,
     body,
     characters: [...body],

@@ -48,14 +48,19 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
 
-Prefer heredocs for multiline or escape-heavy text. Before JavaScript (after optional // @options:), put one or more raw.name blocks in one region. End each with its exact tag alone, unindented. No JS escaping or interpolation; the final newline is preserved.
+For multiline commands, embedded scripts, patches, or escape-heavy text, start the cell with a Code Mode heredoc (// @heredoc) after any // @options: line. Even a quoted shell heredoc cannot prevent JavaScript from interpreting backticks, \${...}, or backslashes first.
+
+Declare one or more hdoc.name blocks in a single region before JavaScript. End each with its exact tag alone, unindented. The final newline is preserved.
 
 // @heredoc
-raw.cmd = <<'SH'
-echo "\${HOME}"
+hdoc.cmd = <<'SH'
+python3 - <<'PY'
+print('\`Image released.\${hint}\`')
+PY
 SH
 // @endheredoc
-await tools.exec({command: raw.cmd});
+await tools.exec({command: hdoc.cmd});
+// ...
 
 Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
