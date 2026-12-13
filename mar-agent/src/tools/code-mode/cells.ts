@@ -190,19 +190,18 @@ function options(value: unknown, wait: boolean) {
     throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options must be an object.');
   const input = value as Record<string, unknown>;
   const action = wait && input.action === null ? undefined : input.action;
-  const yieldMs =
-    input.yieldMs ?? (wait ? limits.codeDefaultWaitYieldMs : limits.codeDefaultYieldMs);
+  const yieldMs = input.yieldMs ?? limits.defaultYieldMs;
   if (
     !Number.isSafeInteger(yieldMs) ||
     Number(yieldMs) < 0 ||
-    Number(yieldMs) > (wait ? limits.codeMaxWaitYieldMs : limits.codeMaxYieldMs) ||
+    Number(yieldMs) > limits.maxYieldMs ||
     (wait && (typeof input.cellId !== 'string' || !input.cellId)) ||
     (action !== undefined && action !== 'poll' && action !== 'cancel')
   )
     throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options are out of range.');
   return {
     cellId: input.cellId as string,
-    yieldMs: Number(yieldMs),
+    yieldMs: yieldMs === 0 ? 0 : Math.max(Number(yieldMs), limits.minYieldMs),
     action: action ?? 'poll'
   };
 }
@@ -471,7 +470,8 @@ export class CodeCells {
                 cell.listeners.delete(notify);
               };
             },
-            waitMs: input.yieldMs,
+            // Allow a nested process wait with the same window to deliver its result first.
+            waitMs: Math.min(input.yieldMs + limits.codeYieldGraceMs, limits.maxYieldMs),
             signal,
             interrupt
           });

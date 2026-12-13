@@ -224,13 +224,15 @@ describe('resumable wait outcomes', () => {
         await release.promise;
         return { content: '' };
       });
-      await vi.advanceTimersByTimeAsync(30000);
+      await vi.advanceTimersByTimeAsync(31_000);
       const initial = (await starting).data as { cellId: string };
       expect(initial).toMatchObject({ status: 'running', waitOutcome: 'timeout' });
       expect(
         (await cells.wait({ cellId: initial.cellId, yieldMs: 0 }, context)).data
       ).toMatchObject({ status: 'running', waitOutcome: 'snapshot' });
       const waiting = cells.wait({ cellId: initial.cellId }, context);
+      // Steer must still interrupt the outer wait during its grace period.
+      await vi.advanceTimersByTimeAsync(30_500);
       pending = true;
       waitInterrupt.notify();
       expect((await waiting).data).toMatchObject({

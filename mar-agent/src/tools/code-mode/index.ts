@@ -37,6 +37,8 @@ import { isModelImageUrl } from '../../model/image.js';
 import { structuredToolFailureData } from '../output-projection.js';
 import { failedToolResultExtensions } from '../result-extensions.js';
 
+const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits have a ${limits.minYieldMs} ms floor plus ${limits.codeYieldGraceMs} ms grace, capped at ${limits.maxYieldMs} ms total.`;
+
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
@@ -59,7 +61,7 @@ Built-in namespaces:
 - state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot of key names. State persists across turns and compaction.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
-- Optionally start source with // @options: {"yieldMs": ${limits.codeDefaultYieldMs}}. yieldMs defaults to ${limits.codeDefaultYieldMs} ms and controls this call's wait window (0..${limits.codeMaxYieldMs}), not nested tool timeouts or wait windows. A running result includes a cellId for code_exec_wait.
+- Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for code_exec_wait.
 - waitOutcome separates snapshot, completion, timeout, and yield from the cell status. A foreground steer returns interrupted with reason=steer without stopping the cell or its internal tool waits.
 - Registered cells are Session warm resources: ending or cancelling the model Execution cancels its wait, not the cell. Host cleanup or explicit termination stops the cell.`,
   inputMode: 'freeform',
@@ -90,10 +92,9 @@ export const codeExecWaitToolDefinition: ClientToolDefinition = {
       yieldMs: {
         type: 'integer',
         minimum: 0,
-        maximum: limits.codeMaxWaitYieldMs,
-        default: limits.codeDefaultWaitYieldMs,
-        description:
-          'Poll wait window in milliseconds, not a cell or nested tool timeout. Zero returns an immediate snapshot.'
+        maximum: limits.maxYieldMs,
+        default: limits.defaultYieldMs,
+        description: `Poll wait window in milliseconds, not a cell or nested tool timeout. ${cellWaitDescription}`
       },
       action: {
         type: 'string',

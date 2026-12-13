@@ -94,13 +94,13 @@ describe('local workspace tools', () => {
     expect(readToolDefinition.description).toContain('data.results[].text');
     expect(readToolDefinition.description).toContain('nextOffset');
     expect(execProperties.timeoutMs?.maximum).toBe(TOOL_EXECUTION_LIMITS.execMaxTimeoutMs);
-    expect(execProperties.yieldMs?.default).toBe(TOOL_EXECUTION_LIMITS.execDefaultYieldMs);
-    expect(execProperties.yieldMs?.maximum).toBe(300_000);
+    expect(execProperties.yieldMs?.default).toBe(TOOL_EXECUTION_LIMITS.defaultYieldMs);
+    expect(execProperties.yieldMs?.maximum).toBe(600_000);
     expect(execProperties.yieldMs?.description).toContain('default: 30000; floor: 10000');
     expect(execToolDefinition.inputSchema.required).toEqual(['command']);
     expect(execProperties.action).toBeUndefined();
-    expect(TOOL_EXECUTION_LIMITS.execDefaultYieldMs).toBe(30_000);
-    expect(TOOL_EXECUTION_LIMITS.execMaxYieldMs).toBe(300_000);
+    expect(TOOL_EXECUTION_LIMITS.defaultYieldMs).toBe(30_000);
+    expect(TOOL_EXECUTION_LIMITS.maxYieldMs).toBe(600_000);
     expect(TOOL_EXECUTION_LIMITS.viewImageMaxBytes).toBe(3_145_728);
     expect(TOOL_EXECUTION_LIMITS.viewImageMaxSourceBytes).toBe(20_971_520);
     expect(viewImageToolDefinition.description).not.toMatch(
@@ -1608,13 +1608,13 @@ describe('local workspace tools', () => {
   });
 
   it.each([
-    { options: {}, expected: 60_000 },
-    { options: { yieldMs: null }, expected: 60_000 },
+    { options: {}, expected: 30_000 },
+    { options: { yieldMs: null }, expected: 30_000 },
     { options: { yieldMs: 0 }, expected: 10_000 },
     { options: { yieldMs: 10_000 }, expected: 10_000 },
     { options: { yieldMs: 30_000 }, expected: 30_000 },
     { options: { yieldMs: 60_000 }, expected: 60_000 },
-    { options: { yieldMs: 300_000 }, expected: 300_000 }
+    { options: { yieldMs: 600_000 }, expected: 600_000 }
   ])('uses the poll wait window $expected for $options', async ({ options, expected }) => {
     const { root } = await fixture();
     const { state, child } = fakeChild();
@@ -1646,7 +1646,7 @@ describe('local workspace tools', () => {
       expect(await poll).toMatchObject({ status: 'running' });
       const next = tool.execute({ action: 'poll', processId: started.processId });
       state.stdout.write('ready');
-      await vi.advanceTimersByTimeAsync(59_999);
+      await vi.advanceTimersByTimeAsync(29_999);
       const nextSettled = vi.fn();
       void next.then(nextSettled);
       await vi.advanceTimersByTimeAsync(0);
@@ -1740,7 +1740,7 @@ describe('local workspace tools', () => {
         command: `${process.execPath} -e "process.stdout.write('bounded')"`,
         cwd: null,
         timeoutMs: null,
-        yieldMs: 300_001
+        yieldMs: 600_001
       } as never)
     ).resolves.toMatchObject({ status: 'completed', stdout: 'bounded' });
     await tools.dispose();

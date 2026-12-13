@@ -110,9 +110,9 @@ export const execToolDefinition: ClientToolDefinition = {
       yieldMs: {
         type: 'integer',
         minimum: 0,
-        maximum: TOOL_EXECUTION_LIMITS.execMaxYieldMs,
-        default: TOOL_EXECUTION_LIMITS.execDefaultYieldMs,
-        description: `Initial wait window in milliseconds (default: ${TOOL_EXECUTION_LIMITS.execDefaultYieldMs}; floor: ${TOOL_EXECUTION_LIMITS.execMinYieldMs}).`
+        maximum: TOOL_EXECUTION_LIMITS.maxYieldMs,
+        default: TOOL_EXECUTION_LIMITS.defaultYieldMs,
+        description: `Initial wait window in milliseconds (default: ${TOOL_EXECUTION_LIMITS.defaultYieldMs}; floor: ${TOOL_EXECUTION_LIMITS.minYieldMs}).`
       }
     },
     required: ['command'],
@@ -140,9 +140,9 @@ export const execWaitToolDefinition: ClientToolDefinition = {
       yieldMs: {
         type: 'integer',
         minimum: 0,
-        maximum: TOOL_EXECUTION_LIMITS.execMaxYieldMs,
-        default: TOOL_EXECUTION_LIMITS.execDefaultPollYieldMs,
-        description: `Poll wait window in milliseconds. Values below ${TOOL_EXECUTION_LIMITS.execMinYieldMs} are treated as ${TOOL_EXECUTION_LIMITS.execMinYieldMs}.`
+        maximum: TOOL_EXECUTION_LIMITS.maxYieldMs,
+        default: TOOL_EXECUTION_LIMITS.defaultYieldMs,
+        description: `Poll wait window in milliseconds. Values below ${TOOL_EXECUTION_LIMITS.minYieldMs} are treated as ${TOOL_EXECUTION_LIMITS.minYieldMs}.`
       },
       data: { type: 'string', description: 'Required stdin data for write.' }
     },
@@ -180,12 +180,12 @@ export function parseExecInput(value: unknown): ParsedExecInput {
     'yieldMs',
     input.yieldMs,
     0,
-    TOOL_EXECUTION_LIMITS.execMaxYieldMs
+    TOOL_EXECUTION_LIMITS.maxYieldMs
   );
   const yieldMs =
     requestedYieldMs === undefined
       ? undefined
-      : Math.max(requestedYieldMs, TOOL_EXECUTION_LIMITS.execMinYieldMs);
+      : Math.max(requestedYieldMs, TOOL_EXECUTION_LIMITS.minYieldMs);
   if (action === 'start') {
     if (typeof input.command !== 'string' || input.command.trim() === '')
       return invalidExecInput("Field 'command' must be a nonblank string.");
@@ -214,7 +214,7 @@ export function parseExecInput(value: unknown): ParsedExecInput {
     return {
       action,
       processId: input.processId,
-      yieldMs: yieldMs ?? TOOL_EXECUTION_LIMITS.execDefaultPollYieldMs
+      yieldMs: yieldMs ?? TOOL_EXECUTION_LIMITS.defaultYieldMs
     };
   if (action === 'write') {
     if (typeof input.data !== 'string')
