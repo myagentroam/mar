@@ -96,6 +96,7 @@ export class ExecutionLoop<TScope = unknown> {
   private async runRounds(setDrain: (drain?: () => Promise<void>) => void) {
     const input = this.input;
     const { mode, messages } = input;
+    let outputsOnly = false;
     let recoveringFromContextOverflow = false;
     // One identity per logical model step, shared by the adapter and SDK watchdog.
     let modelRetryState: ModelRetryState = { attempts: 0 };
@@ -197,6 +198,7 @@ export class ExecutionLoop<TScope = unknown> {
       try {
         for await (const event of input.startModel({
           ...round.request,
+          ...(outputsOnly && { outputsOnly: true }),
           retryState: modelRetryState
         })) {
           if (event.type === 'output.reset') {
@@ -422,6 +424,8 @@ export class ExecutionLoop<TScope = unknown> {
         if (!streaming) await persistToolCalls(pendingTools);
       } catch (error) {
         this.planOutputPrefixes.clear();
+        // Never replace an interrupted output submission with a replay or compaction.
+        if (outputsOnly) throw error;
         const mixedBatch = pendingTools.some((call) => call.argumentError !== undefined);
         // A queued exec must not become an admitted side effect while model recovery is backing off.
         const discardedOnDisconnect = mixedBatch ? streaming?.stop(false) : undefined;
@@ -478,11 +482,12 @@ export class ExecutionLoop<TScope = unknown> {
       }
       input.observeUsage(roundServerUsage);
       const emptyCompletion = stop === 'completed' && !sawTool && !this.finalAnswer.trim();
+      outputsOnly = pendingTools.some((call) => call.outputsOnly);
       await input.afterModel?.(
         stop !== 'cancelled' && pendingTools.length > 0,
         pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
         emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request,
-        pendingTools.some((call) => call.outputsOnly)
+        outputsOnly
       );
       const toolResults = discardedToolResults
         ? await discardedToolResults
@@ -515,7 +520,6 @@ export class ExecutionLoop<TScope = unknown> {
         await input.publish({ type: 'thought.recorded', callId: result.call.callId, title });
         thoughtCallIds.push(result.call.callId);
       }
-      const outputsOnly = pendingTools.some((call) => call.outputsOnly);
       if (!outputsOnly) await input.checkpoint(latestUsage, thoughtCallIds);
       if (input.signal.aborted) {
         const aborted = toolResults.find(

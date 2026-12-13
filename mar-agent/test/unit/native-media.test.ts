@@ -8,7 +8,7 @@ import { planMedia, emptyCost } from '../../src/session/media-window.js';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -19,7 +19,17 @@ import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
 import type { ModelMessage } from '../../src/model/contracts.js';
 import { parseInlineMediaGc } from '../../src/session/inline-media.js';
 
-it.each(['http-full', 'http-continue', 'http-expired', 'http-steer', 'ws', 'ws-reconnect'])(
+it.each([
+  'http-full',
+  'http-continue',
+  'http-expired',
+  'http-broken',
+  'http-hook',
+  'http-mixed',
+  'http-steer',
+  'ws',
+  'ws-reconnect'
+])(
   'round trips audio and native reads over %s',
   async (mode) => {
     const websocket = mode.startsWith('ws');
@@ -70,10 +80,38 @@ it.each(['http-full', 'http-continue', 'http-expired', 'http-steer', 'ws', 'ws-r
         ...(n < 5 ? { call_id: `call-${n}` } : {}),
         ...item
       };
+      const batch =
+        n === 3 && mode === 'http-mixed'
+          ? [
+              output,
+              {
+                id: 'skill',
+                call_id: 'load',
+                type: 'function_call',
+                name: 'skill_load',
+                arguments: JSON.stringify({ name: 'sample' })
+              },
+              {
+                id: 'search',
+                call_id: 'discover',
+                type: 'function_call',
+                name: 'code_exec',
+                arguments: JSON.stringify({
+                  code: "await tools.tool_search({query:'mcp__external__lookup'});"
+                })
+              }
+            ]
+          : [output];
       const events = [
         { type: 'response.created', response: { id: `r${n}` } },
-        ...(n === 3 ? [] : [{ type: 'response.output_item.done', item: output }]),
-        { type: 'response.completed', response: { id: `r${n}`, output: [output], usage: {} } }
+        ...(n === 3 && !mixed
+          ? []
+          : batch.map((item, output_index) => ({
+              type: 'response.output_item.done',
+              item,
+              output_index
+            }))),
+        { type: 'response.completed', response: { id: `r${n}`, output: batch, usage: {} } }
       ];
       return events;
     };
@@ -103,12 +141,37 @@ it.each(['http-full', 'http-continue', 'http-expired', 'http-steer', 'ws', 'ws-r
           await resume.promise;
         }
         res.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (mode === 'http-broken' && requests.length === 4) events.splice(1);
         res.end(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''));
       });
     if (!ws) await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw Error();
-    const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
+    const mixed = mode === 'http-mixed';
+    if (mixed) {
+      const dir = join(home, '.agents', 'skills', 'sample');
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'SKILL.md'),
+        '---\nname: sample\ndescription: Example\n---\nDeferredSkillBody'
+      );
+    }
+    const host = new LocalAgentHost({
+      homeDirectory: home,
+      workspace: home,
+      ...(mixed
+        ? {
+            mcpTools: [
+              {
+                name: 'mcp__external__lookup',
+                description: 'Lookup records',
+                inputSchema: { type: 'object', properties: {} }
+              }
+            ]
+          }
+        : {})
+    });
+    let candidates = 0;
     const model = {
       id: 'test',
       name: 'Test',
@@ -127,9 +190,29 @@ it.each(['http-full', 'http-continue', 'http-expired', 'http-steer', 'ws', 'ws-r
     const agent = await createAgent({
       mode: 'normal',
       host,
+      extensions: [
+        {
+          id: 'inspect-native',
+          apiVersion: '1.0',
+          attachSession(context) {
+            context.hooks.intercept('model.request', (request, _call, next) => {
+              if (++candidates > 10) throw Error('Repeated candidate');
+              if (mode === 'http-hook' && requests.length === 3)
+                return next({
+                  ...request,
+                  messages: request.messages.map((m) =>
+                    m.role === 'user' ? { ...m, content: 'changed prefix' } : m
+                  )
+                });
+              return next(request);
+            });
+          }
+        }
+      ],
       models: [
         {
           ...model,
+          ...(mixed ? { codeMode: true } : {}),
           ...(websocket ? { responsesTransport: { transport: 'WEBSOCKET' as const } } : {}),
           responsesPreviousResponseId: websocket || responsesPreviousResponseId,
           inputCapabilities: [...model.inputCapabilities],
@@ -193,7 +276,32 @@ it.each(['http-full', 'http-continue', 'http-expired', 'http-steer', 'ws', 'ws-r
       expect(JSON.stringify(requests[0]?.input)).not.toMatch(
         /input_audio|input_video_reference|data:/
       );
-      if (mode === 'http-expired') {
+      if (mode === 'http-hook') {
+        expect(result.status).toBe('failed');
+        expect(requests).toHaveLength(3);
+        return;
+      }
+      if (mixed) {
+        expect(result).toMatchObject({ status: 'completed' });
+        expect(requests[3]?.previous_response_id).toBe('r3');
+        expect((requests[3]?.input as { call_id: string }[]).map((x) => x.call_id)).toEqual([
+          'call-3',
+          'load',
+          'discover'
+        ]);
+        expect(requests).toHaveLength(5);
+        expect(requests[4]).toMatchObject({
+          previous_response_id: 'r4',
+          input: [{ call_id: 'call-4', type: 'video_read_call_output' }]
+        });
+        expect(JSON.stringify(requests.slice(3))).not.toMatch(/DeferredSkillBody|mcp_discovery/);
+        expect((await session.run({ prompt: 'next' }).result()).status).toBe('completed');
+        const next = JSON.stringify(requests.at(-1)?.input);
+        expect(next.match(/DeferredSkillBody/g)).toHaveLength(1);
+        expect(next).toContain('mcp_discovery');
+        return;
+      }
+      if (mode === 'http-expired' || mode === 'http-broken') {
         expect(result.status).toBe('failed');
         expect(requests).toHaveLength(4);
         expect(requests[3]).toMatchObject({

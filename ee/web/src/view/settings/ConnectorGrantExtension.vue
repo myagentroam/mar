@@ -43,6 +43,7 @@ interface Opening {
   refreshSequence: number;
   revokingGrantIds: Set<string>;
   instance: ConnectorInstance;
+  scriptCapability: boolean;
   grants: readonly Grant[];
   organizations: readonly OrganizationSummary[];
   users: readonly User[];
@@ -92,11 +93,12 @@ const rules: FormRules = {
 function query(instance: ConnectorInstance): string {
   return new URLSearchParams({ resourceType: 'CONNECTOR', connectorId: instance.id }).toString();
 }
-async function open(instance: ConnectorInstance): Promise<void> {
+async function open(instance: ConnectorInstance, scriptCapability = false): Promise<void> {
   const state = reactive<Opening>({
     refreshSequence: 0,
     revokingGrantIds: new Set<string>(),
     instance,
+    scriptCapability,
     grants: [],
     organizations: [],
     users: [],
@@ -226,6 +228,9 @@ defineExpose({ open });
     width="min(640px, calc(100vw - 32px))"
   >
     <p>{{ opening.instance.packageId }}</p>
+    <p v-if="opening.scriptCapability" class="mar-form-hint">
+      {{ translate('marAgentModels.connectorScriptCredentialRisk') }}
+    </p>
     <div v-mar-loading:region="opening.loading">
       <MarForm
         ref="form"

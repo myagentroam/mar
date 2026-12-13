@@ -1204,6 +1204,7 @@ export function createSessionExecutionFactory(ports: {
           const excludedContextInputs = new Set<string>();
           // Until a provider accepts an outputs-only batch, neither input nor maintenance can replace its prefix.
           let outputsOnly = false;
+          let discoveryBoundary = 0;
           const prepareRound = createExecutionRoundPreparer<
             {
               candidateRequest: ModelRequest;
@@ -1242,9 +1243,14 @@ export function createSessionExecutionFactory(ports: {
                     }
                   }),
             buildCandidate: async () => {
-              // A previous cell can finish after admission. Check this exact snapshot on every
-              // ordinary request, never during Compact (which intentionally has no catalog).
-              const skillLoads = sessionRuntime.pendingSkillContext();
+              // Keep the accepted discovery prefix across chained output submissions. New
+              // receipts remain in the journal for the next ordinary projection.
+              if (!outputsOnly) discoveryBoundary = messages.length;
+              // A previous cell can finish after admission. Validate new Skill loads only
+              // when the request can carry and acknowledge them.
+              const skillLoads = outputsOnly
+                ? new Map<string, string>()
+                : sessionRuntime.pendingSkillContext();
               const withdrawn = new Map<string, string>();
               for (const [key, content] of skillLoads) {
                 if (!stale(key)) continue;
@@ -1256,9 +1262,13 @@ export function createSessionExecutionFactory(ports: {
               const capturedDiscoveryRevision = discoveryRevision;
               const provider = coreExtensions.services.resolve(SESSION_CONTEXT_PROVIDER);
               const candidate = await prepareExecutionRoundRequest({
-                messages,
+                messages: outputsOnly
+                  ? messages.filter(
+                      (message, index) => index < discoveryBoundary || !message.mcpDiscovery
+                    )
+                  : messages,
                 skillLoads,
-                ...(provider?.requestContext
+                ...(!outputsOnly && provider?.requestContext
                   ? {
                       requestContext: async () =>
                         provider.requestContext!({
@@ -1322,7 +1332,7 @@ export function createSessionExecutionFactory(ports: {
               acknowledgeRequestContext,
               acknowledgeSkillContext
             }) => {
-              if (capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
+              if (!outputsOnly && capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
                 return { retry: true as const };
               resourceInput.observe(candidateRequest.messages);
               if (
@@ -1342,7 +1352,7 @@ export function createSessionExecutionFactory(ports: {
                 candidateRequest.messages
               );
               controller.signal.throwIfAborted();
-              if (capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
+              if (!outputsOnly && capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
                 return { retry: true as const };
               if (
                 acceptRequestContext?.((id) => {

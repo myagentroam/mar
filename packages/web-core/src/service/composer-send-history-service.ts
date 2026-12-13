@@ -1,3 +1,4 @@
+import type { NodeSummary } from '../model/node.js';
 import { createUuid } from '../util/uuid.js';
 
 const storageKey = 'mar.workbench.composer-send-history.v1';
@@ -108,6 +109,16 @@ function retainRecent(entries: readonly Entry[]): Entry[] {
     selected.add(entry);
   }
   return entries.filter((entry) => selected.has(entry));
+}
+
+/** Only server-confirmed personal ownership permits local send history. */
+export function canUseComposerSendHistory(
+  ownership: NodeSummary['ownership'],
+  userId: number | undefined
+): boolean {
+  return (
+    userId !== undefined && ownership?.ownerType === 'PERSONAL' && ownership.ownerUserId === userId
+  );
 }
 
 /** Owns a best-effort account cache. Panes share records but own independent browsing cursors.

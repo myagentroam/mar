@@ -126,6 +126,8 @@ export interface ModelRequest {
   onModelUsageFailure?: () => void;
   /** Shared local attempt accounting across Adapter retries and Runtime continuation. Never sent upstream. */
   retryState?: ModelRetryState;
+  /** The preceding tool batch forbids full replay even if the continuation cache is lost. */
+  outputsOnly?: boolean;
   system: string;
   systemBlocks?: readonly ModelTextBlock[];
   /** Retain the automatic cache boundary of an actual captured prefix, excluding a fork tail. */

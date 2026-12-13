@@ -139,7 +139,7 @@ async function writeCurrentServiceDefinition(output: string, configPath: string)
   const cachePath = browserCachePath(nodeDataDirectory(nodeConfig, configPath));
   const browser = spawnSync(
     process.execPath,
-    [resolve(import.meta.dirname, '../scripts/install-web-browser.mjs')],
+    [resolve(import.meta.dirname, '../scripts/install-web-browser.mjs'), '--browser-only'],
     { stdio: 'inherit', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: cachePath } }
   );
   if (browser.error || browser.signal || browser.status !== 0)

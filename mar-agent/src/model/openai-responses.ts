@@ -226,6 +226,16 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
         turn.restartProviderTurn();
         useContinuation = false;
       }
+      // A Hook can clear the cache and a retry can discard the provider turn. Neither
+      // releases the obligation to send only the ordered outputs of this batch.
+      if (
+        (request.outputsOnly || prepared.requiresContinuation) &&
+        (!useContinuation || !prepared.requiresContinuation)
+      )
+        throw new AgentError(
+          'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+          'Required tool continuation is unavailable.'
+        );
       const attemptRequest = useContinuation ? prepared.first : prepared.full;
       if (resetOutputTiming) yield { type: 'output.reset' };
       resetOutputTiming = false;

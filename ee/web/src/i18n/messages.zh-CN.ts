@@ -670,6 +670,8 @@ export const zhCN = {
     connectorClearSecret: modelManagementZhCN.marAgentModels.connectorClearSecret,
     connectorSaved: modelManagementZhCN.marAgentModels.connectorSaved,
     connectorRemoveConfirm: modelManagementZhCN.marAgentModels.connectorRemoveConfirm,
+    connectorScriptCredentialRisk:
+      '同一次执行中的其他命令也能获取脚本可用的原始凭据，包括 API 密钥和代理凭据。建议仅共享设有用量上限的专用凭据。',
     connectorGrants: modelManagementZhCN.marAgentModels.connectorGrants,
     connectorGrantCreated: modelManagementZhCN.marAgentModels.connectorGrantCreated,
     connectorOverrides: modelManagementZhCN.marAgentModels.connectorOverrides,

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createComposerSendHistory } from '../../src/service/composer-send-history-service.js';
+import {
+  canUseComposerSendHistory,
+  createComposerSendHistory
+} from '../../src/service/composer-send-history-service.js';
 
 const target = { nodeId: 'node', workspaceId: 'workspace', sessionId: 'session' };
 const month = 30 * 24 * 60 * 60 * 1000;
@@ -31,6 +34,17 @@ function fixture() {
 }
 
 describe('Composer send history', () => {
+  it('requires the current account to own the personal node', () => {
+    const personal = { ownerType: 'PERSONAL', ownerUserId: 7 } as const;
+    expect(canUseComposerSendHistory(personal, 7)).toBe(true);
+    expect(canUseComposerSendHistory(personal, 8)).toBe(false);
+    expect(canUseComposerSendHistory(personal, undefined)).toBe(false);
+    expect(canUseComposerSendHistory(undefined, 7)).toBe(false);
+    expect(
+      canUseComposerSendHistory({ ownerType: 'ORGANIZATION', ownerOrganizationId: 7 }, 7)
+    ).toBe(false);
+  });
+
   it('navigates only the requested session, without wrapping or restoring drafts', () => {
     const { history, send } = fixture();
     send('1', 'oldest');
