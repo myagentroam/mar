@@ -146,14 +146,14 @@ export async function analyzeSessionDirectory(
         (Number.isFinite(timestamp) &&
           timestamp >= timestampWindow.start &&
           timestamp < timestampWindow.end));
-    checkpointRecords?.push(record);
-    toolAnalysis.observe(record, selected);
     // Retain prefix pairing context, but do not let future events correct selected usage
     // or change its request ownership at or after the half-open window's upper bound.
     const atOrAfterWindowEnd = timestampWindow && timestamp >= timestampWindow.end;
     let adoptedSummarySequences;
     const executionKey = record.executionId ?? payload.executionId;
     if (!atOrAfterWindowEnd) {
+      checkpointRecords?.push(record);
+      toolAnalysis.observe(record, selected);
       usageCollector.observe(record, payload, selected);
       if (record.type === 'compact.prepared' && typeof payload.id === 'string') {
         preparedSequences.set(payload.id, record.sequence);
@@ -400,7 +400,12 @@ export function formatSessionAnalysis(report, { lastExecutions = 10, timelineLim
   lines.push(
     `Code Mode: ${report.codeMode.cellCount} cells | ${report.codeMode.nestedCallCount} nested calls | ${report.codeMode.multiToolCellCount} multi-tool | ${report.codeMode.concurrentCellCount} concurrent | ${report.codeMode.waitCallCount} waits`
   );
+  const { heredoc: h, state, backgroundProcesses: bg, terminalStatus: status } = report.codeMode;
   lines.push(
+    `Heredoc: ${h.cellCount}/${h.sourceCellCount} source cells | ${h.blockCount} blocks | ${h.parseFailureCount} parse failures | ${h.syntaxErrorCount} JS preflight errors | in heredoc cells: ${h.multilineExec.withHeredoc}/${h.multilineExec.total} multiline commands, ${h.patch.withHeredoc}/${h.patch.total} patches`,
+    `Selected cell outcomes: ${status.completed ?? 0} completed | ${report.failures.failedCellCount} failed | ${status.cancelled ?? 0} cancelled | ${status.unknown ?? 0} unknown`,
+    `State: ${state.peakKeys} peak keys | ${state.finalKeys} final | updates: ${state.updateCount} | deletes: ${state.deleteCount} (functions: ${state.functionDeleteCount}) | evictions: ${state.evictionCount} (functions: ${state.functionEvictionCount})`,
+    `Background exec: ${bg.started} returned running | ${bg.waited} followed up | ${bg.terminal} terminal results | ${bg.withoutWait} with no wait observed`,
     `Observations: ${report.codeMode.observations.tool_result ?? 0} tool results | ${report.codeMode.observations.value ?? 0} values | ${report.codeMode.unobservedCompletedCallCount} unobserved completed calls`
   );
   lines.push(

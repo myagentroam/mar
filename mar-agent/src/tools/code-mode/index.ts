@@ -50,7 +50,7 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
 
-Prefer Code Mode heredocs for multiline commands, embedded scripts, patches and escape-heavy text. Write backticks, backslashes, quotes and \${...} directly in the body. No JavaScript escaping or placeholders are needed.
+Use Code Mode heredocs for multiline commands, embedded scripts, patches and escape-heavy text. Write backticks, backslashes, quotes and \${...} directly in the body without JavaScript escaping or placeholders. Use template literals when JavaScript interpolation is needed.
 
 Use <<'TAG' as a string expression, including in helper arguments. End with the same tag alone, unindented, on a line that does not occur in the body. The final newline is preserved.
 
@@ -62,6 +62,14 @@ HDOC_SH
 
 await tools.exec({command: cmd});
 // ...
+
+await tools.apply_patch(<<'HDOC_PATCH'
+*** Begin Patch
+*** Add File: example.md
++Run \`npm test\` before \${action}.
+*** End Patch
+HDOC_PATCH
+);
 
 Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.

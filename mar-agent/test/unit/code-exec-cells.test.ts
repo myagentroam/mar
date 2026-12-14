@@ -80,6 +80,25 @@ describe('Code Exec heredocs', () => {
     );
   });
 
+  it('runs the patch example from the tool description with literal backticks and interpolation', async () => {
+    const host = await fixture();
+    const ctx = context();
+    ctx.codeMode = {
+      tools: [applyPatchToolDefinition],
+      invoke: (call, signal) => host.executeTool(call, { ...ctx, signal })
+    };
+    const description = codeModeToolDefinition.description;
+    expect(description).toContain('Use Code Mode heredocs');
+    const patch = description.match(
+      /^await tools[.]apply_patch[(]<<'HDOC_PATCH'[\s\S]*?^HDOC_PATCH\n[)];/mu
+    );
+    expect(patch).not.toBeNull();
+    await host.executeTool({ name: 'code_exec', arguments: patch![0] }, ctx);
+    expect(await readFile(join(roots[0]!, 'workspace', 'example.md'), 'utf8')).toContain(
+      'Run `npm test` before ${action}.'
+    );
+  });
+
   it('preserves multiple literal blocks, exact delimiters and the submitted source across a wait', async () => {
     const host = await fixture();
     const pre = 'import json\r\n\r\n';
