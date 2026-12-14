@@ -1192,7 +1192,7 @@ onBeforeUnmount(() => {
                 <MarDropdownItem
                   @click="setConversationPinned(conversation, conversation.pinnedAt === null)"
                 >
-                  <MarIcon name="pin" />
+                  <MarIcon :name="conversation.pinnedAt === null ? 'pin' : 'pin-off'" />
                   {{
                     translate(
                       conversation.pinnedAt === null

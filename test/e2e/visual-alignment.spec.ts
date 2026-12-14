@@ -1256,7 +1256,9 @@ test('Workspace Tab context menu fits its short commands without an anchor arrow
   const tab = page.getByRole('tab', { name: 'Workspace one', exact: true });
   await tab.click({ button: 'right' });
   const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem', { name: '取消固定' })).toBeVisible();
+  const unpin = menu.getByRole('menuitem', { name: '取消固定', exact: true });
+  await expect(unpin).toBeVisible();
+  await expect(unpin.locator('[data-mar-icon="pin-off"]')).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: '关闭' })).toBeDisabled();
   await expect(menu).not.toHaveAttribute('data-arrow');
   const { width, rootFontSize, rowsFit } = await menu.evaluate((element) => {
@@ -1273,6 +1275,15 @@ test('Workspace Tab context menu fits its short commands without an anchor arrow
   expect(width).toBeLessThan(10 * rootFontSize);
   expect(rowsFit).toBe(true);
   await menu.screenshot({ path: testInfo.outputPath('workspace-tab-context-menu.png') });
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+
+  const ordinary = page.getByRole('tab', { name: 'Workspace three', exact: true });
+  await ordinary.scrollIntoViewIfNeeded();
+  await expect(ordinary).toBeInViewport({ ratio: 0.99 });
+  await ordinary.click({ button: 'right' });
+  const pin = menu.getByRole('menuitem', { name: '固定', exact: true });
+  await expect(pin.locator('[data-mar-icon="pin"]')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
 });

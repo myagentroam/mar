@@ -575,7 +575,7 @@ function activate(tab: WorkspaceTab): void {
       <template #dropdown>
         <MarDropdownMenu :aria-label="tabs[contextTabIndex]?.label">
           <MarDropdownItem command="pin">
-            <MarIcon name="pin" />{{
+            <MarIcon :name="contextTabPinned ? 'pin-off' : 'pin'" />{{
               translate(contextTabPinned ? 'workspaceTabs.unpin' : 'workspaceTabs.pin')
             }}
           </MarDropdownItem>

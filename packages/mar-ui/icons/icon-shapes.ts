@@ -21,9 +21,6 @@ export const iconShapes = {
     '<rect x="3.5" y="4.75" width="17" height="11.75" rx="2.6"/><path d="M12 16.5v3.75m-3.75 0h7.5"/><path d="M8.25 7.3v4.7l1.45-1.35 1 1.75 1.05-.6-1-1.8 1.7-.4Z" stroke-width="1"/>',
   node: '<rect x="3.5" y="4.75" width="17" height="11.75" rx="2.6"/><path d="M12 16.5v3.75m-3.75 0h7.5"/>',
   conversation:
-    '<path d="M8.25 4.75h7.5a4.75 4.75 0 0 1 4.75 4.75v3.25a4.75 4.75 0 0 1-4.75 4.75H9.5L5.25 20v-3.65A4.75 4.75 0 0 1 3.5 12.75V9.5a4.75 4.75 0 0 1 4.75-4.75Z"/><circle cx="8" cy="11" r="1.06" fill="currentColor" stroke="none"/><circle cx="12" cy="11" r="1.06" fill="currentColor" stroke="none"/><circle cx="16" cy="11" r="1.06" fill="currentColor" stroke="none"/>',
-  // The mode entry uses message lines rather than the generic conversation glyph's typing dots.
-  'conversation-mode':
     '<path d="M8.35 4.25h7.3c3.18 0 5.1 1.92 5.1 5.1v3.05c0 3.18-1.92 5.1-5.1 5.1h-5.4L5.6 20.15v-3.36c-1.55-.72-2.35-2.2-2.35-4.39V9.35c0-3.18 1.92-5.1 5.1-5.1Z"/><path d="M8.05 9.4h7.9m-7.9 3.65h5"/>',
   administration:
     '<rect x="3.9" y="3.9" width="16.2" height="16.2" rx="2.9"/><path d="M7.9 8.8h8.3m-8.4 6.4h8.3"/><circle cx="8" cy="8.8" r="1.55" fill="currentColor" stroke="none"/><circle cx="16" cy="15.2" r="1.55" fill="currentColor" stroke="none"/>',
@@ -39,8 +36,6 @@ export const iconShapes = {
     '<path d="M3.15 11.75 6.6 5.3A2.5 2.5 0 0 1 8.8 4h6.4a2.5 2.5 0 0 1 2.2 1.3l3.45 6.45v5.5a2.75 2.75 0 0 1-2.75 2.75H5.9a2.75 2.75 0 0 1-2.75-2.75ZM3.2 11.75h4.25l1.6 2.15a1.8 1.8 0 0 0 1.45.72h3a1.8 1.8 0 0 0 1.45-.72l1.6-2.15h4.25"/>',
   'recent-sessions':
     '<path d="M18.3 8.25V6.1A2.7 2.7 0 0 0 15.6 3.4H5.4a2.7 2.7 0 0 0-2.7 2.7v6.4a2.7 2.7 0 0 0 2.7 2.7h.7"/><path d="M6.55 5.85h5.5" stroke-width="1.4"/><rect x="6.1" y="8.25" width="15.15" height="12.35" rx="2.65"/><path d="M10.55 12.6h6.35m-6.35 4.15h4.1"/>',
-  'session-list':
-    '<path d="M4.25 5.75h1.5m-1.5 6.25h1.5m-1.5 6.25h1.5M10 5.75h9.75M10 12h9.75M10 18.25h9.75"/>',
   notification:
     '<path d="M6.6 9.6a5.4 5.4 0 0 1 10.8 0v3.65l1.85 2.8a.7.7 0 0 1-.59 1.1H5.34a.7.7 0 0 1-.59-1.1l1.85-2.8V9.6ZM10 20.3h4"/>',
   menu: '<path d="M4.5 6.5h15m-15 5.5h15m-15 5.5h15"/>',
@@ -123,7 +118,7 @@ export const iconShapes = {
     '<path d="M12 3.35l2.7 5.53 6.1.88-4.4 4.28 1.04 6.07L12 17.25l-5.44 2.86 1.04-6.07-4.4-4.28 6.1-.88L12 3.35Z" fill="currentColor" stroke-width="1.2"/>',
   pin: '<path d="M8.8 4.75A1.65 1.65 0 0 1 10.45 3.1h3.1a1.65 1.65 0 0 1 1.65 1.65l-.65 4.05 2.65 3.1a1.6 1.6 0 0 1-1.2 2.65H8a1.6 1.6 0 0 1-1.2-2.65l2.65-3.1-.65-4.05ZM12 14.55v6.65" transform="translate(-.4 .35) rotate(45 12 12)"/>',
   'pin-off':
-    '<path d="M9.3 7.85l-.5-3.1a1.65 1.65 0 0 1 1.65-1.65h3.1a1.65 1.65 0 0 1 1.65 1.65l-.5 3.1m2.5 4.05a1.6 1.6 0 0 1-1.2 2.65H8a1.6 1.6 0 0 1-1.2-2.65M12 14.55v6.65" transform="translate(-.4 .35) rotate(45 12 12)"/><path d="m7.22 4.85 11.88 11.88"/>',
+    '<path d="M9.15 7 8.8 4.75A1.65 1.65 0 0 1 10.45 3.1h3.1a1.65 1.65 0 0 1 1.65 1.65L14.85 7M17.55 12.8A1.6 1.6 0 0 1 16 14.55H8a1.6 1.6 0 0 1-1.55-1.75M12 14.55v6.65" transform="translate(-.4 .35) rotate(45 12 12)"/><path d="M5.65 3.65l14.5 14.5"/>',
   clock: '<circle cx="12" cy="12" r="8.75"/><path d="M12 7.35v4.8l3.35 1.9"/>',
   share:
     '<path d="m8.45 10.65 7.15-4.1m-7.15 6.8 7.15 4.1"/><circle cx="6.25" cy="12" r="2.45"/><circle cx="17.75" cy="5.3" r="2.45"/><circle cx="17.75" cy="18.7" r="2.45"/>',
@@ -167,7 +162,7 @@ export const iconShapes = {
   branch:
     '<path d="M6.75 7.4v9.2m0-2.5h4.35a6.15 6.15 0 0 0 6.15-6.15V7.4"/><circle cx="6.75" cy="5.25" r="2.15"/><circle cx="6.75" cy="18.75" r="2.15"/><circle cx="17.25" cy="5.25" r="2.15"/>',
   success: '<circle cx="12" cy="12" r="8.75"/><path d="m7.65 12 2.9 2.9 5.8-5.8"/>',
-  error: '<circle cx="12" cy="12" r="8.75"/><path d="m9.15 9.15 5.7 5.7m0-5.7-5.7 5.7"/>',
+  'circle-x': '<circle cx="12" cy="12" r="8.75"/><path d="m9.15 9.15 5.7 5.7m0-5.7-5.7 5.7"/>',
   warning:
     '<path d="M10.2 4.8a2.05 2.05 0 0 1 3.6 0l6.9 11.85a2 2 0 0 1-1.73 3H5.03a2 2 0 0 1-1.73-3L10.2 4.8ZM12 9.15v3.85"/><circle cx="12" cy="16.25" r="1.14" fill="currentColor" stroke="none"/>',
   'loading-action':
@@ -188,13 +183,10 @@ export const iconShapes = {
   fit: '<rect x="7.35" y="7.35" width="9.3" height="9.3" rx="1.4"/><path d="M7.9 3.75H3.75V7.9m12.35-4.15h4.15V7.9m0 8.2v4.15H16.1m-8.2 0H3.75V16.1"/>',
   split:
     '<rect x="3.5" y="4.5" width="17" height="15" rx="2.75"/><path d="M12 4.5v15M6.9 9.3h1.9m-1.9 4.2h1.9m6.4-2.8h1.9m-1.9 4.2h1.9"/>',
-  'clear-input': '<circle cx="12" cy="12" r="8.75"/><path d="m9.15 9.15 5.7 5.7m0-5.7-5.7 5.7"/>',
   empty:
     '<path d="M3.8 10.25 6.4 5.8A2 2 0 0 1 8.15 4.8h7.7a2 2 0 0 1 1.75 1l2.6 4.45v7.45a2.5 2.5 0 0 1-2.5 2.5H6.3a2.5 2.5 0 0 1-2.5-2.5v-7.45Zm0 0h4.3l1.55 3.35h4.7l1.55-3.35h4.3"/>',
   'source-code': '<path d="m8 6.5-4.65 5.5L8 17.5m8-11 4.65 5.5L16 17.5m-2.1-13-3.8 15"/>',
   tag: '<path d="M4.2 6.25a2.05 2.05 0 0 1 2.05-2.05h4.7a2.05 2.05 0 0 1 1.45.6l7 7a2 2 0 0 1 0 2.83l-4.77 4.77a2 2 0 0 1-2.83 0l-7-7a2.05 2.05 0 0 1-.6-1.45v-4.7Z"/><circle cx="8.18" cy="8.18" r="1.24" fill="currentColor" stroke="none"/>',
-  symbols:
-    '<path d="M9.1 5.75h10.65M9.1 12h10.65M9.1 18.25h7.4"/><rect x="3.37" y="4.47" width="2.56" height="2.56" rx="0.52" fill="currentColor" stroke="none"/><rect x="3.37" y="10.72" width="2.56" height="2.56" rx="0.52" fill="currentColor" stroke="none"/><rect x="3.37" y="16.97" width="2.56" height="2.56" rx="0.52" fill="currentColor" stroke="none"/>',
   user: '<circle cx="12" cy="7.5" r="3.35"/><path d="M4.7 19.8v-1.25a4.95 4.95 0 0 1 4.95-4.95h4.7a4.95 4.95 0 0 1 4.95 4.95v1.25"/>',
   users:
     '<circle cx="9.1" cy="7.5" r="3.25"/><path d="M3.75 19.85v-1.75a4.5 4.5 0 0 1 4.5-4.5h1.7a4.5 4.5 0 0 1 4.5 4.5v1.75m1.25-15.5a3.25 3.25 0 0 1 0 6.3m2.15 3.2a4.35 4.35 0 0 1 2.4 3.9v2.1"/>',
@@ -221,9 +213,14 @@ export const iconShapes = {
     '<rect x="3.5" y="4.5" width="17" height="15" rx="2.75"/><path d="M3.5 8.75h17M12 14.9v1.8"/><circle cx="12" cy="11.95" r="1.03" fill="currentColor" stroke="none"/>'
 } as const;
 
-export type MarIconName = keyof typeof iconShapes;
+export type MarIconName = keyof typeof iconShapes | 'error' | 'clear-input';
+
+/** Keep control roles distinct while registering their shared geometry only once. */
+export function marIconShape(name: MarIconName): string {
+  return iconShapes[name === 'error' || name === 'clear-input' ? 'circle-x' : name];
+}
 
 /** Only trusted UI code supplies names; no user SVG is accepted. */
 export function marIconSvg(name: MarIconName): string {
-  return `<svg class="mar-icon" data-mar-icon="${name}" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${iconShapes[name]}</svg>`;
+  return `<svg class="mar-icon" data-mar-icon="${name}" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${marIconShape(name)}</svg>`;
 }

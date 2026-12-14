@@ -1173,7 +1173,7 @@ for (const width of [390, 1280]) {
       );
       const rail = page.locator('.activity-rail');
       const chat = rail.getByRole('button', { name: 'Conversations', exact: true });
-      const icon = chat.locator('svg[data-mar-icon="conversation-mode"]');
+      const icon = chat.locator('svg[data-mar-icon="conversation"]');
       await expect(chat).toHaveAttribute('aria-current', 'page');
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute('aria-hidden', 'true');

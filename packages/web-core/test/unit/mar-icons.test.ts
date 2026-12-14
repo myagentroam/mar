@@ -7,7 +7,7 @@ import { marIcon } from '@myagentroam/mar-ui/icons';
 import ConversationRecordIcon from '../../src/view/conversation/ConversationRecordIcon.vue';
 
 describe('shared MAR icons', () => {
-  it.each(Object.keys(iconShapes) as MarIconName[])(
+  it.each(Object.keys(iconShapes) as (keyof typeof iconShapes)[])(
     'renders %s without an EL wrapper or fixed color',
     async (name) => {
       const html = await renderToString(createSSRApp(MarIcon, { name, size: 16 }));
@@ -24,6 +24,17 @@ describe('shared MAR icons', () => {
       expect(marIconSvg(name)).toContain(iconShapes[name]);
     }
   );
+
+  it('registers each shape once and shares the circled cross across control roles', async () => {
+    const shapes = Object.values(iconShapes);
+    expect(new Set(shapes).size).toBe(shapes.length);
+    for (const name of ['error', 'clear-input'] as const) {
+      const html = await renderToString(createSSRApp(MarIcon, { name }));
+      expect(html).toContain(`data-mar-icon="${name}"`);
+      expect(html).toContain(iconShapes['circle-x']);
+      expect(marIconSvg(name)).toContain(iconShapes['circle-x']);
+    }
+  });
 
   it('reuses stable prop adapters without multiplying loading animation', async () => {
     expect(marIcon('search')).toBe(marIcon('search'));

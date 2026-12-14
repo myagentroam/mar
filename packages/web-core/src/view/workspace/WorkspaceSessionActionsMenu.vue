@@ -55,7 +55,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
             :disabled="mutating || hasUpcomingAutomation"
             @click="emit('pin', false)"
           >
-            <MarIcon name="pin" />{{ translate('generated.workspaceSessionList.unpin') }}
+            <MarIcon name="pin-off" />{{ translate('generated.workspaceSessionList.unpin') }}
           </MarDropdownItem>
           <MarDropdownItem
             :disabled="mutating || !canMove(listContext.sessions, 'up')"

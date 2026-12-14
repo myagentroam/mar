@@ -820,6 +820,7 @@ for (const { theme, width } of [
         name: 'Unpin',
         exact: true
       });
+      await expect(unpin.locator('[data-mar-icon="pin-off"]')).toBeVisible();
       if (canUnpin) await expect(unpin).toBeEnabled();
       else await expect(unpin).toBeDisabled();
       await page.keyboard.press('Escape');
@@ -1037,7 +1038,9 @@ for (const [theme, width] of [
       const menu = page.getByRole('menu');
       try {
         await idle.click({ button: 'right' });
-        await menu.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
+        const unpin = menu.getByRole('menuitem', { name: 'Unpin', exact: true });
+        await expect(unpin.locator('[data-mar-icon="pin-off"]')).toBeVisible();
+        await unpin.click();
         await selected.hover();
         const more = list.getByRole('button', { name: /more.*Current conversation/i });
         await expect(more).toBeDisabled();

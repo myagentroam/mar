@@ -112,7 +112,7 @@ const asideLabel = computed(() =>
         :aria-label="translate('generated.conversationHeader.openSessionList')"
         @click="emit('openSurface', 'sessions')"
       >
-        <MarIcon name="session-list" />
+        <MarIcon name="queue" />
       </button>
       <button
         v-if="showWorkspaceNavigation && currentHistorySearchReady"

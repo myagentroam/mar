@@ -1237,7 +1237,7 @@ defineExpose({
           :aria-label="translate('fileEditor.symbols')"
           @click="symbolsOpen ? closeSymbols() : openSymbols()"
         >
-          <MarIcon name="symbols" />
+          <MarIcon name="queue" />
         </MarButton>
         <MarButton
           class="file-toolbar-control"
@@ -1376,7 +1376,7 @@ defineExpose({
       <MarDropdownItem
         v-if="codeEditorEnabled"
         data-file-symbol-toggle
-        icon="symbols"
+        icon="queue"
         @click="symbolsOpen ? closeSymbols() : openSymbols()"
       >
         {{ translate('fileEditor.symbols') }}

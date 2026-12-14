@@ -1,6 +1,6 @@
 import './icon.css';
 import { defineComponent, h, markRaw, type Component, type PropType } from 'vue';
-import { iconShapes, type MarIconName } from './icon-shapes.js';
+import { marIconShape, type MarIconName } from './icon-shapes.js';
 
 /** Pure SVG renderer shared by templates and service-created controls. */
 export const MarIconGraphic = defineComponent({
@@ -24,7 +24,7 @@ export const MarIconGraphic = defineComponent({
       'stroke-linejoin': 'round',
       'aria-hidden': 'true',
       focusable: 'false',
-      innerHTML: iconShapes[props.name]
+      innerHTML: marIconShape(props.name)
     })
 });
 
