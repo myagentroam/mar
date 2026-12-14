@@ -29,6 +29,8 @@ import { whiteboardOperationPresentation } from '../../orchestration/whiteboard/
 
 export interface MarAgentNormalizedItem {
   readonly itemId: string;
+  /** A later cell wait may complete an item already present in an earlier Catalog turn. */
+  readonly sourceTurnId?: string;
   readonly kind:
     | 'user_message'
     | 'assistant_message'
@@ -159,22 +161,11 @@ type CodeModeToolResult = {
     readonly input: unknown;
   };
   readonly outcome: 'completed' | 'failed';
-  readonly result: {
+  readonly result?: {
     readonly content: string;
     readonly data?: unknown;
     readonly truncated?: boolean;
   };
-};
-
-type ApplyPatchObservationData = {
-  files: {
-    path: string;
-    targetPath?: string;
-    operation: 'added' | 'modified' | 'deleted' | 'moved';
-    addedLines: number;
-    deletedLines: number;
-  }[];
-  totals: { files: number; addedLines: number; deletedLines: number };
 };
 
 type SubagentObservationData = Record<string, unknown> & {
@@ -192,6 +183,7 @@ type EventMetadata = {
   turnId?: string;
 };
 
+/** Owns MAR tool lifecycles and stable item identities for both live events and Catalog replay. */
 export class MarAgentConversationNormalizer {
   input(entry: Extract<import('@myagentroam/agent').AgentSessionHistoryEntry, { kind: 'user' }>) {
     return {
@@ -326,34 +318,41 @@ export class MarAgentConversationNormalizer {
         return event.type === 'tool.failed'
           ? withPermissionStop([], permissionStopForToolEvent(event))
           : [];
-      if (
-        event.parentCallId !== undefined &&
-        (event.toolName === 'exec' || event.toolName === 'exec_wait')
-      ) {
-        if (event.type === 'tool.started') this.#trackCodeModeOutputCall(event);
-        else this.#finishCodeModeOutputCall(event.callId, event.parentCallId);
-        return [];
+      if (event.parentCallId !== undefined) {
+        if (event.toolName === 'exec' || event.toolName === 'exec_wait') {
+          if (event.type === 'tool.started') this.#trackCodeModeOutputCall(event);
+          else this.#finishCodeModeOutputCall(event.callId, event.parentCallId);
+          return [];
+        }
+        if (agentOperationAction(event.toolName) !== undefined)
+          this.#codeModeSourceCallIds.add(event.callId);
+        else if (
+          event.toolName !== 'apply_patch' &&
+          event.toolName !== 'read' &&
+          event.toolName !== 'web_search' &&
+          event.toolName !== 'web_fetch' &&
+          event.toolName !== 'skill_load' &&
+          event.toolName !== 'connector_load' &&
+          event.toolName !== 'whiteboard' &&
+          !isImageGenerationTool(event.toolName)
+        )
+          return [];
       }
-      // Public collaboration calls, read/web calls, skill loads and artifacts use native events.
-      if (
-        event.parentCallId !== undefined &&
-        event.toolName !== 'read' &&
-        event.toolName !== 'web_search' &&
-        event.toolName !== 'web_fetch' &&
-        event.toolName !== 'skill_load' &&
-        event.toolName !== 'connector_load' &&
-        event.toolName !== 'whiteboard' &&
-        agentOperationAction(event.toolName) === undefined &&
-        !isImageGenerationTool(event.toolName)
-      ) {
-        this.#finishCodeModeOutputCall(event.callId, event.parentCallId);
-        return [];
-      }
-      if (event.parentCallId !== undefined && agentOperationAction(event.toolName) !== undefined)
-        this.#codeModeSourceCallIds.add(event.callId);
       if (event.type === 'tool.started') return this.#toolStarted(event);
       this.#finishToolCall(event);
       const permissionStop = permissionStopForToolEvent(event);
+      if (event.toolName === 'apply_patch') {
+        const state = this.#tools.get(event.callId);
+        const changes = patchChanges(event.data, event.resultExtensions);
+        if (state?.structured || changes !== undefined) {
+          // A retained cell can outlive the event stream. Only a projected terminal result
+          // supersedes the same call in a later code_exec_wait snapshot.
+          if (event.parentCallId !== undefined) this.#codeModeSourceCallIds.add(event.callId);
+          const id = state?.itemId ?? itemId('tool', event.callId);
+          const status = event.type === 'tool.completed' ? 'COMPLETED' : 'FAILED';
+          return withPermissionStop([fileChangeItem(id, status, changes ?? [])], permissionStop);
+        }
+      }
       const outerItems =
         event.type === 'tool.completed' ? this.#toolCompleted(event) : this.#toolFailed(event);
       return [
@@ -1018,19 +1017,6 @@ export class MarAgentConversationNormalizer {
         return [commandItem(command, 'COMPLETED')];
       }
     }
-    if (
-      event.toolName === 'apply_patch' &&
-      (state?.structured === true ||
-        Array.isArray(record(event.data)?.files) ||
-        parseToolResultExtensions(event.resultExtensions) !== undefined)
-    )
-      return [
-        fileChangeItem(
-          state?.itemId ?? itemId('tool', event.callId),
-          'COMPLETED',
-          patchChanges(event.data, event.resultExtensions)
-        )
-      ];
     const generatedImages = imageArtifacts(event);
     const controlTool = isMarAgentControlTool(event.toolName);
     const controlOutput = controlTool
@@ -1097,14 +1083,6 @@ export class MarAgentConversationNormalizer {
         return [commandItem(command, 'FAILED')];
       }
     }
-    if (event.toolName === 'apply_patch' && state?.structured === true)
-      return [
-        fileChangeItem(
-          state?.itemId ?? itemId('tool', event.callId),
-          'FAILED',
-          patchChanges(event.data, event.resultExtensions)
-        )
-      ];
     return [
       genericToolItem(
         state?.itemId ?? itemId('tool', event.callId),
@@ -1139,26 +1117,29 @@ export class MarAgentConversationNormalizer {
       )
         continue;
 
-      const { toolName, input } = observation.source;
+      const { toolName, input, callId } = observation.source;
       let projected: readonly MarAgentNormalizedItem[] = [];
       if (toolName === 'apply_patch') {
         if (
           (typeof input !== 'string' && record(input) === undefined) ||
-          !isApplyPatchObservationData(observation.result.data)
+          (observation.result && !isApplyPatchObservationData(observation.result.data))
         )
           continue;
-        projected = this.#normalizeObservedToolResult(event, observation, observation.result.data);
-        if (observation.outcome === 'failed')
-          projected = projected.map((item) =>
-            item.kind === 'file_change' ? { ...item, status: 'FAILED' } : item
-          );
+        // A ledger settles the original patch; synthesizing a new start would lose its turn.
+        const state = this.#tools.get(callId);
+        if (state) state.active = false;
+        const changes = patchChanges(observation.result?.data, observation.resultExtensions);
+        const status = observation.outcome === 'failed' ? 'FAILED' : 'COMPLETED';
+        projected = [
+          {
+            ...fileChangeItem(state?.itemId ?? itemId('tool', callId), status, changes ?? []),
+            ...(state?.turnId && state.turnId !== event.turnId
+              ? { sourceTurnId: state.turnId }
+              : {})
+          }
+        ];
       } else if (marAgentSubagentOperation(toolName) !== undefined) {
-        if (
-          !isSubagentToolInput(toolName, input) ||
-          !isSubagentObservationData(observation.result.data, input)
-        )
-          continue;
-        projected = this.#normalizeObservedToolResult(event, observation, observation.result.data);
+        projected = this.#normalizeObservedSubagent(event, observation);
       }
 
       if (projected.length === 0) continue;
@@ -1170,12 +1151,18 @@ export class MarAgentConversationNormalizer {
     return items;
   }
 
-  #normalizeObservedToolResult(
+  #normalizeObservedSubagent(
     event: AgentEvent,
-    observation: CodeModeToolResult,
-    data: ApplyPatchObservationData | SubagentObservationData
+    observation: CodeModeToolResult
   ): readonly MarAgentNormalizedItem[] {
     const { callId, toolName, input } = observation.source;
+    const { result } = observation;
+    if (
+      !result ||
+      !isSubagentToolInput(toolName, input) ||
+      !isSubagentObservationData(result.data, input)
+    )
+      return [];
     const resultId = observation.id ?? 'call-' + callId;
     this.normalize({
       ...eventMetadata(event, resultId + ':started'),
@@ -1189,14 +1176,9 @@ export class MarAgentConversationNormalizer {
       type: 'tool.completed',
       toolName,
       callId,
-      summary: observation.result.content,
-      ...(parseToolResultExtensions(observation.resultExtensions)
-        ? { resultExtensions: parseToolResultExtensions(observation.resultExtensions)! }
-        : {}),
-      ...(observation.result.truncated === undefined
-        ? {}
-        : { truncated: observation.result.truncated }),
-      data
+      summary: result.content,
+      ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
+      data: result.data
     });
   }
 
@@ -1258,9 +1240,8 @@ function codeModeToolResults(event: AgentEvent): CodeModeToolResult[] {
 
 function codeModeCallResults(value: unknown): CodeModeToolResult[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
+  return value.flatMap<CodeModeToolResult>((entry) => {
     const call = record(entry);
-    const result = record(call?.result);
     if (
       call === undefined ||
       typeof call.callId !== 'string' ||
@@ -1268,7 +1249,19 @@ function codeModeCallResults(value: unknown): CodeModeToolResult[] {
       typeof call.toolName !== 'string' ||
       !isPersonalizedToolName(call.toolName) ||
       !('input' in call) ||
-      (call.status !== 'completed' && call.status !== 'failed') ||
+      (call.status !== 'completed' && call.status !== 'failed')
+    )
+      return [];
+    const source = { callId: call.callId, toolName: call.toolName, input: call.input };
+    // SDK failures carry error and optional file evidence, not a successful tool result.
+    if (call.toolName === 'apply_patch' && call.status === 'failed' && call.result === undefined) {
+      const error = record(call.error);
+      if (typeof error?.code !== 'string' || !error.code || typeof error.message !== 'string')
+        return [];
+      return [{ source, outcome: 'failed', resultExtensions: call.resultExtensions }];
+    }
+    const result = record(call.result);
+    if (
       result === undefined ||
       typeof result.content !== 'string' ||
       ('truncated' in result && typeof result.truncated !== 'boolean')
@@ -1276,7 +1269,7 @@ function codeModeCallResults(value: unknown): CodeModeToolResult[] {
       return [];
     return [
       {
-        source: { callId: call.callId, toolName: call.toolName, input: call.input },
+        source,
         outcome: call.status,
         resultExtensions: call.resultExtensions,
         result: {
@@ -1331,7 +1324,7 @@ function isPersonalizedToolName(toolName: string): boolean {
   return toolName === 'apply_patch' || marAgentSubagentOperation(toolName) !== undefined;
 }
 
-function isApplyPatchObservationData(value: unknown): value is ApplyPatchObservationData {
+function isApplyPatchObservationData(value: unknown): boolean {
   const data = record(value);
   const totals = record(data?.totals);
   return (
@@ -2065,11 +2058,9 @@ function fileChangeItem(
   return { itemId: id, kind: 'file_change', status, payload: { changes }, merge: true };
 }
 
-function patchChanges(value: unknown, extensions?: unknown): Record<string, unknown>[] {
-  const evidence = (parseToolResultExtensions(extensions) ?? []).flatMap(
-    (extension) => extension.entries
-  );
-  if (evidence.length)
+function patchChanges(value: unknown, extensions?: unknown): Record<string, unknown>[] | undefined {
+  const evidence = parseToolResultExtensions(extensions)?.flatMap((extension) => extension.entries);
+  if (evidence?.length)
     return evidence.map((entry) => ({
       path: entry.path,
       change: entry.change.toUpperCase(),
@@ -2085,7 +2076,7 @@ function patchChanges(value: unknown, extensions?: unknown): Record<string, unkn
             }
     }));
   const files = record(value)?.files;
-  if (!Array.isArray(files)) return [];
+  if (!Array.isArray(files)) return evidence === undefined ? undefined : [];
   return files.flatMap((entry) => {
     const file = record(entry);
     if (typeof file?.path !== 'string') return [];

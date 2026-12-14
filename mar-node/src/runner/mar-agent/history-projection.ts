@@ -176,15 +176,16 @@ export function projectMarAgentHistory(
       if (event.type !== 'execution.failed') continue;
     }
     for (const projected of normalizer.normalize(event)) {
+      const owner = projected.sourceTurnId ? turns.get(projected.sourceTurnId)! : turn;
       const attachments =
         projected.generatedImages === undefined
           ? []
           : (options.registerGeneratedImages?.(event.sessionId, projected.generatedImages) ?? []);
       replace(
-        turn,
+        owner,
         historyItem(
           session,
-          turn,
+          owner,
           projected.itemId,
           projected.kind,
           projected.status,
