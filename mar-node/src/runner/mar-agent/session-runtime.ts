@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { access, constants } from 'node:fs/promises';
+import { localPathCommands, bundledCommandPath, commandVersions } from '../../bundled-commands.js';
 import { LocalAgentHost } from '@myagentroam/agent/host';
 import {
   SESSION_CONTEXT_PROVIDER,
@@ -18,13 +18,8 @@ import {
   marAgentRuntimeCompactConfigurationSchema,
   type MarAgentRuntimeModelConfiguration
 } from '@myagentroam/protocol';
-import { nodeExecutionEnvironment } from '../../node-execution-environment.js';
+import { nodeExecutionEnvironment, searchPathKey } from '../../node-execution-environment.js';
 import { nodeLog } from '../../operational.js';
-import {
-  BUNDLED_RIPGREP_VERSION,
-  bundledRipgrepPath,
-  appendBundledRipgrepToPath
-} from '../../ripgrep-binary.js';
 import { canonicalJson } from '../../util/canonical-json.js';
 import {
   compactRuntimeConfigurations,
@@ -61,6 +56,7 @@ export interface MarAgentSessionRuntime {
 
 export interface MarAgentHostRuntimeConfiguration {
   readonly environment: NodeJS.ProcessEnv;
+  readonly loginPathPrefix: string;
   readonly commandPath: string | undefined;
   readonly guaranteedCommands: Readonly<Record<string, string>>;
 }
@@ -175,6 +171,7 @@ export async function createSessionRuntime(
       homeDirectory: homedir(),
       workspace: input.cwd,
       environment: hostConfiguration.environment,
+      loginPathPrefix: hostConfiguration.loginPathPrefix,
       guaranteedCommands: hostConfiguration.guaranteedCommands,
       question: async (request, signal) => {
         const runId = currentRunId();
@@ -414,7 +411,11 @@ export function sessionHostFingerprint(
       servers: configuration.mcpServers,
       authorizationScope: input.mcpAuthorizationScope
     }),
-    environment: digest([configuration.environment, hostConfiguration.commandPath ?? null]),
+    environment: digest([
+      configuration.environment,
+      hostConfiguration.commandPath ?? null,
+      hostConfiguration.loginPathPrefix
+    ]),
     guaranteedCommands: digest(configuration.guaranteedCommands)
   };
 }
@@ -459,34 +460,23 @@ export async function resolveMarAgentHostRuntimeConfiguration(
     'MAR_CTL_RUNNER'
   ])
     delete environment[key];
-  const ripgrep = await availableBundledRipgrep();
+  const commands = localPathCommands();
   // Login profiles can append to the inherited PATH. Give them the original value,
   // not an already extended one that would put CLI/rg ahead of profile entries.
-  const pathKey =
-    process.platform === 'win32'
-      ? (Object.keys(environment).find((key) => key.toUpperCase() === 'PATH') ?? 'Path')
-      : 'PATH';
-  const commandPath = (
-    ripgrep === undefined ? environment : appendBundledRipgrepToPath(environment, ripgrep)
-  )[pathKey];
+  const pathKey = searchPathKey(environment);
+  const { path: commandPath, prefix: loginPathPrefix } = bundledCommandPath(
+    environment[pathKey],
+    commands
+  );
   const originalPath = secretEnvironment[pathKey] ?? process.env[pathKey];
   if (originalPath === undefined) delete environment[pathKey];
   else environment[pathKey] = originalPath;
   return {
     environment,
     commandPath,
-    guaranteedCommands: ripgrep === undefined ? {} : { rg: BUNDLED_RIPGREP_VERSION }
+    loginPathPrefix,
+    guaranteedCommands: commandVersions(commands)
   };
-}
-
-async function availableBundledRipgrep(): Promise<string | undefined> {
-  try {
-    const executable = bundledRipgrepPath();
-    await access(executable, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
-    return executable;
-  } catch {
-    return undefined;
-  }
 }
 
 function runtimeModelFingerprint(model: MarAgentRuntimeModelConfiguration): object {

@@ -41,7 +41,7 @@ export function nodeExecutionEnvironment(
   const cliBin = cliBins.find((bin) =>
     existsSync(join(bin, platform === 'win32' ? 'marnodes.cmd' : 'marnodes'))
   );
-  if (cliBin === undefined) return environment;
+  if (cliBin === undefined && platform !== 'win32') return environment;
 
   const existingKeys = Object.keys(environment).filter((key) => key.toLowerCase() === 'path');
   const key =
@@ -53,8 +53,17 @@ export function nodeExecutionEnvironment(
   const current = environment[key] ?? environment[existingKeys[0] ?? key] ?? '';
   if (platform === 'win32')
     for (const other of existingKeys) if (other !== key) delete environment[other];
-  environment[key] = appendSearchPath(current, [cliBin], platform);
+  if (cliBin !== undefined) environment[key] = appendSearchPath(current, [cliBin], platform);
   return environment;
+}
+
+export function searchPathKey(
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return platform === 'win32'
+    ? (Object.keys(environment).find((name) => name.toUpperCase() === 'PATH') ?? 'Path')
+    : 'PATH';
 }
 
 /** Keep even repeated entries and empty components of an existing search path intact. */

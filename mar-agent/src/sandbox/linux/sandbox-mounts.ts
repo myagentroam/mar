@@ -36,6 +36,15 @@ export interface SandboxMount {
 export async function resolveMounts(
   profile: BubblewrapSandboxProfile
 ): Promise<readonly SandboxMount[]> {
+  for (const { source } of profile.commands ?? []) {
+    const file = await lstat(source).catch(() => undefined);
+    if (
+      !file?.isFile() ||
+      !(file.mode & 0o111) ||
+      (await realpath(source).catch(() => undefined)) !== source
+    )
+      throw policyInvalid();
+  }
   const mounts: SandboxMount[] = [];
   for (const definition of profile.mounts ?? []) {
     mounts.push({
@@ -289,6 +298,24 @@ export function snapshotRuntime(input: LinuxSandboxRuntime): LinuxSandboxRuntime
     })
   );
   return { name: input.name, directories, searchPaths };
+}
+
+/** Only Host-selected executable leaves can enter the sealed command directory. */
+export function snapshotCommands(commands: NonNullable<BubblewrapSandboxProfile['commands']>) {
+  if (!Array.isArray(commands) || commands.length > 64) throw policyInvalid();
+  const names = new Set<string>();
+  for (const command of commands) {
+    if (
+      typeof command?.name !== 'string' ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/u.test(command.name) ||
+      names.has(command.name) ||
+      typeof command.source !== 'string' ||
+      !isAbsolute(command.source)
+    )
+      throw policyInvalid();
+    names.add(command.name);
+  }
+  return commands.map(({ name, source }) => ({ name, source }));
 }
 
 /** Host assets retain absolute module URLs, but cannot overlay or widen profile mounts. */

@@ -10,6 +10,7 @@ import { policyInvalid, unavailable } from './sandbox-error.js';
 import {
   resolveMounts,
   snapshotRuntime,
+  snapshotCommands,
   workingDirectory,
   trustedRuntimeMounts,
   sandboxDirectoryArguments,
@@ -22,6 +23,8 @@ import {
   type BubblewrapSandboxExecutorOptions
 } from './profile.js';
 
+// A dot-prefixed leaf cannot collide with the named public runtime.
+const commandRoot = '/runtime/.commands';
 const SANDBOX_PATH =
   '/runtime/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 const CURSOR_SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u;
@@ -109,6 +112,9 @@ export function snapshotSandboxProfile(
   validateProfile(inputProfile);
   return {
     ...inputProfile,
+    ...(inputProfile.commands !== undefined
+      ? { commands: snapshotCommands(inputProfile.commands) }
+      : {}),
     ...(inputProfile.runtime === undefined
       ? {}
       : { runtime: snapshotRuntime(inputProfile.runtime) }),
@@ -166,6 +172,20 @@ function compileArguments(
     '--tmpfs',
     '/',
     ...runtimeMountArguments(),
+    // Seal the directory too: a writable PATH entry would allow command injection.
+    ...(profile.commands?.length
+      ? [
+          '--tmpfs',
+          commandRoot,
+          ...profile.commands.flatMap(({ name, source }) => [
+            '--ro-bind',
+            source,
+            commandRoot + '/' + name
+          ]),
+          '--remount-ro',
+          commandRoot
+        ]
+      : []),
     // A read-only leaf bind alone leaves its tmpfs parents writable. Isolate and
     // seal this runtime tree without remounting the workspace or temporary HOME.
     ...(profile.runtime ? ['--tmpfs', '/runtime/' + profile.runtime.name] : []),
@@ -207,17 +227,15 @@ function compileArguments(
 // Apply to direct spawns and restore after login. Never copy these values from request.env.
 function runtimeEnvironment(profile: BubblewrapSandboxProfile): Record<string, string> {
   const runtime = profile.runtime;
-  if (!runtime) return {};
+  const path = profile.commands?.length ? commandRoot + ':' + SANDBOX_PATH : SANDBOX_PATH;
+  const env: Record<string, string> = profile.commands?.length ? { PATH: path } : {};
+  if (!runtime) return env;
   const root = '/runtime/' + runtime.name;
-  const env: Record<string, string> = { ['MAR_' + runtime.name.toUpperCase() + '_HOME']: root };
+  env['MAR_' + runtime.name.toUpperCase() + '_HOME'] = root;
   for (const [name, paths] of Object.entries(runtime.searchPaths)) {
     if (!paths.length) continue;
     const defaults =
-      name === 'PATH'
-        ? [SANDBOX_PATH]
-        : name === 'XDG_DATA_DIRS'
-          ? ['/usr/local/share', '/usr/share']
-          : [];
+      name === 'PATH' ? [path] : name === 'XDG_DATA_DIRS' ? ['/usr/local/share', '/usr/share'] : [];
     env[name] = [...defaults, ...paths.map((path) => root + '/' + path)].join(':');
   }
   return env;

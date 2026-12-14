@@ -1,6 +1,6 @@
 ---
 title: Workspace Terminals
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-14
 ---
 
 # Workspace Terminals
@@ -8,6 +8,8 @@ lastUpdated: 2026-12-12
 Terminal is not shown by default. Choose **+ → Terminal** in the side pane or press `Ctrl+Shift+Backquote` (`Command+Shift+Backquote` on macOS). The shortcut switches between Terminal and the previous view. On mobile, returning to the conversation does not end a terminal session.
 
 Terminal starts a shell on the selected Node, normally in the Workspace directory. It runs as the Node service account and receives the authorized environment-secret snapshot available when it starts.
+
+In a new terminal, try `ffmpeg -version`, `rg --version` or `ctags --version`. Availability depends on the Node platform and installation. The Node puts bundled FFmpeg first but gives existing versions of `rg` and `ctags` priority. If a command is missing or resolves to an unexpected version, check whether your shell startup files change `PATH`. Open a new terminal after a Node upgrade.
 
 Opening Terminal creates a session if none is open. Use the plus button inside Terminal to open another. Switching side-pane tabs, changing Workspaces, or briefly reconnecting the Console does not end a session. Closing an inner tab ends only that session; closing the last one also removes the outer Terminal tab. Closing the outer Terminal tab ends all terminal sessions opened by this page for that Workspace. Reopening Terminal starts a new session. Restarting Node ends all terminals.
 

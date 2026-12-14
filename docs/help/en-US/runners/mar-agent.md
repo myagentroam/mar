@@ -228,7 +228,7 @@ For hosted conversations, ask an administrator to associate the instance with th
 
 Ask the Agent “Which voice is the default, and what other voices are available?” Listing voices generates no audio. Say “Read this text in `marin` just this once” to override the default for one recording. If a voice is unavailable, choose another one from the list.
 
-For trimming, conversion or loudness adjustment alone, the audio-processing skill uses `ffmpeg` and `ffprobe` locally on the Node without uploading files. If they are missing, contact the Node administrator; transcription and synthesis still work. If you previously configured transcription and synthesis separately, create a Speech Tools instance and check its grants and target switches. Separate instances are not merged automatically.
+For trimming, conversion or loudness adjustment alone, the audio-processing skill uses only the FFmpeg bundled with the Node. Files stay local, and no separate installation is needed. If the command is unavailable, ask the administrator to check the Node version, installation and execute permissions. Transcription and synthesis do not require FFmpeg. If you previously configured transcription and synthesis separately, create a Speech Tools instance and check its grants and target switches. Separate instances are not merged automatically.
 
 Saved API keys are never shown. Leave a key blank when editing to keep it. Only users who can manage the instance can edit its saved SOCKS5 proxy. The field stays masked. Leave it unchanged to keep the proxy, or select all and enter the complete replacement URL. Clear an optional proxy and save to connect directly. Neither the list nor the details show keys or proxy addresses.
 

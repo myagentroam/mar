@@ -1,4 +1,3 @@
-import { appendSearchPath } from './node-execution-environment.js';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { managedBinariesPlatformDirectory } from './managed-binaries.js';
@@ -35,19 +34,4 @@ export function bundledRipgrepPath(
       ? resolve(managedBinariesPlatformDirectory(platform, architecture), 'vendor/ripgrep')
       : bundledRipgrepDirectory(packageRoot);
   return resolve(directory, ...target);
-}
-
-export function appendBundledRipgrepToPath(
-  environment: NodeJS.ProcessEnv,
-  executable: string,
-  platform: NodeJS.Platform = process.platform
-): NodeJS.ProcessEnv {
-  const key =
-    platform === 'win32'
-      ? (Object.keys(environment).find((name) => name.toUpperCase() === 'PATH') ?? 'Path')
-      : 'PATH';
-  return {
-    ...environment,
-    [key]: appendSearchPath(environment[key], [dirname(executable)], platform)
-  };
 }

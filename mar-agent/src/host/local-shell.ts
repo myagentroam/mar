@@ -73,6 +73,30 @@ export function prepareLocalShellProcess(
       const base = request.loginSearchBase[key];
       if (base === undefined) delete environment[key];
       else environment[key] = base;
+      // Only restore a prefix actually supplied by the Host. Explicit Session PATH
+      // replacements bypass this additive branch, as do protected sandbox paths.
+      const prefix = key.toUpperCase() === 'PATH' && request.loginPathPrefix;
+      const separator = platform === 'win32' ? ';' : ':';
+      if (prefix && (value === prefix || value.startsWith(prefix + separator))) {
+        const leading = privateKey + '_PREFIX';
+        environment[leading] = prefix;
+        environment[privateKey] = value.slice(prefix.length + 1);
+        if (powershell) {
+          restoration.push(
+            `if (!$env:${leading}) { throw 'Missing command path.' }`,
+            `if (!("$env:PATH${separator}").StartsWith("$env:${leading}${separator}", [StringComparison]::OrdinalIgnoreCase)) {`,
+            `  $env:PATH = $env:${leading} + $(if ($env:PATH) { '${separator}' + $env:PATH })`,
+            '}',
+            `Remove-Item Env:${leading}`
+          );
+        } else {
+          restoration.push(
+            `[ -n "\${${leading}-}" ] || exit 1`,
+            `case "\${PATH-}:" in "$${leading}:"*) ;; *) export PATH="$${leading}\${PATH:+:$PATH}" || exit ;; esac`,
+            `unset ${leading}`
+          );
+        }
+      }
       const part = `${privateKey}_PART`;
       if (powershell) {
         restoration.push(

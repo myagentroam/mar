@@ -24,6 +24,8 @@ export interface LinuxSandboxRuntime {
 }
 
 export interface BubblewrapSandboxProfile {
+  /** Fixed executable files selected by the Host, never by a process request. */
+  readonly commands?: readonly { readonly name: string; readonly source: string }[];
   readonly runtime?: LinuxSandboxRuntime;
   readonly policyVersion: number;
   readonly networkMode?: LinuxSandboxNetworkMode;

@@ -1,3 +1,4 @@
+import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -618,7 +619,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         homeDirectory: input.homeDirectory,
         workspace: input.workspaceDirectory,
         environment: hostedEnvironment(),
-        guaranteedCommands: {},
+        guaranteedCommands: commandVersions(bundledCommands()),
         processExecutor: input.processExecutor,
         restrictPaths: true,
         workspaceWritable: false,

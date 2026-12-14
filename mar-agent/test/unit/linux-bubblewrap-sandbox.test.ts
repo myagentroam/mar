@@ -151,6 +151,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       const child = await new BubblewrapSandboxExecutor({
         profile: {
           policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+          commands: [{ name: 'ffmpeg', source: createRequire(import.meta.url)('ffmpeg-static') }],
           runtime: {
             name: 'extras',
             directories: [{ source, path: 'tools' }],
@@ -165,6 +166,9 @@ describe('Linux Bubblewrap sandbox executor', () => {
           'test "$HOME" = /home/mar',
           '! touch /runtime/extras/tools/bad 2>/dev/null',
           '! mkdir /runtime/extras/untrusted 2>/dev/null',
+          'test "$(command -v ffmpeg)" = /runtime/.commands/ffmpeg',
+          'ffmpeg -version >/dev/null',
+          '! touch /runtime/.commands/other 2>/dev/null',
           'greet'
         ].join(' && '),
         shell: '/bin/bash',

@@ -1,3 +1,4 @@
+import * as commands from '../../src/bundled-commands.js';
 import { executionActivity } from './support/execution-activity.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -133,8 +134,8 @@ it.each([
     // Keep the environment stable so command availability is an independent category.
     const appendPath = changesCommands
       ? vi
-          .spyOn(ripgrep, 'appendBundledRipgrepToPath')
-          .mockImplementation((environment) => environment)
+          .spyOn(commands, 'bundledCommandPath')
+          .mockImplementation((path) => ({ path: path ?? '', prefix: '' }))
       : undefined;
     let round = 0;
     let blocked!: () => void;

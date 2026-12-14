@@ -1,3 +1,4 @@
+import { localPathCommands, bundledCommandPath } from './bundled-commands.js';
 import { randomUUID } from 'node:crypto';
 import { spawn as spawnProcess } from 'node:child_process';
 import { addAbortListener } from 'node:events';
@@ -13,7 +14,7 @@ import {
   type TerminalCopy,
   type TerminalDataFrame
 } from '@myagentroam/protocol';
-import { nodeExecutionEnvironment } from './node-execution-environment.js';
+import { nodeExecutionEnvironment, searchPathKey } from './node-execution-environment.js';
 import { nodeLog } from './operational.js';
 import { terminateProcessTree, type ManagedProcess } from './process-tree.js';
 import { TerminalPtyProcess } from './terminal-pty.js';
@@ -377,12 +378,17 @@ export class TerminalManager {
     )
       throw new Error('TERMINAL_OPEN_INVALID');
     this.evictForNewTerminal(input.workspaceId ?? null);
+    const env = nodeExecutionEnvironment(input.environment, process.env, {
+      platform: this.platform
+    });
+    const key = searchPathKey(env, this.platform);
+    env[key] = bundledCommandPath(env[key], localPathCommands(), this.platform).path;
     const options: TerminalSpawnOptions = {
       name: 'xterm-256color',
       cols,
       rows,
       cwd: typeof input.cwd === 'string' ? input.cwd : this.cwd,
-      env: nodeExecutionEnvironment(input.environment, process.env, { platform: this.platform }),
+      env,
       ...(typeof command === 'object' ? { copyWorker: command.copyWorker } : {})
     };
     const commandProcess =

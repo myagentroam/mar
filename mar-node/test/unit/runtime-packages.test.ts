@@ -3,8 +3,9 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
-import { LocalAgentHost } from '@myagentroam/agent/host';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as sdkHost from '@myagentroam/agent/host';
+import { bundledFfmpegPath, LocalAgentHost } from '@myagentroam/agent/host';
 import {
   BubblewrapSandboxExecutor,
   LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION
@@ -15,6 +16,7 @@ import {
   publishedPackages,
   workspacePackages
 } from '../../src/runner/mar-agent/runtime-packages.js';
+import { bundledCommands } from '../../src/bundled-commands.js';
 import { resolveMarAgentHostRuntimeConfiguration } from '../../src/runner/mar-agent/session-runtime.js';
 
 const roots: string[] = [];
@@ -44,6 +46,21 @@ async function fixture() {
   await writeFile(join(root, 'python/3.11/example.py'), "value='shared'");
   return { root, dir };
 }
+it('does not advertise a command whose directory cannot be put on PATH', async () => {
+  const dir = await mkdtemp(join(tmpdir(), process.platform === 'win32' ? 'media;' : 'media:'));
+  roots.push(dir);
+  const file = join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+  await writeFile(file, '', { mode: 0o755 });
+  const resolver = vi.spyOn(sdkHost, 'bundledFfmpegPath').mockReturnValue(file);
+  try {
+    const config = await resolveMarAgentHostRuntimeConfiguration();
+    expect(config.commandPath).not.toContain(dir);
+    expect(config.guaranteedCommands).not.toHaveProperty('ffmpeg');
+    expect(config.guaranteedCommands).toHaveProperty('rg');
+  } finally {
+    resolver.mockRestore();
+  }
+});
 it('does not replace login search paths when packages are absent', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'node-empty-packages-'));
   roots.push(dir);
@@ -58,7 +75,8 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
   async () => {
     const config = await resolveMarAgentHostRuntimeConfiguration({ PATH: '/bin' });
     expect(config.environment.PATH).toBe('/bin');
-    expect(config.commandPath).toMatch(/^\/bin:.*ripgrep/u);
+    expect(config.commandPath?.split(':')[0] + '/ffmpeg').toBe(bundledFfmpegPath());
+    expect(config.commandPath).toMatch(/:\/bin:.*ripgrep/u);
   }
 );
 it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
@@ -70,8 +88,17 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
     await mkdir(bin);
     await writeFile(join(bin, 'node-path-test'), '#!/bin/sh\necho node-command\n', { mode: 0o755 });
     await writeFile(join(home, '.bashrc'), 'export PATH=/profile:/bin\n');
-    const base = { SHELL: '/bin/bash', HOME: home, PATH: '/bin:' + bin };
-    const host = new LocalAgentHost({ homeDirectory: home, workspace: home, environment: base });
+    const config = await resolveMarAgentHostRuntimeConfiguration({
+      HOME: home,
+      PATH: '/bin:' + bin
+    });
+    const base = { ...config.environment, SHELL: '/bin/bash' };
+    const host = new LocalAgentHost({
+      homeDirectory: home,
+      workspace: home,
+      environment: base,
+      loginPathPrefix: config.loginPathPrefix
+    });
     const context = {
       sessionId: 'session',
       executionId: 'execution',
@@ -80,18 +107,45 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
       signal: AbortSignal.timeout(8000)
     } as const;
     const binding = host.bindExecutionExtensions({
-      environment: await workspacePackages(base, join(home, 'absent')),
+      environment: await workspacePackages({ PATH: config.commandPath }, join(home, 'absent')),
       appendSearchPaths: ['PATH']
     });
     try {
       await host.listExecutionExtensions(context);
       const result = await host.executeTool(
-        { name: 'exec', arguments: { command: 'echo "$PATH"; node-path-test', yieldMs: 5000 } },
+        {
+          name: 'exec',
+          arguments: {
+            command:
+              'command -v ffmpeg; echo "$PATH"; ffmpeg -version >/dev/null && node-path-test',
+            yieldMs: 5000
+          }
+        },
         context
       );
+      await writeFile(join(home, '.bashrc'), 'ffmpeg() { echo profile; }\n');
+      const audio = await host.executeTool(
+        {
+          name: 'exec',
+          arguments: {
+            login: false,
+            command: 'command -v ffmpeg && ffmpeg -version >/dev/null',
+            yieldMs: 5000
+          }
+        },
+        context
+      );
+      expect(audio.data).toMatchObject({ exitCode: 0, stdout: bundledFfmpegPath() + '\n' });
       expect(result.data).toMatchObject({
         exitCode: 0,
-        stdout: '/profile:/bin:' + bin + '\nnode-command\n'
+        stdout: [
+          bundledFfmpegPath(),
+          config.loginPathPrefix +
+            ':/profile:' +
+            config.commandPath!.slice(config.loginPathPrefix.length + 1),
+          'node-command',
+          ''
+        ].join('\n')
       });
     } finally {
       host.unbindExecutionMcp(binding);
@@ -251,7 +305,11 @@ it.skipIf(
       'share'
     ]);
     const child = await new BubblewrapSandboxExecutor({
-      profile: { policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION, runtime: runtime! }
+      profile: {
+        policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+        commands: bundledCommands(),
+        runtime: runtime!
+      }
     }).spawn({
       shell: '/bin/bash',
       shellLogin: true,
@@ -262,6 +320,8 @@ it.skipIf(
         'test "$MAR_PACKAGES_HOME" = /runtime/packages',
         'test "$XDG_DATA_DIRS" = /usr/local/share:/usr/share:/runtime/packages/share',
         'case "$PATH" in *:/usr/bin:*:/runtime/packages/bin:/runtime/packages/python/3.11/bin:/runtime/packages/npm/node_modules/.bin) true;; *) false;; esac',
+        'for tool in rg ctags ffmpeg; do test "$(command -v "$tool")" = "/runtime/.commands/$tool" || exit 1; done',
+        'rg --version >/dev/null && ctags --version >/dev/null && ffmpeg -version >/dev/null',
         'test ! -e /runtime/packages/npm/.npmrc',
         'test ! -e /runtime/packages/private',
         'test ! -e /runtime/packages/python/3.12',
