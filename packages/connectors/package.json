@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/connectors",
-  "version": "0.16.49",
+  "version": "0.16.50",
   "private": true,
   "type": "module",
   "files": [
