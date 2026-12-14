@@ -2198,6 +2198,7 @@ export const sessionRuntimeCapabilitySchema = z.enum([
   'user-input.respond',
   'session.rename',
   'session.rewind',
+  'session.rewind.running',
   'session.rollback',
   'session.remove',
   'session.pin',
@@ -2320,6 +2321,7 @@ const userMessageItemSchema = conversationItemBaseSchema.extend({
     contexts: z.array(contextReferenceSchema).max(64).default([]),
     attachments: z.array(conversationImageAttachmentSchema).max(32).optional(),
     source: z.literal('SCHEDULED').optional(),
+    rewindBefore: z.string().min(1).max(256).optional(),
     delivery: z.enum(['PENDING', 'ACCEPTED', 'STEERED', 'QUEUED_NEXT_TURN', 'REJECTED'])
   })
 });

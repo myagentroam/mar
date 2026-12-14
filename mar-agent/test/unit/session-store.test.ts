@@ -711,6 +711,56 @@ describe('JSONL session store', () => {
     }
   );
 
+  it('branches only at stable boundaries while the owning Agent keeps writing', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-live-fork-'));
+    homes.push(home);
+    const store = await JsonlSessionStore.open(home);
+    const source = await store.createSession({ workspace: home });
+    const catalog = await openAgentSessionCatalog({ homeDirectory: home });
+    const release = await store.acquireSessionLease(source.id, {});
+    const append = (turnId: string, type: string) =>
+      store.append(source.id, { turnId, executionId: turnId, type, payload: { prompt: turnId } });
+    const fork = (boundaryTurnId: string, beforeTurn = false) =>
+      catalog.fork(source.id, { boundaryTurnId, beforeTurn, title: 'Branch' });
+    try {
+      await append('first', 'turn.user');
+      const blank = await fork('first', true);
+      expect(await store.read(blank.id)).toHaveLength(1);
+      await append('first', 'execution.completed');
+      await append('active', 'turn.user');
+      await append('active', 'tool.started');
+      await append('first', 'tool.completed');
+      await expect(fork('active')).rejects.toMatchObject({
+        code: 'MAR_AGENT_REWIND_TARGET_INVALID'
+      });
+      await expect(fork('missing', true)).rejects.toMatchObject({
+        code: 'MAR_AGENT_REWIND_TARGET_INVALID'
+      });
+      for (const branch of [await fork('first'), await fork('active', true)]) {
+        expect((await store.read(branch.id)).map((r) => r.type)).toEqual([
+          'session.created',
+          'turn.user',
+          'execution.completed'
+        ]);
+      }
+      await expect(store.acquireSessionLease(source.id, {})).rejects.toMatchObject({
+        code: 'MAR_AGENT_SESSION_LOCKED'
+      });
+      await expect(
+        store.rollbackSession(source.id, { boundaryTurnId: null })
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_SESSION_LOCKED' });
+      await append('active', 'execution.cancelled');
+      const cancelled = await fork('active');
+      expect((await store.read(cancelled.id)).at(-1)?.type).toBe('execution.cancelled');
+      expect((await store.read(source.id)).at(-1)?.type).toBe('execution.cancelled');
+      expect(await catalog.listSnapshot()).toHaveLength(5);
+    } finally {
+      await release();
+      await catalog.close();
+      await store.close();
+    }
+  });
+
   it('forks a session through a validated Turn boundary without copying later history', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-agent-fork-home-'));
     homes.push(home);

@@ -82,6 +82,14 @@ it('forks a 220 MB history with diff and image resources within the 15-second re
       ...records.at(-1)!,
       recordId: randomUUID(),
       sequence: records.length + 1,
+      type: 'execution.completed',
+      payload: {}
+    });
+    records.push({
+      ...records.at(-1)!,
+      type: 'turn.user',
+      recordId: randomUUID(),
+      sequence: records.length + 1,
       turnId: 'excluded',
       payload: { text: 'Do not retain this tail' }
     });
@@ -117,6 +125,29 @@ it('forks a 220 MB history with diff and image resources within the 15-second re
     expect(await readdir(join(branchDirectory, 'tool_results'))).toEqual(['index.json']);
     expect(await readdir(join(branchDirectory, 'resources'))).toHaveLength(images.length * 2);
     expect((await store.readPage(branch.id, { limit: 1 })).records.at(-1)?.turnId).toBe('boundary');
+    const release = await store.acquireSessionLease(session.id, {});
+    try {
+      const liveStart = performance.now();
+      const copy = store.forkSession(session.id, {
+        boundaryTurnId: 'excluded',
+        beforeTurn: true,
+        title: 'Live branch'
+      });
+      const progress = store.append(session.id, {
+        type: 'tool.started',
+        turnId: 'excluded',
+        payload: {}
+      });
+      const first = await Promise.race([copy.then(() => 'copy'), progress.then(() => 'append')]);
+      const [live] = await Promise.all([copy, progress]);
+      const liveMs = performance.now() - liveStart;
+      console.log(JSON.stringify({ liveMs: Math.round(liveMs), first }));
+      expect(first).toBe('append');
+      expect(liveMs).toBeLessThan(15_000);
+      expect((await store.readPage(live.id, { limit: 1 })).records.at(-1)?.turnId).toBe('boundary');
+    } finally {
+      await release();
+    }
     await store.delete(session.id);
     expect(await store.readResource(branch.id, images.at(-1)!.resourceId)).toEqual({
       mimeType: 'image/png',

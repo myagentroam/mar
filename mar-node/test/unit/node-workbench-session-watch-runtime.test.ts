@@ -220,7 +220,7 @@ describe('Node Workbench external session observation', () => {
           JSON.stringify(sent.mock.calls.filter(([type]) => type === 'watch.event'));
         expect(watchEvents()).not.toContain('"kind":"user_message"');
 
-        coordinator.settleSdkInitialInput(execution.id, outcome);
+        coordinator.settleSdkInitialInput(execution.id, outcome, 'before:native-turn');
         await expect(receipt).resolves.toBe(
           outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined
         );
@@ -229,6 +229,7 @@ describe('Node Workbench external session observation', () => {
         );
         expect(watchEvents().includes('"kind":"user_message"')).toBe(outcome === 'committed');
 
+        expect(watchEvents().includes('before:native-turn')).toBe(outcome === 'committed');
         runtime.transitionRun(run.id, 'CANCELLING');
         runEventService.emit(execution.id, 'run.cancelled', { status: 'CANCELLED' }, 'CANCELLED');
         if (outcome === 'unconfirmed') {

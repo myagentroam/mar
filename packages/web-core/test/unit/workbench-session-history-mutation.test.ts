@@ -90,6 +90,21 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('Session history mutations', () => {
+  it('uses a live before-only input without allowing a partial assistant turn', async () => {
+    const f = fixture();
+    const { rewind: _, ...active } = { ...turn, status: 'RUNNING' };
+    const input = { ...user, payload: { text: 'Live', rewindBefore: 'before:live' } };
+    await expect(
+      f.service.rewind({ ...active, rewind: turn.rewind! }, { ...user, kind: 'assistant_message' })
+    ).resolves.toEqual({ status: 'SKIPPED' });
+    await expect(f.service.rewind(active, user)).resolves.toEqual({ status: 'SKIPPED' });
+    await expect(f.service.rewind(active, input)).resolves.toMatchObject({ status: 'APPLIED' });
+    expect(JSON.parse(String(f.request.mock.calls[0]?.[1]?.body))).toMatchObject({
+      position: 'BEFORE',
+      boundary: 'before:live'
+    });
+    expect(f.draft()).toBe('Live');
+  });
   it.each(['rewind', 'rollback'] as const)(
     '%s revalidates after confirmation and cancels without POST',
     async (operation) => {

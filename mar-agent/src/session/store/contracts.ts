@@ -281,6 +281,8 @@ export interface SessionStore {
     sessionId: string,
     input: {
       readonly boundaryTurnId: string | null;
+      /** Exclude the named Turn, including any work still in progress. */
+      readonly beforeTurn?: boolean;
       readonly title: string;
     }
   ): Promise<SessionStoreSession>;

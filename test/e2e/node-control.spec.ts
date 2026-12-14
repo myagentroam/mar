@@ -14,7 +14,8 @@ import { createTestServerApp as createServerApp } from '../support/create-test-s
 import { NodeUpgradeService } from '../../packages/server-core/src/node-upgrade-service.js';
 import { reportedPlatform } from '../../mar-node/src/capabilities.js';
 import { NodeConnector } from '../../mar-node/src/connector.js';
-import { JsonlSessionStore } from '../../mar-agent/src/session/store/jsonl/jsonl-store.js';
+// Share the Node Runner's SDK instance when simulating a live owner.
+import { openJsonlSessionStore } from '../../mar-agent/dist/session-store.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
@@ -727,7 +728,7 @@ test('Server relays Rewind and Rollback to a persisted MAR Agent history', async
   let connector: NodeConnector | undefined;
   try {
     process.env[homeVariable] = directory;
-    const store = await JsonlSessionStore.open(directory);
+    const store = await openJsonlSessionStore(directory);
     let sessionId: string;
     try {
       sessionId = (await store.createSession({ workspace: directory, title: 'Two turns' })).id;
@@ -738,6 +739,21 @@ test('Server relays Rewind and Rollback to a persisted MAR Agent history', async
           executionId: turnId,
           payload: { prompt: turnId, clientMessageId: turnId }
         });
+        if (turnId === 'first')
+          await store.append(sessionId, {
+            type: 'execution.completed',
+            turnId,
+            executionId: turnId,
+            payload: {
+              type: 'execution.completed',
+              turnId,
+              executionId: turnId,
+              sessionId,
+              eventId: 'first-end',
+              timestamp: new Date().toISOString(),
+              sequence: 1
+            }
+          });
       }
     } finally {
       await store.close();
@@ -807,6 +823,21 @@ test('Server relays Rewind and Rollback to a persisted MAR Agent history', async
     expect(await readTurnIds(branchId)).toEqual(['first']);
     expect(await readTurnIds(sessionId)).toEqual(['first', 'second']);
 
+    const liveStore = await openJsonlSessionStore(directory);
+    const release = await liveStore.acquireSessionLease(sessionId, {});
+    try {
+      const live = await post(url(sessionId) + '/rewind', {
+        ...target,
+        position: 'BEFORE',
+        boundary: 'before:second'
+      });
+      expect(live.statusCode, live.body).toBe(201);
+      expect(await readTurnIds(live.json().session.id)).toEqual(['first']);
+      expect(await readTurnIds(sessionId)).toEqual(['first', 'second']);
+    } finally {
+      await release();
+      await liveStore.close();
+    }
     const rollbackTarget = { ...target, itemId: 'second:user' };
     const rollback = await post(`${url(sessionId)}/rollback`, rollbackTarget);
     expect(rollback.statusCode, rollback.body).toBe(200);

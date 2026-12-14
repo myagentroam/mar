@@ -1384,12 +1384,20 @@ export class NodeRuntimeState {
     };
   }
 
-  confirmInitialInput(runId: string): boolean {
+  confirmInitialInput(runId: string, rewindBefore?: string): boolean {
     const turn = this.currentTurnForRun(runId);
     if (turn?.pendingInitialInput === undefined) return false;
-    this.updateCurrentTurnForRun(
-      runId,
-      ({ pendingInitialInput: _pending, ...confirmed }) => confirmed
+    this.updateCurrentTurnForRun(runId, ({ pendingInitialInput: _pending, ...confirmed }) =>
+      rewindBefore === undefined
+        ? confirmed
+        : {
+            ...confirmed,
+            items: confirmed.items.map((item) =>
+              item.id === confirmed.userItemId && isRecord(item.payload)
+                ? { ...item, payload: { ...item.payload, rewindBefore } }
+                : item
+            )
+          }
     );
     return true;
   }

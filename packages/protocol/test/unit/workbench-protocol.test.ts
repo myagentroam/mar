@@ -441,6 +441,38 @@ describe('Workbench protocol contracts', () => {
     ).toBe(false);
   });
 
+  it('round trips a bounded before-only anchor without requiring it on old inputs', () => {
+    const message = {
+      id: 'input',
+      sessionId: 'source',
+      turnId: 'turn',
+      runId: 'run',
+      parentItemId: null,
+      sourceSequence: null,
+      revision: 0,
+      kind: 'user_message',
+      status: 'COMPLETED',
+      startedAt: 1,
+      completedAt: 2
+    };
+    const payload = { clientMessageId: 'input', text: 'first', contexts: [], delivery: 'ACCEPTED' };
+    expect(conversationItemSchema.parse({ ...message, payload }).payload).toEqual(payload);
+    const anchored = { ...payload, rewindBefore: 'before:native' };
+    expect(
+      conversationItemSchema.parse({ ...message, payload: { ...anchored, future: true } }).payload
+    ).toEqual(anchored);
+    for (const rewindBefore of ['', 'x'.repeat(257), 1])
+      expect(
+        conversationItemSchema.safeParse({ ...message, payload: { ...payload, rewindBefore } })
+          .success
+      ).toBe(false);
+  });
+  it('distinguishes live rewind capability from a separate operation', () => {
+    expect(sessionRuntimeCapabilitySchema.parse('session.rewind.running')).toBe(
+      'session.rewind.running'
+    );
+    expect(workbenchNodeOperationSchema.safeParse('session.rewind.running').success).toBe(false);
+  });
   it('registers session rollback as a fixed operation and runtime capability', () => {
     expect(workbenchNodeOperationSchema.parse('session.rollback')).toBe('session.rollback');
     expect(sessionRuntimeCapabilitySchema.parse('session.rollback')).toBe('session.rollback');

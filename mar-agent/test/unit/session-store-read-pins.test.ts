@@ -70,6 +70,46 @@ describe('Session generation read pins', () => {
     }
   );
 
+  it('keeps the live boundary if the writer finishes before the fork acquires its pin', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-fork-handoff-'));
+    const store = await JsonlSessionStore.open(home);
+    const session = await store.createSession({ workspace: home });
+    const root = join(home, '.mar/agent/sessions', session.id);
+    const release = await store.acquireSessionLease(session.id, {});
+    try {
+      for (const [turnId, type] of [
+        ['previous', 'turn.user'],
+        ['previous', 'execution.completed'],
+        ['current', 'turn.user'],
+        ['previous', 'tool.completed']
+      ] as const)
+        await store.append(session.id, { type, turnId, executionId: turnId, payload: {} });
+      const entered = Promise.withResolvers<void>();
+      const leave = Promise.withResolvers<void>();
+      const gate = withSessionReadDrain(root, () => {
+        entered.resolve();
+        return leave.promise;
+      });
+      await entered.promise;
+      const branch = store.forkSession(session.id, { boundaryTurnId: 'previous', title: 'Branch' });
+      try {
+        await release();
+      } finally {
+        leave.resolve();
+        await gate;
+      }
+      expect((await store.read((await branch).id)).map((record) => record.type)).toEqual([
+        'session.created',
+        'turn.user',
+        'execution.completed'
+      ]);
+    } finally {
+      await release();
+      await store.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('reports the public missing-session error without creating a session directory', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-missing-pin-'));
     const store = await JsonlSessionStore.open(home);

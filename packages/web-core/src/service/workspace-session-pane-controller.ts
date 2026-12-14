@@ -6,7 +6,15 @@
  * Connect domain capabilities, then the shared Watch coordinator, before activating the page.
  * Do not add page-wide selection state, file HTTP protocols or a second Watch lifecycle here.
  */
-import { computed, getCurrentScope, onScopeDispose, ref, watch as watchRef, type Ref } from 'vue';
+import {
+  computed,
+  nextTick,
+  getCurrentScope,
+  onScopeDispose,
+  ref,
+  watch as watchRef,
+  type Ref
+} from 'vue';
 import type { ComposerQuoteTarget } from '../model/composer-quote.js';
 import { MarMessageBox } from './message-box-service.js';
 import {
@@ -14,7 +22,7 @@ import {
   type SessionOpenMessage
 } from './workbench-anchored-history-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
-import { errorCode } from '../util/api-error.js';
+import { ApiError, errorCode } from '../util/api-error.js';
 import { agentSessionPathId } from '../util/workbench-presentation.js';
 import { temporarySessionTitle } from '../util/session-presentation.js';
 import {
@@ -198,7 +206,7 @@ export function createWorkspaceSessionPaneController(
     readonly messaging: Pick<MessageOptions, 'selectedWorkspace' | 'draft' | 'temporaryTitle'> &
       Pick<MessageReceiptOptions, 'beginSessionWatch'> &
       Partial<Pick<MessageReceiptOptions, 'replaceSession'>>;
-    readonly history: Pick<HistoryOptions, 'onDraftFilled' | 'openSession'> &
+    readonly history: Pick<HistoryOptions, 'onDraftFilled' | 'openSession' | 'openBranchAside'> &
       Partial<Pick<HistoryOptions, 'replaceSession'>>;
     readonly completion: {
       readonly client: PromptCompletionClientService;
@@ -634,6 +642,7 @@ export function createWorkspaceSessionPaneController(
     replaceSession:
       options.secondary === undefined ? options.history.replaceSession! : replaceSecondarySession,
     openSession: options.history.openSession,
+    openBranchAside: options.history.openBranchAside,
     invalidateDetail: (nodeId, session) =>
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id),
     clearHistory: (sessionId) => {
@@ -919,7 +928,28 @@ export function createWorkspaceSessionPaneController(
       scrollLatest: (isCurrent) => state.scroll.scrollToLatestAfterLayout(isCurrent),
       markRead: ports.markRead
     });
-    return { ...lifecycle, save };
+    async function fillBranchDraft(sessionId: string, text: string): Promise<boolean> {
+      // Wait for the ordinary Aside Watch; a later selection owns its own draft and focus.
+      await nextTick();
+      const opened = await lifecycle.completeOpening();
+      const target = ports.target.value;
+      if (target?.kind !== 'session' || target.sessionId !== sessionId || !ports.visible.value)
+        return false;
+      if (opened?.id !== sessionId)
+        throw (
+          state.conversation.initialFailureCause.value ??
+          new ApiError(
+            'SESSION_HISTORY_INITIAL_FAILED',
+            'The initial session snapshot has not been applied.'
+          )
+        );
+      if (!state.draft.input.value) {
+        state.draft.input.value = text;
+        options.history.onDraftFilled(text);
+      }
+      return true;
+    }
+    return { ...lifecycle, save, fillBranchDraft };
   }
   const secondary =
     options.secondary === undefined ? undefined : createSecondary(options.secondary);
@@ -1673,6 +1703,7 @@ type SessionPaneLocation = {
 } & (
   | {
       readonly kind: 'main';
+      readonly openBranchAside?: HistoryOptions['openBranchAside'];
       readonly navigation: () => Pick<
         ReturnType<
           typeof import('./workbench-session-selection-service.js').createWorkbenchSessionSelectionService
@@ -1809,6 +1840,7 @@ export function createWorkspaceSessionPane(
             state.focusInput(text.length);
           },
           replaceSession: location.replaceSession,
+          openBranchAside: location.openBranchAside,
           openSession: (id, settings) => location.open(id, { ...settings, throwOnFailure: true })
         }
       });

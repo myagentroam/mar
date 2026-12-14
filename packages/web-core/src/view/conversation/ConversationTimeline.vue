@@ -61,6 +61,7 @@ import {
   conversationPayload,
   conversationItemCount,
   conversationRollbackBoundary,
+  conversationRewindBoundary,
   conversationTurnHasRunId,
   initialConversationRenderItemCount,
   latestConversationItems
@@ -1262,7 +1263,10 @@ function stepDuration(item: ConversationItem): string | undefined {
             v-bind="userMessageProps(turn, displayItem.item)"
             v-on="userMessageActions(turn, displayItem.item)"
             :timestamp="messageTimestamp(displayItem.item, turn)"
-            :can-rewind="props.rewindEnabled && Boolean(turn.rewind)"
+            :can-rewind="
+              props.rewindEnabled &&
+              conversationRewindBoundary(turn, displayItem.item) !== undefined
+            "
             :can-rollback="
               props.rollbackEnabled &&
               conversationRollbackBoundary(turn) !== undefined &&
@@ -1347,7 +1351,11 @@ function stepDuration(item: ConversationItem): string | undefined {
             </button>
             <button
               v-tooltip="translate('generated.conversationTimeline.createSessionBranchAfterTurn')"
-              v-if="props.rewindEnabled && turn.rewind"
+              v-if="
+                props.rewindEnabled &&
+                conversationRewindBoundary(turn, displayItem.item) !== undefined &&
+                !turnActive(turn)
+              "
               class="conversation-message-action mar-icon-button mar-icon-action"
               type="button"
               :aria-label="translate('generated.conversationTimeline.createSessionBranchAfterTurn')"

@@ -147,7 +147,8 @@ import {
   readRecordsAtPositions,
   readRecordsThroughTurn,
   readUnindexedJsonlTail,
-  segmentNumberFromPath
+  segmentNumberFromPath,
+  trimForkPrefix
 } from './records.js';
 import type {
   RestoredSessionInputImage,
@@ -947,97 +948,37 @@ export class JsonlSessionStore implements SessionStore {
       };
     });
   }
-  async forkSession(
-    sourceSessionId: string,
-    input: { readonly boundaryTurnId: string | null; readonly title: string }
-  ) {
+  async forkSession(sourceSessionId: string, input: Parameters<SessionStore['forkSession']>[1]) {
+    this.#assertOpen();
+    const sourceRoot = this.#sessionRoot(sourceSessionId);
+    const writer = this.#shared.writerLeases.get(sourceSessionId);
+    if (writer?.owner) {
+      // Pin the generation and referenced resources, not the append queue. The selected
+      // terminal record is immutable even if the Agent starts another Turn during copying.
+      const branch = await withSessionReadPin(sourceRoot, async () => {
+        const current = this.#shared.writerLeases.get(sourceSessionId);
+        // A finishing Execution may have released its lease while the pin waited. Drop
+        // the pin before taking the idle lock so maintenance can drain readers.
+        if (!current) return undefined;
+        if (current !== writer || writer.maintenance)
+          throw new AgentError('MAR_AGENT_SESSION_LOCKED', 'Session writer changed.');
+        const migration = this.#shared.migrationFailures.get(sourceSessionId);
+        if (migration) throw migration.error;
+        if (writer.appendFailure) throw writer.appendFailure.error;
+        if (writer.historyFailure) throw writer.historyFailure.error;
+        return this.#forkFromSource(sourceSessionId, input, true);
+      });
+      if (branch) return branch;
+    }
     return this.#serializeRecordOperation(sourceSessionId, async () => {
       this.#assertOpen();
       await this.#recoverPendingTreeDelete(sourceSessionId);
       if (this.#shared.writerLeases.has(sourceSessionId))
         throw new AgentError('MAR_AGENT_SESSION_LOCKED', 'Session already has a writer.');
-      const sourceRoot = join(this.#shared.root, 'sessions', sourceSessionId);
       const release = await acquireFileLock(join(sourceRoot, 'lock'));
       let sourceFailed = false;
       try {
-        await this.#refreshIndex();
-        const source = this.#shared.index.sessions.find((item) => item.id === sourceSessionId);
-        if (!source) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
-        if (input.boundaryTurnId !== null && source.storage?.encoding !== 2)
-          await preflightV1Session(sourceRoot);
-        await this.#ensureRootV2();
-        const prefix =
-          input.boundaryTurnId === null
-            ? []
-            : await this.#readRecords(sourceSessionId, source, {
-                throughTurn: input.boundaryTurnId
-              });
-        let publicationConfirmed = false;
-        return await forkSessionOperation(
-          source,
-          prefix,
-          input.title,
-          sourceRoot,
-          this.#sessionDirectory(sourceSessionId),
-          {
-            begin: async (target) => {
-              const publication = await this.#beginUnpublishedSession(target.id);
-              this.#shared.segments.set(target.id, 1);
-              this.#shared.pendingSessions.set(target.id, target);
-              return publication;
-            },
-            indexRecord: (target, record, position) =>
-              this.#applyRecordToResumeIndex(target, record, position),
-            publish: async (target) => {
-              this.#shared.segments.set(target.id, target.segments!.length);
-              this.#shared.pendingSessions.delete(target.id);
-              this.#shared.index = {
-                version: 2,
-                revision: this.#shared.index.revision + 1,
-                sessions: [target, ...this.#shared.index.sessions]
-              };
-              this.#shared.pendingPublishIds.add(target.id);
-              this.#markIndexDirty(target.id);
-              try {
-                await this.#saveIndex(undefined, [target.id], () => {
-                  publicationConfirmed = true;
-                });
-              } catch (error) {
-                if (!publicationConfirmed) throw error;
-              }
-            },
-            reject: async (target, error) => {
-              this.#shared.pendingSessions.delete(target.id);
-              if (publicationConfirmed) {
-                this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
-                return false;
-              }
-              let disk;
-              try {
-                disk = await readSessionIndex(join(this.#shared.root, 'sessions', 'index.json'));
-              } catch {
-                this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
-                return false;
-              }
-              if (!disk || disk.sessions.some((session) => session.id === target.id)) {
-                this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
-                return false;
-              }
-              const publishedIndex = this.#shared.index.sessions.findIndex(
-                (item) => item.id === target.id
-              );
-              if (publishedIndex >= 0) {
-                this.#shared.index.sessions.splice(publishedIndex, 1);
-                this.#shared.index.revision++;
-                this.#shared.pendingPublishIds.delete(target.id);
-                this.#shared.dirtySessionVersions.delete(target.id);
-                this.#shared.indexDirty = this.#shared.dirtySessionVersions.size > 0;
-              }
-              this.#shared.segments.delete(target.id);
-              return true;
-            }
-          }
-        );
+        return await this.#forkFromSource(sourceSessionId, input, !!writer?.owner);
       } catch (error) {
         sourceFailed = true;
         throw error;
@@ -1046,6 +987,93 @@ export class JsonlSessionStore implements SessionStore {
         else await release();
       }
     });
+  }
+  async #forkFromSource(
+    sourceSessionId: string,
+    input: Parameters<SessionStore['forkSession']>[1],
+    live: boolean
+  ) {
+    const sourceRoot = this.#sessionRoot(sourceSessionId);
+    await this.#refreshIndex();
+    const source = this.#shared.index.sessions.find((item) => item.id === sourceSessionId);
+    if (!source) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+    if (input.boundaryTurnId !== null && source.storage?.encoding !== 2)
+      await preflightV1Session(sourceRoot);
+    await this.#ensureRootV2();
+    const prefix =
+      input.boundaryTurnId === null
+        ? []
+        : await this.#readRecords(sourceSessionId, source, {
+            throughTurn: input.boundaryTurnId
+          });
+    if (input.boundaryTurnId !== null && (live || input.beforeTurn))
+      trimForkPrefix(prefix, input.boundaryTurnId, !!input.beforeTurn);
+    let publicationConfirmed = false;
+    return await forkSessionOperation(
+      source,
+      prefix,
+      input.title,
+      sourceRoot,
+      this.#sessionDirectory(sourceSessionId),
+      {
+        begin: async (target) => {
+          const publication = await this.#beginUnpublishedSession(target.id);
+          this.#shared.segments.set(target.id, 1);
+          this.#shared.pendingSessions.set(target.id, target);
+          return publication;
+        },
+        indexRecord: (target, record, position) =>
+          this.#applyRecordToResumeIndex(target, record, position),
+        publish: async (target) => {
+          this.#shared.segments.set(target.id, target.segments!.length);
+          this.#shared.pendingSessions.delete(target.id);
+          this.#shared.index = {
+            version: 2,
+            revision: this.#shared.index.revision + 1,
+            sessions: [target, ...this.#shared.index.sessions]
+          };
+          this.#shared.pendingPublishIds.add(target.id);
+          this.#markIndexDirty(target.id);
+          try {
+            await this.#saveIndex(undefined, [target.id], () => {
+              publicationConfirmed = true;
+            });
+          } catch (error) {
+            if (!publicationConfirmed) throw error;
+          }
+        },
+        reject: async (target, error) => {
+          this.#shared.pendingSessions.delete(target.id);
+          if (publicationConfirmed) {
+            this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
+            return false;
+          }
+          let disk;
+          try {
+            disk = await readSessionIndex(join(this.#shared.root, 'sessions', 'index.json'));
+          } catch {
+            this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
+            return false;
+          }
+          if (!disk || disk.sessions.some((session) => session.id === target.id)) {
+            this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
+            return false;
+          }
+          const publishedIndex = this.#shared.index.sessions.findIndex(
+            (item) => item.id === target.id
+          );
+          if (publishedIndex >= 0) {
+            this.#shared.index.sessions.splice(publishedIndex, 1);
+            this.#shared.index.revision++;
+            this.#shared.pendingPublishIds.delete(target.id);
+            this.#shared.dirtySessionVersions.delete(target.id);
+            this.#shared.indexDirty = this.#shared.dirtySessionVersions.size > 0;
+          }
+          this.#shared.segments.delete(target.id);
+          return true;
+        }
+      }
+    );
   }
   /** Replace history under a journal; the indexed transaction ID decides the commit side. */
   async rollbackSession(sessionId: string, input: AgentSessionRollbackInput) {

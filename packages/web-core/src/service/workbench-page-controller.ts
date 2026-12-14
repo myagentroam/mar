@@ -959,6 +959,17 @@ export function createWorkbenchPageController<
     visible: mainSurfaceVisible,
     refresh: () => refreshSelectedSessionSnapshot(),
     open: openSession,
+    openBranchAside: (session, text) => {
+      const workspace = workspaceTarget.value;
+      if (
+        !workspace ||
+        mobileViewport.value ||
+        asideLayoutFit.value?.content === false ||
+        !workbenchSessionSelectionService.openAsideSession({ ...workspace, sessionId: session.id })
+      )
+        return;
+      return asideLifecycle.fillBranchDraft(session.id, text);
+    },
     markRead: markVisibleSessionRead,
     navigation: () => workbenchSessionSelectionService,
     selection: sessionSelection,

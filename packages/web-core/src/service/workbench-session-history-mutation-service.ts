@@ -1,6 +1,9 @@
 import { ref } from 'vue';
 import type { ConversationItem, ConversationTurn, Session } from '../model/workbench.js';
-import { conversationRollbackBoundary } from '../util/conversation-history.js';
+import {
+  conversationRewindBoundary,
+  conversationRollbackBoundary
+} from '../util/conversation-history.js';
 import { conversationItemText } from '../util/conversation-presentation.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import type { createWorkbenchSessionSelectionService } from './workbench-session-selection-service.js';
@@ -31,6 +34,8 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     fill(text: string): void;
   };
   readonly replaceSession: (previousId: string, session: Session) => void;
+  readonly openBranchAside?:
+    ((session: Session, text: string) => Promise<boolean> | undefined) | undefined;
   readonly openSession: ReturnType<typeof createWorkbenchSessionSelectionService>['openSession'];
   readonly invalidateDetail: (nodeId: string, session: Session) => void;
   readonly clearHistory: (sessionId: string) => void;
@@ -52,7 +57,8 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     item: ConversationItem
   ): Promise<SessionHistoryMutationResult> {
     const source = options.current();
-    if (source === undefined || pending.value || !options.canRewind() || turn.rewind === undefined)
+    const boundary = conversationRewindBoundary(turn, item);
+    if (source === undefined || pending.value || !options.canRewind() || boundary === undefined)
       return { status: 'SKIPPED' };
     let revision = options.currentRevision();
     const before = item.kind === 'user_message';
@@ -60,7 +66,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       nodeId: source.nodeId,
       turnId: turn.turnId ?? turn.id,
       position: before ? 'BEFORE' : 'AFTER',
-      boundary: before ? turn.rewind.before : turn.rewind.after
+      boundary
     };
     if (
       !(await options.confirmRewind(before)) ||
@@ -82,6 +88,11 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       session = response.session;
       if (!isCurrent(source.nodeId, source.session, revision)) return { status: 'STALE', session };
       options.replaceSession(session.id, session);
+      const aside =
+        source.session.activity === 'RUNNING'
+          ? options.openBranchAside?.(session, restoredText)
+          : undefined;
+      if (aside) return { status: (await aside) ? 'APPLIED' : 'STALE', session };
       const opening = options.openSession(session.id);
       revision = options.currentRevision();
       await opening;

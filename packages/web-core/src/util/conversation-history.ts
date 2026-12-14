@@ -1,3 +1,4 @@
+import { isTerminalRunStatus } from './run-state.js';
 import type { ConversationTurn } from '../model/workbench.js';
 import {
   appendToolOutput,
@@ -240,6 +241,22 @@ export function conversationPayload(payload: unknown): Record<string, unknown> |
 
 export function latestConversationVisibleAt(turns: readonly ConversationTurn[]): number {
   return Math.max(0, ...turns.map((turn) => Math.max(turn.startedAt ?? 0, turn.completedAt ?? 0)));
+}
+
+/** A committed live input may have a before-only anchor, never an after or rollback target. */
+export function conversationRewindBoundary(
+  turn: ConversationTurn,
+  item: ConversationTurn['items'][number]
+): string | null | undefined {
+  if (item.status !== 'COMPLETED') return undefined;
+  if (item.kind === 'user_message') {
+    if (turn.rewind) return turn.rewind.before;
+    const before = conversationPayload(item.payload)?.rewindBefore;
+    return typeof before === 'string' ? before : undefined;
+  }
+  return item.kind === 'assistant_message' && isTerminalRunStatus(turn.status)
+    ? turn.rewind?.after
+    : undefined;
 }
 
 export function conversationRollbackBoundary(turn: ConversationTurn): string | null | undefined {

@@ -2461,7 +2461,9 @@ describe('MAR Agent Node Runner', () => {
         capabilities,
         { hasActiveRun: false, commandStates: [] }
       ).runtime.capabilities
-    ).toEqual(expect.arrayContaining(['session.rewind', 'session.rollback']));
+    ).toEqual(
+      expect.arrayContaining(['session.rewind', 'session.rewind.running', 'session.rollback'])
+    );
   });
 
   it('releases warm resources before rolling back an earlier persisted input in place', async () => {
@@ -2794,6 +2796,16 @@ describe('MAR Agent Node Runner', () => {
       } finally {
         await release();
         await writer.close();
+      }
+      const active = await RuntimeJsonlSessionStore.open(home);
+      const finish = await active.acquireSessionLease(native.id, {});
+      try {
+        const empty = await runner.forkNative(sessions[0]!, 'before:turn', 'Live branch');
+        expect(await active.read(empty)).toHaveLength(1);
+        await active.delete(empty);
+      } finally {
+        await finish();
+        await active.close();
       }
       const forkedId = await runner.forkNative(sessions[0]!, 'turn', 'Persisted (Copy 1)');
       const forkedSession = {

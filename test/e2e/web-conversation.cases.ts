@@ -3090,6 +3090,23 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     const activeSession = { ...session, activity: 'RUNNING' };
     await emitMockSessionEvent(page, 'session', { session: activeSession });
     await expect(page.locator('.composer-working')).toBeVisible();
+    if (variant === 'mar-agent') {
+      await emitMockSessionEvent(page, 'session', {
+        session: {
+          ...activeSession,
+          runtime: {
+            ...session.runtime,
+            capabilities: [...session.runtime.capabilities, 'session.rewind.running']
+          }
+        }
+      });
+      await expect(rewindButton).toBeVisible();
+      await expect(
+        assistantMessage.getByRole('button', { name: '从此轮结束处创建会话分支' })
+      ).toBeVisible();
+      await expect(rollbackButton).toHaveCount(0);
+      await emitMockSessionEvent(page, 'session', { session: activeSession });
+    }
     await expect(rewindButton).toHaveCount(0);
     await expect(rollbackButton).toHaveCount(0);
     await expect(
@@ -3158,10 +3175,12 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
   });
 }
 
-for (const outcome of ['success', 'navigation-failure'] as const) {
+for (const outcome of ['success', 'running', 'running-mobile', 'navigation-failure'] as const) {
   test(`Rewind ${outcome} keeps the committed branch distinct from navigation`, async ({
     page
   }) => {
+    const running = outcome.startsWith('running');
+    if (running) await page.setViewportSize({ width: 1600, height: 850 });
     await mockConsoleApi(
       page,
       'MANAGED',
@@ -3169,22 +3188,51 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
       [],
       'GIT_WORKSPACE',
       true,
-      'IDLE'
+      'IDLE',
+      undefined,
+      '0.11.69'
     );
+    if (running)
+      await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
+        json(route, {
+          manifest: {
+            manifestVersion: 1,
+            observedAt: 1900000000000,
+            conversation: { available: true, reasonCode: null },
+            files: { available: true, reasonCode: null },
+            git: { available: false, reasonCode: null },
+            terminal: {
+              available: false,
+              reasonCode: null,
+              supportsReplay: false,
+              supportsTakeover: false,
+              profiles: []
+            },
+            sessionAside: { apiVersion: 1 }
+          }
+        })
+      );
     const source = {
       id: 'session-1',
       workspaceId: 'workspace-1',
-      runner: 'codex',
+      runner: running ? 'mar-agent' : 'codex',
       externalSessionId: 'native-source',
       nativeControl: 'MAR_MANAGED',
       runnerTitle: 'Source conversation',
-      activity: 'IDLE',
+      activity: running ? 'RUNNING' : 'IDLE',
       control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] },
-      runtime: { level: 'MANAGED', capabilities: ['session.rollback'], reasonCode: null }
+      runtime: {
+        level: 'MANAGED',
+        capabilities: running
+          ? ['session.rewind.running', 'session.rollback']
+          : ['session.rollback'],
+        reasonCode: null
+      }
     };
     const branch = {
       ...source,
       id: 'session-3',
+      activity: 'IDLE',
       externalSessionId: 'native-branch',
       runnerTitle: 'New branch'
     };
@@ -3213,15 +3261,20 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
           turnId: 'native-turn',
           index: 0,
           runId: null,
-          status: 'SUCCEEDED',
-          rewind: { before: null, after: 'native-turn' },
+          status: running && session === source ? 'RUNNING' : 'SUCCEEDED',
+          ...(running && session === source
+            ? {}
+            : { rewind: { before: null, after: 'native-turn' } }),
           items: [
             {
               sessionId: session.id,
               id: session.id + ':user',
               kind: 'user_message',
               status: 'COMPLETED',
-              payload: { text: session.id === source.id ? 'Original user text' : 'Branch history' }
+              payload: {
+                ...(running && session === source ? { rewindBefore: 'before:native-turn' } : {}),
+                text: session.id === source.id ? 'Original user text' : 'Branch history'
+              }
             }
           ]
         }
@@ -3244,6 +3297,7 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
     await page.locator('.session-link', { hasText: 'Source conversation' }).click();
     const composer = page.getByRole('textbox', { name: '输入消息' });
     await composer.fill('Unsent source draft');
+    if (outcome === 'running-mobile') await page.setViewportSize({ width: 390, height: 850 });
     await page
       .locator('.conversation-item.user_message', { hasText: 'Original user text' })
       .getByRole('button', { name: '从此消息之前创建会话分支' })
@@ -3257,13 +3311,24 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
       .locator('.mar-message-box')
       .getByRole('button', { name: '创建分支', exact: true })
       .click();
-    if (outcome === 'success') {
+    if (outcome === 'success' || running) {
       await expect(page.locator('.mar-message--success [data-mar-icon="success"]')).toBeVisible();
       await expect(
         page.locator('.conversation-item.user_message', { hasText: 'Branch history' })
       ).toBeVisible();
-      await expect(composer).toHaveValue('Original user text');
-      await expect(composer).toBeFocused();
+      const target =
+        outcome === 'running'
+          ? page.locator('.workspace-aside').getByRole('textbox', { name: '输入消息' })
+          : composer;
+      await expect(target).toHaveValue('Original user text');
+      await expect(target).toBeFocused();
+      if (outcome === 'running')
+        await expect(
+          page
+            .locator('.conversation-panel')
+            .filter({ hasText: 'Original user text' })
+            .getByRole('textbox', { name: '输入消息' })
+        ).toHaveValue('Unsent source draft');
     } else {
       await expect(page.getByText(/会话分支已创建，但无法打开/)).toBeVisible();
       await expect(page.locator('.mar-message--error [data-mar-icon="error"]')).toBeVisible();
@@ -3281,7 +3346,7 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
       nodeId: 'node-1',
       turnId: 'native-turn',
       position: 'BEFORE',
-      boundary: null
+      boundary: running ? 'before:native-turn' : null
     });
   });
 }
