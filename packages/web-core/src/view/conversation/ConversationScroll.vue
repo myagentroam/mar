@@ -570,6 +570,8 @@ onBeforeUnmount(() => {
 
 @media (min-width: 768px) {
   .conversation-scroll {
+    /* A narrow pane on a wide screen needs the same gutters as any other pane of its size. */
+    padding-inline: clamp(0.8rem, 4%, 2.5rem);
     overscroll-behavior: contain;
   }
 }

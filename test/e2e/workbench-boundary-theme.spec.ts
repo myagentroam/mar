@@ -76,10 +76,20 @@ for (const theme of ['dark', 'daylight'] as const) {
       (element) => getComputedStyle(element).borderTopColor
     );
     await expect(categories).toHaveCSS('border-top-width', '1px');
-    await expect(aside.locator('.mar-tab-strip-item').first()).toHaveCSS(
-      'border-top-color',
-      trackBorder
-    );
+    // Tabs use a selection fill, not the independent outline of an input or segmented track.
+    const activeTab = aside.locator('.mar-tab-strip-item:has([aria-selected="true"])');
+    const inactiveTab = aside.locator('.mar-tab-strip-item:has([aria-selected="false"])').first();
+    const selection = await aside.evaluate((element) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--mar-fill-selection)';
+      element.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    await expect(activeTab).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    await expect(inactiveTab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(activeTab).toHaveCSS('background-color', selection);
     const panel = await aside.evaluate((element) => getComputedStyle(element).backgroundColor);
     const inputWrappers = [
       resources.locator('.workspace-tree-filter .mar-ui-input'),
@@ -175,13 +185,25 @@ for (const theme of ['dark', 'daylight'] as const) {
     await expect(textbox).toHaveCSS('outline-style', 'none');
     await textbox.blur();
 
-    await page.locator('.conversation-sidebar .session-row').first().click();
     const conversation = page.locator('.workspace-grid > .conversation-panel');
-    await expect(conversation.getByText('正在同步对话', { exact: true })).toBeVisible();
+    const watch = Promise.withResolvers<void>();
+    await page.route('**/api/agent-sessions/session-1/watch*', async (route) => {
+      await watch.promise;
+      return route.fallback();
+    });
+    const loading = conversation.getByRole('status', { name: '正在加载会话记录…' });
     const composer = conversation.locator('.composer-host');
-    await expect
-      .poll(async () => bottom((await composer.boundingBox())!))
-      .toBeCloseTo(frameBottom - 8, 1);
+    const composerBottom = async () => bottom((await composer.boundingBox())!);
+    try {
+      await page.locator('.conversation-sidebar .session-row').first().click();
+      await expect(loading).toBeVisible();
+      await expect.poll(composerBottom).toBeCloseTo(frameBottom - 8, 1);
+    } finally {
+      watch.resolve();
+    }
+    await expect(loading).toBeHidden();
+    await expect(conversation.locator('.assistant_message').first()).toBeVisible();
+    await expect.poll(composerBottom).toBeCloseTo(frameBottom - 8, 1);
 
     await page.screenshot({
       path: info.outputPath('workbench-boundaries.png'),

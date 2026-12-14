@@ -579,24 +579,26 @@ function submitSessionSearch(): void {
                   :aria-label="translate('generated.workspaceSessionList.pinned')"
                 />
                 <strong>{{ title(session) }}</strong>
-                <NotificationUnreadBadge
-                  class="session-unread-label"
-                  :kind="unreadKind(session.id)"
-                />
-                <span
-                  v-tooltip="activityLabel(session)"
-                  v-if="nodeReady && activity(session) === 'RUNNING'"
-                  :class="['mar-session-activity', activity(session).toLocaleLowerCase()]"
-                  :aria-label="activityLabel(session)"
-                  role="img"
-                  ><i aria-hidden="true"
-                /></span>
-                <time
-                  v-tooltip="activityTitle(session)"
-                  class="session-relative-time mar-session-list-meta"
-                  :datetime="activityDateTime(session)"
-                  >{{ relativeActivity(session) }}</time
-                >
+                <span class="session-meta">
+                  <NotificationUnreadBadge
+                    class="session-unread-label"
+                    :kind="unreadKind(session.id)"
+                  />
+                  <span
+                    v-tooltip="activityLabel(session)"
+                    v-if="nodeReady && activity(session) === 'RUNNING'"
+                    :class="['mar-session-activity', activity(session).toLocaleLowerCase()]"
+                    :aria-label="activityLabel(session)"
+                    role="img"
+                    ><i aria-hidden="true"
+                  /></span>
+                  <time
+                    v-tooltip="activityTitle(session)"
+                    class="session-relative-time mar-session-list-meta"
+                    :datetime="activityDateTime(session)"
+                    >{{ relativeActivity(session) }}</time
+                  >
+                </span>
               </span>
             </span>
           </button>
@@ -1045,6 +1047,49 @@ function submitSessionSearch(): void {
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
+}
+
+.session-meta {
+  display: contents;
+}
+
+@media (min-width: 768px) {
+  .session-list {
+    container-type: inline-size;
+  }
+
+  @container (width < 242px) {
+    .session-link {
+      padding-inline: 6px 3px;
+    }
+
+    .session-title-row {
+      gap: 3px;
+    }
+
+    .session-row-actions {
+      padding-inline: 0 2px;
+    }
+  }
+
+  /* Stack only the metadata when even compact spacing cannot fit the title beside More. */
+  @container (width < 220px) {
+    .session-link:has(.session-unread-label) {
+      padding-block: 2px;
+    }
+
+    .session-meta:has(.session-unread-label) {
+      display: grid;
+      flex: none;
+      justify-items: end;
+      align-items: center;
+      gap: 1px 3px;
+    }
+
+    .session-meta:has(.session-unread-label) .mar-session-activity {
+      grid-area: 1 / 2 / 3;
+    }
+  }
 }
 
 .sidebar-empty {

@@ -897,7 +897,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           v-else-if="page.resources.selectedWorkspace !== undefined"
           v-show="!workspaceOffline"
           :class="['workspace-grid', `mobile-surface-${page.layout.mobileWorkspaceSurface}`]"
-          :style="{ '--aside-width': `${asideVisible ? (asideWidth ?? 0) : 0}px` }"
+          :style="{
+            '--main-min-width': `${mainMinWidth}px`,
+            '--aside-width': `${asideVisible ? (asideWidth ?? 0) : 0}px`
+          }"
         >
           <WorkspaceSessionList
             :aside-supported="page.aside.asideSupported"
@@ -1692,10 +1695,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   }
 
   .workspace-grid {
-    grid-template-columns: min(242px, var(--mar-session-sidebar-width)) minmax(0, 1fr) var(
-        --aside-width,
-        0px
-      );
+    /* Budget from the grid before Aside is fitted, so opening it cannot resize the list. */
+    grid-template-columns:
+      min(var(--mar-session-sidebar-width), clamp(184px, 100% - var(--main-min-width), 242px))
+      minmax(0, 1fr) var(--aside-width, 0px);
   }
 }
 
