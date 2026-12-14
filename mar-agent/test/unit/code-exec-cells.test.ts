@@ -219,6 +219,8 @@ describe('Code Exec heredocs', () => {
   const invalid = 'MAR_AGENT_TOOL_INPUT_INVALID';
   it.each([
     ['old namespace', "hdoc.x = <<'X'\nX", syntax],
+    ['multiline tag', "const x = <<'A\u2028B'\nA\u2028B", invalid],
+    ['paragraph break in tag', "const x = <<'A\u2029B'\nA\u2029B", invalid],
     ['empty tag', "const x = <<''\n", invalid],
     ['unquoted tag', 'const x = <<EOF\nEOF', invalid],
     ['double quotes', 'const x = <<"EOF"\nEOF', invalid],
@@ -258,17 +260,65 @@ describe('Code Exec heredocs', () => {
     });
   });
 
-  it('retains QuickJS syntax previews and failed cell IDs for ordinary shifts', async () => {
+  it.each([
+    ['CR', '\r'],
+    ['LS', '\u2028'],
+    ['PS', '\u2029']
+  ])('uses the JS comment boundary for options (%s)', async (_, separator) => {
     const host = await fixture();
-    const code = 'const shift = 1 << 2;\nconst broken = {offset: 1, 230};';
+    const code = "const msg = <<'HDOC_TEXT'\nkept\nHDOC_TEXT\nobserve.text(msg);";
+    const broken = '// @options: {"note":"' + separator + 'observe.text(42);//"}\n' + code;
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: code }, context())
+      host.executeTool({ name: 'code_exec', arguments: broken }, context())
     ).rejects.toMatchObject({
-      code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
+      code: 'MAR_AGENT_TOOL_INPUT_INVALID',
+      publicMessage: 'Code Exec options must be valid JSON.'
+    });
+    const result = await host.executeTool(
+      { name: 'code_exec', arguments: '// @options: {}' + separator + code },
+      context()
+    );
+    expect(data(result).output).toBe('kept\n');
+  });
+
+  it.each([
+    'const shift = 1 << 2;',
+    "const shift = 4<<'1'",
+    "// const example = <<'TAG'",
+    "const example = `const x = <<'TAG'\nbody\nTAG`;",
+    `const pattern = /= <<'TAG'/;`,
+    `const quoted = "const x = <<'TAG'";`
+  ])(
+    'retains QuickJS syntax previews and failed cell IDs after ordinary JS: %s',
+    async (prefix) => {
+      const host = await fixture();
+      const code = prefix + '\nconst broken = {offset: 1, 230};';
+      await expect(
+        host.executeTool({ name: 'code_exec', arguments: code }, context())
+      ).rejects.toMatchObject({
+        code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
+        publicMessage: expect.stringContaining(
+          `${code.split('\n').length} | const broken = {offset: 1, 230};`
+        ),
+        result: expect.objectContaining({
+          data: expect.objectContaining({ status: 'failed', cellId: expect.any(String) })
+        })
+      });
+    }
+  );
+
+  it('distinguishes a later shift from an unparsed declaration after the same JS error', async () => {
+    const host = await fixture();
+    const prefix = "// const x = <<'TAG'\nconst broken = {offset: 1, 230};\n";
+    const run = (tail: string) =>
+      host.executeTool({ name: 'code_exec', arguments: prefix + tail }, context());
+    await expect(run('const next = 4 << 2;')).rejects.toMatchObject({
       publicMessage: expect.stringContaining('2 | const broken = {offset: 1, 230};'),
-      result: expect.objectContaining({
-        data: expect.objectContaining({ status: 'failed', cellId: expect.any(String) })
-      })
+      result: expect.objectContaining({ data: expect.objectContaining({ status: 'failed' }) })
+    });
+    await expect(run("const data = <<'HDOC_TEXT'\nprivate\nHDOC_TEXT")).rejects.toMatchObject({
+      code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
+      publicMessage: 'Invalid JavaScript. Line 2, column 31. No tools were executed.'
     });
   });
 

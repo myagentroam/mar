@@ -9,6 +9,9 @@ export interface Heredoc {
 }
 
 const wrapper = '(async () => {\n';
+// A cheap prefilter, not a declaration parser. Include misplaced quoted markers
+// so they can be rejected before registration without a source excerpt.
+const candidate = /=[ \t]*<<|<<'[^'\r\n]+'[ \t]*\r?\n/u;
 const errors = {
   invalid_declaration: "Expected const name = <<'TAG' followed by a newline.",
   missing_tag: 'Missing matching tag on a line by itself.'
@@ -51,7 +54,7 @@ class CellParser extends (Parser as typeof PluginParser) {
     marker.lastIndex = this.end - wrapper.length;
     if (!marker.test(this.source)) return;
     const start = marker.lastIndex - 2;
-    const header = /'([^'\r\n]+)'[ \t]*\r?\n/y;
+    const header = /'([^'\r\n\u2028\u2029]+)'[ \t]*\r?\n/y;
     header.lastIndex = marker.lastIndex;
     const match = header.exec(this.source);
     if (!match) throw new InvalidHeredoc('invalid_declaration', start);
@@ -100,7 +103,9 @@ export function readCodeSource(source: string): {
   blocks: Heredoc[];
   error?: { kind: keyof typeof errors | 'syntax'; line: number; message: string };
 } {
-  const pragma = /^\/\/ @options:([^\r\n]*)(?:\r?\n|$)/u.exec(source);
+  // A raw JS line terminator ends the comment even inside what looks like a JSON
+  // string. Never consume executable source as part of the options value.
+  const pragma = /^\/\/ @options:(.*)(?:\r\n|[\r\n\u2028\u2029]|$)/u.exec(source);
   let options: unknown = {};
   let optionsError: 'invalid_json' | undefined;
   if (pragma) {
@@ -111,11 +116,9 @@ export function readCodeSource(source: string): {
     }
   }
   const input = { options, optionsError, optionsEnd: pragma?.[0].length ?? 0 };
-  // Skip ordinary shifts. Include quoted markers in unsupported expression positions
-  // so a misplaced heredoc is still rejected before registration, without a source excerpt.
-  if (!/=[ \t]*<<|<<'[^'\r\n]+'[ \t]*\r?\n/u.test(source)) return { ...input, blocks: [] };
+  if (!candidate.test(source)) return { ...input, blocks: [] };
+  const parser = new CellParser(source);
   try {
-    const parser = new CellParser(source);
     parser.parse();
     return { ...input, blocks: parser.blocks };
   } catch (err) {
@@ -133,6 +136,15 @@ export function readCodeSource(source: string): {
       'pos' in err && typeof err.pos === 'number'
         ? Math.min(source.length, err.pos - wrapper.length)
         : 0;
+    // If Acorn passed every candidate without finding a declaration, this is an
+    // ordinary JS error. Keep QuickJS's failed cell and original source preview.
+    // Never fall back across a real block or an unparsed marker.
+    if (
+      !parser.blocks.length &&
+      !source.startsWith('<<', pos) &&
+      !candidate.test(source.slice(pos))
+    )
+      return { ...input, blocks: [] };
     const { line, column } = getLineInfo(source, pos);
     const col = [...source.slice(pos - column, pos)].length + 1;
     return {
