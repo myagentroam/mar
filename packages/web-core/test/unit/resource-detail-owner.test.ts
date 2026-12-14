@@ -74,6 +74,15 @@ function fixture(kind: 'NODE' | 'WORKSPACE') {
     if (path.startsWith('/api/runner-usage?'))
       return usages[path.includes('nodeId=a&') ? 0 : 1]!.promise;
     if (path.startsWith('/api/environment-secrets?')) return { secrets: [] };
+    if (nodes.some(({ id }) => path === `/api/connectors/nodes/${id}/overrides`))
+      return { overrides: [] };
+    if (
+      workspaces.some(
+        ({ nodeId, workspaceId }) =>
+          path === `/api/connectors/nodes/${nodeId}/workspaces/${workspaceId}/overrides`
+      )
+    )
+      return { overrides: [] };
     if (path.includes('/git-policy?')) return {};
     throw new Error(`Unexpected fixture request: ${path}`);
   });

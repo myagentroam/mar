@@ -214,6 +214,7 @@
     "./McpCenterPanel.vue": "./src/view/skill/McpCenterPanel.vue",
     "./SkillDetailsDialog.vue": "./src/view/skill/SkillDetailsDialog.vue",
     "./McpDetailsDialog.vue": "./src/view/skill/McpDetailsDialog.vue",
+    "./ManagementDetailButton.vue": "./src/view/settings/ManagementDetailButton.vue",
     "./ManagementPagination.vue": "./src/view/settings/ManagementPagination.vue",
     "./skill-configuration-messages": "./src/i18n/skill-configuration.ts",
     "./management-url": "./src/service/management-url-service.ts",

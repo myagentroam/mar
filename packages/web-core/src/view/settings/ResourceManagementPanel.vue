@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="Ownership = unknown">
+import ManagementDetailButton from './ManagementDetailButton.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -835,7 +836,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <section class="mar-management-page resource-management-panel">
+  <section class="mar-management-page mar-management-list resource-management-panel">
     <slot
       name="filters"
       :keyword="keyword"
@@ -894,7 +895,11 @@ onUnmounted(() => {
         "
         sortable="custom"
         min-width="180"
-      />
+      >
+        <template #default="{ row }">
+          <ManagementDetailButton @open="openDetails(row)">{{ row.label }}</ManagementDetailButton>
+        </template>
+      </MarTableColumn>
       <MarTableColumn
         v-if="resourceType === 'WORKSPACE'"
         :label="translate('generated.resourceSharingPage.node')"
@@ -948,7 +953,10 @@ onUnmounted(() => {
         min-width="210"
         ><template #default="{ row }">{{ upgradeLabel(row) }}</template></MarTableColumn
       >
-      <MarTableColumn :label="translate('generated.resourceSharingPage.actions')" :width="290"
+      <MarTableColumn
+        :label="translate('generated.resourceSharingPage.actions')"
+        :width="pagination.mobileViewport.value ? undefined : 290"
+        :min-width="pagination.mobileViewport.value ? 224 : undefined"
         ><template #default="{ row }"
           ><div class="mar-row-actions" @click.stop>
             <MarButton link :icon="marIcon('edit')" :disabled="!writable" @click="openEdit(row)">{{

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -213,7 +214,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="mar-management-page organization-management">
+  <section class="mar-management-page mar-management-list organization-management">
     <div class="mar-filter-row">
       <label class="mar-filter-field"
         ><span>{{ translate('generated.organizationUserManagementPage.organization') }}</span
@@ -248,7 +249,13 @@ onUnmounted(() => {
         prop="name"
         :label="translate('generated.organizationUserManagementPage.organizationName')"
         min-width="240"
-      />
+      >
+        <template #default="{ row }">
+          <ManagementDetailButton @open="openOrganizationDetail(row)">{{
+            row.name
+          }}</ManagementDetailButton>
+        </template>
+      </MarTableColumn>
       <MarTableColumn
         prop="id"
         :label="translate('generated.organizationUserManagementPage.organizationID')"
@@ -257,7 +264,7 @@ onUnmounted(() => {
       <MarTableColumn
         :label="translate('generated.organizationUserManagementPage.actions')"
         :width="mobileViewport ? undefined : 280"
-        :min-width="mobileViewport ? 144 : undefined"
+        :min-width="mobileViewport ? 248 : undefined"
       >
         <template #default="{ row }">
           <div class="organization-actions mar-row-actions--wrap" @click.stop>

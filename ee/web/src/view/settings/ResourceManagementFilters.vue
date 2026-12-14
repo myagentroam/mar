@@ -95,33 +95,3 @@ const status = defineModel<'' | 'online' | 'offline' | 'disabled'>('status', { r
     </label>
   </div>
 </template>
-
-<style scoped>
-.mar-resource-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-block: 1px solid var(--mar-border-subtle);
-}
-
-.mar-resource-filters > .mar-filter-field {
-  width: 260px;
-  min-width: 0;
-  flex: 0 0 260px;
-}
-
-.mar-resource-filters > .mar-filter-field > :last-child {
-  min-width: 0;
-  width: auto;
-  flex: 1 1 auto;
-}
-
-@media (max-width: 767px) {
-  .mar-resource-filters > .mar-filter-field {
-    width: 100%;
-    flex-basis: 100%;
-  }
-}
-</style>

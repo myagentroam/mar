@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
@@ -388,7 +389,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="mar-management-page oauth-management">
+  <section class="mar-management-page mar-management-list oauth-management">
     <div class="mar-filter-row">
       <label class="mar-filter-field"
         ><span>{{ translate('generated.oAuthManagementPage.provider') }}</span
@@ -420,9 +421,17 @@ onBeforeUnmount(() => {
       ></template>
       <MarTableColumn
         prop="name"
+        min-width="160"
         :label="translate('generated.oAuthManagementPage.provider2')"
-      /><MarTableColumn
+      >
+        <template #default="{ row }">
+          <ManagementDetailButton @open="openProviderDetails(row)">{{
+            row.name
+          }}</ManagementDetailButton>
+        </template> </MarTableColumn
+      ><MarTableColumn
         prop="providerKey"
+        min-width="150"
         :label="translate('generated.oAuthManagementPage.providerKey')"
         ><template #default="{ row }"
           ><code>{{ row.providerKey }}</code></template
@@ -443,7 +452,7 @@ onBeforeUnmount(() => {
             >{{ providerStatusLabel(row) }}</MarTag
           ></template
         ></MarTableColumn
-      ><MarTableColumn :label="translate('generated.oAuthManagementPage.actions')" :width="320"
+      ><MarTableColumn :label="translate('generated.oAuthManagementPage.actions')" min-width="288"
         ><template #default="{ row }"
           ><div class="mar-row-actions" @click.stop>
             <MarButton link :icon="marIcon('edit')" :disabled="!writable" @click="edit(row)">{{
@@ -694,12 +703,6 @@ code {
 }
 .clickable-rows :deep(.mar-ui-table__row) {
   cursor: pointer;
-}
-.mar-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
 }
 .oauth-form {
   display: grid;

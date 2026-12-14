@@ -186,16 +186,14 @@ pre {
   line-height: 1.5;
 }
 
-.mar-management-page .mar-filter-row,
-.mar-management-page .mar-resource-filters {
+.mar-management-page:not(.mar-management-list) .mar-filter-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   padding: 0;
   border: 0;
 }
-.mar-management-page .mar-filter-row > *,
-.mar-management-page .mar-resource-filters > * {
+.mar-management-page:not(.mar-management-list) .mar-filter-row > * {
   width: min(240px, 100%);
 }
 .mar-management-page .mar-filter-field {
@@ -212,6 +210,66 @@ pre {
 .mar-management-page .mar-filter-field > :last-child {
   width: 210px;
 }
+/* Size filters against the list surface, not the window behind the navigation. */
+.mar-management-list {
+  container: management-list / inline-size;
+}
+.mar-management-list > :is(.mar-filter-row, .mar-resource-filters, .mar-table-actions) {
+  --mar-ui-compact-control-size: 30px;
+  --mar-ui-font-size-control: var(--mar-font-size-navigation);
+}
+.mar-management-list > :is(.mar-filter-row, .mar-resource-filters) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+}
+.mar-management-list .mar-filter-field {
+  display: grid;
+  grid-column: span 2;
+  grid-template-columns: subgrid;
+  min-width: 0;
+  font-weight: 400;
+}
+.mar-management-list .mar-filter-field > span:first-child {
+  font-size: var(--mar-font-size-detail);
+}
+.mar-management-list .mar-filter-field > :last-child {
+  min-width: 0;
+  width: 100%;
+}
+@container management-list (width >= 520px) {
+  .mar-management-list > :is(.mar-filter-row, .mar-resource-filters) {
+    column-gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 324px));
+  }
+  .mar-management-list .mar-filter-field {
+    grid-column: auto;
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+}
+@container management-list (width >= 760px) {
+  .mar-management-list > .mar-resource-filters:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 280px));
+  }
+}
+@container management-list (width >= 940px) {
+  .mar-management-list > :is(.mar-filter-row, .mar-resource-filters):has(> :nth-child(4)) {
+    grid-template-columns: repeat(4, max-content minmax(0, 232px));
+  }
+  .mar-management-list > :has(> .mar-filter-field:nth-child(4)) > .mar-filter-field {
+    grid-column: span 2;
+    grid-template-columns: subgrid;
+  }
+}
+.mar-management-page.mar-management-list > .management-pagination.is-desktop {
+  --mar-ui-primary-button-bg: var(--mar-fill-selection);
+  --mar-ui-primary-button-fg: var(--mar-text-primary);
+  --mar-ui-primary-button-border: transparent;
+  --mar-ui-primary-button-hover: var(--mar-fill-selection);
+  --mar-ui-primary-button-active: var(--mar-fill-selection);
+  border-top: 0;
+}
+
 .mar-management-page .mar-table-actions {
   display: flex;
   flex-wrap: wrap;
@@ -263,7 +321,8 @@ pre {
     flex-shrink: 0;
   }
 
-  .mar-management-page .mar-row-actions--wrap {
+  .mar-management-page .mar-row-actions--wrap,
+  .mar-management-list .mar-row-actions {
     min-width: 0;
     flex-wrap: wrap;
   }

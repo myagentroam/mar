@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
@@ -362,7 +363,7 @@ onBeforeUnmount(closeDetail);
 </script>
 
 <template>
-  <section class="mar-management-page audit-management">
+  <section class="mar-management-page mar-management-list audit-management">
     <div class="mar-filter-row">
       <div
         class="mar-filter-field audit-range-filter"
@@ -408,9 +409,11 @@ onBeforeUnmount(closeDetail);
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span
       ></template>
       <MarTableColumn :label="translate('generated.auditManagementPage.time')" min-width="180"
-        ><template #default="{ row }">{{
-          auditTimestamp(row.occurredAt)
-        }}</template></MarTableColumn
+        ><template #default="{ row }">
+          <ManagementDetailButton @open="openDetail(row)">{{
+            auditTimestamp(row.occurredAt)
+          }}</ManagementDetailButton>
+        </template></MarTableColumn
       >
       <MarTableColumn :label="translate('audit.target')" min-width="180">
         <template #default="{ row }">{{ row.targetName || row.targetId || '—' }}</template>
@@ -525,20 +528,12 @@ onBeforeUnmount(closeDetail);
 </template>
 
 <style scoped>
-.mar-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-block: 1px solid var(--mar-border-subtle);
+.audit-management.mar-management-list > .mar-filter-row {
+  grid-template-columns: minmax(0, 31rem);
 }
-.mar-management-page .audit-range-filter {
-  width: min(100%, 31rem);
-}
-.mar-management-page .audit-range-filter > .audit-range-picker {
-  flex: 1;
-  width: auto;
+.mar-management-list .audit-range-filter {
+  grid-column: auto;
+  grid-template-columns: max-content minmax(0, 1fr);
 }
 .clickable-rows :deep(.mar-ui-table__row) {
   cursor: pointer;
@@ -557,10 +552,9 @@ pre {
   --mar-ui-descriptions-label-width: 150px;
 }
 
-@media (max-width: 767px) {
-  .mar-management-page .audit-range-filter {
-    flex-direction: column;
-    align-items: stretch;
+@container management-list (width < 480px) {
+  .mar-management-list .audit-range-filter {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

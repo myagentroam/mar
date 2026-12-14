@@ -2082,7 +2082,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'organizationUserManagementPage.enterAUsernameEmailOrDisplayName': '请输入用户、邮箱或显示名称',
   'organizationUserManagementPage.role': '角色：',
   'organizationUserManagementPage.selectARole2': '请选择角色',
-  'organizationUserManagementPage.allRoles': '全部角色',
   'organizationUserManagementPage.organization2': '组织：',
   'organizationUserManagementPage.selectAnOrganization2': '请选择组织',
   'organizationUserManagementPage.status': '状态：',

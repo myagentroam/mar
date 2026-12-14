@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { json, mockConsoleApi, write } from './support/web-console-api.js';
 import { mockPersonalResources } from './support/web-auth-settings-fixture.js';
 
@@ -657,6 +657,9 @@ test('Node and workspace management show resource names and use default controls
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
   await mockPersonalResources(page);
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/runner-usage/status?nodeId=node-1', (route) =>
     json(route, { statuses: [] })
   );
@@ -676,9 +679,16 @@ test('Node and workspace management show resource names and use default controls
   await page.getByRole('button', { name: '工作区管理' }).click();
   await expect(page.getByRole('cell', { name: '研发节点', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '节点管理' }).click();
+  const node = page
+    .locator('.resource-management-panel')
+    .getByRole('button', { name: '研发节点', exact: true });
+  await node.press('Enter');
+  const details = page.getByRole('dialog', { name: '节点详情' });
+  await expect(details).toContainText('node-1');
+  await page.keyboard.press('Escape');
+  await expect(node).toBeFocused();
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
 
-  const details = page.getByRole('dialog', { name: '节点详情' });
   await expect(details).toContainText('node-1');
   await details.getByRole('button', { name: '关闭', exact: true }).click();
   const deleteButtons = page
@@ -829,10 +839,44 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   expect(pushed).toHaveLength(6);
 });
 
+async function mockManagementLicense(page: Page): Promise<void> {
+  await page.route('**/api/license', (route) =>
+    json(route, {
+      edition: 'ENTERPRISE',
+      state: 'ENTERPRISE_VALID',
+      reason: null,
+      licenseId: 'license-1',
+      enterpriseName: 'Management fixture',
+      expiresAt: null,
+      managementWritable: true
+    })
+  );
+}
+
+async function mockResourcePage(
+  page: Page,
+  resources: { nodes: unknown[]; workspaces: unknown[] }
+): Promise<void> {
+  await page.route('**/api/resources*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has('page')) return json(route, resources);
+    const nodes = params.get('resourceType') === 'NODE' ? resources.nodes : [];
+    const workspaces = params.get('resourceType') === 'WORKSPACE' ? resources.workspaces : [];
+    return json(route, {
+      nodes,
+      workspaces,
+      page: 1,
+      pageSize: 20,
+      total: nodes.length + workspaces.length,
+      hasMore: false
+    });
+  });
+}
+
 test('Workspace management neither displays nor requests workspace groups', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   let groupRequests = 0;
-  const resourceResponse = () => ({
+  const resources = {
     nodes: [
       {
         id: 'node-1',
@@ -852,8 +896,8 @@ test('Workspace management neither displays nor requests workspace groups', asyn
         ownership: { ownerType: 'PERSONAL', ownerUserId: 1 }
       }
     ]
-  });
-  await page.route('**/api/resources*', (route) => json(route, resourceResponse()));
+  };
+  await mockResourcePage(page, resources);
   await page.route(/\/api\/nodes$/, (route) =>
     json(route, {
       nodes: [
@@ -902,28 +946,27 @@ test('ADMIN can inspect other users personal resources in management while busin
       managementWritable: true
     })
   );
-  await page.route('**/api/resources*', (route) =>
-    json(route, {
-      nodes: [
-        {
-          id: 'other-node',
-          displayName: '其他用户节点',
-          connected: false,
-          disabled: false,
-          ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
-        }
-      ],
-      workspaces: [
-        {
-          nodeId: 'other-node',
-          nodeDisplayName: '其他用户节点',
-          workspaceId: 'other-workspace',
-          displayName: '其他用户工作区',
-          ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
-        }
-      ]
-    })
-  );
+  await mockManagementLicense(page);
+  await mockResourcePage(page, {
+    nodes: [
+      {
+        id: 'other-node',
+        displayName: '其他用户节点',
+        connected: false,
+        disabled: false,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
+      }
+    ],
+    workspaces: [
+      {
+        nodeId: 'other-node',
+        nodeDisplayName: '其他用户节点',
+        workspaceId: 'other-workspace',
+        displayName: '其他用户工作区',
+        ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
+      }
+    ]
+  });
   await page.route('**/api/management/nodes', (route) =>
     json(route, {
       nodes: [
@@ -941,13 +984,29 @@ test('ADMIN can inspect other users personal resources in management while busin
     })
   );
   await page.route('**/api/organizations', (route) => json(route, { organizations: [] }));
-  await page.route('**/api/enterprise/users', (route) => json(route, { users: [] }));
+  // Entering management loads the user page; the owner filter reads the full snapshot.
+  await page.route('**/api/enterprise/users*', (route) =>
+    json(
+      route,
+      new URL(route.request().url()).searchParams.has('page')
+        ? { users: [], page: 1, pageSize: 20, total: 0, hasMore: false }
+        : { users: [] }
+    )
+  );
   await page.route('**/api/workspaces?nodeId=other-node', (route) =>
     json(route, { workspaces: [{ id: 'other-workspace', path: '/workspace' }] })
   );
   await page.route('**/api/environment-secrets**', (route) => json(route, { secrets: [] }));
 
+  await page.route(
+    '**/api/connectors/nodes/other-node/workspaces/other-workspace/overrides',
+    (route) => json(route, { overrides: [] })
+  );
+  await page.route('**/api/workspaces/other-workspace/git-policy?nodeId=other-node', (route) =>
+    json(route, { preserveGitConfig: false })
+  );
   await page.goto('/console');
+  await expect(page.getByRole('button', { name: '管理', exact: true })).toBeVisible();
   await expect(page.getByText('其他用户节点', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page.getByRole('button', { name: '节点管理' }).click();
@@ -1594,9 +1653,11 @@ test('Enterprise management exposes role-based sections and disables writes when
   await page.route('**/api/audit-events/audit-1', (route) => json(route, auditFixture.events[0]));
   await page.route('**/api/audit-events/audit-6', (route) => json(route, auditFixture.events[5]));
   await page.route('**/api/system-settings', (route) => json(route, { auditRetentionDays: 180 }));
-  await page.route('**/api/resources*', (route) => json(route, { nodes: [], workspaces: [] }));
+  await mockResourcePage(page, { nodes: [], workspaces: [] });
   await page.route('**/api/management/nodes', (route) => json(route, { nodes: [] }));
-  await page.route('**/api/environment-secrets', (route) => json(route, { secrets: [] }));
+  await page.route('**/api/environment-secrets*', (route) =>
+    json(route, { secrets: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '管理', exact: true }).click();
@@ -1656,15 +1717,15 @@ test('Enterprise management exposes role-based sections and disables writes when
     page
       .locator('.mar-ui-input')
       .filter({ has: page.getByPlaceholder('请输入用户、邮箱或显示名称') })
-  ).toHaveCSS('min-height', '26px');
+  ).toHaveCSS('min-height', '30px');
   const organizationFilter = filters.getByPlaceholder('请选择组织');
   await expect(organizationFilter).toBeVisible();
-  await expect(organizationFilter).toHaveCSS('font-size', '12px');
+  await expect(organizationFilter).toHaveCSS('font-size', '13px');
   expect(
     await organizationFilter.evaluate(
       (element) => getComputedStyle(element, '::placeholder').fontSize
     )
-  ).toBe('12px');
+  ).toBe('13px');
   await expect(page.getByRole('button', { name: '重置密码' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
 
@@ -1761,6 +1822,7 @@ test('Enterprise management exposes role-based sections and disables writes when
   await page.getByRole('button', { name: '系统配置' }).click();
   const frozenSettingNames = [
     '审计保留天数',
+    '空闲自动升级',
     '使用资源 URL',
     '邮件SMTP配置',
     'Web Push 离线推送',
@@ -2252,6 +2314,7 @@ test('Enterprise user creation and password reset expose directly copyable tempo
   });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await mockPersonalResources(page);
+  await mockManagementLicense(page);
   await page.route('**/api/auth/me', (route) =>
     json(route, {
       authenticated: true,
@@ -2273,13 +2336,17 @@ test('Enterprise user creation and password reset expose directly copyable tempo
       ]
     })
   );
-  await page.route('**/api/enterprise/users', (route) => {
+  await page.route('**/api/enterprise/users*', (route) => {
     if (route.request().method() === 'POST')
       return json(route, {
         user: { id: 3, username: 'new-member' },
         temporaryPassword: 'create-pass'
       });
     return json(route, {
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      hasMore: false,
       users: [
         {
           id: 2,
