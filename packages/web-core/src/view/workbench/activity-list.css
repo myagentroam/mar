@@ -1,3 +1,33 @@
+.mar-activity-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.2rem;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.mar-activity-list .mar-activity-title {
+  font-size: var(--mar-font-size-navigation);
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.mar-activity-list .mar-activity-summary {
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
+  line-height: 1.5;
+}
+
+.mar-activity-list time {
+  color: var(--mar-text-muted);
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
 .mar-activity-list .mar-activity-tag.mar-ui-tag {
   flex: none;
   height: 20px;

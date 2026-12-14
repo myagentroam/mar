@@ -882,11 +882,20 @@ test('Shared tooltip switches between touch, keyboard and mouse without stale in
     await expect(hint).toHaveText('Original 1');
     await second.tap();
     await expect(hint).toHaveCount(0);
+    // WebKit may consume the first reverse Tab after a tap. Enter keyboard
+    // navigation forwards, then verify both reverse moves and their hints.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[data-row="3"]')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(second).toBeFocused();
+    await expect(hint).toHaveText('Original 2');
     await page.keyboard.press('Shift+Tab');
     await expect(first).toBeFocused();
     await expect(hint).toHaveText('Original 1');
     await page.keyboard.press('Escape');
     await expect(hint).toHaveCount(0);
+    // The last tap can leave the emulated mouse over the second row.
+    await page.mouse.move(0, 0);
     await second.hover();
     await expect(hint).toHaveText('Original 2');
     await expect(hint).toHaveCount(1);

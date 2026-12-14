@@ -31,11 +31,12 @@ let disposed = false;
 onBeforeUnmount(() => {
   disposed = true;
 });
+const fitsPromptLimit = (value: string) => value.trim().length <= 20_000;
 const rules: FormRules = {
   prompt: [
     {
       validator: (_rule, value: string, callback) => {
-        if (value.trim().length <= 20_000) callback();
+        if (fitsPromptLimit(value)) callback();
         else callback(new Error(translate('generated.sessionPrompt.tooLong')));
       },
       trigger: 'blur'
@@ -95,14 +96,23 @@ async function save(): Promise<void> {
       label-position="top"
       @submit.prevent="save"
     >
-      <MarFormItem prop="prompt" :label="translate('generated.sessionPrompt.title')">
+      <MarFormItem
+        class="session-prompt-field"
+        prop="prompt"
+        :label="translate('generated.sessionPrompt.title')"
+      >
         <MarInput
           v-model="form.prompt"
           type="textarea"
           :rows="10"
           :disabled="!ready || saving"
           :placeholder="translate('generated.sessionPrompt.placeholder')"
+          @input="fitsPromptLimit($event) && formRef?.clearValidate('prompt')"
         />
+        <!-- Match the localized error's wrapped height so blur never moves Save mid-click. -->
+        <span class="session-prompt-error-space" aria-hidden="true">{{
+          translate('generated.sessionPrompt.tooLong')
+        }}</span>
       </MarFormItem>
     </MarForm>
     <template #footer>
@@ -121,5 +131,20 @@ async function save(): Promise<void> {
   margin: 0 0 1rem;
   line-height: 1.6;
   color: var(--mar-text-secondary);
+}
+.session-prompt-field {
+  margin-block-end: 0;
+}
+.session-prompt-error-space,
+.session-prompt-field :deep(.mar-ui-form-item__error) {
+  line-height: 1.5;
+}
+.session-prompt-error-space {
+  flex-basis: 100%;
+  font-size: var(--mar-ui-font-size-meta);
+  visibility: hidden;
+}
+.session-prompt-field.mar-ui-form-item--invalid .session-prompt-error-space {
+  display: none;
 }
 </style>

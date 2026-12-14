@@ -298,6 +298,11 @@ test('Dialog and MessageBox titles use the panel title size', async ({ page }) =
           .trim()
       }));
       expect(sizes.actual).toBe(sizes.expected);
+      const actions = page.locator('.mar-ui-dialog:visible > .mar-ui-dialog__footer');
+      await expect(actions).toHaveCSS('border-top-width', '1px');
+      for (const action of await actions.getByRole('button').all()) {
+        expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(30);
+      }
     }
   }
 });
@@ -874,6 +879,21 @@ for (const { width, height } of [
     }
   });
 }
+
+test('Quick Open shows all five filters and the empty result on narrow phones', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
+  await page.goto(`${fixture.url}dialog-layout.html?kind=quick&quick-compact&locale=en-US`);
+  await page.getByRole('button', { name: 'Open content' }).click();
+  const filters = page.getByRole('group', { name: 'Result types' });
+  await expect(filters.getByRole('button')).toHaveCount(5);
+  await expect(filters).toHaveCSS('border-bottom-width', '1px');
+  expect(await filters.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await filters.getByRole('button', { name: 'Workspace', exact: true }).click();
+  await expect(page.locator('.quick-open-statuses .mar-empty')).toBeVisible();
+});
 
 test('Quick Open keeps a single candidate compact alongside source errors', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

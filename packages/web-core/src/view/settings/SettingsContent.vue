@@ -13,6 +13,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
+import type { WorkbenchIdentityView } from '../../service/admin-auth-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
@@ -87,11 +88,7 @@ const props = defineProps<{
   readonly registrationToken: string | undefined;
   readonly registrationLoading: boolean;
   readonly loading: boolean;
-  readonly changePassword: (input: {
-    readonly currentPassword: string;
-    readonly password: string;
-    readonly confirmation: string;
-  }) => Promise<boolean>;
+  readonly changePassword: WorkbenchIdentityView['changePassword'];
   readonly formatSessionTime: (value: number) => string;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly quickPrompts: readonly QuickPrompt[];
@@ -198,12 +195,16 @@ async function submitPasswordChange(): Promise<void> {
   const generation = passwordDialogGeneration;
   passwordSubmitting.value = true;
   try {
-    const changed = await props.changePassword({
-      currentPassword: currentPassword.value,
-      password: password.value,
-      confirmation: confirmation.value
-    });
-    if (changed && generation === passwordDialogGeneration) closePasswordDialog();
+    await props.changePassword(
+      {
+        currentPassword: currentPassword.value,
+        password: password.value,
+        confirmation: confirmation.value
+      },
+      () => {
+        if (generation === passwordDialogGeneration) closePasswordDialog();
+      }
+    );
   } finally {
     if (generation === passwordDialogGeneration) passwordSubmitting.value = false;
   }

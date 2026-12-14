@@ -76,6 +76,24 @@ async function prepareActivityInteraction(page: Page, width = 1280) {
   };
 }
 
+test('Empty activity tabs show only their own text on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&empty-activity`);
+  await page.locator('.activity-center-trigger').click();
+  const panel = page.locator('.workbench-activity-panel:visible');
+  for (const [tab, label] of [
+    ['Notifications', 'No notifications'],
+    ['Recent Sessions', 'No recent sessions']
+  ] as const) {
+    await panel.getByRole('tab', { name: tab }).click();
+    const empty = panel.locator('.mar-activity-empty');
+    await expect(empty).toHaveText(label);
+    await expect(empty).toBeInViewport();
+    await expect(empty.locator('[data-mar-icon]')).toHaveCount(0);
+    expect(await empty.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
 test('Notifications clamp long titles and bodies without changing row actions', async ({
   page
 }) => {
@@ -114,6 +132,10 @@ test('Notifications clamp long titles and bodies without changing row actions', 
       await shortBody.evaluate((element) => element.clientHeight)
     );
     const row = notification.locator('..');
+    const remove = row.locator('.workbench-notification-delete');
+    const topOffset = async () =>
+      Math.abs((await remove.boundingBox())!.y - (await title.boundingBox())!.y);
+    expect(await topOffset()).toBeLessThanOrEqual(4);
     const expand = row.getByRole('button', { name: 'Show full text', exact: true });
     await expect(panel.getByRole('button', { name: 'Show full text', exact: true })).toHaveCount(1);
     await expect(expand).toHaveAttribute('aria-expanded', 'false');
@@ -121,6 +143,7 @@ test('Notifications clamp long titles and bodies without changing row actions', 
     else await expand.press('Enter');
     const collapse = row.getByRole('button', { name: 'Collapse', exact: true });
     await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    expect(await topOffset()).toBeLessThanOrEqual(4);
     for (const text of [title, body]) {
       expect(await text.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
     }
@@ -333,9 +356,14 @@ test('Aggregated notifications preserve upload recovery, removal and cancellatio
     '1px'
   );
   const opened = page.getByLabel('Opened target');
-  await tasks.first().getByRole('button', { name: 'Retry', exact: true }).click();
+  const retry = tasks.first().getByRole('button', { name: 'Retry', exact: true });
+  const remove = tasks.first().getByRole('button', { name: 'Delete report.txt', exact: true });
+  const retryBox = (await retry.boundingBox())!;
+  const removeBox = (await remove.boundingBox())!;
+  expect(removeBox.y + removeBox.height / 2).toBeCloseTo(retryBox.y + retryBox.height / 2, 0);
+  await retry.click();
   await expect(opened).toHaveText('retry:FAILED');
-  await tasks.first().getByRole('button', { name: 'Delete report.txt', exact: true }).click();
+  await remove.click();
   await expect(opened).toHaveText('remove:FAILED');
   await tasks.last().getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(opened).toHaveText('cancel:UPLOADING');
@@ -361,6 +389,8 @@ test.describe('Activity list feedback with a mouse', () => {
         `${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=${theme}&preview=run`
       );
       await page.getByRole('button', { name: 'Preview notification' }).click();
+      // The preview covers the fixture trigger. Leave it before measuring the idle row.
+      await page.mouse.move(0, 0);
       const title = 'Workspace: Background session';
       const deleteLabel = `Delete notification ${title}`;
       const previewRow = page.locator('.activity-preview:visible li').filter({ hasText: title });

@@ -372,6 +372,7 @@ defineExpose({
 .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
   --mar-ui-dialog-bottom-gap: max(16px, env(safe-area-inset-bottom, 0px));
+  --mar-ui-dialog-padding: clamp(16px, 2vw, 20px);
   max-block-size: calc(100dvh - var(--mar-ui-dialog-top-gap) - var(--mar-ui-dialog-bottom-gap));
   max-inline-size: calc(100vw - 32px);
   margin-block: var(--mar-ui-dialog-top-gap) var(--mar-ui-dialog-bottom-gap);
@@ -415,7 +416,7 @@ defineExpose({
   --mar-ui-button-icon-size: var(--mar-ui-action-icon-size, 18px);
   align-self: flex-start;
   flex: none;
-  min-inline-size: 28px;
+  min-inline-size: 30px;
   aspect-ratio: 1;
   padding: 0;
 }
@@ -439,7 +440,18 @@ defineExpose({
   justify-content: flex-end;
   gap: 8px;
   text-align: end;
-  padding-block-start: 16px;
+  margin-block-start: 12px;
+  border-block-start: 1px solid var(--mar-ui-border-subtle);
+  padding-block-start: 12px;
+}
+.mar-ui-dialog__footer > :deep(.mar-ui-button) {
+  min-block-size: max(30px, var(--mar-ui-compact-control-size));
+}
+@media (max-height: 420px) {
+  .mar-ui-dialog__footer {
+    margin-block-start: 6px;
+    padding-block-start: 8px;
+  }
 }
 .mar-ui-dialog__footer > :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;

@@ -203,17 +203,26 @@ for (const [locale, theme] of [
     expect(prompt).toBe('Review only this issue.\nPreserve unrelated work.');
     await open();
     await expect(textarea).toHaveValue(prompt!);
+    // At this width the English validation message wraps onto a second line.
+    const narrow = english && theme === 'daylight';
+    if (narrow) await page.setViewportSize({ width: 300, height: 844 });
     await textarea.fill('x'.repeat(20_001));
+    const validation = dialog.getByRole('alert');
+    await expect(validation).toHaveCount(0);
+    const saveTop = (await save.boundingBox())!.y;
     await save.click();
-    await expect(
-      dialog.getByText(
-        english
-          ? 'Session Prompt cannot exceed 20,000 characters.'
-          : '会话提示词不能超过 20000 个字符。'
-      )
-    ).toBeVisible();
+    await expect(validation).toBeVisible();
+    await expect(validation).toHaveText(
+      english
+        ? 'Session Prompt cannot exceed 20,000 characters.'
+        : '会话提示词不能超过 20000 个字符。'
+    );
     expect(writeCount).toBe(1);
+    await expect(textarea).toHaveAttribute('aria-invalid', 'true');
+    expect((await save.boundingBox())!.y).toBeCloseTo(saveTop, 0);
     await textarea.fill('Keep this after a failed save');
+    await expect(textarea).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(validation).toHaveCount(0);
     failWrite = true;
     await save.click();
     await expect.poll(() => writeCount).toBe(2);
@@ -223,12 +232,16 @@ for (const [locale, theme] of [
     await save.click();
     await expect(dialog).not.toBeVisible();
     expect(prompt).toBe('Keep this after a failed save');
+    if (narrow) await page.setViewportSize({ width: 1100, height: 800 });
     await open();
     await expect(textarea).toHaveValue(prompt!);
     if (english) await page.setViewportSize({ width: 390, height: 844 });
     await expect(dialog).toBeInViewport();
     await expect(save).toBeInViewport();
-    await page.screenshot({ path: test.info().outputPath('session-prompt.png') });
+    await page.screenshot({
+      path: test.info().outputPath('session-prompt.png'),
+      animations: 'disabled'
+    });
     await textarea.fill(' \n ');
     await save.click();
     await expect(dialog).not.toBeVisible();

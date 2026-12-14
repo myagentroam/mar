@@ -600,6 +600,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.goto(`${fixture.url}visual-alignment.html?list-hierarchy=recent&theme=${theme}`);
       const recent = page.locator('.recent-session-title').first();
       await expect(recent).toBeVisible();
+      await expect(recent).toHaveCSS('font-size', '13px');
       const typography = await recent.evaluate((element) => {
         const style = getComputedStyle(element);
         return {
@@ -618,6 +619,10 @@ for (const theme of ['daylight', 'dark']) {
       await expect(title).toHaveCSS('font-size', typography.fontSize);
       await expect(title).toHaveCSS('font-weight', typography.fontWeight);
       await expect(title).toHaveCSS('line-height', typography.lineHeight);
+      const row = page.locator('.workbench-notification-list li').first();
+      expect(
+        await row.locator('time').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+      ).toBeLessThan(parseFloat(typography.fontSize));
     }
   });
 
@@ -675,7 +680,9 @@ for (const theme of ['daylight', 'dark']) {
       await expect(rows.first().locator('.entry-name')).toHaveCSS('color', palette.primary);
       await expect(rows.last().locator('.entry-name')).toHaveCSS('color', palette.secondary);
       const input = page.getByRole('textbox', { name: 'Quick Open', exact: true });
-      const font = '12px';
+      await expect(page.locator('.quick-open-input [data-mar-icon="search"]')).toBeVisible();
+      await expect(page.locator('.quick-open-input')).toHaveCSS('height', '30px');
+      const font = '13px';
       await expect(input).toHaveCSS('font-size', font);
       expect(await input.evaluate((el) => getComputedStyle(el, '::placeholder').fontSize)).toBe(
         font

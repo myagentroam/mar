@@ -268,7 +268,7 @@ describe('Shared personal settings components', () => {
       const groups = [
         ['workspace', 9, 'openRecentSessions'],
         ['files', 10, 'quickOpenWorkspaceFile'],
-        ['editing', 9, 'findInPreview'],
+        ['editing', 11, 'findInPreview'],
         ['composer', 10, 'saveQueuedMessage']
       ] as const;
       const sections = [
@@ -283,10 +283,26 @@ describe('Shared personal settings components', () => {
         expect(sections[index]?.[2]).toContain(commonMessages[locale].keyboardShortcuts[example]);
         expect(sections[index]?.[2]?.match(/<dd\b[^>]*>/g)).toHaveLength(count);
       }
-      for (const [key, description] of Object.entries(commonMessages[locale].keyboardShortcuts)) {
-        if (key === 'platformHint') continue;
-        expect(shortcuts.html).toContain(description);
-      }
+      // The same catalog also contains compact action hints, not reference rows.
+      const {
+        actionHint,
+        focusContentSearch,
+        focusSessionHistorySearch,
+        refreshGitChanges,
+        toggleTerminal,
+        queueMessage,
+        platformHint,
+        ...descriptions
+      } = commonMessages[locale].keyboardShortcuts;
+      const rows = sections.flatMap((section) =>
+        [...section[2]!.matchAll(/<dd\b[^>]*>(.*?)<\/dd>/gs)].map((match) => match[1]!.trim())
+      );
+      expect(rows.sort()).toEqual(
+        [
+          ...Object.values(descriptions),
+          commonMessages[locale].generated.conversationHeader.findInSession
+        ].sort()
+      );
       const account = await render('account');
       expect(account.html).not.toContain('oauth-bindings');
       expect(account.html).toContain('mar-icon-action');

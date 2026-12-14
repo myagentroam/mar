@@ -150,7 +150,17 @@ const MessageBody = () => props.message;
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
+}
+.mar-message-box__message > div {
+  min-width: 0;
+}
+.mar-message-box__message :deep(p:first-child) {
+  margin-block-start: 0;
+}
+.mar-message-box__message :deep(p:last-child) {
+  margin-block-end: 0;
 }
 .mar-message-box__message + form {
   margin-block-start: 12px;

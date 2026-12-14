@@ -133,10 +133,12 @@ onBeforeUnmount(pause);
 .mar-ui-message__close {
   align-self: start;
   font-size: inherit;
-  min-inline-size: 1.5em;
+  min-inline-size: 24px;
   inline-size: 1.5em;
-  min-block-size: 1.5em;
+  min-block-size: 24px;
   block-size: 1.5em;
+  /* Center the larger hit target on the first line, using the message's block padding. */
+  margin-block: min(0px, 0.75em - 12px);
   padding: 0;
 }
 </style>

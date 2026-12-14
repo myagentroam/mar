@@ -243,12 +243,14 @@ test('MAR choice and command menus keep selection and actions separate', async (
     return {
       leftInset: itemRect.left - menuRect.left - parseFloat(menuStyle.borderLeftWidth),
       rightInset: menuRect.right - itemRect.right - parseFloat(menuStyle.borderRightWidth),
+      dividerInset: parseFloat(divider.insetInlineStart),
       before: dividerTop - item.previousElementSibling!.getBoundingClientRect().bottom,
       after: itemRect.top - (dividerTop + parseFloat(divider.height))
     };
   });
   expect(layout.leftInset).toBeCloseTo(0, 0);
   expect(layout.rightInset).toBeCloseTo(0, 0);
+  expect(layout.dividerInset).toBeGreaterThan(0);
   expect(layout.before).toBeGreaterThan(0);
   expect(layout.after).toBeCloseTo(layout.before, 1);
   await menu.screenshot({
@@ -725,6 +727,8 @@ test('Message, Dialog and MessageBox close controls share the icon action surfac
     await page.getByTestId(trigger).click();
     const close = page.locator(selector);
     await expect(close).toBeVisible();
+    const target = (await close.boundingBox())!;
+    expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
     await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(close.locator('svg')).toHaveCSS('color', 'rgb(136, 153, 170)');
     await close.hover();
@@ -3185,6 +3189,7 @@ test('mobile long feedback scrolls without trapping its accessible close control
   expect(layout.message.x).toBeGreaterThanOrEqual(16);
   expect(layout.message.right).toBeLessThanOrEqual(374);
   expect(layout.content.right).toBeLessThanOrEqual(layout.close.x);
+  expect(Math.min(layout.close.width, layout.close.height)).toBeGreaterThanOrEqual(24);
   expect(layout.closeOutsideContent).toBe(true);
   expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
   expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
