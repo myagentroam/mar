@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { preparedExecutionSchema } from '@myagentroam/protocol';
 import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
-import { withIntelligentUi } from '../../src/runner/intelligent-ui.js';
+import { intelligentUiReplyGuidance, withIntelligentUi } from '../../src/runner/intelligent-ui.js';
 
 describe('Intelligent UI prompt extension', () => {
+  const guidance = intelligentUiReplyGuidance.replace(/\s+/g, ' ');
+
   it.each(['session.start', 'session.message', 'conversation.hosted.message'])(
     'only projects the Server decision for %s',
     (operation) => {
@@ -42,30 +44,46 @@ describe('Intelligent UI prompt extension', () => {
     }
   });
 
-  it('adds the inline presentation default after native instructions only when enabled', () => {
+  it('only appends the presentation guidance when explicitly enabled', () => {
     const base = 'Existing native instructions';
-    const rendered = withIntelligentUi(base, true);
-    expect(rendered.split('\n\n').slice(0, 2)).toEqual([
-      base,
-      "Follow the user's explicit format and delivery requests and any applicable project requirements. Otherwise, use Intelligent UI by default: present results directly in the reply using the simplest format that meets the task. Use inline previews and interactive visuals when they make the result easier to understand or use. Avoid creating separate artifacts solely for presentation."
-    ]);
-    expect(rendered).toContain('`mermaid` diagrams over tables');
-    expect(rendered).toContain('Tables for exact values or side-by-side comparisons');
-    expect(rendered).toContain('`math` fences for equations and derivations');
-    expect(rendered).toContain(
-      'Use `ui4a/tsx` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with.'
-    );
-    expect(rendered).toContain('Keep TSX concise and show meaningful content early.');
-    expect(rendered).toContain('Import what you use');
-    expect(rendered).toContain('export default function App()');
-    expect(rendered).toContain('Plain `tsx` and `jsx` fences only show source code.');
-    expect(rendered).toContain('Check that the text and calculation agree');
-    expect(rendered).toContain('Use the built-in theme');
-    expect(rendered).toContain(
-      'Use syntax you already know; do not research syntax solely for presentation.'
-    );
-    expect(rendered).toContain('If unsure, simplify unless the user requested a specific format.');
+    expect(withIntelligentUi(base, true)).toBe(`${base}\n\n${intelligentUiReplyGuidance}`);
+    expect(withIntelligentUi(undefined, true)).toBe(intelligentUiReplyGuidance);
+    expect(withIntelligentUi('', true)).toBe(intelligentUiReplyGuidance);
     expect(withIntelligentUi(base, false)).toBe(base);
+    expect(withIntelligentUi(base, 'true')).toBe(base);
     expect(withIntelligentUi(undefined, undefined)).toBeUndefined();
+  });
+
+  it('prioritizes the requested deliverable and keeps the answer useful without a preview', () => {
+    expect(guidance).toMatch(/^Follow the user's format, delivery and project requirements\./);
+    expect(guidance).toContain('present results directly in the reply using the simplest form');
+    expect(guidance).toContain('Avoid creating separate artifacts solely for presentation');
+    expect(guidance).toContain(
+      'Use visuals and interactive previews when they make information easier'
+    );
+    expect(guidance).toContain('Keep the main point clear without previews');
+    expect(guidance).toContain('Let text and visuals complement each other');
+    expect(guidance).toContain('Distinguish facts from assumptions');
+    expect(guidance).toContain(
+      'Use familiar syntax rather than researching it solely for presentation'
+    );
+  });
+
+  it('describes the Markdown and interactive preview contracts', () => {
+    expect(guidance).toContain('Tables suit comparisons');
+    expect(guidance).toContain('`mermaid` fences for diagrams');
+    expect(guidance).toContain('Only `math` fences render LaTeX');
+    expect(guidance).toContain('Write simple inline expressions as plain text');
+    expect(guidance).toContain('```ui4a/tsx on its own line');
+    expect(guidance).toContain('Plain `tsx` and `jsx` fences display source code');
+    expect(guidance).toContain(
+      'Import what you use and default-export a self-contained React component'
+    );
+    expect(guidance).toContain('Native HTML/SVG, `react`, `recharts` and `$ui4a/ui`');
+    expect(guidance).toContain('Keep state local and styling minimal');
+    expect(guidance).toContain(
+      'Use the built-in theme rather than hard-coded colors, fonts and backgrounds'
+    );
+    expect(guidance).toContain('Keep explanations and calculations consistent as inputs change');
   });
 });
