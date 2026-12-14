@@ -1120,9 +1120,9 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 100%;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--composer-dropdown-trigger-gap);
   box-sizing: border-box;
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-control);
   line-height: 1;
 }
 
@@ -1160,7 +1160,7 @@ onBeforeUnmount(() => {
 
 .hosted-template-name {
   overflow: hidden;
-  padding-inline: 0.55rem;
+  padding-inline: var(--composer-dropdown-trigger-padding);
   white-space: nowrap;
   background: transparent;
   color: var(--mar-text-primary);
@@ -1189,7 +1189,9 @@ onBeforeUnmount(() => {
 
 @media (max-width: 767px) {
   .hosted-composer-toolbar {
-    grid-template-columns: auto minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+    display: grid;
+    grid-template-rows: minmax(var(--composer-toolbar-row-height), auto);
+    grid-template-columns: auto fit-content(45%) minmax(0, 1fr) auto;
   }
 
   .hosted-icon-button {
@@ -1218,10 +1220,6 @@ onBeforeUnmount(() => {
     max-width: 100%;
     grid-column: 2;
     grid-row: 1;
-  }
-
-  .hosted-template-trigger {
-    width: 100%;
   }
 
   .hosted-composer-actions {

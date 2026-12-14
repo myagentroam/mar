@@ -68,6 +68,15 @@ for (const theme of ['daylight', 'dark']) {
         const hostedBox = (await hostedToolbar.boundingBox())!;
         const workspaceBox = (await workspaceToolbar.boundingBox())!;
         expect(hostedBox.height).toBeCloseTo(workspaceBox.height, 1);
+        if (state === 'ready') {
+          const model = workspaceToolbar.locator(
+            '.composer-model-effort-select .mar-ui-select__field'
+          );
+          const font = await model.evaluate((el) => getComputedStyle(el).fontSize);
+          for (const selector of ['.hosted-template-trigger', '.hosted-model-trigger']) {
+            await expect(hostedToolbar.locator(selector)).toHaveCSS('font-size', font);
+          }
+        }
         const actionBox = (await hostedAction.boundingBox())!;
         const attachmentBox = (await hostedToolbar.locator('.hosted-icon-button').boundingBox())!;
         expect(

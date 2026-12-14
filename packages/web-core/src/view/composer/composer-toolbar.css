@@ -1,22 +1,30 @@
 .mar-composer-toolbar {
   --composer-action-size: 24px;
   --composer-dropdown-trigger-padding: 0.35rem;
-  --composer-dropdown-trigger-gap: 0.375rem;
-  --composer-dropdown-trigger-icon-size: 1rem;
+  --composer-dropdown-trigger-gap: 0.25rem;
+  --composer-dropdown-trigger-icon-size: 14px;
+  --composer-config-gap: 4px;
   --composer-toolbar-row-height: var(--mar-compact-control-size);
   --composer-toolbar-padding-block: 4px;
   position: relative;
   container-type: inline-size;
   display: flex;
   min-width: 0;
-  min-height: calc(
-    var(--composer-toolbar-row-height) + 2 * var(--composer-toolbar-padding-block) + 1px
-  );
+  min-height: calc(var(--composer-toolbar-row-height) + 2 * var(--composer-toolbar-padding-block));
   align-items: center;
-  gap: 0.4rem;
-  border-top: 1px solid var(--mar-border-subtle);
+  gap: var(--composer-config-gap);
   padding: var(--composer-toolbar-padding-block) 0.75rem var(--composer-toolbar-padding-block)
     0.25rem;
+}
+
+/* Keep the configuration divider inside the input surface, clear of the outer border. */
+.mar-composer-toolbar::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0.75rem;
+  border-block-start: 1px solid color-mix(in srgb, var(--mar-text-primary) 8%, transparent);
+  pointer-events: none;
 }
 
 /* Match the Composer dropdown triggers without replacing the Select or Dropdown interaction. */
@@ -43,7 +51,7 @@
 
 .mar-composer-toolbar
   :is(button.mar-composer-dropdown-trigger, .mar-composer-dropdown-trigger > .mar-ui-select__field)
-  :is([data-mar-icon='chevron-down'], [data-mar-icon='loading-action']) {
+  :is([data-mar-icon='chevron-down'], [data-mar-icon='loading-action'], .mar-ui-select__loading) {
   width: var(--composer-dropdown-trigger-icon-size);
   height: var(--composer-dropdown-trigger-icon-size);
 }
@@ -179,11 +187,10 @@
 @media (max-width: 767px) {
   .mar-composer-toolbar {
     --composer-action-size: 28px;
+    --composer-dropdown-trigger-padding: 0.25rem;
+    --composer-dropdown-trigger-gap: 0.125rem;
     --composer-toolbar-row-height: 36px;
     --composer-toolbar-padding-block: 0.18rem;
-    display: grid;
-    grid-template-rows: minmax(var(--composer-toolbar-row-height), auto);
-    gap: 0.28rem;
     padding-right: 0.62rem;
   }
 

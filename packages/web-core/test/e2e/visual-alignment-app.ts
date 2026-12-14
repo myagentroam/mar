@@ -13,6 +13,7 @@ import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import SharedTooltipFixture from './shared-tooltip-fixture.vue';
 import '../../src/styles.css';
+import ConversationComposer from '../../src/view/composer/ConversationComposer.vue';
 import ComposerToolbar from '../../src/view/composer/ComposerToolbar.vue';
 import HostedConversationComposer from '../../src/view/conversation/HostedConversationComposer.vue';
 import ThemeSettings from '../../src/view/settings/ThemeSettings.vue';
@@ -366,26 +367,44 @@ const app = createApp({
               h(
                 'section',
                 {
-                  class: 'composer',
                   'data-testid': `width-composer-${index}`,
-                  style: `width: ${width}px; max-width: 100%`
+                  style: `width: ${width}px; max-width: 100%; --mobile-composer-position: relative`
                 },
                 [
-                  h(ComposerToolbar, {
-                    ...toolbar,
-                    modelEffortLabel: 'GPT-6.1-Sol High',
-                    activeRun: toolbar.interruptVisible
-                      ? {
-                          id: 'run',
-                          status: 'RUNNING',
-                          recoveryState: 'NONE',
-                          clientMessageId: 'message'
-                        }
-                      : undefined,
-                    canCompactContext: true,
-                    inputHasContent: widthFixtureHasInput.value,
-                    submitting: widthFixtureSubmitting.value
-                  })
+                  // Submission status belongs to the input shell, not the toolbar.
+                  h(
+                    ConversationComposer,
+                    {
+                      input: widthFixtureHasInput.value ? 'Review this change' : '',
+                      placeholder: '',
+                      working: false,
+                      workingLabel: '',
+                      readonly: false,
+                      dropTarget: false,
+                      mobileViewport: mobile,
+                      commandStates: [],
+                      skillTokens: [],
+                      submitting: widthFixtureSubmitting.value
+                    },
+                    {
+                      toolbar: () =>
+                        h(ComposerToolbar, {
+                          ...toolbar,
+                          modelEffortLabel: 'GPT-6.1-Sol High',
+                          activeRun: toolbar.interruptVisible
+                            ? {
+                                id: 'run',
+                                status: 'RUNNING',
+                                recoveryState: 'NONE',
+                                clientMessageId: 'message'
+                              }
+                            : undefined,
+                          canCompactContext: true,
+                          inputHasContent: widthFixtureHasInput.value,
+                          submitting: widthFixtureSubmitting.value
+                        })
+                    }
+                  )
                 ]
               )
             )

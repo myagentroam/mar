@@ -89,6 +89,8 @@ test('Composer keyboard hint follows each container without hiding sending or co
     await page.locator('#toggle-submitting').click();
     for (const composer of [wide, narrow]) {
       await expect(composer.getByRole('status')).toBeVisible();
+      await expect(composer.locator('.composer-toolbar').getByRole('status')).toHaveCount(0);
+      await expect(composer.locator('.composer-send-button')).toHaveAttribute('aria-busy', 'true');
       await expect(composer.locator('.composer-send-button')).toBeVisible();
       await expect(composer.locator('.composer-stop-button')).toBeVisible();
       expect(
