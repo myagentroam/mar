@@ -133,6 +133,8 @@ export const iconShapes = {
   stop: '<rect x="5.6" y="5.6" width="12.8" height="12.8" rx="2.6" fill="currentColor" stroke="none"/>',
   queue:
     '<path d="M9.1 5.75h10.65M9.1 12h10.65M9.1 18.25h7.4"/><circle cx="4.65" cy="5.75" r="1.26" fill="currentColor" stroke="none"/><circle cx="4.65" cy="12" r="1.26" fill="currentColor" stroke="none"/><circle cx="4.65" cy="18.25" r="1.26" fill="currentColor" stroke="none"/>',
+  'quick-prompt':
+    '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M10.9 7 9 17m6-10-1.9 10M7.5 10H17M7 14h9.5" stroke-width="1.55"/>',
   quote:
     '<path d="M8.25 4.75h7.5a4.75 4.75 0 0 1 4.75 4.75v3.25a4.75 4.75 0 0 1-4.75 4.75H9.5L5.25 20v-3.65A4.75 4.75 0 0 1 3.5 12.75V9.5a4.75 4.75 0 0 1 4.75-4.75Z"/><path d="M7.9 8.8h2.15v1.7c0 1-.55 1.75-1.5 2.15m5.35-3.85h2.15v1.7c0 1-.55 1.75-1.5 2.15"/>',
   'element-picker':

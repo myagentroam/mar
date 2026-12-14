@@ -46,7 +46,7 @@ const settingsIcons = {
   appearance: 'sun',
   'custom-themes': 'palette',
   notifications: 'notification',
-  'quick-prompts': 'quote',
+  'quick-prompts': 'quick-prompt',
   'personal-instructions': 'document',
   git: 'branch',
   browser: 'web',
