@@ -4,6 +4,7 @@ export const remoteDesktopZhCN = {
   controlling: '控制桌面',
   connecting: '正在连接桌面…',
   ready: '已连接',
+  controlActive: '控制中',
   statistics: '连接指标',
   statisticsHint: '当前连接的实时指标；延迟为 Server 往返时间。',
   connection: '连接方式',

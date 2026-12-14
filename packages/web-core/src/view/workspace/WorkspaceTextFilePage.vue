@@ -1914,5 +1914,14 @@ defineExpose({
   .file-preview-content-code :deep(.cm-content) {
     padding-block-end: calc(4px + var(--file-preview-action-clearance, 0px));
   }
+
+  /* The bottom panel replaces the last line as the surface under the floating tools. */
+  .file-preview-content-code :deep(.cm-panels-bottom) {
+    padding-block-end: var(--file-preview-action-clearance, 0px);
+  }
+
+  .file-preview-content-code :deep(.cm-editor:has(> .cm-panels-bottom) > .cm-scroller) {
+    --file-preview-action-clearance: 0px;
+  }
 }
 </style>

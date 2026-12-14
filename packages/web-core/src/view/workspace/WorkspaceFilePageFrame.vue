@@ -10,6 +10,7 @@ import { translate } from '../../service/locale-preference-service.js';
 import WorkspaceFloatingActions from '../common/WorkspaceFloatingActions.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 import FilePreviewState from './FilePreviewState.vue';
+import FileTypeIcon from './FileTypeIcon.vue';
 
 // The frame anchors the mobile actions to the preview; disclosure belongs to the shared toolbar.
 const props = defineProps<{
@@ -71,14 +72,24 @@ defineExpose({ root });
     :aria-busy="props.loading || undefined"
   >
     <header class="file-preview-header workspace-file-page-frame-header">
+      <FileTypeIcon class="file-preview-kind" :name="props.fileName" />
       <div class="workspace-file-page-frame-title">
         <div class="workspace-file-page-frame-heading">
-          <h2 v-tooltip="props.path" :aria-description="props.path">{{ props.fileName }}</h2>
+          <h2
+            v-tooltip="{ content: props.path, touch: true, overflowOnly: true }"
+            :aria-description="pathLabel"
+          >
+            {{ props.fileName }}
+          </h2>
           <span v-if="props.sourceLabel || slots.metadata" class="mar-file-preview-eyebrow">
             <slot name="metadata">{{ props.sourceLabel }}</slot>
           </span>
         </div>
-        <small v-tooltip="props.path" v-if="pathLabel">{{ pathLabel }}</small>
+        <small
+          v-if="pathLabel"
+          v-tooltip="{ content: pathLabel, touch: true, overflowOnly: true }"
+          >{{ pathLabel }}</small
+        >
         <slot name="status" />
       </div>
       <div class="mar-file-preview-actions file-preview-desktop-actions">
@@ -163,10 +174,14 @@ defineExpose({ root });
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.5rem;
   border-bottom: 1px solid var(--mar-border-subtle);
   background: var(--mar-bg-panel);
   padding: 0.3rem 1rem;
+}
+
+.workspace-file-page-frame-header .file-preview-kind {
+  font-size: 1.25rem;
 }
 
 .workspace-file-page-frame-heading {
@@ -178,8 +193,8 @@ defineExpose({ root });
 .workspace-file-page-frame-heading > h2 {
   margin: 0;
   font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-body);
-  font-weight: 500;
+  font-size: var(--mar-font-size-title);
+  font-weight: 600;
 }
 
 .workspace-file-page-frame-heading > h2,
@@ -193,6 +208,8 @@ defineExpose({ root });
 
 .mar-file-preview-eyebrow {
   flex: none;
+  border-inline-start: 1px solid var(--mar-border-default);
+  padding-inline-start: 0.5rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   font-weight: 400;
@@ -201,9 +218,10 @@ defineExpose({ root });
 }
 
 .workspace-file-page-frame-title > small {
+  margin-block-start: 0.1875rem;
   color: var(--mar-text-secondary);
   font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-detail);
 }
 
 .workspace-file-page-frame-content {
@@ -260,7 +278,12 @@ defineExpose({ root });
     display: none;
   }
   .workspace-file-page-frame-header {
-    align-items: flex-start;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .workspace-file-page-frame-header .file-preview-kind {
+    align-self: flex-start;
+    font-size: 1rem;
   }
 
   .workspace-file-page-frame.is-fullscreen {

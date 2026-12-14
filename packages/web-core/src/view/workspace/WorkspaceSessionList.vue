@@ -410,6 +410,7 @@ function submitSessionSearch(): void {
     >
       <MarInput
         v-model="searchInput"
+        prefix-icon="search"
         :placeholder="translate('workspaceSessions.searchPlaceholder')"
         :aria-label="translate('workspaceSessions.searchLabel')"
         class="mar-quick-filter"
@@ -425,8 +426,7 @@ function submitSessionSearch(): void {
         :disabled="!nodeReady || searching || refreshing"
         type="submit"
       >
-        <MarIcon name="loading-action" v-if="searchActionLoading" />
-        <MarIcon v-else name="search" />
+        <MarIcon :name="searchActionLoading ? 'loading-action' : 'refresh'" />
       </button>
     </form>
     <div class="new-session-form mar-session-control-row">

@@ -352,10 +352,13 @@ for (const theme of ['daylight', 'midnight']) {
       const iconBounds = (await help.locator('svg').boundingBox())!;
       expect(iconBounds.width).toBe(16);
       expect(iconBounds.height).toBe(16);
-      await expect(help).toHaveCSS('width', '24px');
-      await expect(help).toHaveCSS('height', '24px');
+      await expect(help).toHaveCSS('width', '30px');
+      await expect(help).toHaveCSS('height', '30px');
+      await expect(help).toHaveCSS('border-radius', '8px');
       const bounds = (await help.boundingBox())!;
       expect(bounds.width).toBe(bounds.height);
+      expect(iconBounds.x + iconBounds.width / 2).toBe(bounds.x + bounds.width / 2);
+      expect(iconBounds.y + iconBounds.height / 2).toBe(bounds.y + bounds.height / 2);
       expect(width - bounds.x - bounds.width).toBe(16);
       await help.screenshot({ path: testInfo.outputPath(`help-density-${width}.png`) });
       for (const custom of [false, true]) {
@@ -394,6 +397,10 @@ for (const theme of ['daylight', 'midnight']) {
           await control.hover();
           await expect(control).toHaveCSS('color', colors.hover);
           await expect(control).toHaveCSS('background-color', hoverBackground);
+          if (control === help) {
+            await expect(help).toHaveCSS('border-radius', '8px');
+            await expect(help.boundingBox()).resolves.toEqual(bounds);
+          }
           await control.focus();
           await page.keyboard.press('Tab');
           await page.keyboard.press('Shift+Tab');

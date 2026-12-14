@@ -161,6 +161,8 @@ defineExpose({ imageControls, retry: service.retry });
 
 .is-native-media {
   display: grid;
+  /* The intrinsic video size must not grow the track past the host's control clearance. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
 }
 

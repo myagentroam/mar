@@ -32,7 +32,7 @@
   text-overflow: ellipsis;
 }
 
-button.mar-workbench-action {
+:is(button, a).mar-workbench-action {
   display: inline-grid;
   flex: none;
   place-items: center;

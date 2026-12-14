@@ -1714,15 +1714,16 @@ for (const theme of ['daylight', 'dark']) {
       ).toEqual(sessionHover);
       if (width > 767) await expect(page.getByRole('tooltip')).toHaveText('Close terminal 1');
       await page.mouse.move(0, 0);
-      await page.keyboard.press('Shift');
-      await session.focus();
+      await page.getByRole('tab', { name: 'Session', exact: true }).press('Tab');
+      await expect(session).toBeFocused();
       await expect(session).toHaveCSS('outline-style', 'solid');
       const sessionOutline = await session.evaluate((element) => {
         const style = getComputedStyle(element);
         return [style.outlineWidth, style.outlineColor];
       });
       await expect(session).toHaveCSS('outline-offset', '-2px');
-      await terminal.focus();
+      await page.getByRole('tab', { name: 'Terminal 1', exact: true }).press('Tab');
+      await expect(terminal).toBeFocused();
       await expect(terminal).toHaveCSS('outline-style', 'solid');
       await expect(terminal).toHaveCSS('outline-offset', '1px');
       expect(
@@ -1784,20 +1785,19 @@ test('Terminal close icons preserve accessible names and close only the selected
   expect(closed).toEqual(['/api/terminals/fixture-terminal']);
 });
 
-test('Terminal headers keep multiple shell profiles reachable on narrow screens', async ({
+test('Terminal creation leaves shell selection to the Node even with multiple profiles', async ({
   page
 }) => {
-  const openedProfiles: string[] = [];
+  const opens: unknown[] = [];
   await page.route('**/api/terminals**', async (route) => {
     if (route.request().method() === 'POST') {
-      const profileId = route.request().postDataJSON().profileId as string;
-      openedProfiles.push(profileId);
+      opens.push(route.request().postDataJSON());
       await route.fulfill({
         json: {
           terminal: {
-            id: `fixture-terminal-${openedProfiles.length}`,
+            id: `fixture-terminal-${opens.length}`,
             workspaceId: 'project',
-            profileId,
+            profileId: 'shell',
             state: 'RUNNING',
             latestSequence: 0
           }
@@ -1809,33 +1809,22 @@ test('Terminal headers keep multiple shell profiles reachable on narrow screens'
   });
   for (const theme of ['light', 'dark']) {
     for (const width of [320, 390, 430]) {
+      const start = opens.length;
       await page.setViewportSize({ width, height: 844 });
       await page.goto(
         `${fixture.url}icon-system.html?terminal=1&multipleProfiles=1&theme=${theme}`
       );
       await expect(page.getByRole('tab', { name: 'Terminal 1', exact: true })).toBeVisible();
-      const profile = page.getByRole('combobox');
-      await expect(profile).toBeVisible();
-      const bounds = await page.locator('.admin-terminal-header').evaluate((header) => {
-        const headerBox = header.getBoundingClientRect();
-        const selectBox = header.querySelector('.mar-ui-select')!.getBoundingClientRect();
-        const tabsBox = header.querySelector('.terminal-tabs')!.getBoundingClientRect();
-        return {
-          height: tabsBox.top - headerBox.top,
-          left: selectBox.left - headerBox.left,
-          right: headerBox.right - selectBox.right,
-          tabsGap: tabsBox.top - selectBox.bottom
-        };
-      });
-      expect(bounds.height).toBeLessThanOrEqual(72);
-      expect(bounds.left).toBeGreaterThanOrEqual(0);
-      expect(bounds.right).toBeGreaterThanOrEqual(0);
-      expect(bounds.tabsGap).toBeGreaterThanOrEqual(0);
-      await profile.click();
-      await page.getByRole('option', { name: 'Other shell', exact: true }).click();
-      await page.getByRole('button', { name: 'New terminal', exact: true }).click();
+      const header = page.locator('.admin-terminal-header');
+      await expect(header.getByRole('combobox')).toHaveCount(0);
+      await expect(header.locator('.admin-terminal-actions')).toHaveCount(0);
+      const add = header.getByRole('button', { name: 'New terminal', exact: true });
+      await expect(add).toBeInViewport({ ratio: 1 });
+      expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await add.click();
       await expect(page.getByRole('tab', { name: 'Terminal 2', exact: true })).toBeVisible();
-      expect(openedProfiles.at(-1)).toBe('other-shell');
+      expect(opens).toHaveLength(start + 2);
+      for (const request of opens.slice(start)) expect(request).not.toHaveProperty('profileId');
     }
   }
 });
@@ -1931,13 +1920,16 @@ test('Session search clear and busy guards preserve their behavior', async ({ pa
   const search = page.locator('.session-search input');
   const action = page.locator('.session-search-button');
   const bounds = await action.boundingBox();
-  const magnifier = action.locator('[data-mar-icon="search"]');
+  const magnifier = page.locator('.session-search .mar-ui-input [data-mar-icon="search"]');
+  const refresh = action.locator('[data-mar-icon="refresh"]');
   await expect(magnifier).toBeVisible();
+  await expect(refresh).toBeVisible();
   await expect(action).toHaveAccessibleName('Refresh workspace sessions');
   await action.click();
   await expect(page.getByTestId('searched')).toHaveText('refreshed');
   await search.fill('review');
   await expect(magnifier).toBeVisible();
+  await expect(refresh).toBeVisible();
   await expect(action).toHaveAccessibleName('Search sessions');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('review');
@@ -1946,12 +1938,15 @@ test('Session search clear and busy guards preserve their behavior', async ({ pa
   await page.locator('.session-search [data-mar-icon="clear-input"]').click();
   await expect(search).toHaveValue('');
   await expect(magnifier).toBeVisible();
+  await expect(refresh).toBeVisible();
   await expect(action).toHaveAccessibleName('Refresh workspace sessions');
   expect(await action.boundingBox()).toEqual(bounds);
   await expect(page.getByTestId('searched')).toHaveText('');
   await page.goto(`${fixture.url}icon-system.html?busy=1`);
   await expect(page.locator('.session-search button[type="submit"]')).toBeDisabled();
-  await expect(page.locator('.session-search [data-mar-icon="loading-action"]')).toBeVisible();
+  await expect(magnifier).toBeVisible();
+  await expect(refresh).toHaveCount(0);
+  await expect(action.locator('[data-mar-icon="loading-action"]')).toBeVisible();
   await search.fill('busy');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('');

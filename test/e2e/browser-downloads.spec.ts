@@ -197,6 +197,8 @@ test('Browser loads paused download progress once the attachment subscription is
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-downloads.html');
   try {
     await page.goto(`${fixture.url}browser-downloads.html?negotiateProgress`);
+    const downloads = page.getByRole('button', { name: 'Downloads', exact: true });
+    await expect(downloads).toBeEnabled();
     await update(page, {
       revision: 5,
       items: [
@@ -209,7 +211,7 @@ test('Browser loads paused download progress once the attachment subscription is
         }
       ]
     });
-    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    await downloads.click();
     const bar = page.getByRole('dialog', { name: 'Downloads' }).getByRole('progressbar');
     await expect(bar).toBeVisible();
     expect(await bar.getAttribute('value')).toBeNull();

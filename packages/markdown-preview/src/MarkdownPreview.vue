@@ -142,9 +142,43 @@ function onClick(event: MouseEvent): void {
 <style scoped>
 .markdown-file-preview:not(.markdown-body) {
   min-width: 0;
+  max-inline-size: 52em;
+  margin-inline: auto;
   color: var(--mar-text-primary);
+  font-size: 0.9375rem;
   line-height: 1.75;
   overflow-wrap: anywhere;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  margin: 1.5em 0 0.625em;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(h1) {
+  font-size: 1.625em;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(h2) {
+  font-size: 1.25em;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(h3) {
+  font-size: 1.125em;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(:is(p, ul, ol)) {
+  margin-block: 0.75em;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(:is(ul, ol)) {
+  padding-inline-start: 1.6em;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(li > :is(ul, ol)) {
+  margin-block: 0;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(> :first-child) {
@@ -156,20 +190,11 @@ function onClick(event: MouseEvent): void {
   margin-bottom: 0;
 }
 
-.markdown-file-preview:not(.markdown-body) :deep(h1),
-.markdown-file-preview:not(.markdown-body) :deep(h2),
-.markdown-file-preview:not(.markdown-body) :deep(h3) {
-  margin: 1.2rem 0 0.55rem;
-  line-height: 1.3;
-}
-
 .markdown-file-preview:not(.markdown-body) :deep(blockquote) {
   margin: 0.8rem 0;
-  border-left: 3px solid var(--mar-border-medium);
-  border-radius: 0 5px 5px 0;
-  background: var(--mar-fill-subtle);
-  color: var(--mar-text-primary);
-  padding: 0.6rem 0.8rem;
+  border-inline-start: 3px solid var(--mar-border-default);
+  color: var(--mar-text-secondary);
+  padding-inline-start: 1em;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(blockquote > :first-child) {
@@ -177,11 +202,11 @@ function onClick(event: MouseEvent): void {
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(:not(pre) > code) {
-  border-radius: 3px;
+  border-radius: var(--mar-radius-marker);
   background: var(--mar-conversation-code);
   padding: 0.08rem 0.25rem;
   color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-meta);
+  font: 0.9em var(--mar-font-mono);
   word-break: normal;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -193,36 +218,48 @@ function onClick(event: MouseEvent): void {
 
 .markdown-file-preview:not(.markdown-body) :deep(pre) {
   overflow: auto;
-  margin: 0.8rem 0;
-  padding: 0.8rem;
-  border: 1px solid var(--mar-border-default);
-  border-radius: 6px;
-  background: var(--mar-fill-subtle);
+  min-height: 0;
+  margin: 1em 0;
+  padding: 1em 1.125em;
+  border: 1px solid var(--mar-border-subtle);
+  border-radius: var(--mar-radius-control);
+  background: var(--mar-conversation-code);
+  box-shadow: none;
+  font: 0.9em/1.6 var(--mar-font-mono);
   white-space: pre;
   word-break: normal;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(pre code) {
+  font: inherit;
   color: var(--mar-text-primary);
   word-break: normal;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(table) {
   display: block;
+  width: fit-content;
   max-width: 100%;
+  margin-block: 1em;
   overflow: auto;
+  overflow-wrap: normal;
   border-collapse: collapse;
+  font-size: 0.9375em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(th),
 .markdown-file-preview:not(.markdown-body) :deep(td) {
-  border: 1px solid var(--mar-border-default);
-  padding: 0.45rem 0.7rem;
+  border-block-end: 1px solid var(--mar-border-subtle);
+  padding: 0.55em clamp(0.5em, 2vw, 1em);
   vertical-align: top;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(th) {
   background: var(--mar-fill-muted);
+  font-weight: 600;
+  text-align: start;
 }
 
 .markdown-file-preview:not(.markdown-body) :deep(img),

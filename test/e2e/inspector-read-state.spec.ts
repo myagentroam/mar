@@ -975,13 +975,11 @@ for (const theme of ['daylight', 'dark']) {
           await page.goto(`${fixture.url}inspector-read-state.html?theme=${theme}`);
           const panel = page.getByTestId(action.panel);
           const button = panel.locator(action.selector).first();
-          const glyph = button.locator(
-            action.panel === 'Search' ? '[data-mar-icon="search"]' : '[data-mar-icon="refresh"]'
-          );
+          const glyph = button.locator('[data-mar-icon="refresh"]');
           await expect(button).toBeEnabled();
           await expect(glyph).toBeVisible();
           if (action.panel === 'Search') {
-            await expect(panel.locator('.mar-ui-input [data-mar-icon="search"]')).toHaveCount(0);
+            await expect(panel.locator('.mar-ui-input [data-mar-icon="search"]')).toBeVisible();
             await panel.getByRole('textbox').fill('workspace');
             await expect(panel.locator('.file-search-empty')).toBeVisible();
           }

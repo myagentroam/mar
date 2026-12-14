@@ -1,6 +1,7 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
-import { onePagePdf, recordWebm } from './support/file-preview-media.js';
+import { onePagePdf } from './support/file-preview-media.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
@@ -292,16 +293,17 @@ test('The floating download action leaves landscape video controls unobstructed'
   page
 }) => {
   await page.setViewportSize({ width: 667, height: 375 });
-  await page.goto(`${fixture.url}file-editor-layout.html`);
-  const clip = await recordWebm(page, { width: 640, height: 360 });
+  // A single 640x360 VP8 frame also works in WebKit builds without MediaRecorder.
+  const path = fileURLToPath(new URL('./support/fixtures/landscape.webm', import.meta.url));
   await page.route('**/preview-fixture.webm', (route) =>
-    route.fulfill({ contentType: 'video/webm', body: clip })
+    route.fulfill({ contentType: 'video/webm', path })
   );
   await page.goto(`${fixture.url}file-editor-layout.html?preview-state=video`);
   const player = page.locator('video[controls]');
   await expect
     .poll(() => player.evaluate((element: HTMLVideoElement) => element.videoWidth))
     .toBe(640);
+  await expect(player).toHaveJSProperty('videoHeight', 360);
   const toolbar = page.locator('.workspace-file-mobile-actions');
   await expect(toolbar.getByRole('button', { name: 'Download file' })).toBeVisible();
   const video = (await player.boundingBox())!;
@@ -1145,6 +1147,29 @@ test('Text editors and large-file previews have no outer inset around their cont
   }
 });
 
+test('Markdown uses a centered reading column without wasting phone width', async ({ page }) => {
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&long=1`);
+  const article = page.locator('.markdown-file-preview');
+  await expect(article).toBeVisible();
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    const bounds = await article.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const parent = el.parentElement!;
+      return {
+        left: rect.left - parent.getBoundingClientRect().left,
+        right: parent.clientWidth - (rect.right - parent.getBoundingClientRect().left),
+        width: rect.width,
+        overflow: el.scrollWidth - el.clientWidth
+      };
+    });
+    expect(Math.abs(bounds.left - bounds.right)).toBeLessThan(1);
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+    if (width === 1440) expect(bounds.width).toBeLessThan(960);
+    else expect(bounds.width).toBeGreaterThanOrEqual(width - 40);
+  }
+});
+
 test('Long Diff and text previews scroll above the toolbar without moving the header', async ({
   page
 }) => {
@@ -1218,6 +1243,52 @@ test('The end of a long code file can scroll above the mobile toolbar', async ({
 
 test.describe('Touch file toolbar', () => {
   test.use({ hasTouch: true });
+
+  test('Code search controls clear the floating toolbar across phone rotations', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${fixture.url}file-editor-layout.html?text=code&long=1`);
+    const dock = page.locator('.workspace-file-mobile-actions');
+    const search = page.getByRole('search', { name: 'Find in file' });
+    await dock.getByRole('button', { name: 'Find in file' }).tap();
+    await expect(search).toBeVisible();
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 667, height: 375 },
+      { width: 320, height: 640 }
+    ]) {
+      await page.setViewportSize(viewport);
+      const panel = (await search.boundingBox())!;
+      const toolbar = (await dock.boundingBox())!;
+      expect(panel.y + panel.height).toBeLessThanOrEqual(toolbar.y + 1);
+      const wholeWord = search.getByRole('checkbox', { name: 'Whole word' });
+      await wholeWord.tap();
+      await expect(wholeWord).toBeChecked();
+      await wholeWord.tap();
+      await expect(wholeWord).not.toBeChecked();
+    }
+    await search.getByRole('button', { name: 'Close find' }).tap();
+    await expect(search).toBeHidden();
+    await expect(dock).toBeVisible();
+  });
+
+  test('Truncated Diff paths are readable by touch without closing the preview', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(`${fixture.url}file-editor-layout.html?diff=HISTORY&long-name=1`);
+    const header = page.locator('.workspace-file-page-frame-header');
+    const path = `/workspace/${'feature-'.repeat(20)}notes.txt`;
+    for (const label of [header.getByRole('heading'), header.locator('small')]) {
+      expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      await label.tap();
+      await expect(page.getByRole('tooltip')).toHaveText(path);
+      await header.getByText('Git Diff', { exact: true }).tap();
+      await expect(page.getByRole('tooltip')).toBeHidden();
+    }
+    await expect(header).toBeVisible();
+  });
   test('Tapping the file toolbar toggle preserves a scrolled Diff', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${fixture.url}file-editor-layout.html?diff=TOOL_CHANGE&long=1`);

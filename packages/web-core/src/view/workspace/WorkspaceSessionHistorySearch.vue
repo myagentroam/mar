@@ -200,6 +200,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
         <MarInput
           v-model="query"
           ref="input"
+          prefix-icon="search"
           role="searchbox"
           type="text"
           name="query"
@@ -222,7 +223,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
           :disabled="loading"
           type="submit"
         >
-          <MarIcon :name="buttonLoading ? 'loading-action' : 'search'" />
+          <MarIcon :name="buttonLoading ? 'loading-action' : 'refresh'" />
         </button>
       </form>
 

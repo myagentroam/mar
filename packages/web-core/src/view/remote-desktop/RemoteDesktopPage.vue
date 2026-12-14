@@ -342,79 +342,91 @@ onBeforeUnmount(() => {
   <main class="remote-desktop-page">
     <header class="remote-desktop-toolbar">
       <div class="remote-desktop-title">
-        <strong>{{ translate('remoteDesktop.title') }}</strong
-        ><span
+        <MarIcon name="desktop" />
+        <strong>{{ translate('remoteDesktop.title') }}</strong>
+        <span
           v-if="discovery?.nodeName"
-          v-tooltip="discovery.nodeName"
+          v-tooltip="{ content: discovery.nodeName, touch: true, overflowOnly: true }"
+          class="remote-desktop-node"
           data-testid="desktop-node-name"
           >{{ discovery.nodeName }}</span
         >
+        <span v-if="state === 'ready'" class="remote-desktop-mode" role="status">
+          <MarIcon :name="mode === 'CONTROL' ? 'keyboard' : 'view'" />
+          {{
+            translate(mode === 'CONTROL' ? 'remoteDesktop.controlActive' : 'remoteDesktop.viewing')
+          }}
+        </span>
       </div>
       <div class="remote-desktop-actions">
-        <MarSelect
-          v-model="quality"
-          :aria-label="translate('remoteDesktop.quality')"
-          class="remote-screen-select"
-          data-testid="desktop-quality"
-          @change="changeQuality"
-        >
-          <MarOption :value="3" :label="translate('remoteDesktop.qualityLow')" />
-          <MarOption :value="6" :label="translate('remoteDesktop.qualityMedium')" />
-          <MarOption :value="9" :label="translate('remoteDesktop.qualityHigh')" />
-        </MarSelect>
-        <MarSelect
-          v-if="discovery"
-          v-model="screenId"
-          :aria-label="translate('remoteDesktop.screens')"
-          class="remote-screen-select"
-          data-testid="desktop-screen"
-          :disabled="
-            state === 'connecting' ||
-            state === 'hidden' ||
-            errorCode === 'DESKTOP_CONTROL_UNAVAILABLE'
-          "
-          @change="changeScreen"
-        >
-          <MarOption
-            v-for="display in displayOptions"
-            :key="display.displayId"
-            :value="display.displayId"
-            :label="
-              display.primary
-                ? translate('remoteDesktop.primary', { name: displayName(display.name) })
-                : displayName(display.name)
+        <div class="remote-desktop-selectors">
+          <MarSelect
+            v-model="quality"
+            :aria-label="translate('remoteDesktop.quality')"
+            class="remote-screen-select"
+            data-testid="desktop-quality"
+            @change="changeQuality"
+          >
+            <MarOption :value="3" :label="translate('remoteDesktop.qualityLow')" />
+            <MarOption :value="6" :label="translate('remoteDesktop.qualityMedium')" />
+            <MarOption :value="9" :label="translate('remoteDesktop.qualityHigh')" />
+          </MarSelect>
+          <MarSelect
+            v-if="discovery"
+            v-model="screenId"
+            :aria-label="translate('remoteDesktop.screens')"
+            class="remote-screen-select"
+            data-testid="desktop-screen"
+            :disabled="
+              state === 'connecting' ||
+              state === 'hidden' ||
+              errorCode === 'DESKTOP_CONTROL_UNAVAILABLE'
             "
-          />
-        </MarSelect>
-        <MarButton
-          v-if="mode === 'CONTROL'"
-          data-testid="desktop-view"
-          @click="setInputMode('VIEW')"
-          >{{ translate('remoteDesktop.viewing') }}</MarButton
-        >
-        <MarButton
-          v-else
-          data-testid="desktop-control"
-          :disabled="!discovery?.capability.supportsControl || state !== 'ready'"
-          @click="setInputMode('CONTROL')"
-          >{{ translate('remoteDesktop.controlling') }}</MarButton
-        >
-        <MarButton
-          v-if="mode === 'CONTROL'"
-          :disabled="state !== 'ready'"
-          :aria-expanded="softKeyboardOpen"
-          data-testid="desktop-keyboard"
-          @click="softKeyboardOpen = !softKeyboardOpen"
-          >{{ translate('remoteDesktop.keyboard') }}</MarButton
-        >
-        <MarButton
-          :disabled="
-            mode !== 'CONTROL' || state !== 'ready' || !discovery?.capability.supportsUnicodePaste
-          "
-          data-testid="desktop-paste"
-          @click="paste"
-          >{{ translate('remoteDesktop.paste') }}</MarButton
-        >
+            @change="changeScreen"
+          >
+            <MarOption
+              v-for="display in displayOptions"
+              :key="display.displayId"
+              :value="display.displayId"
+              :label="
+                display.primary
+                  ? translate('remoteDesktop.primary', { name: displayName(display.name) })
+                  : displayName(display.name)
+              "
+            />
+          </MarSelect>
+        </div>
+        <div class="remote-desktop-input-actions">
+          <MarButton
+            v-if="mode === 'CONTROL'"
+            data-testid="desktop-view"
+            @click="setInputMode('VIEW')"
+            >{{ translate('remoteDesktop.viewing') }}</MarButton
+          >
+          <MarButton
+            v-else
+            data-testid="desktop-control"
+            :disabled="!discovery?.capability.supportsControl || state !== 'ready'"
+            @click="setInputMode('CONTROL')"
+            >{{ translate('remoteDesktop.controlling') }}</MarButton
+          >
+          <MarButton
+            v-if="mode === 'CONTROL'"
+            :disabled="state !== 'ready'"
+            :aria-expanded="softKeyboardOpen"
+            data-testid="desktop-keyboard"
+            @click="softKeyboardOpen = !softKeyboardOpen"
+            >{{ translate('remoteDesktop.keyboard') }}</MarButton
+          >
+          <MarButton
+            :disabled="
+              mode !== 'CONTROL' || state !== 'ready' || !discovery?.capability.supportsUnicodePaste
+            "
+            data-testid="desktop-paste"
+            @click="paste"
+            >{{ translate('remoteDesktop.paste') }}</MarButton
+          >
+        </div>
       </div>
     </header>
     <div v-if="softKeyboardOpen && mode === 'CONTROL'" class="remote-desktop-keyboard">
@@ -492,29 +504,30 @@ onBeforeUnmount(() => {
     >
       <span
         >{{ translate('remoteDesktop.connection') }}:
-        {{
+        <strong>{{
           translate(metrics.path === 'direct' ? 'remoteDesktop.direct' : 'remoteDesktop.relay')
-        }}</span
-      >
+        }}</strong>
+      </span>
       <span
         >{{ translate('remoteDesktop.latency') }}:
-        {{
+        <strong>{{
           metrics.controlRoundTripMs === undefined
             ? '-'
             : `${Math.round(metrics.controlRoundTripMs)} ms`
-        }}</span
-      >
+        }}</strong>
+      </span>
       <span
         >{{ translate('remoteDesktop.frameRate') }}:
-        {{ metrics.framesPerSecond?.toFixed(1) ?? '-' }} FPS</span
-      >
+        <strong>{{ metrics.framesPerSecond?.toFixed(1) ?? '-' }} FPS</strong>
+      </span>
       <span
         >{{ translate('remoteDesktop.receiving') }}:
-        {{ dataRate(metrics.receivedBytesPerSecond) }}</span
-      >
+        <strong>{{ dataRate(metrics.receivedBytesPerSecond) }}</strong>
+      </span>
       <span
-        >{{ translate('remoteDesktop.sending') }}: {{ dataRate(metrics.sentBytesPerSecond) }}</span
-      >
+        >{{ translate('remoteDesktop.sending') }}:
+        <strong>{{ dataRate(metrics.sentBytesPerSecond) }}</strong>
+      </span>
     </footer>
     <p v-if="pasteError" class="remote-desktop-message" role="alert">
       {{ translate('remoteDesktop.pasteFailed') }}
@@ -535,44 +548,79 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 0.5rem 0.75rem;
   flex-wrap: wrap;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--mar-input-border);
+  border-bottom: 1px solid var(--mar-border-subtle);
   background: var(--mar-bg-panel);
 }
 .remote-desktop-statistics {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 20px;
+  gap: 0.25rem 1rem;
   flex-shrink: 0;
   padding: 6px 16px;
-  border-top: 1px solid var(--mar-input-border);
+  border-top: 1px solid var(--mar-border-subtle);
   background: var(--mar-bg-panel);
   color: var(--mar-text-secondary);
-  font-size: 12px;
+  font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;
 }
 .remote-desktop-statistics span {
   white-space: nowrap;
 }
+.remote-desktop-statistics strong {
+  color: var(--mar-text-primary);
+  font-weight: 500;
+}
 .remote-desktop-title {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 0.5rem;
   min-width: 0;
+  flex: 1 1 15rem;
 }
-.remote-desktop-title span {
+.remote-desktop-title > .mar-icon {
+  font-size: 1.125rem;
+  flex: none;
+}
+.remote-desktop-title strong {
+  flex: none;
+  font-size: var(--mar-font-size-title);
+  font-weight: 600;
+}
+.remote-desktop-node {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--mar-text-secondary);
 }
-.remote-desktop-actions {
+.remote-desktop-mode {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  border-inline-start: 1px solid var(--mar-border-default);
+  padding-inline-start: 0.5rem;
+  font-size: var(--mar-font-size-detail);
+  font-weight: 500;
+}
+.remote-desktop-actions,
+.remote-desktop-input-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+.remote-desktop-actions {
+  flex: 2 1 32rem;
+}
+.remote-desktop-selectors {
+  display: flex;
+  flex: 1 1 16rem;
+  min-width: 0;
+  gap: 0.5rem;
 }
 .remote-desktop-actions :deep(.mar-ui-button + .mar-ui-button) {
   margin-left: 0;
@@ -583,6 +631,8 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 8px 16px;
   flex-wrap: wrap;
+  border-bottom: 1px solid var(--mar-border-subtle);
+  background: var(--mar-bg-chrome);
 }
 .remote-desktop-keyboard :deep(.mar-ui-input) {
   flex: 1 1 12rem;
@@ -591,7 +641,11 @@ onBeforeUnmount(() => {
   margin-left: 0;
 }
 .remote-screen-select {
-  width: 200px;
+  flex: 1;
+  min-width: 0;
+}
+.remote-screen-select + .remote-screen-select {
+  flex-grow: 1.25;
 }
 .remote-desktop-stage {
   position: relative;
@@ -601,7 +655,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: #17191d;
+  background: var(--mar-bg-chrome);
 }
 .remote-desktop-frame {
   position: relative;
@@ -622,6 +676,11 @@ onBeforeUnmount(() => {
   min-height: 0;
   max-width: 100%;
   overflow: auto;
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--mar-radius-control);
+  background: var(--mar-overlay-surface);
+  color: var(--mar-text-primary);
 }
 .remote-desktop-error-text {
   min-width: 0;
@@ -653,21 +712,30 @@ onBeforeUnmount(() => {
   padding: 24px;
   text-align: center;
   background: var(--mar-overlay-scrim);
-  color: #fff;
 }
 .remote-desktop-message {
   margin: 8px 16px;
   color: var(--mar-control-color-danger);
 }
-@media (max-width: 600px) {
+@media (max-width: 767px) {
   .remote-desktop-toolbar {
-    padding: 8px;
+    padding: 0.5rem 0.75rem;
   }
   .remote-desktop-title {
-    width: 100%;
+    gap: 0.375rem;
   }
-  .remote-screen-select {
-    width: 160px;
+  .remote-desktop-input-actions {
+    gap: 0.25rem;
+  }
+  .remote-desktop-input-actions :deep(.mar-ui-button) {
+    padding-inline: 0.25rem;
+  }
+  .remote-desktop-actions {
+    flex-basis: 100%;
+  }
+  .remote-desktop-statistics {
+    gap: 0.25rem 0.75rem;
+    padding-inline: 0.75rem;
   }
 }
 </style>

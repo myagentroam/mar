@@ -19,7 +19,16 @@ test('Browser page tabs use the shared selection fill without highlighting the t
         root.dataset.theme = theme === 'light' ? 'daylight' : 'dark';
         if (theme === 'custom') root.style.setProperty('--mar-fill-selection', '#285654');
       }, theme);
-      if (theme === 'light') await page.setViewportSize({ width: 390, height: 700 });
+      if (theme === 'light') {
+        await page.setViewportSize({ width: 390, height: 700 });
+        const label = secondTab.locator('.browser-tab-clip');
+        await expect
+          .poll(() => label.evaluate((el) => el.scrollWidth - el.clientWidth))
+          .toBeLessThanOrEqual(1);
+        await expect(tabs.getByRole('button', { name: 'Close Second page' })).toBeInViewport({
+          ratio: 1
+        });
+      }
       const { selection, hover } = await tabs.evaluate((element) => {
         const probe = document.createElement('span');
         probe.hidden = true;

@@ -825,10 +825,10 @@ test('Search opens the main-session hit, pages in both directions and returns to
   const refresh = aside.getByRole('button', { name: '执行会话历史搜索', exact: true });
   await expect(refresh).toHaveAttribute('type', 'submit');
   await expect(refresh).toHaveText('');
-  await expect(refresh.locator('[data-mar-icon="search"]')).toBeVisible();
+  await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();
   await expect(
     aside.locator('.session-history-search .mar-ui-input [data-mar-icon="search"]')
-  ).toHaveCount(0);
+  ).toBeVisible();
   const searchPath = '**/api/workspaces/workspace-1/session-history/search';
   const queries: string[] = [];
   page.on('request', (request) => {

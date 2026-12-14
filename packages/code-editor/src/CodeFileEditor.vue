@@ -704,6 +704,15 @@ onBeforeUnmount(() => {
 
 .code-file-editor :deep(.cm-scroller) {
   overflow: auto;
+  line-height: 1.45;
+}
+
+.code-file-editor :deep(.cm-line) {
+  padding-inline: 0.625rem;
+}
+
+.code-file-editor :deep(.cm-lineNumbers .cm-gutterElement) {
+  padding-inline: 0.5rem 0.375rem;
 }
 
 .code-file-editor :deep(.cm-gutters) {

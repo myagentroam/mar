@@ -92,6 +92,7 @@ defineExpose({
         <MarInput
           ref="contentSearchInput"
           v-model="contentQuery"
+          prefix-icon="search"
           :aria-label="translate('generated.workspaceInspector.searchFileContents')"
           maxlength="256"
           :placeholder="translate('generated.workspaceInspector.searchFileContents')"
@@ -105,7 +106,7 @@ defineExpose({
           :aria-busy="buttonLoading || undefined"
           type="submit"
         >
-          <MarIcon :name="buttonLoading ? 'loading-action' : 'search'" />
+          <MarIcon :name="buttonLoading ? 'loading-action' : 'refresh'" />
         </button>
       </form>
       <div class="content-search-options">

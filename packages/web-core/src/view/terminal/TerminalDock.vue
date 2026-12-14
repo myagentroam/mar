@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import type { MessageType } from '../../model/message-feedback.js';
+import type { NodeWorkbenchManifest } from '../../model/workbench.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import {
   computed,
@@ -26,19 +26,6 @@ import { translate } from '../../service/locale-preference-service.js';
 
 const TerminalTabView = defineAsyncComponent(() => import('./TerminalTabView.vue'));
 
-interface TerminalProfile {
-  readonly id: string;
-  readonly label: string;
-  readonly isDefault: boolean;
-}
-interface TerminalCapability {
-  readonly available: boolean;
-  readonly reasonCode: string | null;
-  readonly supportsReplay: boolean;
-  readonly supportsConPty: boolean;
-  readonly supportsTakeover: boolean;
-  readonly profiles: readonly TerminalProfile[];
-}
 interface TerminalSummary {
   readonly id: string;
   readonly workspaceId: string | null;
@@ -60,7 +47,7 @@ const props = defineProps<{
   readonly csrfToken: string;
   readonly renewCsrfToken: () => Promise<string>;
   readonly enabled: boolean;
-  readonly capability: TerminalCapability | undefined;
+  readonly capability: NodeWorkbenchManifest['terminal'];
   readonly nodeOsRelease: string | undefined;
   readonly visible: boolean;
   readonly embedded?: boolean;
@@ -83,7 +70,6 @@ function openUrl(url: string, alternate: boolean): boolean {
   );
 }
 
-const selectedProfileId = ref<string>();
 const terminalRoot = ref<HTMLElement>();
 let unregisterShortcutRegion: (() => void) | undefined;
 const creating = ref(false);
@@ -122,19 +108,6 @@ const windowsBuildNumber = computed(() => {
   const parsed = Number(build);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 });
-const profiles = computed(() =>
-  (props.capability?.profiles ?? []).map((profile) => {
-    const canonicalLabel = profile.label.replace(/\s*\(Tab completion supported\)$/u, '');
-    const labelKey = {
-      'User Shell': 'nodeMessages.userShell',
-      'Windows Command Prompt': 'nodeMessages.windowsCommandPrompt'
-    }[canonicalLabel];
-    return {
-      ...profile,
-      label: labelKey === undefined ? canonicalLabel : translate(labelKey)
-    };
-  })
-);
 const contextLabel = computed(() =>
   props.workspaceId === undefined
     ? translate('generated.terminalDock.nodeTerminal')
@@ -258,7 +231,6 @@ async function createTerminal(): Promise<void> {
       body: JSON.stringify({
         nodeId,
         ...(workspaceId === undefined ? {} : { workspaceId }),
-        ...(selectedProfileId.value === undefined ? {} : { profileId: selectedProfileId.value }),
         rows: 18,
         cols: 100
       })
@@ -380,13 +352,6 @@ watch(
     autoCreateAttempted.value = false;
   },
   { flush: 'sync' }
-);
-watch(
-  () => props.capability?.profiles,
-  (next) => {
-    selectedProfileId.value = next?.find((profile) => profile.isDefault)?.id ?? next?.[0]?.id;
-  },
-  { immediate: true }
 );
 watch(
   () =>
@@ -573,6 +538,7 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
             :aria-selected="item.id === activeTerminalId"
             @click="selectTerminal(item.id)"
           >
+            <MarIcon name="terminal" />
             <span>Terminal {{ index + 1 }}</span>
           </button>
           <button
@@ -587,7 +553,7 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
           </button>
         </div>
         <button
-          v-tooltip="terminalActionTitle"
+          v-tooltip="terminals.length > 0 || !canUseTerminal ? terminalActionTitle : undefined"
           class="terminal-tab terminal-tab-add mar-icon-action"
           type="button"
           :aria-label="translate('generated.terminalDock.newTerminal2')"
@@ -595,31 +561,18 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
           @click="openTerminal"
         >
           <MarIcon name="plus" />
+          <span v-if="terminals.length === 0">{{
+            translate('generated.terminalDock.newTerminal2')
+          }}</span>
         </button>
       </div>
-      <div v-if="profiles.length > 1 || (!mobileMode && !embedded)" class="admin-terminal-actions">
-        <label v-if="profiles.length > 1" class="terminal-profile">
-          {{ translate('generated.terminalDock.terminalProfile') }}
-          <MarSelect
-            v-model="selectedProfileId"
-            :aria-label="translate('generated.terminalDock.terminalProfile2')"
-            :disabled="!canUseTerminal || creating"
-          >
-            <MarOption
-              v-for="profile in profiles"
-              :key="profile.id"
-              :value="profile.id"
-              :label="profile.label"
-            />
-          </MarSelect>
-        </label>
+      <div v-if="!mobileMode && !embedded" class="admin-terminal-actions">
         <MarButton
           v-tooltip="
             expanded
               ? translate('generated.terminalDock.collapseTerminal2')
               : translate('generated.terminalDock.expandTerminal2')
           "
-          v-if="!mobileMode && !embedded"
           :aria-label="
             expanded
               ? translate('generated.terminalDock.collapseTerminal')
@@ -684,6 +637,7 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
 
 .admin-terminal.is-embedded .admin-terminal-header {
   flex: none;
+  background: var(--mar-bg-panel);
 }
 
 .admin-terminal-header {
@@ -707,9 +661,6 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
 .admin-terminal-actions {
   display: flex;
   flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.25rem;
 }
 
 .admin-terminal-actions button {
@@ -722,7 +673,6 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   display: flex;
   gap: 3px;
   overflow-x: auto;
-  background: var(--mar-bg-chrome);
   padding: 4px 3px 3px;
 }
 
@@ -739,12 +689,15 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   border-radius: var(--mar-radius-selection);
   background: transparent;
   color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
+  font-size: var(--mar-font-size-navigation);
   font-weight: 500;
 }
 
 .terminal-tab-select {
   display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
   width: 100%;
   min-width: 0;
   cursor: pointer;
@@ -761,9 +714,15 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   color: var(--mar-text-primary);
 }
 
-.terminal-tab:not(.active, .terminal-tab-add):hover {
-  background: var(--mar-fill-row-hover);
-  color: var(--mar-text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .terminal-tab:not(.active, .terminal-tab-add):hover {
+    background: var(--mar-fill-row-hover);
+  }
+}
+
+.terminal-tab-select:focus-visible {
+  outline: 2px solid var(--mar-control-focus);
+  outline-offset: -2px;
 }
 
 .terminal-tab-add {
@@ -773,6 +732,13 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   border: 0;
   color: var(--mar-text-secondary);
   cursor: pointer;
+}
+
+.terminal-tab-add:only-child {
+  gap: 0.25rem;
+  padding-inline: 0.5rem;
+  width: auto;
+  white-space: nowrap;
 }
 
 .terminal-tab-add:disabled {
@@ -798,16 +764,6 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   outline-offset: 1px;
 }
 
-.terminal-profile {
-  gap: 2px;
-  font-size: var(--mar-font-size-meta);
-}
-
-.terminal-profile select {
-  min-width: 112px;
-  padding: 0.31rem;
-}
-
 @media (min-width: 768px) {
   .admin-terminal {
     container-type: inline-size;
@@ -830,31 +786,17 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   .terminal-tab {
     min-width: 0;
     min-height: var(--mar-compact-control-size);
-    font-size: calc(var(--mar-font-size-body) - 1px);
   }
 
   .terminal-tab-select {
-    align-items: center;
     min-height: var(--mar-compact-control-size);
     padding: 0.1rem 32px 0.1rem 0.45rem;
     line-height: 1.2;
-    white-space: nowrap;
   }
 
   .terminal-tab-add {
     min-width: var(--mar-compact-control-size);
     padding: 0;
-  }
-
-  .terminal-profile {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    white-space: nowrap;
-  }
-
-  .terminal-profile .mar-ui-select {
-    width: 8rem;
   }
 
   @container (max-width: 36rem) {
@@ -880,19 +822,20 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
     min-height: 32px;
     flex: none;
     flex-wrap: wrap;
-    padding: 0.25rem 0.7rem;
-  }
-
-  .admin-terminal-actions {
-    min-width: 0;
-    max-width: 100%;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
   }
 
   .terminal-tabs {
     order: 1;
-    flex-basis: calc(100% + 1.4rem);
-    min-width: calc(100% + 1.4rem);
-    margin: 0 -0.7rem -0.25rem;
+    flex-basis: 100%;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .terminal-tab-select,
+  .terminal-tab-add {
+    min-height: 2rem;
   }
 }
 </style>

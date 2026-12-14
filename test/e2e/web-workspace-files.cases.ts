@@ -778,19 +778,10 @@ test('File navigation uses rounded selection and the editor fills its surface wi
   await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
     json(route, { preparation: { state: 'UNAVAILABLE' } })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) =>
-    json(route, {
-      file: {
-        path: 'src/main.ts',
-        encoding: 'utf-8',
-        size: 25,
-        content: 'export const answer = 42;',
-        truncated: false,
-        nextOffset: null,
-        revision: 'a'.repeat(64)
-      }
-    })
-  );
+  await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe('src/main.ts');
+    return Buffer.from('export const answer = 42;');
+  });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '工作', exact: true }).click();
@@ -1651,7 +1642,10 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
       .locator('.content-search-toolbar .mar-ui-input')
       .evaluate((element) => Math.round(element.getBoundingClientRect().height))
   ).toBe(30);
-  await expect(contentSearchButton.locator('[data-mar-icon="search"]')).toBeVisible();
+  await expect(
+    page.locator('.content-search-toolbar .mar-ui-input [data-mar-icon="search"]')
+  ).toBeVisible();
+  await expect(contentSearchButton.locator('[data-mar-icon="refresh"]')).toBeVisible();
   const regex = page.getByRole('checkbox', { name: '使用正则表达式' });
   await expect(regex).not.toBeChecked();
   await regex.check();

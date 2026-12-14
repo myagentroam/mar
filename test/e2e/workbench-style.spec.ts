@@ -1266,6 +1266,7 @@ for (const width of [1280, 390]) {
       await terminal.getByRole('button', { name: 'Close terminal 1', exact: true }).click();
       await expect(terminal.getByRole('tab')).toHaveCount(0);
       await expect(add).toBeVisible();
+      await expect(add).toHaveText('New terminal');
       await expect(add).toBeEnabled();
       expect(opens).toBe(count);
       expect(closes).toHaveLength(count);
@@ -2879,6 +2880,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(strip).toHaveCSS('overflow-x', 'auto');
       const terminal = page.getByRole('region', { name: 'Terminal fixture' });
       await expect(terminal.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
+      await expect(terminal.getByRole('combobox')).toHaveCount(0);
       await terminal.getByRole('button', { name: 'Expand terminal', exact: true }).click();
       await terminal.locator('.terminal-tab-add').click();
       await expect(terminal.getByRole('tab', { name: 'Terminal 1', exact: true })).toHaveAttribute(
