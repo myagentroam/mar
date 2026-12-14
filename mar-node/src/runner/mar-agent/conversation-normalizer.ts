@@ -31,6 +31,8 @@ export interface MarAgentNormalizedItem {
   readonly itemId: string;
   /** A later cell wait may complete an item already present in an earlier Catalog turn. */
   readonly sourceTurnId?: string;
+  /** Live counterpart of sourceTurnId: Node executions are distinct from SDK IDs. */
+  readonly sourceExecutionId?: string;
   readonly kind:
     | 'user_message'
     | 'assistant_message'
@@ -64,6 +66,7 @@ type ToolState = {
   readonly input: unknown;
   readonly itemId: string;
   readonly structured: boolean;
+  readonly nodeExecutionId?: string;
   readonly inputTruncated?: boolean;
   readonly executionId: string;
   readonly turnId?: string;
@@ -223,7 +226,7 @@ export class MarAgentConversationNormalizer {
 
   normalize(
     event: AgentEvent,
-    options: { readonly publicItemIdPrefix?: string } = {}
+    options: { readonly publicItemIdPrefix?: string; readonly nodeExecutionId?: string } = {}
   ): readonly MarAgentNormalizedItem[] {
     if (event.type === 'tool.output') return this.#toolOutput(event);
     if (event.type === 'execution.started') {
@@ -338,7 +341,7 @@ export class MarAgentConversationNormalizer {
         )
           return [];
       }
-      if (event.type === 'tool.started') return this.#toolStarted(event);
+      if (event.type === 'tool.started') return this.#toolStarted(event, options.nodeExecutionId);
       this.#finishToolCall(event);
       const permissionStop = permissionStopForToolEvent(event);
       if (event.toolName === 'apply_patch') {
@@ -470,7 +473,7 @@ export class MarAgentConversationNormalizer {
     return [];
   }
 
-  #toolStarted(event: Extract<AgentEvent, { type: 'tool.started' }>) {
+  #toolStarted(event: Extract<AgentEvent, { type: 'tool.started' }>, nodeExecutionId?: string) {
     const ownItemId = itemId('tool', event.callId);
     this.#clearRetainedCodeModeCellsForOtherExecutions(event.executionId);
     this.#codeModeOutputCalls.delete(event.callId);
@@ -526,6 +529,9 @@ export class MarAgentConversationNormalizer {
       itemId: ownItemId,
       structured: 'input' in event,
       inputTruncated: event.truncated === true,
+      ...(event.toolName === 'apply_patch' && nodeExecutionId !== undefined
+        ? { nodeExecutionId }
+        : {}),
       executionId: event.executionId,
       ...(event.turnId === undefined ? {} : { turnId: event.turnId }),
       active: true,
@@ -1133,6 +1139,9 @@ export class MarAgentConversationNormalizer {
         projected = [
           {
             ...fileChangeItem(state?.itemId ?? itemId('tool', callId), status, changes ?? []),
+            ...(state?.nodeExecutionId === undefined
+              ? {}
+              : { sourceExecutionId: state.nodeExecutionId }),
             ...(state?.turnId && state.turnId !== event.turnId
               ? { sourceTurnId: state.turnId }
               : {})

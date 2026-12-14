@@ -125,6 +125,7 @@ interface MarAgentRunHost {
     runId: string,
     item: {
       itemId: string;
+      sourceExecutionId?: string;
       kind:
         | 'user_message'
         | 'assistant_message'
@@ -1276,7 +1277,10 @@ export class MarAgentManagedRunController {
         normalizer = new MarAgentConversationNormalizer();
         this.#normalizers.set(runId, normalizer);
       }
-      for (const item of normalizer.normalize(event, { publicItemIdPrefix: runId })) {
+      for (const item of normalizer.normalize(event, {
+        publicItemIdPrefix: runId,
+        nodeExecutionId: runId
+      })) {
         const attachments =
           item.generatedImages === undefined
             ? []
@@ -1284,6 +1288,9 @@ export class MarAgentManagedRunController {
               []);
         this.host.emitItem(runId, {
           itemId: item.itemId,
+          ...(item.sourceExecutionId !== undefined && item.sourceExecutionId !== runId
+            ? { sourceExecutionId: item.sourceExecutionId }
+            : {}),
           kind: item.kind,
           status: item.status,
           payload: attachments.length === 0 ? item.payload : { ...item.payload, attachments },
