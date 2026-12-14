@@ -6,10 +6,12 @@ import {
   access,
   chmod,
   copyFile,
+  cp,
   mkdtemp,
   readFile,
   rename,
   rm,
+  symlink,
   writeFile,
   mkdir
 } from 'node:fs/promises';
@@ -136,6 +138,30 @@ test('only the Agent distributes a complete, pinned QuickJS runtime without buil
     assert.deepEqual(unexpectedNpmPackageFiles(`@myagentroam/${pkg}`, runtime), runtime);
   const forbidden = ['vendor/quickjs/runtime/other.wasm', 'vendor/quickjs/rebuild.sh'];
   assert.deepEqual(unexpectedNpmPackageFiles('@myagentroam/agent', forbidden), forbidden);
+});
+
+test('QuickJS verification rejects missing pins and modified runtime bytes', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-quickjs-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const recipe = join(root, 'vendor/quickjs');
+  await cp(join(ossRoot, 'mar-agent/vendor/quickjs'), recipe, { recursive: true });
+  await copyFile(join(ossRoot, 'mar-agent/package.json'), join(root, 'package.json'));
+  const linked = join(root, 'linked-recipe');
+  await symlink(recipe, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const verify = () =>
+    execFileSync(process.execPath, [join(linked, 'verify.mjs')], { stdio: 'pipe' });
+  verify();
+  const wasm = 'emscripten-module.wasm';
+  await writeFile(join(recipe, 'runtime', wasm), 'corrupted');
+  assert.throws(verify, /SHA-256 mismatch/u);
+  const path = join(recipe, 'quickjs.lock.json');
+  const lock = JSON.parse(await readFile(path, 'utf8'));
+  delete lock.runtime[wasm];
+  await writeFile(path, JSON.stringify(lock));
+  assert.throws(verify, /QuickJS runtime pins/u);
+  lock.runtime['other.wasm'] = lock.runtime['index.mjs'];
+  await writeFile(path, JSON.stringify(lock));
+  assert.throws(verify, /QuickJS runtime pins: missing emscripten-module.wasm/u);
 });
 
 test('public package inspection accepts the exact runtime browser helpers only in Node', () => {

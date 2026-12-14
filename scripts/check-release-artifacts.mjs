@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { binariesTargets } from './binaries-packages.mjs';
+import { agentQuickJSFiles } from '../mar-agent/vendor/quickjs/integrity.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const sourceMap = /\.map$/u;
@@ -14,13 +15,7 @@ const privateRepoFile =
 const privateIdentifier =
   /(?:my-agent-roam-enterprise|mar-server-enterprise|mar-web-enterprise|packages\/enterprise-[a-z0-9-]+|harness\/|\brepo\/(?:routes|benchmarks)\.json\b|\bscripts\/repo\/|\bdocs\/guides\/REPO_ENGINEERING\.md\b|docs\/design\/)/u;
 const inspectableReleaseText = /\.(?:js|mjs|css|html|json|webmanifest|txt)$/u;
-export const agentQuickJSFiles = new Set([
-  'vendor/quickjs/runtime/NOTICE',
-  'vendor/quickjs/runtime/index.mjs',
-  'vendor/quickjs/runtime/ffi.mjs',
-  'vendor/quickjs/runtime/emscripten-module.mjs',
-  'vendor/quickjs/runtime/emscripten-module.wasm'
-]);
+export { agentQuickJSFiles };
 export const nodeBrowserPackageFiles = new Set([
   'scripts/install-web-browser.mjs',
   'scripts/browser-bin/cancel-launch.mjs',
