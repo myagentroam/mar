@@ -563,6 +563,61 @@ test.describe('Chat context menu ownership', () => {
       );
   });
 
+  test('offers Quote for a native whole-reply selection', async ({ page }) => {
+    const reply = page.locator('[data-quote-message-id] p');
+    await reply.click({ clickCount: 3, position: { x: 20, y: 8 } });
+    const text = await page.evaluate(() => window.getSelection()!.toString());
+    expect(text.trim()).toBe(await reply.textContent());
+    await expect(page.getByRole('group', { name: 'Quote', exact: true })).toBeVisible();
+    await rightClickSelection(page);
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+    expect(await chatValue(page, 'quotes')).toMatchObject([{ source: 'assistant', text }]);
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(text);
+  });
+
+  test('quotes a whole reply bounded immediately before and after its body element', async ({
+    page
+  }) => {
+    const body = page.locator('[data-quote-message-id]');
+    const text = await body.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNode(element);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString();
+    });
+    expect(text.trim()).toBe(await body.locator('p').textContent());
+    const button = page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button');
+    await expect(button).toBeVisible();
+    await button.click();
+    expect(await chatValue(page, 'quotes')).toMatchObject([{ source: 'assistant', text }]);
+  });
+
+  test('copies a selection including the reply timestamp without offering Quote', async ({
+    page
+  }) => {
+    const reply = page.locator('[data-quote-message-id]');
+    const text = await reply.evaluate((body) => {
+      const timestamp = body.nextElementSibling!.querySelector('time')!;
+      const range = document.createRange();
+      range.setStart(body.querySelector('p')!.firstChild!, 0);
+      range.setEnd(timestamp, timestamp.childNodes.length);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return { selected: selection.toString(), timestamp: timestamp.textContent! };
+    });
+    expect(text.selected).toContain(text.timestamp);
+    await expect(page.getByRole('group', { name: 'Quote', exact: true })).toHaveCount(0);
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Copy', exact: true });
+    await expect(menu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    expect(await chatValue(page, 'copied')).toBe(text.selected);
+    expect(await chatValue(page, 'quotes')).toEqual([]);
+  });
+
   test('user message context menu copies only the selection and never offers Quote', async ({
     page
   }, testInfo) => {
@@ -2447,6 +2502,29 @@ test('hosted quote preview and removal use the same independent actions', async 
 
 test.describe('touch quote actions', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test('tapping Quote uses the adjusted reply before selectionchange arrives', async ({ page }) => {
+    const button = page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button');
+    await selectReply(page);
+    await expect(button).toBeVisible();
+    await button.evaluate((element) => {
+      // Deliver the final handle adjustment in the activation task, before selectionchange.
+      element.addEventListener(
+        'click',
+        () => {
+          const text = document.querySelectorAll('[data-quote-message-id] p')[1]!.firstChild!;
+          window.getSelection()!.extend(text, 'Keep the original opinion.'.length);
+        },
+        { capture: true, once: true }
+      );
+    });
+    await button.tap();
+    const text = await page.evaluate(() => window.getSelection()!.toString());
+    expect(text).toContain('Select this reply excerpt.');
+    expect(text).toContain('Keep the original opinion.');
+    expect(await result(page, 'references')).toMatchObject([{ source: 'assistant', text }]);
+    await expect(button).toHaveCount(0);
+  });
+
   test('supports tapping the bubble, full snapshot preview and outside dismissal', async ({
     page
   }) => {
