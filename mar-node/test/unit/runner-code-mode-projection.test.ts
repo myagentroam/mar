@@ -847,7 +847,7 @@ describe('Code Mode conversation projection', () => {
         );
         for (const item of [...live.values()].filter((item) => item.kind === 'file_change'))
           expect(item).not.toHaveProperty('parentItemId');
-        expect([...live.values()].filter((item) => item.kind === 'file_change')).toEqual([
+        const expectedPatches = [
           expect.objectContaining({
             status: 'COMPLETED',
             payload: {
@@ -863,8 +863,19 @@ describe('Code Mode conversation projection', () => {
                 })
               ]
             }
-          })
-        ]);
+          }),
+          expect.objectContaining({ status: 'FAILED', payload: { changes: [] } })
+        ];
+        const patches = [...live.values()].filter((item) => item.kind === 'file_change');
+        expect(patches).toEqual(expectedPatches);
+        // A wait can deliver only the cell ledger, without the original execution's events.
+        const ledgerOnly = new MarAgentConversationNormalizer();
+        expect(
+          toolEvents
+            .filter((event) => event.callId === 'cell')
+            .flatMap((event) => ledgerOnly.normalize(event))
+            .filter((item) => item.kind === 'file_change')
+        ).toEqual(patches);
         const expectedWebTools = [
           expect.objectContaining({
             status: 'COMPLETED',
@@ -918,19 +929,24 @@ describe('Code Mode conversation projection', () => {
             }
           }
         };
-        expect([...live.values()].filter((item) => item.kind === 'command_execution')).toEqual([
-          expect.objectContaining({
-            itemId: 'mar-agent-tool:cell',
+        // Direct exec can start during streaming. Projection follows native starts, not model order.
+        const commandIds = toolEvents
+          .filter((event) => event.type === 'tool.started' && !event.parentCallId)
+          .map((event) => 'mar-agent-tool:' + event.callId);
+        const commands = [...live.values()].filter((item) => item.kind === 'command_execution');
+        expect(commands.map((item) => item.itemId)).toEqual(commandIds);
+        const expectedCommands = {
+          'mar-agent-tool:cell': { status: 'COMPLETED', payload: expectedPayload },
+          'mar-agent-tool:direct-command': {
             status: 'COMPLETED',
-            payload: expect.objectContaining(expectedPayload)
-          }),
-          expect.objectContaining({ itemId: 'mar-agent-tool:direct-command' }),
-          expect.objectContaining({
-            itemId: 'mar-agent-tool:failed-cell',
-            status: 'FAILED',
-            payload: expect.objectContaining(expectedFailurePayload)
-          })
-        ]);
+            payload: { command, exitCode: 0 }
+          },
+          'mar-agent-tool:failed-cell': { status: 'FAILED', payload: expectedFailurePayload }
+        };
+        expect(commands).toHaveLength(3);
+        expect(Object.fromEntries(commands.map((item) => [item.itemId, item]))).toMatchObject(
+          expectedCommands
+        );
         const catalog = await openAgentSessionCatalog({ homeDirectory: home });
         try {
           const history = await catalog.history(session.id, { limit: 200 });
@@ -941,38 +957,15 @@ describe('Code Mode conversation projection', () => {
           const items = turns.flatMap((turn) => turn.items);
           for (const item of items.filter((item) => item.kind === 'file_change'))
             expect(item.parentItemId).toBeNull();
-          expect(items.filter((item) => item.kind === 'file_change')).toEqual([
-            expect.objectContaining({
-              status: 'COMPLETED',
-              payload: {
-                changes: [
-                  expect.objectContaining({
-                    path: 'created.txt',
-                    change: 'ADDED',
-                    diff: expect.objectContaining({
-                      status: 'available',
-                      source: 'TOOL_CHANGE',
-                      format: 'unified-diff'
-                    })
-                  })
-                ]
-              }
-            })
-          ]);
+          const archived = items.filter((item) => item.kind === 'file_change');
+          expect(archived).toEqual(expectedPatches);
+          expect(archived.map((item) => item.id)).toEqual(patches.map((item) => item.itemId));
           expect(items.filter((item) => item.kind === 'tool_call')).toEqual(expectedWebTools);
-          expect(items.filter((item) => item.kind === 'command_execution')).toEqual([
-            expect.objectContaining({
-              id: 'mar-agent-tool:cell',
-              status: 'COMPLETED',
-              payload: expect.objectContaining(expectedPayload)
-            }),
-            expect.objectContaining({ id: 'mar-agent-tool:direct-command' }),
-            expect.objectContaining({
-              id: 'mar-agent-tool:failed-cell',
-              status: 'FAILED',
-              payload: expect.objectContaining(expectedFailurePayload)
-            })
-          ]);
+          const archivedCommands = items.filter((item) => item.kind === 'command_execution');
+          expect(archivedCommands.map((item) => item.id)).toEqual(commandIds);
+          expect(Object.fromEntries(archivedCommands.map((item) => [item.id, item]))).toMatchObject(
+            expectedCommands
+          );
         } finally {
           await catalog.close();
         }

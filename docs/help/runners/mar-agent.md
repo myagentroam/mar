@@ -243,15 +243,25 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 ### 自定义连接器开发与发布
 
-Agent 自动看到连接器和 Skill 摘要。以 `office` 包的 `skills/pdf/SKILL.md` 为例，安装后可以直接用 `skill_load({name:"cr-office-pdf"})` 加载，无需先查看连接器详情。如果出现异常，可用 `connector_load({name:"office"})` 查看连接器详情（根 `SKILL.md`）来排障。配套资源相对 `baseDirectory` 定位，命令默认仍从工作区执行。
+**业务操作直接加载对应的 Skill，排障时才查看连接器详情。** 以 Office 为例，Agent 在目录中看到连接器和业务 Skill 的摘要后，按需选择入口：
+
+- 处理 PDF：`skill_load({name:"cr-office-pdf"})` 加载 `skills/pdf/SKILL.md`。它的 `baseDirectory` 指向包内的 `skills/pdf/`，PDF 脚本放在该目录的 `scripts/` 中。
+- 排查环境问题：如果连接器标有 `[details]`，用 `connector_load({name:"office"})` 加载根 `SKILL.md`。此时 `baseDirectory` 指向包根目录。检查环境时用这个路径运行 `node "<baseDirectory>/scripts/check-env.mjs"`，不要用 PDF 的目录。
+
+两个工具加载成功时都只返回 `{"success":true}`。Agent 在下一次模型请求中收到正文和 `baseDirectory`，加载说明不会执行脚本。
+
+**新连接器要提供根 `SKILL.md`，无需另建 `skills/ops/`。** 根说明和业务 Skill 都先写 YAML 文件头，用 `name` 标识名称，用 `description` 说明用途和适用场景，再写 Markdown 正文。按需在各自目录下放置 `scripts/`、`references/` 和 `assets/`。
+
+- 根说明的 `name` 和 `connector_load` 都使用来源 ID，即上传前 `connector.json` 中的 `id`（如 `office`），不是安装后的包 ID 或实例 ID。清单中的 `description` 介绍整个连接器。
+- 系统自动发现 `skills/<name>/SKILL.md`。业务 Skill 的 `name` 填目录名（如 `pdf`），安装时系统会加上 `cr-<来源ID>-` 前缀。旧包没有根说明时，仍可直接使用业务 Skill。
 
 自定义连接器无需声明运行模式。即使旧包的 `scenes` 只写了 `RUN`，也能用于计划模式和[对话模板](../administration/conversation-templates.md)。托管对话中，若脚本需要读取配置、凭据或访问外部服务，请先核对模板的网络设置。
 
-业务脚本放在 `skills/<name>/scripts/`，调用方法写进对应的 `SKILL.md`。包根 `scripts/` 只放环境安装、检查和诊断脚本，使用方法写进根 `SKILL.md`。写明解释器、参数、输入和输出位置。例如，运行 `node "<baseDirectory>/scripts/main.mjs"` 时，将 `<baseDirectory>` 替换成当前加载的 Skill 目录，保留路径引号，工作目录仍为工作区。先确认执行节点或托管沙箱中有相应解释器。
+包根 `scripts/` 只放环境安装、检查和诊断脚本。业务脚本放在 `skills/<name>/scripts/`。在各自的 `SKILL.md` 中写明解释器、参数、输入和输出位置。运行前先确认节点或托管沙箱中有相应解释器，将 `<baseDirectory>` 替换为对应说明的实际目录，保留路径引号，工作目录仍为工作区。
 
-打包不会运行脚本，也不会向 `PATH` 注册命令。普通脚本无需写入清单。若要读取运行配置或凭据，在 `connector.json` 的 `scripts` 中声明绑定：`file` 是相对包根的路径，`name` 是绑定名，`credentials` 只列脚本所需的凭据名称。
+打包不会运行脚本，也不会向 `PATH` 注册命令。普通脚本无需写入清单。若要读取运行配置或凭据，在 `connector.json` 的 `scripts` 中声明绑定：`file` 始终相对包根目录，`name` 是绑定名，`credentials` 只列脚本所需的凭据名称。
 
-新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行节点上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。旧包没有此文件仍可使用。
+新连接器的根 `SKILL.md` 应简明、可独立使用。说明功能和入口；无额外依赖时明示即可。有依赖时按功能列出必需和可选的软件、资源、解释器版本、Python 和 npm 包，给出在执行节点上安装和验证的简短示例。排障时只报告已确认的缺失项及受影响的操作。
 
 同步连接器不会安装依赖。普通工作区中，只有你明确要求安装时，Agent 才可在已有权限内安装。托管对话不提供安装服务，缺少依赖请联系节点管理员。
 
@@ -274,12 +284,13 @@ Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `
 
 通过网页安装不需要用户 API Key。如需从外部调用 MAR API，可在 **设置 → API Key 管理** 创建一把 Key，按需勾选唯一的「连接器管理」权限（查看、上传、更新发布、修改配置和删除），设置有效期或长期使用。创建和轮换时仅显示一次，请保存到秘密管理器；轮换立即替换旧值，泄露时撤销。每把 Key 可操作本人当前有权管理的多个包，不能管理其他 Key、读取运行密钥或代替节点注册令牌。
 
-让 Agent 使用 HTTPS Server 地址 `MAR_SERVER` 和安全注入的 `MAR_USER_KEY`，不要把 Key 写入包、提示词或日志。将下列内容保存为 `connector.json`，在同一空目录打包：
+下面的示例使用 POSIX Shell、`zip` 和 `curl`。在空目录 `hello/` 中将下列内容保存为 `connector.json`，然后从该目录打包：
 
 ```json
 {
   "id": "hello",
   "name": "Hello",
+  "description": "Print a greeting in the workspace.",
   "version": "1.0.0",
   "configVersion": 1,
   "manifestVersion": 1,
@@ -289,10 +300,29 @@ Linux 上如需同时供普通工作区和托管对话使用，由管理员在 `
 
 ```sh
 mkdir -p skills/greet/scripts
-printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the script is missing, check Node synchronization.' > SKILL.md
-printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Replace <baseDirectory> with this Skill directory. Run sh "<baseDirectory>/scripts/hello.sh" from the workspace. Expect hello.' > skills/greet/SKILL.md
+cat > SKILL.md <<'ROOT'
+---
+name: hello
+description: Check prerequisites and troubleshoot the greeting script.
+---
+Use cr-hello-greet to print a greeting. Only a POSIX shell is required.
+If the script is missing, check Node synchronization.
+ROOT
+cat > skills/greet/SKILL.md <<'WORKFLOW'
+---
+name: greet
+description: Print a greeting.
+---
+Replace <baseDirectory> with this Skill's directory.
+Run sh "<baseDirectory>/scripts/hello.sh" from the workspace. Expect hello.
+WORKFLOW
 printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
 zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
+```
+
+检查 `hello.zip` 后再上传。将 `MAR_SERVER` 设为服务器的 HTTPS 地址，安全注入 `MAR_USER_KEY`，不要把 Key 写入包、提示词或日志。第一条 `curl` 命令上传并发布，第二条查询列表。若上传结果不明，先单独查询列表，核对来源 ID 和版本再决定是否重试。
+
+```sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
@@ -302,7 +332,7 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 
 使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。示例只启用实例。要同时默认启用，在请求中加入 `"defaultEnabled":true`；省略此字段会保留原设置。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。
 
-ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。至少提供一个业务 Skill 或根 `SKILL.md`。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
+ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。上传时至少要有根 `SKILL.md` 或一个业务 Skill；这是兼容旧包的最低要求。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
 
 问候脚本只输出 `hello`，不需要句柄。若后续添加了运行配置，在清单中声明 `"scripts": [{"name":"hello-greet","file":"skills/greet/scripts/hello.sh"}]`。节点按绑定名提供 `NODE_CONNECTOR_HELLO_GREET_HANDLE`。只启用可信代码，同一次执行中的其他进程也能利用句柄读取凭据原文。只把句柄作为 Bearer 令牌发送给 `NODE_CONNECTOR_ENDPOINT`：`GET /config` 返回非秘密配置，`GET /credentials/<name>` 返回一项已声明且已绑定的凭据。不要打印句柄或密钥、跟随重定向或将秘密写入包内。
 
@@ -318,19 +348,21 @@ JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例�
 
 开启 Code Mode 时，在 cell 中用 `tools.apply_patch({ input: patchText })` 提交补丁；关闭时直接调用 `apply_patch`。
 
-要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中用 `const` 声明 Heredoc 原文块。可以在函数或条件分支内声明，不必放在 cell 开头。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
+要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中把 Heredoc 原文块当作字符串使用。可以赋给变量、直接传给函数，也可以像下面这样用作对象的属性值。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
 
 ```text
-const message = <<'HDOC_TEXT'
+const args = { message: <<'HDOC_TEXT'
 `Image released.${hint}`
 HDOC_TEXT
-
-observe.text(message);
+};
+observe.text(args.message);
 ```
 
-结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。声明原文块不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。标签只结束字符串。把逗号、括号或分号写在下一行。如果下一条语句以 `(` 或 `[` 开头，请在它前面加 `;`，以免 JavaScript 把它当作上一条表达式的延续。
 
-cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请在函数内声明；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
+复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。原文块本身不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+
+cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请把原文块写在函数内；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
 

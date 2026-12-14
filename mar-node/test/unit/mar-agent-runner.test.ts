@@ -75,7 +75,7 @@ function codeModeEvents(
     calls?: readonly unknown[];
     omitObservations?: boolean;
   } = {}
-): AgentEvent[] {
+): [AgentEvent, AgentEvent] {
   const common = {
     timestamp: '2026-10-02T00:00:00.000Z',
     sessionId: 'observation-session',
@@ -583,32 +583,6 @@ describe('MAR Agent Node Runner', () => {
       executionId: 'execution-observations',
       turnId: 'turn-observations'
     };
-    expect(
-      normalizer.normalize({
-        ...nestedBase,
-        eventId: 'nested-patch-start',
-        sequence: 1,
-        type: 'tool.started',
-        toolName: 'apply_patch',
-        callId: 'source-patch',
-        parentCallId: 'outer-code-exec',
-        input: patchInput
-      })
-    ).toEqual([]);
-    expect(
-      normalizer.normalize({
-        ...nestedBase,
-        eventId: 'nested-patch-completed',
-        sequence: 2,
-        type: 'tool.completed',
-        toolName: 'apply_patch',
-        callId: 'source-patch',
-        parentCallId: 'outer-code-exec',
-        summary: 'Patch applied.',
-        data: patchData
-      })
-    ).toEqual([]);
-
     const items = codeModeEvents('code_exec', 'outer-code-exec', 'completed', observations).flatMap(
       (event) => normalizer.normalize(event)
     );
@@ -656,6 +630,197 @@ describe('MAR Agent Node Runner', () => {
         itemId: 'mar-agent-todo-list:native-todo-update',
         kind: 'todo_list',
         payload: { items: [{ id: 'todo-1', text: 'Verify', status: 'PENDING' }] }
+      }
+    ]);
+  });
+
+  it.each(['completed', 'failed'] as const)(
+    'projects a nested patch before its cell returns and preserves the native %s result on replay',
+    (status) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      const source = { callId: 'nested-patch', toolName: 'apply_patch', input: { input: 'patch' } };
+      const data = {
+        files: [{ path: 'note.txt', operation: 'added' as const, addedLines: 1, deletedLines: 0 }],
+        totals: { files: 1, addedLines: 1, deletedLines: 0 }
+      };
+      const result = { content: 'Patch result', data };
+      const [start, end] = codeModeEvents('code_exec', 'cell', status, [], {
+        calls: [{ ...source, status, result }]
+      });
+      const identity = {
+        sessionId: start.sessionId,
+        executionId: start.executionId,
+        turnId: start.turnId!,
+        timestamp: start.timestamp,
+        parentCallId: 'cell',
+        toolName: source.toolName,
+        callId: source.callId
+      };
+      const started: AgentEvent = {
+        ...identity,
+        eventId: 'patch-start',
+        sequence: 2,
+        type: 'tool.started',
+        input: source.input
+      };
+      const terminal: AgentEvent = {
+        ...identity,
+        eventId: 'patch-end',
+        sequence: 3,
+        ...(status === 'completed'
+          ? ({ type: 'tool.completed', summary: result.content, data } as const)
+          : {
+              type: 'tool.failed' as const,
+              code: 'MAR_AGENT_PATCH_PARTIAL',
+              data: { ...data, failedFile: 'other.txt', pendingFiles: [] }
+            })
+      };
+      normalizer.normalize(start);
+      const card = { itemId: 'mar-agent-tool:nested-patch', kind: 'file_change', merge: true };
+      expect(normalizer.normalize(started)).toMatchObject([
+        { ...card, status: 'IN_PROGRESS', payload: { changes: [] } }
+      ]);
+      const completed = normalizer.normalize(terminal);
+      expect(completed).toMatchObject([
+        {
+          ...card,
+          status: status === 'completed' ? 'COMPLETED' : 'FAILED',
+          payload: { changes: [{ path: 'note.txt', change: 'ADDED', additions: 1, deletions: 0 }] }
+        }
+      ]);
+      expect(completed[0]).not.toHaveProperty('parentItemId');
+      // A partial history window can contain the structured result without the original input.
+      expect(new MarAgentConversationNormalizer().normalize(terminal)).toEqual(completed);
+      const outer = { ...end, sequence: 4 };
+      const replay = codeModeEvents(
+        'code_exec_wait',
+        'wait',
+        'completed',
+        [{ type: 'tool_result', id: 'observed-patch', source, outcome: status, result }],
+        { cached: true }
+      );
+      for (const event of [outer, ...replay])
+        expect(normalizer.normalize(event).some((item) => item.kind === 'file_change')).toBe(false);
+
+      const history = projectMarAgentHistory(
+        { id: 'node-session', runner: 'mar-agent' } as NodeAgentSession,
+        [start, started, terminal, outer].map((event) => ({
+          kind: 'event',
+          sequence: event.sequence,
+          event
+        }))
+      )
+        .flatMap((turn) => turn.items)
+        .filter((item) => item.kind === 'file_change');
+      expect(history).toMatchObject([
+        { id: card.itemId, status: completed[0]!.status, payload: completed[0]!.payload }
+      ]);
+    }
+  );
+
+  it('settles a retained patch from a later wait when its native stream ended after start', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const source = { callId: 'retained-patch', toolName: 'apply_patch', input: { input: 'patch' } };
+    const [start, yielded] = codeModeEvents('code_exec', 'cell', 'completed', []);
+    normalizer.normalize(start);
+    const patchStart: AgentEvent = {
+      ...source,
+      type: 'tool.started',
+      parentCallId: 'cell',
+      eventId: 'patch-start',
+      sequence: 2,
+      turnId: start.turnId!,
+      sessionId: start.sessionId,
+      executionId: start.executionId,
+      timestamp: start.timestamp
+    };
+    const [pending] = normalizer.normalize(patchStart);
+    expect(pending?.status).toBe('IN_PROGRESS');
+    if (yielded.type !== 'tool.completed') throw new Error('Expected a yielded cell');
+    const running: AgentEvent = {
+      ...yielded,
+      sequence: 3,
+      data: { cellId: 'code-cell', status: 'running' }
+    };
+    normalizer.normalize(running);
+    const calls = [
+      {
+        ...source,
+        status: 'completed',
+        result: {
+          content: '',
+          data: {
+            files: [{ path: 'background.txt', operation: 'added', addedLines: 1, deletedLines: 0 }],
+            totals: { files: 1, addedLines: 1, deletedLines: 0 }
+          }
+        }
+      }
+    ];
+    const collect = (callId: string, cached: boolean) =>
+      codeModeEvents('code_exec_wait', callId, 'completed', [], { calls, cached })
+        .flatMap((event) => normalizer.normalize(event))
+        .filter((item) => item.kind === 'file_change');
+    expect(collect('later-wait', false)).toMatchObject([
+      {
+        itemId: pending!.itemId,
+        status: 'COMPLETED',
+        payload: { changes: [{ path: 'background.txt', change: 'ADDED' }] }
+      }
+    ]);
+    expect(collect('cached-wait', true)).toEqual([]);
+    const wait = codeModeEvents('code_exec_wait', 'later-wait', 'completed', [], { calls });
+    const history = projectMarAgentHistory(
+      { id: 'node-session', runner: 'mar-agent' } as NodeAgentSession,
+      [start, patchStart, running, ...wait].map((event, sequence) => ({
+        kind: 'event',
+        sequence,
+        event
+      }))
+    );
+    expect(
+      history.flatMap((turn) => turn.items).filter((item) => item.kind === 'file_change')
+    ).toMatchObject([{ id: pending!.itemId, turnId: start.turnId, status: 'COMPLETED' }]);
+  });
+
+  it('recovers the applied files from a failed patch ledger without a success result', () => {
+    const call = {
+      callId: 'partial',
+      toolName: 'apply_patch',
+      input: { input: 'patch' },
+      status: 'failed',
+      error: { code: 'MAR_AGENT_PATCH_PARTIAL', message: 'A later file failed.' },
+      resultExtensions: [
+        {
+          type: 'file_changes',
+          version: 1,
+          entries: [
+            {
+              changeId: 'c10a59dd-680f-46f6-9b75-31bfbd520506',
+              path: 'applied.txt',
+              change: 'added',
+              additions: 1,
+              deletions: 0,
+              diff: { status: 'unavailable', reason: 'limit-exceeded' }
+            }
+          ]
+        }
+      ]
+    };
+    const normalizer = new MarAgentConversationNormalizer();
+    const results = ['wait', 'replay']
+      .flatMap((id) =>
+        codeModeEvents('code_exec_wait', id, 'failed', [], {
+          calls: [call],
+          cached: id === 'replay'
+        })
+      )
+      .flatMap((event) => normalizer.normalize(event))
+      .filter((item) => item.kind === 'file_change');
+    expect(results).toMatchObject([
+      {
+        itemId: 'mar-agent-tool:partial',
+        status: 'FAILED',
+        payload: { changes: [{ path: 'applied.txt', change: 'ADDED' }] }
       }
     ]);
   });

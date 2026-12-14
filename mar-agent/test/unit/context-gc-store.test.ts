@@ -439,7 +439,8 @@ describe('context GC checkpoint store', () => {
       const call = restored.entries.find(
         (entry) => entry.message?.role === 'tool_call' && entry.message.callId === 'cell'
       )?.message;
-      expect(JSON.stringify(call?.arguments)).toContain('&lt;mar_history type=');
+      expect(JSON.stringify(call?.arguments)).toContain(' chars omitted ...]');
+      expect(JSON.stringify(call?.arguments)).toContain('<mar_history type=');
       expect(JSON.stringify(call?.arguments).includes(command)).toBe(false);
     } finally {
       await store.close();
@@ -453,7 +454,8 @@ describe('context GC checkpoint store', () => {
       const call = restored.entries.find(
         (entry) => entry.message?.role === 'tool_call' && entry.message.callId === 'cell'
       )?.message;
-      expect(JSON.stringify(call?.arguments)).toContain('&lt;mar_history type=');
+      expect(JSON.stringify(call?.arguments)).toContain(' chars omitted ...]');
+      expect(JSON.stringify(call?.arguments)).toContain('<mar_history type=');
     } finally {
       await reopened.close();
     }

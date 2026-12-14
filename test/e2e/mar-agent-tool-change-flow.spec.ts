@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 import mysql from 'mysql2/promise';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { createServerApp } from '../../ee/server/src/app.js';
@@ -15,24 +15,55 @@ import {
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { ModelSettingsStore } from '../../packages/server-core/src/model-settings.js';
 
+// Database migrations and teardown have a separate budget from the approval and change flow.
+const test = base.extend<{
+  server: {
+    app: Awaited<ReturnType<typeof createServerApp>>['app'];
+    baseUrl: string;
+    databaseUrl: string;
+  };
+}>({
+  server: [
+    async ({ browserName }, use) => {
+      test.skip(browserName !== 'chromium');
+      const db = resolvePlaywrightTestDatabase(
+        `${requiredEnvironment('MAR_TEST_RUN_ID')}-tool-diff`
+      );
+      await createPlaywrightTestDatabase(db);
+      try {
+        const dataDirectory = await mkdtemp(join(tmpdir(), 'mar-tool-diff-server-'));
+        try {
+          const { app } = await createServerApp({
+            databaseUrl: db.databaseUrl,
+            dataDirectory,
+            secureCookies: false
+          });
+          try {
+            const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
+            await use({ app, baseUrl, databaseUrl: db.databaseUrl });
+          } finally {
+            await app.shutdown();
+          }
+        } finally {
+          await rm(dataDirectory, { recursive: true, force: true });
+        }
+      } finally {
+        await dropPlaywrightTestDatabase(db);
+      }
+    },
+    { timeout: 420_000 }
+  ]
+});
+
 test('real Server and Node resume captured Auto calls after online approval and preserve immutable changes', async ({
-  browserName
+  server
 }) => {
-  test.skip(browserName !== 'chromium');
   test.setTimeout(60000);
   const root = await mkdtemp(join(tmpdir(), 'mar-tool-diff-flow-'));
   const workspace = join(root, 'workspace'),
     home = join(root, 'home');
   const previousHome = process.env['HOME'];
-  const db = resolvePlaywrightTestDatabase(`${requiredEnvironment('MAR_TEST_RUN_ID')}-tool-diff`);
-  await createPlaywrightTestDatabase(db);
-  const app = (
-    await createServerApp({
-      databaseUrl: db.databaseUrl,
-      dataDirectory: join(root, 'server'),
-      secureCookies: false
-    })
-  ).app;
+  const { app, baseUrl, databaseUrl } = server;
   let phase = 0;
   let askFirst = true;
   let awaitingResult = false;
@@ -73,7 +104,7 @@ test('real Server and Node resume captured Auto calls after online approval and 
           id: `change-${phase}`,
           name: 'code_exec',
           input: {
-            [key]: `await tools.apply_patch({patch:${JSON.stringify(patch)}});`,
+            [key]: `await tools.apply_patch({input:${JSON.stringify(patch)}});`,
             ...(phase === 1
               ? { permission: { action: 'ask', reason: 'Confirm this captured change.' } }
               : {})
@@ -91,14 +122,10 @@ test('real Server and Node resume captured Auto calls after online approval and 
     await writeFile(join(workspace, 'file.txt'), 'A\n');
     await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve));
     const address = model.address() as { port: number };
-    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
-    await prepareAdminAuthentication(db.databaseUrl);
+    await prepareAdminAuthentication(databaseUrl);
     const { headers } = await adminHeaders(app);
-    const modelId = await provisionStaticTextModel(
-      db.databaseUrl,
-      `http://127.0.0.1:${address.port}`
-    );
-    const connection = await mysql.createConnection(db.databaseUrl);
+    const modelId = await provisionStaticTextModel(databaseUrl, `http://127.0.0.1:${address.port}`);
+    const connection = await mysql.createConnection(databaseUrl);
     try {
       await connection.execute(
         'UPDATE mar_agent_models SET code_mode=TRUE,title_generation=FALSE WHERE id=?',
@@ -218,7 +245,9 @@ test('real Server and Node resume captured Auto calls after online approval and 
       walk(response.json());
       return result;
     }
-    const first = (await changes())[0]!;
+    const initial = await changes();
+    expect(initial).toHaveLength(1);
+    const first = initial[0]!;
     expect(first.diff.status).toBe('available');
     const readUrl = `/api/agent-sessions/${sessionId}/tool-resources/${first.diff.resourceRef}?nodeId=${nodeId}&workspaceId=${workspaceId}`;
     const read = await app.inject({ url: readUrl, headers });
@@ -240,6 +269,7 @@ test('real Server and Node resume captured Auto calls after online approval and 
     await expectRunReleased(app, headers.cookie, nodeId, followup.json().run.id);
     expect(await readFile(join(workspace, 'file.txt'), 'utf8')).toBe('C\n');
     const history = await changes();
+    expect(history).toHaveLength(2);
     expect(new Set(history.map((entry) => entry.changeId)).size).toBe(2);
     await rm(join(workspace, 'file.txt'));
     expect((await app.inject({ url: readUrl, headers })).json().content).toBe(read.json().content);
@@ -251,10 +281,8 @@ test('real Server and Node resume captured Auto calls after online approval and 
     await connector?.stop();
     if (previousHome === undefined) delete process.env['HOME'];
     else process.env['HOME'] = previousHome;
-    await app.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
-    await dropPlaywrightTestDatabase(db);
   }
 });
 

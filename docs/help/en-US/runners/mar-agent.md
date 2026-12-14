@@ -247,15 +247,25 @@ Each call generates or edits one still PNG. GIF generation and editing are not s
 
 ### Custom connector development and publishing
 
-The Agent sees connector and Skill summaries automatically. For an `office` connector with `skills/pdf/SKILL.md`, the installed Skill is `cr-office-pdf`. Load it directly with `skill_load({name:"cr-office-pdf"})`. If something goes wrong, use `connector_load({name:"office"})` to check the connector details in its root `SKILL.md` for troubleshooting. Resolve bundled resources against `baseDirectory`; commands still start in the Workspace.
+**Load the workflow Skill directly. Check connector details only for troubleshooting.** The Agent sees summaries of connectors and their Skills in the catalog. For example, Office has two entry points for different tasks:
+
+- To work with a PDF, `skill_load({name:"cr-office-pdf"})` loads `skills/pdf/SKILL.md`. Its `baseDirectory` points to `skills/pdf/` inside the package. The PDF scripts are in that directory’s `scripts/` folder.
+- To diagnose an environment problem, look for `[details]` next to the connector. `connector_load({name:"office"})` loads the root `SKILL.md`. Its `baseDirectory` points to the package root. Use that path, not the PDF directory, in `node "<baseDirectory>/scripts/check-env.mjs"`.
+
+On success, both tools return only `{"success":true}`. The Agent receives the guide and its `baseDirectory` in the next model request. Loading a guide does not run scripts.
+
+**Include a root `SKILL.md` in every new connector. You do not need a separate `skills/ops/`.** Start both the root guide and each workflow Skill with YAML frontmatter: `name` identifies the guide and `description` explains what it does and when to use it. Follow with Markdown instructions. Add `scripts/`, `references/` and `assets/` beside each guide as needed.
+
+- For the root guide’s `name` and the argument to `connector_load`, use the source ID: the `id` in `connector.json` before upload (for example, `office`), not the assigned package or instance ID. The manifest’s `description` summarizes the whole connector.
+- MAR discovers `skills/<name>/SKILL.md` automatically. Set the workflow Skill’s `name` to the directory name (for example, `pdf`). MAR adds the `cr-<source-id>-` prefix at installation. Workflow Skills in older packages without a root guide still work.
 
 Custom connectors do not need to declare execution modes. Even if an older package lists only `RUN` in `scenes`, it also works in Plan mode and can be associated with [conversation templates](../administration/conversation-templates.md). Check the template’s network settings if a script needs settings, credentials, or external services.
 
-Keep workflow scripts in `skills/<name>/scripts/` and describe how to run them in that Skill’s `SKILL.md`. Reserve the package’s `scripts/` directory for setup and diagnostics described in the root `SKILL.md`. Show the interpreter, arguments, inputs and output location. For example, replace `<baseDirectory>` in `node "<baseDirectory>/scripts/main.mjs"` with the directory of the loaded Skill, not the workspace. Quote the path and keep the working directory in the workspace. Check that the interpreter is available on the target Node or in the hosted sandbox.
+Reserve the root `scripts/` directory for setup, checks and diagnostics. Keep workflow scripts in `skills/<name>/scripts/`. Document the interpreter, arguments, inputs and output location in the corresponding `SKILL.md`. Check that the interpreter is available on the target Node or in the hosted sandbox. Replace `<baseDirectory>` with the directory of the relevant guide, quote the path and keep the working directory in the Workspace.
 
-Packaging a script neither runs it nor adds a command to `PATH`. An ordinary script needs no manifest entry. If it needs runtime settings or credentials, declare it in `connector.json` under `scripts`: `file` is relative to the package root, `name` identifies the binding and `credentials` lists only the credential names it needs.
+Packaging a script neither runs it nor registers a command on `PATH`. An ordinary script needs no manifest entry. If it needs runtime settings or credentials, declare it in `connector.json` under `scripts`: `file` is always relative to the package root, `name` identifies the binding and `credentials` lists only the credential names it needs.
 
-Keep each new connector’s root `SKILL.md` concise and self-contained. Describe what it does and how to use it. If no extra dependencies are needed, say so. Otherwise list required and optional programs, resources, runtime versions, Python and npm packages by workflow, with a short example of how to install and verify them on the execution Node. Report only confirmed missing dependencies and the operations they affect. Older packages without this file still work.
+Keep each new connector’s root `SKILL.md` concise and self-contained. Describe what it does and how to use it. If no extra dependencies are needed, say so. Otherwise list required and optional programs, resources, runtime versions, Python and npm packages by workflow, with a short example of how to install and verify them on the execution Node. Report only confirmed missing dependencies and the operations they affect.
 
 Synchronization never installs dependencies. In a regular workspace, the Agent may install dependencies only if you explicitly request it and existing permissions allow it. Hosted conversations do not support installation. Contact the Node administrator about missing dependencies.
 
@@ -278,12 +288,13 @@ The new version keeps the same owner, settings, credentials, grants, and enabled
 
 The web installer needs no user API key. To call the MAR API from another application, open **Settings → API key management**, create a key and select the single **Connector management** permission to view, upload, publish updates, edit configuration and delete instances. Set an expiry or keep it valid indefinitely. Save the value in a secret manager when creating or rotating it; it is shown once. Rotation invalidates the previous value. Revoke exposed keys. Each key can work with multiple packages you currently manage. It cannot manage keys, read runtime secrets or register a Node.
 
-Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR_USER_KEY`. Never put the key in a package, prompt or log. Save this as `connector.json` in an empty directory:
+This example uses a POSIX shell, `zip` and `curl`. Save the following as `connector.json` in an empty `hello/` directory, then build the ZIP from that directory:
 
 ```json
 {
   "id": "hello",
   "name": "Hello",
+  "description": "Print a greeting in the workspace.",
   "version": "1.0.0",
   "configVersion": 1,
   "manifestVersion": 1,
@@ -293,10 +304,29 @@ Give an agent the HTTPS server address via `MAR_SERVER` and securely inject `MAR
 
 ```sh
 mkdir -p skills/greet/scripts
-printf '%s\n' '# Hello' 'Use cr-hello-greet to print a greeting. Requires a POSIX shell and no additional packages. If the script is missing, check Node synchronization.' > SKILL.md
-printf '%s\n' '---' 'name: greet' 'description: Print a greeting.' '---' 'Replace <baseDirectory> with this Skill directory. Run sh "<baseDirectory>/scripts/hello.sh" from the workspace. Expect hello.' > skills/greet/SKILL.md
+cat > SKILL.md <<'ROOT'
+---
+name: hello
+description: Check prerequisites and troubleshoot the greeting script.
+---
+Use cr-hello-greet to print a greeting. Only a POSIX shell is required.
+If the script is missing, check Node synchronization.
+ROOT
+cat > skills/greet/SKILL.md <<'WORKFLOW'
+---
+name: greet
+description: Print a greeting.
+---
+Replace <baseDirectory> with this Skill's directory.
+Run sh "<baseDirectory>/scripts/hello.sh" from the workspace. Expect hello.
+WORKFLOW
 printf '%s\n' '#!/bin/sh' 'echo hello' > skills/greet/scripts/hello.sh
 zip hello.zip connector.json SKILL.md skills/greet/SKILL.md skills/greet/scripts/hello.sh
+```
+
+Review `hello.zip` before uploading. Set `MAR_SERVER` to the HTTPS server address and securely inject `MAR_USER_KEY`. Never put the key in a package, prompt or log. The first `curl` command uploads and publishes the connector. The second lists uploads. If the upload outcome is unclear, run only the list command and check the source ID and version before retrying.
+
+```sh
 base="$MAR_SERVER/api/connectors/uploads"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" -H 'Content-Type: application/zip' --data-binary @hello.zip "$base"
 curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
@@ -306,7 +336,7 @@ Uploads default to personal ownership. Append `?organizationId=17` to the POST U
 
 With the same key, GET `/api/connectors/instances` for the revision and PATCH `/api/connectors/instances/:id` with `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}` using current values. The example enables the instance only. Include `"defaultEnabled":true` in the PATCH request to enable it by default as well. Omitting the field keeps the existing setting. Omit credentials to keep them. A user API key cannot retrieve saved credentials or proxies. DELETE `/api/connectors/instances/:id` with `{"expectedRevision":1}` to remove the instance, its custom package, grants and overrides.
 
-Both the ZIP and its expanded contents are limited to 10 MiB each, with up to 1,024 files. Keep the manifest at the root. You can include README, LICENSE, references and scripts. Include at least one Skill or a root `SKILL.md`. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias.
+Both the ZIP and its expanded contents are limited to 10 MiB each, with up to 1,024 files. Keep the manifest at the root. You can include README, LICENSE, references and scripts. For compatibility with older packages, uploads require at least a root `SKILL.md` or one workflow Skill. No host entry points, tools, Codex or embedded secrets. For `credentials` and a flat `configSchema`, mark static secrets write-only and list the required names on the script. For proxies, use `format: "socks5-url"`, `writeOnly: true`, a `SOCKS5_URL` binding and no default. Do not reuse another write-only field’s name as a credential alias.
 
 The greeting script only prints `hello` and needs no handle. If you later add runtime settings, declare `"scripts": [{"name":"hello-greet","file":"skills/greet/scripts/hello.sh"}]` in the manifest. The binding name determines the handle variable: `NODE_CONNECTOR_HELLO_GREET_HANDLE`. Only enable trusted code. Other processes in the same run can use handles to read raw credentials. Send the handle as a Bearer token only to `NODE_CONNECTOR_ENDPOINT`: `GET /config` returns non-secret settings and `GET /credentials/<name>` returns one declared, bound credential. Never print handles or secrets, follow redirects or save them in the package.
 
@@ -322,19 +352,21 @@ In Code Mode, start commands with `tools.exec`; use the returned `processId` wit
 
 With Code Mode on, apply patches with `tools.apply_patch({ input: patchText })` inside a cell. With Code Mode off, call `apply_patch` directly.
 
-To pass a multiline command, script, or patch literally in `code_exec`, declare a heredoc with `const`. You can declare it inside a function or conditional block, not just at the start of a cell. If you use `// @options:`, put it and its JSON value on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
+To pass a multiline command, script, or patch literally in `code_exec`, use a heredoc wherever you would use a string expression. You can assign it to a variable, pass it to a function, or use it as an object property value as shown below. If you use `// @options:`, put it and its JSON value on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
 
 ```text
-const message = <<'HDOC_TEXT'
+const args = { message: <<'HDOC_TEXT'
 `Image released.${hint}`
 HDOC_TEXT
-
-observe.text(message);
+};
+observe.text(args.message);
 ```
 
-Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. Declaring a heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. The tag ends only the string. Put any comma, closing bracket, or semicolon on the next line. If the next statement starts with `(` or `[`, put a `;` before it so JavaScript does not treat it as part of the preceding expression.
 
-After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Declare the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
+To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. A heredoc does not run a command by itself. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+
+After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
 

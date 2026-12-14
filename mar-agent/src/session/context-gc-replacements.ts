@@ -1,6 +1,6 @@
-import { historyMarkup, contextGcRetainedInputMarkup } from './context-gc-markup.js';
+import { previewCodeSource } from './context-gc-code-preview.js';
+import { historyMarkup } from './context-gc-markup.js';
 import { modelTokenBudgetBytes } from '../runtime/token-budget.js';
-import { readCodeSource, replaceHeredocs } from '../tools/code-mode/heredoc.js';
 import type { ParsedReadContextItem } from '../prompts/read-context.js';
 import {
   parseApplyPatchResult,
@@ -11,7 +11,6 @@ const RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS = 256;
 const EXEC_COMMAND_PREVIEW_CHARACTERS = 256;
 const EXEC_INPUT_COMPLETE_CHARACTERS = EXEC_COMMAND_PREVIEW_CHARACTERS * 2;
 const TEXT_PREVIEW_CHARACTERS = 512;
-const HEREDOC_PREVIEW_CHARACTERS = 512;
 
 export function hasGenericContextGcPreview(originalContent: string): boolean {
   // Each Unicode code point occupies one or two UTF-16 units. Count only ambiguous lengths.
@@ -43,81 +42,11 @@ export function normalizeContextGcCodeModeInput(
   return undefined;
 }
 
-// Old checkpoints compare the exact preamble-era preview. Only history recognizes this
-// format; never forward historical declarations to the executable grammar.
-function legacyCodeParts(code: string, offset: number) {
-  const opening = /^(?:[ \t]*\r?\n)*[ \t]*\/\/ @heredoc[ \t]*(?:\r?\n|$)/u.exec(code.slice(offset));
-  if (!opening) return;
-  offset += opening[0].length;
-  const blocks = new Map<string, string>();
-  let pending: { tag: string; name: string; start: number } | undefined;
-  while (offset < code.length) {
-    const start = offset;
-    const lf = code.indexOf('\n', start);
-    const line = code.slice(start, lf === -1 ? code.length : lf).replace(/\r$/u, '');
-    offset = lf === -1 ? code.length : lf + 1;
-    if (pending) {
-      if (line === pending.tag) {
-        blocks.set(pending.name, code.slice(pending.start, start));
-        pending = undefined;
-      }
-    } else if (line.trim() === '// @endheredoc') {
-      if (!blocks.size) return;
-      return {
-        js: code.slice(offset),
-        blocks: Array.from(blocks, ([name, body]) => ({ name, body }))
-      };
-    } else if (line.trim()) {
-      const match = /^hdoc\.([a-zA-Z_$][\w$]*)[ \t]*=[ \t]*<<'([^'\r\n]+)'$/u.exec(line.trim());
-      if (!match || blocks.has(match[1]!)) return;
-      pending = { name: match[1]!, tag: match[2]!, start: offset };
-    }
-  }
-}
-
-/** Planning and checkpoint validation share one preview of the submitted cell, never generated JS. */
+/** Planning and checkpoint validation preview submitted source, never generated JavaScript. */
 export function contextGcCodePreview(code: string) {
-  if (code.length <= HEREDOC_PREVIEW_CHARACTERS) return undefined;
-  const parsed = readCodeSource(code);
-  const parts = parsed.optionsError
-    ? undefined
-    : parsed.blocks.length
-      ? {
-          js: replaceHeredocs(code, parsed.blocks, () => '…;', parsed.optionsEnd),
-          blocks: parsed.blocks
-        }
-      : legacyCodeParts(code, parsed.optionsEnd);
-  if (!parts)
-    return hasGenericContextGcPreview(code)
-      ? { source: unicodeHeadTail(code, TEXT_PREVIEW_CHARACTERS) }
-      : undefined;
-  const { js } = parts;
-  const blocks = parts.blocks.map(({ name, body }) => ({
-    name,
-    body,
-    characters: [...body],
-    budget: 0
-  }));
-  // Short blocks return spare capacity to the shared budget. Render in declaration order.
-  let remaining = HEREDOC_PREVIEW_CHARACTERS;
-  const shortestFirst = [...blocks].sort((a, b) => a.characters.length - b.characters.length);
-  for (const [index, block] of shortestFirst.entries()) {
-    block.budget = Math.min(
-      block.characters.length,
-      Math.ceil(remaining / (blocks.length - index))
-    );
-    remaining -= block.budget;
-  }
-  if (!hasGenericContextGcPreview(js) && blocks.every((b) => b.characters.length === b.budget))
-    return undefined;
-  return {
-    source: unicodeHeadTail(js, TEXT_PREVIEW_CHARACTERS),
-    heredocs: blocks.map(({ name, body, characters, budget }) => ({
-      name,
-      originalBytes: Buffer.byteLength(body),
-      preview: characters.length === budget ? body : truncatedHeadTail(characters, budget)
-    }))
-  };
+  if (!hasGenericContextGcPreview(code)) return undefined;
+  const source = previewCodeSource(code);
+  return source === code ? undefined : { source };
 }
 
 export function contextGcCodeModeInputReplacement(
@@ -126,14 +55,7 @@ export function contextGcCodeModeInputReplacement(
   preview = contextGcCodePreview(input.code)
 ): unknown {
   const content = preview
-    ? historyMarkup('code', {
-        status: 'completed',
-        originalBytes: Buffer.byteLength(input.code),
-        lines: lineCount(input.code),
-        note: 'This cell already ran. Incomplete source preview; do not replay.',
-        ...preview,
-        retainedInputs
-      })
+    ? [preview.source, ...retainedInputs.map((input) => JSON.stringify(input))].join('\n')
     : input.code;
   return input.inputMode === 'freeform' ? content : { code: content };
 }
@@ -422,7 +344,7 @@ function shrinksExecCommand(
   // A fragment shares its token rounding with the enclosing message. Require a whole
   // token of savings, including when a retained cell is itself a JSON argument string.
   const encode = (command: string) =>
-    JSON.stringify(format === 'direct' ? command : contextGcRetainedInputMarkup({ command }));
+    JSON.stringify(format === 'direct' ? command : JSON.stringify({ command }));
   const after = encode(replacement);
   const minimum = modelTokenBudgetBytes(1);
   const wrapped = format === 'nested-json';

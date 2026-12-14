@@ -64,6 +64,7 @@ interface TimelineSelection {
   readonly text: string;
 }
 interface SelectedText extends TimelineSelection {
+  readonly body?: HTMLElement;
   readonly quote?: Extract<ComposerQuoteDraft, { source: 'assistant' }>;
   readonly receive?: NonNullable<ReturnType<ComposerQuoteTarget['capture']>>;
 }
@@ -117,20 +118,38 @@ function readSelection(): TimelineSelection | undefined {
   return text ? { root, range: range.cloneRange(), text } : undefined;
 }
 
+function endsInReply(body: HTMLElement, range: Range): boolean {
+  if (
+    body.contains(range.endContainer) ||
+    range.endContainer.childNodes[range.endOffset - 1] === body
+  )
+    return true;
+  // A native paragraph selection can end at offset zero in the following timestamp.
+  // Only accept its leading edge: no intervening content or controls may be selected.
+  if (range.endOffset !== 0) return false;
+  let end = range.endContainer;
+  while (end.parentNode && !end.previousSibling) end = end.parentNode;
+  return end.previousSibling === body;
+}
+
 function withQuote(value: TimelineSelection): SelectedText {
   const { root, range, text } = value;
   const start =
     range.startContainer.nodeType === Node.ELEMENT_NODE
       ? (range.startContainer as Element)
       : range.startContainer.parentElement;
-  const body = start?.closest<HTMLElement>('[data-quote-message-id]');
+  const next = range.startContainer.childNodes[range.startOffset];
+  // A selection around the entire body can store its endpoints in the parent element.
+  const body =
+    start?.closest<HTMLElement>('[data-quote-message-id]') ??
+    (next instanceof HTMLElement && next.hasAttribute('data-quote-message-id') ? next : undefined);
   const messageId = body?.dataset.quoteMessageId;
   // Copy follows the timeline selection; a draft reference must come from reply text, not preview UI.
   if (
     !body ||
     !messageId ||
     !root.contains(body) ||
-    !body.contains(range.endContainer) ||
+    !endsInReply(body, range) ||
     !text.trim() ||
     [
       ...body.querySelectorAll(
@@ -143,6 +162,7 @@ function withQuote(value: TimelineSelection): SelectedText {
   if (!receive) return value;
   return {
     ...value,
+    body,
     receive,
     quote: {
       type: 'quote',
@@ -201,8 +221,10 @@ function quote(): void {
   const value = selected.value;
   const selection = readSelection();
   const current = selection && withQuote(selection);
+  const followSelection = mode.value === 'bubble';
   dismiss();
-  // Native selectionchange is queued, so activation can precede its notification.
+  // Handle adjustments can precede selectionchange. Only the bubble follows the live
+  // selection within the same reply; the menu and draft receiver stay bound to their snapshot.
   if (
     value &&
     value.quote &&
@@ -210,11 +232,14 @@ function quote(): void {
     current &&
     current.quote &&
     value.root === current.root &&
+    value.body === current.body &&
     current.quote.messageId === value.quote.messageId &&
-    sameRange(current.range, value.range) &&
-    current.quote.text === value.quote.text
-  )
+    (followSelection ||
+      (sameRange(current.range, value.range) && current.quote.text === value.quote.text))
+  ) {
+    dismissedRange = current.range;
     value.receive(current.quote);
+  }
 }
 function copy(): void {
   const value = selected.value;

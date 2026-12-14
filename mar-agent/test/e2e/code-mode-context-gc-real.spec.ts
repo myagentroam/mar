@@ -108,7 +108,9 @@ function captureAdapter(
       const replacedCodeModeCallIds = new Set(
         codeModeCalls
           .filter((message) =>
-            JSON.stringify(message.arguments).includes('<mar_history type=\\"code\\"')
+            /\[\.\.\. \d+ (?:chars|lines?) omitted \.\.\.\]/u.test(
+              JSON.stringify(message.arguments)
+            )
           )
           .map((message) => message.callId)
       );
@@ -118,13 +120,14 @@ function captureAdapter(
           replacedCodeModeCallIds.has(message.callId) &&
           message.content.includes('Cell output preview only.')
       );
-      const gcApplied = serializedMessages.includes('<mar_history type=');
+      const gcApplied =
+        replacedCodeModeCallIds.size > 0 || serializedMessages.includes('<mar_history type=');
       const requestCapture: RequestCapture = {
         phase,
         ordinal,
         gcApplied,
         containsSourceMarker: codeModeInputs.includes(sourceMarker),
-        containsCodeInputReplacement: serializedMessages.includes('<mar_history type=\\"code\\"'),
+        containsCodeInputReplacement: replacedCodeModeCallIds.size > 0,
         containsCodeOutputReplacement: serializedMessages.includes('Cell output preview only.'),
         pairedCodeModeReplacement,
         estimatedInputTokens: estimatedRequestTokens(request, model)
