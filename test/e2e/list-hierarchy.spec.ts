@@ -40,6 +40,430 @@ async function colors(page: Page) {
   });
 }
 
+// @test-covers packages/web-core/src/view/skill/SkillSourceManagementPage.vue
+// @test-covers packages/web-core/src/view/skill/McpSourceManagementPage.vue
+for (const [view, sourcePath, catalogPath] of [
+  ['sources', '/api/skill-sources', '/api/skill-favorites'],
+  ['mcp-sources', '/api/mcp-sources', '/api/mcp-catalog']
+] as const) {
+  const skill = view === 'sources';
+  const url = () =>
+    `${fixture.url}visual-alignment.html?list-hierarchy=${view}&controlled-reads&locale=en-US`;
+  const source = {
+    id: 'source',
+    name: 'Public source',
+    kind: 'REPOSITORY',
+    scope: 'PERSONAL',
+    locator: 'https://example.test/source',
+    enabled: true,
+    manageable: true,
+    builtIn: false
+  };
+  const entry = {
+    id: 'sample',
+    sourceId: source.id,
+    name: 'Sample',
+    normalizedName: 'Sample',
+    source: 'source',
+    skillPath: 'skills/sample',
+    commitSha: 'a'.repeat(40),
+    installs: null,
+    displayName: 'Sample',
+    serverName: 'sample',
+    version: '1.0.0',
+    description: '',
+    runtime: { transport: 'STDIO' },
+    manageable: true,
+    scope: 'PERSONAL',
+    tags: [],
+    featured: false,
+    updatedAt: 1
+  };
+
+  test(`${view} source dialogs keep the draft after failure and lock retries`, async ({ page }) => {
+    const retry = Promise.withResolvers<void>();
+    let writes = 0;
+    await page.route('**/api/**', async (route) => {
+      if (new URL(route.request().url()).pathname !== sourcePath)
+        return route.fulfill({
+          json: { entries: [], favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false }
+        });
+      if (route.request().method() === 'POST') {
+        if (++writes === 1) return route.fulfill({ status: 503 });
+        await retry.promise;
+      }
+      if (writes === 2 && route.request().method() === 'GET') return route.fulfill({ status: 502 });
+      return route.fulfill({ json: { sources: [] } });
+    });
+    try {
+      await page.goto(url());
+      await page
+        .getByRole('button', { name: skill ? 'Add Skill Source' : 'Add MCP Source' })
+        .click();
+      const dialog = page.getByRole('dialog');
+      const name = dialog.getByRole('textbox').first();
+      const submit = dialog.getByRole('button', { name: skill ? 'Add' : 'Confirm', exact: true });
+      await submit.click();
+      await expect(name).toBeFocused();
+      await expect(name).toHaveAttribute('aria-invalid', 'true');
+      expect(writes).toBe(0);
+      await name.fill('Example');
+      await dialog.getByRole('textbox').nth(1).fill(source.locator);
+      await submit.click();
+      await expect(page.locator('.mar-message--error')).toBeVisible();
+      await page.locator('.mar-message--error .mar-message-close').click();
+      await expect(name).toHaveValue('Example');
+      await submit.click();
+      await expect.poll(() => writes).toBe(2);
+      await expect(submit).toBeDisabled();
+      await expect(name).toBeDisabled();
+      await expect(dialog.getByRole('combobox')).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeVisible();
+      retry.resolve();
+      await expect(page.locator('.mar-message--error')).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await page
+        .getByRole('button', { name: skill ? 'Add Skill Source' : 'Add MCP Source' })
+        .click();
+      await expect(name).toHaveValue('');
+      await expect(name).toBeEnabled();
+      expect(writes).toBe(2);
+    } finally {
+      retry.resolve();
+    }
+  });
+
+  test(`${view} source changes lock conflicting actions and recover after failure`, async ({
+    page
+  }) => {
+    const pending = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    let enabled = true;
+    await page.route('**/api/**', async (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === sourcePath)
+        return route.fulfill({ json: { sources: [{ ...source, enabled }] } });
+      if (pathname === sourcePath + '/source') {
+        writes.push(route.request().method());
+        if (writes.length === 1) {
+          await pending.promise;
+          return route.fulfill({ status: 503 });
+        }
+        enabled = route.request().postDataJSON().enabled;
+        return route.fulfill({ json: {} });
+      }
+      if (pathname === catalogPath)
+        return route.fulfill({
+          json: { entries: [], favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false }
+        });
+      return route.fulfill({ json: { skills: [] } });
+    });
+    const dialog = page.getByRole('dialog');
+    const action = (name: string) =>
+      page
+        .locator(skill ? '.skill-source-table' : '.mcp-source-table')
+        .getByRole('button', { name, exact: true });
+    const disable = async () => {
+      await action('Disable').click();
+      await dialog.getByRole('button', { name: 'Disable', exact: true }).click();
+    };
+    try {
+      await page.goto(url());
+      await disable();
+      await expect.poll(() => writes.length).toBe(1);
+      await expect(action('Disable')).toBeDisabled();
+      await expect(action('Delete')).toBeDisabled();
+      pending.resolve();
+      await expect(page.locator('.mar-message--error')).toBeVisible();
+      await disable();
+      await expect(action('Enable')).toBeEnabled();
+      await action('Delete').click();
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+      expect(writes).toEqual(['PATCH', 'PATCH']);
+    } finally {
+      pending.resolve();
+    }
+  });
+
+  test(`${view} catalog version checks cannot offer an upgrade for a replaced version`, async ({
+    page
+  }) => {
+    const pending = Promise.withResolvers<void>();
+    let checks = 0;
+    await page.route('**/api/**', async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname === sourcePath) return route.fulfill({ json: { sources: [] } });
+      if (pathname === catalogPath + '/sample/check-update') {
+        checks++;
+        await pending.promise;
+        return route.fulfill({
+          json: { updateAvailable: true, latestCommitSha: 'b'.repeat(40), latestVersion: '2.0.0' }
+        });
+      }
+      const refreshed = searchParams.has('keyword');
+      const row = refreshed
+        ? { ...entry, description: 'New version', version: '2.0.0', commitSha: 'b'.repeat(40) }
+        : entry;
+      return route.fulfill({
+        json: {
+          [skill ? 'favorites' : 'entries']: [row],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+          hasMore: false
+        }
+      });
+    });
+    try {
+      await page.goto(url());
+      await page
+        .getByRole('tab', { name: skill ? 'Catalog Skills' : 'Catalog MCP Servers' })
+        .click();
+      const check = page.getByRole('button', { name: 'Check for updates' });
+      await check.click();
+      await expect.poll(() => checks).toBe(1);
+      await page.locator('.mar-management-filter:visible').getByRole('textbox').fill('Sample');
+      await expect(page.getByText('New version', { exact: true })).toBeVisible();
+      pending.resolve();
+      await expect(check).toBeEnabled();
+      await expect(page.getByRole('button', { name: /Update to/ })).toHaveCount(0);
+    } finally {
+      pending.resolve();
+    }
+  });
+
+  test(`${view} catalog upgrade retries a failed write and removal requires confirmation`, async ({
+    page
+  }) => {
+    let upgrades = 0;
+    let removed = false;
+    const writes: string[] = [];
+    await page.route('**/api/**', async (route) => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (pathname === sourcePath) return route.fulfill({ json: { sources: [] } });
+      if (pathname === catalogPath) {
+        const updated = {
+          ...entry,
+          version: '2.0.0',
+          commitSha: 'b'.repeat(40),
+          description: 'New catalog version'
+        };
+        return route.fulfill({
+          json: {
+            [skill ? 'favorites' : 'entries']: removed ? [] : [upgrades === 2 ? updated : entry],
+            page: 1,
+            pageSize: 20,
+            total: removed ? 0 : 1,
+            hasMore: false
+          }
+        });
+      }
+      writes.push(`${request.method()} ${pathname}`);
+      if (pathname.endsWith('/check-update'))
+        return route.fulfill({
+          json: { updateAvailable: true, latestCommitSha: 'b'.repeat(40), latestVersion: '2.0.0' }
+        });
+      if (pathname.endsWith('/upgrade')) {
+        if (++upgrades === 1) return route.fulfill({ status: 503 });
+      } else if (request.method() === 'DELETE') removed = true;
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(url());
+    await page.getByRole('tab', { name: skill ? 'Catalog Skills' : 'Catalog MCP Servers' }).click();
+    const table = page.locator(skill ? '.catalog-skill-table' : '.catalog-mcp-table');
+    const check = table.getByRole('button', { name: 'Check for updates' });
+    await check.click();
+    const upgrade = table.getByRole('button', {
+      name: skill ? 'Update to bbbbbbbb' : 'Update to 2.0.0'
+    });
+    await upgrade.click();
+    await expect(page.locator('.mar-message--error')).toBeVisible();
+    await upgrade.click();
+    await expect(table).toContainText('New catalog version');
+    await expect(check).toBeEnabled();
+    const remove = table.getByRole('button', { name: 'Remove' });
+    const dialog = page.getByRole('dialog');
+    await remove.click();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(3);
+    await remove.click();
+    await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(table).not.toContainText('New catalog version');
+    await expect(table).toHaveAttribute('aria-busy', 'false');
+    const id = `${catalogPath}/sample`;
+    expect(writes).toEqual([
+      `POST ${id}/check-update`,
+      `POST ${id}/upgrade`,
+      `POST ${id}/upgrade`,
+      `DELETE ${id}`
+    ]);
+  });
+
+  test(`${view} catalog dialogs lock tags and featured during import and edit`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 375, height: 510 });
+    const imported = Promise.withResolvers<void>();
+    const updated = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    let saved: { featured: boolean; tags: string[] } | undefined;
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === sourcePath) return route.fulfill({ json: { sources: [source] } });
+      if (path.startsWith(`${sourcePath}/`))
+        return route.fulfill({ json: { skills: [entry], servers: [entry] } });
+      if (route.request().method() !== 'GET') {
+        writes.push(`${route.request().method()} ${path}`);
+        if (writes.length === 1 || writes.length === 3) return route.fulfill({ status: 503 });
+        await (saved ? updated.promise : imported.promise);
+        const { featured, tags } = route.request().postDataJSON();
+        saved = { featured, tags };
+        return route.fulfill({ json: {} });
+      }
+      return route.fulfill({
+        json: {
+          [skill ? 'favorites' : 'entries']: saved ? [{ ...entry, ...saved }] : [],
+          page: 1,
+          pageSize: 20,
+          total: saved ? 1 : 0,
+          hasMore: false
+        }
+      });
+    });
+    try {
+      await page.goto(url());
+      if (!skill) await page.getByRole('button', { name: 'Search', exact: true }).click();
+      await page.getByRole('button', { name: 'Add to catalog', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      for (const [step, gate] of [imported, updated].entries()) {
+        if (step === 1) {
+          await page
+            .getByRole('tab', { name: skill ? 'Catalog Skills' : 'Catalog MCP Servers' })
+            .click();
+          await page.getByRole('button', { name: 'Edit', exact: true }).click();
+        }
+        const featured = dialog.getByRole('switch');
+        const tags = dialog.getByRole('combobox').last();
+        const submit = dialog.locator('footer').getByRole('button').last();
+        if (step === 0) {
+          await tags.fill('a'.repeat(33));
+          await tags.press('Enter');
+          await submit.click();
+          await expect(tags).toHaveAttribute('aria-invalid', 'true');
+          await expect(tags).toBeFocused();
+          expect(writes).toHaveLength(0);
+          await tags.press('Backspace');
+          await tags.fill('tools');
+          await tags.press('Enter');
+          await tags.press('Tab');
+        } else {
+          await expect(featured).toBeChecked();
+          await expect(dialog.getByText('tools', { exact: true })).toBeVisible();
+        }
+        await featured.click();
+        await submit.click();
+        await expect(page.locator('.mar-message--error')).toBeVisible();
+        await page.locator('.mar-message--error .mar-message-close').click();
+        await expect(featured).toBeChecked({ checked: step === 0 });
+        await expect(tags).toBeEnabled();
+        await submit.click();
+        await expect.poll(() => writes.length).toBe(2 * (step + 1));
+        await expect(submit).toBeDisabled();
+        await expect(featured).toBeDisabled();
+        await expect(tags).toBeDisabled();
+        gate.resolve();
+        await expect(dialog).toHaveCount(0);
+        expect(saved).toEqual({ featured: step === 0, tags: ['tools'] });
+      }
+      expect(writes).toEqual([
+        `POST ${catalogPath}`,
+        `POST ${catalogPath}`,
+        `PATCH ${catalogPath}/sample`,
+        `PATCH ${catalogPath}/sample`
+      ]);
+      const edit = page.getByRole('button', { name: 'Edit', exact: true });
+      await edit.click();
+      await dialog.getByRole('switch').click();
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await edit.click();
+      await expect(dialog.getByRole('switch')).not.toBeChecked();
+    } finally {
+      imported.resolve();
+      updated.resolve();
+    }
+  });
+}
+
+test('Creating the first skill repository discovers candidates without the previous query', async ({
+  page
+}) => {
+  let created = false;
+  const reads: string[] = [];
+  await page.route('**/api/**', async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === '/api/skill-sources') {
+      if (route.request().method() === 'POST') created = true;
+      return route.fulfill({
+        json: {
+          sources: created
+            ? [
+                {
+                  id: 'first',
+                  name: 'First',
+                  scope: 'PERSONAL',
+                  enabled: true,
+                  manageable: true,
+                  kind: 'REPOSITORY',
+                  locator: 'https://example.test/repo'
+                }
+              ]
+            : []
+        }
+      });
+    }
+    if (pathname === '/api/skill-sources/first/skills') {
+      reads.push(search);
+      return route.fulfill({
+        json: {
+          skills: [
+            {
+              id: 'tool',
+              name: 'First tool',
+              description: 'Example',
+              skillPath: null,
+              installs: null,
+              source: 'first'
+            }
+          ]
+        }
+      });
+    }
+    return route.fulfill({
+      json: { favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false }
+    });
+  });
+  await page.goto(
+    `${fixture.url}visual-alignment.html?list-hierarchy=sources&controlled-reads&locale=en-US`
+  );
+  const query = page.locator('.mar-management-filter:visible').getByRole('textbox');
+  await query.fill('previous');
+  await page.getByRole('button', { name: 'Add Skill Source' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').first().fill('First');
+  await dialog.getByRole('textbox').nth(1).fill('https://example.test/repo');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByText('First tool', { exact: true })).toBeVisible();
+  await expect(query).toHaveValue('');
+  expect(reads).toEqual(['']);
+});
+
 test('MCP source search discards old results when switching sources', async ({ page }) => {
   const old = Promise.withResolvers<void>();
   const oldStarted = Promise.withResolvers<void>();

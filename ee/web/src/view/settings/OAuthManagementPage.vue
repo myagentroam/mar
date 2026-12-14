@@ -582,7 +582,8 @@ onBeforeUnmount(() => {
         :rules="rules"
         :disabled="saving || !writable"
         label-position="top"
-        class="oauth-form"
+        scroll-to-error
+        class="oauth-form mar-ui-form-grid"
         ><MarFormItem
           :label="translate('generated.oAuthManagementPage.providerKey2')"
           prop="providerKey"
@@ -726,9 +727,8 @@ code {
   cursor: pointer;
 }
 .oauth-form {
-  display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 12px;
+  column-gap: 12px;
 }
 .oauth-form .wide {
   grid-column: 1/-1;

@@ -9,6 +9,27 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+// @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue
+test('Node name validation on blur does not move Save out from under the pointer', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}management-page.html?area=idle-management`);
+  await expect
+    .poll(() => page.evaluate(() => window.managementPageFixture.calls()))
+    .toHaveLength(1);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByRole('textbox').first();
+  await name.fill('');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.managementPageFixture.calls()))
+    .toHaveLength(1);
+});
+
 // @test-covers packages/web-core/src/view/settings/EnvironmentSecretManager.vue
 for (const area of ['secrets', 'node-secrets'] as const) {
   test(`Environment secret values stay out of ${area} lists and require explicit reveal`, async ({
@@ -61,6 +82,87 @@ for (const area of ['secrets', 'node-secrets'] as const) {
     expect(await calls()).toHaveLength(2);
   });
 }
+
+// @test-covers packages/web-core/src/view/settings/EnvironmentSecretManager.vue
+test('Environment secret deletion defaults to cancel and locks the row until retry completes', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}management-page.html?area=secrets`);
+  const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+  await expect.poll(calls).toHaveLength(1);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  const remove = page.locator('.secret-table').getByRole('button', { name: '删除', exact: true });
+  const dialog = page.getByRole('dialog');
+  await remove.click();
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect(await calls()).toHaveLength(1);
+  for (const attempt of [1, 2]) {
+    await remove.click();
+    await dialog.getByRole('button', { name: '删除', exact: true }).click();
+    await expect.poll(calls).toHaveLength(attempt + 1);
+    expect((await calls())[attempt]).toBe('/api/environment-secrets/fixture-secret');
+    await expect(remove).toBeDisabled();
+    await expect(
+      page.locator('.secret-table').getByRole('button', { name: '更新', exact: true })
+    ).toBeDisabled();
+    await page.evaluate(
+      (index) => window.managementPageFixture.settle(index, index === 2),
+      attempt
+    );
+    if (attempt === 1) await expect(remove).toBeEnabled();
+  }
+  await expect.poll(calls).toHaveLength(4);
+  expect((await calls())[3]).toBe((await calls())[0]);
+  await page.evaluate(() => window.managementPageFixture.settle(3, true));
+  await expect(remove).toBeEnabled();
+});
+
+test('Environment secret creation locks both fields until the write completes', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}management-page.html?area=secrets`);
+  const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+  await expect.poll(calls).toHaveLength(1);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  await page.getByRole('button', { name: '新增环境密钥' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByLabel('环境变量名');
+  const value = dialog.getByLabel('密钥值');
+  await name.fill('EXAMPLE_KEY');
+  await value.fill('fixture-only');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect.poll(calls).toEqual([expect.any(String), '/api/environment-secrets']);
+  await expect(name).toBeDisabled();
+  await expect(value).toBeDisabled();
+  await page.evaluate(() => window.managementPageFixture.settle(1, true));
+  await expect(dialog).toBeHidden();
+  await expect.poll(calls).toHaveLength(3);
+  await page.evaluate(() => window.managementPageFixture.settle(2, true));
+});
+
+// @test-covers packages/web-core/src/view/settings/SystemConfigurationPage.vue
+test('SMTP validation brings the first error into view without saving on a short screen', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 510 });
+  await page.goto(`${fixture.url}management-page.html?area=idle-upgrade&locale=zh-CN`);
+  const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+  await expect.poll(calls).toEqual(['/api/system-settings']);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  const row = page.getByRole('row').filter({ hasText: '邮件SMTP配置' });
+  await row.getByRole('button', { name: '编辑' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('switch').click();
+  await dialog.locator('.mar-ui-dialog__body').evaluate((body) => {
+    body.scrollTop = body.scrollHeight;
+  });
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog.getByLabel('SMTP 主机')).toBeFocused();
+  await expect(dialog.getByRole('alert').first()).toBeInViewport({ ratio: 1 });
+  expect(await calls()).toEqual(['/api/system-settings']);
+});
 
 // @test-covers ee/web/src/view/settings/OAuthManagementPage.vue
 // @test-covers ee/web/src/view/settings/OrganizationManagementPage.vue

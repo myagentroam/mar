@@ -1,0 +1,302 @@
+import { expect, test } from '@playwright/test';
+import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+
+// @test-covers packages/web-core/src/view/settings/ConversationTemplateManagementPage.vue
+// @test-covers ee/web/src/view/settings/ConversationTemplateManagementPage.vue
+let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
+test.beforeAll(async () => {
+  fixture = await startCustomThemeFixture('test/e2e/support/management-page.html');
+});
+test.afterAll(async () => {
+  await fixture?.close();
+});
+const path = '/api/admin/conversation-templates';
+const summary = {
+  id: 'review',
+  name: 'Review template',
+  nodeId: 'node-0',
+  description: '',
+  currentVersionId: 'version-1',
+  available: true,
+  status: 'ACTIVE',
+  createdAt: 1,
+  updatedAt: 2
+};
+const template = { ...summary, draftRevision: 3, publishedVersion: 1 };
+const draft = {
+  name: summary.name,
+  description: '',
+  nodeId: summary.nodeId,
+  workspaceId: 'workspace',
+  templateId: summary.id,
+  revision: 3,
+  updatedAt: 2,
+  allowedModels: [{ modelId: 'coding', name: 'Coding' }],
+  defaultModelId: 'coding',
+  connectorIds: [],
+  networkMode: 'NONE',
+  quotas: { maxStorageBytes: 10485760, maxUploadBytes: 1048576 }
+};
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (route.request().method() !== 'GET') return route.fulfill({ status: 405 });
+    switch (pathname) {
+      case path:
+        return route.fulfill({
+          json: { templates: [template], page: 1, pageSize: 20, total: 1, hasMore: false }
+        });
+      case `${path}/review`:
+        return route.fulfill({ json: { template, draft, versions: [] } });
+      case `${path}/model-options`:
+        return route.fulfill({ json: { models: draft.allowedModels } });
+      case `${path}/connector-options`:
+        return route.fulfill({ json: { connectors: [] } });
+      case '/api/workspaces':
+        return route.fulfill({
+          json: { workspaces: [{ id: 'workspace', displayName: 'Workspace' }] }
+        });
+      case '/api/organizations':
+        return route.fulfill({
+          json: {
+            organizations: [
+              { id: 7, name: 'Platform', parentOrganizationId: null },
+              { id: 8, name: 'Reviewers', parentOrganizationId: 7 }
+            ]
+          }
+        });
+      default:
+        return route.fulfill({ status: 404 });
+    }
+  });
+  await page.goto(`${fixture.url}management-page.html?area=templates&locale=en-US`);
+});
+
+test('Draft testing and saving lock the current inputs and preserve edits on retry', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 640 });
+  const tested = Promise.withResolvers<void>();
+  const saved = Promise.withResolvers<void>();
+  const submitted: unknown[] = [];
+  await page.route(`**${path}/review**`, async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') return route.fallback();
+    submitted.push(request.postDataJSON());
+    if (request.method() === 'POST') {
+      await tested.promise;
+      return route.fulfill({
+        json: { inspection: { valid: true, code: null, message: 'Valid', checkedAt: 5 } }
+      });
+    }
+    if (submitted.length === 2) return route.fulfill({ status: 503 });
+    await saved.promise;
+    return route.fulfill({ json: { template: summary, draft: { ...draft, revision: 4 } } });
+  });
+  try {
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const input = dialog.getByRole('textbox', { name: 'Name', exact: true });
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    const inspect = dialog.getByRole('button', { name: 'Test draft' });
+    await input.fill('');
+    await save.click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(submitted).toEqual([]);
+    await input.fill('Revised name');
+    await inspect.click();
+    await expect.poll(() => submitted.length).toBe(1);
+    await expect(save).toBeDisabled();
+    await expect(input).toBeDisabled();
+    tested.resolve();
+    await save.click();
+    await expect(page.locator('.mar-message--error')).toBeVisible();
+    await expect(input).toHaveValue('Revised name');
+    await save.click();
+    await expect.poll(() => submitted.length).toBe(3);
+    await expect(inspect).toBeDisabled();
+    await expect(
+      dialog.locator(
+        'input:enabled,textarea:enabled,[role="combobox"]:not([disabled]):not([aria-disabled="true"])'
+      )
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    saved.resolve();
+    await expect(dialog).toHaveCount(0);
+    expect(submitted[0]).toMatchObject({
+      draftRevision: 3,
+      name: 'Revised name',
+      nodeId: summary.nodeId,
+      workspaceId: 'workspace'
+    });
+    expect(submitted).toEqual(Array(3).fill(submitted[0]));
+  } finally {
+    tested.resolve();
+    saved.resolve();
+  }
+});
+
+test('Canceling publication returns keyboard focus to the preflight trigger', async ({ page }) => {
+  const publish = page.getByRole('row').getByRole('button', { name: 'Publish', exact: true });
+  await publish.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Publish', exact: true });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(publish).toBeFocused();
+});
+
+test('Template deletion defaults to Cancel and a pending delete prevents competing row actions', async ({
+  page
+}) => {
+  const gate = Promise.withResolvers<void>();
+  let writes = 0;
+  await page.route(`**${path}/review`, async (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    writes++;
+    await gate.promise;
+    return route.fulfill({ status: 503 });
+  });
+  const remove = page.getByRole('row').getByRole('button', { name: 'Delete' });
+  try {
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toBe(0);
+    await expect(remove).toBeFocused();
+    await remove.click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect.poll(() => writes).toBe(1);
+    await expect(remove).toBeDisabled();
+    for (const name of ['Edit', 'Publish', 'Disable', 'Archive', 'Grant']) {
+      await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
+    }
+    gate.resolve();
+    await expect(remove).toBeEnabled();
+    expect(writes).toBe(1);
+  } finally {
+    gate.resolve();
+  }
+});
+
+const grant = {
+  id: 'existing',
+  resourceType: 'TEMPLATE',
+  templateId: 'review',
+  targetType: 'ORGANIZATION',
+  targetOrganizationId: 8,
+  grantScopeOrganizationId: 7,
+  createdByUserId: 1,
+  createdAt: 1
+};
+
+test('A grant write can be retried on failure but not after a failed refresh', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('**/api/resource-grants**', (route) => {
+    const method = route.request().method();
+    calls.push(method);
+    if (method === 'POST')
+      return calls.length === 2
+        ? route.fulfill({ status: 409 })
+        : route.fulfill({ json: { id: grant.id } });
+    if (calls.length === 4) return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: { grants: calls.length === 1 ? [] : [{ ...grant, targetOrganizationId: 7 }] }
+    });
+  });
+  const open = page.getByRole('row').getByRole('button', { name: 'Grant', exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: /Access for/ });
+  const add = dialog.getByRole('button', { name: 'Grant', exact: true });
+  await add.click();
+  await expect(page.locator('.mar-message--error')).toContainText('409');
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.mar-message--error').filter({ hasText: '503' })).toBeVisible();
+  await open.click();
+  await expect(dialog.getByRole('button', { name: 'Revoke' })).toBeVisible();
+  expect(calls).toEqual(['GET', 'POST', 'POST', 'GET', 'GET']);
+});
+
+test('Freezing the template page dismisses a pending revoke without removing access', async ({
+  page
+}) => {
+  const writes: string[] = [];
+  await page.route('**/api/resource-grants**', (route) => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method());
+    return route.fulfill({ json: { grants: [grant] } });
+  });
+  await page.getByRole('button', { name: 'Grant', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /Access for/ });
+  const revoke = dialog.getByRole('button', { name: 'Revoke' });
+  await revoke.click();
+  const confirm = page.getByRole('dialog', { name: 'Revoke', exact: true });
+  await expect(confirm).toBeVisible();
+  await page.evaluate(() => window.managementPageFixture.setTemplateWritable(false));
+  await expect(confirm).toHaveCount(0);
+  await expect(revoke).toHaveCount(0);
+  await expect(dialog).toContainText('Reviewers');
+  await page.evaluate(() => window.managementPageFixture.setTemplateWritable(true));
+  await expect(revoke).toBeEnabled();
+  expect(writes).toEqual([]);
+});
+
+test('Template grants serialize creation and revocation through the list refresh', async ({
+  page
+}) => {
+  const created = Promise.withResolvers<void>();
+  const refreshed = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  await page.route('**/api/resource-grants**', async (route) => {
+    const method = route.request().method();
+    if (method !== 'GET') {
+      writes.push(method);
+      if (method === 'POST') await created.promise;
+      return route.fulfill({ json: { id: 'new-grant' } });
+    }
+    if (writes.length === 2) await refreshed.promise;
+    return route.fulfill({
+      json: {
+        grants: [
+          ...(writes.length === 2 ? [] : [grant]),
+          ...(writes.length ? [{ ...grant, id: 'new-grant', targetOrganizationId: 7 }] : [])
+        ]
+      }
+    });
+  });
+  try {
+    await page.getByRole('button', { name: 'Grant', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: /Access for/ });
+    const add = dialog.getByRole('button', { name: 'Grant', exact: true });
+    const revoke = dialog.getByRole('button', { name: 'Revoke' });
+    await expect(revoke).toHaveCount(1);
+    await add.click();
+    await expect.poll(() => writes).toEqual(['POST']);
+    await expect(revoke).toBeDisabled();
+    await expect(dialog.locator('.mar-ui-cascader input')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    created.resolve();
+    await expect(revoke).toHaveCount(2);
+    await revoke.first().click();
+    const confirm = page.getByRole('dialog', { name: 'Revoke', exact: true });
+    await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await confirm.getByRole('button', { name: 'Revoke' }).click();
+    await expect.poll(() => writes).toEqual(['POST', 'DELETE']);
+    await expect(add).toBeDisabled();
+    await expect(revoke.last()).toBeDisabled();
+    refreshed.resolve();
+    await expect(revoke).toHaveCount(1);
+    await expect(add).toBeEnabled();
+  } finally {
+    created.resolve();
+    refreshed.resolve();
+  }
+});

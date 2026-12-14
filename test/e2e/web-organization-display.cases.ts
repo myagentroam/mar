@@ -161,7 +161,14 @@ for (const english of [false, true]) {
       ]);
     await expect(dialog.locator('.mar-ui-table__row')).toHaveCount(5);
     await dialog.locator('.mar-ui-table__row').last().getByRole('button').click();
-    await page.locator('.mar-message-box .mar-ui-button--primary').click();
+    const confirmation = page.getByRole('dialog', {
+      name: english ? 'Revoke' : '撤销',
+      exact: true
+    });
+    await expect(
+      confirmation.getByRole('button', { name: english ? 'Cancel' : '取消' })
+    ).toBeFocused();
+    await confirmation.getByRole('button', { name: english ? 'Revoke' : '撤销' }).click();
     await expect.poll(() => revoked).toEqual(['grant-created']);
     await expect(dialog.locator('.mar-ui-table__row')).toHaveCount(4);
   });

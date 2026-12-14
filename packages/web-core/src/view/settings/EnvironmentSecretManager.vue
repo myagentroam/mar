@@ -59,6 +59,8 @@ const service = createEnvironmentSecretService<Secret, EnvironmentSecretInput<st
 );
 const secrets = shallowRef<readonly Secret[]>([]);
 const operationLoading = ref(false);
+let writeContext = new AbortController();
+let confirmingDelete = false;
 const targetLoading = ref(false);
 let targetLoadSequence = 0;
 const saving = ref(false);
@@ -266,11 +268,25 @@ function secretVisibilityLabel(secret: Secret): string {
 }
 
 async function save(): Promise<void> {
-  if (props.writable === false || loading.value) return;
-  if (!(await formRef.value?.validate().catch(() => false))) return;
-  if (loading.value) return;
+  const form = formRef.value;
+  const { signal } = writeContext;
+  if (
+    !form ||
+    loading.value ||
+    props.active === false ||
+    props.writable === false ||
+    !dialogOpen.value
+  )
+    return;
   saving.value = true;
   try {
+    if (
+      !(await form.validate().catch(() => false)) ||
+      signal.aborted ||
+      formRef.value !== form ||
+      !dialogOpen.value
+    )
+      return;
     if (editing.value === undefined)
       await (props.submitCreate ?? service.create)({
         scope: scope.value,
@@ -284,10 +300,11 @@ async function save(): Promise<void> {
           : {})
       });
     else await service.replace(editing.value.id, value.value);
+    if (formRef.value !== form) return;
     dialogOpen.value = false;
     clearForm();
   } catch (caught) {
-    showMessage(message(caught), 'error', caught);
+    if (formRef.value === form) showMessage(message(caught), 'error', caught);
     return;
   } finally {
     saving.value = false;
@@ -300,6 +317,10 @@ function requestEditorClose(done: () => void): void {
 }
 
 async function remove(secret: Secret): Promise<void> {
+  if (confirmingDelete || loading.value || props.active === false || props.writable === false)
+    return;
+  const { signal } = writeContext;
+  confirmingDelete = true;
   try {
     await MarMessageBox.confirm(
       translate(
@@ -308,6 +329,8 @@ async function remove(secret: Secret): Promise<void> {
       ),
       translate('generated.environmentSecretManager.deleteSecret'),
       {
+        signal,
+        confirmButtonType: 'danger',
         icon: marIcon('warning'),
         confirmButtonText: translate('generated.environmentSecretManager.deleteSecret2'),
         cancelButtonText: translate('generated.environmentSecretManager.cancel'),
@@ -316,7 +339,10 @@ async function remove(secret: Secret): Promise<void> {
     );
   } catch {
     return;
+  } finally {
+    confirmingDelete = false;
   }
+  if (signal.aborted || loading.value) return;
   operationLoading.value = true;
   try {
     await service.remove(secret.id);
@@ -335,6 +361,21 @@ function clearForm(): void {
   emit('clearForm');
 }
 
+// Invalidate pending validation and confirmation, never a write already sent to the server.
+watch(
+  [
+    () => props.nodeId,
+    () => props.workspaceId,
+    () => props.active,
+    () => props.writable,
+    () => props.scopes.join(',')
+  ],
+  () => {
+    writeContext.abort();
+    writeContext = new AbortController();
+  },
+  { flush: 'sync' }
+);
 watch(
   secretDetailsOpen,
   (open) => {
@@ -370,6 +411,7 @@ onMounted(() => {
   void load();
 });
 onUnmounted(() => {
+  writeContext.abort();
   clearRevealedValue();
   targetLoadSequence += 1;
   pagination.dispose();
@@ -467,7 +509,7 @@ function message(error: unknown): string {
             <MarButton
               link
               :icon="marIcon('edit')"
-              :disabled="writable === false"
+              :disabled="writable === false || loading"
               @click="openReplace(row)"
               >{{ translate('generated.environmentSecretManager.updateValue') }}</MarButton
             >
@@ -475,7 +517,7 @@ function message(error: unknown): string {
               link
               type="danger"
               :icon="marIcon('delete')"
-              :disabled="writable === false"
+              :disabled="writable === false || loading"
               @click="remove(row)"
               >{{ translate('generated.environmentSecretManager.delete') }}</MarButton
             >
@@ -573,9 +615,10 @@ function message(error: unknown): string {
     >
       <MarForm
         ref="formRef"
+        scroll-to-error
         :model="{ ...formContext, name, value }"
         :rules="rules"
-        :disabled="saving"
+        :disabled="saving || writable === false"
         label-position="top"
         @submit.prevent="save"
       >
@@ -591,7 +634,12 @@ function message(error: unknown): string {
             ><MarOption v-for="item in scopes" :key="item" :value="item" :label="scopeLabel(item)"
           /></MarSelect>
         </MarFormItem>
-        <slot v-if="editing === undefined" name="create-fields" :scope="scope" :disabled="saving" />
+        <slot
+          v-if="editing === undefined"
+          name="create-fields"
+          :scope="scope"
+          :disabled="saving || writable === false"
+        />
         <MarFormItem
           :label="translate('generated.environmentSecretManager.environmentVariableName')"
           prop="name"
@@ -600,7 +648,7 @@ function message(error: unknown): string {
             :placeholder="
               translate('generated.environmentSecretManager.enterAnEnvironmentVariableName')
             "
-            :disabled="editing !== undefined"
+            :disabled="editing !== undefined ? true : undefined"
             autocomplete="off"
         /></MarFormItem>
         <MarFormItem

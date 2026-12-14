@@ -215,7 +215,8 @@ defineExpose({ open: openShare });
       :disabled="busy || !writable"
       :model="{ targetType, targetOrganizationId, targetUserId }"
       :rules="grantRules"
-      class="grant-create"
+      scroll-to-error
+      class="grant-create mar-ui-form-grid"
       label-position="top"
     >
       <MarFormItem :label="translate('generated.resourceSharingPage.targetType')">
@@ -321,9 +322,8 @@ defineExpose({ open: openShare });
   border-bottom: 1px solid var(--mar-border-subtle);
 }
 .grant-create {
-  display: grid;
   grid-template-columns: 160px minmax(0, 1fr);
-  gap: 8px;
+  column-gap: 8px;
   padding: 12px 0;
 }
 .resource-context code {

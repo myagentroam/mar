@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import Page from '../../src/view/settings/ConversationTemplateManagementPage.vue?unit-render';
 import { i18n } from '../../src/service/locale-preference-service.js';
@@ -73,6 +74,7 @@ function fixture() {
       };
     }
     if (path.includes('/model-options?')) return { models: draft.allowedModels };
+    if (path.includes('/connector-options?')) return { connectors: [] };
     if (path.startsWith('/api/workspaces?')) return { workspaces: [] };
     if (path.endsWith('/template-1') || path.endsWith('/template-2'))
       return detail(path.split('/').at(-1));
@@ -84,6 +86,8 @@ function button(view: ReturnType<typeof renderComponent>, label: string) {
 }
 beforeEach(() => {
   i18n.global.locale.value = 'en-US';
+  vi.stubGlobal('Document', class {});
+  vi.stubGlobal('ShadowRoot', class {});
   vi.mocked(showMessage).mockClear();
   vi.stubGlobal('window', {
     location: { search: '', href: 'http://fixture/console' },
@@ -147,6 +151,182 @@ describe('Template management component behavior', () => {
     }
   });
 
+  it.each(['Save', 'Test draft'])(
+    'blocks a second submission and invalidates %s during validation',
+    async (action) => {
+      const pending = Promise.withResolvers<boolean>();
+      const validate = vi.fn(() => pending.promise);
+      const request = fixture();
+      const props = reactive({ request, writable: true, nodes: [] });
+      const view = renderComponent(Page, props, {}, { validate });
+      try {
+        await flushComponent();
+        await trigger(button(view, 'Edit'), 'onClick');
+        const first = trigger(button(view, action), 'onClick');
+        const second = trigger(button(view, action === 'Save' ? 'Test draft' : 'Save'), 'onClick');
+        props.writable = false;
+        await flushComponent();
+        props.writable = true;
+        await flushComponent();
+        pending.resolve(true);
+        await Promise.all([first, second]);
+        expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
+        expect(validate).toHaveBeenCalledOnce();
+      } finally {
+        pending.resolve(false);
+        view.unmount();
+      }
+    }
+  );
+
+  it.each(['Publish', 'Disable', 'Archive', 'Delete'])(
+    'does not submit a stale %s confirmation after write access changes',
+    async (action) => {
+      const answer = Promise.withResolvers<'confirm'>();
+      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockReturnValue(answer.promise);
+      const request = fixture();
+      const props = reactive({ request, writable: true, nodes: [] });
+      const view = renderComponent(Page, props);
+      try {
+        await flushComponent();
+        const operation = trigger(button(view, action), 'onClick');
+        await flushComponent();
+        expect(confirm).toHaveBeenCalledOnce();
+        props.writable = false;
+        await flushComponent();
+        props.writable = true;
+        await flushComponent();
+        answer.resolve('confirm');
+        await operation;
+        expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
+        expect(confirm.mock.lastCall?.[2]?.signal?.aborted).toBe(true);
+      } finally {
+        answer.resolve('confirm');
+        view.unmount();
+      }
+    }
+  );
+
+  it('deduplicates publish preflight and refuses to confirm a different draft revision', async () => {
+    const read = Promise.withResolvers<unknown>();
+    const base = fixture();
+    const request = vi.fn((path: string, init?: RequestInit) =>
+      path.endsWith('/template-1') ? read.promise : base(path, init)
+    );
+    const confirm = vi.spyOn(MarMessageBox, 'confirm').mockRejectedValue('cancel');
+    const view = renderComponent(Page, { request, writable: true, nodes: [] });
+    try {
+      await flushComponent();
+      const publish = button(view, 'Publish');
+      const first = trigger(publish, 'onClick');
+      const second = trigger(publish, 'onClick');
+      read.resolve({
+        ...detail(),
+        draft: { ...draft, revision: 4 },
+        template: { ...template, draftRevision: 4 }
+      });
+      await Promise.all([first, second]);
+      expect(request.mock.calls.filter(([path]) => path.endsWith('/template-1'))).toHaveLength(1);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(showMessage).toHaveBeenCalledWith(
+        i18n.global.t('conversationTemplates.errorRevisionConflict'),
+        'error'
+      );
+      expect(button(view, 'Publish').props.loading).toBe(false);
+    } finally {
+      read.resolve(detail());
+      view.unmount();
+    }
+  });
+
+  it.each(['Disable', 'Archive', 'Delete'])(
+    'reserves %s once through the authoritative refresh',
+    async (action) => {
+      const answer = Promise.withResolvers<'confirm'>();
+      const refresh = Promise.withResolvers<void>();
+      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockReturnValue(answer.promise);
+      const base = fixture();
+      const request = vi.fn(async (path: string, init?: RequestInit) => {
+        if (init?.method) return;
+        if (confirm.mock.calls.length > 0) await refresh.promise;
+        return base(path, init);
+      });
+      const view = renderComponent(Page, { request, writable: true, nodes: [] });
+      try {
+        await flushComponent();
+        const first = trigger(button(view, action), 'onClick');
+        const second = trigger(button(view, action), 'onClick');
+        answer.resolve('confirm');
+        await flushComponent();
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(request.mock.calls.filter(([, init]) => init?.method)).toEqual([
+          [
+            `/api/admin/conversation-templates/template-1${action === 'Delete' ? '' : '/' + action.toLowerCase()}`,
+            { method: action === 'Delete' ? 'DELETE' : 'POST' }
+          ]
+        ]);
+        expect(button(view, action).props.loading).toBe(true);
+        expect(button(view, 'Publish').props.disabled).toBe(true);
+        refresh.resolve();
+        await Promise.all([first, second]);
+        expect(button(view, action).props.loading).toBe(false);
+        expect(button(view, 'Publish').props.disabled).toBe(false);
+      } finally {
+        answer.resolve('confirm');
+        refresh.resolve();
+        view.unmount();
+      }
+    }
+  );
+
+  it('ignores a late failed history refresh after closing the detail of a successful publication', async () => {
+    const result = Promise.withResolvers<unknown>();
+    const history = Promise.withResolvers<unknown>();
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    const base = fixture();
+    let finished = false;
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/publish')) return result.promise;
+      if (finished && path.endsWith('/template-1')) return history.promise;
+      return base(path, init);
+    });
+    const view = renderComponent(Page, { request, writable: true, nodes: [] });
+    try {
+      await flushComponent();
+      const publishing = trigger(button(view, 'Publish'), 'onClick');
+      await flushComponent();
+      await trigger(view.findAll('MarTable')[0]!, 'onRowClick', template);
+      finished = true;
+      result.resolve({
+        job: {
+          id: 'job-1',
+          templateId: template.id,
+          draftRevision: 3,
+          status: 'SUCCEEDED',
+          stage: 'REGISTERED',
+          versionId: version.id,
+          errorCode: null,
+          createdAt: 1,
+          updatedAt: 2
+        }
+      });
+      await flushComponent();
+      expect(request.mock.calls.filter(([path]) => path.endsWith('/template-1'))).toHaveLength(3);
+      await trigger(button(view, i18n.global.t('common.close')), 'onClick');
+      history.reject(new Error('History is unavailable'));
+      await publishing;
+      expect(showMessage).toHaveBeenCalledWith(
+        i18n.global.t('conversationTemplates.publishSucceeded'),
+        'success'
+      );
+      expect(showMessage).toHaveBeenCalledOnce();
+    } finally {
+      result.resolve({});
+      history.resolve(detail());
+      view.unmount();
+    }
+  });
+
   it.each(['SUCCEEDED', 'FAILED'])(
     'confirms publication, polls the job and reports %s',
     async (status) => {
@@ -198,8 +378,18 @@ describe('Template management component behavior', () => {
         expect(button(view, i18n.global.t('conversationTemplates.publish')).props.loading).toBe(
           true
         );
+        expect(button(view, 'Edit').props.disabled).not.toBe(true);
+        const table = view.findAll('MarTable')[0]!;
+        await trigger(table, 'onRowClick', template);
+        await trigger(button(view, i18n.global.t('common.close')), 'onClick');
+        expect(view.findAll('MarDialog')).toHaveLength(0);
+        const duplicate = trigger(button(view, 'Publish'), 'onClick');
+        await flushComponent();
+        expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
         await vi.advanceTimersByTimeAsync(1000);
-        await publishing;
+        await Promise.all([publishing, duplicate]);
+        // Preflight and the explicit history read only; closing cancels the refresh target.
+        expect(request.mock.calls.filter(([path]) => path.endsWith('/template-1'))).toHaveLength(2);
         expect(request).toHaveBeenCalledWith(
           '/api/admin/conversation-templates/template-1/publish-jobs/job-1'
         );

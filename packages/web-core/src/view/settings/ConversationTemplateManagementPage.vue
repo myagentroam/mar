@@ -89,9 +89,20 @@ const operationLoading = ref(false);
 const loading = computed(() => operationLoading.value || pagination.loading.value);
 const modelLoading = ref(false);
 const connectorLoading = ref(false);
-const saving = ref(false);
-const testing = ref(false);
-const publishingIds = ref(new Set<string>());
+const draftAction = ref<'save' | 'test'>();
+const draftBusy = computed(() => draftAction.value !== undefined);
+const mutations = reactive(new Map<string, string>());
+let writeAccess = new AbortController();
+watch(
+  () => props.writable,
+  (allowed) => {
+    if (allowed) writeAccess = new AbortController();
+    else writeAccess.abort();
+  },
+  { flush: 'sync' }
+);
+const publishing = reactive(new Map<string, 'preflight' | 'job'>());
+const confirming = new Set<string>();
 const editDialogOpen = ref(false);
 const detailDialogOpen = ref(false);
 const editingTemplateId = ref<string>();
@@ -340,14 +351,14 @@ function emptyDraft(): DraftForm {
 }
 
 function resetDraft(next: DraftForm): void {
+  delete draft.draftRevision;
   Object.assign(draft, next);
 }
 
 function openCreate(): void {
   editRequestContext = nextRequestContext(editRequestContext);
   editingTemplateId.value = undefined;
-  saving.value = false;
-  testing.value = false;
+  draftAction.value = undefined;
   const nodeId = eligibleNodes.value[0]?.id ?? '';
   resetDraft({ ...emptyDraft(), nodeId });
   workspaces.value = [];
@@ -361,14 +372,16 @@ function openCreate(): void {
 }
 
 async function openEdit(row: AdminConversationTemplateSummary): Promise<void> {
+  if (!props.writable || mutations.has(row.id)) return;
+  const { signal } = writeAccess;
   const context = (editRequestContext = nextRequestContext(editRequestContext, row.id));
   editingTemplateId.value = row.id;
-  saving.value = false;
-  testing.value = false;
+  draftAction.value = undefined;
   beginLoading();
   try {
     const current = await service.detail(row.id);
-    if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
+    if (signal.aborted || !sameConversationTemplateRequestContext(editRequestContext, context))
+      return;
     resetDraft(formFromDraft(current.draft));
     workspaces.value = [];
     models.value = [];
@@ -378,10 +391,12 @@ async function openEdit(row: AdminConversationTemplateSummary): Promise<void> {
       loadModelOptions(current.draft.nodeId),
       loadConnectorOptions(current.draft.nodeId, current.draft.workspaceId)
     ]);
-    if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
+    if (signal.aborted || !sameConversationTemplateRequestContext(editRequestContext, context))
+      return;
     editDialogOpen.value = true;
   } catch (error) {
-    if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
+    if (signal.aborted || !sameConversationTemplateRequestContext(editRequestContext, context))
+      return;
     showMessage(templateError(error, 'conversationTemplates.detailLoadFailed'), 'error', error);
   } finally {
     endLoading();
@@ -422,26 +437,37 @@ async function openDetail(row: AdminConversationTemplateSummary): Promise<void> 
   }
 }
 
-function closeEditDialog(): void {
-  editRequestContext = nextRequestContext(editRequestContext);
-  workspaceRequestContext = nextRequestContext(workspaceRequestContext);
-  modelRequestContext = nextRequestContext(modelRequestContext);
-  connectorRequestContext = nextRequestContext(connectorRequestContext);
-  editingTemplateId.value = undefined;
-  workspaces.value = [];
-  models.value = [];
-  connectorOptions.value = [];
-  modelLoading.value = false;
-  connectorLoading.value = false;
-  saving.value = false;
-  testing.value = false;
-}
+// A footer or successful save unmounts the dialog without emitting closed.
+watch(
+  editDialogOpen,
+  (open) => {
+    if (open) return;
+    editRequestContext = nextRequestContext(editRequestContext);
+    workspaceRequestContext = nextRequestContext(workspaceRequestContext);
+    modelRequestContext = nextRequestContext(modelRequestContext);
+    connectorRequestContext = nextRequestContext(connectorRequestContext);
+    editingTemplateId.value = undefined;
+    workspaces.value = [];
+    models.value = [];
+    connectorOptions.value = [];
+    modelLoading.value = false;
+    connectorLoading.value = false;
+    draftAction.value = undefined;
+    resetDraft(emptyDraft());
+  },
+  { flush: 'sync' }
+);
 
-function closeDetailDialog(): void {
-  detailRequestContext = nextRequestContext(detailRequestContext);
-  detail.value = undefined;
-  detailWorkspaces.value = [];
-}
+watch(
+  detailDialogOpen,
+  (open) => {
+    if (open) return;
+    detailRequestContext = nextRequestContext(detailRequestContext);
+    detail.value = undefined;
+    detailWorkspaces.value = [];
+  },
+  { flush: 'sync' }
+);
 
 function formFromDraft(value: ConversationTemplateDraft): DraftForm {
   return {
@@ -477,12 +503,36 @@ function draftInput(): Record<string, unknown> {
   };
 }
 
-async function save(): Promise<void> {
-  if (!(await formRef.value?.validate().catch(() => false))) return;
+async function submitDraft(action: 'save' | 'test'): Promise<void> {
   const context = editRequestContext;
-  const input = draftInput();
-  saving.value = true;
+  const form = formRef.value;
+  const { signal } = writeAccess;
+  const current = () =>
+    !signal.aborted &&
+    props.writable &&
+    editDialogOpen.value &&
+    formRef.value === form &&
+    sameConversationTemplateRequestContext(editRequestContext, context);
+  if (!form || !current() || draftBusy.value || !modelSelectionAvailable.value) return;
+  draftAction.value = action;
   try {
+    if (!(await form.validate().catch(() => false)) || !current() || !modelSelectionAvailable.value)
+      return;
+    const input = draftInput();
+    if (action === 'test') {
+      if (context.resourceId === undefined) return;
+      const inspection = await service.test(context.resourceId, input);
+      if (!current()) return;
+      showMessage(
+        inspection.valid
+          ? translate('conversationTemplates.testSucceeded')
+          : translate('conversationTemplates.testFailed', {
+              message: templateFailureMessage(inspection.code, inspection.message)
+            }),
+        inspection.valid ? 'success' : 'error'
+      );
+      return;
+    }
     if (context.resourceId === undefined) await service.create(input);
     else await service.update(context.resourceId, input);
     if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
@@ -490,44 +540,44 @@ async function save(): Promise<void> {
     showMessage(translate('conversationTemplates.saved'), 'success');
     await load();
   } catch (error) {
-    if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
-    showMessage(templateError(error, 'conversationTemplates.saveFailed'), 'error', error);
+    if (!current()) return;
+    const fallback =
+      action === 'test'
+        ? 'conversationTemplates.testFailedFallback'
+        : 'conversationTemplates.saveFailed';
+    showMessage(templateError(error, fallback), 'error', error);
   } finally {
-    if (sameConversationTemplateRequestContext(editRequestContext, context)) saving.value = false;
+    if (sameConversationTemplateRequestContext(editRequestContext, context))
+      draftAction.value = undefined;
   }
 }
 
-async function testDraft(): Promise<void> {
-  const context = editRequestContext;
-  const templateId = context.resourceId;
-  if (templateId === undefined || !(await formRef.value?.validate().catch(() => false))) return;
-  const input = draftInput();
-  testing.value = true;
-  try {
-    const inspection = await service.test(templateId, input);
-    if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
-    showMessage(
-      inspection.valid
-        ? translate('conversationTemplates.testSucceeded')
-        : translate('conversationTemplates.testFailed', {
-            message: templateFailureMessage(inspection.code, inspection.message)
-          }),
-      inspection.valid ? 'success' : 'error'
-    );
-  } catch (error) {
-    if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
-    showMessage(templateError(error, 'conversationTemplates.testFailedFallback'), 'error', error);
-  } finally {
-    if (sameConversationTemplateRequestContext(editRequestContext, context)) testing.value = false;
-  }
+function requestEditClose(done: () => void): void {
+  if (!draftBusy.value) done();
 }
 
 async function publish(row: AdminConversationTemplateSummary): Promise<void> {
+  if (
+    !props.writable ||
+    disposed ||
+    mutations.has(row.id) ||
+    confirming.has(row.id) ||
+    publishing.has(row.id)
+  )
+    return;
+  const { signal } = writeAccess;
+  // The job pins a revision. Guard repeated publication from preflight onward, not draft editing.
+  publishing.set(row.id, 'preflight');
   try {
     const [draftDetail, options] = await Promise.all([
       service.detail(row.id),
       service.listModelOptions(row.nodeId)
     ]);
+    if (signal.aborted) return;
+    if (draftDetail.draft.revision !== row.draftRevision) {
+      showMessage(translate('conversationTemplates.errorRevisionConflict'), 'error');
+      return;
+    }
     if (
       !conversationTemplateModelSelectionIsAvailable(
         draftDetail.draft.allowedModels.map((model) => model.modelId),
@@ -541,10 +591,10 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
     await MarMessageBox.confirm(
       translate('conversationTemplates.publishConfirmation', { name: row.name }),
       translate('conversationTemplates.publish'),
-      { ...confirmationOptions('conversationTemplates.publish') }
+      { ...confirmationOptions('conversationTemplates.publish'), signal }
     );
-    if (disposed) return;
-    publishingIds.value = new Set(publishingIds.value).add(row.id);
+    if (signal.aborted) return;
+    publishing.set(row.id, 'job');
     let job = await service.publish(row.id, row.draftRevision, createUuid());
     job = await awaitPublish(row.id, job);
     if (disposed) return;
@@ -562,22 +612,31 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
       );
     else showMessage(translate('conversationTemplates.publishStillRunning'), 'info');
     await load();
-    if (disposed || detail.value?.template.id !== row.id) return;
-    const context = detailRequestContext;
-    const current = await service.detail(row.id);
-    if (!disposed && sameConversationTemplateRequestContext(detailRequestContext, context))
-      detail.value = current;
+    await refreshPublishedDetail(row.id);
   } catch (error) {
-    if (!disposed && error !== 'cancel')
+    if (!disposed && error !== 'cancel' && error !== 'close')
       showMessage(
         templateError(error, 'conversationTemplates.publishFailedFallback'),
         'error',
         error
       );
   } finally {
-    const next = new Set(publishingIds.value);
-    next.delete(row.id);
-    publishingIds.value = next;
+    publishing.delete(row.id);
+  }
+}
+
+// A history read is independent of the completed job and belongs to the open detail only.
+async function refreshPublishedDetail(id: string): Promise<void> {
+  if (disposed || detail.value?.template.id !== id) return;
+  const context = detailRequestContext;
+  const current = () =>
+    !disposed && sameConversationTemplateRequestContext(detailRequestContext, context);
+  try {
+    const next = await service.detail(id);
+    if (current()) detail.value = next;
+  } catch (error) {
+    if (current())
+      showMessage(templateError(error, 'conversationTemplates.detailLoadFailed'), 'error', error);
   }
 }
 
@@ -638,20 +697,35 @@ async function confirmedMutation(
   fallbackKey: string,
   type: 'warning' | 'danger' = 'warning'
 ): Promise<void> {
+  if (
+    disposed ||
+    !props.writable ||
+    mutations.has(row.id) ||
+    confirming.has(row.id) ||
+    publishing.has(row.id)
+  )
+    return;
+  const { signal } = writeAccess;
+  // Reserve the action without disabling the modal's keyboard return target.
+  confirming.add(row.id);
   try {
     await MarMessageBox.confirm(
       translate(confirmationKey, { name: row.name }),
       translate(actionKey),
-      { ...confirmationOptions(actionKey, type) }
+      { ...confirmationOptions(actionKey, type), signal }
     );
-    if (disposed) return;
+    if (signal.aborted) return;
+    mutations.set(row.id, actionKey);
     await action();
     if (disposed) return;
     showMessage(translate(successKey), 'success');
     await load();
   } catch (error) {
-    if (!disposed && error !== 'cancel')
+    if (!disposed && error !== 'cancel' && error !== 'close')
       showMessage(templateError(error, fallbackKey), 'error', error);
+  } finally {
+    confirming.delete(row.id);
+    mutations.delete(row.id);
   }
 }
 
@@ -666,16 +740,10 @@ function templateError(error: unknown, fallbackKey: string): string {
   return error instanceof Error ? errorMessage(error) : translate(fallbackKey);
 }
 
-function confirmationOptions(
-  actionKey: string,
-  type: 'warning' | 'danger' = 'warning'
-): {
-  readonly type: 'warning' | 'error';
-  readonly confirmButtonText: string;
-  readonly cancelButtonText: string;
-} {
+function confirmationOptions(actionKey: string, type: 'warning' | 'danger' = 'warning') {
   return {
-    type: type === 'danger' ? 'error' : 'warning',
+    type: type === 'danger' ? ('error' as const) : ('warning' as const),
+    confirmButtonType: type === 'danger' ? ('danger' as const) : ('primary' as const),
     confirmButtonText: translate(actionKey),
     cancelButtonText: translate('conversationTemplates.cancel')
   };
@@ -714,6 +782,7 @@ function delay(milliseconds: number): Promise<void> {
 
 onBeforeUnmount(() => {
   disposed = true;
+  writeAccess.abort();
   pagination.dispose();
 });
 
@@ -794,22 +863,30 @@ onMounted(() => {
               v-if="writable && row.status !== 'DELETED'"
               link
               :icon="marIcon('edit')"
+              :disabled="mutations.has(row.id)"
               @click="openEdit(row)"
               >{{ translate('conversationTemplates.edit') }}</MarButton
             >
-            <slot name="row-actions" :row="row" />
+            <slot name="row-actions" :row="row" :disabled="mutations.has(row.id)" />
             <MarButton
               v-if="writable && row.status === 'ACTIVE'"
               link
-              :icon="marIcon('upload')"
-              :loading="publishingIds.has(row.id)"
+              v-bind="publishing.get(row.id) === 'preflight' ? {} : { icon: marIcon('upload') }"
+              :loading="publishing.get(row.id) === 'job'"
+              :aria-busy="publishing.has(row.id) || undefined"
+              :aria-disabled="publishing.has(row.id) || undefined"
+              :disabled="mutations.has(row.id)"
               @click="publish(row)"
-              >{{ translate('conversationTemplates.publish') }}</MarButton
             >
+              <MarIcon v-if="publishing.get(row.id) === 'preflight'" name="loading-action" />
+              {{ translate('conversationTemplates.publish') }}
+            </MarButton>
             <MarButton
               v-if="writable && row.available"
               link
               :icon="marIcon('success')"
+              :loading="mutations.get(row.id) === 'conversationTemplates.disable'"
+              :disabled="mutations.has(row.id) || publishing.has(row.id)"
               @click="disable(row)"
               >{{ translate('conversationTemplates.disable') }}</MarButton
             >
@@ -817,6 +894,8 @@ onMounted(() => {
               v-if="writable && row.status === 'ACTIVE'"
               link
               :icon="marIcon('skill-source')"
+              :loading="mutations.get(row.id) === 'conversationTemplates.archive'"
+              :disabled="mutations.has(row.id) || publishing.has(row.id)"
               @click="archiveTemplate(row)"
               >{{ translate('conversationTemplates.archive') }}</MarButton
             >
@@ -825,6 +904,8 @@ onMounted(() => {
               link
               type="danger"
               :icon="marIcon('delete')"
+              :loading="mutations.get(row.id) === 'conversationTemplates.remove'"
+              :disabled="mutations.has(row.id) || publishing.has(row.id)"
               @click="remove(row)"
               >{{ translate('conversationTemplates.remove') }}</MarButton
             >
@@ -854,6 +935,8 @@ onMounted(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editDialogOpen"
       v-model="editDialogOpen"
+      :before-close="requestEditClose"
+      :show-close="!draftBusy"
       :title="
         editingTemplateId === undefined
           ? translate('conversationTemplates.add')
@@ -861,15 +944,21 @@ onMounted(() => {
       "
       width="min(880px, calc(100vw - 32px))"
       destroy-on-close
-      @closed="closeEditDialog"
     >
-      <MarForm ref="formRef" :model="draft" :rules="rules" label-position="top">
-        <div class="form-grid">
+      <MarForm
+        ref="formRef"
+        :disabled="!writable || draftBusy"
+        scroll-to-error
+        :model="draft"
+        :rules="rules"
+        label-position="top"
+      >
+        <div class="form-grid mar-ui-form-grid">
           <MarFormItem :label="translate('conversationTemplates.node')" prop="nodeId">
             <MarSelect
               v-model="draft.nodeId"
               filterable
-              :disabled="editingTemplateId !== undefined"
+              :disabled="editingTemplateId !== undefined ? true : undefined"
               @change="changeNode(String($event))"
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
@@ -886,7 +975,7 @@ onMounted(() => {
             <MarSelect
               v-model="draft.workspaceId"
               filterable
-              :disabled="editingTemplateId !== undefined"
+              :disabled="editingTemplateId !== undefined ? true : undefined"
               @change="changeWorkspace(String($event))"
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
@@ -912,7 +1001,7 @@ onMounted(() => {
             show-word-limit
           />
         </MarFormItem>
-        <div class="form-grid">
+        <div class="form-grid mar-ui-form-grid">
           <MarFormItem
             :label="translate('conversationTemplates.allowedModels')"
             prop="allowedModels"
@@ -922,7 +1011,7 @@ onMounted(() => {
               multiple
               filterable
               :loading="modelLoading"
-              :disabled="draft.nodeId === ''"
+              :disabled="draft.nodeId === '' ? true : undefined"
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
             >
@@ -954,14 +1043,14 @@ onMounted(() => {
             </MarSelect>
           </MarFormItem>
         </div>
-        <div class="form-grid">
+        <div class="form-grid mar-ui-form-grid">
           <MarFormItem :label="translate('conversationTemplates.connectorIds')">
             <MarSelect
               v-model="draft.connectorIds"
               multiple
               filterable
               :loading="connectorLoading"
-              :disabled="draft.workspaceId === ''"
+              :disabled="draft.workspaceId === '' ? true : undefined"
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
             >
@@ -989,7 +1078,7 @@ onMounted(() => {
             </MarSelect>
           </MarFormItem>
         </div>
-        <div class="quota-grid">
+        <div class="quota-grid mar-ui-form-grid">
           <MarFormItem
             :label="translate('conversationTemplates.maxStorageBytes')"
             prop="maxStorageMiB"
@@ -1019,21 +1108,21 @@ onMounted(() => {
         </div>
       </MarForm>
       <template #footer>
-        <MarButton @click="editDialogOpen = false">{{
+        <MarButton :disabled="draftBusy" @click="editDialogOpen = false">{{
           translate('conversationTemplates.cancel')
         }}</MarButton>
         <MarButton
           v-if="editingTemplateId !== undefined"
-          :loading="testing"
-          :disabled="!writable || !modelSelectionAvailable"
-          @click="testDraft"
+          :loading="draftAction === 'test'"
+          :disabled="!writable || draftBusy || !modelSelectionAvailable"
+          @click="submitDraft('test')"
           >{{ translate('conversationTemplates.testDraft') }}</MarButton
         >
         <MarButton
           type="primary"
-          :loading="saving"
-          :disabled="!writable || !modelSelectionAvailable"
-          @click="save"
+          :loading="draftAction === 'save'"
+          :disabled="!writable || draftBusy || !modelSelectionAvailable"
+          @click="submitDraft('save')"
           >{{ translate('conversationTemplates.save') }}</MarButton
         >
       </template>
@@ -1046,7 +1135,6 @@ onMounted(() => {
       v-model="detailDialogOpen"
       :title="detail.template.name"
       width="min(720px, calc(100vw - 32px))"
-      @closed="closeDetailDialog"
     >
       <MarDescriptions :column="2" border>
         <MarDescriptionsItem :label="translate('conversationTemplates.templateId')">
@@ -1099,13 +1187,8 @@ onMounted(() => {
 
 .form-grid,
 .quota-grid {
-  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
-}
-
-.quota-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 16px;
 }
 
 .form-grid :deep(.mar-ui-select),

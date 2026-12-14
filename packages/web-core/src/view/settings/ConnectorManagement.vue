@@ -735,6 +735,7 @@ onBeforeUnmount(() => {
     <MarForm
       @submit.prevent="save"
       ref="form"
+      scroll-to-error
       :disabled="saving || !writable"
       :model="formModel"
       :rules="rules"
@@ -777,6 +778,7 @@ onBeforeUnmount(() => {
       </template>
       <MarFormItem
         v-if="installing"
+        v-slot="{ errorId }"
         prop="file"
         :label="translate('marAgentModels.connectorPackage')"
       >
@@ -790,7 +792,8 @@ onBeforeUnmount(() => {
         <MarButton
           :icon="marIcon('upload')"
           :disabled="saving || !writable"
-          :aria-describedby="packageHintId"
+          :aria-invalid="errorId ? true : undefined"
+          :aria-describedby="errorId ? [packageHintId, errorId].join(' ') : packageHintId"
           @click="packagePicker?.click()"
           >{{ translate('marAgentModels.connectorChoose') }}</MarButton
         >

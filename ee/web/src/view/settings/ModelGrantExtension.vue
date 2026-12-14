@@ -303,7 +303,8 @@ defineExpose({ open: openGrants });
         :model="opening.draft"
         :rules="grantRules"
         :disabled="!writable || opening.loading || opening.saving"
-        class="grant-create"
+        scroll-to-error
+        class="grant-create mar-ui-form-grid"
         label-position="top"
       >
         <MarFormItem :label="translate('marAgentModels.targetType')">
@@ -410,9 +411,8 @@ defineExpose({ open: openGrants });
   color: var(--mar-text-secondary);
 }
 .grant-create {
-  display: grid;
   grid-template-columns: minmax(160px, 0.8fr) minmax(220px, 1.2fr);
-  gap: 12px;
+  column-gap: 12px;
   margin-top: 16px;
 }
 @media (max-width: 700px) {

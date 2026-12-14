@@ -409,6 +409,11 @@ test('installation never opens a replacement version for credential entry', asyn
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Connector type' }).click();
   await page.getByRole('option', { name: 'Custom connector' }).click();
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const choose = dialog.getByRole('button', { name: 'Choose file' });
+  await expect(choose).toBeFocused();
+  await expect(choose).toHaveAccessibleDescription(/This field is required/);
+  expect(published).toBe(false);
   await dialog.locator('input[type=file]').setInputFiles({
     name: 'hello.zip',
     mimeType: 'application/zip',

@@ -7,7 +7,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import {
   resolveMarAgentDefaultReasoningEffort,
   type MarAgentCompactConfiguration,
@@ -26,6 +26,15 @@ const props = defineProps<{
 }>();
 const service = createMarAgentCompactService(props.request);
 const lifetime = new AbortController();
+// Restoring write access does not authorize a validation from the previous session.
+let writeEpoch = 0;
+watch(
+  () => props.writable,
+  () => {
+    writeEpoch += 1;
+  },
+  { flush: 'sync' }
+);
 const form = ref<FormInstance>();
 const busy = ref(false);
 const ready = ref(false);
@@ -110,10 +119,16 @@ async function load(showRefresh = false) {
 }
 async function save() {
   if (!props.writable || busy.value || !ready.value || !form.value) return;
-  if (!(await form.value.validate().catch(() => false))) return;
-  saving.value = true;
+  const epoch = writeEpoch;
   busy.value = true;
   try {
+    if (
+      !(await form.value.validate().catch(() => false)) ||
+      lifetime.signal.aborted ||
+      epoch !== writeEpoch
+    )
+      return;
+    saving.value = true;
     const configuration = await service.save({ ...draft }, lifetime.signal);
     if (lifetime.signal.aborted) return;
     Object.assign(draft, configuration);
@@ -143,6 +158,7 @@ onBeforeUnmount(() => lifetime.abort());
     </p>
     <MarForm
       ref="form"
+      scroll-to-error
       :model="draft"
       :rules="rules"
       label-position="top"
@@ -173,7 +189,7 @@ onBeforeUnmount(() => lifetime.abort());
       <MarFormItem :label="translate('marAgentModels.compactEffort')" prop="reasoningEffort">
         <MarSelect
           v-model="draft.reasoningEffort"
-          :disabled="!selected"
+          :disabled="selected ? undefined : true"
           :clear-icon="marIcon('clear-input')"
           :suffix-icon="marIcon('chevron-down')"
         >

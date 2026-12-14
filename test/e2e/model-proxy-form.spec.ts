@@ -84,6 +84,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         locale === 'zh-CN'
           ? [
               '图片输入',
+              '音频输入',
+              '视频输入',
               '对话模型',
               '支持 Subagent',
               '统一 Compact',
@@ -95,6 +97,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             ]
           : [
               'Image input',
+              'Audio input',
+              'Video input',
               'Conversation model',
               'Supports Subagent',
               'Unified Compact',
@@ -140,6 +144,24 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await expect(modelName).toHaveValue(inlineModel.name);
       const inputSurface = identityFields.locator('.mar-ui-input');
       const selectSurface = identityFields.locator('.mar-ui-select__field');
+      await modelName.fill('');
+      await dialog.locator('.mar-ui-dialog__body').evaluate((body) => {
+        body.scrollTop = body.scrollHeight;
+      });
+      await dialog.getByRole('button', { name: save, exact: true }).click();
+      await expect(modelName).toBeFocused();
+      await expect(identityFields.getByRole('alert')).toBeInViewport({ ratio: 1 });
+      expect(writes).toEqual([]);
+      if (!mobile) {
+        const [nameBox, protocolBox] = await Promise.all([
+          inputSurface.boundingBox(),
+          selectSurface.boundingBox()
+        ]);
+        expect(Math.abs(nameBox!.y - protocolBox!.y)).toBeLessThanOrEqual(1);
+      }
+      await modelName.fill(inlineModel.name);
+      await modelName.blur();
+      await expect(identityFields.getByRole('alert')).toHaveCount(0);
       await page.mouse.move(0, 0);
       await expect
         .poll(async () => {

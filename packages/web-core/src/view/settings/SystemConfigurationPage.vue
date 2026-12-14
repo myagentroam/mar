@@ -388,6 +388,7 @@ onMounted(() => {
       <MarForm
         v-if="smtpEnabled"
         ref="smtpForm"
+        scroll-to-error
         :model="smtpModel"
         :rules="smtpRules"
         label-position="top"
@@ -407,7 +408,7 @@ onMounted(() => {
             :disabled="savingKey !== null"
           />
         </MarFormItem>
-        <div class="smtp-form__pair">
+        <div class="smtp-form__pair mar-ui-form-grid">
           <MarFormItem :label="translate('generated.systemConfigurationPage.smtpPort')" prop="port">
             <MarInputNumber
               v-model="smtpModel.port"
@@ -507,9 +508,8 @@ onMounted(() => {
   padding: 4px 0 16px;
 }
 .smtp-form__pair {
-  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  column-gap: 16px;
 }
 .smtp-form__pair :deep(.mar-ui-input-number),
 .smtp-form__pair :deep(.mar-ui-select) {

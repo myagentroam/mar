@@ -1,12 +1,13 @@
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSSRApp, h } from 'vue';
+import { createSSRApp, effectScope, h, reactive, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import SkillPage from '../../src/view/skill/SkillSourceManagementPage.vue?unit-render';
 import McpPage from '../../src/view/skill/McpSourceManagementPage.vue?unit-render';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import { commonMessages } from '../../src/i18n/messages.js';
+import { createCatalogUpdateService } from '../../src/service/catalog-update-service.js';
 import {
   flushComponent,
   renderComponent,
@@ -20,6 +21,42 @@ afterEach(() => {
 });
 
 describe('Public source discovery and catalog management', () => {
+  it('keeps only the newest check when a row returns to its original version', async () => {
+    const owner = effectScope();
+    const row = { id: 'entry', version: '1' };
+    const rows = ref([row]);
+    const first = Promise.withResolvers<string>();
+    const second = Promise.withResolvers<string>();
+    const last = Promise.withResolvers<string>();
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(last.promise);
+    const updates = owner.run(() =>
+      createCatalogUpdateService(rows, (item) => item.version, read)
+    )!;
+    try {
+      const original = updates.check(row);
+      rows.value = [{ ...row, version: '2' }];
+      const changed = updates.check(rows.value[0]!);
+      rows.value = [row];
+      const current = updates.check(row);
+      first.resolve('2');
+      second.reject(new Error('Obsolete failure'));
+      await Promise.all([original, changed]);
+      expect(updates.latest(row)).toBeUndefined();
+      expect(updates.checking(row)).toBe(true);
+      last.resolve('3');
+      await current;
+      expect(updates.latest(row)).toBe('3');
+      expect(updates.checking(row)).toBe(false);
+    } finally {
+      last.resolve('3');
+      owner.stop();
+    }
+  });
+
   it('keeps organization policy outside both complete source pages', () => {
     for (const name of ['SkillSourceManagementPage', 'McpSourceManagementPage']) {
       const source = readFileSync(
@@ -106,6 +143,141 @@ describe('Public source discovery and catalog management', () => {
         expect(feedback.error).toHaveBeenCalledExactlyOnceWith('Catalog unavailable');
       } finally {
         view.unmount();
+      }
+    }
+  );
+
+  it.each([
+    ['Skill', SkillPage, '/api/skill-sources', '/api/skill-favorites'],
+    ['MCP', McpPage, '/api/mcp-sources', '/api/mcp-catalog']
+  ] as const)(
+    'rejects overlapping %s submissions and invalidates a pending import on rediscovery',
+    async (name, component, sourcePath, catalogPath) => {
+      vi.stubGlobal('window', {
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+      });
+      vi.stubGlobal('Document', class {});
+      vi.stubGlobal('ShadowRoot', class {});
+      i18n.global.locale.value = 'en-US';
+      const validation = Promise.withResolvers<boolean>();
+      const validate = vi.fn(() => validation.promise);
+      const source = {
+        id: 'source',
+        name: 'Example',
+        kind: 'REPOSITORY',
+        enabled: true,
+        scope: 'PERSONAL',
+        locator: 'https://example.test'
+      };
+      const item = {
+        id: 'item',
+        name: 'Example',
+        serverName: 'example',
+        displayName: 'Example',
+        description: 'Sample candidate',
+        version: '1',
+        runtime: { transport: 'STDIO' },
+        skillPath: null,
+        installs: null
+      };
+      const request = vi.fn(async (path: string, init?: RequestInit) => {
+        if (init?.method) throw new Error('Unexpected write');
+        if (path === sourcePath) return { sources: [source] };
+        if (path.startsWith(catalogPath))
+          return { entries: [], favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false };
+        if (path.startsWith(`${sourcePath}/`))
+          return { skills: [{ ...item }], servers: [{ ...item }] };
+        throw new Error(`Unexpected GET ${path}`);
+      });
+      const props = { request, writable: true };
+      const view = renderComponent(component, props, {}, { validate });
+      const button = (label: string) =>
+        view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
+      try {
+        await flushComponent();
+        if (name === 'MCP') await trigger(button('Search'), 'onClick');
+        await trigger(button('Add to catalog'), 'onClick');
+        const confirm = button(name === 'Skill' ? 'Add' : 'Confirm');
+        const first = trigger(confirm, 'onClick');
+        const duplicate = trigger(confirm, 'onClick');
+        await flushComponent();
+        expect(validate).toHaveBeenCalledOnce();
+        await trigger(button('Search'), 'onClick');
+        expect(
+          request.mock.calls.filter(([path]) => path.startsWith(`${sourcePath}/`))
+        ).toHaveLength(2);
+        validation.resolve(true);
+        await Promise.all([first, duplicate]);
+        expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
+      } finally {
+        validation.resolve(false);
+        view.unmount();
+      }
+    }
+  );
+
+  it.each([
+    ['Skill', SkillPage, '/api/skill-sources'],
+    ['MCP', McpPage, '/api/mcp-sources']
+  ] as const)(
+    'discards %s source confirmations on permission loss or page disposal',
+    async (_name, component, sourcePath) => {
+      vi.stubGlobal('window', {
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+      });
+      vi.stubGlobal('Document', class {});
+      vi.stubGlobal('ShadowRoot', class {});
+      i18n.global.locale.value = 'en-US';
+      const confirm = vi.spyOn(MarMessageBox, 'confirm');
+      const request = vi.fn(async (path: string, init?: RequestInit) => {
+        if (init?.method) throw new Error('Unexpected write');
+        if (path === sourcePath)
+          return {
+            sources: [
+              {
+                id: 'source',
+                name: 'Source',
+                kind: 'SKILLS_SH',
+                enabled: true,
+                manageable: true,
+                builtIn: false,
+                scope: 'PERSONAL',
+                locator: 'https://example.test'
+              }
+            ]
+          };
+        return { entries: [], favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false };
+      });
+      const props = reactive({ request, writable: true });
+      const view = renderComponent(component, props);
+      let mounted = true;
+      try {
+        await flushComponent();
+        for (const label of ['Disable', 'Delete']) {
+          const answer = Promise.withResolvers<'confirm'>();
+          confirm.mockReturnValueOnce(answer.promise);
+          const button = view
+            .findAll('MarButton')
+            .find((node) => textContent(node).trim() === label)!;
+          const operation = trigger(button, 'onClick');
+          await flushComponent();
+          const signal = confirm.mock.lastCall?.[2]?.signal;
+          if (label === 'Disable') {
+            props.writable = false;
+            await flushComponent();
+            props.writable = true;
+            await flushComponent();
+          } else {
+            view.unmount();
+            mounted = false;
+          }
+          answer.resolve('confirm');
+          await operation;
+          expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
+          expect(signal?.aborted).toBe(true);
+        }
+      } finally {
+        if (mounted) view.unmount();
       }
     }
   );

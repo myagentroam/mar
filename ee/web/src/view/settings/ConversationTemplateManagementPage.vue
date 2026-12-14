@@ -12,7 +12,7 @@ import {
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, ref, onBeforeUnmount } from 'vue';
+import { computed, ref, onBeforeUnmount, watch } from 'vue';
 import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
 import CorePage from '@myagentroam/web-core/ConversationTemplateManagementPage.vue';
 import type { NodeSummary } from '@/model/workbench';
@@ -60,7 +60,14 @@ const grantOrganizations = computed(() => {
 });
 const organizationOptions = computed(() => organizationCascaderOptions(grantOrganizations.value));
 const grantLoading = ref(false);
-const grantSaving = ref(false);
+const grantAction = ref<{ kind: 'create' } | { kind: 'revoke'; id: string }>();
+const grantBusy = computed(() => grantLoading.value || grantAction.value !== undefined);
+let confirmation: AbortController | undefined;
+watch(
+  () => props.writable,
+  () => confirmation?.abort(),
+  { flush: 'sync' }
+);
 const targetOrganizationId = ref<number>();
 let disposed = false;
 let grantRequestContext: ConversationTemplateRequestContext = { sequence: 0 };
@@ -69,7 +76,7 @@ async function openGrants(row: AdminConversationTemplateSummary): Promise<void> 
   selectedTemplate.value = row;
   grantDialogOpen.value = true;
   grantLoading.value = true;
-  grantSaving.value = false;
+  grantAction.value = undefined;
   grants.value = [];
   organizations.value = [];
   targetOrganizationId.value = undefined;
@@ -99,103 +106,95 @@ async function openGrants(row: AdminConversationTemplateSummary): Promise<void> 
   }
 }
 
-async function createGrant(): Promise<void> {
+async function changeGrant(grant?: ConversationTemplateGrant): Promise<void> {
   const row = selectedTemplate.value;
   const context = grantRequestContext;
-  if (
-    row === undefined ||
-    context.resourceId !== row.id ||
-    targetOrganizationId.value === undefined
-  )
-    return;
-  grantSaving.value = true;
+  const target = targetOrganizationId.value;
+  const current = () =>
+    !disposed &&
+    grantDialogOpen.value &&
+    sameConversationTemplateRequestContext(grantRequestContext, context);
+  if (!row || !current() || !props.writable || grantBusy.value || confirmation) return;
+  let failureKey = grant
+    ? 'conversationTemplates.grantRemoveFailed'
+    : 'conversationTemplates.grantCreateFailed';
   try {
-    await service.createGrant(row.id, {
-      targetType: 'ORGANIZATION',
-      targetOrganizationId: targetOrganizationId.value
-    });
+    if (grant) {
+      const pending = new AbortController();
+      confirmation = pending;
+      try {
+        await MarMessageBox.confirm(
+          translate('conversationTemplates.revokeConfirmation'),
+          translate('conversationTemplates.revoke'),
+          {
+            signal: pending.signal,
+            type: 'warning',
+            confirmButtonType: 'danger',
+            confirmButtonText: translate('conversationTemplates.revoke'),
+            cancelButtonText: translate('conversationTemplates.cancel')
+          }
+        );
+      } finally {
+        confirmation = undefined;
+      }
+      if (pending.signal.aborted || !current() || !props.writable) return;
+      grantAction.value = { kind: 'revoke', id: grant.id };
+      await service.removeGrant(grant.id);
+    } else {
+      if (target === undefined || !grantOrganizations.value.some((org) => org.id === target))
+        return;
+      grantAction.value = { kind: 'create' };
+      await service.createGrant(row.id, {
+        targetType: 'ORGANIZATION',
+        targetOrganizationId: target
+      });
+    }
+    if (!current()) return;
+    failureKey = 'conversationTemplates.grantsLoadFailed';
     const nextGrants = await service.listGrants(row.id);
-    if (
-      disposed ||
-      !grantDialogOpen.value ||
-      !sameConversationTemplateRequestContext(grantRequestContext, context)
-    )
-      return;
+    if (!current()) return;
     grants.value = nextGrants;
-    showMessage(translate('conversationTemplates.grantCreated'), 'success');
+    showMessage(
+      translate(
+        grant ? 'conversationTemplates.grantRemoved' : 'conversationTemplates.grantCreated'
+      ),
+      'success'
+    );
   } catch (error) {
-    if (disposed || !sameConversationTemplateRequestContext(grantRequestContext, context)) return;
-    showMessage(templateError(error, 'conversationTemplates.grantCreateFailed'), 'error', error);
+    if (!current() || error === 'cancel' || error === 'close') return;
+    // A committed grant must not be retried against a stale list.
+    if (failureKey === 'conversationTemplates.grantsLoadFailed') grantDialogOpen.value = false;
+    showMessage(templateError(error, failureKey), 'error', error);
   } finally {
     if (sameConversationTemplateRequestContext(grantRequestContext, context))
-      grantSaving.value = false;
+      grantAction.value = undefined;
   }
 }
 
-async function removeGrant(grant: ConversationTemplateGrant): Promise<void> {
-  const row = selectedTemplate.value;
-  const context = grantRequestContext;
-  if (row === undefined || context.resourceId !== row.id) return;
-  try {
-    await MarMessageBox.confirm(
-      translate('conversationTemplates.revokeConfirmation'),
-      translate('conversationTemplates.revoke'),
-      { ...confirmationOptions('conversationTemplates.revoke') }
-    );
-    if (
-      disposed ||
-      !grantDialogOpen.value ||
-      !sameConversationTemplateRequestContext(grantRequestContext, context)
-    )
-      return;
-    await service.removeGrant(grant.id);
-    const nextGrants = await service.listGrants(row.id);
-    if (
-      disposed ||
-      !grantDialogOpen.value ||
-      !sameConversationTemplateRequestContext(grantRequestContext, context)
-    )
-      return;
-    grants.value = nextGrants;
-    showMessage(translate('conversationTemplates.grantRemoved'), 'success');
-  } catch (error) {
-    if (
-      !disposed &&
-      error !== 'cancel' &&
-      sameConversationTemplateRequestContext(grantRequestContext, context)
-    )
-      showMessage(templateError(error, 'conversationTemplates.grantRemoveFailed'), 'error', error);
-  }
+function requestGrantClose(done: () => void) {
+  if (!grantAction.value) done();
 }
 
-function closeGrantDialog(): void {
-  grantRequestContext = nextRequestContext(grantRequestContext);
-  selectedTemplate.value = undefined;
-  grants.value = [];
-  organizations.value = [];
-  grantLoading.value = false;
-  grantSaving.value = false;
-}
+watch(
+  grantDialogOpen,
+  (open) => {
+    if (open) return;
+    confirmation?.abort();
+    targetOrganizationId.value = undefined;
+    grantRequestContext = nextRequestContext(grantRequestContext);
+    selectedTemplate.value = undefined;
+    grants.value = [];
+    organizations.value = [];
+    grantLoading.value = false;
+    grantAction.value = undefined;
+  },
+  { flush: 'sync' }
+);
 
 function templateError(error: unknown, fallbackKey: string): string {
   const key = conversationTemplateErrorMessageKey(errorCode(error) ?? '');
   if (key !== undefined) return translate(key);
   return error instanceof Error ? errorMessage(error) : translate(fallbackKey);
-}
-
-function confirmationOptions(
-  actionKey: string,
-  type: 'warning' | 'danger' = 'warning'
-): {
-  readonly type: 'warning' | 'error';
-  readonly confirmButtonText: string;
-  readonly cancelButtonText: string;
-} {
-  return {
-    type: type === 'danger' ? 'error' : 'warning',
-    confirmButtonText: translate(actionKey),
-    cancelButtonText: translate('conversationTemplates.cancel')
-  };
 }
 
 function grantTargetLabel(grant: ConversationTemplateGrant): string {
@@ -234,6 +233,7 @@ function nextRequestContext(
 
 onBeforeUnmount(() => {
   disposed = true;
+  confirmation?.abort();
 });
 </script>
 <template>
@@ -246,11 +246,12 @@ onBeforeUnmount(() => {
           : node.ownership?.ownerType === 'ORGANIZATION'
     "
   >
-    <template #row-actions="{ row }">
+    <template #row-actions="{ row, disabled }">
       <MarButton
         v-if="edition !== 'COMMUNITY'"
         link
         :icon="marIcon('share')"
+        :disabled="disabled"
         @click="openGrants(row)"
         >{{ translate('common.grant') }}</MarButton
       >
@@ -261,9 +262,10 @@ onBeforeUnmount(() => {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="grantDialogOpen && selectedTemplate"
     v-model="grantDialogOpen"
+    :before-close="requestGrantClose"
+    :show-close="!grantAction"
     :title="translate('conversationTemplates.accessDialogTitle', { name: selectedTemplate.name })"
     width="min(720px, calc(100vw - 32px))"
-    @closed="closeGrantDialog"
   >
     <div v-mar-loading:region="grantLoading" class="grant-dialog">
       <MarAlert
@@ -274,6 +276,7 @@ onBeforeUnmount(() => {
       <div v-if="writable" class="grant-form">
         <MarCascader
           v-model="targetOrganizationId"
+          :disabled="grantBusy"
           filterable
           :placeholder="translate('conversationTemplates.selectOrganization')"
           :aria-label="translate('conversationTemplates.organization')"
@@ -281,9 +284,13 @@ onBeforeUnmount(() => {
           :props="{ checkStrictly: true, emitPath: false }"
           :clear-icon="marIcon('clear-input')"
         />
-        <MarButton type="primary" :loading="grantSaving" @click="createGrant">{{
-          translate('common.grant')
-        }}</MarButton>
+        <MarButton
+          type="primary"
+          :loading="grantAction?.kind === 'create'"
+          :disabled="grantBusy || targetOrganizationId === undefined"
+          @click="changeGrant()"
+          >{{ translate('common.grant') }}</MarButton
+        >
       </div>
       <MarTable :data="grants" empty-text="">
         <MarTableColumn :label="translate('conversationTemplates.target')" min-width="220">
@@ -295,9 +302,14 @@ onBeforeUnmount(() => {
           width="100"
         >
           <template #default="{ row }">
-            <MarButton link type="danger" @click="removeGrant(row)">{{
-              translate('conversationTemplates.revoke')
-            }}</MarButton>
+            <MarButton
+              link
+              type="danger"
+              :loading="grantAction?.kind === 'revoke' && grantAction.id === row.id"
+              :disabled="grantBusy"
+              @click="changeGrant(row)"
+              >{{ translate('conversationTemplates.revoke') }}</MarButton
+            >
           </template>
         </MarTableColumn>
       </MarTable>

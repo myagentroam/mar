@@ -311,6 +311,7 @@ onUnmounted(() => {
       width="min(440px, calc(100vw - 32px))"
       ><MarForm
         ref="organizationFormRef"
+        scroll-to-error
         :model="organizationForm"
         :rules="organizationRules"
         :disabled="saving || !writable"

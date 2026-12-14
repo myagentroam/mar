@@ -14,12 +14,13 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
+import { createCatalogUpdateService } from '../../service/catalog-update-service.js';
+import { createCatalogDialogService } from '../../service/catalog-dialog-service.js';
 import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
-import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import McpDetailsDialog, { type McpDetails } from './McpDetailsDialog.vue';
 import { translate } from '../../service/locale-preference-service';
@@ -109,11 +110,24 @@ const detailsOpen = ref(false);
 const sourceForm = ref<FormInstance>();
 const catalogForm = ref<FormInstance>();
 const editForm = ref<FormInstance>();
+const { saving, beforeClose, submit, confirm } = createCatalogDialogService(
+  () => props.writable,
+  () => loading.value
+);
 const candidate = ref<Candidate>();
 const pendingCatalog = ref<CatalogEntry>();
 const details = ref<McpDetails>();
-const updateChecks = ref<Record<string, { updateAvailable: boolean; latestVersion: string }>>({});
-const checkingEntryIds = ref<ReadonlySet<string>>(new Set());
+const updates = createCatalogUpdateService(
+  catalog,
+  (entry) => entry.version,
+  async (id) => {
+    const result = await props.request<{ updateAvailable: boolean; latestVersion: string }>(
+      `/api/mcp-catalog/${encodeURIComponent(id)}/check-update`,
+      { method: 'POST' }
+    );
+    return result.updateAvailable ? result.latestVersion : undefined;
+  }
+);
 const upgradingEntryId = ref<string>();
 const sourceDraft = reactive({
   name: '',
@@ -258,19 +272,20 @@ function openSourceDialog(): void {
   sourceDialog.value = true;
 }
 async function createSource(): Promise<void> {
-  if ((await sourceForm.value?.validate().catch(() => false)) !== true) return;
-  await run(async () => {
-    const input = { name: sourceDraft.name, locator: sourceDraft.locator };
-    if (props.submitSource !== undefined) await props.submitSource(input);
-    else
-      await props.request('/api/mcp-sources', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...input, scope: 'PERSONAL' })
-      });
-    sourceDialog.value = false;
-    await loadSources();
-  }, translate('generated.mcpSourceManagementPage.mCPSourceAdded'));
+  await submit(sourceForm, sourceDialog, async (close) => {
+    await run(async () => {
+      const input = { name: sourceDraft.name, locator: sourceDraft.locator };
+      if (props.submitSource !== undefined) await props.submitSource(input);
+      else
+        await props.request('/api/mcp-sources', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...input, scope: 'PERSONAL' })
+        });
+      close();
+      await loadSources();
+    }, translate('generated.mcpSourceManagementPage.mCPSourceAdded'));
+  });
 }
 async function setEnabled(source: Source, enabled: boolean): Promise<void> {
   await run(async () => {
@@ -284,24 +299,27 @@ async function setEnabled(source: Source, enabled: boolean): Promise<void> {
 }
 async function confirmSourceStatusChange(source: Source): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      source.enabled
-        ? translate('generated.mcpSourceManagementPage.confirmDisableMCPSource', {
-            value0: displaySourceName(source)
-          })
-        : translate('generated.mcpSourceManagementPage.confirmEnableMCPSource', {
-            value0: displaySourceName(source)
-          }),
-      translate('generated.mcpSourceManagementPage.updateMCPSourceStatus'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: source.enabled
-          ? translate('generated.mcpSourceManagementPage.disable')
-          : translate('generated.mcpSourceManagementPage.enable'),
-        cancelButtonText: translate('generated.mcpSourceManagementPage.cancel')
-      }
-    );
+    if (
+      !(await confirm(
+        source.enabled
+          ? translate('generated.mcpSourceManagementPage.confirmDisableMCPSource', {
+              value0: displaySourceName(source)
+            })
+          : translate('generated.mcpSourceManagementPage.confirmEnableMCPSource', {
+              value0: displaySourceName(source)
+            }),
+        translate('generated.mcpSourceManagementPage.updateMCPSourceStatus'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonText: source.enabled
+            ? translate('generated.mcpSourceManagementPage.disable')
+            : translate('generated.mcpSourceManagementPage.enable'),
+          cancelButtonText: translate('generated.mcpSourceManagementPage.cancel')
+        }
+      ))
+    )
+      return;
   } catch {
     return;
   }
@@ -309,16 +327,20 @@ async function confirmSourceStatusChange(source: Source): Promise<void> {
 }
 async function removeSource(source: Source): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      translate('generated.mcpSourceManagementPage.deleteMCPSource', { value0: source.name }),
-      translate('generated.mcpSourceManagementPage.deleteMCPSource2'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('generated.mcpSourceManagementPage.delete'),
-        cancelButtonText: translate('generated.mcpSourceManagementPage.cancel')
-      }
-    );
+    if (
+      !(await confirm(
+        translate('generated.mcpSourceManagementPage.deleteMCPSource', { value0: source.name }),
+        translate('generated.mcpSourceManagementPage.deleteMCPSource2'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonType: 'danger',
+          confirmButtonText: translate('generated.mcpSourceManagementPage.delete'),
+          cancelButtonText: translate('generated.mcpSourceManagementPage.cancel')
+        }
+      ))
+    )
+      return;
   } catch {
     return;
   }
@@ -341,27 +363,22 @@ async function addCatalog(): Promise<void> {
   const item = candidate.value;
   const source = sourceId.value;
   const revision = discoveryRevision;
-  if (!item || !source || loading.value || !candidates.value.includes(item)) return;
-  if ((await catalogForm.value?.validate().catch(() => false)) !== true) return;
-  if (
-    !catalogDialog.value ||
-    loading.value ||
-    revision !== discoveryRevision ||
-    item !== candidate.value
-  )
-    return;
-  await run(async () => {
-    const input = { sourceId: source, candidate: item, ...catalogDraft };
-    if (props.submitCatalog !== undefined) await props.submitCatalog(input);
-    else
-      await props.request('/api/mcp-catalog', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...input, scope: 'PERSONAL' })
-      });
-    if (candidate.value === item) catalogDialog.value = false;
-    await loadCatalog();
-  }, translate('generated.mcpSourceManagementPage.addedToMCPCenter'));
+  if (!item || !source || !candidates.value.includes(item)) return;
+  await submit(catalogForm, catalogDialog, async (close) => {
+    if (revision !== discoveryRevision || item !== candidate.value) return;
+    await run(async () => {
+      const input = { sourceId: source, candidate: item, ...catalogDraft };
+      if (props.submitCatalog !== undefined) await props.submitCatalog(input);
+      else
+        await props.request('/api/mcp-catalog', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...input, scope: 'PERSONAL' })
+        });
+      close();
+      await loadCatalog();
+    }, translate('generated.mcpSourceManagementPage.addedToMCPCenter'));
+  });
 }
 function formatUpdatedAt(timestamp: number): string {
   return managementDateTime(timestamp);
@@ -405,41 +422,36 @@ function openEdit(entry: CatalogEntry): void {
   editDialog.value = true;
 }
 async function savePresentation(): Promise<void> {
-  if ((await editForm.value?.validate().catch(() => false)) !== true || !pendingCatalog.value)
-    return;
-  await run(async () => {
-    await props.request(`/api/mcp-catalog/${encodeURIComponent(pendingCatalog.value!.id)}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        featured: editDraft.featured,
-        tags: editDraft.tags.map((tag) => tag.trim())
-      })
-    });
-    editDialog.value = false;
-    await loadCatalog();
-  }, translate('generated.mcpSourceManagementPage.mCPInformationUpdated'));
+  const entry = pendingCatalog.value;
+  if (!entry?.manageable) return;
+  await submit(editForm, editDialog, async (close) => {
+    if (entry !== pendingCatalog.value) return;
+    await run(async () => {
+      await props.request(`/api/mcp-catalog/${encodeURIComponent(entry.id)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          featured: editDraft.featured,
+          tags: editDraft.tags.map((tag) => tag.trim())
+        })
+      });
+      close();
+      await loadCatalog();
+    }, translate('generated.mcpSourceManagementPage.mCPInformationUpdated'));
+  });
 }
 async function checkUpdate(entry: CatalogEntry): Promise<void> {
-  checkingEntryIds.value = new Set([...checkingEntryIds.value, entry.id]);
   try {
-    const result = await props.request<{ updateAvailable: boolean; latestVersion: string }>(
-      `/api/mcp-catalog/${encodeURIComponent(entry.id)}/check-update`,
-      { method: 'POST' }
-    );
-    updateChecks.value = { ...updateChecks.value, [entry.id]: result };
+    const available = await updates.check(entry);
+    if (available === undefined) return;
     showMessage(
-      result.updateAvailable
+      available
         ? translate('generated.mcpSourceManagementPage.updateAvailable')
         : translate('generated.mcpSourceManagementPage.alreadyUpToDate'),
       'info'
     );
   } catch (error) {
     showOperationError(error);
-  } finally {
-    const remaining = new Set(checkingEntryIds.value);
-    remaining.delete(entry.id);
-    checkingEntryIds.value = remaining;
   }
 }
 async function upgrade(entry: CatalogEntry): Promise<void> {
@@ -449,9 +461,7 @@ async function upgrade(entry: CatalogEntry): Promise<void> {
       await props.request(`/api/mcp-catalog/${encodeURIComponent(entry.id)}/upgrade`, {
         method: 'POST'
       });
-      const remaining = { ...updateChecks.value };
-      delete remaining[entry.id];
-      updateChecks.value = remaining;
+      updates.clear(entry.id);
       await loadCatalog();
     }, translate('generated.mcpSourceManagementPage.mCPCatalogVersionUpdated'));
   } finally {
@@ -460,18 +470,22 @@ async function upgrade(entry: CatalogEntry): Promise<void> {
 }
 async function removeCatalog(entry: CatalogEntry): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      translate('generated.mcpSourceManagementPage.removeFromMCPCenter', {
-        value0: entry.displayName
-      }),
-      translate('generated.mcpSourceManagementPage.removeCatalogEntry'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('generated.mcpSourceManagementPage.remove'),
-        cancelButtonText: translate('generated.mcpSourceManagementPage.cancel2')
-      }
-    );
+    if (
+      !(await confirm(
+        translate('generated.mcpSourceManagementPage.removeFromMCPCenter', {
+          value0: entry.displayName
+        }),
+        translate('generated.mcpSourceManagementPage.removeCatalogEntry'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonType: 'danger',
+          confirmButtonText: translate('generated.mcpSourceManagementPage.remove'),
+          cancelButtonText: translate('generated.mcpSourceManagementPage.cancel2')
+        }
+      ))
+    )
+      return;
   } catch {
     return;
   }
@@ -515,7 +529,7 @@ function scopeLabel(scope: string): string {
       <MarButton
         type="primary"
         :icon="marIcon('plus')"
-        :disabled="!writable"
+        :disabled="!writable || loading"
         @click="openSourceDialog"
         >{{ translate('generated.mcpSourceManagementPage.addMCPSource') }}</MarButton
       >
@@ -566,7 +580,7 @@ function scopeLabel(scope: string): string {
             <MarButton
               link
               :icon="marIcon('power')"
-              :disabled="!row.manageable || !writable"
+              :disabled="!row.manageable || !writable || loading"
               @click="confirmSourceStatusChange(row)"
               >{{
                 row.enabled
@@ -577,7 +591,7 @@ function scopeLabel(scope: string): string {
               link
               type="danger"
               :icon="marIcon('delete')"
-              :disabled="row.builtIn || !row.manageable || !writable"
+              :disabled="row.builtIn || !row.manageable || !writable || loading"
               @click="removeSource(row)"
               >{{ translate('generated.mcpSourceManagementPage.delete2') }}</MarButton
             >
@@ -681,7 +695,7 @@ function scopeLabel(scope: string): string {
                   <MarButton
                     link
                     :icon="marIcon('plus')"
-                    :disabled="!writable || catalogServerNames.has(row.serverName)"
+                    :disabled="!writable || loading || catalogServerNames.has(row.serverName)"
                     @click="openCatalog(row)"
                     >{{
                       catalogServerNames.has(row.serverName)
@@ -801,10 +815,10 @@ function scopeLabel(scope: string): string {
                     >{{ translate('generated.mcpSourceManagementPage.edit') }}</MarButton
                   >
                   <MarButton
-                    v-if="!updateChecks[row.id]?.updateAvailable"
+                    v-if="!updates.latest(row)"
                     link
                     :icon="marIcon('refresh')"
-                    :loading="checkingEntryIds.has(row.id)"
+                    :loading="updates.checking(row)"
                     :disabled="!writable || !row.manageable || loading"
                     @click="checkUpdate(row)"
                     >{{ translate('generated.mcpSourceManagementPage.checkForUpdates') }}</MarButton
@@ -817,7 +831,7 @@ function scopeLabel(scope: string): string {
                     :disabled="!writable || !row.manageable || loading"
                     @click="upgrade(row)"
                     >{{ translate('generated.mcpSourceManagementPage.updateTo') }}
-                    {{ updateChecks[row.id]!.latestVersion }}</MarButton
+                    {{ updates.latest(row) }}</MarButton
                   >
                   <MarButton
                     link
@@ -857,11 +871,15 @@ function scopeLabel(scope: string): string {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="sourceDialog"
     v-model="sourceDialog"
+    :before-close="beforeClose"
+    :show-close="!saving"
     :title="translate('generated.mcpSourceManagementPage.addMCPSource2')"
     width="min(520px, calc(100vw - 32px))"
     destroy-on-close
     ><MarForm
       ref="sourceForm"
+      :disabled="saving || !writable"
+      scroll-to-error
       :model="{ ...sourceContext, ...sourceDraft }"
       :rules="{ ...ownershipRules, ...sourceRules }"
       label-width="90px"
@@ -883,12 +901,16 @@ function scopeLabel(scope: string): string {
           /></MarSelect>
         </MarFormItem> </slot></MarForm
     ><template #footer
-      ><MarButton @click="sourceDialog = false">{{
+      ><MarButton :disabled="saving" @click="sourceDialog = false">{{
         translate('generated.mcpSourceManagementPage.cancel3')
       }}</MarButton
-      ><MarButton type="primary" @click="createSource">{{
-        translate('generated.mcpSourceManagementPage.confirm')
-      }}</MarButton></template
+      ><MarButton
+        type="primary"
+        :loading="saving"
+        :disabled="!writable || loading"
+        @click="createSource"
+        >{{ translate('generated.mcpSourceManagementPage.confirm') }}</MarButton
+      ></template
     ></MarDialog
   >
   <MarDialog
@@ -896,11 +918,15 @@ function scopeLabel(scope: string): string {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="catalogDialog"
     v-model="catalogDialog"
+    :before-close="beforeClose"
+    :show-close="!saving"
     :title="translate('generated.mcpSourceManagementPage.addToMCPCenter')"
     width="min(520px, calc(100vw - 32px))"
     destroy-on-close
     ><MarForm
       ref="catalogForm"
+      :disabled="saving || !writable"
+      scroll-to-error
       :model="{ ...catalogContext, ...catalogDraft }"
       :rules="{ ...ownershipRules, ...catalogRules }"
       label-width="90px"
@@ -936,12 +962,16 @@ function scopeLabel(scope: string): string {
       ><MarFormItem :label="translate('generated.mcpSourceManagementPage.featured2')"
         ><MarSwitch v-model="catalogDraft.featured" /></MarFormItem></MarForm
     ><template #footer
-      ><MarButton @click="catalogDialog = false">{{
+      ><MarButton :disabled="saving" @click="catalogDialog = false">{{
         translate('generated.mcpSourceManagementPage.cancel4')
       }}</MarButton
-      ><MarButton type="primary" @click="addCatalog">{{
-        translate('generated.mcpSourceManagementPage.confirm2')
-      }}</MarButton></template
+      ><MarButton
+        type="primary"
+        :loading="saving"
+        :disabled="!writable || loading"
+        @click="addCatalog"
+        >{{ translate('generated.mcpSourceManagementPage.confirm2') }}</MarButton
+      ></template
     ></MarDialog
   >
   <MarDialog
@@ -949,11 +979,20 @@ function scopeLabel(scope: string): string {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="editDialog"
     v-model="editDialog"
+    :before-close="beforeClose"
+    :show-close="!saving"
     :title="translate('generated.mcpSourceManagementPage.editMCPInformation')"
     width="min(460px, calc(100vw - 32px))"
     destroy-on-close
   >
-    <MarForm ref="editForm" :model="editDraft" :rules="catalogRules" label-position="top">
+    <MarForm
+      ref="editForm"
+      :disabled="saving || !writable"
+      scroll-to-error
+      :model="editDraft"
+      :rules="catalogRules"
+      label-position="top"
+    >
       <MarFormItem :label="translate('generated.mcpSourceManagementPage.featured3')"
         ><MarSwitch v-model="editDraft.featured"
       /></MarFormItem>
@@ -974,12 +1013,16 @@ function scopeLabel(scope: string): string {
       </MarFormItem>
     </MarForm>
     <template #footer>
-      <MarButton @click="editDialog = false">{{
+      <MarButton :disabled="saving" @click="editDialog = false">{{
         translate('generated.mcpSourceManagementPage.cancel5')
       }}</MarButton>
-      <MarButton type="primary" @click="savePresentation">{{
-        translate('generated.mcpSourceManagementPage.save')
-      }}</MarButton>
+      <MarButton
+        type="primary"
+        :loading="saving"
+        :disabled="!writable || loading"
+        @click="savePresentation"
+        >{{ translate('generated.mcpSourceManagementPage.save') }}</MarButton
+      >
     </template>
   </MarDialog>
   <McpDetailsDialog v-model="detailsOpen" :details="details" />

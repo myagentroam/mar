@@ -92,6 +92,7 @@ describe('submission and authoritative reread loading', () => {
     const view = renderComponent(SecretManager, {
       request,
       scopes: [scope],
+      active: true,
       writable: true,
       ...(scope === 'NODE' ? { nodeId: 'node' } : {})
     });

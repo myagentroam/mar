@@ -253,7 +253,8 @@ export function createSkillCenterService<Scope extends string = string, Context 
   async function favorite(
     candidate: SkillCandidateCard,
     presentation: { featured: boolean; tags: readonly string[] } = { featured: false, tags: [] },
-    context?: Context
+    context?: Context,
+    onWritten?: () => void
   ): Promise<void> {
     await withLoading(async () => {
       const input: SkillFavoriteInput = {
@@ -269,6 +270,7 @@ export function createSkillCenterService<Scope extends string = string, Context 
           method: 'POST',
           body: JSON.stringify({ ...input, scope: 'PERSONAL' })
         });
+      onWritten?.();
       await Promise.all([loadCatalog(), loadSources()]);
     });
   }
@@ -292,13 +294,15 @@ export function createSkillCenterService<Scope extends string = string, Context 
 
   async function updatePresentation(
     favoriteId: string,
-    presentation: { readonly featured: boolean; readonly tags: readonly string[] }
+    presentation: { readonly featured: boolean; readonly tags: readonly string[] },
+    onWritten?: () => void
   ): Promise<void> {
     await withLoading(async () => {
       await request(`/api/skill-favorites/${encodeURIComponent(favoriteId)}`, {
         method: 'PATCH',
         body: JSON.stringify(presentation)
       });
+      onWritten?.();
       await loadCatalog();
     });
   }
@@ -312,7 +316,11 @@ export function createSkillCenterService<Scope extends string = string, Context 
     });
   }
 
-  async function addSource(input: SkillSourceInput, context?: Context): Promise<void> {
+  async function addSource(
+    input: SkillSourceInput,
+    context?: Context,
+    onWritten?: () => void
+  ): Promise<void> {
     await withLoading(async () => {
       if (extensions.submitSource !== undefined) await extensions.submitSource(input, context);
       else
@@ -320,6 +328,7 @@ export function createSkillCenterService<Scope extends string = string, Context 
           method: 'POST',
           body: JSON.stringify({ kind: 'REPOSITORY', enabled: true, ...input, scope: 'PERSONAL' })
         });
+      onWritten?.();
       await loadSources();
     });
   }

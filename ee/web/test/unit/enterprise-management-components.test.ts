@@ -921,6 +921,7 @@ describe('Enterprise management components', () => {
       {
         request: request as never,
         scopes: ['PERSONAL', 'ORGANIZATION'],
+        active: true,
         writable: true,
         organizations
       },

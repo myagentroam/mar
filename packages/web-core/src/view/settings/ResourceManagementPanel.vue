@@ -1051,6 +1051,7 @@ onBeforeUnmount(() => {
       ><MarForm
         v-if="editing"
         ref="editFormRef"
+        scroll-to-error
         :disabled="savingEdit || !writable"
         :model="{ name: editName }"
         :rules="editRules"
@@ -1134,6 +1135,7 @@ onBeforeUnmount(() => {
       "
       ><MarForm
         ref="registrationFormRef"
+        scroll-to-error
         :model="{ name: registrationName }"
         :rules="registrationRules"
         :disabled="creatingRegistrationToken || !writable"

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createSSRApp, h } from 'vue';
+import { createSSRApp, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import CompactSettings from '../../src/view/settings/MarAgentCompactSettings.vue';
 import UnitCompactSettings from '../../src/view/settings/MarAgentCompactSettings.vue?unit-render';
@@ -169,6 +169,7 @@ describe('MAR Agent compact settings form', () => {
         await trigger(model, 'onChange', 'other-model');
         const effort = view.findAll('MarSelect')[1]!;
         expect(effort.props.modelValue).toBe('medium');
+        expect(effort.props.disabled).toBeUndefined();
         expect(
           effort.children
             .filter((option) => option.type === 'MarOption')
@@ -327,4 +328,34 @@ describe('MAR Agent compact settings form', () => {
     expect(systemPage).not.toContain('MarAgentCompact');
     expect(systemPage).not.toContain('compactTab');
   });
+});
+
+it('does not submit validation started before a write freeze', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const validate = vi.fn(() => pending.promise);
+  const request = vi.fn(async (path: string, _init?: RequestInit) =>
+    path.endsWith('/models')
+      ? { models: [{ id: 'current', name: 'Current', enabled: true, reasoningEfforts: ['high'] }] }
+      : { configuration: { enabled: true, modelId: 'current', reasoningEffort: 'high' } }
+  );
+  const props = reactive({ request, writable: true });
+  const view = renderComponent(UnitCompactSettings, props, {}, { validate });
+  try {
+    await flushComponent();
+    const save = view.findAll('MarButton').find((node) => node.props.type === 'primary')!;
+    const first = trigger(save, 'onClick');
+    const second = trigger(save, 'onClick');
+    props.writable = false;
+    await flushComponent();
+    props.writable = true;
+    await flushComponent();
+    pending.resolve(true);
+    await Promise.all([first, second]);
+    expect(validate).toHaveBeenCalledOnce();
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+    expect(view.findAll('MarForm')[0]?.props.disabled).toBe(false);
+  } finally {
+    pending.resolve(false);
+    view.unmount();
+  }
 });

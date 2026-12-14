@@ -43,6 +43,39 @@
   min-block-size: 32px;
 }
 
+/* Pair labels and controls across columns without centering a short field next to an error. */
+.mar-ui-form-grid {
+  display: grid;
+}
+
+.mar-ui-form-grid > .mar-ui-form-item:has(> .mar-ui-form-item__label) {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: auto 1fr;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mar-ui-form-grid > .mar-ui-form-item > .mar-ui-form-item__content {
+  align-self: start;
+  align-items: flex-start;
+}
+
+/* Leave room for the invalid control's outline inside a scrolling dialog. */
+.mar-ui-form--scroll-to-error {
+  padding-inline: 4px;
+}
+
+.mar-ui-form--scroll-to-error .mar-ui-form-item__error {
+  margin-block-start: 6px;
+}
+
+/* Use the existing field gap for blur feedback so the footer stays under the pointer. */
+.mar-ui-form--scroll-to-error
+  .mar-ui-form-item:has(> .mar-ui-form-item__content > .mar-ui-form-item__error) {
+  margin-block-end: 6px;
+}
+
 .mar-ui-form-item__required,
 .mar-ui-form-item__error {
   color: var(--mar-ui-control-color-danger);

@@ -617,7 +617,12 @@ onUnmounted(() => {
           : translate('generated.organizationUserManagementPage.editUser')
       "
       width="min(480px, calc(100vw - 32px))"
-      ><MarForm ref="userFormRef" :model="userForm" :rules="userRules" label-position="top"
+      ><MarForm
+        ref="userFormRef"
+        scroll-to-error
+        :model="userForm"
+        :rules="userRules"
+        label-position="top"
         ><MarFormItem
           :label="translate('generated.organizationUserManagementPage.username')"
           prop="username"

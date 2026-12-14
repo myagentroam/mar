@@ -15,12 +15,13 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
+import { createCatalogUpdateService } from '../../service/catalog-update-service.js';
+import { createCatalogDialogService } from '../../service/catalog-dialog-service.js';
 import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
-import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import {
   createSkillCenterService,
@@ -63,17 +64,25 @@ const detailsOpen = ref(false);
 const sourceSkillsState = ref<'idle' | 'loading' | 'settled'>('idle');
 let sourceReadRevision = 0;
 const catalogLoading = computed(() => pagination.loading.value && !pagination.loadingMore.value);
-const checkingSkillIds = ref<ReadonlySet<string>>(new Set());
 const upgradingSkillId = ref<string>();
 const sourceForm = ref<FormInstance>();
 const catalogForm = ref<FormInstance>();
 const editForm = ref<FormInstance>();
+const { saving, beforeClose, submit, confirm } = createCatalogDialogService(
+  () => props.writable,
+  () => service.loading.value
+);
 const pendingCandidate = ref<SkillCandidateCard>();
 const pendingFavorite = ref<(typeof service.favorites.value)[number]>();
 const skillDetails = ref<SkillDetails>();
-const updateChecks = ref<
-  Record<string, { readonly updateAvailable: boolean; readonly latestCommitSha: string }>
->({});
+const updates = createCatalogUpdateService(
+  pagination.items,
+  (skill) => skill.commitSha,
+  async (id) => {
+    const result = await service.checkUpdate(id);
+    return result.updateAvailable ? result.latestCommitSha : undefined;
+  }
+);
 const catalogQuery = pagination.keyword;
 const selectedCatalogCategory = pagination.category;
 const activeSkillTab = ref<'source' | 'catalog'>('source');
@@ -156,6 +165,7 @@ watch(
   service.selectedSourceId,
   () => {
     sourceReadRevision++;
+    service.query.value = '';
     sourceSkillsState.value = 'idle';
     catalogDialog.value = false;
     pendingCandidate.value = undefined;
@@ -201,11 +211,20 @@ function openSourceDialog(): void {
 }
 
 async function addSource(): Promise<void> {
-  if (!(await sourceForm.value?.validate().catch(() => false))) return;
-  await run(async () => {
-    await service.addSource({ name: sourceDraft.name.trim(), locator: sourceDraft.locator.trim() });
-    sourceDialog.value = false;
-  }, translate('generated.skillSourceManagementPage.skillSourceAdded'));
+  await submit(sourceForm, sourceDialog, async (close) => {
+    await run(async () => {
+      await mutateSource(() =>
+        service.addSource(
+          {
+            name: sourceDraft.name.trim(),
+            locator: sourceDraft.locator.trim()
+          },
+          undefined,
+          close
+        )
+      );
+    }, translate('generated.skillSourceManagementPage.skillSourceAdded'));
+  });
 }
 
 function openCatalogDialog(candidate: SkillCandidateCard): void {
@@ -265,21 +284,25 @@ function openEditDialog(skill: (typeof service.favorites.value)[number]): void {
 }
 
 async function savePresentation(): Promise<void> {
-  if (!(await editForm.value?.validate().catch(() => false)) || pendingFavorite.value === undefined)
-    return;
-  const tags = editDraft.tags.map((tag) => tag.trim());
-  await run(async () => {
-    await service.updatePresentation(pendingFavorite.value!.id, {
-      featured: editDraft.featured,
-      tags
-    });
-    editDialog.value = false;
-  }, translate('generated.skillSourceManagementPage.skillInformationUpdated'));
+  const entry = pendingFavorite.value;
+  if (!entry?.manageable) return;
+  await submit(editForm, editDialog, async (close) => {
+    if (entry !== pendingFavorite.value) return;
+    await run(async () => {
+      await service.updatePresentation(
+        entry.id,
+        {
+          featured: editDraft.featured,
+          tags: editDraft.tags.map((tag) => tag.trim())
+        },
+        close
+      );
+    }, translate('generated.skillSourceManagementPage.skillInformationUpdated'));
+  });
 }
 
 async function selectSource(sourceId: string): Promise<void> {
   service.selectedSourceId.value = sourceId;
-  service.query.value = '';
   await run(loadSourceSkills);
 }
 
@@ -316,24 +339,27 @@ async function mutateSource(operation: () => Promise<void>): Promise<void> {
 
 async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      source.enabled
-        ? translate('generated.skillSourceManagementPage.confirmDisableSkillSource', {
-            value0: source.name
-          })
-        : translate('generated.skillSourceManagementPage.confirmEnableSkillSource', {
-            value0: source.name
-          }),
-      translate('generated.skillSourceManagementPage.updateSkillSourceStatus'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: source.enabled
-          ? translate('generated.skillSourceManagementPage.disable')
-          : translate('generated.skillSourceManagementPage.enable'),
-        cancelButtonText: translate('generated.skillSourceManagementPage.cancel2')
-      }
-    );
+    if (
+      !(await confirm(
+        source.enabled
+          ? translate('generated.skillSourceManagementPage.confirmDisableSkillSource', {
+              value0: source.name
+            })
+          : translate('generated.skillSourceManagementPage.confirmEnableSkillSource', {
+              value0: source.name
+            }),
+        translate('generated.skillSourceManagementPage.updateSkillSourceStatus'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonText: source.enabled
+            ? translate('generated.skillSourceManagementPage.disable')
+            : translate('generated.skillSourceManagementPage.enable'),
+          cancelButtonText: translate('generated.skillSourceManagementPage.cancel2')
+        }
+      ))
+    )
+      return;
   } catch (error) {
     if (isDialogCancellation(error)) return;
     showMessage(
@@ -355,40 +381,32 @@ async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void>
 async function addToCatalog(): Promise<void> {
   const candidate = pendingCandidate.value;
   const revision = sourceReadRevision;
-  if (!candidate || service.loading.value || !service.candidates.value.includes(candidate)) return;
-  if (
-    !(await catalogForm.value?.validate().catch(() => false)) ||
-    !catalogDialog.value ||
-    service.loading.value ||
-    revision !== sourceReadRevision ||
-    candidate !== pendingCandidate.value
-  )
-    return;
-  const tags = catalogDraft.tags.map((tag) => tag.trim());
-  await run(async () => {
-    await service.favorite(candidate, { featured: catalogDraft.featured, tags });
-    catalogDialog.value = false;
-  }, translate('generated.skillSourceManagementPage.skillAddedToTheCatalog'));
+  if (!candidate || !service.candidates.value.includes(candidate)) return;
+  await submit(catalogForm, catalogDialog, async (close) => {
+    if (revision !== sourceReadRevision || candidate !== pendingCandidate.value) return;
+    const tags = catalogDraft.tags.map((tag) => tag.trim());
+    await run(async () => {
+      await service.favorite(
+        candidate,
+        { featured: catalogDraft.featured, tags },
+        undefined,
+        close
+      );
+    }, translate('generated.skillSourceManagementPage.skillAddedToTheCatalog'));
+  });
 }
 
 async function checkSkillUpdate(skill: (typeof service.favorites.value)[number]): Promise<void> {
-  checkingSkillIds.value = new Set([...checkingSkillIds.value, skill.id]);
-  try {
-    await run(async () => {
-      const result = await service.checkUpdate(skill.id);
-      updateChecks.value = { ...updateChecks.value, [skill.id]: result };
-      showMessage(
-        result.updateAvailable
-          ? translate('generated.skillSourceManagementPage.updateAvailable')
-          : translate('generated.skillSourceManagementPage.alreadyUpToDate'),
-        'info'
-      );
-    });
-  } finally {
-    const remaining = new Set(checkingSkillIds.value);
-    remaining.delete(skill.id);
-    checkingSkillIds.value = remaining;
-  }
+  await run(async () => {
+    const available = await updates.check(skill);
+    if (available === undefined) return;
+    showMessage(
+      available
+        ? translate('generated.skillSourceManagementPage.updateAvailable')
+        : translate('generated.skillSourceManagementPage.alreadyUpToDate'),
+      'info'
+    );
+  });
 }
 
 async function upgradeSkill(skill: (typeof service.favorites.value)[number]): Promise<void> {
@@ -396,9 +414,7 @@ async function upgradeSkill(skill: (typeof service.favorites.value)[number]): Pr
   try {
     await run(async () => {
       await service.upgrade(skill.id);
-      const remaining = { ...updateChecks.value };
-      delete remaining[skill.id];
-      updateChecks.value = remaining;
+      updates.clear(skill.id);
     }, translate('generated.skillSourceManagementPage.catalogSkillUpdated'));
   } finally {
     upgradingSkillId.value = undefined;
@@ -411,16 +427,20 @@ function formatUpdatedAt(timestamp: number): string {
 
 async function removeSource(source: SkillSourceCard): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      translate('generated.skillSourceManagementPage.deleteSkillSource', { value0: source.name }),
-      translate('generated.skillSourceManagementPage.deleteSkillSource2'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('generated.skillSourceManagementPage.delete'),
-        cancelButtonText: translate('generated.skillSourceManagementPage.cancel')
-      }
-    );
+    if (
+      !(await confirm(
+        translate('generated.skillSourceManagementPage.deleteSkillSource', { value0: source.name }),
+        translate('generated.skillSourceManagementPage.deleteSkillSource2'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonType: 'danger',
+          confirmButtonText: translate('generated.skillSourceManagementPage.delete'),
+          cancelButtonText: translate('generated.skillSourceManagementPage.cancel')
+        }
+      ))
+    )
+      return;
   } catch (error) {
     if (isDialogCancellation(error)) return;
     showMessage(
@@ -441,18 +461,22 @@ async function removeSource(source: SkillSourceCard): Promise<void> {
 
 async function removeSkill(id: string, name: string): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      translate('generated.skillSourceManagementPage.removeFromTheSkillCatalogInstalledCopies', {
-        value0: name
-      }),
-      translate('generated.skillSourceManagementPage.removeSkill'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('generated.skillSourceManagementPage.remove'),
-        cancelButtonText: translate('generated.skillSourceManagementPage.cancel2')
-      }
-    );
+    if (
+      !(await confirm(
+        translate('generated.skillSourceManagementPage.removeFromTheSkillCatalogInstalledCopies', {
+          value0: name
+        }),
+        translate('generated.skillSourceManagementPage.removeSkill'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonType: 'danger',
+          confirmButtonText: translate('generated.skillSourceManagementPage.remove'),
+          cancelButtonText: translate('generated.skillSourceManagementPage.cancel2')
+        }
+      ))
+    )
+      return;
   } catch (error) {
     if (isDialogCancellation(error)) return;
     showMessage(
@@ -790,10 +814,10 @@ function scopeLabel(scope: string): string {
                     >{{ translate('generated.skillSourceManagementPage.edit') }}</MarButton
                   >
                   <MarButton
-                    v-if="!updateChecks[row.id]?.updateAvailable"
+                    v-if="!updates.latest(row)"
                     link
                     :icon="marIcon('refresh')"
-                    :loading="checkingSkillIds.has(row.id)"
+                    :loading="updates.checking(row)"
                     :disabled="!writable || !row.manageable || service.loading.value"
                     @click="checkSkillUpdate(row)"
                     >{{
@@ -808,7 +832,7 @@ function scopeLabel(scope: string): string {
                     :disabled="!writable || !row.manageable || service.loading.value"
                     @click="upgradeSkill(row)"
                     >{{ translate('generated.skillSourceManagementPage.updateTo') }}
-                    {{ updateChecks[row.id]!.latestCommitSha.slice(0, 8) }}</MarButton
+                    {{ updates.latest(row)?.slice(0, 8) }}</MarButton
                   >
                   <MarButton
                     link
@@ -848,11 +872,15 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="sourceDialog"
       v-model="sourceDialog"
+      :before-close="beforeClose"
+      :show-close="!saving"
       :title="translate('generated.skillSourceManagementPage.addSkillSource2')"
       width="min(520px, calc(100vw - 32px))"
     >
       <MarForm
         ref="sourceForm"
+        :disabled="saving || !writable"
+        scroll-to-error
         :model="{ ...sourceContext, ...sourceDraft }"
         :rules="{ ...ownershipRules, ...rules }"
         label-position="top"
@@ -888,12 +916,16 @@ function scopeLabel(scope: string): string {
         </slot>
       </MarForm>
       <template #footer
-        ><MarButton @click="sourceDialog = false">{{
+        ><MarButton :disabled="saving" @click="sourceDialog = false">{{
           translate('generated.skillSourceManagementPage.cancel3')
         }}</MarButton
-        ><MarButton type="primary" :loading="service.loading.value" @click="addSource">{{
-          translate('generated.skillSourceManagementPage.add')
-        }}</MarButton></template
+        ><MarButton
+          type="primary"
+          :loading="saving"
+          :disabled="!writable || service.loading.value"
+          @click="addSource"
+          >{{ translate('generated.skillSourceManagementPage.add') }}</MarButton
+        ></template
       >
     </MarDialog>
 
@@ -902,11 +934,15 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="catalogDialog"
       v-model="catalogDialog"
+      :before-close="beforeClose"
+      :show-close="!saving"
       :title="translate('generated.skillSourceManagementPage.addToCatalog2')"
       width="min(460px, calc(100vw - 32px))"
     >
       <MarForm
         ref="catalogForm"
+        :disabled="saving || !writable"
+        scroll-to-error
         :model="{ ...catalogContext, ...catalogDraft }"
         :rules="{ ...ownershipRules, ...rules }"
         label-position="top"
@@ -943,12 +979,16 @@ function scopeLabel(scope: string): string {
         </MarFormItem>
       </MarForm>
       <template #footer
-        ><MarButton @click="catalogDialog = false">{{
+        ><MarButton :disabled="saving" @click="catalogDialog = false">{{
           translate('generated.skillSourceManagementPage.cancel4')
         }}</MarButton
-        ><MarButton type="primary" :loading="service.loading.value" @click="addToCatalog">{{
-          translate('generated.skillSourceManagementPage.add2')
-        }}</MarButton></template
+        ><MarButton
+          type="primary"
+          :loading="saving"
+          :disabled="!writable || service.loading.value"
+          @click="addToCatalog"
+          >{{ translate('generated.skillSourceManagementPage.add2') }}</MarButton
+        ></template
       >
     </MarDialog>
 
@@ -957,11 +997,20 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editDialog"
       v-model="editDialog"
+      :before-close="beforeClose"
+      :show-close="!saving"
       :title="translate('generated.skillSourceManagementPage.editSkillInformation')"
       width="min(460px, calc(100vw - 32px))"
       destroy-on-close
     >
-      <MarForm ref="editForm" :model="editDraft" :rules="rules" label-position="top">
+      <MarForm
+        ref="editForm"
+        :disabled="saving || !writable"
+        scroll-to-error
+        :model="editDraft"
+        :rules="rules"
+        label-position="top"
+      >
         <MarFormItem :label="translate('generated.skillSourceManagementPage.featured3')">
           <MarSwitch v-model="editDraft.featured" />
         </MarFormItem>
@@ -984,12 +1033,16 @@ function scopeLabel(scope: string): string {
         </MarFormItem>
       </MarForm>
       <template #footer>
-        <MarButton @click="editDialog = false">{{
+        <MarButton :disabled="saving" @click="editDialog = false">{{
           translate('generated.skillSourceManagementPage.cancel5')
         }}</MarButton>
-        <MarButton type="primary" :loading="service.loading.value" @click="savePresentation">{{
-          translate('generated.skillSourceManagementPage.save')
-        }}</MarButton>
+        <MarButton
+          type="primary"
+          :loading="saving"
+          :disabled="!writable || service.loading.value"
+          @click="savePresentation"
+          >{{ translate('generated.skillSourceManagementPage.save') }}</MarButton
+        >
       </template>
     </MarDialog>
     <SkillDetailsDialog v-model="detailsOpen" :details="skillDetails" />

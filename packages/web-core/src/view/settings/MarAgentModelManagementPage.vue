@@ -1928,6 +1928,7 @@ onBeforeUnmount(() => {
     >
       <MarForm
         ref="formRef"
+        scroll-to-error
         :model="modelFormModel"
         :disabled="saving || !writable"
         :rules="{ ...modelOwnershipRules, ...rules }"
@@ -1937,7 +1938,7 @@ onBeforeUnmount(() => {
         <p v-if="duplicatingId" class="mar-form-hint">
           {{ translate('marAgentModels.duplicateHint') }}
         </p>
-        <div class="model-grid">
+        <div class="model-grid mar-ui-form-grid">
           <MarFormItem :label="translate('marAgentModels.name')" prop="name">
             <MarInput v-model="draft.name" />
           </MarFormItem>
@@ -2017,7 +2018,7 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.model')" prop="modelId">
           <MarInput v-model="draft.modelId" maxlength="256" />
         </MarFormItem>
-        <div class="model-grid">
+        <div class="model-grid mar-ui-form-grid">
           <MarFormItem :label="translate('marAgentModels.context')">
             <MarInputNumber
               v-model="draft.contextWindowTokens"
@@ -2293,6 +2294,7 @@ onBeforeUnmount(() => {
     >
       <MarForm
         ref="credentialFormRef"
+        scroll-to-error
         :model="{ ...credentialContext, ...credentialDraft }"
         :rules="{ ...credentialOwnershipRules, ...credentialRules }"
         label-position="top"
@@ -2758,6 +2760,7 @@ onBeforeUnmount(() => {
       </p>
       <MarForm
         ref="catalogFormRef"
+        scroll-to-error
         :model="catalogContext ?? {}"
         :rules="catalogOwnershipRules"
         label-position="top"
@@ -2889,9 +2892,8 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .model-grid {
-  display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  column-gap: 16px;
 }
 .dialog-summary {
   margin: 0 0 16px;
