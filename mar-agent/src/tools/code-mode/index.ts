@@ -64,6 +64,8 @@ await tools.exec({command: cmd});
 
 Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
+- For light text processing, use JS split/match, filter/map, Set for deduplication and Map or reduce for grouped totals. Observe only the needed output.
+- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. exec streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
@@ -328,11 +330,14 @@ export class CodeModeTool {
       available.add(tool.name);
       if (isParameterlessTool(tool)) parameterlessTools.push(tool.name);
     }
-    const invoke = createToolCallScheduler<ToolCall, ToolExecutionResult>(
+    type Job = ToolCall & { onData?: ToolExecutionContext['onStreamData'] };
+    const invoke = createToolCallScheduler<Job, ToolExecutionResult>(
       context.codeMode!.tools,
-      async (call) => {
+      async ({ onData, ...call }) => {
         context.signal.throwIfAborted();
-        return context.codeMode!.invoke(call, context.signal);
+        return onData
+          ? context.codeMode!.invoke(call, context.signal, onData)
+          : context.codeMode!.invoke(call, context.signal);
       }
     );
     const child = await this.executor.spawn({
@@ -429,19 +434,43 @@ export class CodeModeTool {
       });
     };
     context.signal.addEventListener('abort', abort, { once: true });
-    const write = async (message: unknown) => {
+    // A producer must never wait for guest consumption while holding a scheduler barrier.
+    // Bound both queued bytes and small frames across all streams; never drop data silently.
+    const streams = new Set<number>();
+    let streamBytes = 0;
+    let streamFrames = 0;
+    const write = (message: unknown, stream = false) => {
       context.signal.throwIfAborted();
       const frame = JSON.stringify(message) + '\n';
       const bytes = Buffer.byteLength(frame);
+      if (stream) {
+        streamBytes += bytes;
+        if (++streamFrames > limits.codeMaxStreamFrames || streamBytes > limits.codeMaxStreamBytes)
+          throw new AgentError(
+            'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+            'Code Mode exceeded its tool stream limit.'
+          );
+      }
       transportBytes += bytes;
       if (bytes > limits.codeMaxFrameBytes || transportBytes > limits.codeMaxTransportBytes)
         throw new AgentError(
           'MAR_AGENT_TOOL_OUTPUT_LIMIT',
           'Code Mode exceeded its message transfer limit.'
         );
-      await new Promise<void>((resolve, reject) => {
+      return new Promise<void>((resolve, reject) => {
         child.stdin.write(frame, (error) => (error ? reject(error) : resolve()));
       });
+    };
+    const publish = (id: number, data: unknown) => {
+      if (!streams.has(id) || context.signal.aborted) return;
+      if (data === undefined)
+        return fail(new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Invalid tool stream data.'));
+      try {
+        void write({ kind: 'data', id, data }, true).catch(fail);
+      } catch (error) {
+        // Stop the producer's tap synchronously, even during a burst in the same tick.
+        fail(error);
+      }
     };
     const receive = (frame: Record<string, unknown>) => {
       if (complete)
@@ -566,6 +595,8 @@ export class CodeModeTool {
             : undefined,
           displayObservation
         );
+      } else if (frame.kind === 'stream.close' && Number.isSafeInteger(frame.id)) {
+        streams.delete(frame.id as number);
       } else if (frame.kind === 'yield') {
         output?.yield();
       } else if (
@@ -595,11 +626,13 @@ export class CodeModeTool {
                 'MAR_AGENT_TOOL_NOT_AVAILABLE',
                 'The requested nested tool is unavailable.'
               );
+            if (frame.stream === true) streams.add(id);
             const rawOutput = await invoke({
               name: frame.name as string,
               arguments: frame.arguments,
-              callId: source.callId
-            });
+              callId: source.callId,
+              ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
+            }).finally(() => streams.delete(id));
             const { resultExtensions, ...output } = rawOutput;
             toolResults.set(operationId, { source, outcome: 'completed', result: output });
             recordCall({

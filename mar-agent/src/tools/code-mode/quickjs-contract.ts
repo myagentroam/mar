@@ -25,7 +25,10 @@ export interface QuickJSEngine {
       stateTotalBytes: number;
       sleepMs: number;
     };
-    onToolCall(call: ToolCall): Promise<ProgrammaticToolResult>;
+    onToolCall(
+      call: ToolCall,
+      stream?: { push(data: unknown): void; close?: () => void }
+    ): Promise<ProgrammaticToolResult>;
     onObserve(
       value:
         | { type: 'tool_result'; operationId: string }

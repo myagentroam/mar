@@ -39,6 +39,8 @@ export interface ToolExecutionContext {
   mode: ExecutionMode;
   signal: AbortSignal;
   waitInterrupt?: import('./wait.js').ToolWaitInterrupt | undefined;
+  /** Emit a guest-visible JSON value for this invocation only, never a UI preview. */
+  onStreamData?: (data: unknown) => void;
   /** Live-only process output; does not consume the eventual tool result. */
   onOutput?: (output: ExecOutputSnapshot) => Promise<void>;
   /** Publish owner-confirmed source metadata before waiting, without consuming output. */
@@ -59,7 +61,11 @@ export interface ToolExecutionContext {
     commitState?(
       mutations: readonly CodeModeStateMutation[]
     ): Promise<readonly CodeModeStateEntry[]>;
-    invoke(call: ToolCall, signal: AbortSignal): Promise<ToolExecutionResult>;
+    invoke(
+      call: ToolCall,
+      signal: AbortSignal,
+      onData?: ToolExecutionContext['onStreamData']
+    ): Promise<ToolExecutionResult>;
   };
 }
 export interface McpToolCatalogContext extends Pick<

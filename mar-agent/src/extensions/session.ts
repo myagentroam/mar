@@ -1,5 +1,5 @@
 import { AgentError } from '../error.js';
-import type { ToolCall, ToolExecutionResult } from '../tools/contracts.js';
+import type { ToolCall, ToolExecutionContext, ToolExecutionResult } from '../tools/contracts.js';
 import type { ExtensionToolRuntime } from './tool-runtime.js';
 import type {
   ExtensionDomainFacts,
@@ -328,9 +328,10 @@ export class ExtensionSession {
     call: ToolCall,
     context: ExtensionOperationContext,
     snapshot?: ReadonlyMap<string, ExtensionToolBinding>,
-    admitEarlyHandler?: (eligible: boolean) => Promise<void>
+    admitEarlyHandler?: (eligible: boolean) => Promise<void>,
+    onData?: ToolExecutionContext['onStreamData']
   ): Promise<ToolExecutionResult> {
-    return this.#toolDomain.invoke(call, context, snapshot, admitEarlyHandler);
+    return this.#toolDomain.invoke(call, context, snapshot, admitEarlyHandler, onData);
   }
 
   async modelEvent(

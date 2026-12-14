@@ -4,7 +4,12 @@ import { AgentError } from '../error.js';
 import type { ExtensionOperationContext } from '../extensions/operation.js';
 import type { ExtensionToolBinding, ExtensionToolReferenceIndex } from '../extensions/tools.js';
 import { toolCallers } from '../tools/callers.js';
-import type { ClientToolDefinition, McpToolCatalog, ToolCall } from '../tools/contracts.js';
+import type {
+  ClientToolDefinition,
+  McpToolCatalog,
+  ToolCall,
+  ToolExecutionContext
+} from '../tools/contracts.js';
 import { createRoundToolRuntimeContext, type RoundToolScope } from '../tools/execution.js';
 import type { ToolRuntimeContext } from '../tools/runtime-context.js';
 import { executeCapturedTool } from '../tools/runtime.js';
@@ -63,7 +68,11 @@ export class ExecutionToolSources {
               );
             return true;
           },
-          invoke: async (input: ToolCall, call: ExtensionOperationContext) => {
+          invoke: async (
+            input: ToolCall,
+            call: ExtensionOperationContext,
+            onData?: ToolExecutionContext['onStreamData']
+          ) => {
             const context = this.#context(call);
             if (!context) throw unavailable();
             const frame = this.#currentFrame();
@@ -78,18 +87,23 @@ export class ExecutionToolSources {
                 )));
             if (!actual || !this.#context(call)) throw unavailable();
             call.signal.throwIfAborted();
-            return executeCapturedTool(kind, input, {
-              ...actual,
-              signal: call.signal,
-              ...(mcp === undefined
-                ? {}
-                : {
-                    expectedMcpTool: {
-                      sourceIdentity: mcp.sourceIdentity,
-                      definitionRevision: mcp.definitionRevision
-                    }
-                  })
-            });
+            return executeCapturedTool(
+              kind,
+              input,
+              {
+                ...actual,
+                signal: call.signal,
+                ...(mcp === undefined
+                  ? {}
+                  : {
+                      expectedMcpTool: {
+                        sourceIdentity: mcp.sourceIdentity,
+                        definitionRevision: mcp.definitionRevision
+                      }
+                    })
+              },
+              onData
+            );
           }
         });
       }),

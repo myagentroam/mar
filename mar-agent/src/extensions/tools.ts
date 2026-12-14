@@ -6,6 +6,7 @@ import type {
   ClientToolDefinition,
   McpCatalogTool,
   ToolCall,
+  ToolExecutionContext,
   ToolExecutionResult
 } from '../tools/contracts.js';
 import { fromJSONSchema } from 'zod';
@@ -66,7 +67,11 @@ export interface ExtensionToolBinding extends ExtensionToolRef {
   readonly mcp?: McpCatalogTool;
   registered?(): boolean;
   available?(context: ExtensionOperationContext): boolean;
-  invoke(call: ToolCall, context: ExtensionOperationContext): Promise<ToolExecutionResult>;
+  invoke(
+    call: ToolCall,
+    context: ExtensionOperationContext,
+    onData?: ToolExecutionContext['onStreamData']
+  ): Promise<ToolExecutionResult>;
 }
 
 export interface ExtensionToolsApi {

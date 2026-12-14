@@ -90,7 +90,8 @@ export interface ToolRuntimeContext {
   invokeTool?: (
     call: import('./contracts.js').ToolCall,
     context: ToolRuntimeContext,
-    caller: import('./contracts.js').ToolCaller
+    caller: import('./contracts.js').ToolCaller,
+    onData?: ToolExecutionContext['onStreamData']
   ) => Promise<import('./contracts.js').ToolExecutionResult>;
   emit(event: ToolRuntimeEvent): Promise<void>;
 }

@@ -62,6 +62,8 @@ interface ManagedProcess {
   terminate?: Promise<void>;
   waiters: Set<() => void>;
   supersedePoll?: () => void;
+  /** Only the initial exec wait owns this tap. Polls, UI tails and replay are independent. */
+  streamData?: (data: unknown) => void;
   outputSubscription?: {
     onChunk: (channel: 'stdout' | 'stderr', chunk: Buffer) => void;
     stop: () => void;
@@ -116,7 +118,8 @@ export class ExecTool {
     owner?: NonNullable<import('./local-process-executor.js').LocalProcessSpawnRequest['owner']>,
     waitInterrupt?: ToolWaitInterrupt,
     onOutput?: (output: ExecOutputSnapshot) => Promise<void>,
-    onExecutionSource?: (source: ExecutionSource) => Promise<void> | void
+    onExecutionSource?: (source: ExecutionSource) => Promise<void> | void,
+    onStreamData?: (data: unknown) => void
   ): Promise<ExecResult> {
     if (signal?.aborted) throw executionAbortReason(signal);
     const input = parseExecInput(arguments_);
@@ -198,7 +201,8 @@ export class ExecTool {
         };
       },
       owner?.sessionId,
-      false
+      false,
+      onStreamData
     );
     if (input.timeoutMs !== undefined && !managed.finalized) {
       managed.timer = setTimeout(
@@ -267,6 +271,7 @@ export class ExecTool {
         )
       };
     } finally {
+      if (kind === 'initial') delete managed.streamData;
       managed.resultWaiters--;
       this.#settleShellProcess(id, managed);
     }
@@ -274,7 +279,8 @@ export class ExecTool {
   async #startManaged(
     request: () => Promise<LocalProcessSpawnRequest & { displayCwd?: string }>,
     ownerSessionId: string | undefined,
-    native: boolean
+    native: boolean,
+    streamData?: (data: unknown) => void
   ): Promise<{ id: string; managed: ManagedProcess }> {
     if (this.#processes.size + this.#startingProcesses.size >= this.maxProcesses)
       throw new AgentError(
@@ -311,6 +317,7 @@ export class ExecTool {
       const managed: ManagedProcess = {
         child,
         native,
+        ...(streamData ? { streamData } : {}),
         ...(ownerSessionId === undefined ? {} : { ownerSessionId }),
         command: input.command,
         cwd: displayCwd ?? input.cwd,
@@ -354,7 +361,7 @@ export class ExecTool {
             if (managed.finalized) return;
             const decoded = Buffer.from(managed[name].decoder.write(chunk));
             appendDisplay(managed[name === 'stdout' ? 'stdoutDisplay' : 'stderrDisplay'], decoded);
-            managed.outputSubscription?.onChunk(name, decoded);
+            publishChunk(managed, name, decoded);
             appendOutput(managed[name], decoded, this.maxOutputBytes, chunk.length);
             appendOutput(
               managed[name === 'stdout' ? 'stdoutHistory' : 'stderrHistory'],
@@ -402,7 +409,7 @@ export class ExecTool {
         } else {
           const message = Buffer.from(error.message);
           appendDisplay(managed.stderrDisplay, message);
-          managed.outputSubscription?.onChunk('stderr', message);
+          publishChunk(managed, 'stderr', message);
           appendOutput(managed.stderr, message, this.maxOutputBytes);
           appendOutput(managed.stderrHistory, message, this.maxOutputBytes);
           notifyProcessChange(managed);
@@ -774,8 +781,8 @@ function finalizeManagedProcess(
   const stderrEnd = Buffer.from(managed.stderr.decoder.end());
   appendDisplay(managed.stdoutDisplay, stdoutEnd);
   appendDisplay(managed.stderrDisplay, stderrEnd);
-  managed.outputSubscription?.onChunk('stdout', stdoutEnd);
-  managed.outputSubscription?.onChunk('stderr', stderrEnd);
+  publishChunk(managed, 'stdout', stdoutEnd);
+  publishChunk(managed, 'stderr', stderrEnd);
   appendOutput(managed.stdout, stdoutEnd, maximumOutputBytes);
   appendOutput(managed.stderr, stderrEnd, maximumOutputBytes);
   appendOutput(managed.stdoutHistory, stdoutEnd, maximumOutputBytes);
@@ -917,6 +924,11 @@ async function waitForProcessCompletion(
   } finally {
     stopOutput?.();
   }
+}
+
+function publishChunk(managed: ManagedProcess, channel: 'stdout' | 'stderr', chunk: Buffer) {
+  if (chunk.length) managed.streamData?.({ channel, text: chunk.toString('utf8') });
+  managed.outputSubscription?.onChunk(channel, chunk);
 }
 
 /** Replace the process's live subscriber and coalesce chunks without blocking the process. */

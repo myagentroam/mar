@@ -3,6 +3,7 @@ import { AgentError } from '../error.js';
 import { randomUUID } from 'node:crypto';
 import { AGENT_TOOL_HANDLERS, BUILTIN_TOOL_DEFINITIONS } from './registry.js';
 import { normalizeToolInput } from './input.js';
+import type { ToolExecutionContext } from './contracts.js';
 import type { ToolRuntimeContext } from './runtime-context.js';
 import { liveOutputTruncation, validateToolResult } from './output-projection.js';
 import { withToolResultExtensions } from './result-extensions.js';
@@ -13,18 +14,20 @@ export async function executeRegisteredTool(
   arguments_: unknown,
   callId: string,
   context: ToolRuntimeContext,
-  caller: import('./contracts.js').ToolCaller = 'direct'
+  caller: import('./contracts.js').ToolCaller = 'direct',
+  onData?: ToolExecutionContext['onStreamData']
 ) {
   return withToolResultExtensions(context.writeToolResultResource, async () => {
     if (context.invokeTool)
       return validateToolResult(
-        await context.invokeTool({ name, arguments: arguments_, callId }, context, caller)
+        await context.invokeTool({ name, arguments: arguments_, callId }, context, caller, onData)
       );
     return validateToolResult(
       await executeCapturedTool(
         AGENT_TOOL_HANDLERS.has(name) ? 'builtin' : name.startsWith('mcp__') ? 'mcp' : 'host',
         { name, arguments: arguments_, callId },
-        context
+        context,
+        onData
       )
     );
   });
@@ -34,7 +37,8 @@ export async function executeRegisteredTool(
 export async function executeCapturedTool(
   kind: 'builtin' | 'host' | 'mcp',
   call: import('./contracts.js').ToolCall,
-  context: ToolRuntimeContext
+  context: ToolRuntimeContext,
+  onStreamData?: ToolExecutionContext['onStreamData']
 ): Promise<import('./contracts.js').ToolExecutionResult> {
   const definition =
     kind === 'builtin'
@@ -84,6 +88,7 @@ export async function executeCapturedTool(
       (skill) => skill.source !== 'host' && skill.catalog?.loader === name
     );
   return context.host.executeTool(call, {
+    ...(onStreamData ? { onStreamData } : {}),
     ...(canLoad ? { loadSkill: (key: string) => deliverSkill(context, key, name) } : {}),
     mode: context.mode,
     signal: context.signal,

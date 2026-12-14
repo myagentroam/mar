@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { AgentError } from '../error.js';
-import type { ToolCall, ToolExecutionResult } from '../tools/contracts.js';
+import type { ToolCall, ToolExecutionContext, ToolExecutionResult } from '../tools/contracts.js';
 import type { ExtensionHooks } from './hooks.js';
 import type {
   ExtensionOperationContext,
@@ -57,7 +57,11 @@ export class ExtensionSessionTools {
     (binding, stage) =>
       Object.freeze({
         ...binding,
-        invoke: (input: ToolCall, call: ExtensionOperationContext) =>
+        invoke: (
+          input: ToolCall,
+          call: ExtensionOperationContext,
+          onData?: ToolExecutionContext['onStreamData']
+        ) =>
           this.toolAttempt(
             input,
             call,
@@ -67,7 +71,7 @@ export class ExtensionSessionTools {
               this.toolRuntime.currentPermissions(call)?.assertDispatch();
               const invoke = () => {
                 this.assertToolAvailable(binding, call);
-                return binding.invoke(input, call);
+                return binding.invoke(input, call, onData);
               };
               const schedule = this.toolFrame?.schedule ?? this.scheduleTool;
               return binding.definition.name === 'code_exec' ||
@@ -204,7 +208,8 @@ export class ExtensionSessionTools {
     call: ToolCall,
     context: ExtensionOperationContext,
     snapshot = this.capture(context),
-    admitEarlyHandler?: (eligible: boolean) => Promise<void>
+    admitEarlyHandler?: (eligible: boolean) => Promise<void>,
+    onData?: ToolExecutionContext['onStreamData']
   ): Promise<ToolExecutionResult> {
     this.assertLive();
     const permissionPolicy = this.toolRuntime.currentPermissions(context);
@@ -241,7 +246,11 @@ export class ExtensionSessionTools {
     });
     return this.operations.continue(effective, () =>
       this.toolAttempt(call, effective, 'result', async () => {
-        if (admitEarlyHandler && this.hooks.hasInterceptors('tool.invoke', call))
+        // Sample interceptor ownership after approval, immediately before the hook snapshot.
+        // The tap travels only to this leaf, never through an ambient frame or a wrapper.
+        const intercepted =
+          (admitEarlyHandler || onData) && this.hooks.hasInterceptors('tool.invoke', call);
+        if (admitEarlyHandler && intercepted)
           throw new AgentError(
             'MAR_AGENT_TOOL_NOT_AVAILABLE',
             'Tool interception changed during early dispatch.'
@@ -285,7 +294,8 @@ export class ExtensionSessionTools {
                   ...effective,
                   permission: Object.freeze({ decision: 'approved' as const })
                 })
-              : effective
+              : effective,
+            intercepted || binding.source.kind === 'extension' ? undefined : onData
           );
         });
       })

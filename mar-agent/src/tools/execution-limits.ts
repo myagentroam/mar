@@ -28,6 +28,8 @@ export const TOOL_EXECUTION_LIMITS = Object.freeze({
   codeMaxFrameBytes: 33_554_432,
   codeMaxTransportBytes: 67_108_864,
   codeMaxCalls: 128,
+  codeMaxStreamBytes: 8_388_608,
+  codeMaxStreamFrames: 16_384,
   codeMaxConcurrentCells: 64,
   codeYieldGraceMs: 1_000,
   codeMaxOutputTokens: 10_000,

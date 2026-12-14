@@ -15,6 +15,10 @@ async function receive(line) {
     if (started) {
       const deferred = pending.get(frame.id);
       if (!deferred) return;
+      if (frame.kind === 'data') {
+        deferred.stream?.push(frame.data);
+        return;
+      }
       pending.delete(frame.id);
       if (frame.ok) deferred.resolve(frame.output);
       else
@@ -33,12 +37,14 @@ async function receive(line) {
       signal: controller.signal,
       onYield: () => send({ kind: 'yield' }),
       onObserve: (value) => send({ kind: 'observe', observation: value }),
-      onToolCall: (call) =>
+      onToolCall: (call, stream) =>
         new Promise((resolve, reject) => {
           const id = ++sequence;
-          pending.set(id, { resolve, reject });
+          pending.set(id, { resolve, reject, stream });
+          if (stream) stream.close = () => send({ kind: 'stream.close', id });
           send({
             kind: 'call',
+            ...(stream ? { stream: true } : {}),
             id,
             operationId: call.callId,
             name: call.name,
