@@ -243,8 +243,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 
 <template>
   <section class="theme-settings">
-    <h2>{{ t('customThemes.title') }}</h2>
-    <p class="summary">{{ t('customThemes.summary') }}</p>
+    <h2 class="mar-settings-page-title">{{ t('customThemes.title') }}</h2>
+    <p class="mar-settings-page-summary">{{ t('customThemes.summary') }}</p>
     <div class="actions">
       <MarButton icon="upload" @click="fileInput?.click()">{{
         t('customThemes.import')
@@ -427,12 +427,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
   container-type: inline-size;
   overflow: auto;
 }
-h2 {
-  font-size: var(--mar-font-size-title);
-  margin: 0 0 0.6rem;
-}
 h3 {
-  font-size: var(--mar-font-size-title);
+  font-size: var(--mar-font-size-body);
+  line-height: 1.5;
   margin: 0;
 }
 .summary {
@@ -456,7 +453,10 @@ h3 {
   gap: 0.5rem;
 }
 .actions {
-  margin-bottom: 1rem;
+  margin-bottom: 12px;
+}
+.theme-settings > .actions {
+  margin-top: 12px;
 }
 .actions :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;
@@ -466,8 +466,8 @@ h3 {
 }
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 8px;
   max-height: 19rem;
   overflow: auto;
   margin: 0;
@@ -475,23 +475,28 @@ h3 {
   list-style: none;
 }
 .theme-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   min-width: 0;
   border: 1px solid var(--mar-border-default);
-  border-radius: 6px;
+  border-radius: var(--mar-radius-control);
   background: var(--mar-bg-panel);
 }
 .theme-option.selected {
   background: var(--mar-fill-selection);
 }
 .theme-choice {
+  align-self: stretch;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  align-content: center;
+  gap: 6px;
   width: 100%;
-  padding: 0.75rem;
+  padding: 10px 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: inherit;
   text-align: left;
   font: inherit;
   color: var(--mar-text-primary);
@@ -510,11 +515,11 @@ h3 {
 .theme-swatches {
   display: flex;
   flex-basis: 100%;
-  gap: 0.25rem;
+  gap: 4px;
 }
 .theme-swatches > span {
-  width: 1.5rem;
-  height: 0.75rem;
+  width: 1.25rem;
+  height: 0.625rem;
   border: 1px solid var(--mar-border-subtle);
   border-radius: 3px;
 }
@@ -522,20 +527,20 @@ h3 {
   overflow-wrap: anywhere;
 }
 .theme-meta {
-  font-size: var(--mar-font-size-body);
+  font-size: var(--mar-font-size-detail);
   color: var(--mar-text-secondary);
 }
 .theme-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 0.5rem 0.5rem 0.75rem;
+  gap: 8px;
+  padding-inline-end: 8px;
 }
 .theme-option.active .theme-apply:disabled {
   color: var(--mar-color-success-text);
 }
 .editor-heading {
-  margin: 1.25rem 0 0.75rem;
+  margin: 12px 0 8px;
 }
 .editor-layout {
   display: grid;

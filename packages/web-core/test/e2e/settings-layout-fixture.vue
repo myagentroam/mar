@@ -25,6 +25,7 @@ navigation.start();
 const { settingsSection, mobileViewport, sidebarCollapsed, mobileSidebarOpen } = navigation;
 const settingsItems = computed(() => [
   { id: 'account' as const, label: translate('navigation.account') },
+  { id: 'api-keys' as const, label: translate('marAgentModels.keyTitle') },
   { id: 'usage' as const, label: translate('usageStatistics.title') },
   { id: 'appearance' as const, label: translate('settings.appearance') },
   { id: 'custom-themes' as const, label: translate('customThemes.title') },
@@ -50,6 +51,7 @@ const browserSettingsHttp = createWorkbenchHttpService({
 });
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (path === '/api/auth/preferences/browser-use') return { enabled: true } as T;
+  if (path === '/api/user-api-keys') return { keys: [] } as T;
   if (
     path === '/api/notifications/preferences' ||
     path === '/api/auth/preferences/browser-settings' ||

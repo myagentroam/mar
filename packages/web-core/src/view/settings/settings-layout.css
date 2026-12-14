@@ -9,7 +9,7 @@
 
 .mar-settings-grouped-page {
   display: grid;
-  gap: 0.65rem;
+  gap: 12px;
   padding: var(--mar-settings-page-padding);
 }
 
@@ -19,7 +19,7 @@
 }
 
 .mar-settings-grouped-page > section + section {
-  padding-block-start: 0.65rem;
+  padding-block-start: 12px;
   border-block-start: 1px solid var(--mar-border-subtle);
 }
 
@@ -31,10 +31,10 @@
 }
 
 .mar-settings-group-help {
-  margin: 0.35rem 0 0;
+  margin: 6px 0 0;
   color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
+  font-size: var(--mar-font-size-detail);
+  line-height: 1.6;
   overflow-wrap: break-word;
 }
 
@@ -43,7 +43,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);
   align-items: center;
   gap: 1rem;
-  padding-block: 0.875rem;
+  padding-block: 12px;
   border-block-end: 1px solid var(--mar-border-subtle);
 }
 
@@ -55,6 +55,17 @@
 
 .settings-content .mar-settings-option-row > .mar-ui-select {
   inline-size: 100%;
+}
+
+.settings-content .mar-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-content .mar-settings-actions > .mar-ui-button + .mar-ui-button {
+  margin-inline-start: 0;
 }
 
 @media (max-width: 767px) {

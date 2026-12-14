@@ -109,8 +109,8 @@ async function save(): Promise<void> {
     if (generation !== editorGeneration.value) return;
     await props.refresh();
     if (generation !== editorGeneration.value) return;
-    showMessage(translate('quickPrompts.saved'), 'success');
     close();
+    showMessage(translate('quickPrompts.saved'), 'success');
   } catch (error) {
     if (generation === editorGeneration.value)
       showMessage(
@@ -153,12 +153,10 @@ async function remove(prompt: QuickPrompt): Promise<void> {
   >
     <div class="quick-prompts-content">
       <header>
-        <div>
-          <h2>{{ translate('quickPrompts.title') }}</h2>
-          <p>{{ translate('quickPrompts.summary') }}</p>
-        </div>
+        <h2 class="mar-settings-page-title">{{ translate('quickPrompts.title') }}</h2>
+        <p class="mar-settings-page-summary">{{ translate('quickPrompts.summary') }}</p>
       </header>
-      <div class="prompt-list-toolbar">
+      <div class="prompt-list-toolbar mar-settings-actions">
         <MarButton :icon="marIcon('plus')" type="primary" :disabled="loading" @click="openCreate">
           {{ translate('quickPrompts.add') }}
         </MarButton>
@@ -186,7 +184,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
             <code>#{{ prompt.phrase }}</code>
           </div>
           <p>{{ prompt.prompt }}</p>
-          <div class="prompt-actions">
+          <div class="prompt-actions mar-settings-actions">
             <MarButton :icon="marIcon('edit')" link :disabled="loading" @click="openEdit(prompt)">{{
               translate('quickPrompts.edit')
             }}</MarButton>
@@ -249,36 +247,12 @@ async function remove(prompt: QuickPrompt): Promise<void> {
   padding: var(--mar-settings-page-padding, 0.875rem 1rem);
 }
 
-.quick-prompts-content > header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.quick-prompts h2 {
-  margin: 0;
-  font-size: var(--mar-font-size-title);
-  line-height: 1.4;
-}
-
-.quick-prompts header p {
-  margin: 0.35rem 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
-}
-
 .prompt-status {
   padding-block: 0.5rem;
 }
 
 .prompt-list-toolbar {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  margin-bottom: 0.7rem;
+  margin-block: 12px;
 }
 
 .prompt-list {
@@ -288,16 +262,14 @@ async function remove(prompt: QuickPrompt): Promise<void> {
 .prompt-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem 1rem;
+  gap: 4px 12px;
   border-bottom: 1px solid var(--mar-border-subtle);
   padding: 0.75rem 0;
 }
 
-.prompt-heading,
-.prompt-actions {
+.prompt-heading {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
 }
 
 .prompt-heading code {
@@ -328,7 +300,6 @@ async function remove(prompt: QuickPrompt): Promise<void> {
   grid-column: 2;
   grid-row: 1;
   align-self: start;
-  gap: 0.625rem;
   white-space: nowrap;
 }
 
@@ -336,9 +307,5 @@ async function remove(prompt: QuickPrompt): Promise<void> {
   min-height: var(--mar-compact-control-size);
   padding-inline: 2px;
   font-size: var(--mar-font-size-body);
-}
-
-.prompt-actions :deep(.mar-ui-button + .mar-ui-button) {
-  margin-left: 0;
 }
 </style>

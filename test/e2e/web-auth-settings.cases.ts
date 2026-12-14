@@ -184,6 +184,7 @@ test('Enterprise account identity keeps OAuth unlinking without passing roles to
   await expect(page.locator('.settings-content')).not.toHaveAttribute('edition');
   const bindings = page.locator('.oauth-bindings');
   await expect(bindings.getByText('Company SSO')).toBeVisible();
+  await expect(page.locator('.account-actions')).toHaveCSS('border-top-width', '0px');
   await bindings.getByRole('button', { name: '解绑', exact: true }).click();
   await page
     .getByRole('dialog', { name: '解除 OAuth 绑定' })
@@ -536,13 +537,24 @@ test('Account security shows at most five redacted login sessions', async ({ pag
 
   await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
   await expect(page.locator('.settings-panel').first()).toHaveCSS('border-top-width', '0px');
-  await expect(page.locator('.settings-panel').first()).toHaveCSS('max-width', '960px');
-  await expect(page.locator('.account-summary')).toHaveCSS('font-size', '14px');
+  const settings = page.locator('.settings-content');
+  expect((await settings.locator('.settings-panel').boundingBox())!.width).toBeCloseTo(
+    await settings.evaluate((el) => el.clientWidth),
+    0
+  );
+  await expect(page.locator('.account-summary')).toHaveCSS(
+    'font-size',
+    await settings.evaluate((el) =>
+      getComputedStyle(el).getPropertyValue('--mar-font-size-body').trim()
+    )
+  );
   await expect(page.getByRole('heading', { name: '登录会话（1/5）' })).toBeVisible();
   await expect(page.getByText('当前设备')).toBeVisible();
   const userAgent = page.getByText('MyAgentRoam Test Browser');
   await expect(userAgent).toBeVisible();
-  await expect(userAgent).toHaveAttribute('title', 'MyAgentRoam Test Browser');
+  await expect(userAgent).not.toHaveAttribute('title');
+  await userAgent.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('MyAgentRoam Test Browser');
   await expect(page.getByText(/192\.0\.2\.8/)).toBeVisible();
   await expect(page.locator('.admin-sessions li')).toHaveCSS('display', 'grid');
   await expect(page.getByRole('button', { name: '注销' })).toHaveClass(/mar-ui-button--danger/);
@@ -551,6 +563,7 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   await expect(updatePassword).toBeEnabled();
   const logout = page.getByRole('button', { name: '退出登录' });
   await expect(logout).toHaveCSS('min-block-size', '26px');
+  await expect(page.locator('.admin-sessions')).toHaveCSS('border-bottom-width', '0px');
   await expect(page.locator('.account-actions')).toHaveCSS('border-top-width', '1px');
   await updatePassword.click();
   await expect(page.getByRole('dialog', { name: '修改密码' })).toBeVisible();
@@ -1255,7 +1268,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   await expect(newSessionButton.locator('[data-mar-icon]')).toHaveCount(1);
   await expect(newSessionButton).toHaveCSS('height', '30px');
   await expect(refreshSessionsButton).toHaveCSS('height', '30px');
-  await expect(refreshSessionsButton.locator('[data-mar-icon="search"]')).toBeVisible();
+  await expect(refreshSessionsButton.locator('[data-mar-icon="refresh"]')).toBeVisible();
   const selectedWorkspace = page.locator('.workspace-branches > li.selected');
   await expect(selectedWorkspace).toHaveCSS('box-shadow', 'none');
   await expect(selectedWorkspace).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

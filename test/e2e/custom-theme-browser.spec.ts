@@ -1002,7 +1002,8 @@ test('Appearance choices keep file mode, icon theme and language independent on 
 
 test('custom theme JSON flows through warnings, save, Appearance, reload, export, import and deletion', async ({
   page,
-  context
+  context,
+  browserName
 }, testInfo) => {
   const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
   const apiRequests: string[] = [];
@@ -1089,7 +1090,17 @@ test('custom theme JSON flows through warnings, save, Appearance, reload, export
   expect(await readFile((await download.path())!, 'utf8')).toBe(source);
   await grantClipboardPermissions(context);
   await page.getByRole('button', { name: 'Copy JSON', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+  if (browserName === 'webkit') {
+    // WebKit restricts programmatic clipboard reads. Check the actual paste instead.
+    const target = await page.evaluateHandle(() =>
+      document.body.appendChild(document.createElement('textarea'))
+    );
+    await target.press('ControlOrMeta+v');
+    await expect.poll(() => target.inputValue()).toBe(source);
+    await target.evaluate((element) => element.remove());
+  } else {
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+  }
   await page.locator('input[type=file]').setInputFiles({
     name: 'Ocean.json',
     mimeType: 'application/json',
