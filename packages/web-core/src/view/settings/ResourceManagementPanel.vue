@@ -19,7 +19,16 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
-import { computed, h, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue';
+import {
+  computed,
+  h,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+  type Component
+} from 'vue';
 import type { NodeSummary } from '../../model/node.js';
 import type { NodeUpgradeProgress } from '../../model/node-upgrade.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
@@ -77,7 +86,7 @@ const props = defineProps<{
     update: (transform: (row: Row) => Row) => void
   ) => Record<string, unknown>;
 }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{ changed: []; registrationOpen: [] }>();
 const hosting = createResourceHostingService<Row>(props.request, () => ({
   writable: props.writable
 }));
@@ -89,6 +98,9 @@ let detailsGeneration = 0;
 
 const details = shallowRef<Row>();
 const editing = shallowRef<Row>();
+const savingEdit = ref(false);
+let editGeneration = 0;
+const lifetime = new AbortController();
 const editName = ref('');
 const editFormRef = ref<FormInstance>();
 const registrationFormRef = ref<FormInstance>();
@@ -499,7 +511,7 @@ async function pushAllUpgrades(): Promise<void> {
     pushingAllUpgrades.value = false;
     return;
   }
-  if (!candidates.length) {
+  if (lifetime.signal.aborted || !candidates.length) {
     pushingAllUpgrades.value = false;
     return;
   }
@@ -511,6 +523,7 @@ async function pushAllUpgrades(): Promise<void> {
       translate('generated.resourceSharingPage.confirmPushAllUpgrades'),
       {
         icon: marIcon('warning'),
+        signal: lifetime.signal,
         type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.pushAllUpgrades'),
         cancelButtonText: translate('generated.resourceSharingPage.cancel')
@@ -524,6 +537,7 @@ async function pushAllUpgrades(): Promise<void> {
   const failures: string[] = [];
   const unconfirmed: string[] = [];
   try {
+    if (lifetime.signal.aborted || !props.writable) return;
     for (const row of candidates) {
       try {
         const result = (await requestUpgrade(row)) as { status?: string } | undefined;
@@ -533,7 +547,9 @@ async function pushAllUpgrades(): Promise<void> {
         failures.push(`${row.label}: ${errorMessage(error)}`);
       }
     }
+    if (lifetime.signal.aborted) return;
     await load();
+    if (lifetime.signal.aborted) return;
     if (details.value?.resourceType === 'NODE')
       details.value = resources.value.find((item) => item.key === details.value?.key);
     if (failures.length === 0 && unconfirmed.length === 0)
@@ -558,6 +574,7 @@ async function pushAllUpgrades(): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          signal: lifetime.signal,
           customClass: 'bulk-upgrade-result',
           confirmButtonText: translate('generated.resourceSharingPage.close2')
         }
@@ -575,6 +592,7 @@ async function pushAllUpgrades(): Promise<void> {
 }
 async function pushUpgrade(row: Row): Promise<void> {
   if (!canUpgrade(row) || row.upgradeAvailability === undefined) return;
+  const generation = detailsGeneration;
   try {
     await MarMessageBox.confirm(
       translate('generated.resourceSharingPage.upgradeToLimitedByTheLatestStable', {
@@ -583,11 +601,13 @@ async function pushUpgrade(row: Row): Promise<void> {
       translate('generated.resourceSharingPage.pushNodeUpgrade'),
       {
         icon: marIcon('warning'),
+        signal: lifetime.signal,
         type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.pushUpgrade'),
         cancelButtonText: translate('generated.resourceSharingPage.cancel')
       }
     );
+    if (!ownsDetails(generation, row) || !canUpgrade(row)) return;
     const result = (await requestUpgrade(row)) as { status?: string } | undefined;
     showMessage(
       result?.status === 'PENDING_CONFIRMATION'
@@ -599,7 +619,8 @@ async function pushUpgrade(row: Row): Promise<void> {
     if (details.value?.nodeId === row.nodeId)
       details.value = resources.value.find((item) => item.key === row.key);
   } catch (error) {
-    if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
+    if (!lifetime.signal.aborted && error !== 'cancel')
+      showMessage(errorMessage(error), 'error', error);
   }
 }
 async function cancelUpgrade(row: Row): Promise<void> {
@@ -622,6 +643,8 @@ async function cancelUpgrade(row: Row): Promise<void> {
   }
 }
 function openEdit(row: Row): void {
+  editGeneration++;
+  savingEdit.value = false;
   editing.value = row;
   editName.value = row.label;
   props.prepareEdit?.(row);
@@ -698,23 +721,31 @@ async function refreshNodeDetails(row = details.value): Promise<void> {
   }
 }
 async function saveEdit(): Promise<void> {
-  if (!editing.value) return;
-  if (!(await editFormRef.value?.validate().catch(() => false))) return;
   const row = editing.value;
-  const endpoint =
-    row.resourceType === 'NODE'
-      ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
-      : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`;
-  const resourceBody = props.resourceEditBody?.(row, editName.value) ?? {
-    displayName: editName.value.trim()
-  };
+  if (!row || !props.writable || savingEdit.value) return;
+  const generation = editGeneration;
+  const current = () =>
+    !lifetime.signal.aborted && generation === editGeneration && editing.value === row;
+  savingEdit.value = true;
   try {
+    if (!(await editFormRef.value?.validate().catch(() => false)) || !current() || !props.writable)
+      return;
+    const endpoint =
+      row.resourceType === 'NODE'
+        ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
+        : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`;
+    const resourceBody = props.resourceEditBody?.(row, editName.value) ?? {
+      displayName: editName.value.trim()
+    };
     await props.request(endpoint, { method: 'PATCH', body: JSON.stringify(resourceBody) });
-    editing.value = undefined;
+    if (lifetime.signal.aborted) return;
+    if (current()) editing.value = undefined;
     await load();
+    if (lifetime.signal.aborted) return;
     emit('changed');
     showMessage(translate('generated.resourceSharingPage.resourceUpdated'), 'success');
   } catch (error) {
+    if (lifetime.signal.aborted) return;
     showMessage(
       error instanceof Error
         ? errorMessage(error)
@@ -722,25 +753,33 @@ async function saveEdit(): Promise<void> {
       'error',
       error
     );
+  } finally {
+    if (generation === editGeneration) savingEdit.value = false;
   }
 }
 async function registerNode(): Promise<void> {
   if (creatingRegistrationToken.value || !props.writable) return;
   creatingRegistrationToken.value = true;
   try {
-    if (!(await registrationFormRef.value?.validate().catch(() => false))) return;
-    registrationToken.value = (
-      await props.request<{ token: string }>('/api/node-registration-tokens', {
-        method: 'POST',
-        body: JSON.stringify(
-          props.registrationBody?.(registrationName.value.trim()) ?? {
-            displayName: registrationName.value.trim()
-          }
-        )
-      })
-    ).token;
+    if (
+      !(await registrationFormRef.value?.validate().catch(() => false)) ||
+      lifetime.signal.aborted ||
+      !props.writable
+    )
+      return;
+    const { token } = await props.request<{ token: string }>('/api/node-registration-tokens', {
+      method: 'POST',
+      body: JSON.stringify(
+        props.registrationBody?.(registrationName.value.trim()) ?? {
+          displayName: registrationName.value.trim()
+        }
+      )
+    });
+    if (lifetime.signal.aborted) return;
+    registrationToken.value = token;
     registrationOpen.value = false;
   } catch (error) {
+    if (lifetime.signal.aborted) return;
     showMessage(
       error instanceof Error
         ? errorMessage(error)
@@ -753,6 +792,7 @@ async function registerNode(): Promise<void> {
   }
 }
 function openRegistration(): void {
+  emit('registrationOpen');
   registrationName.value = '';
   registrationToken.value = '';
   registrationOpen.value = true;
@@ -771,6 +811,7 @@ async function removeResource(row: Row): Promise<void> {
         : translate('generated.resourceSharingPage.unregisterWorkspace'),
       {
         icon: marIcon('warning'),
+        signal: lifetime.signal,
         type: 'warning',
         confirmButtonText: isNode
           ? translate('generated.resourceSharingPage.deleteNode2')
@@ -778,17 +819,20 @@ async function removeResource(row: Row): Promise<void> {
         cancelButtonText: translate('generated.resourceSharingPage.cancel2')
       }
     );
+    if (lifetime.signal.aborted || !props.writable) return;
     await props.request(
       isNode
         ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
         : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`,
       { method: 'DELETE' }
     );
-    closeDetails();
+    if (lifetime.signal.aborted) return;
+    if (details.value?.key === row.key) closeDetails();
     await load();
-    emit('changed');
+    if (!lifetime.signal.aborted) emit('changed');
   } catch (error) {
-    if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
+    if (!lifetime.signal.aborted && error !== 'cancel')
+      showMessage(errorMessage(error), 'error', error);
   }
 }
 async function showUsage(runner: RunnerUsageName): Promise<void> {
@@ -829,7 +873,8 @@ onMounted(() => {
   pagination.start();
   void load();
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  lifetime.abort();
   if (clockTimer !== undefined) clearInterval(clockTimer);
   closeDetails();
   pagination.dispose();
@@ -1006,6 +1051,7 @@ onUnmounted(() => {
       ><MarForm
         v-if="editing"
         ref="editFormRef"
+        :disabled="savingEdit || !writable"
         :model="{ name: editName }"
         :rules="editRules"
         label-position="top"
@@ -1033,7 +1079,7 @@ onUnmounted(() => {
         ><MarButton @click="editing = undefined">{{
           translate('generated.resourceSharingPage.cancel4')
         }}</MarButton
-        ><MarButton type="primary" :disabled="!writable" @click="saveEdit">{{
+        ><MarButton type="primary" :disabled="!writable" :loading="savingEdit" @click="saveEdit">{{
           translate('generated.resourceSharingPage.save')
         }}</MarButton></template
       ></MarDialog
@@ -1081,11 +1127,16 @@ onUnmounted(() => {
       :show-close="!creatingRegistrationToken"
       :close-on-click-modal="!creatingRegistrationToken"
       :close-on-press-escape="!creatingRegistrationToken"
+      :before-close="
+        (done) => {
+          if (!creatingRegistrationToken) done();
+        }
+      "
       ><MarForm
         ref="registrationFormRef"
         :model="{ name: registrationName }"
         :rules="registrationRules"
-        :disabled="creatingRegistrationToken"
+        :disabled="creatingRegistrationToken || !writable"
         label-position="top"
         ><MarFormItem :label="translate('generated.resourceSharingPage.nodeName4')" prop="name"
           ><MarInput

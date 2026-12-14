@@ -257,7 +257,13 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await form.getByRole('button', { name: text.create, exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
     await expect(form.getByRole('button', { name: text.create, exact: true })).toBeDisabled();
-    await expect(form.getByRole('button', { name: text.close, exact: true })).toBeDisabled();
+    await expect(
+      form.locator('footer').getByRole('button', { name: text.close, exact: true })
+    ).toBeDisabled();
+    await expect(
+      form.locator('header').getByRole('button', { name: text.close, exact: true })
+    ).toHaveCount(0);
+    await expect(form.getByRole('textbox', { name: text.name })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(form).toBeVisible();
     completeCreation!();
@@ -281,7 +287,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       path: testInfo.outputPath(`registration-receipt-${locale}.png`),
       animations: 'disabled'
     });
-    await receipt.getByRole('button', { name: text.close, exact: true }).click();
+    await receipt.locator('footer').getByRole('button', { name: text.close, exact: true }).click();
     await expect(receipt).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: text.work, exact: true }).click();
@@ -453,7 +459,7 @@ test('Administrators configure SMTP, view built-in templates, and test email thr
   await expect(
     viewer.frameLocator('iframe').getByText('Example notification message')
   ).toBeVisible();
-  await viewer.getByRole('button', { name: '关闭', exact: true }).click();
+  await viewer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await smtpDialog.locator('.smtp-toggle').getByRole('switch').click();
   await expect(smtpDialog.locator('.smtp-form__pair .mar-ui-input-number input')).toHaveCSS(
     'text-align',
@@ -497,7 +503,7 @@ test('Administrators configure SMTP, view built-in templates, and test email thr
   await dialog.getByRole('button', { name: '发送测试' }).click();
   await expect(dialog).toHaveCount(0);
   expect(tests).toEqual([{ email: 'admin@example.test', templateId: 'test-en-US' }]);
-  await reopenedViewer.getByRole('button', { name: '关闭', exact: true }).click();
+  await reopenedViewer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await smtpDialog.locator('.smtp-toggle').getByRole('switch').click();
   await smtpDialog.getByRole('button', { name: '保存' }).click();
   await expect(page.getByText('停用后将删除已保存的 SMTP 配置与密码')).toBeVisible();
@@ -523,8 +529,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             loadedMcp: '已加载 MCP',
             schedule: 'MAR 自动化',
             scheduleDescription: '查看、创建和更新当前会话的自动化。',
-            notification: 'MAR 邮件通知',
-            notificationDescription: '向指定邮箱发送通知邮件。',
+            notification: 'MAR 通知',
+            notificationDescription: '按已支持能力向发起账号推送，或向获授权邮箱发信。',
             injected: '执行时注入',
             loaded: '已加载',
             noDescription: '暂无描述'
@@ -536,8 +542,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             loadedMcp: 'Loaded MCP',
             schedule: 'MAR automations',
             scheduleDescription: 'View, create, and update automations for the current session.',
-            notification: 'MAR email notifications',
-            notificationDescription: 'Send notification emails to a specified recipient.',
+            notification: 'MAR notifications',
+            notificationDescription:
+              'Send Push to the initiating account or email to an authorized recipient, when supported.',
             injected: 'Injected during execution',
             loaded: 'Loaded',
             noDescription: 'No description'
@@ -556,23 +563,25 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     );
     let reportBuiltIns = true;
     let catalogVersion = '1.0.0';
-    await page.route('**/api/mcp-catalog', (route) =>
-      json(route, {
-        entries: [
-          {
-            id: 'browser',
-            sourceId: 'registry',
-            scope: 'PERSONAL',
-            serverName: 'browser',
-            displayName: 'Browser tools',
-            description: 'Browser automation tools',
-            version: catalogVersion,
-            featured: false,
-            tags: [],
-            runtime: { transport: 'STDIO' }
-          }
-        ]
-      })
+    await page.route(
+      (url) => url.pathname === '/api/mcp-catalog',
+      (route) =>
+        json(route, {
+          entries: [
+            {
+              id: 'browser',
+              sourceId: 'registry',
+              scope: 'PERSONAL',
+              serverName: 'browser',
+              displayName: 'Browser tools',
+              description: 'Browser automation tools',
+              version: catalogVersion,
+              featured: false,
+              tags: [],
+              runtime: { transport: 'STDIO' }
+            }
+          ]
+        })
     );
     await page.route(/\/api\/workspaces\/workspace-1\/mcps\?nodeId=node-1$/, (route) =>
       json(route, {
@@ -737,7 +746,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
       connected: true,
       upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.9.131' }
     },
-    ...Array.from({ length: 10 }, (_, index) => ({
+    ...Array.from({ length: 20 }, (_, index) => ({
       id: `current-${index}`,
       displayName: `当前版本-${index}`,
       connected: true,
@@ -756,20 +765,28 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
       upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.9.131' }
     }
   ];
-  await page.route('**/api/resources*', (route) =>
-    json(route, {
-      nodes: nodes.map(({ id, displayName }) => ({
-        id,
-        displayName,
-        ownership: { ownerType: 'PERSONAL', ownerUserId: id === 'node-c' ? 2 : 1 }
-      })),
-      workspaces: []
-    })
-  );
+  await page.route('**/api/resources*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const rows = nodes
+      .filter((node) => node.displayName.includes(query.get('keyword') ?? ''))
+      .map((node) => ({
+        ...node,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: node.id === 'node-c' ? 2 : 1 }
+      }));
+    if (!query.has('page')) return json(route, { nodes: rows, workspaces: [] });
+    return json(route, {
+      nodes: rows.slice(0, 20),
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: rows.length,
+      hasMore: rows.length > 20
+    });
+  });
   let upgradeable = true;
   let canManageNodeC = true;
   let pendingNodeA = false;
-  await page.route('**/api/nodes', (route) =>
+  await page.route(/\/api\/(?:management\/)?nodes$/u, (route) =>
     json(route, {
       nodes: nodes.map((node) => ({
         ...node,
@@ -806,6 +823,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page.getByRole('button', { name: '节点管理' }).click();
   const panel = page.locator('.resource-management-panel');
+  await expect(panel.getByRole('cell', { name: '可升级乙' })).toBeVisible();
   await expect(panel.getByRole('cell', { name: '可升级丙' })).toHaveCount(0);
   await panel.getByPlaceholder('请输入名称或 ID').fill('可升级甲');
   await expect(panel.getByRole('cell', { name: '可升级乙' })).toHaveCount(0);
@@ -828,7 +846,12 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   expect(pushed).toEqual(['node-a', 'node-b', 'node-c', 'node-a', 'node-b', 'node-c']);
   upgradeable = false;
   await panel.getByRole('button', { name: '刷新' }).click();
-  await expect(panel.getByRole('button', { name: '推送全部' })).toBeDisabled();
+  const noCandidates = page.waitForResponse((r) => /\/api\/(?:management\/)?nodes$/u.test(r.url()));
+  await panel.getByRole('button', { name: '推送全部' }).click();
+  await noCandidates;
+  await expect(panel.getByRole('button', { name: '推送全部' })).toBeEnabled();
+  await expect(confirmation).toHaveCount(0);
+  expect(pushed).toHaveLength(6);
   upgradeable = true;
   canManageNodeC = false;
   pendingNodeA = true;
@@ -1363,6 +1386,9 @@ test('Node environment secrets use compact metadata lists and reveal values only
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
   await mockPersonalResources(page);
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/resources?*', (route) =>
     json(route, {
       nodes: [
@@ -1409,9 +1435,9 @@ test('Node environment secrets use compact metadata lists and reveal values only
   await page.getByRole('cell', { name: '研发节点', exact: true }).click();
   const details = page.getByRole('dialog', { name: '节点详情' });
   const spacing = await details.evaluate((element) => {
-    const descriptions = element.querySelector('.mar-ui-descriptions')!.getBoundingClientRect();
+    const connectors = element.querySelector('.connector-overrides')!.getBoundingClientRect();
     const secrets = element.querySelector('.node-secret-manager')!.getBoundingClientRect();
-    return Math.round(secrets.top - descriptions.bottom);
+    return Math.round(secrets.top - connectors.bottom);
   });
   expect(spacing).toBeGreaterThanOrEqual(10);
   expect(spacing).toBeLessThanOrEqual(16);

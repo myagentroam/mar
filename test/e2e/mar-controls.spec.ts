@@ -811,6 +811,19 @@ test('MAR date and time do not commit an IME confirmation key', async ({ page })
   }
 });
 
+test('Audit calendar icon opens a keyboard-dismissible picker on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto(`${fixture.url}management-page.html?area=audit`);
+  const picker = page.locator('.audit-range-picker');
+  await picker.getByRole('button', { name: 'Calendar', exact: true }).click();
+  const calendar = picker.getByRole('dialog', { name: 'Calendar' });
+  await expect(calendar).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(calendar).toBeHidden();
+  await expect(picker.getByRole('textbox').first()).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.managementPageFixture.calls().length)).toBe(1);
+});
+
 test('Audit requests one complete range after keyboard selection and dismissal', async ({
   page
 }) => {

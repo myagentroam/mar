@@ -152,6 +152,12 @@ describe('Public resource management', () => {
         await flushComponent();
         expect(submit.props['loading']).toBe(true);
         expect(form.props['disabled']).toBe(true);
+        const close = vi.fn();
+        const guard = view.findAll('MarDialog')[0]!.props['before-close'] as (
+          done: () => void
+        ) => void;
+        guard(close);
+        expect(close).not.toHaveBeenCalled();
         expect(request).toHaveBeenCalledWith('/api/node-registration-tokens', {
           method: 'POST',
           body: JSON.stringify({ displayName: 'Fixture Node' })

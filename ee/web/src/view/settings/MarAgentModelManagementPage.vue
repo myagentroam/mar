@@ -113,7 +113,7 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
       <MarFormItem :label="translate('marAgentModels.modelOwnership')">
         <MarSelect
           v-model="modelOwnership.draft.ownerType"
-          :disabled="editing"
+          :disabled="editing ? true : undefined"
           :clear-icon="marIcon('clear-input')"
           :suffix-icon="marIcon('chevron-down')"
         >
@@ -135,7 +135,7 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
       >
         <MarCascader
           v-model="modelOwnership.draft.ownerOrganizationId"
-          :disabled="editing"
+          :disabled="editing ? true : undefined"
           filterable
           :options="modelOwnership.organizationOptions.value"
           :props="{ checkStrictly: true, emitPath: false }"

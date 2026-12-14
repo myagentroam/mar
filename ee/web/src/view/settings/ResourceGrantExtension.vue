@@ -5,6 +5,7 @@ import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarForm, MarFormItem, type FormRules, type FormInstance } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
@@ -12,7 +13,7 @@ import {
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
 import {
   organizationCascaderOptions,
@@ -38,6 +39,25 @@ interface Grant {
   targetOrganizationId?: number;
 }
 const selected = ref<EnterpriseResourceRow>();
+// Reopening even the same row starts a new draft. Only its own requests may update it.
+let opening: AbortController | undefined;
+const loading = ref(false);
+const creating = ref(false);
+const revoking = ref<string>();
+const busy = computed(() => loading.value || creating.value || revoking.value !== undefined);
+function closeShare() {
+  opening?.abort();
+  opening = undefined;
+  loading.value = false;
+  creating.value = false;
+  revoking.value = undefined;
+  selected.value = undefined;
+  grants.value = [];
+  targetType.value = 'ORGANIZATION';
+  targetUserId.value = undefined;
+  targetOrganizationId.value = undefined;
+}
+onBeforeUnmount(closeShare);
 const grants = ref<readonly Grant[]>([]);
 const targetType = ref<'USER' | 'ORGANIZATION'>('ORGANIZATION');
 const targetUserId = ref<number>();
@@ -48,7 +68,7 @@ const path = (id: number) => organizationDisplayLabel(props.organizations, id);
 const shareOpen = computed({
   get: () => selected.value !== undefined,
   set: (value) => {
-    if (!value) selected.value = undefined;
+    if (!value) closeShare();
   }
 });
 const grantRules = computed<FormRules>(() => ({
@@ -74,15 +94,24 @@ const grantRules = computed<FormRules>(() => ({
   ]
 }));
 async function openShare(row: EnterpriseResourceRow): Promise<void> {
+  closeShare();
+  opening = new AbortController();
   selected.value = row;
+  await refreshGrants(row, opening.signal);
+}
+async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
+  loading.value = true;
   const query = new URLSearchParams({ resourceType: row.resourceType, nodeId: row.nodeId });
   if (row.workspaceId) query.set('workspaceId', row.workspaceId);
   try {
-    grants.value = (
-      await props.request<{ grants: readonly Grant[] }>(`/api/resource-grants?${query}`)
-    ).grants;
+    const result = await props.request<{ grants: readonly Grant[] }>(
+      `/api/resource-grants?${query}`,
+      { signal }
+    );
+    if (!signal.aborted) grants.value = result.grants;
   } catch (error) {
-    selected.value = undefined;
+    if (signal.aborted) return;
+    closeShare();
     showMessage(
       error instanceof Error
         ? errorMessage(error)
@@ -90,24 +119,34 @@ async function openShare(row: EnterpriseResourceRow): Promise<void> {
       'error',
       error
     );
+  } finally {
+    if (!signal.aborted) loading.value = false;
   }
 }
 async function createGrant(): Promise<void> {
-  if (!selected.value) return;
-  if (!(await grantFormRef.value?.validate().catch(() => false))) return;
-  const body = {
-    resourceType: selected.value.resourceType,
-    nodeId: selected.value.nodeId,
-    workspaceId: selected.value.workspaceId ?? undefined,
-    targetType: targetType.value,
-    targetUserId: targetType.value === 'USER' ? targetUserId.value : undefined,
-    targetOrganizationId:
-      targetType.value === 'ORGANIZATION' ? targetOrganizationId.value : undefined
-  };
+  const row = selected.value;
+  const signal = opening?.signal;
+  if (!row || !signal || busy.value || !props.writable) return;
+  creating.value = true;
   try {
+    if (
+      !(await grantFormRef.value?.validate().catch(() => false)) ||
+      signal.aborted ||
+      !props.writable
+    )
+      return;
+    const body = {
+      resourceType: row.resourceType,
+      nodeId: row.nodeId,
+      workspaceId: row.workspaceId ?? undefined,
+      targetType: targetType.value,
+      targetUserId: targetType.value === 'USER' ? targetUserId.value : undefined,
+      targetOrganizationId:
+        targetType.value === 'ORGANIZATION' ? targetOrganizationId.value : undefined
+    };
     await props.request('/api/resource-grants', { method: 'POST', body: JSON.stringify(body) });
-    await openShare(selected.value);
   } catch (error) {
+    if (signal.aborted) return;
     showMessage(
       error instanceof Error
         ? errorMessage(error)
@@ -115,27 +154,45 @@ async function createGrant(): Promise<void> {
       'error',
       error
     );
+    return;
+  } finally {
+    if (!signal.aborted) creating.value = false;
   }
+  if (!signal.aborted) await refreshGrants(row, signal);
 }
 async function removeGrant(grant: Grant): Promise<void> {
+  const row = selected.value;
+  const signal = opening?.signal;
+  if (!row || !signal || busy.value || !props.writable) return;
   try {
     await MarMessageBox.confirm(
       translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
       translate('generated.resourceSharingPage.revokeGrant'),
       {
         icon: marIcon('warning'),
+        signal,
         type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.revoke'),
         cancelButtonText: translate('generated.resourceSharingPage.cancel3')
       }
     );
+  } catch (error) {
+    if (!signal.aborted && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
+    return;
+  }
+  if (signal.aborted || !props.writable || busy.value || !grants.value.includes(grant)) return;
+  revoking.value = grant.id;
+  try {
     await props.request(`/api/resource-grants/${encodeURIComponent(grant.id)}`, {
       method: 'DELETE'
     });
-    await openShare(selected.value!);
   } catch (error) {
-    if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
+    if (!signal.aborted) showMessage(errorMessage(error), 'error', error);
+    return;
+  } finally {
+    if (!signal.aborted) revoking.value = undefined;
   }
+  if (!signal.aborted) await refreshGrants(row, signal);
 }
 defineExpose({ open: openShare });
 </script>
@@ -155,6 +212,7 @@ defineExpose({ open: openShare });
     </div>
     <MarForm
       ref="grantFormRef"
+      :disabled="busy || !writable"
       :model="{ targetType, targetOrganizationId, targetUserId }"
       :rules="grantRules"
       class="grant-create"
@@ -205,26 +263,34 @@ defineExpose({ open: openShare });
         /></MarSelect>
       </MarFormItem>
     </MarForm>
-    <MarTable :data="grants" row-key="id"
-      ><MarTableColumn :label="translate('generated.resourceSharingPage.targetType2')"
+    <MarTable :data="grants" row-key="id" :aria-busy="loading">
+      <template v-if="loading" #loading>
+        <span role="progressbar" :aria-label="translate('common.loading')">
+          <MarBusyIndicator class="mar-read-loading-indicator" />
+        </span>
+      </template>
+      <MarTableColumn
+        :label="translate('generated.resourceSharingPage.targetType2')"
+        min-width="104"
         ><template #default="{ row }">{{
           row.targetType === 'USER'
             ? translate('generated.resourceSharingPage.user2')
             : translate('generated.resourceSharingPage.organization4')
         }}</template></MarTableColumn
-      ><MarTableColumn :label="translate('generated.resourceSharingPage.target')"
+      ><MarTableColumn :label="translate('generated.resourceSharingPage.target')" min-width="100"
         ><template #default="{ row }">{{
           row.targetType === 'USER'
             ? users.find((user) => user.id === row.targetUserId)?.username
             : path(row.targetOrganizationId)
         }}</template></MarTableColumn
-      ><MarTableColumn :label="translate('generated.resourceSharingPage.actions2')" :width="180"
+      ><MarTableColumn :label="translate('generated.resourceSharingPage.actions2')" min-width="106"
         ><template #default="{ row }"
           ><MarButton
             link
             type="danger"
             :icon="marIcon('delete')"
-            :disabled="!writable"
+            :loading="revoking === row.id"
+            :disabled="!writable || busy"
             @click="removeGrant(row)"
             >{{ translate('generated.resourceSharingPage.revoke2') }}</MarButton
           ></template
@@ -235,7 +301,12 @@ defineExpose({ open: openShare });
       <MarButton @click="shareOpen = false">{{
         translate('generated.resourceSharingPage.close4')
       }}</MarButton>
-      <MarButton type="primary" :disabled="!writable" @click="createGrant">
+      <MarButton
+        type="primary"
+        :loading="creating"
+        :disabled="!writable || busy"
+        @click="createGrant"
+      >
         {{ translate('common.grant') }}
       </MarButton>
     </template>
@@ -244,13 +315,14 @@ defineExpose({ open: openShare });
 <style scoped>
 .resource-context {
   display: grid;
+  overflow-wrap: anywhere;
   gap: 3px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--mar-border-subtle);
 }
 .grant-create {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr) auto;
+  grid-template-columns: 160px minmax(0, 1fr);
   gap: 8px;
   padding: 12px 0;
 }

@@ -283,7 +283,7 @@ function onFocusOut(event: FocusEvent) {
         :aria-expanded="popup.open.value"
         :aria-controls="panelId"
         @pointerdown.prevent
-        @click="show"
+        @click="focusCalendar()"
         @keydown.enter.prevent="focusCalendar()"
         @keydown.space.prevent="focusCalendar()"
       >

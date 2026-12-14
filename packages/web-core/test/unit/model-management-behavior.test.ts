@@ -348,6 +348,33 @@ describe('Model management component behavior', () => {
     }
   });
 
+  it('blocks a validated model save if management became read-only', async () => {
+    const request = requestFixture();
+    const gate = deferred<boolean>();
+    const props = reactive({ request, canManageModels: true, writable: true, nodes: [] });
+    const view = renderComponent(Page, props, {}, { validate: () => gate.promise });
+    try {
+      await flushComponent();
+      await trigger(button(view, messages.edit), 'onClick');
+      const save = trigger(button(view, messages.save), 'onClick');
+      await flushComponent();
+      const locked = view
+        .findAll('MarForm')
+        .find((form) => (form.props.model as { name?: string }).name === model.name)
+        ?.props.disabled;
+      props.writable = false;
+      await flushComponent();
+      gate.resolve(true);
+      await save;
+      expect(request.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+      expect(locked).toBe(true);
+      expect(button(view, messages.save).props.disabled).toBe(true);
+    } finally {
+      gate.resolve(false);
+      view.unmount();
+    }
+  });
+
   it('does not start a credential login from validation belonging to a closed dialog', async () => {
     const request = requestFixture();
     const gate = deferred<boolean>();

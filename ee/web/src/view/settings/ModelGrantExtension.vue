@@ -49,6 +49,7 @@ interface GrantDraft {
 }
 
 interface GrantOpening {
+  signal: AbortSignal;
   generation: number;
   model: ModelSummary;
   grants: readonly Grant[];
@@ -97,7 +98,10 @@ function readGrants(modelId: string) {
 }
 
 async function openGrants(row: ModelSummary): Promise<void> {
+  opening.value?.close();
+  const controller = new AbortController();
   const dialog: GrantOpening = reactive({
+    signal: controller.signal,
     generation: ++generation,
     model: row,
     grants: [],
@@ -109,6 +113,7 @@ async function openGrants(row: ModelSummary): Promise<void> {
     revokingGrantIds: new Set<string>(),
     refreshSequence: 0,
     close: () => {
+      controller.abort();
       if (opening.value === dialog) opening.value = undefined;
     }
   });
@@ -228,6 +233,7 @@ async function removeGrant(dialog: GrantOpening, grant: Grant): Promise<void> {
         icon: marIcon('warning'),
         type: 'warning',
         confirmButtonText: translate('marAgentModels.revoke'),
+        signal: dialog.signal,
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );

@@ -35,6 +35,51 @@ afterEach(() => {
 });
 
 describe('Public resource operation behavior', () => {
+  it('does not remove a resource if the confirmation outlives the management panel', async () => {
+    const confirmation = Promise.withResolvers<'confirm'>();
+    const confirm = vi.spyOn(MarMessageBox, 'confirm').mockReturnValue(confirmation.promise);
+    const request = vi.fn(async () => ({
+      nodes: [{ id: 'node-1', ownership: { ownerType: 'PERSONAL', ownerUserId: 37 } }],
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      hasMore: false
+    }));
+    const view = renderComponent(NodePage, { request, writable: true });
+    await flushComponent();
+    const remove = view
+      .findAll('MarButton')
+      .find((node) => textContent(node).trim() === common.delete)!;
+    const pending = trigger(remove, 'onClick');
+    view.unmount();
+    confirmation.resolve('confirm');
+    await pending;
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]![2]?.signal?.aborted).toBe(true);
+  });
+
+  it('does not issue a registration key if validation finishes after leaving management', async () => {
+    const validation = Promise.withResolvers<boolean>();
+    const request = vi.fn().mockResolvedValue({ nodes: [], workspaces: [], total: 0 });
+    const view = renderComponent(
+      NodePage,
+      { request, writable: true, openRegistrationOnEntry: true },
+      {},
+      { validate: () => validation.promise }
+    );
+    await flushComponent();
+    const submit = view
+      .findAll('MarButton')
+      .find((node) => textContent(node).trim() === messages.createOneTimeRegistrationToken)!;
+    const saving = trigger(submit, 'onClick');
+    await flushComponent();
+    view.unmount();
+    validation.resolve(true);
+    await saving;
+    expect(request).not.toHaveBeenCalledWith('/api/node-registration-tokens', expect.anything());
+  });
+
   it.each(['NODE', 'WORKSPACE'] as const)(
     'validates %s edits, reloads the authoritative name, and confirms removal without deleting host files',
     async (resourceType) => {
@@ -106,12 +151,27 @@ describe('Public resource operation behavior', () => {
             .map((node) => textContent(node).trim())
         ).toEqual([messages.edit, common.delete]);
         await trigger(button(messages.edit), 'onClick');
-        const name = view
-          .findAll('MarInput')
-          .find((node) => node.props['maxlength'] === (resourceType === 'NODE' ? 128 : 255))!;
-        await trigger(name, 'onUpdate:modelValue', '  New client name  ');
+        const name = () =>
+          view
+            .findAll('MarInput')
+            .find((node) => node.props['maxlength'] === (resourceType === 'NODE' ? 128 : 255))!;
+        await trigger(name(), 'onUpdate:modelValue', '  New client name  ');
         await trigger(button(common.save), 'onClick');
         expect(request.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+        const pending = Promise.withResolvers<Record<string, never>>();
+        request.mockImplementationOnce(() => pending.promise);
+        const save = trigger(button(common.save), 'onClick');
+        await flushComponent();
+        await trigger(button(messages.cancel4), 'onClick');
+        await trigger(button(messages.edit), 'onClick');
+        await trigger(name(), 'onUpdate:modelValue', 'Second draft');
+        pending.resolve({});
+        await save;
+        expect(button(common.save)).toBeDefined();
+        expect(name().props.modelValue).toBe('Second draft');
+        expect(changed).toHaveBeenCalledOnce();
+        changed.mockClear();
+        await trigger(name(), 'onUpdate:modelValue', '  New client name  ');
         await trigger(button(common.save), 'onClick');
         expect(request).toHaveBeenCalledWith(endpoint, {
           method: 'PATCH',

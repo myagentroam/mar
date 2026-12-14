@@ -821,12 +821,13 @@ async function openEdit(model: ModelSummary, duplicate = false) {
 }
 
 async function save() {
-  if (saving.value) return;
+  const canSave = () => dialog.value && canManageModels.value && props.writable;
+  if (saving.value || !canSave()) return;
   const sequence = modelDialogSequence;
   saving.value = true;
   try {
     if (!(await formRef.value?.validate().catch(() => false))) return;
-    if (sequence !== modelDialogSequence || !dialog.value) return;
+    if (sequence !== modelDialogSequence || !canSave()) return;
     const result = await managedModels.saveModel({
       ...(editingId.value === undefined ? {} : { editingId: editingId.value }),
       ...(duplicatingId.value === undefined ? {} : { duplicatingId: duplicatingId.value }),
@@ -1928,6 +1929,7 @@ onBeforeUnmount(() => {
       <MarForm
         ref="formRef"
         :model="modelFormModel"
+        :disabled="saving || !writable"
         :rules="{ ...modelOwnershipRules, ...rules }"
         label-position="top"
       >
@@ -2124,12 +2126,12 @@ onBeforeUnmount(() => {
             }}</MarCheckbox>
             <MarCheckbox
               v-model="draft.hostedWebSearch"
-              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES'"
+              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES' ? true : undefined"
               >{{ translate('marAgentModels.webSearch') }}</MarCheckbox
             >
             <MarCheckbox
               v-model="draft.responsesPreviousResponseId"
-              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES'"
+              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES' ? true : undefined"
               >{{ translate('marAgentModels.responsesContinuation') }}</MarCheckbox
             >
           </div>
@@ -2169,7 +2171,7 @@ onBeforeUnmount(() => {
       </MarForm>
       <template #footer>
         <MarButton @click="dialog = false">{{ translate('marAgentModels.cancel') }}</MarButton>
-        <MarButton type="primary" :loading="saving" @click="save">{{
+        <MarButton type="primary" :loading="saving" :disabled="!writable" @click="save">{{
           translate('marAgentModels.save')
         }}</MarButton>
       </template>

@@ -444,7 +444,9 @@ test('Enterprise administrators choose child organizations for skill sources and
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   // Opening management first mounts its default users page before selecting sources.
-  await page.route('**/api/enterprise/users', (route) => json(route, { users: [] }));
+  await page.route('**/api/enterprise/users*', (route) =>
+    json(route, { users: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
   await page.unroute('**/api/auth/me');
   await page.route('**/api/auth/me', (route) =>
     json(route, {
@@ -460,7 +462,9 @@ test('Enterprise administrators choose child organizations for skill sources and
       managementWritable: true
     })
   );
-  await page.route('**/api/resources', (route) => json(route, { nodes: [], workspaces: [] }));
+  await page.route('**/api/resources*', (route) =>
+    json(route, { nodes: [], workspaces: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
   await page.route('**/api/organizations', (route) =>
     json(route, {
       organizations: [
@@ -478,7 +482,10 @@ test('Enterprise administrators choose child organizations for skill sources and
     }
     return json(route, { sources: [] });
   });
-  await page.route('**/api/skill-favorites', (route) => json(route, { favorites: [] }));
+  await page.route(
+    (url) => url.pathname === '/api/skill-favorites',
+    (route) => json(route, { favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '管理', exact: true }).click();
@@ -494,7 +501,7 @@ test('Enterprise administrators choose child organizations for skill sources and
   expect(createdSourceBody).toBeUndefined();
   const organizationCascader = dialog.locator('.mar-ui-cascader');
   await organizationCascader.locator('input').fill('平台研发组');
-  await page.getByRole('listitem').filter({ hasText: '企业根 / 研发中心 / 平台研发组' }).click();
+  await page.getByRole('button', { name: '企业根 / 研发中心 / 平台研发组', exact: true }).click();
   await dialog.getByRole('button', { name: '添加', exact: true }).click();
 
   await expect
@@ -519,7 +526,9 @@ test('Skill source management discovers external entries and adds them to the pe
     readonly body: string;
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
-  await page.route('**/api/resources', (route) => json(route, { nodes: [], workspaces: [] }));
+  await page.route('**/api/resources*', (route) =>
+    json(route, { nodes: [], workspaces: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
   await page.route('**/api/skill-sources', (route) =>
     json(route, {
       sources: [
@@ -858,26 +867,33 @@ for (const scope of ['PERSONAL', 'ORGANIZATION'] as const) {
     await page.route('**/api/mcp-sources/source-1/servers?*', (route) =>
       json(route, { servers: [candidate] })
     );
-    await page.route('**/api/mcp-catalog', (route) => {
-      if (route.request().method() === 'POST') {
-        catalogBody = route.request().postDataJSON() as Record<string, unknown>;
-        return json(route, {});
+    await page.route(
+      (url) => url.pathname === '/api/mcp-catalog',
+      (route) => {
+        if (route.request().method() === 'POST') {
+          catalogBody = route.request().postDataJSON() as Record<string, unknown>;
+          return json(route, {});
+        }
+        return json(route, {
+          page: 1,
+          pageSize: 20,
+          total: catalogBody === undefined ? 0 : 1,
+          hasMore: false,
+          entries:
+            catalogBody === undefined
+              ? []
+              : [
+                  {
+                    ...candidate,
+                    ...catalogBody,
+                    id: 'catalog-1',
+                    manageable: true,
+                    updatedAt: 1
+                  }
+                ]
+        });
       }
-      return json(route, {
-        entries:
-          catalogBody === undefined
-            ? []
-            : [
-                {
-                  ...candidate,
-                  ...catalogBody,
-                  id: 'catalog-1',
-                  manageable: true,
-                  updatedAt: 1
-                }
-              ]
-      });
-    });
+    );
     await page.goto('/console?view=management&management=mcp-sources');
     await page.getByRole('button', { name: '添加 MCP 源', exact: true }).click();
     const sourceDialog = page.getByRole('dialog', { name: '新增 MCP 源' });
@@ -890,7 +906,7 @@ for (const scope of ['PERSONAL', 'ORGANIZATION'] as const) {
       await expect(sourceDialog.getByText('请选择组织', { exact: true })).toBeVisible();
       expect(sourceBody).toBeUndefined();
       await sourceDialog.locator('.mar-ui-cascader input').fill('平台组');
-      await page.getByRole('listitem').filter({ hasText: '平台组' }).click();
+      await page.getByRole('button', { name: '平台组', exact: true }).click();
     } else {
       await expect(sourceDialog.locator('.mar-ui-cascader')).toHaveCount(0);
     }
@@ -916,7 +932,7 @@ for (const scope of ['PERSONAL', 'ORGANIZATION'] as const) {
       await catalogDialog.getByRole('combobox').first().click();
       await page.getByRole('option', { name: '组织', exact: true }).click();
       await catalogDialog.locator('.mar-ui-cascader input').fill('平台组');
-      await page.getByRole('listitem').filter({ hasText: '平台组' }).click();
+      await page.getByRole('button', { name: '平台组', exact: true }).click();
     }
     await catalogDialog.getByRole('button', { name: '确定', exact: true }).click();
     await expect(catalogDialog).toBeHidden();
@@ -939,7 +955,9 @@ test('MCP source tables open source, discovery, and catalog details through clic
   page
 }, testInfo) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-  await page.route('**/api/resources', (route) => json(route, { nodes: [], workspaces: [] }));
+  await page.route('**/api/resources*', (route) =>
+    json(route, { nodes: [], workspaces: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
   await page.route('**/api/mcp-sources', (route) =>
     json(route, {
       sources: [

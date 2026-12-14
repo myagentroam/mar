@@ -41,7 +41,7 @@ const props = defineProps<{
 const providers = ref<readonly OAuthProvider[]>([]);
 const loading = ref(false);
 let loadSequence = 0;
-let disposed = false;
+const lifetime = new AbortController();
 const saving = ref(false);
 const open = ref(false);
 const editing = ref(false);
@@ -205,7 +205,7 @@ const filteredProviders = computed(() => {
 });
 // OAuth providers are a complete configuration snapshot; local search never slices the collection.
 async function load(): Promise<void> {
-  if (disposed) return;
+  if (lifetime.signal.aborted) return;
   const current = ++loadSequence;
   loading.value = true;
   try {
@@ -229,11 +229,13 @@ async function load(): Promise<void> {
   }
 }
 function create(): void {
+  saving.value = false;
   editing.value = false;
   form.value = newOAuthProviderDraft('', window.location.origin);
   open.value = true;
 }
 function edit(provider: OAuthProvider): void {
+  saving.value = false;
   editing.value = true;
   form.value = {
     ...newOAuthProviderDraft(provider.providerKey, window.location.origin),
@@ -259,19 +261,29 @@ function providerCallbackUri(provider: OAuthProvider): string {
   return `${window.location.origin}/api/oauth/${encodeURIComponent(provider.providerKey)}/callback`;
 }
 async function save(): Promise<void> {
-  if (saving.value) return;
-  if (!(await formRef.value?.validate().catch(() => false))) return;
+  if (saving.value || !props.writable || !open.value) return;
+  const draft = form.value;
   saving.value = true;
   try {
-    const payload = oauthProviderInput(form.value);
+    if (
+      !(await formRef.value?.validate().catch(() => false)) ||
+      lifetime.signal.aborted ||
+      !props.writable ||
+      !open.value ||
+      form.value !== draft
+    )
+      return;
+    const payload = oauthProviderInput(draft);
     await props.request(
       editing.value
-        ? `/api/oauth-providers/${encodeURIComponent(form.value.providerKey)}`
+        ? `/api/oauth-providers/${encodeURIComponent(draft.providerKey)}`
         : '/api/oauth-providers',
       { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify(payload) }
     );
-    open.value = false;
+    if (lifetime.signal.aborted) return;
+    if (form.value === draft) open.value = false;
   } catch (error) {
+    if (lifetime.signal.aborted) return;
     showMessage(
       oauthErrorMessage(
         error,
@@ -282,7 +294,7 @@ async function save(): Promise<void> {
     );
     return;
   } finally {
-    saving.value = false;
+    if (form.value === draft) saving.value = false;
   }
   showMessage(
     translate('generated.oAuthManagementPage.oAuthProviderSavedTestItBeforeEnabling'),
@@ -323,6 +335,7 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
         confirmButtonText: provider.enabled
           ? translate('generated.oAuthManagementPage.disable')
           : translate('generated.oAuthManagementPage.enable'),
@@ -332,7 +345,7 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
   } catch {
     return;
   }
-  await toggle(provider);
+  if (!lifetime.signal.aborted && props.writable) await toggle(provider);
 }
 async function toggle(provider: OAuthProvider): Promise<void> {
   try {
@@ -360,16 +373,18 @@ async function remove(provider: OAuthProvider): Promise<void> {
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
         confirmButtonText: translate('generated.oAuthManagementPage.delete'),
         cancelButtonText: translate('generated.oAuthManagementPage.cancel')
       }
     );
+    if (lifetime.signal.aborted || !props.writable) return;
     await props.request(`/api/oauth-providers/${encodeURIComponent(provider.providerKey)}`, {
       method: 'DELETE'
     });
     await load();
   } catch (error) {
-    if (error !== 'cancel')
+    if (!lifetime.signal.aborted && error !== 'cancel')
       showMessage(
         oauthErrorMessage(
           error,
@@ -384,7 +399,7 @@ onMounted(() => {
   void load();
 });
 onBeforeUnmount(() => {
-  disposed = true;
+  lifetime.abort();
   loadSequence += 1;
 });
 </script>
@@ -561,13 +576,19 @@ onBeforeUnmount(() => {
           : translate('generated.oAuthManagementPage.addOAuthProvider')
       "
       width="min(680px, calc(100vw - 32px))"
-      ><MarForm ref="formRef" :model="form" :rules="rules" label-position="top" class="oauth-form"
+      ><MarForm
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        :disabled="saving || !writable"
+        label-position="top"
+        class="oauth-form"
         ><MarFormItem
           :label="translate('generated.oAuthManagementPage.providerKey2')"
           prop="providerKey"
           ><MarInput
             v-model="form.providerKey"
-            :disabled="editing"
+            :disabled="editing || saving || !writable"
             :placeholder="
               translate('generated.oAuthManagementPage.forExampleFeishu')
             " /></MarFormItem
@@ -689,7 +710,7 @@ onBeforeUnmount(() => {
         ><MarButton @click="open = false">{{
           translate('generated.oAuthManagementPage.cancel2')
         }}</MarButton
-        ><MarButton type="primary" :loading="saving" @click="save">{{
+        ><MarButton type="primary" :loading="saving" :disabled="!writable" @click="save">{{
           translate('generated.oAuthManagementPage.saveAndDisable')
         }}</MarButton></template
       ></MarDialog

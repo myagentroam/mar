@@ -2030,7 +2030,7 @@ test('Enterprise model grants and organization credential ownership reuse shared
   expect(writes).toEqual([
     { resourceType: 'MODEL', modelId, targetType: 'ORGANIZATION', targetOrganizationId: 7 }
   ]);
-  await grantDialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await grantDialog.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await expect(row).toContainText('公共');
   await page.getByRole('tab', { name: 'OAuth 凭据', exact: true }).click();
   await page.getByRole('button', { name: '添加 OAuth 凭据', exact: true }).click();
