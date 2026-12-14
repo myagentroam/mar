@@ -220,14 +220,69 @@ test('Queue editing permits mouse text selection while the drag handle still reo
 });
 
 // @test-covers packages/web-core/src/view/composer/ComposerAttachments.vue
+test('Direct upload progress leaves room for the file name and removal action', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}visual-alignment.html?utility-interaction&composer-layout&upload=direct&theme=dark`
+  );
+  const list = page.locator('.composer-attachments');
+  await expect(list).toContainText('Peer-to-peer connection · Uploading 50%');
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const name = list.locator('.attachment-name');
+    await expect(name).toContainText('project-report');
+    expect((await name.boundingBox())!.width).toBeGreaterThan(72);
+    await expect(list.locator('.composer-attachment-remove')).toBeInViewport({ ratio: 1 });
+    expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
+test('Attachment names reveal full text only while clipped', async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(
+    `${fixture.url}visual-alignment.html?utility-interaction&composer-layout&upload=direct`
+  );
+  const name = page.locator('.composer-attachments .attachment-name');
+  const hint = page.getByRole('tooltip');
+  await name.hover();
+  await page.clock.fastForward(500);
+  await expect(hint).toHaveText('project-report-very-long-file-name.svg');
+  await expect(name).not.toHaveAttribute('aria-describedby');
+  await page.mouse.move(0, 0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(hint).toHaveCount(0);
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await name.hover();
+  await page.clock.fastForward(500);
+  await expect(hint).toHaveCount(0);
+});
+
+test('Long attachment failures keep the file name and removal action visible', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(
+    `${fixture.url}visual-alignment.html?utility-interaction&composer-layout&upload=failed&theme=dark`
+  );
+  const list = page.locator('.composer-attachments');
+  await expect(list).toContainText('UPLOAD_REJECTED_' + 'X'.repeat(60));
+  await expect(list.locator('.attachment-name')).toBeVisible();
+  await expect(list.locator('.composer-attachment-remove')).toBeInViewport({ ratio: 1 });
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test('Composer attachment thumbnails distinguish hover from keyboard focus', async ({ page }) => {
   await page.goto(`${fixture.url}icon-system.html?attachment-icons&attachment-preview&theme=light`);
   const preview = page.locator('.composer-attachment-preview');
   await preview.hover();
-  await expect(preview).toHaveCSS('outline', 'rgb(94, 115, 143) solid 1px');
+  await expect(preview).toHaveCSS('outline-color', 'rgb(94, 115, 143)');
+  await expect(preview).toHaveCSS('outline-style', 'solid');
+  await expect(preview).toHaveCSS('outline-width', '1px');
   await page.keyboard.press('Tab');
   await expect(preview).toBeFocused();
-  await expect(preview).toHaveCSS('outline', 'rgb(23, 78, 158) solid 2px');
+  await expect(preview).toHaveCSS('outline-color', 'rgb(23, 78, 158)');
+  await expect(preview).toHaveCSS('outline-style', 'solid');
+  await expect(preview).toHaveCSS('outline-width', '2px');
 });
 
 async function palette(page: Page) {
@@ -511,6 +566,8 @@ for (const width of [1280, 390]) {
         await expect(list).toHaveCSS('border-top-width', '0px');
         await expect(list.locator('ol')).toHaveCSS('border-top-width', '0px');
         await expect(list.locator('.queue-item').first()).toHaveCSS('border-top-width', '1px');
+        await expect(list.locator('.queue-item').nth(1)).toHaveCSS('border-top-width', '0px');
+        await expect(queue).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await page.evaluate(() => document.fonts.ready);
         await composer.scrollIntoViewIfNeeded();
         const before = (await goal.boundingBox())!;

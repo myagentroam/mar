@@ -209,7 +209,7 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   overflow-wrap: anywhere;
 }
 .process-summary {
-  margin: 0;
+  margin: 0 var(--conversation-item-inset, 12px) var(--conversation-record-gap, 4px);
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-body);
   line-height: 1.5;
@@ -222,11 +222,11 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   min-width: 0;
   align-items: center;
   gap: 0.34rem;
+  color: var(--mar-text-primary);
   font-size: var(--mar-font-size-body);
   font-weight: 500;
 }
 .process-activity.is-active {
-  color: var(--mar-text-primary);
   font-weight: 600;
 }
 .process-activity-indicator {

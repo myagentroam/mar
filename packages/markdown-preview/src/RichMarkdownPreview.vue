@@ -736,10 +736,12 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {
-  margin: 1.35rem 0 0.4rem;
+  margin: 1.5rem 0 0.5rem;
   color: var(--mar-text-primary);
   font-weight: 700;
+  font-synthesis: weight;
   line-height: 1.45;
+  text-wrap: balance;
 }
 
 .agent-markdown :deep(:is(h1, h2, h3, h4, h5, h6) + :is(table, .agent-markdown-code, ol, ul)) {
@@ -747,15 +749,15 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(h1) {
-  font-size: 1.12rem;
+  font-size: calc(var(--mar-markdown-heading-base, 1rem) * 1.125);
 }
 
 .agent-markdown :deep(h2) {
-  font-size: 1rem;
+  font-size: var(--mar-markdown-heading-base, 1rem);
 }
 
 .agent-markdown :deep(h3) {
-  font-size: 0.92rem;
+  font-size: calc(var(--mar-markdown-heading-base, 1rem) * 0.9375);
 }
 
 .agent-markdown :deep(h4),
@@ -771,7 +773,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(li + li) {
-  margin-top: 0.2rem;
+  margin-top: 0.35em;
 }
 
 .agent-markdown :deep(li::marker) {
@@ -846,11 +848,11 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(:not(pre) > code) {
-  border-radius: 3px;
+  border-radius: var(--mar-radius-marker);
   background: color-mix(in srgb, var(--mar-conversation-code), var(--mar-text-primary) 8%);
   padding: 0.08rem 0.25rem;
   color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-meta);
+  font-size: 0.94em;
   word-break: normal;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -864,6 +866,7 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(pre) {
   margin: 0.8rem 0;
+  font-size: inherit;
   border: 1px solid var(--mar-border-default);
   border-radius: 6px;
   background: var(--mar-fill-subtle);
@@ -878,7 +881,8 @@ function onLinkClick(event: MouseEvent): void {
   padding: 0;
   background: transparent;
   color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-meta);
+  font-size: 0.94em;
+  line-height: 1.6;
   word-break: normal;
 }
 
@@ -908,8 +912,8 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown :deep(.agent-markdown-code) {
   margin: 0.8rem 0;
   min-width: 0;
-  border: 1px solid var(--mar-border-default);
-  border-radius: var(--mar-radius-control);
+  border: 1px solid var(--mar-conversation-process-border);
+  border-radius: var(--mar-radius-surface);
   background: var(--mar-fill-subtle);
 }
 
@@ -918,14 +922,16 @@ function onLinkClick(event: MouseEvent): void {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.25rem 0.75rem;
-  border-bottom: 1px solid var(--mar-border-default);
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+  border-radius: calc(var(--mar-radius-surface) - 1px) calc(var(--mar-radius-surface) - 1px) 0 0;
+  background: color-mix(in srgb, var(--mar-text-primary) 4%, transparent);
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.5;
 }
 
 .agent-markdown :deep(.agent-markdown-code-language) {
+  font-family: var(--mar-font-mono);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -948,7 +954,7 @@ function onLinkClick(event: MouseEvent): void {
   margin: 0;
   padding: 0.75rem;
   border: 0;
-  border-radius: 0 0 var(--mar-radius-control) var(--mar-radius-control);
+  border-radius: 0 0 calc(var(--mar-radius-surface) - 1px) calc(var(--mar-radius-surface) - 1px);
   background: transparent;
 }
 
@@ -987,6 +993,7 @@ function onLinkClick(event: MouseEvent): void {
   z-index: 1;
   padding: 0;
   border: 0;
+  background: transparent;
   pointer-events: none;
 }
 

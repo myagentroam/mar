@@ -1218,7 +1218,7 @@ for (const theme of ['daylight', 'dark']) {
 test('the Chat context menu stays available for a scrolled multiline selection', async ({
   page
 }, testInfo) => {
-  const text = 'A selected reply line with enough content to wrap naturally. '.repeat(60);
+  const text = 'A selected reply line with enough content to wrap naturally. '.repeat(105);
   await page.evaluate(
     (text) =>
       (
@@ -1229,6 +1229,9 @@ test('the Chat context menu stays available for a scrolled multiline selection',
   await selectReply(page);
   const bubble = page.getByRole('group', { name: 'Quote', exact: true });
   await expect(bubble).toBeVisible();
+  expect(
+    await page.locator('main').evaluate((el) => el.scrollHeight - el.clientHeight)
+  ).toBeGreaterThan(300);
   await page.locator('main').evaluate(
     (element) =>
       new Promise<void>((resolve) => {

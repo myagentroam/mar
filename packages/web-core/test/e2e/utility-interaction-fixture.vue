@@ -33,16 +33,24 @@ const queueItemCount = Number(new URLSearchParams(location.search).get('queue-co
 const composerLayout = new URLSearchParams(location.search).has('composer-layout');
 const mobileViewport = window.matchMedia('(max-width: 767px)').matches;
 const composerInput = ref('');
-const attachmentFile = new File(['Report contents'], 'report.txt', { type: 'text/plain' });
+const upload = new URLSearchParams(location.search).get('upload');
+const uploading = upload === 'direct';
+const attachmentFile = uploading
+  ? new File(['Image contents'], 'project-report-very-long-file-name.svg', {
+      type: 'image/svg+xml'
+    })
+  : new File(['Report contents'], 'report.txt', { type: 'text/plain' });
 const attachments: ComposerAttachment[] = [
   {
     id: 'report',
     nodeId: 'node',
     workspaceId: 'workspace',
     file: attachmentFile,
-    status: 'COMPLETED',
-    receivedBytes: attachmentFile.size,
-    previewUrl: null
+    status: uploading ? 'UPLOADING' : upload === 'failed' ? 'FAILED' : 'COMPLETED',
+    ...(uploading ? { transport: 'ice' as const } : {}),
+    ...(upload === 'failed' ? { error: 'UPLOAD_REJECTED_' + 'X'.repeat(60) } : {}),
+    receivedBytes: uploading ? 7 : attachmentFile.size,
+    previewUrl: uploading ? 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' : null
   }
 ];
 const selectedSkills = ref([

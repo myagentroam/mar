@@ -25,6 +25,8 @@ html.console-ui {
 
 @media (min-width: 768px) {
   html.console-ui {
+    /* Keep conversation headings independent of the desktop shell's larger rem. */
+    --mar-markdown-heading-base: 16px;
     font-size: 17.6px;
   }
 }

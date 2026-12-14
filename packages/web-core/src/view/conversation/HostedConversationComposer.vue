@@ -780,7 +780,9 @@ onBeforeUnmount(() => {
       <ul v-if="attachments.length" class="hosted-attachments">
         <li v-for="attachment in attachments" :key="attachment.id">
           <img v-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.name" />
-          <span v-tooltip="attachment.name">{{ attachment.name }}</span>
+          <span v-tooltip="{ content: attachment.name, touch: true, overflowOnly: true }">{{
+            attachment.name
+          }}</span>
           <small v-if="attachment.status === 'PENDING'" role="status" aria-live="polite">
             {{ translate('hostedConversations.uploadAfterCreate') }}
           </small>
@@ -1032,6 +1034,7 @@ onBeforeUnmount(() => {
 
 .hosted-attachments {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   max-height: 120px;
   margin: 0;
   overflow: auto;
@@ -1041,12 +1044,11 @@ onBeforeUnmount(() => {
 }
 
 .hosted-attachments li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 36px;
-  border-bottom: 1px solid var(--mar-border-subtle);
   padding: 5px 10px;
   font-size: var(--mar-font-size-body);
 }
@@ -1058,7 +1060,9 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 
-.hosted-attachments span {
+.hosted-attachments li > span {
+  flex: 1 1 4rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1067,15 +1071,27 @@ onBeforeUnmount(() => {
 .hosted-attachments small {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
+  overflow-wrap: anywhere;
 }
 
 .hosted-attachments .attachment-error {
+  order: 1;
+  flex-basis: 100%;
   color: var(--mar-color-danger-text);
 }
 
 .hosted-attachments button {
+  flex: none;
   border: 0;
   cursor: pointer;
+}
+
+.hosted-attachments .mar-icon-action {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
 }
 
 .hosted-composer-actions {

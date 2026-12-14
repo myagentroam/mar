@@ -369,16 +369,30 @@ test.describe('Mobile hosted draft', () => {
 
     await draft.locator('.hosted-file-input').setInputFiles(
       Array.from({ length: 4 }, (_, index) => ({
-        name: `draft-${index}.txt`,
+        name: `draft-${index}-${'workspace-release-notes-'.repeat(4)}.txt`,
         mimeType: 'text/plain',
         buffer: Buffer.from('draft attachment')
       }))
     );
     await expect(draft.locator('.hosted-attachments li')).toHaveCount(4);
+    const row = draft.locator('.hosted-attachments li').first();
+    const status = row.getByRole('status');
+    await expect(status).toHaveText('Ready to upload');
+    const statusBox = (await status.boundingBox())!;
+    const removeBox = (await row.getByRole('button').boundingBox())!;
+    expect(statusBox.width).toBeGreaterThanOrEqual(
+      (await status.evaluate((el) => el.scrollWidth)) - 1
+    );
+    expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(removeBox.x);
+    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     const scrollArea = page.locator('.conversation-draft');
     await expect(scrollArea).toHaveCSS('overflow-y', 'auto');
     await scrollArea.evaluate((element) => element.scrollTo(0, element.scrollHeight));
     await expect(draft.locator('.hosted-send-button')).toBeInViewport({ ratio: 1 });
+    await row.locator(':scope > span').tap();
+    await expect(page.getByRole('tooltip')).toHaveText(
+      `draft-0-${'workspace-release-notes-'.repeat(4)}.txt`
+    );
   });
 });
 

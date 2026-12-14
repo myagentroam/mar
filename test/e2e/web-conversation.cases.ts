@@ -7,7 +7,7 @@ import {
   serializeComposerTag,
   COMPOSER_SKILL_INSTRUCTION
 } from '../../packages/protocol/src/composer-tags.js';
-import { verifyConversationThemes } from './support/conversation-visual.js';
+import { themeColor, verifyConversationThemes } from './support/conversation-visual.js';
 import {
   emitMockSessionEvent,
   fulfillMockSessionWatch,
@@ -1045,24 +1045,33 @@ test('Approval cards emphasize pending states and use neutral terminal states in
   await expect(cards).toHaveCount(states.length);
   await expect(cards.first()).toContainText('Confirm the captured target.');
   await expect(cards.first()).toContainText('/fixture');
+  const warningColors = new Set<string>();
+  const neutralColors = new Set<string>();
   for (const dark of [false, true]) {
     await page.evaluate((enabled) => {
       document.documentElement.classList.toggle('dark', enabled);
       if (enabled) document.documentElement.dataset.theme = 'dark';
       else delete document.documentElement.dataset.theme;
     }, dark);
-    await expect(cards.first()).toHaveCSS(
-      'border-left-color',
-      dark ? 'rgb(227, 179, 65)' : 'rgb(242, 176, 30)'
+    const warning = await themeColor(page, '--mar-color-warning-accent');
+    const neutral = await themeColor(page, '--mar-conversation-process-border');
+    warningColors.add(warning);
+    neutralColors.add(neutral);
+    expect(warning).not.toBe(neutral);
+    await expect(cards.first()).toHaveCSS('border-left-color', warning);
+    await expect(cards.first()).toHaveCSS('border-top-color', neutral);
+    await expect(cards.first().locator('.approval-title')).toHaveCSS(
+      'color',
+      await themeColor(page, '--mar-text-primary')
     );
     for (let index = 1; index < states.length; index += 1) {
-      await expect(cards.nth(index)).toHaveCSS(
-        'border-left-color',
-        dark ? 'rgb(32, 42, 57)' : 'rgb(229, 234, 240)'
-      );
-      await expect(cards.nth(index).locator('.conversation-card-actions')).toHaveCount(0);
+      await expect(cards.nth(index)).toHaveCSS('border-left-color', neutral);
+      await expect(cards.nth(index).locator('.approval-actions')).toHaveCount(0);
+      await expect(cards.nth(index).getByRole('button')).toHaveCount(0);
     }
   }
+  expect(warningColors.size).toBe(2);
+  expect(neutralColors.size).toBe(2);
   let submitted: unknown;
   await page.route(
     '**/api/agent-runs/run-approval-visual/approvals/approval-PENDING/decision',
@@ -3547,10 +3556,14 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
   );
   const previewPaths: string[] = [];
   const previewContentPaths: string[] = [];
+  const content = '第一行\n第二行\n第三行\n目标行';
+  const relay = await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) => {
+    previewPaths.push(path);
+    return Buffer.from(content);
+  });
   const previewRoute = (route: Route) => {
     const requestUrl = new URL(route.request().url());
     const path = requestUrl.searchParams.get('path') ?? '';
-    const content = '第一行\n第二行\n第三行\n目标行';
     previewPaths.push(path);
     return json(route, {
       file: {
@@ -3825,6 +3838,7 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
   await expect(filePopup.getByRole('tabpanel', { name: 'main.ts', exact: true })).toContainText(
     '第一行'
   );
+  expect(relay().descriptors.map(({ resource }) => resource.path)).toContain('src/main.ts');
   await expect(filePopup.getByRole('button', { name: '关闭预览' })).toHaveCount(1);
   const filePopupClosed = filePopup.waitForEvent('close');
   await filePopup

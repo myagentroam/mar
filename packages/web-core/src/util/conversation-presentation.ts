@@ -627,7 +627,7 @@ export function conversationItemText(
       : translate('generated.conversationPresentation.taskListItems', { value0: items.length });
   }
   if (kind === 'plan') {
-    const explanation = stringField(value, 'explanation');
+    const explanation = planExplanation(value);
     if (explanation.length > 0) return explanation;
     const steps = Array.isArray(value.steps) ? value.steps : [];
     return steps.length === 0
@@ -911,6 +911,12 @@ function taskListStatus(status: string): Omit<TaskListEntry, 'text'> {
     status: translate('generated.conversationPresentation.taskStatusTodo'),
     tone: 'todo'
   };
+}
+
+// The expanded plan already shows its step count in the heading. Only render real prose below it.
+export function planExplanation(payload: unknown): string {
+  const plan = conversationPayload(payload);
+  return plan ? stringField(plan, 'explanation') : '';
 }
 
 export function planSteps(

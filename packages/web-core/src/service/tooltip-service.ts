@@ -1,5 +1,10 @@
 import { shallowRef, type InjectionKey } from 'vue';
-import type { ReadOverflowText, TooltipPlacement, TooltipText } from '@myagentroam/mar-ui/tooltip';
+import {
+  readOverflowText,
+  type ReadOverflowText,
+  type TooltipPlacement,
+  type TooltipText
+} from '@myagentroam/mar-ui/tooltip';
 
 export interface TooltipOptions {
   readonly content: string;
@@ -7,6 +12,7 @@ export interface TooltipOptions {
   readonly placement?: TooltipPlacement;
   readonly popperClass?: string;
   readonly touch?: boolean;
+  readonly overflowOnly?: boolean;
 }
 
 export type TooltipValue = TooltipText | TooltipOptions | null;
@@ -100,7 +106,8 @@ export class TooltipService {
     doc.addEventListener('pointerover', this.onPointerOver, true);
     doc.addEventListener('pointerout', this.onPointerOut, true);
     doc.addEventListener('pointerdown', this.onPointerDown, true);
-    doc.addEventListener('click', this.onClick, true);
+    // WebKit needs a listener below Document to dispatch taps on plain text.
+    doc.body.addEventListener('click', this.onClick, true);
     doc.addEventListener('focusin', this.onFocusIn, true);
     doc.addEventListener('focusout', this.onFocusOut, true);
     doc.addEventListener('keydown', this.onKeyDown, true);
@@ -114,7 +121,7 @@ export class TooltipService {
       doc.removeEventListener('pointerover', this.onPointerOver, true);
       doc.removeEventListener('pointerout', this.onPointerOut, true);
       doc.removeEventListener('pointerdown', this.onPointerDown, true);
-      doc.removeEventListener('click', this.onClick, true);
+      doc.body.removeEventListener('click', this.onClick, true);
       doc.removeEventListener('focusin', this.onFocusIn, true);
       doc.removeEventListener('focusout', this.onFocusOut, true);
       doc.removeEventListener('keydown', this.onKeyDown, true);
@@ -148,14 +155,19 @@ export class TooltipService {
 
   private getOptions(target: Element): TooltipOptions | undefined {
     const options = this.targets.get(target);
-    if (typeof options !== 'function') return options;
+    if (typeof options !== 'function') {
+      if (options?.overflowOnly && !(target instanceof HTMLElement && readOverflowText(target)))
+        return undefined;
+      return options;
+    }
     const content = options();
     return content ? { content } : undefined;
   }
 
   private describe(target: Element): void {
     // The overflow label is already the accessible name, not a separate description.
-    if (typeof this.targets.get(target) === 'function') return;
+    const options = this.targets.get(target);
+    if (typeof options === 'function' || options?.overflowOnly) return;
     const ids = new Set(
       (target.getAttribute('aria-describedby') ?? '').split(/\s+/u).filter(Boolean)
     );
@@ -266,9 +278,8 @@ export class TooltipService {
   };
 
   private onClick = (event: MouseEvent): void => {
-    const pointerType = 'pointerType' in event ? event.pointerType : undefined;
-    if (pointerType ? pointerType !== 'touch' : this.input !== 'touch' || event.detail === 0)
-      return;
+    // A touch pointerdown can produce a compatibility click marked as mouse.
+    if (this.input !== 'touch' || event.detail === 0) return;
     const target = this.find(event.target);
     // Only explicit detail entries opt in. Never consume the underlying action or long press.
     const options = target && this.targets.get(target);

@@ -690,10 +690,15 @@ test('Full-width Plan continuation exits Plan Mode before submitting implementat
   const actions = page.locator('.conversation-card-actions');
   await expect(actions).toHaveCount(1);
   const implementButton = actions.getByRole('button', { name: '执行' });
-  await expect(implementButton).toHaveJSProperty(
-    'offsetWidth',
-    await actions.evaluate((element) => element.clientWidth)
-  );
+  await expect(implementButton).toBeVisible();
+  // Compare in one layout pass: the pane can resize while the session opens.
+  await expect
+    .poll(() =>
+      implementButton.evaluate(
+        (button: HTMLButtonElement) => button.offsetWidth - button.parentElement!.clientWidth
+      )
+    )
+    .toBe(0);
   await expect(implementButton).toBeEnabled();
   const composer = page.getByRole('textbox', { name: '输入消息' });
   await expect(actions.getByRole('button', { name: '取消' })).toHaveCount(0);

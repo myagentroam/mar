@@ -132,6 +132,7 @@ class FakeWindow extends FakeEventTarget {
 }
 
 class FakeDocument extends FakeEventTarget {
+  readonly body = this;
   readonly defaultView = new FakeWindow();
   activeElement: FakeElement | null = null;
   hidden = false;
@@ -672,20 +673,27 @@ describe('TooltipService', () => {
     expect(target.hasAttribute('aria-describedby')).toBe(false);
   });
 
-  it('supports touch-generated MouseEvent clicks but not keyboard or programmatic clicks', () => {
-    const { document, service } = createCoordinator();
-    const target = new FakeElement();
-    service.update(target as unknown as Element, { content: 'Touch details', touch: true });
-    document.dispatch('pointerdown', { target, pointerType: 'touch' });
-    document.dispatch('click', { target, detail: 0 });
-    vi.advanceTimersByTime(tooltipDelays.show);
-    expect(service.active.value).toBeUndefined();
-    document.dispatch('click', { target, detail: 1 });
-    vi.advanceTimersByTime(tooltipDelays.show);
-    expect(service.active.value?.target).toBe(target);
-    document.dispatch('scroll');
-    expect(service.active.value).toBeUndefined();
-  });
+  it.each([undefined, 'mouse'])(
+    'accepts a touch-generated click (%s) but not a mouse or keyboard click',
+    (pointerType) => {
+      const { document, service } = createCoordinator();
+      const target = new FakeElement();
+      service.update(target as unknown as Element, { content: 'Touch details', touch: true });
+      document.dispatch('pointerdown', { target, pointerType: 'mouse' });
+      document.dispatch('click', { target, pointerType, detail: 1 });
+      vi.advanceTimersByTime(tooltipDelays.show);
+      expect(service.active.value).toBeUndefined();
+      document.dispatch('pointerdown', { target, pointerType: 'touch' });
+      document.dispatch('click', { target, pointerType, detail: 0 });
+      vi.advanceTimersByTime(tooltipDelays.show);
+      expect(service.active.value).toBeUndefined();
+      document.dispatch('click', { target, pointerType, detail: 1 });
+      vi.advanceTimersByTime(tooltipDelays.show);
+      expect(service.active.value?.target).toBe(target);
+      document.dispatch('scroll');
+      expect(service.active.value).toBeUndefined();
+    }
+  );
 
   it('keeps focus-owned hints open across pointer exit, then closes on focus exit', () => {
     const { document, service } = createCoordinator();

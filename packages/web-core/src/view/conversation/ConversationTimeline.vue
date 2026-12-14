@@ -78,6 +78,7 @@ import {
   conversationItemCopyText,
   conversationErrorCodeVisible,
   conversationErrorPresentation,
+  planExplanation,
   planSteps,
   taskListItems,
   approvalDetail,
@@ -538,7 +539,7 @@ function hasConversationDetail(item: ConversationItem): boolean {
 
 function hasPlanContent(item: ConversationItem): boolean {
   return (
-    conversationItemText(item.kind, item.payload).length > 0 ||
+    planExplanation(item.payload).length > 0 ||
     planSteps(item.payload).length > 0 ||
     (item.id === latestPlanItemId.value && props.planContinuation !== undefined)
   );
@@ -1604,7 +1605,7 @@ function stepDuration(item: ConversationItem): string | undefined {
         </template>
         <template v-else-if="displayItem.item.kind === 'plan'">
           <details v-if="hasPlanContent(displayItem.item)" open>
-            <summary class="mar-disclosure-summary">
+            <summary class="mar-disclosure-summary conversation-record-heading">
               <MarIcon class="mar-disclosure-icon" name="chevron-right" />
               <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
               <span
@@ -1616,8 +1617,8 @@ function stepDuration(item: ConversationItem): string | undefined {
             </summary>
             <div class="mar-conversation-detail-body conversation-content-detail">
               <AgentMarkdown
-                v-if="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
-                :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
+                v-if="planExplanation(displayItem.item.payload)"
+                :content="planExplanation(displayItem.item.payload)"
                 v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
                 :image-resource-url="imageResourceUrl"
                 @open-image="emit('openImage', $event)"
@@ -1788,6 +1789,11 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .plan-step-list > li {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-step-list > li::marker {
+  color: var(--mar-text-secondary);
 }
 
 .plan-step-status {
@@ -1795,7 +1801,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   margin-bottom: 0.2rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .task-list-heading {
@@ -1814,6 +1820,8 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 .conversation-timeline {
+  /* Separate reading blocks without adding space between the steps of a process. */
+  --conversation-block-gap: 12px;
   --conversation-record-gap: 4px;
   --conversation-item-inset: 12px;
   display: grid;
@@ -1823,7 +1831,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   max-inline-size: 900px;
   margin-inline: auto;
   min-width: 0;
-  gap: var(--conversation-record-gap);
+  gap: var(--conversation-block-gap);
 }
 
 .conversation-timeline.is-initializing {
@@ -1836,11 +1844,11 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 .conversation-turn:not(.is-group) {
-  gap: var(--conversation-record-gap);
+  gap: var(--conversation-block-gap);
 }
 
 .conversation-turn:not(.is-group):has(.assistant_message:last-child) + .conversation-turn.is-group {
-  margin-block-start: var(--conversation-record-gap);
+  margin-block-start: var(--conversation-block-gap);
 }
 
 .conversation-item {
@@ -1860,6 +1868,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   inline-size: fit-content;
   max-inline-size: 100%;
   justify-self: end;
+  padding-bottom: 8px;
 }
 
 .conversation-item.assistant_message {
@@ -1914,8 +1923,14 @@ function stepDuration(item: ConversationItem): string | undefined {
   border-left-color: var(--mar-color-warning-accent);
 }
 
+.conversation-item:is(.error, .is-pending-approval) {
+  border-start-start-radius: var(--mar-radius-control);
+  border-end-start-radius: var(--mar-radius-control);
+}
+
 .conversation-item:has(> details.conversation-tool-presentation),
 .conversation-item:has(> details.task-list),
+.conversation-item.plan:has(> details),
 .conversation-item:where(
   .reasoning-group,
   .tool-group,
@@ -1928,6 +1943,7 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .conversation-item:has(> details.conversation-tool-presentation) > details > summary,
 .conversation-item:has(> details.task-list) > details > summary,
+.conversation-item.plan > details > summary,
 .conversation-item:where(
     .reasoning-group,
     .tool-group,
@@ -2060,12 +2076,18 @@ function stepDuration(item: ConversationItem): string | undefined {
 .conversation-item summary.conversation-record-heading > .mar-disclosure-icon,
 .conversation-item summary.conversation-record-heading > .conversation-record-icon,
 .conversation-item summary.conversation-record-heading > strong,
-.conversation-item summary.conversation-record-heading > span {
+.conversation-item
+  summary.conversation-record-heading
+  > span:where(:not(.conversation-record-meta)) {
   margin-inline: 0;
 }
 
 .conversation-item summary.conversation-record-heading > strong {
   font-weight: 500;
+}
+
+.conversation-item > details[open] > summary.conversation-record-heading > strong {
+  color: var(--mar-text-primary);
 }
 
 .conversation-group-meta,
@@ -2365,7 +2387,7 @@ details.conversation-record-group[open] > details:last-child {
 
 :deep(.conversation-message-time) {
   margin-inline-end: 4px;
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-muted);
   font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2528,6 +2550,7 @@ details.conversation-record-group[open] > details:last-child {
 
 @media (max-width: 767px) {
   .conversation-timeline {
+    --conversation-block-gap: 8px;
     --conversation-item-inset: 8px;
   }
 
@@ -2568,12 +2591,12 @@ details.conversation-record-group[open] > details:last-child {
   max-height: 9rem;
   overflow: auto;
   border: 1px solid var(--mar-conversation-process-border);
-  border-radius: 6px;
+  border-radius: var(--mar-radius-control);
   background: var(--mar-conversation-code);
   padding: 0.45rem 0.55rem;
   color: var(--mar-text-primary);
   font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-control);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

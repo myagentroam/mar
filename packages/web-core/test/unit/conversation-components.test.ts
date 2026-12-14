@@ -1626,7 +1626,8 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
         sessionTitle: () => 'Aside session'
       },
       {
-        tree: () => h(WorkspaceSessionTreeButton, { sessionId: 'aside-session', status: 'idle' })
+        tree: () =>
+          h(WorkspaceSessionTreeButton, { sessionId: 'aside-session', status: 'idle', open: false })
       }
     );
     expect(html).toContain('Aside session');

@@ -1467,6 +1467,13 @@ for (const theme of ['daylight', 'dark']) {
         recordGap: parseFloat(getComputedStyle(element.parentElement!).rowGap)
       }));
       expect(gap).toBeCloseTo(2 * recordGap, 1);
+      const processGap = await process
+        .locator('.process-content')
+        .evaluate((element) => parseFloat(getComputedStyle(element).rowGap));
+      expect(recordGap).toBeGreaterThan(processGap);
+      const previewBox = (await preview.boundingBox())!;
+      const replyBox = (await reply.boundingBox())!;
+      expect(previewBox.x).toBeCloseTo(replyBox.x, 1);
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
       await expect(preview).toHaveText(thinkingPreview);

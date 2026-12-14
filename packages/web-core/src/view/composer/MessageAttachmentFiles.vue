@@ -72,8 +72,8 @@ const emit = defineEmits<{
   min-width: 0;
   max-width: 100%;
   border: 1px solid var(--mar-border-default);
-  border-radius: 6px;
-  padding: 0.35rem 0.55rem;
+  border-radius: var(--mar-radius-control);
+  padding: 0.3rem 0.5rem;
   background: color-mix(in srgb, var(--mar-conversation-surface) 65%, transparent);
   color: var(--mar-text-primary);
   font: inherit;

@@ -347,6 +347,20 @@ for (const [name, theme, width] of [
     expect(contrast(inline.fill, inline.canvas)).toBeGreaterThanOrEqual(1.15);
 
     const heading = reply.getByRole('heading', { name: '验证结果' });
+    await expect(heading).toHaveCSS('font-synthesis-weight', 'auto');
+    const size = await reply.evaluate((root) => {
+      const font = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+      return {
+        heading: font(root.querySelector('h2')!),
+        body: font(root),
+        snippet: font(root.querySelector('pre code')!),
+        label: font(root.querySelector('.agent-markdown-code-language')!)
+      };
+    });
+    expect(size.heading).toBeGreaterThan(size.body);
+    expect(size.heading).toBe(16);
+    expect(size.snippet).toBeGreaterThan(size.label);
+    expect(size.snippet).toBeLessThanOrEqual(size.body);
     const spacing = await heading.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       return {

@@ -1,7 +1,7 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { resolvedColorToHex } from '../../../packages/web-core/src/util/theme-palette.js';
 
-async function themeColor(page: Page, token: string): Promise<string> {
+export async function themeColor(page: Page, token: string): Promise<string> {
   return page.evaluate((name) => {
     const probe = document.createElement('span');
     probe.style.color = `var(${name})`;
