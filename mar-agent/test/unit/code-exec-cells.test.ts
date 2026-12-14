@@ -43,7 +43,12 @@ async function fixture(files: Record<string, string> = {}) {
 }
 
 describe('Code Exec heredocs', () => {
-  const command = ["python3 - <<'PY'", "print('`Image released.${hint}`')", 'PY', ''].join('\n');
+  const command = [
+    "python3 - <<'PY'",
+    "print('Run `npm install` before ${action}.\\n')",
+    'PY',
+    ''
+  ].join('\n');
   const example = codeModeToolDefinition.description.match(
     /^(const cmd = <<'HDOC_SH'\n[\s\S]*?^HDOC_SH)\n\n[^\n]+\n\/\/ \.\.\./mu
   );
@@ -344,6 +349,34 @@ describe('Code Exec heredocs', () => {
       publicMessage: 'Invalid JavaScript. Line 2, column 31. No tools were executed.'
     });
   });
+
+  it.each([
+    ['cmd.replace(/secret\ntest/g, "")', 'unterminated regular expression', 14],
+    ["const x = 'secret", 'unterminated string literal', 11],
+    ['const x = `secret', 'unterminated template literal', 12]
+  ] as const)(
+    'reports a safe category without echoing the malformed literal %#',
+    async (tail, reason, column) => {
+      const host = await fixture();
+      const ctx = context();
+      const invoke = vi.fn(async () => ({ content: 'ok' }));
+      ctx.codeMode = { tools: [execToolDefinition], invoke };
+      const code = [
+        "const cmd = <<'END'",
+        'private',
+        'END',
+        'await tools.exec({command: cmd});',
+        tail
+      ].join('\n');
+      await expect(
+        host.executeTool({ name: 'code_exec', arguments: code }, ctx)
+      ).rejects.toMatchObject({
+        code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
+        publicMessage: `Invalid JavaScript: ${reason}. Line 5, column ${column}. No tools were executed.`
+      });
+      expect(invoke).not.toHaveBeenCalled();
+    }
+  );
 
   it('reports JavaScript syntax errors against the original line numbers', async () => {
     const host = await fixture();
