@@ -398,7 +398,7 @@ describe('Code Exec heredocs', () => {
 });
 
 describe('Code Exec retained cells', () => {
-  it('reports successful state saving and a warning only when a commit fills the last key slot', async () => {
+  it('silently fills the last slot and evicts the least recently used key across cells', async () => {
     const host = await fixture();
     const ctx = context();
     const mode = ctx.codeMode!;
@@ -406,36 +406,40 @@ describe('Code Exec retained cells', () => {
       key: `k${i}`,
       value: i
     }));
-    mode.commitState = async (changes) => {
+    mode.commitState = async (changes, touches) => {
       mode.state = applyCodeModeStateMutations(mode.state!, changes);
+      const order = new Set(mode.state.map((e) => e.key));
+      for (const key of touches ?? []) {
+        order.delete(key);
+        order.add(key);
+      }
+      mode.stateRecency = [...order];
       return mode.state;
     };
-    const result = await host.executeTool(
-      { name: 'code_exec', arguments: `state.set('last', 1);` },
-      ctx
-    );
+    const run = (code: string) => host.executeTool({ name: 'code_exec', arguments: code }, ctx);
+    const result = await run("state.set('last', 1);");
     const visible = ({ content, observations }: ToolExecutionResult) =>
       observationModelText({ content, observations: observations! });
-    expect(JSON.parse(visible(result)!)).toMatchObject({
-      status: 'completed',
-      warning: 'State saved. All 128 key slots are full.'
-    });
+    expect(JSON.parse(visible(result)!)).toMatchObject({ status: 'completed' });
+    expect(JSON.parse(visible(result)!)).not.toHaveProperty('warning');
     expect(result.observations).toEqual([]);
     const replay = await host.executeTool(
       { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
       ctx
     );
-    expect(JSON.parse(visible(replay)!)).toMatchObject({
-      status: 'completed',
-      cached: true,
-      warning: JSON.parse(result.content).warning
-    });
+    expect(JSON.parse(visible(replay)!)).toMatchObject({ status: 'completed', cached: true });
+    expect(JSON.parse(visible(replay)!)).not.toHaveProperty('warning');
     expect(mode.state.at(-1)).toEqual({ key: 'last', value: 1 });
-    const overwrite = await host.executeTool(
-      { name: 'code_exec', arguments: `state.set('last', 2);` },
-      ctx
-    );
+    await run("state.set('last',2);state.get('k0');");
+    await expect(
+      run("state.get('k1');state.set('discard',1);throw Error('discard')")
+    ).rejects.toThrow();
+    const overwrite = await run("state.set('extra',3);");
     expect(JSON.parse(visible(overwrite)!)).not.toHaveProperty('warning');
+    expect(mode.state).toHaveLength(128);
+    expect(mode.state[0]?.key).toBe('k0');
+    expect(mode.state[1]?.key).toBe('k2');
+    expect(mode.state.at(-1)?.key).toBe('extra');
   });
 
   it('does not report the key capacity success warning while settlement is pending or fails', async () => {

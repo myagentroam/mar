@@ -60,6 +60,16 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       const closingStreams = new Set();
       const sleepTimers = new Set();
       const state = new Map(input.state.map((entry) => [entry.key, entry]));
+      // Enumeration and eviction share one LRU order. Only the final touch of each live key
+      // crosses the worker boundary, even for a cell that reads in a tight loop.
+      const recency = new Set(input.stateRecency ?? state.keys());
+      const touches = new Set();
+      const touch = (key) => {
+        recency.delete(key);
+        recency.add(key);
+        touches.delete(key);
+        touches.add(key);
+      };
       const stateMutations = [];
       let outputBytes = 0;
       let textCalls = 0;
@@ -542,20 +552,31 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           )
         };
       };
+      const removeEntry = (key) => {
+        forgetFunction(key);
+        state.delete(key);
+        recency.delete(key);
+        touches.delete(key);
+      };
       const stateObject = vm.newObject();
-      method(stateObject, 'keys', () => parse([...state.keys()]));
+      method(stateObject, 'keys', () => parse([...recency]));
       method(stateObject, 'get', (keyHandle) => {
         const parsed = key(keyHandle);
         if (parsed.error) return parsed;
         const entry = state.get(parsed.value);
         if (!entry) return vm.undefined;
-        if (entry.kind !== 'function') return parse(entry.value);
+        if (entry.kind !== 'function') {
+          const value = parse(entry.value);
+          touch(entry.key);
+          return value;
+        }
         let fn = functions.get(entry.key);
         if (!fn) {
           fn = restoreFunction(entry);
           if (fn.error) return fn;
           functions.set(entry.key, fn);
         }
+        touch(entry.key);
         return fn.dup();
       });
       method(stateObject, 'has', (keyHandle) => {
@@ -580,16 +601,15 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           return { error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State value is too large.') };
         if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
         const previous = state.get(entry.key);
-        if (!previous && state.size >= input.limits.stateEntries)
-          return {
-            error: guestError(
-              'MAR_AGENT_TOOL_OUTPUT_LIMIT',
-              `Code Mode state is full (${input.limits.stateEntries} keys). Reuse a key or delete an unused one with state.delete(key).`
-            )
-          };
+        // Plan the eviction first: a rejected value must not displace anything.
+        const victim =
+          !previous && state.size === input.limits.stateEntries
+            ? state.get(recency.values().next().value)
+            : undefined;
         stateBytes ??= encodedBytes([...state.values()]);
         let nextBytes = stateBytes + encodedBytes(entry);
         if (previous) nextBytes -= encodedBytes(previous);
+        else if (victim) nextBytes -= encodedBytes(victim);
         else if (state.size) nextBytes++;
         if (nextBytes > input.limits.stateTotalBytes)
           return {
@@ -598,11 +618,17 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         const restored =
           entry.kind === 'function' ? restoreFunction(entry, valueHandle) : undefined;
         if (restored?.error) return restored;
+        if (victim) removeEntry(victim.key);
         state.set(entry.key, entry);
+        touch(entry.key);
         stateBytes = nextBytes;
         forgetFunction(entry.key);
         if (restored) functions.set(entry.key, restored);
-        stateMutations.push({ operation: 'set', ...entry });
+        stateMutations.push({
+          operation: 'set',
+          ...entry,
+          ...(victim ? { evictedKey: victim.key } : {})
+        });
         return vm.undefined;
       });
       method(stateObject, 'delete', (keyHandle) => {
@@ -613,8 +639,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
         if (stateBytes !== undefined)
           stateBytes -= encodedBytes(previous) + (state.size > 1 ? 1 : 0);
-        forgetFunction(parsed.value);
-        state.delete(parsed.value);
+        removeEntry(parsed.value);
         stateMutations.push({ operation: 'delete', key: parsed.value });
         return vm.true;
       });
@@ -768,7 +793,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
                 'MAR_AGENT_CODE_INCOMPLETE',
                 'Tool calls must be awaited; completed tool operations are not rolled back.'
               );
-            return { stateMutations };
+            return { stateMutations, stateTouches: [...touches] };
           }
           if (runtime.hasPendingJob()) continue;
           if (!deferreds.size)

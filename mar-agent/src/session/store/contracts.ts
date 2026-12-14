@@ -192,6 +192,7 @@ export interface SessionStore {
       readonly turnId: string;
       readonly expectedState?: readonly CodeModeStateEntry[];
       readonly expectedSnapshot?: CodeModeStateSnapshot;
+      readonly touches?: readonly string[];
     }
   ): Promise<CodeModeStateEntry[]>;
   readExtensionCheckpoint(

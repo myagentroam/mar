@@ -48,7 +48,7 @@ async function executeFull(
       onYield: () => undefined,
       ...overrides
     });
-    return { output, originalBytes, stateMutations: result.stateMutations };
+    return { output, originalBytes, ...result };
   } finally {
     await engine.dispose();
   }
@@ -827,7 +827,7 @@ describe('restricted Code Mode engine', () => {
     expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
   });
 
-  it('lists an independent key snapshot without restoring stored functions', async () => {
+  it('lists an independent LRU key snapshot without restoring stored functions', async () => {
     const output = await execute(
       `
       const keys = state.keys();
@@ -841,7 +841,7 @@ describe('restricted Code Mode engine', () => {
     `,
       { state: [{ key: 'bad', kind: 'function', value: 'not valid source' }] }
     );
-    expect(output).toEqual(['[["bad"],["bad","a","b"]]', '["a","b"]']);
+    expect(output).toEqual(['[["bad"],["bad","b","a"]]', '["b","a"]']);
   });
 
   it('preserves embedded NULs in function keys and source across cells', async () => {
@@ -940,23 +940,82 @@ describe('restricted Code Mode engine', () => {
     expect(state).toHaveLength(128);
     const next = await executeFull(
       `
-      try { state.set('extra', 1); } catch (e) { observe.text(e.code); observe.text(e.message); }
-      observe.text([state.keys().length, state.has('extra'), state.get('k0')]);
-      state.set('k0', 123);
+      state.get('k0');
+      state.set('k1', 123);
+      state.has('k2'); state.get('missing');
+      const keys = state.keys();
+      observe.text([keys[0], keys.slice(-2)]);
+      state.set('extra', 1);
+      observe.text([state.keys().length, state.has('k2'), state.keys().slice(0,3), state.get('k0')]);
       state.delete('k127');
-      state.set('extra', 2);
+      state.set('last', 2);
     `,
       { state }
     );
-    expect(next.output).toEqual([
-      'MAR_AGENT_TOOL_OUTPUT_LIMIT',
-      expect.stringMatching(/128 keys/i),
-      '[128,false,0]'
-    ]);
+    expect(next.output).toEqual(['["k2",["k0","k1"]]', '[128,false,["k3","k4","k5"],0]']);
     expect(next.stateMutations).toEqual([
-      { operation: 'set', key: 'k0', value: 123 },
+      { operation: 'set', key: 'k1', value: 123 },
+      { operation: 'set', key: 'extra', value: 1, evictedKey: 'k2' },
       { operation: 'delete', key: 'k127' },
-      { operation: 'set', key: 'extra', value: 2 }
+      { operation: 'set', key: 'last', value: 2 }
+    ]);
+    expect(next.stateTouches).toEqual(['k1', 'extra', 'k0', 'last']);
+    const replaced = await executeFull(
+      `
+      for(let i=0;i<128;i++) state.set('new'+i, i);
+      observe.text([state.keys().length,state.has('k0'),state.has('new127')]);
+    `,
+      { state }
+    );
+    expect(replaced.stateMutations).toHaveLength(128);
+    expect(replaced.output).toEqual(['[128,false,true]']);
+    expect(applyCodeModeStateMutations(state, replaced.stateMutations)[0]?.key).toBe('new0');
+  });
+
+  it('evicts only after validation and releases the evicted function identity', async () => {
+    const state = Array.from({ length: 128 }, (_, i) => ({ key: 'k' + i, value: i }));
+    const result = await executeFull(
+      `
+      state.set('k0',()=>1);
+      const fn=state.get('k0');
+      try { state.set('bad', 'x'.repeat(65537)); } catch(e){ observe.text(e.code); }
+      observe.text([state.keys().length,state.has('k1')]);
+      for(let i=1;i<128;i++)state.get('k'+i);
+      state.set('new',0);
+      observe.text([fn(),state.has('k0')]);
+      state.set('k0',()=>2);
+      observe.text(state.get('k0')());
+    `,
+      { state }
+    );
+    expect(result.output).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '[128,true]', '[1,false]', '2']);
+    expect(result.stateTouches).toHaveLength(128);
+  });
+
+  it('rejects an oversized LRU replacement without evicting another key to make room', async () => {
+    const state = Array.from({ length: 128 }, (_, i) => ({
+      key: 'k' + i,
+      value: i > 0 && i <= 16 ? 'x'.repeat(65000) : ''
+    }));
+    state[127]!.value = 'x'.repeat(
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes - Buffer.byteLength(JSON.stringify(state))
+    );
+    const result = await executeFull(
+      `
+      try { state.set('xx', 'x'); } catch (e) { observe.text(e.code); }
+      observe.text([state.keys().length, state.keys()[0], state.has('xx')]);
+      state.set('xx', '');
+      observe.text([state.keys()[0], state.keys().at(-1)]);
+    `,
+      { state }
+    );
+    expect(result.output).toEqual([
+      'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+      '[128,"k0",false]',
+      '["k1","xx"]'
+    ]);
+    expect(result.stateMutations).toEqual([
+      { operation: 'set', key: 'xx', value: '', evictedKey: 'k0' }
     ]);
   });
 

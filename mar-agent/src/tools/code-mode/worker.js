@@ -33,6 +33,7 @@ async function receive(line) {
       tools: frame.tools,
       parameterlessTools: frame.parameterlessTools,
       state: frame.state,
+      stateRecency: frame.stateRecency,
       limits: frame.limits,
       signal: controller.signal,
       onYield: () => send({ kind: 'yield' }),
@@ -60,7 +61,11 @@ async function receive(line) {
     engine = undefined;
     await new Promise((resolve) =>
       process.stdout.write(
-        JSON.stringify({ kind: 'done', stateMutations: result.stateMutations }) + '\n',
+        JSON.stringify({
+          kind: 'done',
+          stateMutations: result.stateMutations,
+          stateTouches: result.stateTouches
+        }) + '\n',
         resolve
       )
     );

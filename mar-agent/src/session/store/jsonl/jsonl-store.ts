@@ -24,7 +24,9 @@ import { todoItemsFromSnapshot, type TodoSnapshot } from '../../todo.js';
 import {
   applyCodeModeStateMutations,
   codeModeSnapshot,
-  restoreCodeModeSnapshot,
+  restoreCodeModeBaseline,
+  parseCodeModeTouches,
+  codeModeRecency,
   parseCodeModeStateMutations,
   restoreCodeModeState,
   type CodeModeStateEntry,
@@ -61,6 +63,8 @@ import {
   restoreLegacyCodeModeState,
   restoreLegacyExtensionCheckpoints,
   updateSessionCurrentState,
+  PendingCodeRecency,
+  type StoredCodeState,
   type ExtensionCheckpointIndex,
   type SessionCurrentState
 } from '../current-state.js';
@@ -175,6 +179,7 @@ interface SessionWriterLease extends SessionCurrentState {
 interface SharedStore {
   indexOperations: Promise<unknown>;
   writerLeases: Map<string, SessionWriterLease>;
+  pendingCodeRecency: PendingCodeRecency;
   recordWrites: Map<string, Promise<unknown>>;
   root: string;
   index: SessionIndex;
@@ -278,6 +283,7 @@ export class JsonlSessionStore implements SessionStore {
       pendingPublishIds: new Set<string>(),
       recordWrites: new Map(),
       writerLeases: new Map(),
+      pendingCodeRecency: new PendingCodeRecency(),
       segments: new Map(),
       executionModelReads: new Map(),
       historyPages: new SessionHistoryPageReader(),
@@ -1573,6 +1579,8 @@ export class JsonlSessionStore implements SessionStore {
           this.#shared.index.revision++;
           this.#markIndexDirty(sessionId);
         }
+        if (record.type === 'code.state.updated' || isCompactCheckpoint(record))
+          this.#shared.pendingCodeRecency.clear(sessionId);
         updateSessionCurrentState(this.#shared.writerLeases.get(sessionId), record, serialized);
       }
     });
@@ -1628,12 +1636,14 @@ export class JsonlSessionStore implements SessionStore {
   }
   async readCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot> {
     return this.#serializeRecordOperation(sessionId, () =>
-      withSessionReadPin(this.#sessionRoot(sessionId), () =>
-        this.#readCodeModeStateSnapshot(sessionId)
-      )
+      withSessionReadPin(this.#sessionRoot(sessionId), async () => {
+        const { stateRecordId: _recordId, ...snapshot } =
+          await this.#readCodeModeStateSnapshot(sessionId);
+        return snapshot;
+      })
     );
   }
-  async #readCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot> {
+  async #readCodeModeStateSnapshot(sessionId: string): Promise<StoredCodeState> {
     this.#assertOpen();
     const lease = this.#shared.writerLeases.get(sessionId);
     if (lease?.historyFailure) throw lease.historyFailure.error;
@@ -1644,15 +1654,20 @@ export class JsonlSessionStore implements SessionStore {
     );
     return {
       ...lease.codeState,
+      ...(lease.codeState.recency ? { recency: [...lease.codeState.recency] } : {}),
       entries: applyCodeModeStateMutations(lease.codeState.entries, [])
     };
   }
   async #restoreCodeModeStateSnapshot(
     meta: SessionMeta,
-    sharedBaseline?: SessionStateBaseline
-  ): Promise<CodeModeStateSnapshot> {
+    sharedBaseline?: SessionStateBaseline,
+    legacyRecords?: readonly SessionRecord[]
+  ): Promise<StoredCodeState> {
     if (meta.stateFormat === undefined)
-      return restoreLegacyCodeModeState(await this.#readLegacyStateRecords(meta));
+      return this.#shared.pendingCodeRecency.apply(
+        meta,
+        restoreLegacyCodeModeState(legacyRecords ?? (await this.#readLegacyStateRecords(meta)))
+      );
     const resume = meta.resume;
     const locator = resume?.state;
     if (
@@ -1670,12 +1685,16 @@ export class JsonlSessionStore implements SessionStore {
       'code.state.updated',
       sharedBaseline
     );
-    return {
+    return this.#shared.pendingCodeRecency.apply(meta, {
+      stateRecordId: updates.at(-1)?.recordId ?? locator.compactRecordId,
       ...(locator.compactRecordId === undefined
         ? {}
         : { compactRecordId: locator.compactRecordId }),
-      entries: restoreCodeModeState(updates, restoreCodeModeSnapshot(baseline?.code))
-    };
+      ...restoreCodeModeState(
+        updates,
+        restoreCodeModeBaseline(baseline?.code, baseline?.codeRecency)
+      )
+    });
   }
   async readExtensionCheckpoint(
     sessionId: string,
@@ -1944,28 +1963,53 @@ export class JsonlSessionStore implements SessionStore {
       readonly turnId: string;
       readonly expectedState?: readonly CodeModeStateEntry[];
       readonly expectedSnapshot?: CodeModeStateSnapshot;
+      readonly touches?: readonly string[];
     }
   ): Promise<CodeModeStateEntry[]> {
     const parsed = parseCodeModeStateMutations(mutations);
-    if (parsed.length === 0) return this.readCodeModeState(sessionId);
+    const touches = parseCodeModeTouches(input.touches);
+    if (!parsed.length && !touches.length) return this.readCodeModeState(sessionId);
     // Compact and state commits must share one writer queue from comparison through append.
     return this.#serializeRecordOperation(sessionId, () =>
       this.#withWriteAdmission(sessionId, async () => {
         const current = await this.#readCodeModeStateSnapshot(sessionId);
         const expected = input.expectedSnapshot?.entries ?? input.expectedState;
         // Compact changes the recovery point, not the state observed by a running cell.
-        if (expected && !isDeepStrictEqual(current.entries, expected))
+        // A stale read must neither fail a cell nor promote a replacement value.
+        if (expected && !isDeepStrictEqual(current.entries, expected)) {
+          if (!parsed.length) return current.entries;
           throw new AgentError(
             'MAR_AGENT_CODE_STATE_CONFLICT',
             'Session state changed while this cell was running.'
           );
-        const state = applyCodeModeStateMutations(current.entries, parsed);
-        const resume = this.#shared.index.sessions.find((item) => item.id === sessionId)?.resume;
+        }
+        const state = parsed.length
+          ? applyCodeModeStateMutations(current.entries, parsed)
+          : current.entries;
+        const recency = codeModeRecency(state, current.recency, [
+          ...parsed.filter((m) => m.operation === 'set').map((m) => m.key),
+          ...touches
+        ]);
+        const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
+        if (!parsed.length) {
+          // Never advance the delta/snapshot cadence for reads. Publish only a hint
+          // to the live writer; the next mutation or Compact carries it to disk.
+          if (isDeepStrictEqual(recency, codeModeRecency(current.entries, current.recency)))
+            return state;
+          const lease = this.#shared.writerLeases.get(sessionId);
+          const order = recency ?? state.map((_, i) => i);
+          if (lease?.codeState)
+            lease.codeState = { ...lease.codeState, recency: order.map((i) => state[i]!.key) };
+          if (meta) this.#shared.pendingCodeRecency.remember(meta, current, order);
+          return state;
+        }
+        const resume = meta?.resume;
         const snapshotDue = resume?.state?.code.length === MAX_CODE_STATE_DELTAS;
         await this.#appendRecord(sessionId, {
           type: 'code.state.updated',
           payload: {
             mutations: parsed,
+            ...(recency ? { recency } : {}),
             ...(snapshotDue ? { snapshot: codeModeSnapshot(state) } : {})
           },
           executionId: input.executionId,
@@ -2226,12 +2270,11 @@ export class JsonlSessionStore implements SessionStore {
             : await this.#restoreExtensionCheckpoints(meta, prior?.baseline));
         const code =
           lease?.codeState ??
-          (legacyRecords
-            ? restoreLegacyCodeModeState(legacyRecords)
-            : await this.#restoreCodeModeStateSnapshot(meta, prior?.baseline));
+          (await this.#restoreCodeModeStateSnapshot(meta, prior?.baseline, legacyRecords));
         const stateBaseline: SessionStateBaseline = {
           version: 1,
           code: codeModeSnapshot(code.entries),
+          ...(code.recency ? { codeRecency: codeModeRecency(code.entries, code.recency) } : {}),
           todo,
           extensions: Array.from(extensionIndex.values()).flatMap((namespace) => [
             ...namespace.values()

@@ -26,6 +26,7 @@ import type {
 } from '../../session/code-observation-contract.js';
 import {
   parseCodeModeStateMutations,
+  parseCodeModeTouches,
   type CodeModeStateMutation
 } from '../../session/code-state.js';
 import { BoundedTextOutput, renderCapturedText } from './text-output.js';
@@ -75,7 +76,7 @@ Built-in namespaces:
 - observe.result(result) requires an unmodified tool result or caught tool error. It shows the tool's normal output, which may omit fields from data.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
-- state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot of key names. State persists across turns and compaction.
+- state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot from least to most recently used without changing the order. State persists across turns and compaction. At key capacity, new keys replace the least recently used ones.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for code_exec_wait.
@@ -413,6 +414,7 @@ export class CodeModeTool {
     let calls = 0;
     let complete = false;
     let stateMutations: CodeModeStateMutation[] = [];
+    let stateTouches: string[] = [];
     let failure: unknown;
     let stderr = '';
     let buffered = '';
@@ -717,6 +719,7 @@ export class CodeModeTool {
             'Code Mode returned with unawaited tool calls; completed operations are not rolled back.'
           );
         stateMutations = parseCodeModeStateMutations(frame.stateMutations);
+        stateTouches = parseCodeModeTouches(frame.stateTouches);
         complete = true;
         void this.signalProcessTree(child, 'SIGKILL').catch(fail);
       } else if (frame.kind === 'error' && typeof frame.message === 'string') {
@@ -788,6 +791,7 @@ export class CodeModeTool {
           tools: [...available],
           parameterlessTools,
           state: initialState,
+          stateRecency: context.codeMode!.stateRecency,
           limits: {
             memoryBytes: limits.codeMemoryBytes,
             stackBytes: limits.codeStackBytes,
@@ -810,13 +814,8 @@ export class CodeModeTool {
           'MAR_AGENT_CODE_INCOMPLETE',
           'Code Mode exited without a completion message.'
         );
-      // Report the transition only after commit, not a transient full snapshot inside the cell.
-      const committed = stateMutations.length
-        ? await context.codeMode!.commitState?.(stateMutations)
-        : undefined;
-      const filledLastKey =
-        committed?.length === limits.codeStateMaxEntries &&
-        initialState.length < limits.codeStateMaxEntries;
+      if (stateMutations.length || stateTouches.length)
+        await context.codeMode!.commitState?.(stateMutations, stateTouches);
       const captured = text.snapshot();
       return {
         content: observations.length
@@ -825,9 +824,6 @@ export class CodeModeTool {
         observations,
         data: {
           toolCalls: calls,
-          ...(filledLastKey
-            ? { warning: `State saved. All ${limits.codeStateMaxEntries} key slots are full.` }
-            : {}),
           outputBytes: captured.originalBytes,
           outputDroppedBytes: captured.droppedBytes
         },

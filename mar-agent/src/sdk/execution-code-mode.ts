@@ -64,10 +64,12 @@ export function createExecutionCodeModeContext(input: {
         ? {}
         : {
             state: stateSnapshot.entries,
-            commitState: (mutations) =>
+            ...(stateSnapshot.recency ? { stateRecency: stateSnapshot.recency } : {}),
+            commitState: (mutations, touches) =>
               input.store.commitCodeModeState(input.sessionId, mutations, {
                 executionId: input.executionId,
                 turnId: input.turnId,
+                ...(touches ? { touches } : {}),
                 expectedSnapshot: stateSnapshot
               })
           })

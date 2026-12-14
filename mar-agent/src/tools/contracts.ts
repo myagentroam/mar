@@ -58,8 +58,10 @@ export interface ToolExecutionContext {
     permissionStop?(): import('./permission-contract.js').PermissionStop | undefined;
     tools: readonly ClientToolDefinition[];
     state?: readonly CodeModeStateEntry[];
+    stateRecency?: readonly string[];
     commitState?(
-      mutations: readonly CodeModeStateMutation[]
+      mutations: readonly CodeModeStateMutation[],
+      touches?: readonly string[]
     ): Promise<readonly CodeModeStateEntry[]>;
     invoke(
       call: ToolCall,
