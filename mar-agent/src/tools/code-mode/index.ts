@@ -191,7 +191,8 @@ function isParameterlessTool(tool: ClientToolDefinition): boolean {
 function quickjsWorkerAssets() {
   // Resolve before spawning: sandbox mounts include resolved dependency roots, not the Host's symlinks.
   const core = import.meta.resolve('quickjs-emscripten-core');
-  const variant = import.meta.resolve('@jitl/quickjs-wasmfile-release-sync');
+  // Both src and dist resolve the same pinned runtime. Mount only its files, not the build recipe.
+  const variant = new URL('../../../vendor/quickjs/runtime/index.mjs', import.meta.url).href;
   const ffi = pathToFileURL(createRequire(core).resolve('@jitl/quickjs-ffi-types')).href;
   const dependencyRoot = (url: string) => {
     const root = dirname(dirname(fileURLToPath(url)));
@@ -208,7 +209,7 @@ function quickjsWorkerAssets() {
         fileURLToPath(new URL('../input-diagnostics/', import.meta.url)),
         fileURLToPath(new URL('../../shared/streams/', import.meta.url)),
         dependencyRoot(core),
-        dependencyRoot(variant),
+        dirname(fileURLToPath(variant)),
         dependencyRoot(ffi)
       ])
     ]

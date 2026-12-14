@@ -111,6 +111,33 @@ test('Node packages allow only the declared public config type and reject other 
   }
 });
 
+test('only the Agent distributes a complete, pinned QuickJS runtime without build inputs', async () => {
+  const directory = join(ossRoot, 'mar-agent');
+  const files = JSON.parse(
+    execFileSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
+      cwd: directory,
+      encoding: 'utf8',
+      shell: process.platform === 'win32'
+    })
+  )[0].files.map(({ path }) => path);
+  const runtime = files.filter((name) => name.startsWith('vendor/'));
+  const lock = JSON.parse(
+    await readFile(join(directory, 'vendor/quickjs/quickjs.lock.json'), 'utf8')
+  );
+  assert.deepEqual(
+    runtime.sort(),
+    Object.keys(lock.runtime)
+      .map((name) => `vendor/quickjs/runtime/${name}`)
+      .sort()
+  );
+  assert.ok(runtime.includes('vendor/quickjs/runtime/emscripten-module.wasm'));
+  assert.deepEqual(unexpectedNpmPackageFiles('@myagentroam/agent', runtime), []);
+  for (const pkg of ['agent-extension-subagent', 'node', 'protocol'])
+    assert.deepEqual(unexpectedNpmPackageFiles(`@myagentroam/${pkg}`, runtime), runtime);
+  const forbidden = ['vendor/quickjs/runtime/other.wasm', 'vendor/quickjs/rebuild.sh'];
+  assert.deepEqual(unexpectedNpmPackageFiles('@myagentroam/agent', forbidden), forbidden);
+});
+
 test('public package inspection accepts the exact runtime browser helpers only in Node', () => {
   const helpers = [
     'cancel-launch.mjs',

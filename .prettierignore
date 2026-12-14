@@ -2,6 +2,8 @@ node_modules/
 dist/
 **/.vitepress/cache/
 pnpm-lock.yaml
+mar-agent/vendor/quickjs/runtime/emscripten-module.mjs
+mar-agent/vendor/quickjs/runtime/ffi.mjs
 **/test/runs/
 .e2e/
 packages/binaries/vendor/ctags/licenses/official-snapshot/

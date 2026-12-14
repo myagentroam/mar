@@ -16,7 +16,7 @@ async function executeFull(
 ) {
   const engine = await createQuickJSEngine({
     coreModuleUrl: import.meta.resolve('quickjs-emscripten-core'),
-    variantModuleUrl: import.meta.resolve('@jitl/quickjs-wasmfile-release-sync')
+    variantModuleUrl: new URL('../../vendor/quickjs/runtime/index.mjs', import.meta.url).href
   });
   const output: string[] = [];
   const originalBytes: number[] = [];
@@ -60,6 +60,56 @@ async function execute(
 ) {
   return (await executeFull(code, overrides)).output;
 }
+
+describe('QuickJS async iterator completion', () => {
+  it('awaits iterator cleanup on break and propagates a rejected return in QuickJS', async () => {
+    const output = await execute(
+      `
+      const order = [];
+      const values = {
+        [Symbol.asyncIterator]() { return this; },
+        async next() { return { value: 1, done: false }; },
+        async return() {
+          order.push('return');
+          await Promise.resolve();
+          order.push('cleanup');
+          throw Error('closed');
+        }
+      };
+      try { for await (const value of values) break; }
+      catch (error) { order.push(error.message); }
+      order.push('after');
+      observe.text(order.join(','));`
+    );
+    expect(output).toEqual(['return,cleanup,closed,after']);
+  });
+
+  it('finishes an async generator before leaving a loop and keeps it exhausted', async () => {
+    const output = await execute(`
+      const log = [];
+      async function* values() {
+        try { yield 1; yield 2; }
+        finally { await 0; log.push('finally'); }
+      }
+      const iterator = values();
+      for await (const value of iterator) { log.push(value); break; }
+      log.push('after', (await iterator.next()).done);
+      observe.text(log.join(','));`);
+    expect(output).toEqual(['1,finally,after,true']);
+  });
+
+  it('does not call return on natural exhaustion', async () => {
+    const output = await execute(`
+      const empty = {
+        [Symbol.asyncIterator]() { return this; },
+        async next() { return { done: true }; },
+        async return() { throw Error('unexpected close'); }
+      };
+      for await (const value of empty) throw Error('unexpected value');
+      observe.text('done');`);
+    expect(output).toEqual(['done']);
+  });
+});
 
 describe('Code Mode string expressions', () => {
   async function runCell(code: string) {

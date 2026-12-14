@@ -14,6 +14,13 @@ const privateRepoFile =
 const privateIdentifier =
   /(?:my-agent-roam-enterprise|mar-server-enterprise|mar-web-enterprise|packages\/enterprise-[a-z0-9-]+|harness\/|\brepo\/(?:routes|benchmarks)\.json\b|\bscripts\/repo\/|\bdocs\/guides\/REPO_ENGINEERING\.md\b|docs\/design\/)/u;
 const inspectableReleaseText = /\.(?:js|mjs|css|html|json|webmanifest|txt)$/u;
+export const agentQuickJSFiles = new Set([
+  'vendor/quickjs/runtime/NOTICE',
+  'vendor/quickjs/runtime/index.mjs',
+  'vendor/quickjs/runtime/ffi.mjs',
+  'vendor/quickjs/runtime/emscripten-module.mjs',
+  'vendor/quickjs/runtime/emscripten-module.wasm'
+]);
 export const nodeBrowserPackageFiles = new Set([
   'scripts/install-web-browser.mjs',
   'scripts/browser-bin/cancel-launch.mjs',
@@ -208,6 +215,7 @@ export function unexpectedNpmPackageFiles(packageName, files) {
     (path) =>
       !['package.json', 'README.md', 'README.zh-CN.md', 'LICENSE', 'NOTICE'].includes(path) &&
       !(isNode && nodeBrowserPackageFiles.has(path)) &&
+      !(packageName === '@myagentroam/agent' && agentQuickJSFiles.has(path)) &&
       !(isNode && path === 'dist/config.d.ts') &&
       !(binaries && binaries.has(path)) &&
       (!path.startsWith('dist/') ||
@@ -237,8 +245,9 @@ async function checkNpmPackage(directory) {
     unexpected.length === 0,
     `${directory} contains files outside the release allowlist: ${unexpected.join(', ')}`
   );
-  if (binaries)
-    for (const resource of binaries)
+  const required = packageName === '@myagentroam/agent' ? agentQuickJSFiles : binaries;
+  if (required)
+    for (const resource of required)
       check(files.includes(resource), `${directory} is missing bundled resource: ${resource}`);
   if (isNode)
     check(
