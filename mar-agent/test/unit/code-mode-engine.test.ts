@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import {
+  applyCodeModeStateMutations,
+  codeModeSnapshot,
+  restoreCodeModeSnapshot
+} from '../../src/session/code-state.js';
+import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 import { parseCodeInput } from '../../src/tools/code-mode/source.js';
 import { createQuickJSEngine } from '../../src/tools/code-mode/quickjs-engine.js';
 import type { QuickJSEngine } from '../../src/tools/code-mode/quickjs-contract.js';
@@ -26,16 +32,16 @@ async function executeFull(
         stackBytes: 262_144,
         timeoutMs: 100,
         outputBytes: 4096,
-        stateEntries: 128,
-        stateMutations: 128,
+        stateEntries: TOOL_EXECUTION_LIMITS.codeStateMaxEntries,
+        stateMutations: TOOL_EXECUTION_LIMITS.codeStateMaxMutations,
         stateKeyBytes: 256,
         stateValueBytes: 65_536,
-        stateTotalBytes: 1_048_576,
+        stateTotalBytes: TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes,
         sleepMs: 30_000
       },
       onToolCall: async (call) => ({ content: 'echo', data: call.arguments }),
       onObserve: (observation) => {
-        if (observation.type !== 'value' || observation.format === 'image') return;
+        if (observation.type !== 'value') return;
         output.push(observation.value);
         originalBytes.push(observation.originalBytes);
       },
@@ -870,6 +876,69 @@ describe('restricted Code Mode engine', () => {
       '5'
     ]);
     expect(result.stateMutations).toHaveLength(3);
+  });
+
+  it('round-trips 128 keys and allows replacement or explicit deletion at capacity', async () => {
+    const first = await executeFull(`
+      for (let i = 0; i < 128; i++) state.set('k' + i, i);
+      try { state.set('k0', -1); } catch (e) { observe.text(e.message); }
+    `);
+    expect(first.output).toEqual([expect.stringMatching(/128 mutations/i)]);
+    const state = restoreCodeModeSnapshot(
+      codeModeSnapshot(applyCodeModeStateMutations([], first.stateMutations))
+    );
+    expect(state).toHaveLength(128);
+    const next = await executeFull(
+      `
+      try { state.set('extra', 1); } catch (e) { observe.text(e.code); observe.text(e.message); }
+      observe.text([state.keys().length, state.has('extra'), state.get('k0')]);
+      state.set('k0', 123);
+      state.delete('k127');
+      state.set('extra', 2);
+    `,
+      { state }
+    );
+    expect(next.output).toEqual([
+      'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+      expect.stringMatching(/128 keys/i),
+      '[128,false,0]'
+    ]);
+    expect(next.stateMutations).toEqual([
+      { operation: 'set', key: 'k0', value: 123 },
+      { operation: 'delete', key: 'k127' },
+      { operation: 'set', key: 'extra', value: 2 }
+    ]);
+  });
+
+  it('charges exact UTF-8 snapshot bytes across replacement, rejection, deletion and re-insertion', async () => {
+    const entry = { key: 'α', value: '💡\n' };
+    const state = Array.from({ length: 16 }, (_, i) => ({
+      key: String(i),
+      value: 'x'.repeat(65000)
+    }));
+    const pad = { key: 'pad', value: '' };
+    state.push(pad);
+    pad.value = 'x'.repeat(
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes -
+        Buffer.byteLength(JSON.stringify([...state, entry]))
+    );
+    const result = await executeFull(
+      `
+      state.set('α', '💡\\n');
+      try { state.set('α', '💡\\n!'); } catch (e) { observe.text(e.code); }
+      observe.text(state.get('α'));
+      state.set('α', '');
+      state.set('α', '💡\\n');
+      state.delete('α');
+      state.set('β', '💡\\n');
+    `,
+      { state }
+    );
+    expect(result.output).toEqual(['MAR_AGENT_TOOL_OUTPUT_LIMIT', entry.value]);
+    const final = applyCodeModeStateMutations(state, result.stateMutations);
+    expect(Buffer.byteLength(JSON.stringify(final))).toBe(
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes
+    );
   });
 
   it('buffers bounded JSON state mutations and reads copies of the current values', async () => {

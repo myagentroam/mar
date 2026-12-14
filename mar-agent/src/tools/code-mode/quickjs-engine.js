@@ -256,13 +256,15 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           };
         return { value };
       };
-      const validateState = () => {
-        if (state.size > input.limits.stateEntries)
-          return guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
-        const entries = [...state.values()];
-        if (Buffer.byteLength(JSON.stringify(entries)) > input.limits.stateTotalBytes)
-          return guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
-      };
+      const mutationLimit = () =>
+        guestError(
+          'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+          `Code Mode allows ${input.limits.stateMutations} mutations per cell. Split the writes across cells.`
+        );
+      // Match the persisted JSON array exactly. Count the initial snapshot only on the first
+      // write, then charge just the changed entry and its separating comma.
+      const encodedBytes = (value) => Buffer.byteLength(JSON.stringify(value));
+      let stateBytes;
 
       const tools = vm.newObject();
       const parameterlessTools = new Set(input.parameterlessTools);
@@ -511,22 +513,30 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           if (parsedValue.error) return parsedValue;
           entry = { key: parsedKey.value, value: parsedValue.value };
         }
-        if (Buffer.byteLength(JSON.stringify(entry.value)) > input.limits.stateValueBytes)
+        if (encodedBytes(entry.value) > input.limits.stateValueBytes)
           return { error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State value is too large.') };
-        if (stateMutations.length >= input.limits.stateMutations)
-          return { error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.') };
+        if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
+        const previous = state.get(entry.key);
+        if (!previous && state.size >= input.limits.stateEntries)
+          return {
+            error: guestError(
+              'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+              `Code Mode state is full (${input.limits.stateEntries} keys). Reuse a key or delete an unused one with state.delete(key).`
+            )
+          };
+        stateBytes ??= encodedBytes([...state.values()]);
+        let nextBytes = stateBytes + encodedBytes(entry);
+        if (previous) nextBytes -= encodedBytes(previous);
+        else if (state.size) nextBytes++;
+        if (nextBytes > input.limits.stateTotalBytes)
+          return {
+            error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.')
+          };
         const restored =
           entry.kind === 'function' ? restoreFunction(entry, valueHandle) : undefined;
         if (restored?.error) return restored;
-        const previous = state.get(entry.key);
         state.set(entry.key, entry);
-        const invalid = validateState();
-        if (invalid) {
-          restored?.dispose();
-          if (previous) state.set(entry.key, previous);
-          else state.delete(entry.key);
-          return { error: invalid };
-        }
+        stateBytes = nextBytes;
         forgetFunction(entry.key);
         if (restored) functions.set(entry.key, restored);
         stateMutations.push({ operation: 'set', ...entry });
@@ -535,11 +545,11 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       method(stateObject, 'delete', (keyHandle) => {
         const parsed = key(keyHandle);
         if (parsed.error) return parsed;
-        if (!state.has(parsed.value)) return vm.false;
-        if (stateMutations.length >= input.limits.stateMutations)
-          return {
-            error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.')
-          };
+        const previous = state.get(parsed.value);
+        if (!previous) return vm.false;
+        if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
+        if (stateBytes !== undefined)
+          stateBytes -= encodedBytes(previous) + (state.size > 1 ? 1 : 0);
         forgetFunction(parsed.value);
         state.delete(parsed.value);
         stateMutations.push({ operation: 'delete', key: parsed.value });

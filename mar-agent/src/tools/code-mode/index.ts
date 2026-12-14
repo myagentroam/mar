@@ -744,6 +744,7 @@ export class CodeModeTool {
         );
       exited();
     });
+    const initialState = context.codeMode!.state ?? [];
     try {
       if (context.signal.aborted) abort();
       else
@@ -751,7 +752,7 @@ export class CodeModeTool {
           ...program,
           tools: [...available],
           parameterlessTools,
-          state: context.codeMode!.state ?? [],
+          state: initialState,
           limits: {
             memoryBytes: limits.codeMemoryBytes,
             stackBytes: limits.codeStackBytes,
@@ -774,7 +775,13 @@ export class CodeModeTool {
           'MAR_AGENT_CODE_INCOMPLETE',
           'Code Mode exited without a completion message.'
         );
-      if (stateMutations.length) await context.codeMode!.commitState?.(stateMutations);
+      // Report the transition only after commit, not a transient full snapshot inside the cell.
+      const committed = stateMutations.length
+        ? await context.codeMode!.commitState?.(stateMutations)
+        : undefined;
+      const filledLastKey =
+        committed?.length === limits.codeStateMaxEntries &&
+        initialState.length < limits.codeStateMaxEntries;
       const captured = text.snapshot();
       return {
         content: observations.length
@@ -783,6 +790,9 @@ export class CodeModeTool {
         observations,
         data: {
           toolCalls: calls,
+          ...(filledLastKey
+            ? { warning: `State saved. All ${limits.codeStateMaxEntries} key slots are full.` }
+            : {}),
           outputBytes: captured.originalBytes,
           outputDroppedBytes: captured.droppedBytes
         },

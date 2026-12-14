@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../src/host/local-agent-host.js';
+import { applyCodeModeStateMutations } from '../../src/session/code-state.js';
+import { observationModelText } from '../../src/session/code-observation-projection.js';
 import { CodeCells } from '../../src/tools/code-mode/cells.js';
 import { codeModeToolDefinition } from '../../src/tools/code-mode/index.js';
 import { structuredToolEventData } from '../../src/tools/output-projection.js';
@@ -396,6 +398,76 @@ describe('Code Exec heredocs', () => {
 });
 
 describe('Code Exec retained cells', () => {
+  it('reports successful state saving and a warning only when a commit fills the last key slot', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const mode = ctx.codeMode!;
+    mode.state = Array.from({ length: limits.codeStateMaxEntries - 1 }, (_, i) => ({
+      key: `k${i}`,
+      value: i
+    }));
+    mode.commitState = async (changes) => {
+      mode.state = applyCodeModeStateMutations(mode.state!, changes);
+      return mode.state;
+    };
+    const result = await host.executeTool(
+      { name: 'code_exec', arguments: `state.set('last', 1);` },
+      ctx
+    );
+    const visible = ({ content, observations }: ToolExecutionResult) =>
+      observationModelText({ content, observations: observations! });
+    expect(JSON.parse(visible(result)!)).toMatchObject({
+      status: 'completed',
+      warning: 'State saved. All 128 key slots are full.'
+    });
+    expect(result.observations).toEqual([]);
+    const replay = await host.executeTool(
+      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      ctx
+    );
+    expect(JSON.parse(visible(replay)!)).toMatchObject({
+      status: 'completed',
+      cached: true,
+      warning: JSON.parse(result.content).warning
+    });
+    expect(mode.state.at(-1)).toEqual({ key: 'last', value: 1 });
+    const overwrite = await host.executeTool(
+      { name: 'code_exec', arguments: `state.set('last', 2);` },
+      ctx
+    );
+    expect(JSON.parse(visible(overwrite)!)).not.toHaveProperty('warning');
+  });
+
+  it('does not report the key capacity success warning while settlement is pending or fails', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const settling = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    ctx.codeMode!.commitState = async (changes) => applyCodeModeStateMutations([], changes);
+    ctx.codeMode!.onSettled = async () => {
+      settling.resolve();
+      await finish.promise;
+      throw new Error('Settlement failed');
+    };
+    const start = await host.executeTool(
+      {
+        name: 'code_exec',
+        arguments: `// @options: {"yieldMs":0}\nfor (let i = 0; i < 128; i++) state.set('k' + i, i);`
+      },
+      ctx
+    );
+    const cellId = data(start).cellId;
+    const wait = (yieldMs: number) =>
+      host.executeTool({ name: 'code_exec_wait', arguments: { cellId, yieldMs } }, ctx);
+    await settling.promise;
+    const pending = await wait(0).finally(() => finish.resolve());
+    const failed = await wait(10000);
+    expect(data(pending).status).toBe('running');
+    expect(data(failed).status).toBe('failed');
+    for (const result of [pending, failed])
+      expect(JSON.parse(result.content)).not.toHaveProperty('warning');
+  });
+
   it('keeps the original observed read output, not the separate read card summary', async () => {
     const host = await fixture({ 'sample.txt': 'first line\nsecond line\n' });
     const ctx = context();
