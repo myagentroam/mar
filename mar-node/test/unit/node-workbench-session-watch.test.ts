@@ -695,7 +695,7 @@ describe('Node Workbench external session observation', () => {
   });
 
   it.each(['initial', 'handoff'] as const)(
-    'replays queued Item and Delta updates outside the latest-six %s snapshot without duplicating covered updates',
+    'replays queued Item, Delta and targeted Segment updates outside the latest-six %s snapshot without duplicating covered updates',
     async (phase) => {
       const session = {
         id: 'session-segment-coverage',
@@ -718,7 +718,7 @@ describe('Node Workbench external session observation', () => {
       };
       const finalPage = {
         source: 'official' as const,
-        snapshotSequence: 5,
+        snapshotSequence: 7,
         turns: [
           {
             ...turn,
@@ -816,13 +816,25 @@ describe('Node Workbench external session observation', () => {
         emitDelta(3, 0);
         emitDelta(4, 6);
         emitItem(5, 6);
-        emitDelta(6, 6);
+        for (const [sequence, index] of [
+          [6, 0],
+          [7, 6]
+        ] as const)
+          service.emitRealtime(session.id, {
+            sequence,
+            category: 'conversation',
+            payload: {
+              sessionId: session.id,
+              segments: [{ id: `${turn.id}:segment:${index}`, turnId: turn.id, index }]
+            }
+          });
+        emitDelta(8, 6);
         ready.resolve(finalPage);
         await vi.waitFor(() =>
           expect(emitted.filter(({ type }) => type === 'watch.session.snapshot')).toHaveLength(1)
         );
         const snapshot = emitted.find(({ type }) => type === 'watch.session.snapshot')!.payload!;
-        expect(snapshot.snapshotSequence).toBe(5);
+        expect(snapshot.snapshotSequence).toBe(7);
         expect(snapshot.segments.map(({ id }) => id)).toEqual(
           Array.from({ length: 6 }, (_, index) => `${turn.id}:segment:${index + 1}`)
         );
@@ -830,7 +842,7 @@ describe('Node Workbench external session observation', () => {
           emitted
             .filter(({ type }) => type === 'watch.session.event')
             .map(({ event }) => event!.sequence)
-        ).toEqual([2, 3, 6]);
+        ).toEqual([2, 3, 6, 8]);
       } finally {
         ready.resolve(finalPage);
         service.clear();

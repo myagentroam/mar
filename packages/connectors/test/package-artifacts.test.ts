@@ -96,7 +96,10 @@ describe('built-in connector artifacts', () => {
           const body = Buffer.from(skill.content, 'base64').toString('utf8');
           expect(body.split(/\r?\n/u)).toContain(`name: ${name}`);
           if (name === 'audio-processing') {
-            expect(body).toContain('ffprobe ');
+            expect(body + readme).not.toMatch(/\bffprobe\b/iu);
+            expect(body).toContain('login: false');
+            expect(body).toContain('/workspace/output/');
+            expect(body).toContain('-f null -');
             expect(body).toContain('ffmpeg -nostdin -n ');
           } else {
             expect(body).toContain(`node "<baseDirectory>/scripts/mar-voice-${name}.mjs"`);

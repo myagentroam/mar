@@ -1,3 +1,4 @@
+import { bundledCommands } from '../bundled-commands.js';
 import {
   LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
   type BubblewrapSandboxProfile,
@@ -74,6 +75,7 @@ export function hostedConversationSandboxProfile(
     );
 
   return {
+    commands: bundledCommands().map(({ name, source }) => ({ name, source })),
     policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
     networkMode: input.networkMode,
     ...(input.connectorMounts?.length && input.packageRuntime

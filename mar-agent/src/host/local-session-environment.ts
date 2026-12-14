@@ -53,7 +53,8 @@ export class LocalSessionEnvironment implements ExtensionEnvironmentBackend {
   }
   forProcess(
     request: LocalProcessSpawnRequest,
-    appendSearchPaths?: readonly string[]
+    appendSearchPaths?: readonly string[],
+    loginPathPrefix?: string
   ): LocalProcessSpawnRequest {
     const execution = this.executionEnvironment(request.owner?.executionId);
     const entries = request.owner && this.#sessions.get(request.owner.sessionId);
@@ -105,6 +106,7 @@ export class LocalSessionEnvironment implements ExtensionEnvironmentBackend {
       environmentOverrides: overrides,
       ...(append?.length
         ? {
+            ...(loginPathPrefix && append.includes('PATH') ? { loginPathPrefix } : {}),
             loginSearchBase: Object.fromEntries(
               append.map((key) => [key, this.#read(request.environment, key)])
             )

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { RuntimeApprovals } from './session/runtime/approvals.js';
 import {
   projectConversationEvent,
+  runConversationItemId,
   conversationItemFromEvent,
   activeConversationItem,
   completedStatusForRun,
@@ -1420,6 +1421,39 @@ export class NodeRuntimeState {
     if (reference === undefined) return undefined;
     return (this.turns.get(reference.sessionId) ?? []).find((turn) => turn.id === reference.turnId);
   }
+
+  /** Correct only an existing Item, never reopen its Run or count it as new execution progress. */
+  settleEarlierItem(
+    executionId: string,
+    sourceExecutionId: string,
+    result: { itemId: string; kind: string; status: string; payload: unknown }
+  ): { turn: NodeConversationTurn; correctedItemId: string } | undefined {
+    const turn = this.conversationTurnForExecution(sourceExecutionId);
+    if (!turn || turn.runId === null || turn.sessionId !== this.getRun(executionId)?.sessionId)
+      return undefined;
+    const id = runConversationItemId(turn.runId, result.itemId, result.kind);
+    const existing = turn.items.find((item) => item.id === id && item.kind === result.kind);
+    if (!existing) return undefined;
+    const now = this.now();
+    const updated = {
+      ...existing,
+      status: result.status,
+      payload: result.payload,
+      revision: existing.revision + 1,
+      completedAt: now,
+      updatedAt: now
+    };
+    const corrected = {
+      ...turn,
+      items: turn.items.map((item) => (item === existing ? updated : item))
+    };
+    this.turns.set(
+      turn.sessionId,
+      this.turns.get(turn.sessionId)!.map((value) => (value === turn ? corrected : value))
+    );
+    return { turn: corrected, correctedItemId: id };
+  }
+
   /** Drop only the settled provisional input; report whether a public item was removed. */
   discardUncommittedInput(executionId: string, clientMessageId: string): boolean {
     const turn =

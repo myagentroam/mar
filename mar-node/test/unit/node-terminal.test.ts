@@ -650,6 +650,31 @@ describe('Node Admin Terminal', () => {
     }
   );
 
+  it.each(process.platform === 'win32' ? (['win32'] as const) : (['win32', 'linux'] as const))(
+    'puts bundled FFmpeg first in the %s terminal',
+    async (platform) => {
+      const manager = new TerminalManager({
+        platform,
+        ptyFactory: (_shell, _args, { env }) => {
+          const keys = Object.keys(env).filter((key) => key.toUpperCase() === 'PATH');
+          expect(keys).toHaveLength(1);
+          const parts = env[keys[0]!]!.split(platform === 'win32' ? ';' : ':');
+          expect(parts[0]).toContain('ffmpeg-static');
+          expect(parts[1]).toBe('custom');
+          expect(parts.some((part) => part.includes('ripgrep'))).toBe(true);
+          if (process.platform !== 'win32' || process.arch !== 'arm64')
+            expect(parts.some((part) => part.includes('ctags'))).toBe(true);
+          return new FakePty();
+        }
+      });
+      try {
+        manager.open({ environment: { PATH: 'custom' } });
+      } finally {
+        await manager.shutdown();
+      }
+    }
+  );
+
   it('adds the installed CLI bin to MAR child PATH without treating the context marker as authorization', async () => {
     const packageRoot = await mkdtemp(join(tmpdir(), 'mar-node-cli-env-'));
     const bin = join(packageRoot, 'node_modules', '.bin');

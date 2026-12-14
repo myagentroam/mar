@@ -56,6 +56,7 @@ it.skipIf(process.platform !== 'linux')(
     await mkdir(join(source, 'sub'));
     const profile = {
       policyVersion: version,
+      commands: [{ name: 'demo', source: backend }],
       mounts: [{ source, destination: '/project', access: 'READ_ONLY' as const }],
       workingDirectory: { kind: 'REQUEST' as const }
     };
@@ -73,6 +74,24 @@ it.skipIf(process.platform !== 'linux')(
       environmentKeys: ['SAFE', 'PATH', scopedKey],
       detached: true
     });
+    expect(spec.arguments.join('\0')).toContain(
+      ['--ro-bind', backend, '/runtime/.commands/demo'].join('\0')
+    );
+    expect(spec.arguments).toContainEqual(expect.stringMatching(/^\/runtime\/\.commands:/u));
+    for (const commands of [
+      [{ name: '../bad', source: backend }],
+      [{ name: 'bad', source }],
+      [...profile.commands, ...profile.commands]
+    ]) {
+      await expect(
+        compileBubblewrapPolicy({ profile: { ...profile, commands } }, backend, {
+          command: '/bin/true',
+          cwd: source,
+          environment: {},
+          detached: true
+        })
+      ).rejects.toMatchObject({ code: 'SANDBOX_POLICY_INVALID' });
+    }
     expect(spec.arguments).toContain('--unshare-net');
     expect(spec.arguments).toContainEqual('/project/sub');
     expect(spec.arguments).toContainEqual(source);

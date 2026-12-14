@@ -1,3 +1,4 @@
+import { bundledCommandPath } from '../../src/bundled-commands.js';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +9,6 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BUNDLED_RIPGREP_VERSION,
-  appendBundledRipgrepToPath,
   bundledRipgrepDirectory,
   bundledRipgrepPath
 } from '../../src/ripgrep-binary.js';
@@ -36,12 +36,11 @@ describe('Node bundled ripgrep', () => {
   it('appends the bundled command without shadowing or duplicating prior PATH entries', () => {
     const executable = resolve(root, 'tools', 'rg');
     const bin = resolve(root, 'tools');
-    const linux = appendBundledRipgrepToPath({ PATH: 'first::last' }, executable, 'linux');
-    expect(linux.PATH).toBe('first::last:' + bin);
-    expect(appendBundledRipgrepToPath(linux, executable, 'linux')).toEqual(linux);
-    expect(appendBundledRipgrepToPath({ PATH: 'original' }, executable, 'win32')).toEqual({
-      PATH: 'original;' + bin
-    });
+    const commands = [{ name: 'rg', source: executable, version: BUNDLED_RIPGREP_VERSION }];
+    const linux = bundledCommandPath('first::last', commands, 'linux');
+    expect(linux.path).toBe('first::last:' + bin);
+    expect(bundledCommandPath(linux.path, commands, 'linux')).toEqual(linux);
+    expect(bundledCommandPath('original', commands, 'win32').path).toBe('original;' + bin);
   });
 
   it('rejects targets outside the Node support matrix', () => {

@@ -152,6 +152,8 @@ export class LocalAgentHost implements AgentHost {
     ) => Promise<ToolExecutionResult>;
     extensions?: LocalAgentExecutionExtensions;
     environment?: NodeJS.ProcessEnv;
+    /** Leading command directories retained ahead of login additions on additive PATH bindings. */
+    loginPathPrefix?: string;
     guaranteedCommands?: Readonly<Record<string, string>>;
     resourceIdleTtlMs?: number;
     processExecutor?: LocalProcessExecutor;
@@ -169,6 +171,7 @@ export class LocalAgentHost implements AgentHost {
     this.#guaranteedCommands = input.guaranteedCommands ?? {};
     this.#shell = selectExecutionShell(this.#environment);
     this.#resourceIdleTtlMs = input.resourceIdleTtlMs;
+    const { loginPathPrefix } = input;
     const processExecutor = input.processExecutor ?? directLocalProcessExecutor;
     this.#sessionEnvironment = new LocalSessionEnvironment(this.#environment, (executionId) => {
       const binding = executionId ? this.#executionMcp.get(executionId) : undefined;
@@ -182,7 +185,8 @@ export class LocalAgentHost implements AgentHost {
           return processExecutor.spawn(
             this.#sessionEnvironment.forProcess(
               request,
-              binding?.active ? binding.extensions?.appendSearchPaths : undefined
+              binding?.active ? binding.extensions?.appendSearchPaths : undefined,
+              loginPathPrefix
             )
           );
         }

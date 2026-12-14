@@ -1,3 +1,4 @@
+export { bundledFfmpegPath } from './host/bundled-ffmpeg.js';
 export type {
   HostMediaPort,
   HostMediaSource,

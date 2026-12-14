@@ -18,7 +18,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(environment: NodeJS.ProcessEnv = {}) {
+async function fixture(environment: NodeJS.ProcessEnv = {}, loginPathPrefix = '') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mar-exec-shell-')));
   roots.push(root);
   const home = join(root, 'home');
@@ -26,6 +26,7 @@ async function fixture(environment: NodeJS.ProcessEnv = {}) {
   await Promise.all([mkdir(home), mkdir(workspace)]);
   const host = new LocalAgentHost({
     homeDirectory: home,
+    loginPathPrefix,
     workspace,
     environment: { HOME: home, PATH: '/usr/bin:/bin', ...environment }
   });
@@ -232,6 +233,28 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
       await writeFile(join(home, '.bashrc'), 'export MAR_PROFILE_VALUE=bashrc\n');
       await host.extensionPorts.environment!.set({ key: 'BASH_ENV', value: bashEnv }, operation);
       expect((await exec(host, 'printf "%s" "$MAR_PROFILE_VALUE"')).stdout).toBe('bash-env');
+    });
+
+    it('restores priority directories after startup without overriding an explicit Session PATH', async () => {
+      const prefix = "/bundled tools/it's literal $HOME";
+      const { home, host } = await fixture({ TEST_PREFIX: prefix }, prefix);
+      await writeFile(join(home, '.bashrc'), 'export PATH="/profile:/bin"\n');
+      host.bindExecutionExtensions({
+        environment: { PATH: prefix + ':/bin:/extra' },
+        appendSearchPaths: ['PATH']
+      });
+      await host.listExecutionExtensions({
+        sessionId: 'session',
+        executionId: 'execution',
+        claimExecutionScope: true
+      });
+      const command = 'printf "%s" "$PATH"';
+      expect((await exec(host, command)).stdout).toBe(prefix + ':/profile:/bin:/extra');
+      expect((await exec(host, command, false)).stdout).toBe(prefix + ':/bin:/extra');
+      await writeFile(join(home, '.bashrc'), 'export PATH="$TEST_PREFIX:/profile:/bin"\n');
+      expect((await exec(host, command)).stdout).toBe(prefix + ':/profile:/bin:/extra');
+      await host.extensionPorts.environment!.set({ key: 'PATH', value: '/project' }, operation);
+      expect((await exec(host, command)).stdout).toBe('/project');
     });
 
     it('appends execution search directories after login without replacing profile or Session paths', async () => {

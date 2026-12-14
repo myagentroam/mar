@@ -52,6 +52,10 @@ describe('hosted conversation sandbox profile', () => {
     ).toEqual({
       policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
       networkMode: 'NONE',
+      commands: expect.arrayContaining([
+        expect.objectContaining({ name: 'rg' }),
+        expect.objectContaining({ name: 'ffmpeg' })
+      ]),
       mounts: [
         {
           source: '/var/lib/mar/template',

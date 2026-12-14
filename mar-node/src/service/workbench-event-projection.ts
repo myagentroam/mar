@@ -156,9 +156,17 @@ export function projectWorkbenchPayload(
     isNodeConversationTurn(payload.turn)
   ) {
     const turn = visibleConversationTurn(payload.turn);
-    return turn === undefined
-      ? undefined
-      : { ...payload, turn: publicConversationTurn(turn), segments: conversationSegments(turn) };
+    if (turn === undefined) return undefined;
+    const segments = conversationSegments(turn);
+    const { correctedItemId } = payload;
+    if (typeof correctedItemId === 'string') {
+      // A full Turn can append unread history. Only patch the already loaded Segment.
+      const segment = segments.find((value) =>
+        value.items.some((item) => item.id === correctedItemId)
+      );
+      return segment === undefined ? undefined : { sessionId: turn.sessionId, segments: [segment] };
+    }
+    return { ...payload, turn: publicConversationTurn(turn), segments };
   }
   if (category === 'run' && isPlainRecord(payload) && isNodeAgentRun(payload.run))
     return {

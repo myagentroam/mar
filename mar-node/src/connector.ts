@@ -859,7 +859,17 @@ export class NodeConnector {
             status,
             uncommittedClientMessageId
           ),
-        emitItem: (runId, item) => this.emitConversationItem(runId, item),
+        emitItem: (executionId, item) => {
+          if (item.sourceExecutionId === undefined)
+            return this.emitConversationItem(executionId, item);
+          this.runEventService.flushPendingText(executionId);
+          const correction = this.runtime.settleEarlierItem(
+            executionId,
+            item.sourceExecutionId,
+            item
+          );
+          if (correction !== undefined) this.emitWorkbenchEvent('conversation', correction);
+        },
         refreshContext: (runId, options) => {
           const sessionId = this.runtime.getRun(runId)?.sessionId;
           if (sessionId !== undefined) this.sessionContextService.schedule(sessionId, options);

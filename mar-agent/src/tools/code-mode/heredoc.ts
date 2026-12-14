@@ -1,4 +1,12 @@
-import { Parser, getLineInfo, tokTypes, type TokenType, type Token, type Node } from 'acorn';
+import {
+  Parser,
+  getLineInfo,
+  tokTypes,
+  type TokenType,
+  type Token,
+  type Node,
+  type Options
+} from 'acorn';
 
 /** Source offsets are in the submitted cell, never in the async wrapper or generated JS. */
 export interface Heredoc {
@@ -27,11 +35,12 @@ class InvalidHeredoc extends Error {
 
 // Acorn omits plugin hooks from its public typings. Keep this narrow contract local to
 // the pinned parser; Acorn owns all JS lexical contexts, binding checks and scopes.
-declare class PluginParser extends Parser {
+interface PluginParser extends Parser {
   type: TokenType;
   start: number;
   pos: number;
   value: unknown;
+  raise(pos: number, message: string): never;
   parseExprAtom(...args: unknown[]): Node;
   nextToken(): void;
   finishToken(type: TokenType, value?: string): void;
@@ -41,14 +50,30 @@ declare class PluginParser extends Parser {
 // precedence and never change Acorn's shared token table.
 const shiftOrLiteral = { ...tokTypes.bitShift, startsExpr: true };
 
-class CellParser extends (Parser as typeof PluginParser) {
+// Match only fixed lexer reasons before Acorn adds locations. Never forward source text.
+const syntaxHints = new Map([
+  ['Unterminated regular expression', ': unterminated regular expression'],
+  ['Unterminated string constant', ': unterminated string literal'],
+  ['Unterminated template', ': unterminated template literal'],
+  ['Unterminated template literal', ': unterminated template literal']
+]);
+
+// Acorn's constructor is protected; only this subclass instantiates the parser.
+const ParserBase = Parser as unknown as new (options: Options, input: string) => PluginParser;
+class CellParser extends ParserBase {
   readonly blocks: Heredoc[] = [];
+  syntaxHint = '';
 
   constructor(
     private readonly source: string,
     onToken?: (token: Token) => void
   ) {
     super({ ecmaVersion: 'latest', ...(onToken ? { onToken } : {}) }, wrapper + source + '\n})()');
+  }
+
+  override raise(pos: number, message: string): never {
+    this.syntaxHint = syntaxHints.get(message) ?? '';
+    return super.raise(pos, message);
   }
 
   override nextToken() {
@@ -177,7 +202,7 @@ export function readCodeSource(source: string): {
       error: {
         kind: 'syntax',
         line,
-        message: `Invalid JavaScript. Line ${line}, column ${col}. No tools were executed.`
+        message: `Invalid JavaScript${parser.syntaxHint}. Line ${line}, column ${col}. No tools were executed.`
       }
     };
   }

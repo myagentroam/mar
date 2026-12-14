@@ -697,11 +697,10 @@ export class NativeSessionWatchService {
         : undefined;
     lease.ready = true;
     for (const event of lease.pendingEvents) {
-      // The full Turn high-water mark cannot cover an Item/Delta in an omitted Segment.
-      const content = conversationEventContent(event);
+      // The window watermark cannot cover a correction to an omitted Segment.
+      const segmentId = conversationEventContent(event)?.segmentId;
       const outsideSnapshot =
-        typeof content?.segmentId === 'string' &&
-        lease.snapshotSegments?.ids.has(content.segmentId) === false;
+        typeof segmentId === 'string' && lease.snapshotSegments?.ids.has(segmentId) === false;
       if (snapshotSequence === undefined || event.sequence > snapshotSequence)
         this.emitLeaseEvent(lease, event);
       else if (outsideSnapshot) this.emitLeaseEvent(lease, event, true);
@@ -757,7 +756,15 @@ export class NativeSessionWatchService {
 
 function conversationEventContent(event: WorkbenchEvent) {
   if (event.category !== 'conversation' || !isPlainRecord(event.payload)) return undefined;
-  const { item, delta, runId: itemRunId } = event.payload;
+  const { item, delta, runId: itemRunId, turn, segments } = event.payload;
+  // A targeted patch already contains the authoritative Segment; it needs no reconstruction.
+  if (
+    turn === undefined &&
+    Array.isArray(segments) &&
+    segments.length === 1 &&
+    isPlainRecord(segments[0])
+  )
+    return { segmentId: segments[0].id };
   const content = isPlainRecord(item) ? item : isPlainRecord(delta) ? delta : undefined;
   return content === undefined
     ? undefined
