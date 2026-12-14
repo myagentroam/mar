@@ -1169,7 +1169,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
         borderBottomWidth: style.borderBottomWidth
       };
     });
-  expect(fileToolbarLayout.height).toBe(40);
+  expect(fileToolbarLayout.height).toBe(43);
   expect(fileToolbarLayout.inset).toBeGreaterThan(0);
   expect(fileToolbarLayout.filterOffset).toBe(fileToolbarLayout.inset);
   expect(fileToolbarLayout.firstButtonOffset).toBeGreaterThan(fileToolbarLayout.filterOffset);

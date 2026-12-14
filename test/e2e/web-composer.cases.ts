@@ -294,7 +294,7 @@ test('Composer image paste prevents default rich-text insertion', async ({ page,
   await expect.poll(() => uploadCompleted).toBe(true);
 });
 
-test('Dark theme keeps new sessions in the neutral control hierarchy', async ({ page }) => {
+test('Dark theme keeps new sessions distinct from primary actions', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
 
@@ -308,7 +308,7 @@ test('Dark theme keeps new sessions in the neutral control hierarchy', async ({ 
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
 
   const newSession = page.getByRole('button', { name: '新建会话', exact: true });
-  const [neutralFill, text, primaryFill, primaryHover] = await newSession.evaluate((button) => {
+  const [createFill, text, primaryFill, primaryHover] = await newSession.evaluate((button) => {
     const probe = document.createElement('span');
     button.append(probe);
     const colors = [
@@ -323,11 +323,11 @@ test('Dark theme keeps new sessions in the neutral control hierarchy', async ({ 
     probe.remove();
     return colors;
   });
-  await expect(newSession).toHaveCSS('background-color', neutralFill!);
+  await expect(newSession).toHaveCSS('background-color', createFill!);
   await expect(newSession).not.toHaveCSS('background-color', primaryFill!);
   await expect(newSession).toHaveCSS('color', text!);
   await newSession.hover();
-  await expect(newSession).not.toHaveCSS('background-color', neutralFill!);
+  await expect(newSession).not.toHaveCSS('background-color', createFill!);
   await expect(newSession).not.toHaveCSS('background-color', primaryHover!);
   await expect(newSession).toHaveCSS('color', text!);
 });

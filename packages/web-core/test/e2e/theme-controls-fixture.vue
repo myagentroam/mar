@@ -208,7 +208,9 @@ function saveFeedbackDialog(): void {
     />
   </section>
   <section aria-label="Real theme controls">
-    <MarInput v-model="value" aria-label="Sample input" />
+    <MarForm>
+      <MarInput v-model="value" aria-label="Sample input" />
+    </MarForm>
     <MarSelect v-model="value" aria-label="Sample select">
       <MarOption label="One" value="one" />
     </MarSelect>

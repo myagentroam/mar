@@ -35,8 +35,8 @@ test.afterAll(async () => {
 });
 
 for (const [width, theme, createColors] of [
-  [1280, 'daylight', ['#deeaff', '#17243a', '#b9cadf']],
-  [390, 'dark', ['#323232', '#eaeaea', '#3d3d3d']]
+  [1280, 'daylight', ['#e8edf5', '#17243a', '#c7d5e8']],
+  [390, 'dark', ['#272d34', '#eaeaea', '#334354']]
 ] as const) {
   test(`Hosted directory centers its first load at ${width}px in ${theme}`, async ({
     page
@@ -91,7 +91,7 @@ for (const [width, theme, createColors] of [
       const newChat = page.getByRole('button', { name: 'New chat', exact: true });
       await expect(newChat).toBeEnabled();
       await expect(newChat).not.toHaveClass(/\bmar-ui-button--primary\b/);
-      await expect(newChat).toHaveCSS('height', '26px');
+      await expect(newChat).toHaveCSS('height', '30px');
       await expect(newChat).toHaveCSS('border-top-width', '1px');
       const colors = await newChat.evaluate((button) => {
         const style = getComputedStyle(button);
@@ -134,6 +134,7 @@ test('Hosted create action stays readable with a bright custom tool hover color'
           '--mar-fill-selection': '#353535',
           '--mar-fill-muted': '#dadada',
           '--mar-text-primary': '#eeeeee',
+          '--mar-control-focus': '#80dcb8',
           '--mar-control-primary-bg': '#ff2090'
         }
       })
@@ -142,9 +143,10 @@ test('Hosted create action stays readable with a bright custom tool hover color'
   }, '/packages/web-core/src/service/theme-preference-service.ts');
   const colors = await create.evaluate((button) => {
     const style = getComputedStyle(button);
-    return [style.backgroundColor, style.color];
+    const icon = button.querySelector('[data-mar-icon="session-add"]')!;
+    return [style.backgroundColor, style.color, getComputedStyle(icon).color];
   });
-  expect(colors.map(resolvedColorToHex)).toEqual(['#2c2c2c', '#eeeeee']);
+  expect(colors.map(resolvedColorToHex)).toEqual(['#28312d', '#eeeeee', '#80dcb8']);
 });
 
 const template = {

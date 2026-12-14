@@ -830,7 +830,7 @@ const app = createApp({
               canLoadMore: false,
               loadingMore: false,
               watchStatus: 'ready',
-              nodeReady: true,
+              nodeReady: !new URL(location.href).searchParams.has('offline'),
               loading: false,
               workspaceKind: 'GIT_WORKSPACE',
               workspaceKindLabel: 'Git',

@@ -622,7 +622,14 @@ for (const theme of ['daylight', 'dark']) {
     await expect(checkbox).toHaveCSS('appearance', 'none');
     await expect(checkbox).toHaveCSS(
       'background-color',
-      await input.evaluate((el) => getComputedStyle(el).backgroundColor)
+      await input.evaluate((el) => {
+        const panel = document.createElement('span');
+        panel.style.backgroundColor = 'var(--mar-bg-panel)';
+        el.append(panel);
+        const color = getComputedStyle(panel).backgroundColor;
+        panel.remove();
+        return color;
+      })
     );
     await expect(label).toHaveCSS('font-weight', '400');
     await expect(label).toHaveCSS(
@@ -714,15 +721,22 @@ for (const { theme, width } of [
       sidebar.locator('.session-search-button'),
       sidebar.locator('.workspace-more-button')
     ]) {
-      await expect(control).toHaveCSS('height', '26px');
+      await expect(control).toHaveCSS('height', '30px');
+      await expect(control).toHaveCSS('border-radius', '8px');
     }
-    for (const label of [search.getByRole('textbox'), create, groups]) {
-      await expect(label).toHaveCSS('font-size', '12px');
+    for (const label of [search.getByRole('textbox'), create]) {
+      await expect(label).toHaveCSS('font-size', '13px');
     }
+    await expect(groups).toHaveCSS('font-size', '13px');
+    const field = (await search.boundingBox())!;
+    const action = (await create.boundingBox())!;
+    expect(action.x).toBeCloseTo(field.x, 1);
+    expect(action.width).toBeCloseTo(field.width, 1);
+    expect(action.y - field.y - field.height).toBeCloseTo(8, 1);
     const options = groups.getByRole('radio');
     await expect(options).toHaveCount(2);
     for (const option of await options.all()) {
-      await expect(option).toHaveCSS('height', '22px');
+      await expect(option).toHaveCSS('height', '26px');
     }
     const list = sidebar.locator('.session-list');
     await expect(list.locator('strong')).toHaveText([
@@ -949,10 +963,10 @@ for (const [theme, width] of [
     const historyFilter = page.locator('.history-search-row .mar-ui-input');
     await historyFilter.screenshot({ path: testInfo.outputPath('hosted-history-filter.png') });
     const textbox = historyFilter.getByRole('textbox');
-    const font = '12px';
-    await expect(historyFilter).toHaveCSS('height', '26px');
-    await expect(page.locator('.history-refresh-button')).toHaveCSS('height', '26px');
-    await expect(page.locator('.history-create-button')).toHaveCSS('height', '26px');
+    const font = '13px';
+    await expect(historyFilter).toHaveCSS('height', '30px');
+    await expect(page.locator('.history-refresh-button')).toHaveCSS('height', '30px');
+    await expect(page.locator('.history-create-button')).toHaveCSS('height', '30px');
     await expect(textbox).toHaveCSS('font-size', font);
     expect(await textbox.evaluate((el) => getComputedStyle(el, '::placeholder').fontSize)).toBe(
       font
@@ -1113,15 +1127,20 @@ for (const theme of ['daylight', 'dark']) {
         });
       await page.mouse.move(0, 0);
       const normal = await appearance(standard);
-      expect(normal.font).toBe('12px');
+      expect(normal.font).toBe('13px');
+      expect(normal.height).toBe('30px');
+      expect(normal.radius).toBe('8px');
+      expect(normal.shadow).toBe('rgba(0, 0, 0, 0) 0px 0px 0px 1px inset');
       expect(normal.placeholderFont).toBe(normal.font);
-      expect(normal.shadow).not.toBe('none');
+      expect(normal.background).not.toBe('rgba(0, 0, 0, 0)');
       await standard.hover();
       const hover = await appearance(standard);
+      expect(hover.shadow).not.toBe(normal.shadow);
       await standard.locator('input').focus();
       const focused = await appearance(standard);
       expect(focused.border).toBe(normal.border);
-      expect(focused.shadow).not.toBe(normal.shadow);
+      const focusColor = theme === 'dark' ? 'rgb(117, 183, 255)' : 'rgb(23, 78, 158)';
+      expect(focused.shadow).toBe(focusColor + ' 0px 0px 0px 1px inset');
       expect(focused.background).toBe(normal.background);
       await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
 
@@ -1136,9 +1155,9 @@ for (const theme of ['daylight', 'dark']) {
         await input.scrollIntoViewIfNeeded();
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await page.mouse.move(0, 0);
-        await expect.poll(() => appearance(input)).toEqual(normal);
+        expect(await appearance(input)).toEqual(normal);
         await input.hover();
-        await expect.poll(() => appearance(input)).toEqual(hover);
+        expect(await appearance(input)).toEqual(hover);
         const textbox = input.locator('input');
         await textbox.focus();
         await expect(textbox).toBeFocused();
@@ -1159,9 +1178,16 @@ for (const theme of ['daylight', 'dark']) {
       const historyFilters = inspector.locator('.history-filter .mar-ui-select__field');
       await expect(historyFilters).toHaveCount(2);
       for (const filter of await historyFilters.all()) {
-        await expect(filter).toHaveCSS('background-color', normal.background);
+        await expect(filter).toHaveCSS('height', normal.height);
+        await expect(filter).toHaveCSS(
+          'background-color',
+          theme === 'dark' ? 'rgb(30, 30, 30)' : 'rgb(255, 255, 255)'
+        );
         await expect(filter).toHaveCSS('border-radius', normal.radius);
-        await expect(filter).toHaveCSS('box-shadow', normal.shadow);
+        await expect(filter).toHaveCSS(
+          'box-shadow',
+          (theme === 'dark' ? 'rgb(61, 61, 61)' : 'rgb(185, 202, 223)') + ' 0px 0px 0px 1px inset'
+        );
         await filter.getByRole('combobox').focus();
         await expect(filter).toHaveCSS('box-shadow', focused.shadow);
       }
@@ -2062,13 +2088,9 @@ for (const theme of ['daylight', 'dark']) {
       const repositoryTag = headings.nth(1).locator('.repository-kind');
       await expect(branchTag).toHaveText('develop');
       await expect(branchTag).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      for (const property of ['padding-inline-start', 'padding-inline-end', 'border-top-color']) {
-        const expected = await repositoryTag.evaluate(
-          (element, name) => getComputedStyle(element).getPropertyValue(name),
-          property
-        );
-        await expect(branchTag).toHaveCSS(property, expected);
-      }
+      await expect(branchTag).toHaveCSS('padding-inline', '0px');
+      await expect(branchTag).toHaveCSS('border-width', '0px');
+      await expect(repositoryTag).toHaveCSS('border-top-width', '1px');
       if (width === 1280) {
         await sessionHeading.screenshot({
           path: testInfo.outputPath('session-branch.png'),
@@ -2102,7 +2124,9 @@ for (const theme of ['daylight', 'dark']) {
         expect(inkClearance.bottom).toBeGreaterThanOrEqual(0);
       }
       const compactSize = await root.evaluate((element) =>
-        Number.parseFloat(getComputedStyle(element).getPropertyValue('--mar-compact-control-size'))
+        Number.parseFloat(
+          getComputedStyle(element).getPropertyValue('--mar-workbench-control-size')
+        )
       );
       for (const row of await titleRows.all()) {
         expect((await row.boundingBox())!.height).toBeCloseTo(compactSize, 1);
@@ -2785,10 +2809,10 @@ for (const theme of ['daylight', 'dark']) {
       await expect(sessions.locator('.session-row.selected')).toHaveCSS('box-shadow', 'none');
       const search = page.locator('.session-search-button');
       await search.click();
-      await expect(page.getByLabel('Session action')).toHaveText('refresh');
+      await expect(page.getByLabel('Session action', { exact: true })).toHaveText('refresh');
       await page.getByLabel('Set fixture search').fill('review');
       await search.click();
-      await expect(page.getByLabel('Session action')).toHaveText('search:review');
+      await expect(page.getByLabel('Session action', { exact: true })).toHaveText('search:review');
       await expect(search).toHaveAccessibleName(/search/iu);
       await page.getByRole('button', { name: 'Open directory picker' }).click();
       const picker = page.getByRole('dialog', { name: 'Register Workspace' });
@@ -2796,7 +2820,7 @@ for (const theme of ['daylight', 'dark']) {
       for (const button of await picker.locator('.workspace-picker-toolbar-actions button').all()) {
         const bounds = (await button.boundingBox())!;
         expect(bounds.width).toBeGreaterThanOrEqual(28);
-        expect(bounds.height).toBeCloseTo(26, 2);
+        expect(bounds.height).toBeCloseTo(30, 2);
         await expect(button.locator('svg')).toHaveCount(1);
       }
       const rowColors = await picker.evaluate((element) => {

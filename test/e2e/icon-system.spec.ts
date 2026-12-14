@@ -139,8 +139,8 @@ test('Git changes append at the repository boundary and refresh in place', async
       const entries = changes.locator('.change-entry');
       const marker = list.locator(':scope > .change-append-state');
       const refresh = changes.getByRole('button', { name: 'Refresh Git changes', exact: true });
-      await expect(refresh).toHaveCSS('width', '26px');
-      await expect(refresh).toHaveCSS('height', '26px');
+      await expect(refresh).toHaveCSS('width', '30px');
+      await expect(refresh).toHaveCSS('height', '30px');
       await expect(entries).toHaveCount(200);
       await expect(marker).not.toBeInViewport();
       const emptyRepository = changes.locator('[data-repository-path="empty"]');
@@ -276,8 +276,8 @@ for (const theme of ['dark', 'light']) {
       await expect(glyph).toHaveCSS('height', '14px');
       const button = (await refresh.boundingBox())!;
       const graphic = (await glyph.boundingBox())!;
-      expect(button.width).toBe(24);
-      expect(button.height).toBe(24);
+      expect(button.width).toBe(30);
+      expect(button.height).toBe(30);
       expect(graphic.x + graphic.width / 2).toBeCloseTo(button.x + button.width / 2, 1);
       expect(graphic.y + graphic.height / 2).toBeCloseTo(button.y + button.height / 2, 1);
       await refresh.focus();
@@ -340,8 +340,8 @@ for (const theme of ['dark', 'light']) {
       await expect(refreshGlyph).toHaveCSS('width', '14px');
       await expect(refreshGlyph).toHaveCSS('height', '14px');
       const refreshBounds = (await refresh.boundingBox())!;
-      expect(refreshBounds.width).toBeCloseTo(26, 2);
-      expect(refreshBounds.height).toBeCloseTo(26, 2);
+      expect(refreshBounds.width).toBeCloseTo(30, 2);
+      expect(refreshBounds.height).toBeCloseTo(30, 2);
       const refreshGlyphBounds = (await refreshGlyph.boundingBox())!;
       expect(refreshGlyphBounds.x + refreshGlyphBounds.width / 2).toBeCloseTo(
         refreshBounds.x + refreshBounds.width / 2,
@@ -1929,12 +1929,25 @@ test('Management errors render a MAR service icon outside the component tree', a
 test('Session search clear and busy guards preserve their behavior', async ({ page }) => {
   await page.goto(`${fixture.url}icon-system.html`);
   const search = page.locator('.session-search input');
+  const action = page.locator('.session-search-button');
+  const bounds = await action.boundingBox();
+  const magnifier = action.locator('[data-mar-icon="search"]');
+  await expect(magnifier).toBeVisible();
+  await expect(action).toHaveAccessibleName('Refresh workspace sessions');
+  await action.click();
+  await expect(page.getByTestId('searched')).toHaveText('refreshed');
   await search.fill('review');
+  await expect(magnifier).toBeVisible();
+  await expect(action).toHaveAccessibleName('Search sessions');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('review');
   await search.hover();
+  expect(await action.boundingBox()).toEqual(bounds);
   await page.locator('.session-search [data-mar-icon="clear-input"]').click();
   await expect(search).toHaveValue('');
+  await expect(magnifier).toBeVisible();
+  await expect(action).toHaveAccessibleName('Refresh workspace sessions');
+  expect(await action.boundingBox()).toEqual(bounds);
   await expect(page.getByTestId('searched')).toHaveText('');
   await page.goto(`${fixture.url}icon-system.html?busy=1`);
   await expect(page.locator('.session-search button[type="submit"]')).toBeDisabled();
@@ -1945,6 +1958,14 @@ test('Session search clear and busy guards preserve their behavior', async ({ pa
   await search.fill('');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('');
+
+  await page.goto(`${fixture.url}icon-system.html?offline=1`);
+  const create = page.locator('.new-session-button');
+  await expect(create).toBeDisabled();
+  const disabled = await create.evaluate((el) => getComputedStyle(el).color);
+  await create.hover();
+  await expect(create.locator('[data-mar-icon="session-add"]')).toHaveCSS('color', disabled);
+  await expect(action).toBeDisabled();
 });
 
 for (const theme of ['dark', 'light']) {
@@ -2100,7 +2121,12 @@ for (const theme of ['dark', 'light'])
       expect(gap).toBeGreaterThanOrEqual(5);
       expect(centerOffset).toBeCloseTo(0, 0);
       await expect(create).toHaveCSS('border-top-width', '1px');
-      await expect(create).toHaveCSS('height', '26px');
+      await expect(create).toHaveCSS('height', '30px');
+      await expect(create).toHaveCSS('justify-content', 'center');
+      await expect(create.locator('[data-mar-icon="session-add"]')).toHaveCSS(
+        'color',
+        theme === 'dark' ? 'rgb(117, 183, 255)' : 'rgb(23, 78, 158)'
+      );
       const layout = await create.evaluate((button) => {
         const row = button.parentElement!;
         const more = row.querySelector('.workspace-more-button')!.getBoundingClientRect();
@@ -2119,8 +2145,8 @@ for (const theme of ['dark', 'light'])
       expect(layout.gap).toBeGreaterThan(0);
       const [fill, foreground, border, hover, active] =
         theme === 'dark'
-          ? (['#323232', '#eaeaea', '#3d3d3d', '#3b3b3b', '#444444'] as const)
-          : (['#deeaff', '#17243a', '#b9cadf', '#d4e0f5', '#cad6eb'] as const);
+          ? (['#272d34', '#eaeaea', '#334354', '#30373e', '#3a4047'] as const)
+          : (['#e8edf5', '#17243a', '#c7d5e8', '#dde3ec', '#d3d9e3'] as const);
       const expectCreateColors = async (background: string) => {
         const colors = await create.evaluate((button) => {
           const style = getComputedStyle(button);

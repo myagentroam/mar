@@ -2,7 +2,7 @@
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { useRowContextMenu } from '../overlays/row-context-menu.js';
-import '../session/session-create-action.css';
+import '../session/session-directory.css';
 import '../session/session-markers.css';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -1020,7 +1020,7 @@ onBeforeUnmount(() => {
       id="hosted-pane-history"
       :collapsed="sidebarCollapsed"
       tabindex="-1"
-      class="hosted-conversation-history"
+      class="hosted-conversation-history mar-session-directory"
       :class="{ 'mobile-open': mobileViewport && mobileHistoryOpen }"
       :inert="mobileViewport ? !mobileHistoryOpen : sidebarCollapsed"
       :aria-label="translate('hostedConversations.historyTitle')"
@@ -1031,18 +1031,19 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <div class="history-controls">
-        <div class="history-search-row">
+        <div class="history-search-row mar-session-control-row">
           <MarInput
             v-model="filter"
+            prefix-icon="search"
             clearable
-            :prefix-icon="marIcon('search')"
+            class="mar-quick-filter"
             :placeholder="translate('hostedConversations.searchHistory')"
             :aria-label="translate('hostedConversations.searchHistory')"
             :clear-icon="marIcon('clear-input')"
           />
           <MarButton
             v-tooltip="translate('hostedConversations.refreshHistory')"
-            class="history-refresh-button mar-icon-action"
+            class="history-refresh-button mar-icon-action mar-workbench-action"
             :aria-label="translate('hostedConversations.refreshHistory')"
             :disabled="loadingDirectory"
             :loading="workspace.loadingConversations.value && workspace.conversationsLoaded.value"
@@ -1053,7 +1054,7 @@ onBeforeUnmount(() => {
           />
         </div>
         <MarButton
-          class="history-create-button mar-session-create-action"
+          class="history-create-button mar-session-create-action mar-workbench-control"
           icon="session-add"
           @click="beginNewConversation"
         >
@@ -1572,62 +1573,14 @@ onBeforeUnmount(() => {
 }
 
 .history-header {
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  align-items: center;
   justify-content: flex-start;
-  margin: 0;
-  overflow: hidden;
-  padding: 12px 20px;
-  text-align: left;
-}
-
-.history-header .session-heading-meta {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 0.35rem;
-}
-
-.history-header h2 {
-  margin: 0;
-  font-size: var(--mar-font-size-title);
+  padding-inline: 12px;
 }
 
 .history-controls {
   display: grid;
   gap: 8px;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  padding: 0 12px 10px;
-}
-
-.history-create-button {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.history-search-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--mar-compact-control-size);
-  align-items: center;
-  gap: 6px;
-}
-
-.history-refresh-button {
-  width: var(--mar-compact-control-size);
-  min-width: var(--mar-compact-control-size);
-  height: var(--mar-compact-control-size);
-  min-height: var(--mar-compact-control-size);
-  margin: 0;
-  border-radius: var(--mar-radius-control);
-  color: var(--mar-text-secondary);
-  padding: 0;
-}
-
-.history-refresh-button :deep(.mar-icon) {
-  font-size: var(--mar-font-size-body);
+  padding: 0 12px 3px;
 }
 
 .history-list,

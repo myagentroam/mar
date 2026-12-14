@@ -107,7 +107,13 @@ const MessageBody = () => props.message;
       <MarIcon v-else-if="options.type" :name="options.type" class="mar-message-box__icon" />
       <div><MessageBody /></div>
     </div>
-    <form v-if="variant === 'prompt'" :id="id" novalidate @submit.prevent="submit">
+    <form
+      v-if="variant === 'prompt'"
+      :id="id"
+      class="mar-ui-form"
+      novalidate
+      @submit.prevent="submit"
+    >
       <MarInput
         ref="input"
         v-model="value"

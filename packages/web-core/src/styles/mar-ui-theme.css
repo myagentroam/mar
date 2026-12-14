@@ -54,6 +54,9 @@
   --mar-ui-input-border: var(--mar-input-border);
   --mar-ui-input-border-hover: var(--mar-input-border-hover);
   --mar-ui-input-border-focus: var(--mar-input-border-focus);
+  --mar-ui-form-border: var(--mar-form-border);
+  --mar-ui-form-border-hover: var(--mar-form-border-hover);
+  --mar-ui-form-border-focus: var(--mar-form-border-focus);
   --mar-ui-loading-mask: var(--mar-overlay-scrim);
   --mar-ui-dialog-scrim: var(--mar-overlay-scrim);
   --mar-ui-dialog-surface: var(--mar-bg-panel);

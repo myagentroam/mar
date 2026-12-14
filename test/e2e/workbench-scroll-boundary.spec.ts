@@ -232,7 +232,13 @@ test('Narrow desktop keeps the reading column usable beside the session list', a
   // Keep room for a line of CJK text as well as status and copy controls in nested rows.
   await expect.poll(readingWidth).toBeGreaterThanOrEqual(240);
   await expect(resources).toBeVisible();
-  await expect(sessions.locator('.new-session-button')).toBeInViewport({ ratio: 1 });
+  const create = sessions.locator('.new-session-button');
+  await expect(create).toBeInViewport({ ratio: 1 });
+  const label = create.locator('.mar-ui-button__label');
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const field = (await sessions.locator('.session-search .mar-ui-input').boundingBox())!;
+  expect((await create.boundingBox())!.width).toBeCloseTo(field.width, 1);
   const compactWidth = (await sessions.boundingBox())!.width;
   const aside = page.locator('.workspace-aside');
   await expect(aside).toBeHidden();

@@ -260,7 +260,7 @@ onBeforeUnmount(() => {
       <button
         v-if="mobile"
         type="button"
-        class="workbench-aside-back mar-icon-action"
+        class="workbench-aside-back mar-icon-action mar-workbench-action"
         v-tooltip="closeSurfaceLabel"
         :aria-label="closeSurfaceLabel"
         @click="emit('closeSurface')"
@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
           <MarDropdown trigger="click" placement="bottom-end" @command="addTool">
             <button
               v-tooltip="t('browser.addAsideTab')"
-              class="mar-icon-button mar-icon-action"
+              class="mar-icon-button mar-icon-action mar-workbench-action"
               type="button"
               :aria-label="t('browser.addAsideTab')"
             >
@@ -377,18 +377,21 @@ onBeforeUnmount(() => {
   background: var(--mar-bg-panel);
 }
 .workbench-aside-header {
+  --mar-ui-radius-selection: var(--mar-workbench-control-radius);
+  --mar-tab-strip-item-height: 32px;
+  min-height: calc(var(--mar-tab-strip-item-height) + 4px);
   border-bottom-color: var(--mar-workbench-divider);
 }
 .workbench-aside-tabs :deep(.mar-tab-strip) {
   overscroll-behavior: contain;
 }
+@media (max-width: 360px) {
+  .workbench-aside-tabs :deep(.mar-tab-strip-tab:only-child) {
+    padding-inline: 6px;
+  }
+}
 .workbench-aside-back {
-  display: grid;
-  width: 30px;
-  height: var(--mar-compact-control-size);
-  flex: 0 0 30px;
   align-self: center;
-  place-items: center;
   margin-inline: 4px;
 }
 .workbench-aside-content {

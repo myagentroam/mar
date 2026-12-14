@@ -1,0 +1,19 @@
+@import './session-create-action.css';
+
+.mar-session-directory .session-heading {
+  flex: none;
+  min-height: var(--mar-workbench-header-height);
+  margin-bottom: 6px;
+}
+
+.mar-session-directory .session-heading h2 {
+  font-size: var(--mar-font-size-body);
+}
+
+.mar-session-control-row {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) var(--mar-workbench-control-size);
+  align-items: center;
+  gap: 6px;
+}

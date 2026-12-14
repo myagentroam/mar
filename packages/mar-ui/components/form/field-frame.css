@@ -19,6 +19,14 @@
   outline: none;
 }
 
+/* MarForm and native forms share this scope. Keep the input border for internal dividers
+   and compact tools; only the outer editing edge needs to stand out on an empty form. */
+:where(.mar-ui-form) .mar-ui-field-frame {
+  --mar-ui-field-frame-edge: var(--mar-ui-form-border);
+  --mar-ui-input-border-hover: var(--mar-ui-form-border-hover);
+  --mar-ui-input-border-focus: var(--mar-ui-form-border-focus);
+}
+
 /* Input add-ons are independent controls; only the editing body drives its hover edge. */
 .mar-ui-field-frame:where(
   :not(.mar-ui-input):hover,

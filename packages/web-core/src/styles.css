@@ -2,6 +2,7 @@
 @import './styles/mar-ui-theme.css';
 @import '@myagentroam/mar-ui/styles.css';
 @import './styles/product-primitives.css';
+@import './styles/workbench-controls.css';
 
 /* Global document foundations and cross-page layouts. */
 

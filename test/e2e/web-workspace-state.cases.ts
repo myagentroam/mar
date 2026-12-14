@@ -4624,7 +4624,7 @@ for (const theme of ['daylight', 'dark'] as const) {
       animations: 'disabled'
     });
     await expect(tabList).toHaveCSS('padding-left', '2px');
-    await expect(page.locator('.workbench-tree-toggle')).toHaveCSS('width', '26px');
+    await expect(page.locator('.workbench-tree-toggle')).toHaveCSS('width', '30px');
     await tabList.evaluate((element) => {
       element.style.maxWidth = '340px';
       element.scrollLeft = 40;

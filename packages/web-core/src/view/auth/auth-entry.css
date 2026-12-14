@@ -1,0 +1,50 @@
+.gate-panel {
+  --mar-ui-compact-control-size: 42px;
+  --mar-ui-radius-control: var(--mar-radius-surface);
+  --mar-ui-font-size-control: var(--mar-font-size-body);
+  width: min(340px, 100%);
+  min-width: 0;
+}
+
+.gate-panel > h1 {
+  margin: 0 0 0.4rem;
+  color: var(--mar-text-primary);
+  font-size: 1.5rem;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.gate-panel > .lede {
+  margin: 0;
+  color: var(--mar-text-muted);
+  font-size: var(--mar-font-size-body);
+  line-height: 1.6;
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.gate-panel .auth-form {
+  display: grid;
+  gap: 12px;
+  margin: 26px 0 0;
+}
+
+.gate-panel .auth-form > label {
+  display: grid;
+  gap: 6px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-navigation);
+  font-weight: 500;
+}
+
+.gate-panel .auth-form .mar-ui-input {
+  --mar-ui-bg-panel: color-mix(in srgb, var(--mar-bg-panel), var(--mar-text-primary) 3%);
+  --mar-ui-form-border-focus: var(--mar-control-focus);
+}
+
+.gate-panel .auth-form button[type='submit'] {
+  width: 100%;
+  margin-top: 12px;
+}

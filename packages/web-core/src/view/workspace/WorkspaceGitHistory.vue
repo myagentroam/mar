@@ -2,7 +2,6 @@
 import '../../styles/region-retry-action.css';
 import '../../styles/file-change-colors.css';
 import './git-inline-loading.css';
-import './file-explorer-utility.css';
 import './inspector-row.css';
 import { MarOption, MarOptionGroup, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -193,7 +192,7 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
     <div class="history-toolbar">
       <MarSelect
         v-model="historyRepositorySelection"
-        class="history-filter"
+        class="history-filter mar-workbench-control"
         :aria-label="translate('generated.workspaceInspector.selectGitRepository')"
         :placeholder="translate('generated.workspaceInspector.selectAGitRepository')"
         @change="changeHistoryRepository"
@@ -207,7 +206,7 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
       </MarSelect>
       <MarSelect
         v-model="selectedHistoryRefs"
-        class="history-filter"
+        class="history-filter mar-workbench-control"
         :aria-label="translate('generated.workspaceInspector.selectGitBranch')"
         :placeholder="translate('generated.workspaceInspector.allBranches')"
         multiple
@@ -235,7 +234,7 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
       </MarSelect>
       <button
         v-tooltip="translate('generated.workspaceInspector.refreshGitHistory2')"
-        class="history-refresh file-explorer-utility-button mar-icon-button mar-icon-action"
+        class="history-refresh file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
         :disabled="historyLoading"
         :aria-label="translate('generated.workspaceInspector.refreshGitHistory')"
         :aria-busy="refreshBusy || undefined"
@@ -561,15 +560,12 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
 }
 
 .history-toolbar :deep(.mar-ui-select) {
+  --mar-ui-input-border-focus: var(--mar-control-focus);
   min-width: 0;
 }
 
 button.history-refresh {
   --mar-ui-action-icon-size: 14px;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
-  min-height: 24px;
   font-size: var(--mar-ui-action-icon-size);
 }
 

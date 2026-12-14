@@ -58,7 +58,7 @@ const emit = defineEmits<{
   >
     <button
       v-if="!mobileViewport && (view !== 'nodes' || !workspaceStartupBlocked)"
-      class="workbench-tree-toggle mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
+      class="workbench-tree-toggle mar-workbench-action mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
       v-tooltip="
         sidebarCollapsed ? $t('navigation.expandSidebar') : $t('navigation.collapseSidebar')
       "
@@ -108,17 +108,6 @@ const emit = defineEmits<{
 
 .workbench-header.workspace-tabs-active {
   gap: 0;
-}
-
-.workbench-tree-toggle {
-  display: inline-grid;
-  flex: 0 0 auto;
-  width: var(--mar-compact-control-size);
-  height: var(--mar-compact-control-size);
-  min-width: var(--mar-compact-control-size);
-  min-height: var(--mar-compact-control-size);
-  place-items: center;
-  line-height: 1;
 }
 
 .workbench-tree-toggle :deep(.mar-icon) {

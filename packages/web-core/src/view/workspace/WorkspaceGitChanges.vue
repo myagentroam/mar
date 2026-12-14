@@ -2,7 +2,6 @@
 import '../../styles/region-retry-action.css';
 import '../../styles/file-change-colors.css';
 import './git-inline-loading.css';
-import './file-explorer-utility.css';
 import './inspector-row.css';
 import '@myagentroam/mar-ui/region-status.css';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -606,7 +605,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               <button
                 v-if="repository.source === 'ROOT'"
                 v-tooltip="translate('generated.workspaceInspector.refreshGitChanges2')"
-                class="changes-refresh-button file-explorer-utility-button mar-icon-button mar-icon-action"
+                class="changes-refresh-button file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
                 :disabled="changesLoading"
                 :aria-label="translate('generated.workspaceInspector.refreshGitChanges')"
                 :aria-busy="refreshBusy || undefined"
@@ -624,7 +623,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               >
                 <button
                   v-tooltip="translate('generated.workspaceInspector.changesViewLabel')"
-                  class="changes-view-button file-explorer-utility-button mar-icon-button mar-icon-action"
+                  class="changes-view-button file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
                   :aria-label="translate('generated.workspaceInspector.changesViewLabel')"
                   type="button"
                 >
@@ -1105,7 +1104,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
   gap: 0.4rem;
   align-items: center;
   min-width: 0;
-  min-height: var(--mar-compact-control-size);
+  min-height: var(--mar-workbench-control-size);
 }
 
 .repository-title-row strong {

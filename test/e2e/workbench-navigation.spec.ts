@@ -108,10 +108,7 @@ for (const theme of ['dark', 'daylight']) {
     await expect(categories).toHaveCSS('box-shadow', 'none');
     const groupBounds = (await categories.boundingBox())!;
     const newSessionBounds = (await page.locator('.new-session-button').boundingBox())!;
-    const rem = await page.evaluate(() =>
-      parseFloat(getComputedStyle(document.documentElement).fontSize)
-    );
-    expect(groupBounds.y - (newSessionBounds.y + newSessionBounds.height)).toBeCloseTo(rem / 2, 0);
+    expect(groupBounds.y - (newSessionBounds.y + newSessionBounds.height)).toBeCloseTo(10, 0);
     const childCategory = categories.locator('input[value="CHILD"]');
     await childCategory.click();
     await expect(childCategory).toBeChecked();
@@ -178,7 +175,7 @@ for (const [theme, mobile] of [
       );
       const groups = page.locator('.session-group-tabs').getByRole('radiogroup');
       const indicator = groups.locator('.mar-segmented-indicator');
-      await expect(groups).toHaveCSS('height', '26px');
+      await expect(groups).toHaveCSS('height', '30px');
 
       for (const selection of ['MAIN', 'CHILD']) {
         const radio = groups.locator(`input[value="${selection}"]`);

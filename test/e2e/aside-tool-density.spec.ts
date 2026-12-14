@@ -65,19 +65,32 @@ for (const width of [1440, 390]) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       for (const [label, selector] of [
         ['文件', '.explorer-toolbar'],
-        ['搜索', '.content-search-toolbar'],
+        ['搜索', '.workspace-search-panel__mode .mar-segmented'],
         ['Git 变更', '.change-repository-heading'],
         ['Git 历史', '.history-toolbar']
       ] as const) {
         await aside.getByRole('tab', { name: label, exact: true }).click();
         const toolbar = aside.locator(selector).first();
         await expect(toolbar).toBeVisible();
+        // The previous repository snapshot stays visible below the temporary read status.
+        if (label === 'Git 变更') {
+          await expect(toolbar.locator('.changes-refresh-button')).toBeEnabled();
+          await expect(aside.locator('.changes-read-state')).toHaveCount(0);
+        }
         await expect(aside.locator('.git-fetch-notice')).toHaveCount(0);
         const header = await aside.locator('.workbench-aside-header').boundingBox();
         const bounds = await toolbar.boundingBox();
         const gap = bounds!.y - (header!.y + header!.height);
         expect(gap, `${label}/${theme}`).toBeGreaterThanOrEqual(0);
         expect(gap, `${label}/${theme}`).toBeLessThanOrEqual(8);
+        if (label === '搜索') {
+          await expect(toolbar).toHaveCSS('height', '30px');
+          const content = aside.locator('.content-search-toolbar');
+          await expect(content).toBeVisible();
+          const contentGap = (await content.boundingBox())!.y - (bounds!.y + bounds!.height);
+          expect(contentGap).toBeGreaterThanOrEqual(0);
+          expect(contentGap).toBeLessThanOrEqual(8);
+        }
         await aside.screenshot({ path: test.info().outputPath(`${label}-${theme}.png`) });
       }
     }

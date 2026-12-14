@@ -584,10 +584,8 @@ for (const theme of ['daylight', 'dark']) {
       expect(button.y).toBeGreaterThanOrEqual(search.y + search.height);
     };
     await expect(create).toHaveCSS('border-top-width', '1px');
-    const controlHeight = await create.evaluate((button) =>
-      getComputedStyle(button).getPropertyValue('--mar-compact-control-size').trim()
-    );
-    await expect(create).toHaveCSS('height', controlHeight);
+    await expect(create).toHaveCSS('height', '30px');
+    await expect(create).toHaveCSS('justify-content', 'center');
     await expectCreateAlignedToSearch();
     const { createFill, createBorder, hoverFill, folderColor, fileNameColor } =
       await create.evaluate((button) => {
@@ -599,7 +597,7 @@ for (const theme of ['daylight', 'dark']) {
         };
         const colors = {
           createFill: resolveColor('var(--mar-session-create-fill)'),
-          createBorder: resolveColor('var(--mar-input-border)'),
+          createBorder: resolveColor('var(--mar-session-create-border)'),
           hoverFill: resolveColor('var(--mar-fill-row-hover)'),
           folderColor: resolveColor('var(--mar-text-secondary)'),
           fileNameColor: resolveColor('var(--mar-text-primary)')
@@ -653,6 +651,16 @@ for (const theme of ['daylight', 'dark']) {
     const searchInput = history.getByRole('textbox', { name: 'Search chat titles' });
     const refresh = history.locator('.history-refresh-button');
     await expect(refresh).toBeEnabled();
+    const refreshBounds = await refresh.boundingBox();
+    await searchInput.fill('Another');
+    await expect(history.locator('article')).toHaveCount(1);
+    await expect(otherTitle).toBeVisible();
+    await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();
+    expect(await refresh.boundingBox()).toEqual(refreshBounds);
+    await history.locator('[data-mar-icon="clear-input"]').click();
+    await expect(searchInput).toHaveValue('');
+    await expectHistoryTitles();
+    expect(await refresh.boundingBox()).toEqual(refreshBounds);
     await searchInput.focus();
     await page.keyboard.press('Tab');
     await expect(refresh).toBeFocused();

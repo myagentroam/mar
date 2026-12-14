@@ -59,7 +59,7 @@ const sampleInput = ref('');
         </div>
       </div>
     </div>
-    <div class="preview-controls">
+    <div class="preview-controls mar-ui-form">
       <div class="statuses">
         <span class="status success">{{ t('customThemes.previewSuccess') }}</span>
         <span class="status warning">{{ t('customThemes.previewWarning') }}</span>

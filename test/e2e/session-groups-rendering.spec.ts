@@ -57,7 +57,7 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`${fixture.url}session-groups.html?locale=en-US&theme=dark`);
     const groups = page.locator('.conversation-sidebar').getByRole('radiogroup');
-    await expect(groups).toHaveCSS('height', '26px');
+    await expect(groups).toHaveCSS('height', '30px');
     const row = page.locator('.conversation-sidebar .session-row').first();
     await row.locator('..').evaluate((item) => item.after(item.cloneNode(true)));
     const nextRow = page.locator('.conversation-sidebar .session-row').nth(1);
@@ -102,7 +102,7 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 850 });
-    await expect(groups).toHaveCSS('height', '26px');
+    await expect(groups).toHaveCSS('height', '30px');
     await expect(row).toHaveCSS('height', '32px');
     const mobileBounds = (await row.boundingBox())!;
     const nextMobileBounds = (await nextRow.boundingBox())!;
@@ -172,7 +172,7 @@ for (const [width, theme, locale] of [
       }
       await categories.screenshot({ path: testInfo.outputPath('session-categories.png') });
       await expect(chats.locator('.session-state-badge')).toHaveCount(0);
-      const colors = await chats.evaluate((element) => {
+      const colors = await categories.evaluate((element) => {
         const probe = document.createElement('span');
         element.append(probe);
         const color = (token: string) => {
@@ -182,10 +182,11 @@ for (const [width, theme, locale] of [
         const result = {
           running: color('--mar-control-color-success'),
           runningText: color('--mar-color-success-text'),
-          track: color('--mar-bg-subtle'),
-          border: color('--mar-border-default'),
-          selected: color('--mar-fill-selection'),
-          hover: color('--mar-fill-row-hover'),
+          track: color('--mar-ui-bg-subtle'),
+          border: color('--mar-ui-border-default'),
+          selected: color('--mar-ui-fill-selection'),
+          currentRow: color('--mar-fill-selection'),
+          hover: color('--mar-ui-fill-row-hover'),
           primary: color('--mar-text-primary')
         };
         probe.remove();
@@ -205,6 +206,8 @@ for (const [width, theme, locale] of [
           .toBeLessThanOrEqual(1);
       };
       await expectIndicatorAt(0);
+      expect(colors.selected).not.toBe(colors.currentRow);
+      expect(colors.track).toBe('rgba(0, 0, 0, 0)');
       await expect(indicator).toHaveCSS('background-color', colors.selected);
       await expect(indicator).toHaveCSS('transition-duration', '0s');
       await expect(options.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -220,7 +223,7 @@ for (const [width, theme, locale] of [
         const text = (await option.locator('span').boundingBox())!;
         expect(bounds.height).toBeLessThanOrEqual(28);
         expect(text.x + text.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
-        await expect(option).toHaveCSS('font-size', '12px');
+        await expect(option).toHaveCSS('font-size', '13px');
         await expect(option).toHaveCSS('font-weight', '400');
       }
       const dots = page.locator('.mar-session-activity.running i');

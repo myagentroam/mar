@@ -10,7 +10,11 @@ type UtilityQueue = {
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/visual-alignment.html',
+    'test/e2e/support/icon-system.html',
+    'test/e2e/support/workbench-style.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -271,13 +275,14 @@ async function checkUtility(
   page: Page,
   control: Locator,
   colors: Awaited<ReturnType<typeof palette>>,
-  inline = false
+  inline = false,
+  radius = '6px'
 ) {
   await control.hover();
   await expect(control).toHaveCSS('color', colors.primary);
   const hoverBackground = inline ? 'rgba(0, 0, 0, 0)' : colors.actionHover;
   await expect(control).toHaveCSS('background-color', hoverBackground);
-  if (!inline) await expect(control).toHaveCSS('border-radius', '6px');
+  if (!inline) await expect(control).toHaveCSS('border-radius', radius);
   await expect(control).toHaveCSS('transform', 'none');
   await control.focus();
   await page.keyboard.press('Tab');
@@ -1043,13 +1048,13 @@ for (const theme of ['daylight', 'dark']) {
       const performanceInfo = page.getByTestId('performance-icon');
       await expect(performanceInfo).toHaveCSS('width', '20px');
       await expect(performanceInfo).toHaveCSS('height', '20px');
-      const controls: [Locator, boolean][] = [
+      const controls: [Locator, boolean, string?][] = [
         [page.getByTestId('native'), false],
         [page.getByTestId('mar-text-action'), true],
         [page.getByTestId('mar-icon-action'), false],
         [performanceInfo, true],
-        [page.locator('.session-search-button'), false],
-        [page.locator('.workspace-more-button'), false],
+        [page.locator('.session-search-button'), false, '8px'],
+        [page.locator('.workspace-more-button'), false, '8px'],
         ...(await page.locator('.queue-item-actions').getByRole('button').all()).map(
           (control): [Locator, boolean] => [control, true]
         )
@@ -1062,11 +1067,11 @@ for (const theme of ['daylight', 'dark']) {
         );
       for (const custom of [false, true]) {
         const colors = custom ? await customPalette(page) : await palette(page);
-        for (const [control, inline] of controls) {
+        for (const [control, inline, radius] of controls) {
           await page.mouse.move(0, 0);
           await page.getByTestId('disable').focus();
           await expect(control).toHaveCSS('color', colors.secondary);
-          await checkUtility(page, control, colors, inline);
+          await checkUtility(page, control, colors, inline, radius);
         }
         if (!custom) {
           await page.getByTestId('disable').scrollIntoViewIfNeeded();

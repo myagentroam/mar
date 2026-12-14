@@ -652,7 +652,7 @@ for (const theme of ['daylight', 'dark']) {
     );
     await expect(asideTabs.locator('.mar-tab-strip-item.is-active')).toHaveCSS(
       'border-radius',
-      '6px 6px 0px 0px'
+      '8px 8px 0px 0px'
     );
     for (const width of [1280, 1920]) {
       await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
@@ -661,6 +661,24 @@ for (const theme of ['daylight', 'dark']) {
       expect(bounds!.y).toBe(9);
       expect(width - bounds!.x - bounds!.width).toBe(9);
       expect((width === 1280 ? 800 : 1080) - bounds!.y - bounds!.height).toBe(9);
+      for (const [height, selectors] of [
+        [30, ['.workspace-tree-filter .mar-ui-input', '.workbench-tree-toggle']],
+        [44, ['.session-heading', '.conversation-panel .conversation-header']],
+        [30, ['.session-search .mar-ui-input', '.session-search-button']],
+        [30, ['.file-display-filter', '.explorer-toolbar > button']]
+      ] as const) {
+        const boxes = await Promise.all(
+          selectors.map((s) => page.locator(s).first().boundingBox())
+        );
+        const centers = boxes.map((box) => box!.y + box!.height / 2);
+        expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+        for (const box of boxes) expect(box!.height).toBeCloseTo(height, 1);
+      }
+      const asideHeader = await asideTabs.boundingBox();
+      const sessionHeader = await page.locator('.session-heading').boundingBox();
+      expect(asideHeader!.y).toBeCloseTo(sessionHeader!.y, 1);
+      expect(asideHeader!.height).toBeCloseTo(36, 1);
+      await expect(asideTabs.locator('.mar-tab-strip-item.is-active')).toHaveCSS('height', '32px');
       const treeBounds = await page.locator('.workspace-tree').boundingBox();
       expect(treeBounds).not.toBeNull();
       expect(treeBounds!.y).toBe(bounds!.y);
@@ -1632,7 +1650,8 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
     await page
       .locator('.content-search-toolbar .mar-ui-input')
       .evaluate((element) => Math.round(element.getBoundingClientRect().height))
-  ).toBeLessThanOrEqual(28);
+  ).toBe(30);
+  await expect(contentSearchButton.locator('[data-mar-icon="search"]')).toBeVisible();
   const regex = page.getByRole('checkbox', { name: '使用正则表达式' });
   await expect(regex).not.toBeChecked();
   await regex.check();

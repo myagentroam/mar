@@ -1,9 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
-import {
-  mockPersonalResources,
-  selectAppearanceOption
-} from './support/web-auth-settings-fixture.js';
+import { selectAppearanceOption } from './support/web-auth-settings-fixture.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 // Authentication and account/settings scenarios.
@@ -387,10 +384,11 @@ test('Login shows multiple OAuth 2.0 SSO entries by provider identity', async ({
   await page.goto('/console');
   await expect(page.locator('.auth-form input[autocomplete="username"]')).toHaveValue('');
   const loginPanel = page.locator('.gate-panel');
-  await expect(loginPanel).toHaveCSS('border-radius', '8px');
+  await expect(loginPanel).toHaveCSS('border-width', '0px');
+  await expect(loginPanel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(loginPanel).toHaveCSS('box-shadow', 'none');
-  await expect(loginPanel.locator('.mar-ui-input').first()).toHaveCSS('min-height', '34px');
-  await expect(page.getByRole('button', { name: '进入控制台' })).toHaveCSS('min-height', '34px');
+  await expect(loginPanel.locator('.mar-ui-input').first()).toHaveCSS('min-height', '42px');
+  await expect(page.getByRole('button', { name: '进入控制台' })).toHaveCSS('min-height', '42px');
   const gateLayout = await loginPanel.evaluate((panel) => {
     const rect = panel.getBoundingClientRect();
     return {
@@ -452,6 +450,8 @@ test('Required password change shows minimum length and rejects short passwords'
 
   await page.goto('/console');
   await expect(page.getByText('新密码至少需要 8 个字符。')).toBeVisible();
+  await expect(page.locator('.gate-panel')).toHaveCSS('border-width', '0px');
+  await expect(page.locator('.auth-form .mar-ui-input').first()).toHaveCSS('height', '42px');
   const input = page.getByRole('textbox', { name: '新密码', exact: true });
   await input.fill('short');
   await expect(page.getByRole('button', { name: '保存并继续' })).toBeDisabled();
@@ -1093,9 +1093,7 @@ test('English mobile navigation stays on one line without hiding notifications',
   expect(writes).toEqual([]);
 });
 
-test('Branding spans the two left columns while settings panels switch on the right', async ({
-  page
-}) => {
+test('Branding stays on the rail while settings panels switch on the right', async ({ page }) => {
   const writes: {
     readonly url: string;
     readonly csrf: string | undefined;
@@ -1126,6 +1124,17 @@ test('Branding spans the two left columns while settings panels switch on the ri
     });
   });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
+  const node = {
+    id: 'node-1',
+    platform: 'linux',
+    architecture: 'x64',
+    nodeAppVersion: '0.1.6',
+    nodeVersion: 'v24.15.0',
+    connected: true,
+    disabled: false,
+    capabilities: { codex: { available: true, version: '0.146' } },
+    upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.1.7' }
+  };
   await page.route('**/api/nodes', (route) => {
     if (route.request().method() !== 'GET') {
       writes.push({
@@ -1135,22 +1144,11 @@ test('Branding spans the two left columns while settings panels switch on the ri
       });
       return json(route, {});
     }
-    return json(route, {
-      nodes: [
-        {
-          id: 'node-1',
-          platform: 'linux',
-          architecture: 'x64',
-          nodeAppVersion: '0.1.6',
-          nodeVersion: 'v24.15.0',
-          connected: true,
-          disabled: false,
-          capabilities: { codex: { available: true, version: '0.146' } },
-          upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.1.7' }
-        }
-      ]
-    });
+    return json(route, { nodes: [node] });
   });
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/runner-usage/status?nodeId=node-1', (route) =>
     json(route, { statuses: [] })
   );
@@ -1177,27 +1175,30 @@ test('Branding spans the two left columns while settings panels switch on the ri
     'href',
     '/'
   );
-  await expect(brand).toContainText('MyAgentRoam');
-  await expect(brand).toContainText('管理你的 Agent 工作空间');
+  await expect(brand).not.toContainText('MyAgentRoam');
+  await expect(brand).not.toContainText('管理你的 Agent 工作空间');
   await expect(brand.getByRole('img', { name: 'MyAgentRoam' })).toHaveAttribute(
     'src',
     /(?:src\/assets\/logo-icon|assets\/logo-icon-[\w-]+)\.png$/
   );
   const documentationLink = page.getByRole('link', { name: '帮助' });
-  const notificationsButton = page.getByRole('button', { name: '打开通知中心' });
-  await expect(documentationLink.locator('.rail-label')).toHaveText('帮助');
-  await expect(documentationLink.locator('.rail-label')).toBeVisible();
+  const notificationsButton = page.getByRole('button', { name: '会话与通知' });
+  await expect(documentationLink.locator('.documentation-icon')).toBeVisible();
   await expect(documentationLink).toHaveAttribute('target', '_blank');
-  const [documentationBounds, notificationBounds] = await Promise.all([
+  await expect(notificationsButton).toBeInViewport();
+  const [documentationBounds, header, rail, notificationBounds] = await Promise.all([
     documentationLink.boundingBox(),
+    page.locator('.workbench-header').boundingBox(),
+    page.locator('.activity-rail').boundingBox(),
     notificationsButton.boundingBox()
   ]);
-  expect(documentationBounds?.x).toBeLessThan(notificationBounds?.x ?? 0);
+  expect(notificationBounds!.x + notificationBounds!.width).toBeLessThanOrEqual(
+    rail!.x + rail!.width
+  );
+  expect(documentationBounds!.x).toBeGreaterThan(header!.x + header!.width / 2);
   expect(
     Math.abs(
-      (documentationBounds?.y ?? 0) +
-        (documentationBounds?.height ?? 0) / 2 -
-        ((notificationBounds?.y ?? 0) + (notificationBounds?.height ?? 0) / 2)
+      documentationBounds!.y + documentationBounds!.height / 2 - (header!.y + header!.height / 2)
     )
   ).toBeLessThanOrEqual(1);
   await documentationLink.hover();
@@ -1206,8 +1207,8 @@ test('Branding spans the two left columns while settings panels switch on the ri
     const rect = element.getBoundingClientRect();
     return { left: rect.left, right: rect.right };
   });
-  expect(brandBounds).toEqual({ left: 0, right: 296 });
-  await expect(brand).toHaveCSS('border-right-color', 'rgb(204, 214, 224)');
+  expect(brandBounds).toEqual({ left: 0, right: 61 });
+  await expect(brand).toHaveCSS('border-right-width', '0px');
   await page.getByRole('button', { name: '工作', exact: true }).click();
   await expect(page.getByText('资源管理器', { exact: true })).toHaveCount(0);
   await expect(page.locator('.activity-rail .rail-meta')).toHaveCount(0);
@@ -1232,14 +1233,17 @@ test('Branding spans the two left columns while settings panels switch on the ri
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
     .click();
-  const selectedNodeRow = page.locator('.tree-node-row.selected');
-  await expect(selectedNodeRow).toHaveClass(/selected/);
-  await expect(selectedNodeRow).toHaveCSS('border-radius', '6px');
-  expect(
-    await selectedNodeRow.evaluate((element) => getComputedStyle(element).backgroundColor)
-  ).not.toBe('rgba(0, 0, 0, 0)');
-  const nodeActions = selectedNodeRow.locator('.node-tree-actions');
-  const nodeActionsButton = selectedNodeRow.getByRole('button', { name: '节点操作' });
+  const nodeRow = page
+    .locator('.tree-node-row')
+    .filter({ has: page.getByRole('button', { name: 'node-1', exact: true }) });
+  await expect(nodeRow.getByRole('button', { name: '收起工作区' })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+  await expect(nodeRow).not.toHaveClass(/selected/);
+  await expect(nodeRow).toHaveCSS('border-radius', '6px');
+  const nodeActions = nodeRow.locator('.node-tree-actions');
+  const nodeActionsButton = nodeRow.getByRole('button', { name: '节点操作' });
   await nodeActionsButton.focus();
   await expect(nodeActions).toHaveCSS('opacity', '1');
   await nodeActionsButton.click();
@@ -1249,10 +1253,12 @@ test('Branding spans the two left columns while settings panels switch on the ri
   const newSessionButton = page.getByRole('button', { name: '新建会话', exact: true });
   const refreshSessionsButton = page.getByRole('button', { name: '刷新当前工作区会话' });
   await expect(newSessionButton.locator('[data-mar-icon]')).toHaveCount(1);
-  await expect(newSessionButton).toHaveCSS('height', '32px');
-  await expect(refreshSessionsButton).toHaveCSS('height', '26px');
+  await expect(newSessionButton).toHaveCSS('height', '30px');
+  await expect(refreshSessionsButton).toHaveCSS('height', '30px');
+  await expect(refreshSessionsButton.locator('[data-mar-icon="search"]')).toBeVisible();
   const selectedWorkspace = page.locator('.workspace-branches > li.selected');
   await expect(selectedWorkspace).toHaveCSS('box-shadow', 'none');
+  await expect(selectedWorkspace).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(
     await selectedWorkspace.evaluate((element) => getComputedStyle(element, '::before').content)
   ).toBe('none');
@@ -1290,7 +1296,7 @@ test('Branding spans the two left columns while settings panels switch on the ri
       treeWidth: document.querySelector('.workspace-tree')?.getBoundingClientRect().width
     };
   });
-  expect(collapsedBounds).toEqual({ left: 52, treeWidth: 0 });
+  expect(collapsedBounds).toEqual({ left: 61, treeWidth: 0 });
   await page.getByRole('button', { name: '设置' }).click();
   await expect(page.getByRole('navigation', { name: '设置菜单' })).toBeVisible();
   await expect(page.getByRole('button', { name: '账户安全' })).toHaveCSS('border-radius', '6px');
@@ -1320,7 +1326,7 @@ test('Branding spans the two left columns while settings panels switch on the ri
         treeWidth: document.querySelector('.workspace-tree')?.getBoundingClientRect().width
       };
     });
-  expect(collapsedSettingsBounds).toEqual({ left: 52, treeWidth: 0 });
+  expect(collapsedSettingsBounds).toEqual({ left: 61, treeWidth: 0 });
   await page.getByRole('button', { name: '展开侧栏' }).click();
   await expect(page.getByRole('navigation', { name: '设置菜单' })).toBeVisible();
   await page.waitForTimeout(200);
@@ -1330,9 +1336,29 @@ test('Branding spans the two left columns while settings panels switch on the ri
   });
 
   expect(bounds.left).toBe(296);
-  expect(Math.abs(bounds.top)).toBeLessThanOrEqual(1);
-  expect(bounds.right).toBe(bounds.viewportWidth);
-  await mockPersonalResources(page);
+  expect(bounds.top).toBe(9);
+  expect(bounds.right).toBe(bounds.viewportWidth - 9);
+  await page.route('**/api/resources*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const nodes =
+      query.get('status') === 'offline'
+        ? []
+        : [
+            {
+              ...node,
+              displayName: '研发节点',
+              ownership: { ownerType: 'PERSONAL', ownerUserId: 1 }
+            }
+          ];
+    return json(route, {
+      nodes,
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: nodes.length,
+      hasMore: false
+    });
+  });
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page.getByRole('button', { name: '节点管理' }).click();
   await expect(page).toHaveURL(/view=management/);
@@ -1366,7 +1392,9 @@ test('Branding spans the two left columns while settings panels switch on the ri
   await expect(brand.getByText('MyAgentRoam', { exact: true })).toBeHidden();
   await expect(brand.locator('.brand-version')).toBeHidden();
   await expect(brand.getByText('管理你的 Agent 工作空间', { exact: true })).toBeHidden();
-  await expect(brand.getByRole('img', { name: 'MyAgentRoam' })).toBeVisible();
+  await expect(
+    brand.getByRole('button', { name: 'MyAgentRoam 菜单' }).locator('img')
+  ).toBeVisible();
   await expect(brand).toHaveCSS('flex-shrink', '0');
   await expect(page.getByRole('button', { name: '收起侧栏' })).toHaveCount(0);
   await page.getByRole('button', { name: '设置' }).click();
@@ -1377,26 +1405,22 @@ test('Branding spans the two left columns while settings panels switch on the ri
   expect(settingsBrandBounds?.height).toBe(settingsRailBounds?.height);
   const mobileSettingsMenu = page.getByRole('navigation', { name: '设置菜单' });
   await expect(mobileSettingsMenu).toBeVisible();
-  await expect(page.getByRole('button', { name: '修改密码' })).toHaveCSS('min-height', '36px');
-  const settingsMenuTopInset = await mobileSettingsMenu.evaluate((menu) => {
+  const changePassword = page.getByRole('button', { name: '修改密码', exact: true });
+  await expect(changePassword).toBeVisible();
+  await expect(changePassword).toHaveCSS('min-block-size', '26px');
+  // Measure the resting inset, not the drawer content's entrance translation.
+  const menuTopInset = (menu: Element) => {
     const drawer = menu.closest('.workspace-tree');
     const firstItem = menu.querySelector('button');
     return drawer === null || firstItem === null
       ? Number.NaN
       : Math.round(firstItem.getBoundingClientRect().top - drawer.getBoundingClientRect().top);
-  });
+  };
+  await expect.poll(() => mobileSettingsMenu.evaluate(menuTopInset)).toBe(8);
   await page.getByRole('button', { name: '管理', exact: true }).click();
   const managementMenu = page.getByRole('navigation', { name: '管理菜单' });
   await expect(managementMenu).toBeVisible();
-  const managementMenuTopInset = await managementMenu.evaluate((menu) => {
-    const drawer = menu.closest('.workspace-tree');
-    const firstItem = menu.querySelector('button');
-    return drawer === null || firstItem === null
-      ? Number.NaN
-      : Math.round(firstItem.getBoundingClientRect().top - drawer.getBoundingClientRect().top);
-  });
-  expect(settingsMenuTopInset).toBe(8);
-  expect(settingsMenuTopInset).toBe(managementMenuTopInset);
+  await expect.poll(() => managementMenu.evaluate(menuTopInset)).toBe(8);
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.locator('.workbench.settings.compact')).toHaveCSS('margin-left', '0px');
   const mobileSettingsBounds = await page

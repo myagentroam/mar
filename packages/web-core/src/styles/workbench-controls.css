@@ -1,0 +1,43 @@
+:root {
+  --mar-workbench-control-size: 30px;
+  --mar-workbench-control-radius: 8px;
+}
+
+/* Limit the workbench density to toolbar controls, not their menus or list rows. */
+.mar-workbench-control,
+.mar-workbench-action,
+.mar-quick-filter {
+  --mar-ui-compact-control-size: var(--mar-workbench-control-size);
+  --mar-ui-radius-control: var(--mar-workbench-control-radius);
+  --mar-ui-font-size-control: var(--mar-font-size-navigation);
+}
+
+.mar-segmented.mar-workbench-control {
+  --mar-ui-bg-subtle: transparent;
+  --mar-ui-border-default: color-mix(in srgb, var(--mar-text-primary) 8%, var(--mar-bg-panel));
+  --mar-ui-fill-selection: color-mix(in srgb, var(--mar-fill-selection) 50%, var(--mar-bg-panel));
+  --mar-ui-fill-row-hover: color-mix(in srgb, var(--mar-fill-row-hover) 50%, var(--mar-bg-panel));
+  --mar-ui-text-secondary: var(--mar-text-muted);
+}
+
+.mar-quick-filter {
+  --mar-ui-bg-panel: color-mix(in srgb, var(--mar-text-primary) 6%, var(--mar-bg-panel));
+  --mar-ui-input-border: transparent;
+  --mar-ui-input-border-hover: color-mix(in srgb, var(--mar-text-primary) 14%, transparent);
+  --mar-ui-input-border-focus: var(--mar-control-focus);
+  --mar-ui-text-secondary: var(--mar-text-muted);
+}
+
+.mar-quick-filter input {
+  text-overflow: ellipsis;
+}
+
+button.mar-workbench-action {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--mar-workbench-control-size);
+  height: var(--mar-workbench-control-size);
+  padding: 0;
+  border-radius: var(--mar-ui-radius-control);
+}

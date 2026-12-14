@@ -646,7 +646,9 @@ for (const locale of ['zh-CN', 'en-US']) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', chinese ? 'dark' : 'light');
       await expect(panel.getByText('MyAgentRoam', { exact: true })).toBeVisible();
       await expect(panel.locator('img')).toBeVisible();
-      await expect(panel).toHaveCSS('border-top-width', '1px');
+      await expect(panel).toHaveCSS('border-top-width', '0px');
+      await expect(panel.locator('.mar-ui-input')).toHaveCSS('height', '42px');
+      await expect(panel.locator('button[type="submit"]')).toHaveCSS('height', '42px');
       await expect(panel).toHaveCSS('box-shadow', 'none');
       await page.screenshot({
         path: testInfo.outputPath('share-password-gate.png'),
@@ -660,6 +662,12 @@ for (const locale of ['zh-CN', 'en-US']) {
         name: chinese ? '进入对话' : 'Open conversation',
         exact: true
       });
+      await submit.scrollIntoViewIfNeeded();
+      await expect(submit).toBeInViewport({ ratio: 0.99 });
+      const fieldBounds = await panel.locator('.mar-ui-input').boundingBox();
+      const submitBounds = await submit.boundingBox();
+      expect(submitBounds!.x).toBeCloseTo(fieldBounds!.x, 1);
+      expect(submitBounds!.width).toBeCloseTo(fieldBounds!.width, 1);
       await password.fill('wrong');
       const showPassword = panel.getByRole('button', {
         name: chinese ? '显示密码' : 'Show password',

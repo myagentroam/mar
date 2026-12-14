@@ -242,6 +242,26 @@ for (const language of [
       language.locale
     );
     const hash = (digit: string) => digit.repeat(40);
+    await page.route(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/, (route) =>
+      json(route, {
+        branch: 'main',
+        changes: [],
+        repositories: [
+          {
+            repositoryPath: '',
+            repositoryName: 'project',
+            source: 'ROOT',
+            current: true,
+            branch: 'main',
+            status: 'CLEAN',
+            changes: []
+          }
+        ]
+      })
+    );
+    await page.route(/\/api\/workspaces\/workspace-1\/git\/fetch(?:\?.*)?$/, (route) =>
+      json(route, { fetchFailed: false, updated: false })
+    );
     const commits = [
       { hash: hash('a'), parents: [hash('c')], subject: 'Left selected tip' },
       { hash: hash('b'), parents: [hash('c')], subject: 'Right selected tip' },
@@ -420,8 +440,10 @@ for (const language of [
       return layout;
     };
     const prefix = await verify('first-page');
-    await page.locator('.history-boundary').scrollIntoViewIfNeeded();
+    // Both tips fit in the viewport, so paging starts automatically and replaces the sentinel.
     await expect.poll(() => nextPageRequested).toBe(true);
+    await expect(page.locator('.git-history .history-load-more[role="status"]')).toBeVisible();
+    await expect(page.locator('.history-filter').first()).toContainText('project');
     releaseNextPage();
     await expect(page.locator('.history-commit')).toHaveCount(commits.length);
     const appended = await verify('appended');
@@ -460,11 +482,18 @@ for (const language of [
       for (const property of ['width', 'min-width', 'max-width'])
         (element as HTMLElement).style.removeProperty(property);
     });
-    for (const width of [320, 390, 767, 768]) {
+    const historyTab = page.getByRole('tab', { name: language.history, exact: true });
+    const openAside = page.getByRole('button', { name: /打开辅助工作面|Open auxiliary workspace/ });
+    for (const width of [320, 390, 767, 768, 1280]) {
       await page.setViewportSize({ width, height: 844 });
-      if (width === 320)
-        await page.getByRole('button', { name: /打开辅助工作面|Open auxiliary workspace/ }).click();
-      await page.getByRole('tab', { name: language.history, exact: true }).click();
+      if (width === 320) await openAside.click();
+      if (width === 768) {
+        // A narrow desktop cannot fit both Main and the minimum compact Aside.
+        await expect(openAside).toBeDisabled();
+        await expect(historyTab).toBeHidden();
+        continue;
+      }
+      await expect(historyTab).toHaveAttribute('aria-selected', 'true');
       const toolbar = page.locator('.history-toolbar');
       await expect(toolbar).toBeVisible();
       const layout = await toolbar.evaluate((element) => {

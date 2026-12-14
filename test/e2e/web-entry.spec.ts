@@ -39,14 +39,17 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         await page.evaluate(() => innerWidth)
       );
       const loginBrandCenters = await page.locator('.login-brand').evaluate((brand) => {
-        const logo = brand.querySelector('img')?.getBoundingClientRect();
-        const name = brand.querySelector('strong')?.getBoundingClientRect();
+        const logo = brand.querySelector('img')!.getBoundingClientRect();
+        const name = brand.querySelector('strong')!.getBoundingClientRect();
         return {
-          logo: (logo?.top ?? 0) + (logo?.height ?? 0) / 2,
-          name: (name?.top ?? 0) + (name?.height ?? 0) / 2
+          logo: logo.left + logo.width / 2,
+          name: name.left + name.width / 2,
+          gap: name.top - logo.bottom
         };
       });
       expect(Math.abs(loginBrandCenters.logo - loginBrandCenters.name)).toBeLessThanOrEqual(1);
+      expect(loginBrandCenters.gap).toBeGreaterThan(0);
+      expect(loginBrandCenters.logo).toBeCloseTo(page.viewportSize()!.width / 2, 0);
       const root = await page.request.get('/index.html', { maxRedirects: 0 });
       expect(root.status()).toBe(200);
       await page.goto('/index.html');

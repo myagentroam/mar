@@ -194,7 +194,7 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
     <div class="workspace-picker">
       <slot name="ownership" />
 
-      <div v-if="directory !== undefined" class="workspace-picker-toolbar">
+      <div v-if="directory !== undefined" class="workspace-picker-toolbar mar-workbench-control">
         <MarButton
           v-tooltip="translate('generated.workspaceRegistrationPicker.goToParentDirectory2')"
           :aria-label="translate('generated.workspaceRegistrationPicker.goToParentDirectory')"
@@ -277,7 +277,7 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
       <MarInput
         v-if="directory !== undefined"
         v-model="displayFilter"
-        class="workspace-picker-filter"
+        class="workspace-picker-filter mar-quick-filter"
         :aria-label="translate('workspaceDisplayFilter.label')"
         clearable
         :placeholder="translate('workspaceDisplayFilter.placeholder')"
@@ -475,6 +475,10 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
   gap: 0.55rem;
 }
 
+.workspace-picker-toolbar-actions :deep(.mar-ui-button + .mar-ui-button) {
+  margin-inline-start: 0;
+}
+
 .workspace-picker-breadcrumbs {
   display: flex;
   min-width: 0;
@@ -498,7 +502,7 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
 .workspace-directory-list {
   margin: 0;
   border: 1px solid var(--mar-border-medium);
-  border-radius: 4px;
+  border-radius: var(--mar-workbench-control-radius);
   padding: 0;
   list-style: none;
 }

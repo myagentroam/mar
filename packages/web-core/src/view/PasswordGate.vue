@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
+import './auth/auth-entry.css';
+
 const props = defineProps<{
   readonly password: string;
   readonly validationError: string;
@@ -39,7 +41,7 @@ function submit(): void {
     <h1 id="password-title">{{ t('passwordGate.title') }}</h1>
     <p class="lede">{{ t('passwordGate.summary') }}</p>
     <p class="lede">{{ t('passwordGate.requirement') }}</p>
-    <form class="auth-form" novalidate @submit.prevent="submit">
+    <form class="auth-form mar-ui-form" novalidate @submit.prevent="submit">
       <label
         >{{ t('passwordGate.current')
         }}<MarInput
@@ -79,62 +81,13 @@ function submit(): void {
   </section>
 </template>
 <style scoped>
-.gate-panel {
-  width: min(380px, 100%);
-  margin: 0;
-  border: 1px solid var(--mar-border-default);
-  border-radius: 8px;
-  background: var(--mar-bg-panel);
-  padding: 1.75rem;
-  box-shadow: none;
-}
-
-.gate-panel h1 {
-  margin: 0 0 0.4rem;
-  color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-page-title);
-  line-height: 1.35;
-  letter-spacing: -0.015em;
-}
-
 .eyebrow {
   margin: 0 0 0.55rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   font-weight: 600;
   letter-spacing: 0.06em;
-}
-
-.lede {
-  margin: 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.6;
-}
-
-.auth-form {
-  display: grid;
-  gap: 0.75rem;
-  margin: 1.25rem 0 0;
-}
-
-.auth-form label {
-  display: grid;
-  gap: 0.35rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  font-weight: 600;
-}
-
-.auth-form :deep(.mar-ui-input) {
-  min-height: 34px;
-}
-
-.auth-form > button[type='submit'] {
-  width: 100%;
-  min-height: 34px;
-  margin-top: 0.1rem;
-  border-radius: 6px;
+  text-align: center;
 }
 
 .password-form-error {
