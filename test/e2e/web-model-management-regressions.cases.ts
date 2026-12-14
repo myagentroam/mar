@@ -1121,6 +1121,13 @@ for (const english of [false, true]) {
     await selectModelProtocol(page, dialog, strings, 'OpenAI Responses');
     await expect(urlField).toHaveValue('https://api.openai.com/v1');
 
+    const mediaLabels = english ? ['Audio input', 'Video input'] : ['音频输入', '视频输入'];
+    for (const name of mediaLabels) {
+      const control = dialog.getByRole('checkbox', { name, exact: true });
+      await expect(control).not.toBeChecked();
+      await dialog.getByText(name, { exact: true }).click();
+      await expect(control).toBeChecked();
+    }
     const customUrl = 'https://gateway.example/custom';
     const apiKey = 'inline-test-key';
     await urlField.fill(customUrl);
@@ -1159,8 +1166,12 @@ for (const english of [false, true]) {
 
     await selectModelProtocol(page, dialog, strings, 'Anthropic Messages');
     await expect(urlField).toHaveValue(customUrl);
+    for (const name of mediaLabels)
+      await expect(dialog.getByText(name, { exact: true })).toHaveCount(0);
     await selectModelProtocol(page, dialog, strings, 'ChatGPT');
     await expect(urlField).toHaveCount(0);
+    for (const name of mediaLabels)
+      await expect(dialog.getByRole('checkbox', { name, exact: true })).toBeVisible();
     await selectModelProtocol(page, dialog, strings, 'OpenAI Responses');
     await expect(urlField).toHaveValue(customUrl);
     await expect(keyField).toHaveValue(apiKey);

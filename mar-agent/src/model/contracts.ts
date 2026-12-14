@@ -11,7 +11,7 @@ export interface ModelToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  nativeType?: 'tool_search';
+  nativeType?: 'tool_search' | 'video_read';
   inputMode?: 'json' | 'freeform';
 }
 
@@ -42,6 +42,7 @@ export interface ModelContextualBlock {
 }
 
 export interface ModelMessage {
+  media?: readonly import('./media.js').ModelMedia[];
   /** Model-facing tool-result status; independent of the actual execution outcome. */
   isError?: boolean;
   role: 'user' | 'assistant' | 'tool' | 'tool_call' | 'provider';
@@ -125,6 +126,8 @@ export interface ModelRequest {
   onModelUsageFailure?: () => void;
   /** Shared local attempt accounting across Adapter retries and Runtime continuation. Never sent upstream. */
   retryState?: ModelRetryState;
+  /** The preceding tool batch forbids full replay even if the continuation cache is lost. */
+  outputsOnly?: boolean;
   system: string;
   systemBlocks?: readonly ModelTextBlock[];
   /** Retain the automatic cache boundary of an actual captured prefix, excluding a fork tail. */
@@ -181,6 +184,7 @@ export type ModelEvent =
       name: string;
       arguments: unknown;
       argumentError?: string;
+      outputsOnly?: true;
       inputMode?: 'json' | 'freeform';
     }
   | {

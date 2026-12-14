@@ -61,6 +61,7 @@ export interface HostSessionResourceSnapshot {
 }
 /** The Host owns workspace/tool effects; SessionStore is injected or defaults to SDK-owned JSONL. */
 export interface AgentHost {
+  readonly media?: import('./media.js').HostMediaPort;
   /** Independent model consumption facts, including child and auxiliary calls. */
   modelUsage?: import('../model/usage.js').ModelUsageObserver | undefined;
   publishModelResource?: (

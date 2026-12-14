@@ -1644,3 +1644,79 @@ describe('unified inline media GC', () => {
     }
   );
 });
+
+it('commits decoded pressure without usage and restores a v2 receipt after a v1 image window', async () => {
+  const fixture = records();
+  modelContext(fixture.add, {
+    role: 'tool',
+    name: 'view_image',
+    callId: 'img',
+    content: 'image',
+    images: [
+      { mimeType: 'image/png', resourceId: 'a'.repeat(64), byteSize: 3, resourceInputVersion: 1 }
+    ]
+  });
+  fixture.add('resource.window', {
+    version: 1,
+    consideredThrough: { sourceId: 'tool:img', imageIndex: 0 }
+  });
+  for (const id of ['b', 'c']) {
+    modelContext(fixture.add, {
+      role: 'tool',
+      name: 'audio_read',
+      callId: id,
+      content: 'listen',
+      media: [
+        {
+          type: 'audio',
+          audio: {
+            resourceInputVersion: 1,
+            mimeType: 'audio/mp4',
+            resourceId: id.repeat(64),
+            byteSize: 3,
+            durationSeconds: 600,
+            channels: 1,
+            sampleRate: 24000
+          }
+        }
+      ]
+    });
+    if (id === 'b')
+      fixture.add('resource.window', {
+        version: 2,
+        consideredThrough: { sourceId: 'tool:b', mediaIndex: 0 }
+      });
+  }
+  const messages = buildContextProjection(fixture.values).entries.map((e) => e.message);
+  const store = { readResource: async () => ({ mimeType: 'image/png', dataBase64: 'YWJj' }) };
+  const window = new ResourceInputProjection(false, store, 's', messages, {
+    records: fixture.values
+  });
+  const candidate = await window.gcCandidate({ messages, tools: [], system: '' }, [], true);
+  expect(candidate).toMatchObject({
+    reason: 'HARD_LIMIT',
+    budget: { before: { decoded: 28800000 }, after: { decoded: 0 }, fresh: { decoded: 28800000 } },
+    state: { version: 2, evictedThrough: { sourceId: 'tool:b', mediaIndex: 0 } }
+  });
+  const selected = plan(fixture.values, {}, { inlineMedia: candidate!, mediaOnly: true });
+  expect(selected?.draft.trigger.usageSequence).toBeNull();
+  const receipt = fixture.add('context.gc.completed', {
+    ...selected!.draft,
+    checkpointId: 'mixed',
+    generation: 1
+  });
+  expect(validateContextGcCheckpoint(fixture.values, receipt)?.inlineMedia?.budget).toEqual(
+    candidate?.budget
+  );
+  const restored = new ResourceInputProjection(false, store, 's', messages, {
+    records: fixture.values
+  });
+  expect(restored.checkpoint()).toEqual(candidate!.state);
+  expect(restored.historyView(messages).map((m) => m.media?.length ?? m.images?.length)).toEqual([
+    0, 0, 1
+  ]);
+  const tampered = structuredClone(receipt);
+  const payload = tampered.payload as { inlineMedia: { budget: { fresh: { decoded: number } } } };
+  payload.inlineMedia.budget.fresh.decoded = 1;
+  expect(validateContextGcCheckpoint(fixture.values, tampered)).toBeUndefined();
+});

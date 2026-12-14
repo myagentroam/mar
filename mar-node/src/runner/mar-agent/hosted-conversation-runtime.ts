@@ -304,7 +304,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
         permissionMode: 'full-access',
-        images: []
+        images: input.images ?? []
       });
     } catch (error) {
       await agent.dispose().catch(() => undefined);
@@ -400,6 +400,9 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     })();
     const bindings = connectorBindingsForScene(input.connectors ?? [], 'HOSTED');
     const handle: HostedConversationRuntimeHandle = {
+      acceptsImages: input.models.some(
+        (m) => m.id === input.modelId && m.inputCapabilities.includes('IMAGE')
+      ),
       run: {
         id: execution.executionId,
         status: 'RUNNING',
@@ -421,6 +424,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
           expectedExecutionId: execution.executionId,
           prompt: request.prompt,
           modelText: request.modelText,
+          ...(request.images ? { images: request.images } : {}),
           clientMessageId: request.clientMessageId
         });
       },

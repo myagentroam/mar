@@ -10,6 +10,7 @@ packages:
 injectWorkspacePackages: true
 
 allowBuilds:
+  ffmpeg-static: true
   # Server images prepare Chromium explicitly after deploying the workspace packages.
   '@myagentroam/node': false
   esbuild: true

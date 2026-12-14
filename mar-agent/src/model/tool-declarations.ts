@@ -11,3 +11,16 @@ export function projectModelRequestTools(
     ? tools.filter((tool) => residentNames.has(tool.name))
     : tools;
 }
+
+export type MediaToolName = 'audio_read' | 'video_read';
+
+/** Protocol support belongs to the model projection, not the local decoder. */
+export function mediaEnabled(
+  model: Pick<AgentModelConfiguration, 'protocol' | 'inputCapabilities'>,
+  name: MediaToolName
+) {
+  return (
+    model.protocol === 'OPENAI_RESPONSES' &&
+    model.inputCapabilities.includes(name === 'video_read' ? 'VIDEO' : 'AUDIO')
+  );
+}

@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-14
 ---
 
 # Configure and Use MAR Agent
@@ -13,7 +13,7 @@ See [Upgrade MyAgentRoam](../deployment/upgrade.md) for coordinated version chan
 
 API-key models using OpenAI Responses or Anthropic Messages can configure an independent **SOCKS5 proxy** using `socks5://[username:password@]host:port`. URL-encode special characters in credentials. Editing fetches the saved proxy on demand; leaving it unchanged preserves it, clearing and saving selects a direct connection, and duplicated models inherit an editable copy. The execution Node connects to the proxy: `localhost` means that Node, not your browser or Server. Proxy failures never fall back to a direct connection. This setting applies to Responses HTTP/1.1, HTTP/2 and WebSocket, and to Anthropic requests. The Node must advertise model SOCKS5 support; upgrade it otherwise. Subscription models always use their OAuth credential’s proxy, without a model-level override. The complete URL is fetched only for authorized editing and never enters model lists, logs or session records; do not share screenshots containing proxy passwords. Auxiliary tasks use the proxy of their selected model. Tools such as Web Fetch do not inherit model proxies.
 
-Choose **Off** or **Automatic** in the model’s **Context GC** field. The default is Off. Off disables routine reclamation but not automatic Compact or image reclamation at the hard limit. In Automatic mode, the next request after a successful `thought` or a normally completed turn can check for eligible reclamation. After upgrading, the former GC with thought setting becomes Automatic. Existing Automatic and Off settings are retained. Both settings require a Node that supports per-model Context GC controls. Changes apply to subsequent executions.
+Choose **Off** or **Automatic** in the model’s **Context GC** field. The default is Off. Off disables routine reclamation but not automatic Compact or media reclamation at the hard limit. In Automatic mode, the next request after a successful `thought` or a normally completed turn can check for eligible reclamation. After upgrading, the former GC with thought setting becomes Automatic. Existing Automatic and Off settings are retained. Both settings require a Node that supports per-model Context GC controls. Changes apply to subsequent executions.
 
 Regardless of the Context GC setting, MAR Agent can use `thought` when a conclusion is worth reusing. The Workbench shows only a short title in your language in Reasoning, not the detailed note or a tool call. Compact does not require a Thought.
 
@@ -36,6 +36,18 @@ Every user can use the **My model order** tab to arrange their authorized models
 After saving, select **Test** and choose an online Node whose version, runtime-credential capability, and transport support match the model. The Node performs a real minimal request without creating a Workspace Session or Run. The test dialog stays open after success or failure and shows the result, code, HTTP status, message, Server request ID, and—when the Node provides upstream details—the upstream request ID, content type, `Retry-After`, and response body as selectable plain text. The bounded body may include a truncation notice; HTML is never rendered. Starting another test or changing the model or Node clears the previous result. A failed test still shows the normal error notification, while the diagnostic details remain in the dialog. Lists and test results never reveal API keys or OAuth tokens. Leaving an existing inline key or Codex credential selection blank while editing preserves it. Managing a model and managing its linked Codex credential require separate permissions.
 
 For Codex (legacy) and ChatGPT models, **Speed** offers **Default / Fast / Ultrafast**. The standard Responses `service_tier` parameter is saved with the model and applies to HTTP and WebSocket requests. Existing Fast settings become Fast; other existing models and new imports start with Default. Availability and usage or charges depend on the upstream model and account; unsupported options are not silently downgraded. The standalone CLI retains `--fast-mode` and `--no-fast-mode` as compatibility options.
+
+### Analyze recordings and videos
+
+When adding or editing a model that uses OpenAI Responses, select **Audio input** for recordings or **Video input** for visuals. Both options are off by default. Select both to hear the video soundtrack. Image input is not required. Save and use the model on the next run.
+
+In the standalone CLI, replace `<id>` with the model configuration ID and run `maragent models edit <id> --audio --video` to enable both. Use `--no-audio` or `--no-video` to turn either one off. If you use an older node, upgrade it before enabling audio or video input.
+
+Before sending, check that you can share the content with the model service. The model initially sees only file references for audio and video attachments. It receives media only after the Agent is allowed to use `audio_read` or `video_read`. A recording may be sent in full. The node extracts frames and audio on demand without uploading the original video to the model. Audio and video use lossy compression, not image resource URLs. Repeated reads increase traffic and usage.
+
+Attach a short recording or video, or place a large file in an authorized workspace and give the Agent its path. For example: “Check one frame every two seconds to locate the error, then zoom in on the three seconds before and after it.” If a limit is reached, request a shorter interval or a lower frame rate. Keep the source file so you can ask the Agent to revisit an older interval after it leaves the context.
+
+FFmpeg is installed automatically with the node. If the decoder cannot start, ask the node administrator to check that the installation is complete and the node can run the executable. If the service rejects media requests, switch to a compatible connection or turn off the corresponding option before retrying.
 
 ## What if the session stops showing new replies?
 
@@ -306,22 +318,23 @@ All six Agent collaboration tools support direct and programmatic calls. Code Mo
 
 **Code Mode** is off by default. To use it, an administrator must enable it for the model and the current execution environment must support it. The main Agent and each subagent use their selected model's setting. **Code Mode Only** is enabled by default with Code Mode: tools that support orchestration use `code_exec`; direct-only tools keep their normal entry point. Turning Code Mode off restores direct calls. This changes how tools are called, not what they are authorized to do; existing grants, tool permissions, and Node restrictions still apply. Changes take effect on the next execution.
 
-In Code Mode, start commands with `tools.exec`; use the returned `processId` with `tools.exec_wait` to wait for or control a process. Use a `cellId` with `code_exec_wait` to wait for or cancel a cell. Do not interchange the two IDs. A new `poll` on the same process takes over an older wait; the older call returns `waitOutcome: interrupted` and `reason: superseded`, but does not stop the process. `apply_patch` supports direct and programmatic calls.
+In Code Mode, start commands with `tools.exec`; use the returned `processId` with `tools.exec_wait` to wait for or control a process. Use a `cellId` with `code_exec_wait` to wait for or cancel a cell. Do not interchange the two IDs. A new `poll` on the same process takes over an older wait; the older call returns `waitOutcome: interrupted` and `reason: superseded`, but does not stop the process.
 
-To pass multiline commands, scripts, or patches literally, declare an `hdoc.name` heredoc before the JavaScript in `code_exec`. This prevents JavaScript escaping or interpolation from changing the text. If you use `// @options:`, put it and its JSON value together on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
+With Code Mode on, apply patches with `tools.apply_patch({ input: patchText })` inside a cell. With Code Mode off, call `apply_patch` directly.
+
+To pass a multiline command, script, or patch literally in `code_exec`, declare a heredoc with `const`. You can declare it inside a function or conditional block, not just at the start of a cell. If you use `// @options:`, put it and its JSON value on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
 
 ```text
-// @heredoc
-hdoc.text = <<'TXT'
+const message = <<'HDOC_TEXT'
 `Image released.${hint}`
-TXT
-// @endheredoc
-observe.text(hdoc.text);
+HDOC_TEXT
+
+observe.text(message);
 ```
 
-When reusing an older example, change `raw.name` to `hdoc.name` in both declarations and references. You can declare multiple blocks with distinct names in one region. Each closing tag (here, `TXT`) must be on its own line with no leading or trailing spaces. Choose a different tag if the text already contains that exact line. Inside a block, `// @endheredoc` is just text. A heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. Declaring a heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
 
-After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
+After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Declare the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
 

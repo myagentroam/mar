@@ -589,7 +589,7 @@ describe('Enterprise management components', () => {
     ['speech-tools', 'connectors.speechTools.name', 'SCRIPT'],
     ['imagegen', 'connectors.imagegen.name', 'TOOL']
   ])(
-    'grants access from the %s row without a credential banner',
+    'explains shared script credentials only when granting script access: %s',
     async (packageId, name, capability) => {
       const request = vi.fn(async (path: string, init?: RequestInit) => {
         if (path === '/api/admin/mar-agent/models') return { models: [] };
@@ -646,6 +646,7 @@ describe('Enterprise management components', () => {
         await trigger(button(view, 'Grant'), 'onClick');
         const dialog = view.findAll('MarDialog')[0]!;
         expect(textContent(dialog)).toContain(packageId);
+        expect(textContent(dialog).includes('raw credentials')).toBe(capability === 'SCRIPT');
         expect(view.findAll('MarAlert')).toHaveLength(0);
         expect(request).toHaveBeenCalledWith(
           '/api/resource-grants?resourceType=CONNECTOR&connectorId=connector-1'

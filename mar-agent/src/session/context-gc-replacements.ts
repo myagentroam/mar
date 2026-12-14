@@ -1,6 +1,6 @@
 import { historyMarkup, contextGcRetainedInputMarkup } from './context-gc-markup.js';
 import { modelTokenBudgetBytes } from '../runtime/token-budget.js';
-import { readCodePreamble } from '../tools/code-mode/heredoc.js';
+import { readCodeSource, replaceHeredocs } from '../tools/code-mode/heredoc.js';
 import type { ParsedReadContextItem } from '../prompts/read-context.js';
 import {
   parseApplyPatchResult,
@@ -43,17 +43,56 @@ export function normalizeContextGcCodeModeInput(
   return undefined;
 }
 
-/** Planning and checkpoint validation share one preview of the submitted cell, never padded JS. */
+// Old checkpoints compare the exact preamble-era preview. Only history recognizes this
+// format; never forward historical declarations to the executable grammar.
+function legacyCodeParts(code: string, offset: number) {
+  const opening = /^(?:[ \t]*\r?\n)*[ \t]*\/\/ @heredoc[ \t]*(?:\r?\n|$)/u.exec(code.slice(offset));
+  if (!opening) return;
+  offset += opening[0].length;
+  const blocks = new Map<string, string>();
+  let pending: { tag: string; name: string; start: number } | undefined;
+  while (offset < code.length) {
+    const start = offset;
+    const lf = code.indexOf('\n', start);
+    const line = code.slice(start, lf === -1 ? code.length : lf).replace(/\r$/u, '');
+    offset = lf === -1 ? code.length : lf + 1;
+    if (pending) {
+      if (line === pending.tag) {
+        blocks.set(pending.name, code.slice(pending.start, start));
+        pending = undefined;
+      }
+    } else if (line.trim() === '// @endheredoc') {
+      if (!blocks.size) return;
+      return {
+        js: code.slice(offset),
+        blocks: Array.from(blocks, ([name, body]) => ({ name, body }))
+      };
+    } else if (line.trim()) {
+      const match = /^hdoc\.([a-zA-Z_$][\w$]*)[ \t]*=[ \t]*<<'([^'\r\n]+)'$/u.exec(line.trim());
+      if (!match || blocks.has(match[1]!)) return;
+      pending = { name: match[1]!, tag: match[2]!, start: offset };
+    }
+  }
+}
+
+/** Planning and checkpoint validation share one preview of the submitted cell, never generated JS. */
 export function contextGcCodePreview(code: string) {
-  const { region } = readCodePreamble(code, 'history');
-  // A comment in an older cell need not be a valid declaration. Keep its original preview rules.
-  if (!region || 'error' in region)
+  if (code.length <= HEREDOC_PREVIEW_CHARACTERS) return undefined;
+  const parsed = readCodeSource(code);
+  const parts = parsed.optionsError
+    ? undefined
+    : parsed.blocks.length
+      ? {
+          js: replaceHeredocs(code, parsed.blocks, () => '…;', parsed.optionsEnd),
+          blocks: parsed.blocks
+        }
+      : legacyCodeParts(code, parsed.optionsEnd);
+  if (!parts)
     return hasGenericContextGcPreview(code)
       ? { source: unicodeHeadTail(code, TEXT_PREVIEW_CHARACTERS) }
       : undefined;
-
-  const js = code.slice(region.end);
-  const blocks = Object.entries(region.blocks).map(([name, body]) => ({
+  const { js } = parts;
+  const blocks = parts.blocks.map(({ name, body }) => ({
     name,
     body,
     characters: [...body],

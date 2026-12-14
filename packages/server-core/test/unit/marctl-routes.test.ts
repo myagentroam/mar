@@ -239,7 +239,7 @@ describe('marctl execution-context authorization', () => {
       await app.close();
     }
   });
-  it('buffers an immediate resume until asynchronous user authentication attaches the relay', async () => {
+  it('buffers an early marctl resume through authentication without counting it as browser presence', async () => {
     const { credentials, token } = createUserContext();
     const authenticate = credentials.authenticateContext.bind(credentials);
     let releaseAuthentication!: () => void;
@@ -297,6 +297,15 @@ describe('marctl execution-context authorization', () => {
       await vi.waitFor(() => expect(socket.sent[0]).toMatchObject({ type: 'workbench.ready' }));
       expect(socket.pause).toHaveBeenCalledOnce();
       expect(socket.resume).toHaveBeenCalledOnce();
+      expect(relay.hasUserConnection(1)).toBe(false);
+
+      const browser = new RelaySocket();
+      relay.attach(browser as never, { userId: 1, sessionHash: 'browser' });
+      browser.receive({ type: 'resume' });
+      expect(relay.hasUserConnection(1)).toBe(true);
+      browser.close();
+      expect(socket.readyState).toBe(socket.OPEN);
+      expect(relay.hasUserConnection(1)).toBe(false);
     } finally {
       releaseAuthentication();
       relay.close();

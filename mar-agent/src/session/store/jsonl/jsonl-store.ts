@@ -1,3 +1,4 @@
+import { mapMediaBytes, type ModelMedia, type MediaAudio } from '../../../model/media.js';
 import { randomUUID } from 'node:crypto';
 import type { SessionHistoryScanInput } from '../../history-search.js';
 import { rollbackBoundaryIndex, type AgentSessionRollbackInput } from '../../rollback.js';
@@ -69,6 +70,7 @@ import {
   mergeSessionDerivedCache,
   normalizeSessionSource,
   persistFormatSelection,
+  readScanIndex,
   readSessionIndex,
   restoreSessionIndexMeta,
   sessionListFilter,
@@ -113,7 +115,13 @@ import {
   inputImageReferences,
   readInputImageBytes
 } from './images.js';
-import { persistResource, setResourceUrl, readResource, resourceFiles } from './resources.js';
+import {
+  persistResource,
+  setResourceUrl,
+  readResource,
+  resourceFiles,
+  resourceIds
+} from './resources.js';
 import {
   CONTEXTUAL_WORLD_STATE_FILE,
   openJsonlIndex,
@@ -227,27 +235,24 @@ export class JsonlSessionStore implements SessionStore {
   ) {
     this.#assertOpen();
     const path = join(this.#shared.root, 'sessions', 'index.json');
-    let snapshot: { revision: string; sessions: ReadonlyMap<string, SessionMeta> } | undefined;
+    let snapshot: { revision: number; sessions: ReadonlyMap<string, SessionMeta> } | undefined;
     return scanJsonlHistory(executable, ids, input, projectionMarker, accept, (id, signal, feed) =>
       withSessionReadPin(
         this.#sessionRoot(id),
         async () => {
-          // Disk publishes the selected generation by atomic index replacement. Recheck under
-          // each pin, but don't parse the full index again while the published file is unchanged.
-          const { dev, ino, ctimeNs, mtimeNs, size } = await stat(path, { bigint: true });
-          const revision = `${dev}:${ino}:${ctimeNs}:${mtimeNs}:${size}`;
-          if (snapshot?.revision !== revision) {
-            signal.throwIfAborted();
-            const index = await readSessionIndex(path);
-            if (!index)
-              throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session index is missing.');
+          signal.throwIfAborted();
+          const published = await readScanIndex(
+            path,
+            snapshot?.sessions.get(id)?.storage?.encoding === 2 ? snapshot.revision : undefined
+          );
+          if (published) {
             snapshot = {
-              revision,
-              sessions: new Map(index.sessions.map((meta) => [meta.id, meta]))
+              revision: published.revision,
+              sessions: new Map(published.sessions.map((meta) => [meta.id, meta]))
             };
           }
           signal.throwIfAborted();
-          const meta = snapshot.sessions.get(id);
+          const meta = snapshot?.sessions.get(id);
           if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
           await feed(meta, (await this.#segmentPaths(id, meta)).toReversed());
         },
@@ -755,7 +760,44 @@ export class JsonlSessionStore implements SessionStore {
       )
     );
   }
+  async persistMedia(sessionId: string, item: ModelMedia) {
+    this.#assertOpen();
+    return this.#serializeRecordOperation(sessionId, () =>
+      this.#withWriteAdmission(
+        sessionId,
+        () =>
+          mapMediaBytes(item, async (part, internal) => {
+            const audio = part as MediaAudio;
+            const ref = await persistResource(
+              join(this.#sessionDirectory(sessionId), 'resources'),
+              part,
+              internal ? 'segment' : 'audio',
+              internal
+                ? undefined
+                : {
+                    durationSeconds: audio.durationSeconds,
+                    sampleRate: audio.sampleRate,
+                    channels: audio.channels
+                  }
+            );
+            return {
+              resourceInputVersion: 1,
+              resourceId: ref.resourceId,
+              byteSize: ref.byteSize,
+              mimeType: ref.mimeType
+            };
+          }),
+        true
+      )
+    );
+  }
+  async readMedia(sessionId: string, resourceId: string, kind: 'segment' | 'audio') {
+    return this.#readResource(sessionId, resourceId, kind) as Promise<MediaAudio | undefined>;
+  }
   async readResource(sessionId: string, resourceId: string) {
+    return this.#readResource(sessionId, resourceId);
+  }
+  async #readResource(sessionId: string, resourceId: string, kind?: 'segment' | 'audio') {
     this.#assertOpen();
     if (!/^[a-f0-9]{64}$/u.test(resourceId)) return undefined;
     return this.#serializeRecordOperation(sessionId, () =>
@@ -785,7 +827,7 @@ export class JsonlSessionStore implements SessionStore {
             !resourceFiles(await this.#readRecords(sessionId, meta)).has(`${resourceId}.bin`))
         )
           return undefined;
-        return readResource(directory, resourceId);
+        return readResource(directory, resourceId, kind);
       })
     );
   }
@@ -1406,8 +1448,8 @@ export class JsonlSessionStore implements SessionStore {
   }
   #trackPendingResource(writer: SessionWriterLease, value: unknown): void {
     if (!isObject(value) || !writer.pendingResource) return;
-    if (typeof value.resourceId === 'string')
-      writer.pendingResource.add(`image:${value.resourceId}`);
+    // Hold every part of a segment through the append that publishes its reference.
+    for (const id of resourceIds([{ payload: value }])) writer.pendingResource.add(`image:${id}`);
     if (typeof value.resourceRef === 'string')
       writer.pendingResource.add(`tool:${value.resourceRef}`);
   }

@@ -53,7 +53,8 @@ export interface ExecutionLoopInput<TScope = unknown> {
   readonly afterModel?: (
     runningTools: boolean,
     closedPrefixLength: number,
-    acceptedRequest?: ModelRequest
+    acceptedRequest?: ModelRequest,
+    outputsOnly?: boolean
   ) => Promise<void>;
   readonly closeRollout?: () => Promise<void>;
   readonly checkpoint: (
@@ -95,6 +96,7 @@ export class ExecutionLoop<TScope = unknown> {
   private async runRounds(setDrain: (drain?: () => Promise<void>) => void) {
     const input = this.input;
     const { mode, messages } = input;
+    let outputsOnly = false;
     let recoveringFromContextOverflow = false;
     // One identity per logical model step, shared by the adapter and SDK watchdog.
     let modelRetryState: ModelRetryState = { attempts: 0 };
@@ -196,6 +198,7 @@ export class ExecutionLoop<TScope = unknown> {
       try {
         for await (const event of input.startModel({
           ...round.request,
+          ...(outputsOnly && { outputsOnly: true }),
           retryState: modelRetryState
         })) {
           if (event.type === 'output.reset') {
@@ -421,6 +424,8 @@ export class ExecutionLoop<TScope = unknown> {
         if (!streaming) await persistToolCalls(pendingTools);
       } catch (error) {
         this.planOutputPrefixes.clear();
+        // Never replace an interrupted output submission with a replay or compaction.
+        if (outputsOnly) throw error;
         const mixedBatch = pendingTools.some((call) => call.argumentError !== undefined);
         // A queued exec must not become an admitted side effect while model recovery is backing off.
         const discardedOnDisconnect = mixedBatch ? streaming?.stop(false) : undefined;
@@ -477,10 +482,12 @@ export class ExecutionLoop<TScope = unknown> {
       }
       input.observeUsage(roundServerUsage);
       const emptyCompletion = stop === 'completed' && !sawTool && !this.finalAnswer.trim();
+      outputsOnly = pendingTools.some((call) => call.outputsOnly);
       await input.afterModel?.(
         stop !== 'cancelled' && pendingTools.length > 0,
         pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
-        emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request
+        emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request,
+        outputsOnly
       );
       const toolResults = discardedToolResults
         ? await discardedToolResults
@@ -513,7 +520,7 @@ export class ExecutionLoop<TScope = unknown> {
         await input.publish({ type: 'thought.recorded', callId: result.call.callId, title });
         thoughtCallIds.push(result.call.callId);
       }
-      await input.checkpoint(latestUsage, thoughtCallIds);
+      if (!outputsOnly) await input.checkpoint(latestUsage, thoughtCallIds);
       if (input.signal.aborted) {
         const aborted = toolResults.find(
           (result): result is Extract<ExecutedToolCall, { failed: true }> => result.failed
@@ -531,7 +538,7 @@ export class ExecutionLoop<TScope = unknown> {
         this.finalAnswer = '';
         return { finalAnswer: '', ...(latestUsage === undefined ? {} : { usage: latestUsage }) };
       }
-      if (input.mailbox.hasPending() && (await input.mailbox.append())) {
+      if (!outputsOnly && input.mailbox.hasPending() && (await input.mailbox.append())) {
         this.finalAnswer = '';
         modelRetryState = { attempts: 0 };
         continue;
@@ -597,6 +604,7 @@ export class ExecutionLoop<TScope = unknown> {
       name: result.call.name,
       isError: result.failed,
       content: result.content,
+      ...(!result.failed && result.output.media ? { media: result.output.media } : {}),
       ...(result.calls ? { calls: result.calls } : {}),
       ...(result.observations ? { observations: result.observations } : {}),
       ...(toolSearchTools === undefined ? {} : { toolSearchTools }),
@@ -609,6 +617,7 @@ export class ExecutionLoop<TScope = unknown> {
         name: result.call.name,
         isError: result.failed,
         content: message.content,
+        ...(message.media ? { media: message.media } : {}),
         ...(message.calls ? { calls: message.calls } : {}),
         ...(message.observations ? { observations: message.observations } : {}),
         ...(message.images?.length

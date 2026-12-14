@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { ConnectorUploadService } from '../../src/connector-upload-service.js';
+import { describe, it, expect, vi } from 'vitest';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { userApiKeyCreateSchema } from '@myagentroam/protocol';
 import { prepareUpload } from '../../src/connector-upload.js';
@@ -57,6 +58,52 @@ function bundle(overrides: object = {}, extra: [string, string][] = []) {
   ]);
 }
 describe('custom connector boundary', () => {
+  it('accepts v1 script descriptions without relaxing unknown script fields', () => {
+    const script = { ...manifest.scripts[0], description: 'Legacy label' };
+    expect(prepareUpload(bundle({ scripts: [script] }), 'custom-id').manifest.scripts).toEqual([
+      expect.objectContaining(script)
+    ]);
+    expect(() =>
+      prepareUpload(bundle({ scripts: [{ ...script, unknown: true }] }), 'custom-id')
+    ).toThrow();
+  });
+  it('lists and replaces a stored v1 upload with script descriptions', async () => {
+    const row = {
+      id: 'instance',
+      package_id: 'custom-id',
+      source_id: 'demo',
+      owner_type: 'PERSONAL',
+      owner_user_id: 7,
+      manifest: {
+        ...manifest,
+        id: 'custom-id',
+        scripts: [{ ...manifest.scripts[0], description: 'Legacy' }]
+      }
+    };
+    const connection = {
+      beginTransaction: vi.fn(),
+      commit: vi.fn(),
+      rollback: vi.fn(),
+      release: vi.fn(),
+      execute: vi
+        .fn()
+        .mockResolvedValueOnce([[row]])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([[{ ...row, manifest: { ...row.manifest, version: '1.1.0' } }]])
+    };
+    const service = new ConnectorUploadService(
+      { execute: async () => [[row]], getConnection: async () => connection } as never,
+      { canManageInstance: async () => true } as never
+    );
+    expect(await service.managed(7)).toMatchObject([
+      { item: { instanceId: 'instance', version: '1.0.0' } }
+    ]);
+    expect(await service.publish(7, bundle({ version: '1.1.0' }), 'instance')).toMatchObject({
+      packageId: 'custom-id',
+      version: '1.1.0'
+    });
+    expect(connection.commit).toHaveBeenCalledOnce();
+  });
   it('uses one business switch, not a read-secret or package-specific operation', () => {
     const key = (connectors: string[]) =>
       userApiKeyCreateSchema.safeParse({ name: 'Agent', expiresAt: null, metadata: { connectors } })

@@ -676,6 +676,8 @@ export const enUS = {
     connectorClearSecret: modelManagementEnUS.marAgentModels.connectorClearSecret,
     connectorSaved: modelManagementEnUS.marAgentModels.connectorSaved,
     connectorRemoveConfirm: modelManagementEnUS.marAgentModels.connectorRemoveConfirm,
+    connectorScriptCredentialRisk:
+      'Commands in the same run can access the raw credentials available to this script, including API keys and proxy credentials. Share only dedicated credentials with usage limits.',
     connectorGrants: modelManagementEnUS.marAgentModels.connectorGrants,
     connectorGrantCreated: modelManagementEnUS.marAgentModels.connectorGrantCreated,
     connectorOverrides: modelManagementEnUS.marAgentModels.connectorOverrides,

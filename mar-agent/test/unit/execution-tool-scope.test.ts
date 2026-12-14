@@ -9,6 +9,7 @@ it('captures each round tool binding and restores the operation frame for tool i
     events.push(`binding:${bindings.get('read').version}`);
     return { content: 'ok' };
   });
+  let revision = 0;
   const capture = createExecutionToolScope({
     store: {},
     host: {},
@@ -25,6 +26,7 @@ it('captures each round tool binding and restores the operation frame for tool i
     skills: new Map(),
     coreExtensions: {
       epoch: 1,
+      composeModelSystem: async () => ({ text: 'revision-' + ++revision }),
       services: { resolve: () => undefined },
       agentAction: () => {},
       withTools: (_b, _s, run) => run(),
@@ -55,14 +57,16 @@ it('captures each round tool binding and restores the operation frame for tool i
     startCompact: () => {
       throw new Error('unexpected');
     },
-    preparedPrompt: () => undefined,
-    clearPreparedPrompt() {},
     operation: (run) => run({}),
     emit: async () => {}
   } as never);
   const first = capture();
+  const accepted = await first.composeSystemPrompt();
   binding = { ...binding, version: 2 };
-  const second = capture();
+  const second = capture(true);
+  expect(await second.composeSystemPrompt()).toBe(accepted);
+  expect(await capture(true).composeSystemPrompt()).toBe(accepted);
+  expect(await capture().composeSystemPrompt()).toEqual({ text: 'revision-2' });
   await first.toolScope.context.invokeTool!(
     { name: 'read', callId: 'c', input: {} },
     first.toolScope.context,

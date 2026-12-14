@@ -106,7 +106,7 @@ test('model settings follow transactional create, duplicate, update and deletion
       modelId: 'upstream-fast-model',
       contextWindowTokens: 200_000,
       maxOutputTokens: 16_384,
-      inputCapabilities: ['TEXT'],
+      inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO'],
       outputCapabilities: ['TEXT'],
       reasoningEfforts: ['high'],
       defaultReasoningEffort: 'high',
@@ -134,6 +134,7 @@ test('model settings follow transactional create, duplicate, update and deletion
     });
     expect(copy).toMatchObject({
       id: 'copy-model',
+      inputCapabilities: input.inputCapabilities,
       unifiedCompact: true,
       contextGcMode: 'auto',
       modelId: input.modelId,
@@ -153,6 +154,7 @@ test('model settings follow transactional create, duplicate, update and deletion
     expect(await models.connectionDetails(userId, copy.id)).toEqual({ socks5Url: null });
     expect(await models.stored(created.id)).toMatchObject({
       name: 'Updated Source',
+      inputCapabilities: input.inputCapabilities,
       unifiedCompact: true,
       contextGcMode: 'off',
       serviceTier: 'flex'

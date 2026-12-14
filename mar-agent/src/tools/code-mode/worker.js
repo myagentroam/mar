@@ -1,15 +1,14 @@
-import { createInterface } from 'node:readline';
+import { jsonLines } from '../../shared/streams/json-lines.js';
 import { createQuickJSEngine } from './quickjs-engine.js';
 
 // Only QuickJS evaluates model source. Dependency URLs come from the Host at process launch.
 const [, , coreModuleUrl, variantModuleUrl] = process.argv;
-const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const pending = new Map();
 const controller = new AbortController();
 let sequence = 0;
 let started = false;
-lines.on('line', async (line) => {
+async function receive(line) {
   let engine;
   try {
     const frame = JSON.parse(line);
@@ -26,7 +25,7 @@ lines.on('line', async (line) => {
     engine = await createQuickJSEngine({ coreModuleUrl, variantModuleUrl });
     const result = await engine.execute({
       code: frame.code,
-      hdoc: frame.hdoc,
+      hasHeredocs: frame.hasHeredocs,
       tools: frame.tools,
       parameterlessTools: frame.parameterlessTools,
       state: frame.state,
@@ -79,4 +78,7 @@ lines.on('line', async (line) => {
       )
     );
   }
-});
+}
+
+// The initial frame awaits nested replies from this same stream. Do not serialize them behind it.
+for await (const line of jsonLines(process.stdin)) void receive(line);

@@ -3,7 +3,7 @@ import type { SessionModelMessage as ModelMessage } from '../session/model-reque
 import type { SessionModelRequest as ModelRequest } from '../session/model-request.js';
 import type { AgentModelConfiguration } from '../model/configuration.js';
 
-import { projectModelRequestTools } from '../model/tool-declarations.js';
+import { mediaEnabled, projectModelRequestTools } from '../model/tool-declarations.js';
 import { normalizeMessagesForModel } from '../runtime/context/normalize.js';
 import {
   insertContextualWorldState,
@@ -31,7 +31,8 @@ export function prepareSessionModelRequest(
       model.inputCapabilities.includes('IMAGE'),
       codeMode,
       autoPermission,
-      candidate.tools
+      candidate.tools,
+      mediaEnabled(model, 'video_read')
     ),
     tools: projectSessionRequestTools(model, candidate.tools, residentTools, candidate.messages)
   };
@@ -62,7 +63,8 @@ export function projectSessionRequestMessages(
   supportsImages: boolean,
   codeMode: boolean,
   autoPermission = false,
-  tools: readonly ClientToolDefinition[] = []
+  tools: readonly ClientToolDefinition[] = [],
+  supportsVideo = true
 ): ModelMessage[] {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const latest = new Map<string, string>();
@@ -72,7 +74,8 @@ export function projectSessionRequestMessages(
   const pending: ModelMessage[] = [];
   const openCalls = new Set<string>();
   for (const message of normalizeMessagesForModel(insertContextualWorldState(messages, entries), {
-    supportsImages
+    supportsImages,
+    supportsVideo
   })) {
     if (message.mcpDiscovery) {
       const { id, names } = message.mcpDiscovery;

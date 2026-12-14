@@ -23,6 +23,7 @@ import type { ExecutionEventPayload } from './session-execution.js';
 
 /** Capture immutable round tool identities, parent scope and resource capabilities. */
 export function createExecutionToolScope(input: {
+  media: import('../tools/local/media.js').ExecutionMedia;
   readonly store: Pick<
     SessionStore,
     | 'readResource'
@@ -75,8 +76,6 @@ export function createExecutionToolScope(input: {
     mode: ExecutionMode
   ): ExtensionPromptComposition & { sections: ExtensionPromptComposition['sections'] };
   modelInputImages(): readonly ModelImage[] | undefined;
-  preparedPrompt(): Awaited<ReturnType<ExtensionSession['composeModelSystem']>> | undefined;
-  clearPreparedPrompt(): void;
   operation<T>(run: (call: ExtensionOperationContext) => T): T;
   emit(event: ExecutionEventPayload, assertLive?: () => void): Promise<void>;
 }) {
@@ -106,12 +105,11 @@ export function createExecutionToolScope(input: {
     captureTools,
     promptComposition,
     modelInputImages,
-    preparedPrompt,
-    clearPreparedPrompt,
     operation,
     emit
   } = input;
-  const captureRoundToolScope = () => {
+  let prompt: Awaited<ReturnType<ExtensionSession['composeModelSystem']>> | undefined;
+  const captureRoundToolScope = (outputsOnly = false) => {
     const roundTools = snapshotTools();
     const availableBindings = captureTools();
     const roundBindings = new Map(
@@ -134,6 +132,7 @@ export function createExecutionToolScope(input: {
         : coreExtensions.services.resolve(SESSION_CONTEXT_PROVIDER)?.wake;
     const toolContext: ToolRuntimeContext = {
       imageStore: store,
+      media: input.media,
       host: host,
       permissionPolicy,
       writeToolResultResource: (text) => store.writeToolResultResource(sessionId, text),
@@ -296,11 +295,13 @@ export function createExecutionToolScope(input: {
       roundBindings,
       toolScope,
       async composeSystemPrompt() {
-        const composed =
-          preparedPrompt() ??
-          (await operation((call) => coreExtensions.composeModelSystem(defaultComposition, call)));
-        clearPreparedPrompt();
-        return composed;
+        // A result-only continuation belongs to the previous request. Recompose dynamic
+        // sections only when the provider can accept new instructions again.
+        if (outputsOnly && prompt) return prompt;
+        prompt = await operation((call) =>
+          coreExtensions.composeModelSystem(defaultComposition, call)
+        );
+        return prompt;
       }
     };
   };

@@ -1,3 +1,6 @@
+import { readImageMetadata } from '../../src/tools/local/image-processing.js';
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -39,6 +42,78 @@ afterEach(async () => {
 });
 
 describe('Linux Bubblewrap sandbox executor', () => {
+  itRealSandbox(
+    'samples a mounted WebM using only the managed decoder and logical inbox',
+    async () => {
+      const fixture = await sandboxFixture('media');
+      const path = join(fixture.inboxDirectory, 'scene.webm');
+      const ffmpeg = createRequire(import.meta.url)('ffmpeg-static');
+      execFileSync(ffmpeg, [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=s=160x120:r=10:d=4',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=duration=4',
+        '-c:v',
+        'libvpx-vp9',
+        '-c:a',
+        'libopus',
+        path
+      ]);
+      const host = new LocalAgentHost({
+        mode: 'node',
+        homeDirectory: fixture.homeDirectory,
+        workspace: fixture.workspaceDirectory,
+        workspaceWritable: false,
+        restrictPaths: true,
+        processExecutor: sandboxExecutor(fixture),
+        pathMounts: [
+          { logicalPath: '/workspace', physicalPath: fixture.workspaceDirectory, writable: false },
+          { logicalPath: '/workspace/inbox', physicalPath: fixture.inboxDirectory, writable: true }
+        ]
+      });
+      try {
+        const signal = new AbortController().signal;
+        const source = await host.media.open({ path: '/workspace/inbox/scene.webm' }, signal);
+        expect(source).toMatchObject({ width: 160, height: 120, hasAudio: true });
+        const result = await source.read(
+          {
+            startSeconds: 0,
+            endSeconds: 4,
+            frames: {
+              fps: 0.5,
+              crop: { x: 20, y: 20, width: 80, height: 80 },
+              size: { width: 40, height: 32 }
+            },
+            audio: true
+          },
+          signal
+        );
+        expect(result.frames.map((frame) => frame.timestampSeconds)).toEqual([0, 2]);
+        expect(result.audio?.mimeType).toBe('audio/mp4');
+        expect(
+          await readImageMetadata(
+            Buffer.from(result.frames[0]!.dataBase64!, 'base64'),
+            'image/jpeg'
+          )
+        ).toMatchObject({ width: 40, height: 32 });
+        await expect(
+          source.read({ startSeconds: 0, endSeconds: 4, frames: { fps: 20 }, audio: false }, signal)
+        ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT' });
+        await writeFile(path, 'replaced');
+        await expect(
+          source.read({ startSeconds: 0, endSeconds: 1, frames: { fps: 1 }, audio: false }, signal)
+        ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
+      } finally {
+        await host.dispose();
+      }
+    }
+  );
   itRealSandbox(
     'rejects a runtime search directory redirected outside a mounted tree',
     async () => {

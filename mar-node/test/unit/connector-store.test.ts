@@ -59,7 +59,9 @@ describe('ConnectorStore', () => {
           runtimeApiVersion: 1,
           scenes: ['RUN'],
           skills: [{ name: 'pdf' }],
-          scripts: [{ name: 'inspect', file: 'skills/pdf/scripts/read.mjs' }],
+          scripts: [
+            { name: 'inspect', description: 'Legacy label', file: 'skills/pdf/scripts/read.mjs' }
+          ],
           setup: true
         }),
         'SKILL.md': text,

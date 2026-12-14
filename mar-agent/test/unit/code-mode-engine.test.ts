@@ -55,6 +55,19 @@ async function execute(
 }
 
 describe('restricted Code Mode engine', () => {
+  it('retires staggered tool replies before the guest finishes Promise.all', async () => {
+    const result = await execute(
+      'const replies = await Promise.all([1, 2, 3].map(id => tools.echo({id}))); observe.text(replies.map(r => r.content).join(","));',
+      {
+        onToolCall: async ({ callId }) => {
+          for (let i = 0; i < Number(callId); i++) await Promise.resolve();
+          return { content: callId };
+        }
+      }
+    );
+    expect(result).toEqual(['1,2,3']);
+  });
+
   it('retains UTF-8 display tails without replenishing the separate model capture', () => {
     const display = new BoundedTextOutput(7, '\n', 'tail');
     const model = new BoundedTextOutput(7);

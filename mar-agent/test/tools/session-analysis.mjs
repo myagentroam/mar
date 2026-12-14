@@ -1,8 +1,10 @@
 import { createReadStream } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
+import { jsonLines } from '../../src/shared/streams/json-lines.js';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createSessionToolAnalysis } from './session-tool-analysis.mjs';
+
+export { jsonLines };
 
 // Read-only diagnostics: correlate durable lifecycle events with model usage, without exporting bodies.
 const EVENT_FILE_PATTERN = /^events-(\d+)\.jsonl$/u;
@@ -511,8 +513,7 @@ async function* readSessionRecords(sessionDirectory) {
   const { directory, fileNames, expectRecords } = await sessionEventFiles(sessionDirectory);
   let hasRecords = false;
   for (const file of fileNames) {
-    const input = createReadStream(join(directory, file), { encoding: 'utf8' });
-    const lines = createInterface({ input, crlfDelay: Infinity });
+    const lines = jsonLines(createReadStream(join(directory, file)));
     let lineNumber = 0;
     for await (const line of lines) {
       lineNumber += 1;

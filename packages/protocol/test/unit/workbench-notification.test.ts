@@ -75,7 +75,7 @@ describe('Server Workbench notification protocol', () => {
       expect(serverNotificationSchema.safeParse({ ...base, target }).success).toBe(false);
   });
 
-  it('accepts task-only independent scheduler events and rejects mixed targets', () => {
+  it('accepts only task proposals and settled runs, not skipped or unconfirmed submissions', () => {
     const target = {
       targetType: 'SCHEDULED_TASK',
       workspaceId: 'workspace-1',
@@ -92,20 +92,24 @@ describe('Server Workbench notification protocol', () => {
     const occurrence = { kind: 'occurrence', id: 'occurrence-1' };
     const proposal = { kind: 'proposal', id: 'proposal-1' };
     for (const fields of [
-      {
-        kind: 'SCHEDULE_FAILED',
-        code: 'SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN',
-        reference: occurrence
-      },
-      { kind: 'SCHEDULE_SKIPPED', code: 'SCHEDULE_EXPIRED', reference: occurrence },
       { kind: 'SCHEDULE_PROPOSAL', reference: proposal },
-      { kind: 'SCHEDULE_TERMINAL', outcome: 'SUCCEEDED', reference: occurrence }
+      ...['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED'].map((outcome) => ({
+        kind: 'SCHEDULE_TERMINAL',
+        outcome,
+        reference: occurrence
+      }))
     ])
       expect(scheduledTaskNotificationPayloadSchema.parse({ ...event, ...fields })).toEqual({
         ...event,
         ...fields
       });
     for (const fields of [
+      {
+        kind: 'SCHEDULE_FAILED',
+        code: 'SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN',
+        reference: occurrence
+      },
+      { kind: 'SCHEDULE_SKIPPED', code: 'SCHEDULE_EXPIRED', reference: occurrence },
       { kind: 'SCHEDULE_PROPOSAL', reference: proposal, sessionId: 'bootstrap' },
       { kind: 'SCHEDULE_PROPOSAL', reference: proposal, taskId: undefined },
       { kind: 'SCHEDULE_PROPOSAL', reference: occurrence },

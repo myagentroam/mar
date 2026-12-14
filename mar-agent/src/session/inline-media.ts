@@ -1,17 +1,12 @@
 import type { SessionModelMessage as ModelMessage } from './model-request.js';
+import { validBudget } from './media-window.js';
 import { AgentError } from '../error.js';
 
-import { REQUEST_INLINE_MEDIA_HARD_LIMIT } from '../model/inline-media-budget.js';
 import type { SessionRecord } from './record-contract.js';
 import { appliedInputRecord } from './deferred-input.js';
 
-const MiB = 1_048_576;
-export const INLINE_MEDIA_POLICY = Object.freeze({
-  historicalInlineMediaTrigger: 7 * MiB,
-  historicalInlineMediaTarget: 5 * MiB,
-  requestInlineMediaHardLimit: REQUEST_INLINE_MEDIA_HARD_LIMIT
-});
-
+import { INLINE_MEDIA_POLICY } from '../model/inline-media-budget.js';
+export { INLINE_MEDIA_POLICY };
 import type {
   InlineMediaCursor,
   InlineMediaState,
@@ -32,6 +27,14 @@ export function parseInlineMediaGc(value: unknown): InlineMediaGcCheckpoint | un
   if (!value || typeof value !== 'object') return undefined;
   const item = value as InlineMediaGcCheckpoint;
   const state = parseInlineMediaState(item.state);
+  if (state?.version === 2 || item.budget !== undefined)
+    return !!item.budget &&
+      state?.version === 2 &&
+      state.evictedThrough &&
+      state.consideredThrough &&
+      validBudget(item)
+      ? { ...item, state }
+      : undefined;
   return state?.evictedThrough &&
     state.consideredThrough &&
     Number.isSafeInteger(item.beforeBytes) &&
@@ -65,7 +68,7 @@ export function inlineMediaGcAnchored(
   const history = inlineMediaHistory(records);
   const positions = new Map<string, { index: number; rollout: number }>();
   const key = (cursor: InlineMediaCursor | undefined) =>
-    JSON.stringify([cursor?.sourceId, cursor?.imageIndex]);
+    JSON.stringify([cursor?.sourceId, cursor && cursorIndex(cursor)]);
   for (const cursor of history.cursors) {
     const identity = key({ sourceId: cursor.sourceId, imageIndex: cursor.imageIndex });
     if (!positions.has(identity))
@@ -84,6 +87,9 @@ export function inlineMediaGcAnchored(
   );
 }
 
+export function cursorIndex(cursor: InlineMediaCursor) {
+  return 'mediaIndex' in cursor ? cursor.mediaIndex : cursor.imageIndex;
+}
 export function parseInlineMediaState(value: unknown): InlineMediaState | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const state = value as InlineMediaState;
@@ -94,12 +100,14 @@ export function parseInlineMediaState(value: unknown): InlineMediaState | undefi
       typeof item.sourceId === 'string' &&
       item.sourceId.length > 0 &&
       item.sourceId.length <= 256 &&
-      Number.isSafeInteger(item.imageIndex) &&
-      item.imageIndex >= 0
+      'mediaIndex' in item === (state.version === 2) &&
+      'imageIndex' in item === (state.version === 1) &&
+      Number.isSafeInteger(cursorIndex(item)) &&
+      cursorIndex(item) >= 0
     );
   };
   if (
-    state.version !== 1 ||
+    (state.version !== 1 && state.version !== 2) ||
     (state.consideredThrough !== undefined && !cursor(state.consideredThrough)) ||
     (state.evictedThrough !== undefined && !cursor(state.evictedThrough))
   )
@@ -109,11 +117,11 @@ export function parseInlineMediaState(value: unknown): InlineMediaState | undefi
 
 /** Recover ordering once at the lifecycle boundary, including GC-omitted sources. */
 export function inlineMediaHistory(records: readonly SessionRecord[]): {
-  cursors: (InlineMediaCursor & { rollout: number })[];
+  cursors: { sourceId: string; imageIndex: number; rollout: number }[];
   rollouts: number;
   state?: InlineMediaState;
 } {
-  const cursors: (InlineMediaCursor & { rollout: number })[] = [];
+  const cursors: { sourceId: string; imageIndex: number; rollout: number }[] = [];
   return { cursors, ...scanInlineMediaHistory(records, cursors) };
 }
 
@@ -126,13 +134,13 @@ export function recoverInlineMediaState(
 /** State recovery still validates source positions, but only GC and runtime need cursor order. */
 function scanInlineMediaHistory(
   records: readonly SessionRecord[],
-  cursors?: (InlineMediaCursor & { rollout: number })[]
+  cursors?: { sourceId: string; imageIndex: number; rollout: number }[]
 ) {
   const imageCounts = new Map<string, number>();
   let rollouts = 0;
   let state: InlineMediaState | undefined;
   const present = (cursor: InlineMediaCursor | undefined) =>
-    !cursor || cursor.imageIndex < (imageCounts.get(cursor.sourceId) ?? 0);
+    !cursor || cursorIndex(cursor) < (imageCounts.get(cursor.sourceId) ?? 0);
   const restoreState = (next: InlineMediaState | undefined) => {
     if (!next || (present(next.consideredThrough) && present(next.evictedThrough))) {
       state = next;
@@ -141,19 +149,30 @@ function scanInlineMediaHistory(
     // Reuse only a proven eviction; record order cannot prove an image was processed.
     const evictedThrough = present(next.evictedThrough)
       ? next.evictedThrough
-      : state?.evictedThrough;
+      : state?.evictedThrough && {
+          sourceId: state.evictedThrough.sourceId,
+          ...(next.version === 2
+            ? { mediaIndex: cursorIndex(state.evictedThrough) }
+            : { imageIndex: cursorIndex(state.evictedThrough) })
+        };
     const consideredThrough =
       next.consideredThrough && present(next.consideredThrough)
         ? next.consideredThrough
         : evictedThrough;
     state = {
-      version: 1,
+      version: next.version,
       ...(consideredThrough ? { consideredThrough } : {}),
       ...(evictedThrough ? { evictedThrough } : {})
     };
   };
-  const add = (sourceId: string | undefined, images: unknown) => {
-    if (!sourceId || !Array.isArray(images)) return;
+  const add = (sourceId: string | undefined, payload: { images?: unknown; media?: unknown }) => {
+    const images = [
+      ...(Array.isArray(payload.images) ? payload.images : []),
+      ...(Array.isArray(payload.media)
+        ? payload.media.filter((m) => m.type === 'audio' || m.type === 'video_segment')
+        : [])
+    ];
+    if (!sourceId || !images.length) return;
     if (images.length > (imageCounts.get(sourceId) ?? 0)) imageCounts.set(sourceId, images.length);
     if (cursors)
       for (let imageIndex = 0; imageIndex < images.length; imageIndex++)
@@ -176,11 +195,11 @@ function scanInlineMediaHistory(
       for (const item of (payload.retainedModelContext ?? []) as ModelMessage[]) {
         const applied = appliedInputRecord({ ...record, type: 'model.context', payload: item });
         if (applied) {
-          add(`input:${applied.recordId}`, (applied.payload as Record<string, unknown>).images);
+          add(`input:${applied.recordId}`, applied.payload as Record<string, unknown>);
           continue;
         }
         const key = inlineMediaSource(item);
-        add(typeof key === 'string' ? key : undefined, item.images);
+        add(typeof key === 'string' ? key : undefined, item);
       }
       restoreState(parseInlineMediaState(payload.inlineMediaState));
     } else if (record.type === 'resource.window') {
@@ -194,11 +213,11 @@ function scanInlineMediaHistory(
       (record.type === 'turn.user' || record.type === 'extension.input') &&
       payload.deferred !== true
     ) {
-      add(`input:${record.recordId}`, payload.images);
+      add(`input:${record.recordId}`, payload);
     } else if (record.type === 'model.context') {
       const applied = appliedInputRecord(record);
       if (applied) {
-        add(`input:${applied.recordId}`, (applied.payload as Record<string, unknown>).images);
+        add(`input:${applied.recordId}`, applied.payload as Record<string, unknown>);
         continue;
       }
       const key =
@@ -207,7 +226,7 @@ function scanInlineMediaHistory(
           : typeof payload.callId === 'string'
             ? `tool:${payload.callId}`
             : undefined;
-      add(key, payload.images);
+      add(key, payload);
     }
   }
   return { rollouts, ...(state ? { state } : {}) };

@@ -1,3 +1,4 @@
+import { mediaEnabled } from '../model/tool-declarations.js';
 import { AgentError } from '../error.js';
 import {
   normalizeSessionMessagesInput,
@@ -99,7 +100,10 @@ export function createSessionExtensionMessages(ports: {
           restored.messages,
           world?.generation === generation ? (world?.entries ?? []) : [],
           requestModel.inputCapabilities.includes('IMAGE'),
-          requestModel.codeMode
+          requestModel.codeMode,
+          false,
+          [],
+          mediaEnabled(requestModel, 'video_read')
         ),
         selection
       );

@@ -946,6 +946,8 @@ describe('maragent CLI', () => {
         '--responses-transport',
         'websocket',
         '--responses-continuation',
+        '--audio',
+        '--video',
         '--api-key-stdin'
       ],
       'private-key\n',
@@ -961,6 +963,7 @@ describe('maragent CLI', () => {
           defaultReasoningEffort: 'high',
           codeMode: true,
           contextGcMode: 'off',
+          inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO'],
           responsesTransport: { transport: 'WEBSOCKET' },
           responsesPreviousResponseId: true
         })
@@ -985,6 +988,7 @@ describe('maragent CLI', () => {
         'coding',
         '--reasoning-efforts',
         'low',
+        '--image',
         '--no-code-mode'
       ],
       { cwd: process.cwd() }
@@ -997,11 +1001,21 @@ describe('maragent CLI', () => {
           defaultReasoningEffort: 'low',
           codeMode: false,
           contextGcMode: 'auto',
+          inputCapabilities: ['TEXT', 'IMAGE', 'AUDIO', 'VIDEO'],
           socks5Url: proxyCatalog.models[0].socks5Url
         })
       ]
     });
     expect(edited.models[0]).not.toHaveProperty('gcEnabled');
+    await execute(
+      process.execPath,
+      ['dist/cli/main.js', '--home', home, 'models', 'edit', 'coding', '--no-audio', '--no-video'],
+      { cwd: process.cwd() }
+    );
+    expect(JSON.parse(await readFile(path, 'utf8')).models[0].inputCapabilities).toEqual([
+      'TEXT',
+      'IMAGE'
+    ]);
     await execute(
       process.execPath,
       ['dist/cli/main.js', '--home', home, 'models', 'remove', 'coding', '--yes'],

@@ -48,18 +48,17 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
 
-For multiline commands, embedded scripts, patches, or escape-heavy text, start the cell with a Code Mode heredoc (// @heredoc) after any // @options: line. Even a quoted shell heredoc cannot prevent JavaScript from interpreting backticks, \${...}, or backslashes first.
+Use Code Mode heredocs for multiline commands, embedded scripts, patches, and escape-heavy text. JavaScript processes backslash escapes (e.g. \\n, \\') and template interpolation (\${...}) before the text reaches its destination.
 
-Declare one or more hdoc.name blocks in a single region before JavaScript. End each with its exact tag alone, unindented. The final newline is preserved.
+Declare a literal string with const name = <<'TAG' anywhere a const declaration is allowed, including inside functions. Choose a tag that does not occur on its own line in the body. End with that exact tag alone, unindented. The final newline is preserved.
 
-// @heredoc
-hdoc.cmd = <<'SH'
+const cmd = <<'HDOC_SH'
 python3 - <<'PY'
 print('\`Image released.\${hint}\`')
 PY
-SH
-// @endheredoc
-await tools.exec({command: hdoc.cmd});
+HDOC_SH
+
+await tools.exec({command: cmd});
 // ...
 
 Tool calls:
@@ -207,6 +206,7 @@ function quickjsWorkerAssets() {
       ...new Set([
         fileURLToPath(new URL('.', import.meta.url)),
         fileURLToPath(new URL('../input-diagnostics/', import.meta.url)),
+        fileURLToPath(new URL('../../shared/streams/', import.meta.url)),
         dependencyRoot(core),
         dependencyRoot(variant),
         dependencyRoot(ffi)

@@ -269,6 +269,7 @@ export function restoreModelContext(
       role: 'tool',
       content: payload.content,
       callId: payload.callId,
+      ...(Array.isArray(payload.media) ? { media: payload.media } : {}),
       ...(images?.length ? { images } : {}),
       ...(typeof payload.name === 'string' ? { name: payload.name } : {}),
       ...(typeof payload.isError === 'boolean' ? { isError: payload.isError } : {}),
@@ -327,7 +328,10 @@ export function providerToolCallId(message: ModelMessage): string | undefined {
   if (
     message.item.type !== 'function_call' &&
     message.item.type !== 'custom_tool_call' &&
-    (message.item.type !== 'tool_search_call' || message.item.execution === 'server')
+    (!['tool_search_call', 'video_read_call', 'video_metadata_call'].includes(
+      String(message.item.type)
+    ) ||
+      message.item.execution === 'server')
   )
     return undefined;
   return typeof message.item.call_id === 'string' ? message.item.call_id : undefined;
@@ -335,6 +339,12 @@ export function providerToolCallId(message: ModelMessage): string | undefined {
 
 export function providerToolName(message: ModelMessage): string | undefined {
   if (message.role !== 'provider' || !message.item) return undefined;
+  if (
+    message.item.type === 'video_read_call' ||
+    message.item.type === 'video_metadata_call' ||
+    message.item.name === 'video_open'
+  )
+    return 'video_read';
   if (message.item.type === 'tool_search_call') return 'tool_search';
   return typeof message.item.name === 'string' ? message.item.name : undefined;
 }

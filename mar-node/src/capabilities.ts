@@ -23,6 +23,7 @@ const runtimeCredentialCapability = (): NonNullable<
   modelSocks5Proxy: true,
   conversationModels: true,
   resourceInput: true,
+  mediaInput: true,
   httpVersions: ['1.1', '2']
 });
 const workspaceDirectTransferCapability = (): NonNullable<

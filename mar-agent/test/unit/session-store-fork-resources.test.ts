@@ -1,3 +1,4 @@
+import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -304,3 +305,167 @@ it.each(['read', 'index'] as const)(
     }
   }
 );
+
+it('keeps media private, typed and scoped to the committed history across fork and rollback', async () => {
+  const { store, source } = await fixture(1);
+  const audio = {
+    mimeType: 'audio/wav',
+    byteSize: 3,
+    dataBase64: 'YWJj',
+    sampleRate: 24000,
+    channels: 1,
+    durationSeconds: 1
+  };
+  const voice = await store.persistMedia(source.id, { type: 'audio', audio });
+  const clip = await store.persistMedia(source.id, {
+    type: 'video_segment',
+    frames: [],
+    startSeconds: 0,
+    endSeconds: 1,
+    audio: { ...audio, startSeconds: 0 }
+  });
+  if (voice.type !== 'audio' || clip.type !== 'video_segment') throw Error('Unexpected media type');
+  const id = voice.audio.resourceId!,
+    track = clip.audio!.resourceId!;
+  expect(id).not.toBe(track);
+  expect(await store.readMedia(source.id, id, 'audio')).toBeUndefined();
+  await store.append(source.id, {
+    type: 'turn.user',
+    turnId: 'voice',
+    executionId: 'voice',
+    payload: { prompt: 'listen' }
+  });
+  await store.append(source.id, {
+    type: 'model.context',
+    turnId: 'voice',
+    executionId: 'voice',
+    payload: { role: 'tool', name: 'audio_read', callId: 'a', content: 'voice', media: [voice] }
+  });
+  await store.append(source.id, {
+    type: 'model.context',
+    turnId: 'voice',
+    executionId: 'voice',
+    payload: { role: 'tool', callId: 'v', content: 'clip', media: [clip] }
+  });
+  const fork = await store.forkSession(source.id, { boundaryTurnId: 'voice', title: 'Branch' });
+  for (const session of [source.id, fork.id]) {
+    expect(await store.readResource(session, track)).toBeUndefined();
+    expect(await store.readMedia(session, track, 'audio')).toBeUndefined();
+    expect(await store.readMedia(session, id, 'audio')).toMatchObject(audio);
+    expect(await store.readMedia(session, track, 'segment')).toMatchObject({
+      dataBase64: audio.dataBase64
+    });
+    await expect(
+      store.setResourceUrl(session, id, { url: 'https://example.org/file', urlExpiresAt: 123 })
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_IMAGE_UNAVAILABLE' });
+  }
+  await store.rollbackSession(fork.id, { boundaryTurnId: 'turn-0' });
+  expect(await store.readMedia(fork.id, id, 'audio')).toBeUndefined();
+  expect(await store.readMedia(fork.id, track, 'segment')).toBeUndefined();
+  expect(await store.readMedia(source.id, id, 'audio')).toMatchObject(audio);
+});
+
+it('maps mixed slots through reopen, fork and rollback without reloading the evicted prefix', async () => {
+  const { home, source, store } = await fixture(1);
+  const image = (name: string, dataBase64: string) => ({ name, mimeType: 'image/png', dataBase64 });
+  const images = await store.persistInputImages(source.id, [
+    image('a.png', 'YWJj'),
+    image('b.png', 'ZGVm')
+  ]);
+  const voice = await store.persistMedia(source.id, {
+    type: 'audio',
+    audio: {
+      mimeType: 'audio/mp4',
+      dataBase64: 'YXV1',
+      byteSize: 3,
+      durationSeconds: 1,
+      channels: 1,
+      sampleRate: 24000
+    }
+  });
+  const turn = { turnId: 'mixed', executionId: 'mixed' };
+  const row = await store.append(source.id, {
+    ...turn,
+    type: 'turn.user',
+    payload: { prompt: 'mixed', images: images.slice(0, 1) }
+  });
+  const firstWindow = (id: string) => ({
+    version: 2,
+    consideredThrough: { sourceId: 'input:' + id, mediaIndex: 0 }
+  });
+  await store.append(source.id, {
+    ...turn,
+    type: 'resource.window',
+    payload: firstWindow(row.recordId)
+  });
+  await store.append(source.id, {
+    ...turn,
+    type: 'model.context',
+    payload: {
+      role: 'tool',
+      callId: 'mixed-read',
+      content: 'observations',
+      images: images.slice(1),
+      media: [
+        { type: 'video_reference', position: 0, videoId: 'local_video' },
+        { ...voice, position: 1 },
+        { ...voice, position: 3 }
+      ]
+    }
+  });
+  const window = () => ({
+    version: 2,
+    consideredThrough: { sourceId: 'tool:mixed-read', mediaIndex: 2 },
+    evictedThrough: { sourceId: 'tool:mixed-read', mediaIndex: 0 }
+  });
+  await store.append(source.id, {
+    ...turn,
+    type: 'resource.window',
+    payload: window()
+  });
+  const fork = await store.forkSession(source.id, { boundaryTurnId: turn.turnId, title: 'copy' });
+  await store.close();
+  const reopened = await JsonlSessionStore.open(home);
+  fixtures.at(-1)!.store = reopened;
+  for (const id of [source.id, fork.id]) {
+    const records = await reopened.read(id);
+    const input = records.find((r) => r.turnId === 'mixed' && r.type === 'turn.user')!;
+    if (id === fork.id) expect(input.recordId).not.toBe(row.recordId);
+    expect(records.find((r) => r.type === 'resource.window')?.payload).toEqual(
+      firstWindow(input.recordId)
+    );
+    const { messages } = await restoreMessages(reopened, id, records, { includeImages: true });
+    const readResource = vi.fn(reopened.readResource.bind(reopened));
+    const readMedia = vi.fn(reopened.readMedia.bind(reopened));
+    const projection = new ResourceInputProjection(
+      false,
+      { readResource, readMedia },
+      id,
+      messages,
+      { records }
+    );
+    expect(projection.checkpoint()).toEqual(window());
+    const request = { messages, tools: [], system: '' };
+    const replay = projection.captureReplay(messages);
+    for (const prepared of [await projection.prepare(request), await replay.prepare(request)]) {
+      expect(
+        prepared.messages.find((m) => m.metadata?.recordId === input.recordId)?.images ?? []
+      ).toEqual([]);
+      const tool = prepared.messages.at(-1)!;
+      expect(tool.role).toBe('tool');
+      expect(tool.images).toMatchObject([{ dataBase64: 'ZGVm' }]);
+      expect(tool.media).toMatchObject([
+        { type: 'video_reference', position: 0 },
+        { type: 'audio', position: 2, audio: { dataBase64: 'YXV1' } }
+      ]);
+      expect(tool.content.match(/Audio omitted/g)).toHaveLength(1);
+    }
+    expect(readResource).toHaveBeenCalledTimes(1);
+    expect(readMedia).toHaveBeenCalledTimes(1);
+  }
+  await reopened.rollbackSession(fork.id, { boundaryTurnId: 'turn-0' });
+  expect((await reopened.read(fork.id)).some((r) => r.type === 'resource.window')).toBe(false);
+  expect(
+    (await reopened.read(source.id)).findLast((r) => r.type === 'resource.window')?.payload
+  ).toEqual(window());
+});

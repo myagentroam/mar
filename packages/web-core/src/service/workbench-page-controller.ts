@@ -16,7 +16,10 @@ import {
   createAccountStorage,
   unboundAccountStorage
 } from './account-storage-service.js';
-import { createComposerSendHistory } from './composer-send-history-service.js';
+import {
+  canUseComposerSendHistory,
+  createComposerSendHistory
+} from './composer-send-history-service.js';
 import type {
   WorkbenchShellView,
   WorkbenchSurfaceView,
@@ -232,12 +235,11 @@ export function createWorkbenchPageController<
   const accountStorage = shallowRef(unboundAccountStorage);
   let storageUserId: number | undefined;
   const composerSendHistory = createComposerSendHistory({
-    canUseNode: (nodeId) => {
-      const node = nodes.value.find((candidate) => candidate.id === nodeId);
-      return (
-        node?.ownership?.ownerType === 'PERSONAL' && node.ownership.ownerUserId === storageUserId
-      );
-    }
+    canUseNode: (nodeId) =>
+      canUseComposerSendHistory(
+        nodes.value.find((node) => node.id === nodeId)?.ownership,
+        storageUserId
+      )
   });
   provide(ACCOUNT_STORAGE_KEY, accountStorage);
   baseState.notifications.bindStorage(unboundAccountStorage);
@@ -516,7 +518,6 @@ export function createWorkbenchPageController<
     sendDirect: (message): boolean => workbenchLiveConnection.sendDirect(message),
     sendTerminalDirect: (message): boolean => workbenchLiveConnection.sendTerminalDirect(message)
   });
-  const { workspace: workspaceDirectTransfer } = directTransport;
   const nodeConnections = createWorkbenchNodeConnectionService({
     http: workbenchHttpService,
     connectDirect: directTransport.connectNodePath,
@@ -813,8 +814,6 @@ export function createWorkbenchPageController<
     }
   );
 
-  const locked = computed(() => admin.value.authenticated && admin.value.mustChangePassword);
-
   const composerSkillService = createComposerSkillService({ workspaceTarget, request });
   const composerSkillTargets = composerSkillService;
   const quickPromptService = createQuickPromptService({ request });
@@ -1102,9 +1101,7 @@ export function createWorkbenchPageController<
   const {
     canUseComposer,
     canDeleteSession,
-    composerWorking: authoritativeComposerWorking,
     sessionActivityClockNow,
-    composerWorkingLabel: authoritativeComposerWorkingLabel,
     visibleWorkspaceSessions: unfilteredWorkspaceSessions,
     canLoadMoreWorkspaceSessions: canLoadMoreUnfilteredWorkspaceSessions,
     onlineNodeCount
@@ -1452,7 +1449,6 @@ export function createWorkbenchPageController<
     preserveRunning: preserveRunningSession,
     merge: mergeSessions,
     applySnapshot: applyWorkspaceSessionSnapshot,
-    loadMore: loadMoreWorkspaceSessions,
     search: searchWorkspaceSessions,
     synchronize: syncWorkspaceSessions,
     refresh: refreshWorkspaceSessions
@@ -2174,10 +2170,9 @@ export function createWorkbenchPageController<
   }
 
   function reloadSelectedSession(): void {
-    if (selectedSessionId.value !== undefined) void openSession(selectedSessionId.value);
+    if (selectedSessionId.value !== undefined)
+      void openSession(selectedSessionId.value, { markReadAfterOpen: true });
   }
-
-  const sessionHistoryMutation = mainPaneController.history;
 
   const sessionWatchController = mainPaneController.watch;
   watchCoordinator.current = createHostedConversationWatchCoordinator({
@@ -2249,10 +2244,6 @@ export function createWorkbenchPageController<
     { deep: true }
   );
 
-  function canWatchSessionHistory(session: Session): boolean {
-    return sessionWatchController.canWatchSessionHistory(session);
-  }
-
   function stopSelectedSessionWatch(): void {
     watchCoordinator.current?.stopSession();
   }
@@ -2296,12 +2287,6 @@ export function createWorkbenchPageController<
 
   function scrollConversationToLatest(): void {
     composerInteractions.scrollConversationToLatest();
-  }
-
-  const conversationRealtime = mainPaneController.realtime;
-
-  function openRun(runId: string): void {
-    conversationRealtime.openRun(runId);
   }
 
   // Realtime backfill covers only the event-log window. If the active session ended while offline,

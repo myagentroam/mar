@@ -1,6 +1,7 @@
 import type { ClientToolDefinition } from '../../tools/contracts.js';
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 
+import { mediaTokens } from './request-budget.js';
 import { openAiInput } from '../../model/openai-responses.js';
 import { anthropicMessages } from '../../model/anthropic-messages.js';
 import { projectCodeModeSearchResult } from '../../session/code-mode-search-projection.js';
@@ -26,14 +27,29 @@ interface TokenContext {
 export function contextGcTokenEntries(input: TokenContext, messages: readonly ModelMessage[]) {
   return serializedEntries(input, messages).map((entry) => ({
     ...entry,
-    tokens: tokensFor(input, entry.text)
+    tokens: tokensFor(input, entry.text) + entry.mediaTokens
   }));
 }
 
 function serializedEntries(input: TokenContext, messages: readonly ModelMessage[]) {
   // Media bytes have a separate budget. Keep identity for cache boundaries without
   // loading resources or counting base64 payloads as text tokens.
-  messages = messages.map((message) =>
+  // Resource metadata is not an inline payload. Keep its identity in the text estimate,
+  // and account for the observation separately without invoking the media encoder.
+  const observations = messages.flatMap((message, index) =>
+    message.media?.length
+      ? [
+          {
+            key: `media:${message.callId ?? message.metadata?.recordId ?? index}`,
+            text: JSON.stringify(message.media, (key, value) =>
+              key === 'dataBase64' ? undefined : value
+            ),
+            mediaTokens: mediaTokens(message)
+          }
+        ]
+      : []
+  );
+  messages = messages.map(({ media: _media, ...message }) =>
     message.images?.length
       ? {
           ...message,
@@ -92,7 +108,7 @@ function serializedEntries(input: TokenContext, messages: readonly ModelMessage[
             const content = original.role === 'tool' ? observationModelText(original) : undefined;
             return content === undefined ? message : { ...message, content };
           });
-  return values.map((value, index) => {
+  const entries = values.map((value, index) => {
     const item = value as Record<string, unknown>;
     const callId = item.call_id ?? item.callId;
     const output =
@@ -106,8 +122,9 @@ function serializedEntries(input: TokenContext, messages: readonly ModelMessage[
           ? `id:${item.id}`
           : `index:${index}`;
     const text = stableJson(value);
-    return { key, text };
+    return { key, text, mediaTokens: 0 };
   });
+  return [...entries, ...observations];
 }
 
 /** Cancel identical entries, including multiplicity, before estimating the difference. */
@@ -123,7 +140,12 @@ export function contextGcReclaimedTokens(
     counts.set(entry.text, (counts.get(entry.text) ?? 0) - 1);
   let reclaimed = 0;
   for (const [text, count] of counts) if (count !== 0) reclaimed += count * tokensFor(input, text);
-  return Math.max(0, reclaimed);
+  return Math.max(
+    0,
+    reclaimed +
+      before.reduce((n, m) => n + mediaTokens(m), 0) -
+      after.reduce((n, m) => n + mediaTokens(m), 0)
+  );
 }
 
 export function contextGcPrefixTokens(input: TokenContext): number {

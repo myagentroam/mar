@@ -1106,6 +1106,70 @@ describe('Responses retry boundaries', () => {
     }
   );
 
+  it('reconnects early for sustained blank code input without executing the incomplete cell', async () => {
+    const delta = { type: 'response.custom_tool_call_input.delta', item_id: 'cell', delta: ' ' };
+    const server = await startResponsesWebSocketServer([], {
+      responsesByRequest: [
+        [
+          {
+            type: 'response.output_item.added',
+            item: { type: 'custom_tool_call', name: 'code_exec', id: 'cell' }
+          },
+          { ...delta, delta: 'const unfinishedCellInput = ' },
+          delta,
+          ...Array(4095).fill(delta)
+        ],
+        completed()
+      ],
+      responseFrameDelaysByRequest: [[...Array(4097).fill(0), 100_000]]
+    });
+    servers.push(server.server);
+    const { home, directory } = await workspace();
+    const agent = await createMarAgent({
+      mode: 'normal',
+      host: new LocalAgentHost({ homeDirectory: home, workspace: directory }),
+      models: [{ ...configuration(server.baseUrl), codeMode: true }]
+    });
+    try {
+      const session = await agent.createSession({
+        workspace: directory,
+        title: 'Blank tool stream'
+      });
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+      const result = session.run({ prompt: 'Continue.' }).result();
+      await vi.waitFor(() => expect(server.requests).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.waitFor(() => expect(server.requests).toHaveLength(2), { timeout: 3000 });
+      expect(await result).toMatchObject({ status: 'completed', finalAnswer: 'Recovered' });
+      expect(waitForModelRetry).toHaveBeenCalledOnce();
+      expect(server.connections()).toBe(2);
+      expect(JSON.stringify(server.requests[1])).not.toContain('unfinishedCellInput');
+      vi.useRealTimers();
+      const store = await JsonlSessionStore.open(home);
+      try {
+        const records = await store.read(session.id);
+        expect(records.filter((r) => r.type === 'tool.started')).toHaveLength(0);
+        expect(
+          records.filter((r) => r.type === 'model.attempt' && r.payload.state === 'FAILED')
+        ).toMatchObject([
+          {
+            payload: {
+              reason: 'MODEL_TOOL_INPUT_STALL',
+              retryable: true,
+              willRetry: true,
+              retryReason: 'STREAM'
+            }
+          }
+        ]);
+      } finally {
+        await store.close();
+      }
+    } finally {
+      await agent.dispose();
+    }
+  });
+
   it.each([
     [false, false],
     [true, false],

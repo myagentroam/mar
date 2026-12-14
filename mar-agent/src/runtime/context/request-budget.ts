@@ -5,6 +5,19 @@ import { AGENT_EXECUTION_POLICY } from '../execution-policy.js';
 import { countModelTokens } from '../token-budget.js';
 import { observationModelText } from '../../session/code-observation-projection.js';
 import type { ModelImage } from '../../model/image.js';
+export function mediaTokens(message: ModelMessage) {
+  return (message.media ?? []).reduce(
+    (n, m) =>
+      n +
+      (m.type === 'video_segment'
+        ? m.frames.length * AGENT_EXECUTION_POLICY.estimatedTokensPerImage
+        : 0) +
+      (m.type === 'audio' || m.type === 'video_segment'
+        ? Math.ceil((m.audio?.durationSeconds ?? 0) * 10)
+        : 0),
+    0
+  );
+}
 export function estimatedRequestTokens(
   system: string,
   messages: readonly ModelMessage[],
@@ -18,6 +31,7 @@ export function estimatedRequestTokens(
   const textMessages = messages.map((message) => {
     const {
       images: _images,
+      media: _media,
       observations: _observations,
       observationId: _observationId,
       metadata: _metadata,
@@ -31,6 +45,7 @@ export function estimatedRequestTokens(
   });
   return (
     countModelTokens(`${system}${stableJson(textMessages)}${stableJson(tools)}`) +
+    messages.reduce((n, m) => n + mediaTokens(m), 0) +
     transientImageCount * AGENT_EXECUTION_POLICY.estimatedTokensPerImage
   );
 }

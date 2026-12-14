@@ -102,6 +102,8 @@ const RESPONSE_ITEM_TYPES = new Set([
   'reasoning',
   'function_call',
   'custom_tool_call',
+  'video_metadata_call',
+  'video_read_call',
   'tool_search_call',
   'tool_search_output',
   'web_search_call'

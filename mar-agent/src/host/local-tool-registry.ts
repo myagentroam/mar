@@ -55,7 +55,9 @@ function executionContext(context: LocalToolContext): ToolExecutionContext {
   return { ...context, executionId: context.executionId };
 }
 
+import { LocalMedia } from './local-media.js';
 export class LocalToolRegistry {
+  readonly media: LocalMedia;
   readonly processes: import('../extensions/processes.js').ExtensionProcessesBackend;
   readonly files: LocalFileAccess;
   readonly #exec: ExecTool;
@@ -84,6 +86,11 @@ export class LocalToolRegistry {
       ...(options.pathMounts === undefined ? {} : { mounts: options.pathMounts })
     });
     this.files = new LocalFileAccess(paths);
+    this.media = new LocalMedia(
+      paths,
+      options.processExecutor ?? directLocalProcessExecutor,
+      !!options.pathMounts?.length
+    );
     const read = new ReadTool(paths);
     const viewImage = new ViewImageTool(paths);
     const patch = new ApplyPatchTool(paths);

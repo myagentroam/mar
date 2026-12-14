@@ -1,3 +1,4 @@
+import { mediaTokens } from '../context/request-budget.js';
 import type { SessionModelMessage } from '../../session/model-request.js';
 import { AGENT_EXECUTION_POLICY } from '../execution-policy.js';
 import { countModelTokens } from '../token-budget.js';
@@ -127,7 +128,7 @@ export class CompactRollouts {
     )
       return 0;
     const observation = message.role === 'tool' ? observationModelText(message) : undefined;
-    let tokens = countModelTokens(observation ?? message.content);
+    let tokens = countModelTokens(observation ?? message.content) + mediaTokens(message);
     if (message.role === 'tool_call' && message.arguments !== undefined)
       tokens += countModelTokens(
         typeof message.arguments === 'string' && message.inputMode === 'freeform'

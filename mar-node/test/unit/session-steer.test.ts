@@ -12,6 +12,7 @@ import {
 } from '../../src/service/continuous-run-coordinator.js';
 import { WorkspaceQueueWorkbenchService } from '../../src/workspace/workspace-queue-workbench-service.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
+import { withNonImageAttachmentPrompt } from '../../src/session/attachments.js';
 import { CONNECTOR_EXECUTION_RESOURCES } from '../../src/runner/contracts.js';
 import type { ConnectorVersionReference } from '../../src/connectors/store.js';
 
@@ -97,6 +98,32 @@ function fixture(
 }
 
 describe('Node steering delivery', () => {
+  it.each(['direct', 'queued'] as const)(
+    'passes media paths as text alongside images through %s dispatch',
+    async (mode) => {
+      const f = fixture({ stopped: () => false }, 'mar-agent');
+      const id = mode === 'direct' ? f.start().execution.id : f.queue('mixed').id;
+      const files = ['audio/wav', 'text/plain', 'image/png', 'video/mp4', 'audio/wav'].map(
+        (mime, i) => ({ mime, path: `.mar/temp-files/${i}`, name: 'same' })
+      );
+      const image = { name: 'same', mime: 'image/png', dataBase64: 'AA==' };
+      f.coordinator.prepare(id, {
+        ...f.coordinator.pending(id)!,
+        attachments: [image],
+        input: withNonImageAttachmentPrompt(
+          'inspect',
+          files.map((f) => f.path),
+          files
+        )
+      });
+      await f.coordinator.dispatch(f.session.id);
+      await vi.waitFor(() => expect(f.control).toHaveBeenCalledOnce());
+      const payload = f.control.mock.calls[0]![1];
+      expect(payload.attachments).toEqual([image]);
+      expect(payload).not.toHaveProperty('media');
+      for (const file of files) expect(payload.input).toContain(file.path);
+    }
+  );
   it('transfers admission pins out of band when dispatching run.start', async () => {
     const f = fixture({ stopped: () => false });
     const release = vi.fn(async () => undefined);

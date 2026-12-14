@@ -1,5 +1,9 @@
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { installWebBrowser } from '../../scripts/install-web-browser.mjs';
 
@@ -72,7 +76,7 @@ test('the published Node package includes its postinstall entrypoint and pins Pl
   const manifest = JSON.parse(
     await readFile(new URL('../../package.json', import.meta.url), 'utf8')
   );
-  assert.equal(manifest.scripts.postinstall, 'node scripts/install-web-browser.mjs');
+  assert.equal(manifest.scripts.postinstall, 'node scripts/install-web-browser.mjs --browser-only');
   assert.ok(manifest.files.includes('scripts/install-web-browser.mjs'));
   assert.equal(manifest.dependencies.playwright, '1.65.1');
 });
@@ -88,4 +92,51 @@ test('preparation rejects unusable executables even when the CLI reports success
     }),
     /Chromium executable is unavailable/u
   );
+});
+
+test('the no-argument Supervisor entry prepares the staged SDK even when Chromium is skipped', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'node-upgrade-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const entry = join(root, 'install-web-browser.mjs');
+  await copyFile(new URL('../../scripts/install-web-browser.mjs', import.meta.url), entry);
+  const modules = join(root, 'node_modules');
+  const sdk = join(modules, '@myagentroam', 'agent');
+  const media = join(sdk, 'node_modules', 'ffmpeg-static');
+  await mkdir(media, { recursive: true });
+  await mkdir(join(modules, 'playwright'));
+  await writeFile(join(modules, 'playwright', 'index.js'), 'exports.chromium = {};');
+  await writeFile(join(sdk, 'index.js'), '');
+  await writeFile(
+    join(media, 'index.js'),
+    "module.exports = require('node:path').join(__dirname,'ffmpeg.exe');"
+  );
+  const install = join(media, 'install.js');
+  const require = createRequire(import.meta.url);
+  const binary = createRequire(require.resolve('@myagentroam/agent'))('ffmpeg-static');
+  const run = (...args) =>
+    spawnSync(process.execPath, [entry, ...args], {
+      env: {
+        ...process.env,
+        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+        FFMPEG_BIN: '',
+        TEST_FFMPEG: binary
+      },
+      encoding: 'utf8'
+    });
+  await writeFile(install, 'process.exit(1)');
+  assert.equal(run('--browser-only').status, 0);
+  assert.equal(run().status, 1);
+  await writeFile(install, '');
+  assert.equal(run().status, 1);
+  await writeFile(install, "require('node:fs').writeFileSync(require('.'), 'not an executable');");
+  assert.equal(run().status, 1);
+  await rm(join(media, 'ffmpeg.exe'));
+  await writeFile(
+    install,
+    "require('node:fs').copyFileSync(process.env.TEST_FFMPEG, require('.'));"
+  );
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  await writeFile(install, 'process.exit(1)');
+  assert.equal(run().status, 0);
 });

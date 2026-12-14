@@ -247,13 +247,13 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
     <template #model-extensions="{ refresh }"
       ><ModelGrantExtension ref="grants" :request="request" :writable="writable" :refresh="refresh"
     /></template>
-    <template #connector-actions="{ instance }">
+    <template #connector-actions="{ instance, template }">
       <MarButton
         v-if="instance.ownership.ownerType === 'ORGANIZATION'"
         link
         :icon="marIcon('share')"
         :disabled="!writable"
-        @click="connectorGrants?.open(instance)"
+        @click="connectorGrants?.open(instance, template?.capabilities.includes('SCRIPT') === true)"
         >{{ translate('common.grant') }}</MarButton
       >
     </template>

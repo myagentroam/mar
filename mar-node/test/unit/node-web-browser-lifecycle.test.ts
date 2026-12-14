@@ -68,7 +68,7 @@ describe('Node browser preparation lifecycle', () => {
       await import('../../src/main.js');
       expect(mocks.spawnSync).toHaveBeenCalledWith(
         process.execPath,
-        [expect.stringContaining('scripts/install-web-browser.mjs')],
+        [expect.stringContaining('scripts/install-web-browser.mjs'), '--browser-only'],
         expect.objectContaining({
           stdio: 'inherit',
           env: expect.objectContaining({ PLAYWRIGHT_BROWSERS_PATH: expect.any(String) })

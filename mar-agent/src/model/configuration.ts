@@ -53,7 +53,14 @@ const modelFieldsSchema = z
     modelId: z.string().min(1).max(256),
     contextWindowTokens: z.number().int().positive(),
     maxOutputTokens: z.number().int().positive(),
-    inputCapabilities: z.array(z.enum(['TEXT', 'IMAGE'])).min(1),
+    inputCapabilities: z
+      .array(z.enum(['TEXT', 'IMAGE', 'AUDIO', 'VIDEO']))
+      .min(1)
+      .max(4)
+      .refine(
+        (items) => new Set(items).size === items.length,
+        'Input capabilities must be unique.'
+      ),
     outputCapabilities: z.tuple([z.literal('TEXT')]),
     reasoningEfforts: z.array(agentReasoningEffortSchema),
     defaultReasoningEffort: agentReasoningEffortSchema.optional(),

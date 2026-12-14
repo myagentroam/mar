@@ -1,3 +1,4 @@
+import { videoCall, videoArguments } from './responses-media.js';
 import {
   responsesRequestBody,
   responsesToolContinuationPaired,
@@ -124,6 +125,7 @@ interface PreparedResponsesRequest {
   readonly first: PreparedResponsesAttempt;
   readonly full: PreparedResponsesAttempt;
   readonly continuation: boolean;
+  readonly requiresContinuation?: boolean;
   completed?: PreparedResponsesAttempt;
 }
 
@@ -224,6 +226,16 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
         turn.restartProviderTurn();
         useContinuation = false;
       }
+      // A Hook can clear the cache and a retry can discard the provider turn. Neither
+      // releases the obligation to send only the ordered outputs of this batch.
+      if (
+        (request.outputsOnly || prepared.requiresContinuation) &&
+        (!useContinuation || !prepared.requiresContinuation)
+      )
+        throw new AgentError(
+          'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+          'Required tool continuation is unavailable.'
+        );
       const attemptRequest = useContinuation ? prepared.first : prepared.full;
       if (resetOutputTiming) yield { type: 'output.reset' };
       resetOutputTiming = false;
@@ -331,6 +343,10 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
             },
             signal
           );
+        if (prepared.requiresContinuation) {
+          await reportFailure(false);
+          throw error;
+        }
         if (
           !signal.aborted &&
           !sawSemanticEvent &&
@@ -424,6 +440,12 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
     turn: OpenAiResponsesTurnSession
   ): AsyncIterable<ModelEvent> {
     const { body, toolPlans } = attempt;
+    const videoEnabled =
+      request.tools.some((t) => t.nativeType === 'video_read') && request.allowTools !== false;
+    const videoDeclared =
+      videoEnabled &&
+      Array.isArray(body.tools) &&
+      body.tools.some((t) => record(t).type === 'video_read');
     let latestCredentialRevision: number | undefined;
     let diagnosticSecrets: readonly string[] = [];
     const fetchResponse = async (requestBody: ResponsesRequestBody) => {
@@ -527,13 +549,39 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           );
         if (type === 'response.web_search_call.searching')
           yield observeModelStreamEvent({ type: 'output.paused' }, modelStreamEventObservedAt(raw));
-        if (type === 'response.output_item.done') {
-          const item = responseItem(event.item);
-          if (item)
+        // Some transports provide native calls only in the completed snapshot. Use the same
+        // admission and deduplication boundary for the replay item and the dispatched call.
+        const snapshot = record(event.response).output;
+        const items =
+          type === 'response.output_item.done'
+            ? [event.item]
+            : type === 'response.completed' && Array.isArray(snapshot)
+              ? snapshot.filter((item) => videoCall(record(item).type))
+              : [];
+        for (const value of items) {
+          const item = responseItem(value);
+          if (!item) continue;
+          const native = videoCall(item.type) && item.execution !== 'server';
+          const callId = native ? text(item.call_id) : undefined;
+          if (native && (!callId || emittedFunctionCalls.has(callId))) continue;
+          yield observeModelStreamEvent(
+            { type: 'response.item', provider: 'OPENAI_RESPONSES', item },
+            modelStreamEventObservedAt(raw)
+          );
+          if (callId) {
+            emittedFunctionCalls.add(callId);
             yield observeModelStreamEvent(
-              { type: 'response.item', provider: 'OPENAI_RESPONSES', item },
+              {
+                type: 'client_tool.call',
+                callId,
+                name: 'video_read',
+                arguments: videoArguments(item),
+                ...(!videoDeclared ? { argumentError: 'Video tool was not declared.' } : {}),
+                ...(body.store === true ? { outputsOnly: true as const } : {})
+              },
               modelStreamEventObservedAt(raw)
             );
+          }
         }
         const projectedText = textProjection.project(event, type);
         if (projectedText.handled) {
@@ -665,12 +713,23 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           if (!emittedFunctionCalls.has(callId)) {
             const name = text(event.name) ?? text(item.name) ?? known?.name ?? 'unknown';
             emittedFunctionCalls.add(callId);
+            const binding = videoEnabled && name === 'video_open';
+            const input = responsesToolArguments(args, toolPlans.get(name));
+            // Only the adapter selects the internal action. Permission stays on the normal tool path.
+            if (
+              binding &&
+              Object.keys(record(input)).some((key) => key !== 'path' && key !== 'permission')
+            )
+              argumentError = 'video_open accepts only a path and optional permission.';
             yield observeModelStreamEvent(
               {
                 type: 'client_tool.call',
                 callId,
-                name,
-                arguments: responsesToolArguments(args, toolPlans.get(name)),
+                name: binding ? 'video_read' : name,
+                arguments: binding ? { ...record(input), action: 'bind' } : input,
+                ...(name === 'video_read'
+                  ? { argumentError: 'Use video_open to bind local files.' }
+                  : {}),
                 ...(argumentError ? { argumentError } : {})
               },
               modelStreamEventObservedAt(raw)
@@ -1168,6 +1227,34 @@ class OpenAiResponsesTurnSession implements ModelTurnSession {
           : undefined
         : incrementalResponsesInput(this.state, fullRequest().body);
       const previous = this.state.lastResponse;
+      // Stateful native video responses only accept the matching ordered tool outputs.
+      const requiresContinuation =
+        !websocket &&
+        previous?.outputItems.some(
+          (item) => videoCall(item.type) && item.execution !== 'server'
+        ) === true;
+      if (requiresContinuation) {
+        const ids = previous.outputItems
+          .filter(
+            (item) =>
+              item.execution !== 'server' &&
+              (videoCall(item.type) ||
+                ['function_call', 'custom_tool_call', 'tool_search_call'].includes(
+                  String(item.type)
+                ))
+          )
+          .map((item) => item.call_id);
+        if (
+          !incremental ||
+          incremental.length !== ids.length ||
+          incremental.some((item, i) => record(item).call_id !== ids[i]) ||
+          !responsesToolContinuationPaired(previous.outputItems, incremental)
+        )
+          throw new AgentError(
+            'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+            'Native video outputs require an unchanged response prefix and ordered tool results.'
+          );
+      }
       // A successful response can still leave local tool work unsettled. Its cached calls
       // cannot be removed by a suffix, so only continue when that suffix can answer them.
       if (
@@ -1190,7 +1277,8 @@ class OpenAiResponsesTurnSession implements ModelTurnSession {
             toolProjection,
             previous.deferredToolPlans
           ),
-          continuation: true
+          continuation: true,
+          requiresContinuation
         };
       }
     }

@@ -597,7 +597,14 @@ describe('ConnectorConfigurationService', () => {
       name: 'Demo',
       manifestVersion: 1,
       scenes: ['RUN'],
-      scripts: [{ name: 'demo', file: 'scripts/demo.sh', credentials: ['auth'] }],
+      scripts: [
+        {
+          name: 'demo',
+          description: 'Legacy label',
+          file: 'scripts/demo.sh',
+          credentials: ['auth']
+        }
+      ],
       credentials: { auth: { type: 'API_KEY', field: 'key' } },
       configSchema: {
         type: 'object',

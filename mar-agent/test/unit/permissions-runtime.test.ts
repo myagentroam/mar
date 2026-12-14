@@ -736,7 +736,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
       {
         type: 'text.completed',
         itemId: 'handoff',
-        text: 'Continue the bounded shared-target task. Preserve the original user authorization and production prohibition.'
+        text: `Original user instruction: ${authorization}`
       },
       { type: 'completed', reason: 'completed' }
     ] as ModelEvent[];
@@ -748,6 +748,11 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     ]);
     await f.session.run({ prompt: authorization, permissionMode: 'auto' }).result();
     expect(await f.session.compact().result()).toMatchObject({ status: 'completed' });
+    // Manual Compact installs the generated handoff, not a second copy of user history.
+    expect(
+      f.requests[1]!.messages.some((m) => m.role === 'user' && m.content.includes(authorization))
+    ).toBe(true);
+    expect(JSON.stringify(f.requests[1])).toContain('Preserve exact authorization boundaries');
     const resumed = await f.agent.openSession(f.session.id);
     expect(
       await resumed

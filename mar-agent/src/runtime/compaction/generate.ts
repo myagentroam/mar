@@ -200,9 +200,13 @@ function textOnlyRequest(request: ModelRequest): ModelRequest {
 }
 
 function textOnlyMessage(message: ModelMessage): ModelMessage {
-  if (!message.images && !message.contentParts?.some((part) => part.type === 'image'))
+  if (
+    !message.media &&
+    !message.images &&
+    !message.contentParts?.some((part) => part.type === 'image')
+  )
     return message;
-  const { images: _images, contentParts, ...row } = message;
+  const { media: _media, images: _images, contentParts, ...row } = message;
   return {
     ...row,
     ...(contentParts === undefined

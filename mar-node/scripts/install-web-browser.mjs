@@ -1,7 +1,7 @@
 import { access, stat } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
@@ -46,8 +46,33 @@ export async function installWebBrowser(options = {}) {
   return cached ? 'cached' : 'installed';
 }
 
+// Supervisors call this published entry without arguments after npm --ignore-scripts.
+// Resolve from the staged SDK so a hoisted or nested dependency is prepared in place.
+function prepareManagedMedia() {
+  const require = createRequire(import.meta.url);
+  const sdk = createRequire(require.resolve('@myagentroam/agent'));
+  const executable = sdk('ffmpeg-static');
+  if (typeof executable !== 'string' || !isAbsolute(executable))
+    throw new Error('NODE_FFMPEG_UNAVAILABLE: Unsupported platform or invalid executable path.');
+  // An explicit path belongs to the operator, never download into it.
+  if (!process.env.FFMPEG_BIN && !existsSync(executable)) {
+    const install = sdk.resolve('ffmpeg-static/install.js');
+    const result = spawnSync(process.execPath, [install], {
+      cwd: dirname(install),
+      stdio: 'ignore',
+      timeout: 8 * 60_000
+    });
+    if (result.status !== 0)
+      throw new Error('NODE_FFMPEG_INSTALL_FAILED: Check network access and file permissions.');
+  }
+  const probe = spawnSync(executable, ['-version'], { stdio: 'ignore', timeout: 10_000 });
+  if (probe.status !== 0)
+    throw new Error('NODE_FFMPEG_UNAVAILABLE: Cannot run the configured FFmpeg executable.');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
+    if (!process.argv.includes('--browser-only')) prepareManagedMedia();
     const outcome = await installWebBrowser();
     process.stdout.write(`Node Chromium preparation: ${outcome}.\n`);
   } catch (error) {

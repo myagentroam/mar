@@ -28,7 +28,7 @@ it('streams confirmed whole-file hits before a later session opens and releases 
       type: 'turn.user',
       executionId: 'run',
       turnId: 'turn',
-      payload: { prompt: 'First NEEDLE' }
+      payload: { prompt: 'First\u2028NEEDLE\u2029hit' }
     });
     const following = await store.append(later.id, {
       type: 'turn.user',

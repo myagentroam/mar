@@ -1,0 +1,209 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { AgentError } from '../../error.js';
+import type { HostMediaSource, HostMediaPort } from '../../host/media.js';
+import type { AgentModelConfiguration } from '../../model/configuration.js';
+import type { ModelMedia } from '../../model/media.js';
+import { mediaEnabled, type MediaToolName } from '../../model/tool-declarations.js';
+import {
+  inlineRequestCost,
+  mediaCost,
+  mediaLimits,
+  assertInlineCost,
+  MiB
+} from '../../model/inline-media-budget.js';
+import type { SessionStore } from '../../session/store/contracts.js';
+import type { ClientToolDefinition, ToolExecutionResult } from '../contracts.js';
+import type { ToolRuntimeContext } from '../runtime-context.js';
+
+const text = { type: 'string', minLength: 1 };
+const seconds = { type: 'number', minimum: 0 };
+export const audioRead: ClientToolDefinition = {
+  name: 'audio_read',
+  allowedCallers: ['direct'],
+  parallelSafety: 'serial',
+  description:
+    'Listen to a local audio file or saved audio resource. Use exactly one of path or resourceId. Optional startSeconds inclusive, endSeconds exclusive. Request shorter intervals for large files.',
+  inputSchema: {
+    type: 'object',
+    properties: { path: text, resourceId: text, startSeconds: seconds, endSeconds: seconds },
+    additionalProperties: false
+  }
+};
+export const videoRead: ClientToolDefinition = {
+  name: 'video_read',
+  nativeType: 'video_read',
+  allowedCallers: ['direct'],
+  parallelSafety: 'serial',
+  description:
+    'Bind a local video by path for client video reads. Start with a low frame rate and small frames for an overview. Revisit short intervals at higher fps or crop to inspect details. Each read allows up to 64 frames.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: text,
+      path: text,
+      videoId: text,
+      modalities: { type: 'array' },
+      frames: { type: 'object' },
+      startSeconds: seconds,
+      endSeconds: seconds
+    },
+    required: ['action'],
+    additionalProperties: false
+  }
+};
+const positive = z.number().int().positive();
+const size = z.object({ width: positive, height: positive });
+const audioInput = z
+  .object({
+    path: z.string().min(1).optional(),
+    resourceId: z.string().min(1).optional(),
+    startSeconds: z.number().nonnegative().default(0),
+    endSeconds: z.number().positive().optional()
+  })
+  .refine((i) => !!i.path !== !!i.resourceId);
+const videoInput = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('bind'), path: z.string().min(1) }),
+  z.object({ action: z.literal('metadata'), videoId: z.string().min(1) }),
+  z.object({
+    action: z.literal('read'),
+    videoId: z.string().min(1),
+    startSeconds: z.number().nonnegative(),
+    endSeconds: z.number().positive(),
+    modalities: z.array(z.enum(['frames', 'audio'])).nonempty(),
+    frames: z
+      .object({
+        fps: z.number().positive(),
+        size: size.nullish(),
+        crop: size
+          .extend({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
+          .nullish()
+      })
+      .nullish()
+  })
+]);
+function invalid(text: string): never {
+  throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', text);
+}
+/** Per-Execution source bindings. Restored IDs are observations, never authority to reopen a path. */
+export class ExecutionMedia {
+  readonly #videos = new Map<string, HostMediaSource>();
+  constructor(
+    private host: HostMediaPort | undefined,
+    private store: Pick<SessionStore, 'persistMedia' | 'readMedia'>,
+    private sessionId: string,
+    private readonly model: Pick<AgentModelConfiguration, 'protocol' | 'inputCapabilities'>
+  ) {}
+  #batch = { encoded: 0, decoded: 0 };
+  startBatch(prefix?: import('../../model/contracts.js').ModelRequest) {
+    // Locked HTTP continuation cannot evict its prefix. Keep costs, not the request payload.
+    this.#batch = prefix ? inlineRequestCost(prefix) : { encoded: 0, decoded: 0 };
+  }
+  async #save(item: ModelMedia) {
+    const cost = mediaCost(item);
+    if (cost.encoded > 16 * MiB || cost.decoded > mediaLimits.decodeHard)
+      invalid('Media is too large. Read a shorter interval.');
+    if (!this.store.persistMedia)
+      throw new AgentError(
+        'MAR_AGENT_TOOL_NOT_AVAILABLE',
+        'Session storage does not support media.'
+      );
+    const encoded = this.#batch.encoded + cost.encoded;
+    const decoded = this.#batch.decoded + cost.decoded;
+    assertInlineCost({ encoded, decoded, mixed: true });
+    const saved = await this.store.persistMedia(this.sessionId, item);
+    this.#batch = { encoded, decoded };
+    return saved;
+  }
+  async execute(
+    name: MediaToolName,
+    args: unknown,
+    signal: AbortSignal
+  ): Promise<ToolExecutionResult> {
+    if (!this.host || !mediaEnabled(this.model, name))
+      throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Media input is unavailable.');
+    if (name === 'audio_read') {
+      const parsed = audioInput.safeParse(args);
+      if (!parsed.success)
+        invalid('Specify exactly one audio path or resourceId and a valid interval.');
+      const { path, resourceId, startSeconds, endSeconds } = parsed.data;
+      const stored = resourceId
+        ? await this.store.readMedia?.(this.sessionId, resourceId, 'audio')
+        : undefined;
+      if (!path && !stored) invalid('Audio resource is unavailable.');
+      const source = await this.host.open(stored ? { audio: stored } : { path: path! }, signal);
+      if (source.width || !source.hasAudio)
+        invalid('Expected an audio-only file. Use the video tool for video tracks.');
+      const end = Math.min(endSeconds ?? source.durationSeconds, source.durationSeconds);
+      const { audio } = await source.read({ startSeconds, endSeconds: end, audio: true }, signal);
+      if (!audio) invalid('Audio track is unavailable.');
+      const saved = await this.#save({ type: 'audio', audio });
+      return {
+        content: `Audio ${startSeconds}–${end}s (${audio.mimeType}); resourceId: ${saved.type === 'audio' ? saved.audio.resourceId : ''}`,
+        media: [saved]
+      };
+    }
+    const parsed = videoInput.safeParse(args);
+    if (!parsed.success) invalid('Invalid video source or sampling request.');
+    const input = parsed.data;
+    if (input.action === 'bind') {
+      const source = await this.host.open({ path: input.path }, signal);
+      if (!source.width) invalid('No video track found.');
+      const videoId = `local_${randomUUID()}`;
+      this.#videos.set(videoId, source);
+      return {
+        content: `Video ready: ${videoId}. ${mediaEnabled(this.model, 'audio_read') ? '' : 'Request frames only; audio is disabled.'}`,
+        media: [{ type: 'video_reference', videoId }]
+      };
+    }
+    const source = this.#videos.get(input.videoId);
+    if (!source) invalid('Video reference expired. Bind the file again.');
+    const { width, height, durationSeconds, fps, hasAudio } = source;
+    if (input.action === 'metadata')
+      return {
+        content: `${durationSeconds}s, ${width}×${height}, ${fps} fps, audio: ${hasAudio}`,
+        media: [{ type: 'video_metadata', width, height, durationSeconds, fps, hasAudio }]
+      };
+    const wantFrames = input.modalities.includes('frames'),
+      audio = hasAudio && input.modalities.includes('audio');
+    if (audio && !mediaEnabled(this.model, 'audio_read'))
+      invalid('Audio is disabled. Request frames only.');
+    if (!audio && !wantFrames) invalid('No audio available.');
+    if (wantFrames && !input.frames) invalid('Specify a frame rate.');
+    const { startSeconds } = input,
+      endSeconds = Math.min(durationSeconds, input.endSeconds);
+    const f = input.frames;
+    const result = await source.read(
+      {
+        startSeconds,
+        endSeconds,
+        audio,
+        ...(wantFrames && f
+          ? {
+              frames: {
+                fps: f.fps,
+                ...(f.size ? { size: f.size } : {}),
+                ...(f.crop ? { crop: f.crop } : {})
+              }
+            }
+          : {})
+      },
+      signal
+    );
+    const saved = await this.#save({ type: 'video_segment', startSeconds, endSeconds, ...result });
+    return {
+      content: `Video ${startSeconds}–${endSeconds}s: ${result.frames.length} frames, audio: ${!!result.audio}`,
+      media: [saved]
+    };
+  }
+}
+export function runMedia(name: MediaToolName, args: unknown, ctx: ToolRuntimeContext) {
+  if (!ctx.media)
+    throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Media tool is unavailable.');
+  if (
+    ctx.outputsOnly &&
+    (name === 'audio_read' || (args as { action?: string })?.action === 'bind')
+  )
+    invalid('Request this observation separately from native video reads.');
+  return ctx.media.execute(name, args, ctx.signal);
+}

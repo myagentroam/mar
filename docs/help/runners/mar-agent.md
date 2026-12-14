@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-14
 ---
 
 # 配置和使用 MAR Agent
@@ -13,7 +13,7 @@ Server、Web 和节点的版本切换及旧节点升级限制见[升级 MyAgentR
 
 OpenAI Responses 与 Anthropic Messages 的 API Key 模型可以单独配置 **SOCKS5 代理**，格式为 `socks5://[username:password@]host:port`，用户名或密码中的特殊字符需要 URL 编码。编辑时会按需读取已保存的代理；不修改则保留，清空并保存后直连，复制模型会继承代理且可修改。代理从执行节点连接，`localhost` 指该节点，不是浏览器或 Server；代理失败不会回退直连。Responses 的 HTTP/1.1、HTTP/2、WebSocket 和 Anthropic 请求均使用此设置，执行节点必须声明支持模型 SOCKS5，否则需先升级节点。订阅模型始终沿用 OAuth 凭据的代理，不提供模型级覆盖。完整代理地址只在授权编辑表单中读取，不进入模型列表、日志或会话记录；请勿公开截图中的代理密码。辅助任务使用其实际选中模型的代理，Web Fetch 等工具不继承模型代理。
 
-模型表单的 **上下文回收** 可选「关闭」或「自动」，默认关闭。关闭时不做常规回收，自动 Compact 和图片硬限额回收仍生效。自动模式下，模型自主成功记录 `thought` 后的下一次请求，以及上一轮正常完成后的下一轮首个请求，可以触发常规回收检查。升级后，原「带思考摘要的 GC」归并为「自动」，原「自动」和「关闭」设置保留。两种模式均要求运行节点支持按模型控制上下文回收。更改对后续执行生效。
+模型表单的 **上下文回收** 可选「关闭」或「自动」，默认关闭。关闭时不做常规回收，自动 Compact 和媒体硬限额回收仍生效。自动模式下，模型自主成功记录 `thought` 后的下一次请求，以及上一轮正常完成后的下一轮首个请求，可以触发常规回收检查。升级后，原「带思考摘要的 GC」归并为「自动」，原「自动」和「关闭」设置保留。两种模式均要求运行节点支持按模型控制上下文回收。更改对后续执行生效。
 
 无论 GC 如何设置，MAR Agent 都可按需通过 `thought` 记录值得后续复用的结论。工作台在思考区只显示一条使用你所用语言的简短标题，不显示详细笔记或工具调用。Compact 不要求先记录 Thought。
 
@@ -36,6 +36,18 @@ MAR Agent 不设置单次运行的累计 token 预算或模型往返轮次上限
 保存后选择兼容的在线节点，使用“测试”发送真实的最小模型请求；这不会创建工作区会话或运行。测试弹窗会保留结果、错误码、HTTP 状态、消息和请求 ID；若节点返回上游诊断，还会显示上游请求 ID、Content-Type、`Retry-After` 和有长度限制的纯文本响应正文。HTML 不会执行或渲染。再次测试或更换模型、节点会清除旧结果。列表和测试结果不会显示 API Key 或 OAuth Token；编辑时密钥留空表示保留原值。管理模型和管理所绑定的 Codex 凭据需要分别获得相应权限。
 
 Codex (legacy) 和 ChatGPT 模型均提供 **速度 → 默认 / Fast / Ultrafast**。配置按 Responses 标准 `service_tier` 参数保存，适用于 HTTP 与 WebSocket 请求。存量 Fast 设置保留为 Fast，其余存量模型及新导入模型使用默认。可用性及额度消耗或费用由上游模型和账户决定，不支持时不会静默降级。独立 CLI 保留 `--fast-mode`、`--no-fast-mode` 兼容选项。
+
+### 分析录音和视频
+
+在模型的新建或编辑表单中，使用 OpenAI Responses 协议的连接可分别勾选 **音频输入** 和 **视频输入**，默认关闭。听录音选音频，看画面选视频；要听视频原声，两项都选。无需勾选图片输入。保存后在下一次执行中使用该模型。
+
+使用独立 CLI 时，将 `<id>` 换成模型配置 ID，运行 `maragent models edit <id> --audio --video` 开启两项。用 `--no-audio` 或 `--no-video` 可单独关闭一项。使用旧版节点时，请先升级节点再启用音视频输入。
+
+发送前确认可以把内容交给模型服务。添加音频或视频附件时，模型先看到文件引用。只有 Agent 调用音频读取工具（`audio_read`）或视频工具（`video_read`）并获准后，模型才会收到相应内容。录音可能整段发送；视频按需提取画面和音轨，不上传原视频。音视频使用有损压缩，不使用图片资源 URL。反复读取会增加流量和用量。
+
+附加短录音或视频，或把大文件放在已授权的工作区，告诉 Agent 文件路径。例如：“先每两秒看一帧，找到报错位置，再放大检查前后三秒。”若提示超限，请缩短区间或降低帧率；旧片段已被回收时，可指定时间重新读取，请保留源文件。
+
+节点安装时会自动安装 FFmpeg，无需单独安装。若解码器无法启动，请让节点管理员检查安装是否完整、节点是否有执行权限。若模型服务拒绝媒体请求，请改用接受该输入的连接，或取消相应勾选后重试。
 
 ## 会话长时间没有新回复怎么办？
 
@@ -302,22 +314,23 @@ JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例�
 
 **Code Mode** 默认关闭。管理员可在模型配置中开启；当前运行环境也必须支持。主 Agent 和子 Agent 分别使用所选模型的设置。开启后默认启用 **Code Mode Only**：可编排的工具通过 `code_exec` 调用；仅支持直接调用的工具仍使用原入口。关闭 Code Mode 会恢复直接调用。此模式只改变调用入口，不扩大权限；既有授权、工具权限和节点安全限制仍然生效。更改从下一次执行开始生效。
 
-在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。`apply_patch` 支持直接和程序化调用。
+在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。
 
-原样传递多行命令、脚本或补丁时，在 `code_exec` 的 JavaScript 正文前用 `hdoc.name` 声明 Heredoc 原文块，避免 JavaScript 转义或插值改变内容。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
+开启 Code Mode 时，在 cell 中用 `tools.apply_patch({ input: patchText })` 提交补丁；关闭时直接调用 `apply_patch`。
+
+要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中用 `const` 声明 Heredoc 原文块。可以在函数或条件分支内声明，不必放在 cell 开头。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
 
 ```text
-// @heredoc
-hdoc.text = <<'TXT'
+const message = <<'HDOC_TEXT'
 `Image released.${hint}`
-TXT
-// @endheredoc
-observe.text(hdoc.text);
+HDOC_TEXT
+
+observe.text(message);
 ```
 
-复用旧示例时，请把原文块的声明和引用都从 `raw.name` 改为 `hdoc.name`。同一区域可声明多个不同名称的块。结束标签（如 `TXT`）必须顶格独占一行，不能带多余空格。如果正文已有相同的一行，请换一个标签。块内的 `// @endheredoc` 只是文本。原文块不会执行命令；将文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。声明原文块不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
 
-cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
+cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请在函数内声明；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
 
