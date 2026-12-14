@@ -44,7 +44,7 @@ export function parseCodeInput(value: unknown) {
       const literal = JSON.stringify(body)
         .replaceAll('\u2028', '\\u2028')
         .replaceAll('\u2029', '\\u2029');
-      return literal + ';' + source.slice(start, end).replace(/[^\r\n\u2028\u2029]+/gu, ' ');
+      return literal + source.slice(start, end).replace(/[^\r\n\u2028\u2029]+/gu, ' ');
     });
   }
   return { source, options, program };

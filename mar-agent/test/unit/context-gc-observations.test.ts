@@ -293,9 +293,9 @@ describe('Code Mode observation GC parity', () => {
     );
     expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
     const rendered = JSON.stringify(replacement);
-    expect(rendered.match(/&lt;mar_history type=/g)).toHaveLength(2);
-    expect(rendered).toContain('&lt;command&gt;echo fixture');
-    expect(rendered).toContain('echo done&lt;/command&gt;');
+    expect(rendered.match(/<mar_history type=/g)).toHaveLength(2);
+    expect(rendered).toContain('<command>echo fixture');
+    expect(rendered).toContain('echo done</command>');
     expect(rendered).not.toContain('S'.repeat(257));
     expect(rendered.includes(startInput.command)).toBe(false);
     expect(rendered.includes(waitInput.data)).toBe(false);
@@ -347,10 +347,11 @@ describe('Code Mode observation GC parity', () => {
     ['running', 5000],
     ['active', 5000],
     ['failed', 5000],
-    ['markup-expands', 710],
-    ['arguments-expand', 742],
-    ['freeform', 742],
-    ['rounding', 753]
+    ['nested-encoding-expands', 693],
+    ['arguments-expand', 705],
+    ['freeform', 705],
+    ['rounding', 717],
+    ['saves-one-token', 718]
   ] as const)(
     'summarizes nested exec inputs only for an eligible lifecycle and a smaller retained input: %s',
     (state, length) => {
@@ -358,7 +359,7 @@ describe('Code Mode observation GC parity', () => {
       const command = 'echo '.padEnd(length, 'Z');
       const input = { command };
       const freeform = state === 'freeform';
-      const preview = state === 'terminal' || freeform;
+      const preview = state === 'terminal' || freeform || state === 'saves-one-token';
       if (length < 5000) {
         // These fit the direct field. Only JSON cells add another argument encoding.
         expect(contextGcExecInputReplacement(input)).toMatchObject({
@@ -377,7 +378,17 @@ describe('Code Mode observation GC parity', () => {
         stdoutDroppedBytes: 0,
         stderrDroppedBytes: 0
       };
-      const code = 'cell-source '.repeat(5000);
+      // Even an exact copy of a summary in source must not select it when the
+      // real process is protected. Only the retained records follow the preview.
+      const lookalike = JSON.stringify({
+        callId: 'inner-exec',
+        toolName: 'exec',
+        input: contextGcExecInputReplacement(input, 'exec', 'legacy')
+      });
+      const code =
+        state === 'active'
+          ? '/*\n' + lookalike + '\n*/' + ' '.repeat(50000)
+          : 'cell-source '.repeat(5000);
       const cell = modelContext(f.add, {
         role: 'tool_call',
         name: 'code_exec',
@@ -459,8 +470,12 @@ describe('Code Mode observation GC parity', () => {
         (item) => item.kind === 'TOOL_CALL_INPUT' && item.target.sequence === cell.sequence
       );
       expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
-      const summary = JSON.stringify(replacement);
-      expect(summary.includes('&lt;mar_history type=')).toBe(preview);
+      if (replacement?.kind !== 'TOOL_CALL_INPUT') throw new Error('Missing code replacement');
+      const args = replacement.replacementArguments;
+      const content = typeof args === 'string' ? args : (args as { code: string }).code;
+      if (state === 'active') expect(content).toContain('\n' + lookalike + '\n');
+      const summary = content.split('\n').at(-1)!;
+      expect(summary.includes('<mar_history type=')).toBe(preview);
       expect(summary.includes(command)).toBe(!preview);
       expect(
         validateContextGcCheckpoint(
@@ -1288,21 +1303,15 @@ describe('Code Mode observation GC parity', () => {
     (modelProtocol, format) => {
       const fixture = records();
       const namespace = format === 'legacy' ? 'raw' : 'hdoc';
-      const js =
-        (format === 'const'
-          ? 'function read() { const body = …;\nreturn body; } const start = read(); //'
-          : `const start = ${namespace}.body; //`) +
-        'x'.repeat(600) +
-        '\nobserve.text(start);';
+      const body = 'completed work '.repeat(200);
+      const code =
+        format === 'plain'
+          ? '/* ' + body + ' */'
+          : format === 'const'
+            ? `function read() { const body = <<'HDOC_TXT'\n${body}\nHDOC_TXT\nreturn body; } observe.text(read());`
+            : `// @heredoc\n${namespace}.body = <<'TXT'\n${body}\nTXT\n// @endheredoc\nobserve.text(${namespace}.body);`;
       for (let i = 0; i < 4; i++) {
         const id = `source-${i}`;
-        const body = 'completed work '.repeat(200);
-        const code =
-          format === 'plain'
-            ? '/* ' + body + ' */'
-            : format === 'const'
-              ? js.replace('…;', `<<'HDOC_TXT'\n${body}\nHDOC_TXT`)
-              : `// @heredoc\n${namespace}.body = <<'TXT'\n${body}\nTXT\n// @endheredoc\n${js}`;
         if (modelProtocol === 'OPENAI_RESPONSES')
           modelContext(fixture.add, {
             role: 'provider',
@@ -1359,23 +1368,49 @@ describe('Code Mode observation GC parity', () => {
       });
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
       const restored = requestProjection(structuredClone(fixture.values));
-      if (format !== 'plain') {
+      if (format === 'plain') {
+        // An already committed XML preview stays byte-identical, but it cannot
+        // replace a new draft's independently reconstructed source preview.
+        const xml =
+          '<mar_history type="code" status="completed"><source>old &amp; raw</source></mar_history>';
+        const args = modelProtocol === 'OPENAI_RESPONSES' ? xml : { code: xml };
+        const old = {
+          ...checkpoint,
+          payload: {
+            ...selected!.draft,
+            checkpointId: 'old-source',
+            generation: 1,
+            replacements: selected!.draft.replacements.map((item) => ({
+              ...item,
+              replacementArguments: args
+            }))
+          }
+        };
+        const records = fixture.values.map((record) => (record === checkpoint ? old : record));
+        expect(validateContextGcCheckpoint(records, old)).toBeUndefined();
+        expect(
+          requestProjection(records)
+            .messages.filter((m) => m.role === 'tool_call')
+            .map((m) => m.arguments)
+        ).toEqual([args, args, args, args]);
+      } else {
         const calls = restored.messages.filter((m) => m.role === 'tool_call');
         expect(calls).toHaveLength(4);
         for (const message of calls) {
           const args = message.arguments;
           const text =
             modelProtocol === 'OPENAI_RESPONSES' ? args : (args as { code: string }).code;
-          if (format === 'legacy') {
-            expect(text).toContain('<source>// @heredoc\nraw.body');
-            expect(text).not.toContain('<heredoc name=');
-          } else {
-            expect(text).toContain(`<source>${js}</source>`);
-            expect(text).toContain('<heredoc name="body"');
-          }
+          const start = code.indexOf("<<'");
+          const end = code.indexOf('\n', code.indexOf('\n', code.indexOf('\n', start) + 1) + 1);
+          expect(text).toBe(
+            code.slice(0, start + 64) +
+              `[... ${end - start - 128} chars omitted ...]` +
+              code.slice(end - 64)
+          );
         }
-        const marker = format === 'heredoc' || format === 'const' ? '<heredoc name=' : '<source>';
-        const forged = JSON.parse(JSON.stringify(checkpoint).replace(marker, '<forged>'));
+        const forged = JSON.parse(
+          JSON.stringify(checkpoint).replace(' chars omitted ...]', ' forged ...]')
+        );
         expect(validateContextGcCheckpoint(fixture.values, forged)).toBeUndefined();
       }
       expect(restored.messages.filter((m) => m.role === 'tool')).toEqual(
@@ -1408,7 +1443,7 @@ describe('Code Mode observation GC parity', () => {
       const fixture = records();
       const prefix =
         format === 'plain'
-          ? '/*' + 'x'.repeat(1100) + '*/'
+          ? '/*' + 'x'.repeat(1350) + '*/'
           : "// @heredoc\nhdoc.x = <<'X'\n" + '<'.repeat(1100) + '\nX\n// @endheredoc\n';
       const code = prefix + 'observe.result(await tools.exec(state.get("arguments")));';
       const call = modelContext(fixture.add, {
@@ -1433,7 +1468,10 @@ describe('Code Mode observation GC parity', () => {
             input: code
           }
         });
-      const input = { command: 'verify ' + 'required argument '.repeat(80) };
+      const input = {
+        command: 'verify ' + 'required argument '.repeat(80),
+        cwd: '/' + 'long-path/'.repeat(100)
+      };
       fixture.add('tool.started', {
         type: 'tool.started',
         toolName: 'exec',

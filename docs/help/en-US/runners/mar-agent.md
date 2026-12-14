@@ -352,19 +352,21 @@ In Code Mode, start commands with `tools.exec`; use the returned `processId` wit
 
 With Code Mode on, apply patches with `tools.apply_patch({ input: patchText })` inside a cell. With Code Mode off, call `apply_patch` directly.
 
-To pass a multiline command, script, or patch literally in `code_exec`, declare a heredoc with `const`. You can declare it inside a function or conditional block, not just at the start of a cell. If you use `// @options:`, put it and its JSON value on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
+To pass a multiline command, script, or patch literally in `code_exec`, use a heredoc wherever you would use a string expression. You can assign it to a variable, pass it to a function, or use it as an object property value as shown below. If you use `// @options:`, put it and its JSON value on the first line. This example displays the backticks and `${hint}` literally and preserves the final newline:
 
 ```text
-const message = <<'HDOC_TEXT'
+const args = { message: <<'HDOC_TEXT'
 `Image released.${hint}`
 HDOC_TEXT
-
-observe.text(message);
+};
+observe.text(args.message);
 ```
 
-Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. Declaring a heredoc does not run a command. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. The tag ends only the string. Put any comma, closing bracket, or semicolon on the next line. If the next statement starts with `(` or `[`, put a `;` before it so JavaScript does not treat it as part of the preceding expression.
 
-After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Declare the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
+To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. A heredoc does not run a command by itself. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
+
+After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
 

@@ -348,19 +348,21 @@ JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例�
 
 开启 Code Mode 时，在 cell 中用 `tools.apply_patch({ input: patchText })` 提交补丁；关闭时直接调用 `apply_patch`。
 
-要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中用 `const` 声明 Heredoc 原文块。可以在函数或条件分支内声明，不必放在 cell 开头。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
+要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中把 Heredoc 原文块当作字符串使用。可以赋给变量、直接传给函数，也可以像下面这样用作对象的属性值。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
 
 ```text
-const message = <<'HDOC_TEXT'
+const args = { message: <<'HDOC_TEXT'
 `Image released.${hint}`
 HDOC_TEXT
-
-observe.text(message);
+};
+observe.text(args.message);
 ```
 
-结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。声明原文块不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。标签只结束字符串。把逗号、括号或分号写在下一行。如果下一条语句以 `(` 或 `[` 开头，请在它前面加 `;`，以免 JavaScript 把它当作上一条表达式的延续。
 
-cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请在函数内声明；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
+复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。原文块本身不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+
+cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请把原文块写在函数内；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
 

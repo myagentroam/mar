@@ -124,7 +124,7 @@ describe('Code Exec heredocs', () => {
       `const x = <<'DONE'`,
       'text',
       'DONE',
-      '(()=>observe.text([hdoc, re.test(str), 3 << 2, "hdoc" in globalThis, x]))();'
+      ';(()=>observe.text([hdoc, re.test(str), 3 << 2, "hdoc" in globalThis, x]))();'
     ].join('\n');
     const result = await host.executeTool({ name: 'code_exec', arguments: code }, context());
     expect(JSON.parse(data(result).output)).toEqual([literal, true, 12, false, 'text\n']);
@@ -201,13 +201,13 @@ describe('Code Exec heredocs', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
-  it('terminates a for initializer and accepts an exact final tag at EOF', async () => {
+  it('uses a standard for separator and accepts an exact final tag at EOF', async () => {
     const host = await fixture();
     const code = [
       "for (const x = <<'HDOC_X'",
       'loop',
       'HDOC_X',
-      'x.length; ) {observe.text(x);break;}',
+      '; x.length; ) {observe.text(x);break;}',
       "const x = <<'HDOC_X'",
       'HDOC_X'
     ].join('\n');
@@ -218,18 +218,20 @@ describe('Code Exec heredocs', () => {
   const syntax = 'MAR_AGENT_CODE_SYNTAX_ERROR';
   const invalid = 'MAR_AGENT_TOOL_INPUT_INVALID';
   it.each([
-    ['old namespace', "hdoc.x = <<'X'\nX", syntax],
+    ['invalid assignment target', "1 = <<'X'\nX", syntax],
+    ['literal as assignment target', "<<'X'\nprivate\nX\n= 1;", syntax],
+    ['missing for separator', "for (const x = <<'T'\nvalue\nT\nx.length; ) {}", syntax],
     ['multiline tag', "const x = <<'A\u2028B'\nA\u2028B", invalid],
     ['paragraph break in tag', "const x = <<'A\u2029B'\nA\u2029B", invalid],
     ['empty tag', "const x = <<''\n", invalid],
     ['unquoted tag', 'const x = <<EOF\nEOF', invalid],
     ['double quotes', 'const x = <<"EOF"\nEOF', invalid],
-    ['assignment', "let x; x = <<'X'\nX", syntax],
-    ['let declaration', "let x = <<'X'\nX", syntax],
+    ['unclosed field', "let x = { value: <<'X'\nX", syntax],
+    ['missing expression tag', "observe.text(<<'X'\nprivate", invalid],
     ['duplicate name', "const x = <<'X'\nX\nconst x = <<'Y'\nY", syntax],
     ['missing tag', "const x = <<'X'\n X\nX ", invalid],
     ['trailing semicolon', "const x = <<'X'\nX;", invalid],
-    ['expression', "observe.text(<<'X'\nX\n);", syntax]
+    ['empty field tag', "const obj = {value: <<''\n};", invalid]
   ])('rejects %s before registering or executing a cell', async (_, body, code) => {
     const cells = new CodeCells();
     const run = vi.fn(async () => ({ content: '' }));
@@ -307,16 +309,37 @@ describe('Code Exec heredocs', () => {
     }
   );
 
-  it('distinguishes a later shift from an unparsed declaration after the same JS error', async () => {
+  it.each([
+    'const next = 4 << 2;',
+    "const next = 4 <<'1';",
+    'const next = 4 <<"1";',
+    "const pattern = /<<'TAG'/;",
+    `const quoted = "<<'TAG'";`,
+    "// example: <<'TAG' in a comment"
+  ])('preserves QuickJS diagnostics before a later non-header: %s', async (tail) => {
     const host = await fixture();
-    const prefix = "// const x = <<'TAG'\nconst broken = {offset: 1, 230};\n";
-    const run = (tail: string) =>
-      host.executeTool({ name: 'code_exec', arguments: prefix + tail }, context());
-    await expect(run('const next = 4 << 2;')).rejects.toMatchObject({
+    const code = "// const x = <<'TAG'\nconst broken = {offset: 1, 230};\n" + tail;
+    await expect(
+      host.executeTool({ name: 'code_exec', arguments: code }, context())
+    ).rejects.toMatchObject({
       publicMessage: expect.stringContaining('2 | const broken = {offset: 1, 230};'),
-      result: expect.objectContaining({ data: expect.objectContaining({ status: 'failed' }) })
+      result: expect.objectContaining({
+        data: expect.objectContaining({ status: 'failed', cellId: expect.any(String) })
+      })
     });
-    await expect(run("const data = <<'HDOC_TEXT'\nprivate\nHDOC_TEXT")).rejects.toMatchObject({
+  });
+
+  it.each([
+    "const data = <<'HDOC_TEXT'\nprivate\nHDOC_TEXT",
+    "await tools.exec({command: <<'T'  \r\nprivate\r\nT\r\n});",
+    `observe.text(<<'T"T'\nprivate\nT"T\n);`,
+    'observe.text(<<"TAG"\nprivate\nTAG\n);'
+  ])('suppresses excerpts before an unparsed literal header %#', async (tail) => {
+    const host = await fixture();
+    const code = "// const x = <<'TAG'\nconst broken = {offset: 1, 230};\n" + tail;
+    await expect(
+      host.executeTool({ name: 'code_exec', arguments: code }, context())
+    ).rejects.toMatchObject({
       code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
       publicMessage: 'Invalid JavaScript. Line 2, column 31. No tools were executed.'
     });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseCodeInput } from '../../src/tools/code-mode/source.js';
 import { createQuickJSEngine } from '../../src/tools/code-mode/quickjs-engine.js';
 import type { QuickJSEngine } from '../../src/tools/code-mode/quickjs-contract.js';
 import { BoundedTextOutput } from '../../src/tools/code-mode/text-output.js';
@@ -53,6 +54,69 @@ async function execute(
 ) {
   return (await executeFull(code, overrides)).output;
 }
+
+describe('Code Mode string expressions', () => {
+  async function runCell(code: string) {
+    const {
+      program: { code: js, ...options }
+    } = parseCodeInput(code);
+    const output = await execute(js, options);
+    return JSON.parse(output[0]!);
+  }
+
+  it('passes literal fields, assignments and defaults through QuickJS to a tool', async () => {
+    const body = '`${unsafe}` \\n "\u2028\u2029\r\n';
+    const code = [
+      "let x = <<'X'\nfirst\nX",
+      "x += <<'X'\nsecond\nX",
+      "var v = <<'V'\nother\nV",
+      "const obj = {x, v, body: <<'B'\n" + body + 'B',
+      ", empty: <<'E'\nE\n};",
+      "obj.field = <<'D'\nfield\nD",
+      "obj['other'] ??= /* default */\n<<'D'\nfallback\nD",
+      "const {missing = <<'D'\ndefault\nD\n} = obj;",
+      "let y; y = <<'Y'\nassigned\nY",
+      "observe.text((await tools.echo({obj, missing, y, input: <<'B'\n" + body + 'B\n})).data);'
+    ].join('\n');
+    expect(await runCell(code)).toEqual({
+      obj: {
+        x: 'first\nsecond\n',
+        v: 'other\n',
+        body,
+        empty: '',
+        field: 'field\n',
+        other: 'fallback\n'
+      },
+      missing: 'default\n',
+      y: 'assigned\n',
+      input: body
+    });
+  });
+
+  it('lets JavaScript decide continuations, precedence and shift operands', async () => {
+    const code = [
+      "const a = <<'A'\nabc\nA\n[1], n = 2;",
+      "function read(x = <<'T'\narg\nT\n) { return <<'T'\nreturn\nT\n+ x; }",
+      "function* gen() { yield <<'T'\nyield\nT\n}",
+      "const fn = () => <<'T'\narrow\nT\n.trim();",
+      "const result = [a, fn(), read(), gen().next().value, n <<'1'",
+      ", n << <<'S'\n2\nS",
+      ", true ? <<'T'\nyes\nT\n: 'no', `${<<'T'\ntemplate\nT\n}`];",
+      "result.push(<<'T'\nlast\nT\n); observe.text(result);"
+    ].join('\n');
+    expect(await runCell(code)).toEqual([
+      'b',
+      'arrow',
+      'return\narg\n',
+      'yield\n',
+      4,
+      8,
+      'yes\n',
+      'template\n',
+      'last\n'
+    ]);
+  });
+});
 
 describe('restricted Code Mode engine', () => {
   it('retires staggered tool replies before the guest finishes Promise.all', async () => {

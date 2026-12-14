@@ -33,126 +33,164 @@ const exec: ContextGcExecResult = {
 
 describe('context GC structured records and message placeholders', () => {
   it.each(['freeform', 'json'] as const)(
-    'previews only the ends of completed %s cells',
+    'keeps raw %s code, folds strings and leaves template expressions visible',
     (inputMode) => {
-      const head = '</source>'.padEnd(512, '&');
-      const tail = '😀'.repeat(512);
       const render = (code: string) => contextGcCodeModeInputReplacement({ code, inputMode });
       const wrap = (code: string) => (inputMode === 'json' ? { code } : code);
-      expect(render(head + tail)).toEqual(wrap(head + tail));
-      const code = head + '\n' + 'omitted body'.repeat(300) + '\n' + tail;
-      const result = render(code);
-      const preview = typeof result === 'string' ? result : (result as { code: string }).code;
-      expect(result).toEqual(wrap(preview));
-      expect(preview).toContain('<mar_history type="code" status="completed"');
-      expect(preview).toContain('originalBytes="' + Buffer.byteLength(code) + '"');
-      expect(preview).toContain('lines="3"');
-      expect(preview).toContain(
-        '<source>&lt;/source&gt;' +
-          '&amp;'.repeat(503) +
-          '\n...[middle omitted]...\n' +
-          tail +
-          '</source>'
+      const prefix = '// @options: {"yieldMs":0}\r\nif (a < b && b > c) {\n';
+      const value = '😀'.repeat(600);
+      const code =
+        prefix +
+        'const x = "' +
+        value +
+        '";\nobserve.text(`' +
+        value +
+        '${state.get("key")}' +
+        value +
+        '`);\n}';
+      const edge = '😀'.repeat(64);
+      expect(render(code)).toEqual(
+        wrap(
+          prefix +
+            'const x = "' +
+            '😀'.repeat(63) +
+            '[... 474 chars omitted ...]' +
+            '😀'.repeat(63) +
+            '";\nobserve.text(`' +
+            edge +
+            '[... 472 chars omitted ...]' +
+            edge +
+            '${state.get("key")}' +
+            edge +
+            '[... 472 chars omitted ...]' +
+            edge +
+            '`);\n}'
+        )
       );
-      expect(preview).not.toMatch(/omitted body|inputMode|context_gc|protection period/iu);
+      const simple = '"' + 'a'.repeat(1022) + '"';
+      expect(render(simple)).toEqual(wrap(simple));
+      expect(render(simple + ';')).toEqual(
+        wrap('"' + 'a'.repeat(63) + '[... 896 chars omitted ...]' + 'a'.repeat(63) + '";')
+      );
     }
   );
 
-  it.each(['freeform', 'json'] as const)(
-    'shares 512 literal characters across blocks without clipping short %s JavaScript',
-    (inputMode) => {
-      const js = 'const first = hdoc.pre; //' + '界'.repeat(700) + '\r\nobserve.text(hdoc.script);';
-      const pre = '</heredoc> &\r\n// @endheredoc\r\n';
-      const code = [
-        '// @options: {"yieldMs":0}',
-        '// @heredoc',
-        "hdoc.pre = <<'PY'",
-        pre + 'PY',
-        "hdoc.script = <<'PY'",
-        '😀'.repeat(3000),
-        'PY',
-        "hdoc.last = <<'X'",
-        '尾'.repeat(3000),
-        'X',
-        '// @endheredoc',
-        js
-      ].join('\r\n');
-      const result = contextGcCodeModeInputReplacement({ inputMode, code }, [{ command: '<cmd>' }]);
-      const text = inputMode === 'json' ? (result as { code: string }).code : String(result);
-      expect(text).toContain(`<source>${js}</source>`);
-      expect(text).toContain(`originalBytes="${Buffer.byteLength(code)}"`);
-      expect(text).toContain(`<heredoc name="pre" originalBytes="${Buffer.byteLength(pre)}"`);
-      expect(text).toContain('&lt;/heredoc&gt; &amp;\r\n// @endheredoc\r\n');
-      expect(text).toContain('<heredoc name="script" originalBytes="12002"');
-      expect(text).toContain('<heredoc name="last" originalBytes="9002"');
-      expect(text).toContain('😀');
-      expect(text).toContain('尾');
-      expect(text.match(/[😀尾]/gu)).toHaveLength(512 - pre.length - 4);
-      expect(text).toContain('<tool_input>{"command":"&lt;cmd&gt;"}</tool_input>');
-    }
-  );
-
-  it('preserves intervening JS and shadowed names without counting literal bodies as JS', () => {
-    const long = '😀'.repeat(1500);
-    const code = [
-      '// @options: {"yieldMs": 1000}',
-      'const a = 1;',
-      "{ const x = <<'A'",
-      long,
-      'A',
-      'observe.text(x); }',
-      "{ const x = <<'B'",
-      'end',
-      'B',
-      'observe.text(x + a); }'
-    ].join('\r\n');
-    const text = String(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' }));
-    expect(text).toContain(
-      '<source>const a = 1;\r\n{ const x = …;\r\nobserve.text(x); }\r\n{ const x = …;\r\nobserve.text(x + a); }</source>'
+  it('folds raw heredocs like strings and counts original JS line breaks', () => {
+    const head = "await tools.exec({command: <<'SH'\r\n";
+    const first = "<<'SH'\r\n";
+    const middle = 'ls\r\n'.repeat(300) + '\u2028\u2029\r';
+    const tail = '\r\nSH';
+    const code =
+      head +
+      'x'.repeat(64 - first.length) +
+      middle +
+      'y'.repeat(64 - tail.length) +
+      tail +
+      '\r\n});';
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(
+      code.replace(middle, '\n[... 303 lines omitted ...]\n')
     );
-    expect(text.match(/<heredoc name="x"/gu)).toHaveLength(2);
-    expect(text).toContain('end\r\n</heredoc>');
-    expect(text.match(/😀/gu)).toHaveLength(512 - 5 - 2);
   });
 
-  it.each(['// @options:\n{}', '// @options:'])(
-    'previews split or empty options as ordinary source (%s)',
-    (options) => {
-      const code = [
-        options,
-        '// @heredoc',
-        "hdoc.body = <<'T'",
-        'a'.repeat(3000),
-        'T',
-        '// @endheredoc',
-        'observe.text(hdoc.body);'
-      ].join('\n');
-      const preview = contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' });
-      expect(preview).toContain(`<source>${options}\n// @heredoc`);
-      expect(preview).not.toContain('<heredoc name=');
+  it('keeps 256-character tokens and preserves non-literal source up to the final cap', () => {
+    const code = 'const x="' + '😀'.repeat(254) + '"; /*' + 'x'.repeat(1000) + '*/';
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(code);
+    const limit = '/*' + '😀'.repeat(1276) + '*/';
+    expect(contextGcCodeModeInputReplacement({ code: limit, inputMode: 'freeform' })).toBe(limit);
+    expect(contextGcCodeModeInputReplacement({ code: limit + ';', inputMode: 'freeform' })).toBe(
+      '/*' + '😀'.repeat(622) + '[... 33 chars omitted ...]' + '😀'.repeat(621) + '*/;'
+    );
+  });
+
+  it('includes the last permitted token and nesting level, excluding the async wrapper', () => {
+    const literal = '"' + 'x'.repeat(1400) + '"';
+    // 1 string + 766 separators + 256 delimiters + 1 number.
+    const suffix = ';'.repeat(766) + '('.repeat(128) + '0' + ')'.repeat(128);
+    const code = literal + suffix;
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(
+      literal.slice(0, 64) + '[... 1274 chars omitted ...]' + literal.slice(-64) + suffix
+    );
+    const over = code + ';';
+    expect(contextGcCodeModeInputReplacement({ code: over, inputMode: 'freeform' })).toBe(
+      over.slice(0, 624) + `[... ${over.length - 1248} chars omitted ...]` + over.slice(-624)
+    );
+  });
+
+  it.each([
+    ['parentheses', '('.repeat(129) + 'true' + ')'.repeat(129)],
+    ['arrays', '['.repeat(129) + '0' + ']'.repeat(129)],
+    ['template interpolation', '`${'.repeat(129) + '0' + '}`'.repeat(129)],
+    ['deep but executable', '('.repeat(700) + 'true' + ')'.repeat(700)],
+    ['dense source', 'x++;'.repeat(350)]
+  ])('falls back without partial folds at the GC parser limit: %s', (_name, expression) => {
+    const code = '"' + 'x'.repeat(2048) + '";' + expression + ';observe.text(true);';
+    const expected =
+      code.slice(0, 624) + `[... ${code.length - 1248} chars omitted ...]` + code.slice(-624);
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(expected);
+  });
+
+  it('does not count delimiters or program text inside data against parsing limits', () => {
+    const data = '({[x++;'.repeat(500);
+    const code = "const x = <<'T'\n" + data + '\nT\nobserve.text(x);';
+    const left = 64 - "<<'T'\n".length;
+    const right = 64 - '\nT'.length;
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(
+      code.replace(
+        data,
+        data.slice(0, left) +
+          `[... ${data.length - left - right} chars omitted ...]` +
+          data.slice(-right)
+      )
+    );
+  });
+
+  it('discards partial token ranges on parser failure and never escapes source', () => {
+    const head = ('"' + 'a'.repeat(350) + '"; </source> &&').padEnd(624, 'x');
+    const tail = '😀'.repeat(624);
+    const code = head + '\r\n' + 'bad'.repeat(500) + '\n' + tail;
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(
+      head + '\n[... 2 lines omitted ...]\n' + tail
+    );
+  });
+
+  it('truncates the folded source, merging intersected gaps using original counts', () => {
+    const value = 'a'.repeat(1200);
+    const code =
+      '"' +
+      value +
+      '"; state.set("key", 1);' +
+      ' '.repeat(520) +
+      '"' +
+      value +
+      '";' +
+      ' '.repeat(1800);
+    const preview = String(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' }));
+    expect(preview).toContain('state.set("key", 1);');
+    expect(preview.match(/\[\.\.\. \d+ chars omitted \.\.\.\]/gu)).toHaveLength(2);
+    expect([...preview].length).toBeLessThanOrEqual(1280);
+    for (const reversed of [false, true]) {
+      const near = ' '.repeat(552);
+      const far = ' '.repeat(2000);
+      const str = '"' + value + '"';
+      const code = reversed ? far + str + near : near + str + far;
+      const head = code.slice(0, reversed ? 624 : 616);
+      const tail = code.slice(reversed ? -616 : -624);
+      expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(
+        head + '[... 2514 chars omitted ...]' + tail
+      );
     }
-  );
-
-  it('reserves both ends for long JavaScript and keeps fitting heredocs intact', () => {
-    const head = '😀'.repeat(512);
-    const tail = '尾'.repeat(512);
-    const prefix = "// @heredoc\nhdoc.x = <<'X'\n" + 'a'.repeat(511) + '\nX\n// @endheredoc\n';
-    const render = (code: string) =>
-      contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' });
-    expect(render(prefix + head + tail)).toBe(prefix + head + tail);
-    const preview = render(prefix + head + 'omit me' + tail);
-    expect(preview).toContain(`<source>${head}\n...[middle omitted]...\n${tail}</source>`);
-    expect(preview).toContain('a'.repeat(511) + '\n</heredoc>');
-    const legacy = '// @heredoc\n// ordinary JS comment\n' + head + tail;
-    expect(render(legacy)).toContain('<source>// @heredoc\n// ordinary JS comment');
   });
 
-  it('does not multiply the literal budget even with more blocks than characters', () => {
-    const blocks = Array.from({ length: 515 }, (_, i) => `hdoc.b${i} = <<'T'\n😀😀\nT`);
-    const code = ['// @heredoc', ...blocks, '// @endheredoc', 'observe.text(1);'].join('\n');
-    const text = String(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' }));
-    expect(text.match(/😀/gu)).toHaveLength(512);
-    expect(text).toContain('<heredoc name="b514" originalBytes="9"');
+  it('keeps repeated tiny blocks under one budget without splitting CRLF', () => {
+    const code =
+      ' '.repeat(623) +
+      '\r\n' +
+      "{ const x = <<'T'\n😀😀\nT\n}\n".repeat(515) +
+      '\r\n' +
+      ' '.repeat(623);
+    expect(contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' })).toBe(
+      ' '.repeat(623) + '\n[... 2062 lines omitted ...]\n' + ' '.repeat(623)
+    );
   });
 
   it('describes visible history without internal policy or checkpoint fields', () => {
@@ -488,14 +526,12 @@ describe('context GC structured records and message placeholders', () => {
     expect(value.latestMessage).not.toHaveProperty('text');
   });
 
-  it('retains escaped mar_ placeholders in free-text inputs, not in structured metadata', () => {
-    const value = contextGcCodeModeInputReplacement(
-      { inputMode: 'json', code: 'observe.text("done");'.repeat(120) },
-      [{ command: text }]
-    );
-    expect(value).toMatchObject({
-      code: expect.stringContaining('<mar_history type="code"')
+  it('appends retained facts as JSON lines after the raw preview only', () => {
+    const code = 'observe.text("done");'.repeat(120);
+    const facts = [{ command: text }, { input: '\n</source> & "' }];
+    const expected = String(contextGcCodeModeInputReplacement({ inputMode: 'freeform', code }));
+    expect(contextGcCodeModeInputReplacement({ inputMode: 'json', code }, facts)).toEqual({
+      code: [expected, ...facts.map((f) => JSON.stringify(f))].join('\n')
     });
-    expect((value as { code: string }).code).toContain('&lt;message&gt; &amp;');
   });
 });

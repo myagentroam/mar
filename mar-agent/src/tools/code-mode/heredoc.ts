@@ -1,19 +1,18 @@
-import { Parser, getLineInfo, tokTypes, type TokenType, type VariableDeclarator } from 'acorn';
+import { Parser, getLineInfo, tokTypes, type TokenType, type Token, type Node } from 'acorn';
 
 /** Source offsets are in the submitted cell, never in the async wrapper or generated JS. */
 export interface Heredoc {
-  name: string;
   start: number;
   end: number;
   body: string;
 }
 
 const wrapper = '(async () => {\n';
-// A cheap prefilter, not a declaration parser. Include misplaced quoted markers
-// so they can be rejected before registration without a source excerpt.
-const candidate = /=[ \t]*<<|<<'[^'\r\n]+'[ \t]*\r?\n/u;
+// After a syntax error, protect unparsed headers (including malformed assignments).
+// A quoted shift followed by JS on the same line cannot introduce a literal body.
+const candidate = /=[ \t]*<<|<<(?:'[^'\r\n]*'|"[^"\r\n]*")[ \t]*\r?\n/u;
 const errors = {
-  invalid_declaration: "Expected const name = <<'TAG' followed by a newline.",
+  invalid_declaration: "Expected <<'TAG' followed by a newline.",
   missing_tag: 'Missing matching tag on a line by itself.'
 };
 
@@ -31,31 +30,46 @@ class InvalidHeredoc extends Error {
 declare class PluginParser extends Parser {
   type: TokenType;
   start: number;
-  end: number;
   pos: number;
-  parseVarId(declaration: VariableDeclarator, kind: string): void;
+  value: unknown;
+  parseExprAtom(...args: unknown[]): Node;
   nextToken(): void;
   finishToken(type: TokenType, value?: string): void;
 }
 
+// Yield checks startsExpr before parsing its operand. Keep the original binary
+// precedence and never change Acorn's shared token table.
+const shiftOrLiteral = { ...tokTypes.bitShift, startsExpr: true };
+
 class CellParser extends (Parser as typeof PluginParser) {
   readonly blocks: Heredoc[] = [];
-  private pending?: Heredoc | 'semicolon';
 
-  constructor(private readonly source: string) {
-    super({ ecmaVersion: 'latest' }, wrapper + source + '\n})()');
+  constructor(
+    private readonly source: string,
+    onToken?: (token: Token) => void
+  ) {
+    super({ ecmaVersion: 'latest', ...(onToken ? { onToken } : {}) }, wrapper + source + '\n})()');
   }
 
-  override parseVarId(declaration: VariableDeclarator, kind: string) {
-    super.parseVarId(declaration, kind);
-    if (kind !== 'const' || declaration.id.type !== 'Identifier' || this.type !== tokTypes.eq)
-      return;
-    const marker = /[ \t]*<</y;
-    marker.lastIndex = this.end - wrapper.length;
-    if (!marker.test(this.source)) return;
-    const start = marker.lastIndex - 2;
+  override nextToken() {
+    super.nextToken();
+    if (this.type === tokTypes.bitShift && this.value === '<<') this.type = shiftOrLiteral;
+  }
+
+  override parseExprAtom(...args: unknown[]) {
+    // Only an operand can start a literal. Infix shifts never reach this hook.
+    if (this.type === shiftOrLiteral) {
+      const block = this.readHeredoc(this.start - wrapper.length);
+      this.blocks.push(block);
+      this.pos = wrapper.length + block.end;
+      this.finishToken(tokTypes.string, block.body);
+    }
+    return super.parseExprAtom(...args);
+  }
+
+  private readHeredoc(start: number): Heredoc {
     const header = /'([^'\r\n\u2028\u2029]+)'[ \t]*\r?\n/y;
-    header.lastIndex = marker.lastIndex;
+    header.lastIndex = start + 2;
     const match = header.exec(this.source);
     if (!match) throw new InvalidHeredoc('invalid_declaration', start);
     const tag = match[1]!;
@@ -64,38 +78,48 @@ class CellParser extends (Parser as typeof PluginParser) {
       const lf = this.source.indexOf('\n', line);
       const end = lf === -1 ? this.source.length : this.source[lf - 1] === '\r' ? lf - 1 : lf;
       if (this.source.slice(line, end) === tag) {
-        this.pending = {
-          name: declaration.id.name,
-          start,
-          end,
-          body: this.source.slice(header.lastIndex, line)
-        };
-        this.blocks.push(this.pending);
-        return;
+        return { start, end, body: this.source.slice(header.lastIndex, line) };
       }
       if (lf === -1) break;
       line = lf + 1;
     }
     throw new InvalidHeredoc('missing_tag', start);
   }
+}
 
-  override nextToken() {
-    const block = this.pending;
-    if (!block) return super.nextToken();
-    // Supply one opaque initializer and terminate the declaration even before '(' or '['.
-    if (block === 'semicolon') {
-      delete this.pending;
-      this.start = this.pos;
-      return this.finishToken(tokTypes.semi);
-    }
-    this.pending = 'semicolon';
-    this.start = wrapper.length + block.start;
-    this.pos = wrapper.length + block.end;
-    return this.finishToken(tokTypes.string, '');
+/** Raw source ranges only. Acorn emits separate template chunks around each interpolation. */
+export function codeStringRanges(source: string, limits: { maxTokens: number; maxDepth: number }) {
+  const ranges: { start: number; end: number }[] = [];
+  let tokens = 0;
+  let depth = 0;
+  const parser = new CellParser(source, ({ type, start, end }) => {
+    if (start < wrapper.length || start >= wrapper.length + source.length) return;
+    if (
+      type === tokTypes.parenL ||
+      type === tokTypes.bracketL ||
+      type === tokTypes.braceL ||
+      type === tokTypes.dollarBraceL
+    )
+      depth++;
+    else if (type === tokTypes.parenR || type === tokTypes.bracketR || type === tokTypes.braceR)
+      depth--;
+    if (++tokens > limits.maxTokens || depth > limits.maxDepth)
+      throw new RangeError('Code exceeds the scan budget.');
+    if (type === tokTypes.string || type === tokTypes.template || type === tokTypes.invalidTemplate)
+      ranges.push({ start: start - wrapper.length, end: end - wrapper.length });
+  });
+  try {
+    parser.parse();
+    return ranges;
+  } catch (err) {
+    // Never return a partially parsed prefix. Unexpected failures must surface.
+    if (err instanceof InvalidHeredoc || err instanceof SyntaxError || err instanceof RangeError)
+      return [];
+    throw err;
   }
 }
 
-/** Execution, GC and diagnostic tools must agree on which slices contain literal data. */
+/** Execution and diagnostics share the same raw literal boundaries. */
 export function readCodeSource(source: string): {
   options: unknown;
   optionsError: 'invalid_json' | undefined;
@@ -116,7 +140,7 @@ export function readCodeSource(source: string): {
     }
   }
   const input = { options, optionsError, optionsEnd: pragma?.[0].length ?? 0 };
-  if (!candidate.test(source)) return { ...input, blocks: [] };
+  if (!source.includes('<<')) return { ...input, blocks: [] };
   const parser = new CellParser(source);
   try {
     parser.parse();
@@ -130,13 +154,13 @@ export function readCodeSource(source: string): {
         error: { kind: err.kind, line, message: `Invalid heredoc at line ${line}: ${err.message}` }
       };
     }
-    // Do not echo parser messages, identifiers or source from an unfinished declaration.
+    // Do not echo parser messages, identifiers or source from an unfinished literal.
     if (!(err instanceof SyntaxError || err instanceof RangeError)) throw err;
     const pos =
       'pos' in err && typeof err.pos === 'number'
         ? Math.min(source.length, err.pos - wrapper.length)
         : 0;
-    // If Acorn passed every candidate without finding a declaration, this is an
+    // If Acorn passed every candidate without finding a literal, this is an
     // ordinary JS error. Keep QuickJS's failed cell and original source preview.
     // Never fall back across a real block or an unparsed marker.
     if (
@@ -159,7 +183,7 @@ export function readCodeSource(source: string): {
   }
 }
 
-/** Replace only the initializer spans, retaining all intervening JavaScript in source order. */
+/** Replace only the literal spans, retaining all intervening JavaScript in source order. */
 export function replaceHeredocs(
   source: string,
   blocks: readonly Heredoc[],

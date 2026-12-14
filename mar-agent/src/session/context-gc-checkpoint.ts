@@ -12,7 +12,6 @@ import {
   todoSnapshotReplacement,
   visibleTodoSnapshot
 } from './context-gc-todo.js';
-import { contextGcRetainedInputMarkup } from './context-gc-markup.js';
 import {
   codeCallEvidence,
   codePartialPatchCallEvidence,
@@ -644,67 +643,61 @@ function replacementMatchesRecords(
       replacement.toolName
     );
     const input = normalizeContextGcCodeModeInput(source.payload.arguments);
-    const preview = input && contextGcCodePreview(input.code);
-    return (
-      evidence?.callId === replacement.callId &&
-      codeCellCompletionSequence(records, evidence.completed) !== undefined &&
-      evidence.call.sequence === replacement.target.sequence &&
-      input !== undefined &&
-      preview !== undefined &&
-      isDeepStrictEqual(
-        replacement.replacementArguments,
-        contextGcCodeModeInputReplacement(
-          input,
-          observationsFromRecord(evidence.result)
-            ? retainedCodeInputs(
-                records,
-                { callId: replacement.callId, executionId: evidence.call.executionId },
-                (original, successor) => {
+    const completion = evidence && codeCellCompletionSequence(records, evidence.completed);
+    if (
+      !input ||
+      evidence?.callId !== replacement.callId ||
+      completion === undefined ||
+      evidence.call.sequence !== replacement.target.sequence
+    )
+      return false;
+    const preview = contextGcCodePreview(input.code);
+    if (!preview) return false;
+    // Source may itself contain any JSON line. Only the suffix after the exact
+    // recomputed preview can select a summary; the full replacement must match below.
+    const content = normalizeContextGcCodeModeInput(replacement.replacementArguments)?.code;
+    if (!content?.startsWith(preview.source)) return false;
+    const retained = new Set(content.slice(preview.source.length).split('\n'));
+    return isDeepStrictEqual(
+      replacement.replacementArguments,
+      contextGcCodeModeInputReplacement(
+        input,
+        observationsFromRecord(evidence.result)
+          ? retainedCodeInputs(
+              records,
+              { callId: replacement.callId, executionId: evidence.call.executionId },
+              (original, successor) => {
+                const count = protection.after(
+                  Math.max(
+                    replacement.target.sequence,
+                    replacement.evidenceSequence,
+                    completion,
+                    original.sequence,
+                    successor.sequence
+                  )
+                );
+                return contextGcProtectionMature(count);
+              },
+              {
+                inputMode: input.inputMode,
+                activeProcessIds: new Set(),
+                evidenceMature: (sequence) => {
                   const count = protection.after(
                     Math.max(
                       replacement.target.sequence,
                       replacement.evidenceSequence,
-                      codeCellCompletionSequence(records, evidence.completed) ?? 0,
-                      original.sequence,
-                      successor.sequence
+                      completion,
+                      sequence
                     )
                   );
                   return contextGcProtectionMature(count);
                 },
-                {
-                  inputMode: input.inputMode,
-                  activeProcessIds: new Set(),
-                  evidenceMature: (sequence) => {
-                    const count = protection.after(
-                      Math.max(
-                        replacement.target.sequence,
-                        replacement.evidenceSequence,
-                        codeCellCompletionSequence(records, evidence.completed) ?? 0,
-                        sequence
-                      )
-                    );
-                    return contextGcProtectionMature(count);
-                  },
-                  selected: (callId, toolName, summary) => {
-                    const argument = replacement.replacementArguments;
-                    const content =
-                      typeof argument === 'string'
-                        ? argument
-                        : isRecord(argument)
-                          ? argument.code
-                          : undefined;
-                    return (
-                      typeof content === 'string' &&
-                      content.includes(
-                        contextGcRetainedInputMarkup({ callId, toolName, input: summary })
-                      )
-                    );
-                  }
-                }
-              )
-            : [],
-          preview
-        )
+                selected: (callId, toolName, summary) =>
+                  retained.has(JSON.stringify({ callId, toolName, input: summary }))
+              }
+            )
+          : [],
+        preview
       )
     );
   }
