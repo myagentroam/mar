@@ -423,7 +423,7 @@ class ParallelExecToolsAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: 'exec-first',
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => process.stdout.write('first'), 100)"`
         }
@@ -431,7 +431,7 @@ class ParallelExecToolsAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: 'exec-second',
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "process.stdout.write('second')"`
         }
@@ -453,7 +453,7 @@ class ExecPersistenceAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: 'exec-1',
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "process.stdout.write('persisted-output')"`
         }
@@ -475,7 +475,7 @@ class LargeExecPreviewAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: 'large-exec-preview',
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "process.stdout.write('out\\\\n'.repeat(7000)); process.stderr.write('err\\\\n'.repeat(7000))"`
         }
@@ -497,7 +497,7 @@ class HostedExecResourceAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: 'hosted-exec',
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`,
           cwd: 'output',
@@ -1817,7 +1817,7 @@ describe('agent runtime', () => {
     let activeExec = 0;
     let maximumActiveExec = 0;
     host.executeTool = async (call, ...options) => {
-      if (call.name !== 'exec') return executeTool(call, ...options);
+      if (call.name !== 'run_command') return executeTool(call, ...options);
       activeExec++;
       maximumActiveExec = Math.max(maximumActiveExec, activeExec);
       try {
@@ -2383,7 +2383,7 @@ describe('agent runtime', () => {
     const host = new LocalAgentHost({ homeDirectory: home, workspace });
     await expect(
       host.executeTool(
-        { name: 'exec', arguments: { command: 'rg --files', yieldMs: 5_000 } },
+        { name: 'run_command', arguments: { command: 'rg --files', yieldMs: 5_000 } },
         {
           mode: 'plan',
           signal: new AbortController().signal,
@@ -2394,7 +2394,7 @@ describe('agent runtime', () => {
     ).resolves.toMatchObject({ data: expect.objectContaining({ status: 'completed' }) });
     await expect(
       host.executeTool(
-        { name: 'exec', arguments: { command: 'touch changed.txt' } },
+        { name: 'run_command', arguments: { command: 'touch changed.txt' } },
         {
           mode: 'plan',
           signal: new AbortController().signal,
@@ -3648,7 +3648,7 @@ describe('agent runtime', () => {
       expect.arrayContaining([
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'exec',
+          toolName: 'run_command',
           data: expect.objectContaining({ stdout: 'persisted-output', stderr: '' })
         })
       ])
@@ -3667,11 +3667,11 @@ describe('agent runtime', () => {
     const store = await JsonlSessionStore.open(home);
     const records = await store.read(session.id);
     const completed = records.find(
-      (record) => record.type === 'tool.completed' && record.payload.toolName === 'exec'
+      (record) => record.type === 'tool.completed' && record.payload.toolName === 'run_command'
     );
     expect(completed?.payload).toMatchObject({
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       data: expect.objectContaining({
         status: 'completed',
         exitCode: 0,
@@ -3719,7 +3719,7 @@ describe('agent runtime', () => {
       expect.arrayContaining([
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'large-exec-preview',
           summary: expect.stringMatching(/^.{2000}$/u),
           truncated: true,

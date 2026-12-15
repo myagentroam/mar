@@ -206,7 +206,7 @@ describe('Host-provided skills', () => {
             yield {
               type: 'client_tool.call',
               callId: 'load-skill-in-code',
-              name: 'code_exec',
+              name: 'run_code',
               arguments: 'await tools.skill_load({name:"host-workflow"});'
             };
             yield { type: 'completed', reason: 'tool_use' };
@@ -233,7 +233,7 @@ describe('Host-provided skills', () => {
           ?.contextualBlock
       ).toMatchObject({ source: 'runtime', authority: 'context' });
       const codeCatalog = (request: ModelRequest) =>
-        request.tools.find((tool) => tool.name === 'code_exec')?.description;
+        request.tools.find((tool) => tool.name === 'run_code')?.description;
       expect(codeCatalog(requests[0]!)).toContain('"name":"skill_load"');
       expect(requests[0]?.tools.map((tool) => tool.name)).toContain('host_action');
       host.unbindExecutionMcp(binding);
@@ -317,7 +317,7 @@ describe('Host-provided skills', () => {
                 yield {
                   type: 'client_tool.call',
                   callId: `load-revision-${revision}`,
-                  name: codeMode ? 'code_exec' : 'skill_load',
+                  name: codeMode ? 'run_code' : 'skill_load',
                   arguments: codeMode
                     ? `const result = await tools.skill_load({name: 'host-workflow'});
                      if (JSON.stringify(result.data) !== '{"success":true}' || result.content !== undefined)
@@ -349,7 +349,7 @@ describe('Host-provided skills', () => {
         expect(firstRequest.tools.some((tool) => tool.name === 'skill_load')).toBe(!codeMode);
         if (codeMode)
           expect(
-            firstRequest.tools.find((tool) => tool.name === 'code_exec')?.description
+            firstRequest.tools.find((tool) => tool.name === 'run_code')?.description
           ).toContain('"name":"skill_load"');
         const followUp = requests[1]!;
         const toolResult = followUp.messages.find(
@@ -511,7 +511,7 @@ describe('Host-provided skills', () => {
           if (last?.role === 'user' && last.content === 'Start loading.') {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'background-load',
               arguments:
                 'await cell.yield_control(); await tools.skill_load({name:"background-workflow"});'
@@ -519,7 +519,7 @@ describe('Host-provided skills', () => {
           } else if (last?.role === 'user' && last.content === 'Wait for loading.') {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec_wait',
+              name: 'run_code_wait',
               callId: 'wait-load',
               arguments: { cellId }
             };

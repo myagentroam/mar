@@ -107,7 +107,7 @@ export async function* observeModelProgress(
     visibleFailure = new Timeout(
       'MAR_AGENT_MODEL_TIMEOUT',
       blankInput
-        ? 'Model kept generating only whitespace for code_exec input.'
+        ? 'Model kept generating only whitespace for run_code input.'
         : `Model request produced no visible progress for ${MODEL_VISIBLE_PROGRESS_TIMEOUT_MS / 60_000} minutes.`,
       {
         details: {
@@ -165,7 +165,7 @@ export async function* observeModelProgress(
       progress.blanks = 0;
       progress.lastNonBlankMs = now;
     }
-    if (!blank || progress.toolName !== 'code_exec' || !canRecover()) {
+    if (!blank || progress.toolName !== 'run_code' || !canRecover()) {
       blankRun = undefined;
       return;
     }

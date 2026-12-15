@@ -151,9 +151,9 @@ describe('tool event summary projection', () => {
               yield {
                 type: 'client_tool.call',
                 callId: 'summary-call',
-                name: codeMode ? 'code_exec' : 'exec',
+                name: codeMode ? 'run_code' : 'run_command',
                 arguments: codeMode
-                  ? `observe.result(await tools.exec(${JSON.stringify({ command, login: false })}));`
+                  ? `observe.result(await tools.run_command(${JSON.stringify({ command, login: false })}));`
                   : { command, login: false },
                 ...(codeMode ? { inputMode: 'freeform' as const } : {})
               };
@@ -178,7 +178,7 @@ describe('tool event summary projection', () => {
           expect(event.truncated).toBe(false);
           expect(event.summaryTruncated).toBe(true);
         }
-        expect(completions.find((event) => event.toolName === 'exec')?.data).toMatchObject({
+        expect(completions.find((event) => event.toolName === 'run_command')?.data).toMatchObject({
           stdout: 'x'.repeat(2500),
           exitCode: 0,
           truncated: false,

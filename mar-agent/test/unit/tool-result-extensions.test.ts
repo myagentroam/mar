@@ -102,7 +102,7 @@ describe('tool result extension evidence', () => {
             yield {
               type: 'client_tool.call',
               callId: 'change',
-              name: codeMode ? 'code_exec' : 'apply_patch',
+              name: codeMode ? 'run_code' : 'apply_patch',
               arguments: codeMode
                 ? `const result = await tools.apply_patch(${JSON.stringify(patch)}); if ('resultExtensions' in result) throw new Error('private result leaked');`
                 : patch

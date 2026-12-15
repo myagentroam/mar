@@ -113,9 +113,9 @@ export function backgroundReport(calls, terminal) {
   for (const c of calls) {
     if (!c.processId) continue;
     const end = terminal(c);
-    if (c.toolName === 'exec' && end?.selected && c.processStatus === 'running')
+    if (c.toolName === 'run_command' && end?.selected && c.processStatus === 'running')
       running.add(c.processId);
-    if (c.toolName === 'exec_wait' && (c.startSelected || end?.selected)) {
+    if (c.toolName === 'run_command_wait' && (c.startSelected || end?.selected)) {
       waited.add(c.processId);
       if (end?.selected && ['completed', 'cancelled'].includes(c.processStatus))
         finished.add(c.processId);
@@ -139,7 +139,7 @@ export function recordCellOutcome(cell, sequence, data, call) {
   // A direct tool.failed can omit data; never infer the cell status from it alone.
   if (
     data?.status !== 'failed' &&
-    !(call.toolName === 'code_exec' && call.terminal?.status === 'failed')
+    !(call.toolName === 'run_code' && call.terminal?.status === 'failed')
   )
     return;
   const code = data?.error?.code ?? call.terminal?.code;

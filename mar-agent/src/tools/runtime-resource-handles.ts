@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { AgentError } from '../error.js';
 
 const types = {
-  cell: { prefix: 'c_', field: 'cellId', tool: 'code_exec_wait' },
-  process: { prefix: 'p_', field: 'processId', tool: 'exec_wait' }
+  cell: { prefix: 'c_', field: 'cellId', tool: 'run_code_wait' },
+  process: { prefix: 'p_', field: 'processId', tool: 'run_command_wait' }
 } as const;
 
 /** Typed runtime handles; resource owners retain registration and lifecycle authority. */

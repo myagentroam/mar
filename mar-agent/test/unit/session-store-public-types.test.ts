@@ -69,7 +69,7 @@ it('allows an external strict NodeNext consumer to use execution handles and inj
         "const call: CodeToolCallRecord = { callId: 'read', toolName: 'read', input: { path: 'file.ts' }, status: 'completed' };",
         "const observation: CodeObservation = { type: 'value', id: 'value', format: 'text', value: 'Retained evidence' };",
         "const message: ModelMessage = { role: 'user', content: textBlock.text, textBlocks: [textBlock], metadata, contextKind: 'contextual', contextualBlock };",
-        "const result: ModelMessage = { role: 'tool', content: 'Retained evidence', callId: 'code', name: 'code_exec', calls: [call], observations: [observation] };",
+        "const result: ModelMessage = { role: 'tool', content: 'Retained evidence', callId: 'code', name: 'run_code', calls: [call], observations: [observation] };",
         'const usage: ModelUsage = { totalInputTokens: 20, inputTokens: 20, outputTokens: 2 };',
         "const environment: EnvironmentContextState = { platform: 'linux', workspace: '/workspace' };",
         "const replacement: CompactHistoryMessage = { role: 'user', kind: 'summary', content: 'Summary', metadata };",

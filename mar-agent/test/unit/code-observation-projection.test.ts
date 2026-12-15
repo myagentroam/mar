@@ -27,7 +27,7 @@ function fixture(): ModelMessage {
     {
       type: 'tool_result',
       id: 'original',
-      source: { callId: 'nested', toolName: 'exec', input: { command: 'PRIVATE_COMMAND' } },
+      source: { callId: 'nested', toolName: 'run_command', input: { command: 'PRIVATE_COMMAND' } },
       outcome: 'completed',
       result: { content: body, data: { hidden: 'PRIVATE_PROGRAM_DATA'.repeat(200) } }
     },
@@ -122,7 +122,7 @@ describe('Code Mode model observation projection', () => {
     });
     expect(parts[1]).toEqual({
       type: 'text',
-      text: '{"type":"tool_result","toolName":"exec","outcome":"completed"}\n' + body
+      text: '{"type":"tool_result","toolName":"run_command","outcome":"completed"}\n' + body
     });
     expect(parts[2]).toEqual({
       type: 'text',
@@ -155,7 +155,9 @@ describe('Code Mode model observation projection', () => {
     expect(parts.map((part) => part.type)).toEqual(['text', 'text', 'image', 'text']);
     expect(parts[1]).toEqual({
       type: 'text',
-      text: '{"type":"tool_result","toolName":"exec","outcome":"failed","truncated":true}\n' + body
+      text:
+        '{"type":"tool_result","toolName":"run_command","outcome":"failed","truncated":true}\n' +
+        body
     });
     expect(parts[2]).toEqual({ type: 'image', image: message.images[0] });
   });
@@ -265,7 +267,7 @@ describe('Code Mode model observation projection', () => {
     const call: ModelMessage = {
       role: 'tool_call',
       callId: 'cell',
-      name: 'code_exec',
+      name: 'run_code',
       content: '',
       arguments: 'fixture'
     };
@@ -418,7 +420,7 @@ describe('Code Mode model observation projection', () => {
               {
                 role: 'tool_call',
                 callId: 'cell',
-                name: 'code_exec',
+                name: 'run_code',
                 inputMode: 'freeform',
                 content: '',
                 arguments: 'fixture'

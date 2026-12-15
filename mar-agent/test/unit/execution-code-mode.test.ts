@@ -19,7 +19,7 @@ describe('execution code mode retention', () => {
         const release = await store.acquireSessionLease(sessionId, owner);
         const executionId = 'step-' + ++seq;
         try {
-          const call = { name: 'code_exec', callId: executionId, arguments: code };
+          const call = { name: 'run_code', callId: executionId, arguments: code };
           const create = createExecutionCodeModeContext({
             store,
             sessionId,
@@ -97,7 +97,7 @@ describe('execution code mode retention', () => {
       },
       cleanupFailed: () => {}
     });
-    const context = await create({ name: 'code_exec', callId: 'call' } as never);
+    const context = await create({ name: 'run_code', callId: 'call' } as never);
     await expect(context.retainSession()).rejects.toBe(failure);
     expect(release).toHaveBeenCalledOnce();
   });

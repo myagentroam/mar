@@ -16,7 +16,7 @@ const childCommand = command(
   "process.stdin.once('data', () => { process.stdout.write('finished'); process.exit(0); }); process.stdin.resume();"
 );
 
-it('resumes the same execution without running an outer code_exec superseded by steer', async () => {
+it('resumes the same execution without running an outer run_code superseded by steer', async () => {
   const started = Promise.withResolvers<AbortSignal>();
   const decision = Promise.withResolvers<'APPROVED'>();
   const dispatched: string[] = [];
@@ -24,7 +24,7 @@ it('resumes the same execution without running an outer code_exec superseded by 
     [],
     (_request, index) =>
       index === 0
-        ? call('code_exec', {
+        ? call('run_code', {
             code: 'await tools.read({reads:[{path:"input.txt"}]});',
             permission: { action: 'ask', reason: 'Confirm the bundled tool call.' }
           })
@@ -199,13 +199,13 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
       async (codeMode) => {
         const entered = Promise.withResolvers<void>();
         const events: AgentEvent[] = [];
-        const code = `const process = await tools.exec(${JSON.stringify({ command: childCommand, yieldMs: 0 })}); observe.result(process); const final = await tools.exec_wait({ processId: process.data.processId, yieldMs: 300000 }); observe.result(final);`;
+        const code = `const process = await tools.run_command(${JSON.stringify({ command: childCommand, yieldMs: 0 })}); observe.result(process); const final = await tools.run_command_wait({ processId: process.data.processId, yieldMs: 300000 }); observe.result(final);`;
         const f = await fixture(
           [],
           (_request, index) =>
             index === 0
               ? call(
-                  codeMode ? 'code_exec' : 'exec',
+                  codeMode ? 'run_code' : 'run_command',
                   codeMode ? code : { command: childCommand, yieldMs: 30000 }
                 )
               : answer(),
@@ -225,12 +225,12 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
             events.push(event);
             if (
               event.type === 'tool.started' &&
-              event.toolName === (codeMode ? 'exec_wait' : 'exec')
+              event.toolName === (codeMode ? 'run_command_wait' : 'run_command')
             )
               entered.resolve();
-            if (event.type === 'tool.completed' && event.toolName === 'exec')
+            if (event.type === 'tool.completed' && event.toolName === 'run_command')
               processId = (event.data as { processId: string }).processId;
-            if (event.type === 'tool.completed' && event.toolName === 'code_exec')
+            if (event.type === 'tool.completed' && event.toolName === 'run_code')
               cellId = (event.data as { cellId: string }).cellId;
           }
         })();
@@ -245,7 +245,8 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
         await collecting;
         const foreground = events.find(
           (event) =>
-            event.type === 'tool.completed' && event.toolName === (codeMode ? 'code_exec' : 'exec')
+            event.type === 'tool.completed' &&
+            event.toolName === (codeMode ? 'run_code' : 'run_command')
         );
         expect(foreground).toMatchObject({
           data: { status: 'running', waitOutcome: 'interrupted', reason: 'steer' }
@@ -275,29 +276,29 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
           expect(cellId).toBeTruthy();
           expect(
             events.some(
-              (event) => event.type === 'tool.completed' && event.toolName === 'exec_wait'
+              (event) => event.type === 'tool.completed' && event.toolName === 'run_command_wait'
             )
           ).toBe(false);
         }
         expect(processId).toBeTruthy();
         const retained = await f.host.executeTool(
-          { name: 'exec_wait', arguments: { processId } },
+          { name: 'run_command_wait', arguments: { processId } },
           { ...ctx, waitInterrupt: createToolWaitInterrupt(() => true) }
         );
         expect(retained.data).toMatchObject({ status: 'running', waitOutcome: 'interrupted' });
         await f.host.executeTool(
-          { name: 'exec_wait', arguments: { processId, action: 'write', data: 'finish' } },
+          { name: 'run_command_wait', arguments: { processId, action: 'write', data: 'finish' } },
           ctx
         );
         if (codeMode) {
           const final = await f.host.executeTool(
-            { name: 'code_exec_wait', arguments: { cellId, yieldMs: 300000 } },
+            { name: 'run_code_wait', arguments: { cellId, yieldMs: 300000 } },
             ctx
           );
           expect(final.data).toMatchObject({ status: 'completed', waitOutcome: 'completion' });
           expect(final.data).not.toHaveProperty('reason');
           const finalProcess = final.observations?.find(
-            (entry) => entry.type === 'tool_result' && entry.source.toolName === 'exec_wait'
+            (entry) => entry.type === 'tool_result' && entry.source.toolName === 'run_command_wait'
           );
           const processResult =
             finalProcess?.type === 'tool_result' && JSON.parse(finalProcess.result.content);
@@ -307,7 +308,7 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
           );
         } else {
           const final = await f.host.executeTool(
-            { name: 'exec_wait', arguments: { processId, yieldMs: 10000 } },
+            { name: 'run_command_wait', arguments: { processId, yieldMs: 10000 } },
             ctx
           );
           const processResult = final.data as { status: string; waitOutcome: string };
@@ -318,7 +319,7 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
           expect(final.data).not.toHaveProperty('reason');
         }
         const terminal = await f.host.executeTool(
-          { name: 'exec_wait', arguments: { processId, yieldMs: 10000 } },
+          { name: 'run_command_wait', arguments: { processId, yieldMs: 10000 } },
           ctx
         );
         expect(terminal.data).toMatchObject({

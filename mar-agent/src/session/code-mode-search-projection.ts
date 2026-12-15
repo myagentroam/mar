@@ -10,7 +10,7 @@ export function projectProgrammaticTool(
   return {
     name: tool.name,
     description: includeCallerHint
-      ? `${allowsDirectTool(tool, true) ? `Call directly or as tools.${tool.name} inside code_exec.` : `Use tools.${tool.name} inside code_exec.`}\n${tool.description}`
+      ? `${allowsDirectTool(tool, true) ? `Call directly or as tools.${tool.name} inside run_code.` : `Use tools.${tool.name} inside run_code.`}\n${tool.description}`
       : tool.description,
     inputSchema: stableToolSchema(tool.inputSchema)
   };

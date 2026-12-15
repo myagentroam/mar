@@ -316,7 +316,7 @@ it.each(
         ? {}
         : { name: 'Build check', objective: 'Check the build', triggers: dailyTriggers('09:00') };
       const programmatic = configuration.codeMode;
-      const name = programmatic ? 'code_exec' : action;
+      const name = programmatic ? 'run_code' : action;
       const arguments_ = programmatic
         ? { code: `observe.result(await tools.${action}(${JSON.stringify(toolInput)}));` }
         : toolInput;
@@ -566,7 +566,7 @@ it.each(
         expect(metadata).not.toContain('starts without');
       }
       if (configuration.codeMode)
-        expect(requests[0]!.tools.find((tool) => tool.name === 'code_exec')!.description).toContain(
+        expect(requests[0]!.tools.find((tool) => tool.name === 'run_code')!.description).toContain(
           'mcp__mar_automation__get_automation'
         );
       runtime.revokeExecutionMcps(secondExecution);

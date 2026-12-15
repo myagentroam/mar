@@ -365,7 +365,7 @@ export function validateContextGcCheckpoint(
       if (own) anchors[0] = Math.max(anchors[0]!, own.record.sequence);
     }
     if (
-      (replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'code_exec') ||
+      (replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'run_code') ||
       (replacement.kind === 'CODE_MODE_OUTPUT' && !replacement.target.observationId)
     ) {
       const result = recordsBySequence.get(replacement.evidenceSequence);
@@ -377,7 +377,7 @@ export function validateContextGcCheckpoint(
             item.executionId === result.executionId &&
             item.type === 'tool.completed' &&
             isRecord(item.payload) &&
-            (item.payload.toolName === 'code_exec' || item.payload.toolName === 'code_exec_wait') &&
+            (item.payload.toolName === 'run_code' || item.payload.toolName === 'run_code_wait') &&
             item.payload.callId === callId
         );
         const completion = terminal && codeCellCompletionSequence(records, terminal);
@@ -635,7 +635,7 @@ function replacementMatchesRecords(
       )
     );
   }
-  if (replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'code_exec') {
+  if (replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'run_code') {
     const evidence = successfulToolEvidence(
       records,
       recordsBySequence,
@@ -710,14 +710,14 @@ function replacementMatchesRecords(
         observation?.type === 'value' &&
         source.payload.callId === replacement.callId &&
         replacement.evidenceSequence === source.sequence &&
-        ['code_exec', 'code_exec_wait'].includes(
+        ['run_code', 'run_code_wait'].includes(
           toolNameForCallId(records, replacement.callId, source) ?? ''
         ) &&
         replacement.replacementContent ===
           contextGcCodeModeOutputReplacement(observation.value, observation.truncated === true)
       );
     }
-    const evidence = (['code_exec', 'code_exec_wait'] as const)
+    const evidence = (['run_code', 'run_code_wait'] as const)
       .map((name) =>
         successfulToolEvidence(records, recordsBySequence, replacement.evidenceSequence, name)
       )
@@ -1144,7 +1144,7 @@ function successfulToolEvidence(
         record.payload.type === 'tool.completed' &&
         record.payload.callId === callId &&
         record.payload.toolName === toolName
-    ) ?? (toolName === 'exec' ? findEarlyExecCompletion(records, call, result) : undefined);
+    ) ?? (toolName === 'run_command' ? findEarlyExecCompletion(records, call, result) : undefined);
   return completed ? { callId, call, completed, result } : undefined;
 }
 
@@ -1339,14 +1339,14 @@ function execReplacementResult(
       records,
       recordsBySequence,
       replacement.evidenceSequence,
-      'exec',
+      'run_command',
       terminalCallId
     ) ??
     successfulToolEvidence(
       records,
       recordsBySequence,
       replacement.evidenceSequence,
-      'exec_wait',
+      'run_command_wait',
       terminalCallId
     );
   if (!evidence || !isRecord(evidence.call.payload) || !isRecord(evidence.result.payload))
@@ -1365,7 +1365,7 @@ function execReplacementResult(
     targetCall.sequence > evidence.call.sequence ||
     !isRecord(targetCall.payload) ||
     targetCall.payload.role !== 'tool_call' ||
-    (targetCall.payload.name !== 'exec' && targetCall.payload.name !== 'exec_wait') ||
+    (targetCall.payload.name !== 'run_command' && targetCall.payload.name !== 'run_command_wait') ||
     targetCall.payload.callId !== replacement.callId
   )
     return undefined;
@@ -1571,16 +1571,16 @@ function isContextGcReplacement(value: unknown): value is ContextGcReplacement {
         'terminalCallId'
       ]) &&
       (value.codePreview === undefined ||
-        (value.toolName === 'code_exec' && value.codePreview === 'quickjs-v1')) &&
+        (value.toolName === 'run_code' && value.codePreview === 'quickjs-v1')) &&
       value.target.role === 'tool_call' &&
       (value.toolName === 'apply_patch' ||
-        value.toolName === 'exec' ||
-        value.toolName === 'exec_wait' ||
-        value.toolName === 'code_exec' ||
+        value.toolName === 'run_command' ||
+        value.toolName === 'run_command_wait' ||
+        value.toolName === 'run_code' ||
         value.toolName === 'todo_write' ||
         value.toolName === 'todo') &&
       (value.terminalCallId === undefined ||
-        ((value.toolName === 'exec' || value.toolName === 'exec_wait') &&
+        ((value.toolName === 'run_command' || value.toolName === 'run_command_wait') &&
           isNonemptyString(value.terminalCallId))) &&
       value.target.toolName === value.toolName &&
       Array.isArray(value.providerAliasTargets) &&

@@ -231,11 +231,11 @@ export function createExecutionToolScope(input: {
       listedTools: roundTools,
       canDispatchEarly: (call) => {
         if (
-          call.name !== 'exec' ||
+          call.name !== 'run_command' ||
           call.argumentError !== undefined ||
           !call.callId ||
           call.callId === 'unknown' ||
-          roundBindings.get('exec')?.source.kind !== 'builtin' ||
+          roundBindings.get('run_command')?.source.kind !== 'builtin' ||
           coreExtensions.hooks.hasInterceptors('tool.invoke', call) ||
           !call.arguments ||
           typeof call.arguments !== 'object' ||

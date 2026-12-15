@@ -147,13 +147,13 @@ describe('Streaming direct exec', () => {
     const records = [
       record(1, 'first', 'tool.started', {
         callId,
-        toolName: 'exec',
+        toolName: 'run_command',
         input: { command: 'private command' }
       }),
-      record(2, 'first', 'tool.started', { callId, toolName: 'exec', parentCallId: 'cell' }),
+      record(2, 'first', 'tool.started', { callId, toolName: 'run_command', parentCallId: 'cell' }),
       record(3, 'first', 'tool.early_admitted', { callId }),
       record(4, 'second', 'tool.early_admitted', { callId }),
-      record(5, 'second', 'tool.started', { callId, toolName: 'exec' })
+      record(5, 'second', 'tool.started', { callId, toolName: 'run_command' })
     ];
     const { messages } = await restoreMessages(
       { readResource: async () => undefined, readInputImages: async () => [] },
@@ -199,7 +199,7 @@ describe('Streaming direct exec', () => {
             yield {
               type: 'client_tool.call',
               callId: 'deferred-exec',
-              name: 'exec',
+              name: 'run_command',
               arguments: {
                 command: 'echo DEFERRED-RESULT',
                 ...(reason === 'approval'
@@ -233,7 +233,7 @@ describe('Streaming direct exec', () => {
                           intercept();
                           return next(tool);
                         },
-                        reason === 'scoped-interceptor' ? { toolNames: ['exec'] } : undefined
+                        reason === 'scoped-interceptor' ? { toolNames: ['run_command'] } : undefined
                       );
                     }
                   }
@@ -289,7 +289,7 @@ describe('Streaming direct exec', () => {
       const call = {
         type: 'client_tool.call',
         callId: 'early-exec',
-        name: 'exec',
+        name: 'run_command',
         arguments: { command: 'echo EARLY-RESULT', login: false }
       } as const;
       const adapter: ModelAdapter = {
@@ -911,7 +911,7 @@ async function nativeEvents(
       {
         system: 'Timing fixture',
         messages: [],
-        tools: ['read', 'exec'].map((name) => ({
+        tools: ['read', 'run_command'].map((name) => ({
           name,
           description: name,
           inputSchema: { type: 'object', properties: {} }
@@ -1208,7 +1208,7 @@ describe('Native generation timing normalization', () => {
       },
       {
         type: 'response.output_item.added',
-        item: { id: 'custom', type: 'custom_tool_call', name: 'exec', call_id: 'exec' }
+        item: { id: 'custom', type: 'custom_tool_call', name: 'run_command', call_id: 'exec' }
       },
       { type: 'response.custom_tool_call_input.delta', item_id: 'custom', delta: '' },
       { type: 'response.custom_tool_call_input.delta', item_id: 'custom', delta: '  ' },
@@ -1224,8 +1224,8 @@ describe('Native generation timing normalization', () => {
       'reasoningDeltas',
       'summaryDeltas',
       { kind: 'toolInput', call: { toolName: 'read' }, blank: false },
-      { kind: 'toolInput', call: { toolName: 'exec' }, blank: true },
-      { kind: 'toolInput', call: { toolName: 'exec' }, blank: false }
+      { kind: 'toolInput', call: { toolName: 'run_command' }, blank: true },
+      { kind: 'toolInput', call: { toolName: 'run_command' }, blank: false }
     ]);
     const progress = events.filter((event) => event.type === 'output.delta');
     expect(progress).toEqual([

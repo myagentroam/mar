@@ -146,7 +146,7 @@ describe('tool permission and wait context', () => {
         (_request, index) =>
           index === 0
             ? nested
-              ? call('code_exec', { code })
+              ? call('run_code', { code })
               : call('event_probe', input)
             : answer(),
         nested
@@ -219,7 +219,7 @@ describe('tool permission and wait context', () => {
       [extension],
       (_request, index) =>
         index === 0
-          ? call('code_exec', {
+          ? call('run_code', {
               code: 'await tools.retain_publisher({}); await tools.use_publisher({});'
             })
           : answer(),
@@ -925,11 +925,11 @@ describe('Execution tool sources outside model tool handlers', () => {
           apiVersion: '1.0',
           attachSession(value) {
             value.hooks.intercept('model.request', async (input, _call, next) => {
-              expect(
-                (await value.tools.check({ name: 'code_exec', arguments: {} })).available
-              ).toBe(true);
+              expect((await value.tools.check({ name: 'run_code', arguments: {} })).available).toBe(
+                true
+              );
               const output = await value.tools.invoke({
-                name: 'code_exec',
+                name: 'run_code',
                 arguments: {
                   code: 'observe.result(await tools.read({reads:[{path:"input.txt"}]}))'
                 }
@@ -1062,7 +1062,7 @@ describe('Execution tool sources outside model tool handlers', () => {
               if (visits++ === 0) {
                 firstExecution = call.executionId!;
                 const result = await value.tools.invoke({
-                  name: 'code_exec',
+                  name: 'run_code',
                   arguments: {
                     code: '// @options: {"yieldMs":0}\nobserve.result(await tools.pause({})); observe.result(await tools.read({reads:[{path:"input.txt"}]}));'
                   }
@@ -1071,7 +1071,7 @@ describe('Execution tool sources outside model tool handlers', () => {
                 cellId = (result.data as { cellId: string }).cellId;
               } else {
                 const result = await value.tools.invoke({
-                  name: 'code_exec_wait',
+                  name: 'run_code_wait',
                   arguments: { cellId, yieldMs: 1000 }
                 });
                 expect(result.data).toMatchObject({ status: 'completed' });
@@ -1150,7 +1150,7 @@ describe('Execution tool sources outside model tool handlers', () => {
                 if (!launched) {
                   launched = true;
                   const result = await value.tools.invoke({
-                    name: 'code_exec',
+                    name: 'run_code',
                     arguments: {
                       code: '// @options: {"yieldMs":0}\nobserve.result(await tools.retained_gate({})); observe.result(await tools.after_gate({}));'
                     }
@@ -1203,7 +1203,7 @@ describe('Execution tool sources outside model tool handlers', () => {
         expect((await session.run({ prompt: 'after clear' }).result()).status).toBe('completed');
         expect(context).not.toBe(stale);
         await expect(
-          context.tools.invoke({ name: 'code_exec_wait', arguments: { cellId } })
+          context.tools.invoke({ name: 'run_code_wait', arguments: { cellId } })
         ).rejects.toThrow(/TOOL_NOT_AVAILABLE/);
         expect(effects).toBe(0);
       }
@@ -1274,7 +1274,7 @@ describe('Execution tool sources outside model tool handlers', () => {
               if (launch) {
                 launch = false;
                 const result = await value.tools.invoke({
-                  name: 'code_exec',
+                  name: 'run_code',
                   arguments: {
                     code: '// @options: {"yieldMs":0}\nobserve.result(await tools.retained_delegate({}));'
                   }
@@ -1311,7 +1311,7 @@ describe('Execution tool sources outside model tool handlers', () => {
       let result: import('../../src/index.js').ToolExecutionResult | undefined;
       const registration = context.hooks.intercept('model.request', async (input, _call, next) => {
         result = await context.tools.invoke({
-          name: 'code_exec_wait',
+          name: 'run_code_wait',
           arguments: { cellId, yieldMs: 1000 }
         });
         return next(input);
@@ -1387,7 +1387,7 @@ describe('Execution tool sources outside model tool handlers', () => {
           if (launch) {
             launch = false;
             const result = await value.tools.invoke({
-              name: 'code_exec',
+              name: 'run_code',
               arguments: {
                 code: '// @options: {"yieldMs":0}\nobserve.result(await tools.retained_gate({})); observe.result(await tools.generation_marker({}));'
               }
@@ -1397,7 +1397,7 @@ describe('Execution tool sources outside model tool handlers', () => {
           } else if (wait) {
             wait = false;
             const result = await value.tools.invoke({
-              name: 'code_exec_wait',
+              name: 'run_code_wait',
               arguments: { cellId, yieldMs: 1000 }
             });
             expect(result.data).toMatchObject({ status: 'completed' });

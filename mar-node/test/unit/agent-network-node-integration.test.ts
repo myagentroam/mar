@@ -124,7 +124,7 @@ describe('Node Agent Network owner integration', () => {
               yield {
                 type: 'client_tool.call',
                 callId: 'depth-call',
-                name: codeMode ? 'code_exec' : 'agent_start',
+                name: codeMode ? 'run_code' : 'agent_start',
                 arguments: codeMode
                   ? {
                       code: `try { await tools.agent_start(${JSON.stringify(input)}); } catch (error) { observe.text(error.code); }`
@@ -156,7 +156,7 @@ describe('Node Agent Network owner integration', () => {
         });
         if (codeMode) {
           const cell = events.find(
-            (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+            (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
           );
           if (cell?.type !== 'tool.completed') throw new Error('Missing cell result');
           expect(cell.data).toMatchObject({ observations: [{ value: 'SESSION_DEPTH_EXCEEDED' }] });
@@ -822,7 +822,7 @@ describe('Node Agent Network owner integration', () => {
               yield {
                 type: 'client_tool.call',
                 callId: 'wait-call',
-                name: nested ? 'code_exec' : 'agent_wait',
+                name: nested ? 'run_code' : 'agent_wait',
                 arguments: nested
                   ? {
                       code: `await Promise.all([tools.agent_wait(${JSON.stringify(input)}), tools.read({reads:[{path:"input.txt"}]})]);`
@@ -1299,7 +1299,7 @@ describe('Node Agent Network owner integration', () => {
               yield {
                 type: 'client_tool.call',
                 callId: 'call',
-                name: nested ? 'code_exec' : `agent_${action}`,
+                name: nested ? 'run_code' : `agent_${action}`,
                 arguments: nested ? `await tools.agent_${action}(${JSON.stringify(input)});` : input
               };
               yield { type: 'completed', reason: 'tool_use' };
@@ -1569,7 +1569,7 @@ describe('Node Agent Network owner integration', () => {
             yield {
               type: 'client_tool.call',
               callId: 'network-cell',
-              name: 'code_exec',
+              name: 'run_code',
               arguments: {
                 code: "const child=await tools.agent_start({title:'Cell child',content:'work'}); await tools.agent_list({}); observe.text(JSON.stringify({child:child.data.agentId,eligible:Object.keys(tools).filter((name)=>name.startsWith('agent_')),read:Object.hasOwn(tools,'read')}));"
               }
@@ -1595,7 +1595,7 @@ describe('Node Agent Network owner integration', () => {
         requests[0]!.tools.map((tool) => tool.name).filter((name) => names.includes(name))
       ).toEqual([]);
       const completed = (await events).find(
-        (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+        (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
       );
       if (completed?.type !== 'tool.completed') throw new Error('Missing cell result');
       const cell = JSON.parse(completed.summary) as { observations: Array<{ value: string }> };
@@ -2896,7 +2896,7 @@ describe('Node Agent Network owner integration', () => {
         runId: execution.id,
         approvalId: id,
         expiresAt: Date.now() + 60_000,
-        payload: { toolName: 'exec', input: 'PRIVATE_INPUT' }
+        payload: { toolName: 'run_command', input: 'PRIVATE_INPUT' }
       });
       return { run, execution, approval };
     };
@@ -2981,7 +2981,7 @@ describe('Node Agent Network owner integration', () => {
         runId: rootExecution.id,
         approvalId: 'root-terminal-approval',
         expiresAt: Date.now() + 60_000,
-        payload: { toolName: 'exec', input: 'PRIVATE_INPUT' }
+        payload: { toolName: 'run_command', input: 'PRIVATE_INPUT' }
       });
       expect(
         await internals.agentNetworkService.send(terminal, {

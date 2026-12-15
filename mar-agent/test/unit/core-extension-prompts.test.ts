@@ -13,20 +13,20 @@ describe('Core structured Prompt composition', () => {
     ['run', [], '0af0c6082fcf2895f3c922fd4695b94119ad2ff242a1c6868fcb462d0a3d318a'],
     [
       'run',
-      ['read', 'exec', 'skill'],
+      ['read', 'run_command', 'skill'],
       '15f0afd0bdebfbec92449f6cd519e3ee5d9380791c17e5ad7500a47bba1d5f76'
     ],
     ['plan', [], '5f52540558139fe6b3a240ae3489244827a1a4185cfaff8a9430f92930501dc3'],
     [
       'plan',
-      ['read', 'exec', 'skill'],
+      ['read', 'run_command', 'skill'],
       'c77e16d047dfb0557577c197b8170f38e81c0c09f3e60471e98c8d6377c18f2b'
     ],
-    ['compact', [], '15b5e8df002c3da105ccfa86bb50bd3334d93074e47dd31493d7b5cdc8219630'],
+    ['compact', [], 'c3a75635bfc0e14e10d6fd83a492958cd7e3770812d61c1999962eea99065325'],
     [
       'compact',
-      ['read', 'exec', 'skill'],
-      '15b5e8df002c3da105ccfa86bb50bd3334d93074e47dd31493d7b5cdc8219630'
+      ['read', 'run_command', 'skill'],
+      'c3a75635bfc0e14e10d6fd83a492958cd7e3770812d61c1999962eea99065325'
     ]
   ] as const)('preserves the current %s Prompt bytes (%j)', (mode, tools, digest) => {
     const input = {
@@ -220,7 +220,7 @@ describe('Core structured Prompt composition', () => {
     const input = { sections: [{ id: 'manual', text: 'MANUAL' }], facts: { tools: ['read'] } };
     const output = await context.prompts.composeSections(input);
     input.sections[0]!.text = 'MUTATED';
-    input.facts.tools.push('exec');
+    input.facts.tools.push('run_command');
     expect(output.sections).toEqual([
       { id: 'manual', text: 'MANUAL' },
       { id: 'copy:registered', text: 'REGISTERED' }

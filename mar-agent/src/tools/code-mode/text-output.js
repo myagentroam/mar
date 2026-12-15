@@ -86,6 +86,6 @@ export function renderCapturedText(snapshot, imageCount = 0) {
       ? `${snapshot.text}\n...[${snapshot.droppedBytes} text bytes omitted; original output: ${snapshot.originalBytes} bytes]...`
       : snapshot.text;
   const imageSummary =
-    imageCount > 0 ? `Code Exec emitted ${imageCount} image${imageCount === 1 ? '' : 's'}.` : '';
+    imageCount > 0 ? `Code Mode emitted ${imageCount} image${imageCount === 1 ? '' : 's'}.` : '';
   return [text, imageSummary].filter(Boolean).join('\n');
 }

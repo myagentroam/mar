@@ -151,7 +151,10 @@ const spacingCases: [string, Record<string, unknown>][] = [
   [
     'execution-heading',
     {
-      toolPresentation: { kind: 'EXECUTION', execution: { kind: 'CONTROL', toolName: 'exec_wait' } }
+      toolPresentation: {
+        kind: 'EXECUTION',
+        execution: { kind: 'CONTROL', toolName: 'run_command_wait' }
+      }
     }
   ],
   ['skill-error', { toolPresentation: { kind: 'SKILL' }, errorCode: 'SKILL_FAILED' }],
@@ -243,7 +246,7 @@ const command = ref<ToolDetailFixtureItem>({
   status: 'IN_PROGRESS',
   segmentId: 'segment-a',
   payload: {
-    toolName: 'exec',
+    toolName: 'run_command',
     command: 'printf test',
     cwd: '/fixture',
     exitCode: null,
@@ -265,7 +268,7 @@ if (new URL(location.href).searchParams.has('long')) {
   command.value.payload = {
     ...command.value.payload,
     command:
-      'observe.result(await tools.exec({command: "pnpm --filter @myagentroam/web-core test && pnpm --filter @myagentroam/web-console typecheck", cwd: "/workspace/project", yieldMs: 1000}));',
+      'observe.result(await tools.run_command({command: "pnpm --filter @myagentroam/web-core test && pnpm --filter @myagentroam/web-console typecheck", cwd: "/workspace/project", yieldMs: 1000}));',
     cwd: null,
     toolPresentation: {
       kind: 'EXECUTION',
@@ -451,7 +454,7 @@ if (detailLayout) {
       kind: 'command_execution',
       status: 'COMPLETED',
       payload: {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         command:
           'const result = await tools.read({ reads: [{ path: "src/fixture.ts" }] });\nobserve.result(result);',
         output: { blocks: [{ channel: 'TEXT', text: 'Observed the requested file.' }] },
@@ -789,18 +792,18 @@ if (new URL(location.href).searchParams.has('wait-titles')) {
     truncated: false
   };
   for (const [toolName, targetId, executionSource] of [
-    ['exec_wait', 'p_known', source],
+    ['run_command_wait', 'p_known', source],
     [
-      'code_exec_wait',
+      'run_code_wait',
       'c_known',
       {
         kind: 'CODE',
-        text: `await tools.exec({ command: "${source.text}" });\nawait tools.agent_wait({ agentId: "peer" });`,
+        text: `await tools.run_command({ command: "${source.text}" });\nawait tools.agent_wait({ agentId: "peer" });`,
         truncated: false
       }
     ],
-    ['exec_wait', 'p_unknown', undefined],
-    ['code_exec_wait', 'c_unknown', undefined]
+    ['run_command_wait', 'p_unknown', undefined],
+    ['run_code_wait', 'c_unknown', undefined]
   ] as const) {
     detailSamples.push({
       id: `wait-title-${targetId}`,
@@ -988,7 +991,7 @@ const failure: ConversationItem = {
   status: 'FAILED',
   segmentId: 'segment-b',
   payload: {
-    command: 'exec_wait',
+    command: 'run_command_wait',
     cwd: null,
     outputPreview: '',
     exitCode: null,
@@ -997,7 +1000,7 @@ const failure: ConversationItem = {
       kind: 'EXECUTION',
       execution: {
         kind: 'CONTROL',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         action: 'poll',
         targetId: 'p_fixture',
         source: { kind: 'SHELL', text: 'pnpm test --filter fixture', truncated: false },

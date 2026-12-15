@@ -89,7 +89,7 @@ it.each([
       };
       const a = start('patch');
       const patch = { toolName: 'apply_patch', callId: 'patch-call', input: { input: 'patch' } };
-      const cell = { toolName: 'code_exec', callId: 'cell-call' };
+      const cell = { toolName: 'run_code', callId: 'cell-call' };
       // An earlier Segment of this Turn may not have been paged in by the viewer.
       a.emit({
         type: 'message.completed',
@@ -162,7 +162,7 @@ it.each([
             };
       live.mockClear();
       for (const cached of [false, true]) {
-        const wait = { toolName: 'code_exec_wait', callId: cached ? 'cached' : 'wait' };
+        const wait = { toolName: 'run_code_wait', callId: cached ? 'cached' : 'wait' };
         b.emit({ ...wait, type: 'tool.started', input: { cellId: 'cell' } });
         b.emit({
           ...wait,
@@ -177,7 +177,7 @@ it.each([
       expect(current.items.filter((item) => item.kind === 'command_execution')).toMatchObject(
         ['wait', 'cached'].map((callId) => ({
           id: runConversationItemId(b.run.id, `mar-agent-tool:${callId}`),
-          payload: { toolPresentation: { execution: { toolName: 'code_exec_wait' } } }
+          payload: { toolPresentation: { execution: { toolName: 'run_code_wait' } } }
         }))
       );
       const corrections = live.mock.calls

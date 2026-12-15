@@ -84,7 +84,7 @@ describe('Node web tools model projection', () => {
                 yield {
                   type: 'client_tool.call',
                   callId: 'cell',
-                  name: 'code_exec',
+                  name: 'run_code',
                   inputMode: 'freeform',
                   arguments: `const results = await Promise.all(${JSON.stringify(inputs)}.map(input => tools.web_fetch(input))); for (const result of results) observe.result(result);`
                 };

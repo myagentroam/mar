@@ -145,7 +145,7 @@ function toolEvents(protocol: Protocol, action: ToolAction, index: number): unkn
           type: 'custom_tool_call',
           id: `custom-${index}`,
           call_id: `tool-${index}`,
-          name: 'code_exec',
+          name: 'run_code',
           input: action.source
         }
       },

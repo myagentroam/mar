@@ -1113,7 +1113,7 @@ describe('Responses retry boundaries', () => {
         [
           {
             type: 'response.output_item.added',
-            item: { type: 'custom_tool_call', name: 'code_exec', id: 'cell' }
+            item: { type: 'custom_tool_call', name: 'run_code', id: 'cell' }
           },
           { ...delta, delta: 'const unfinishedCellInput = ' },
           delta,
@@ -1181,7 +1181,7 @@ describe('Responses retry boundaries', () => {
         ? [
             {
               type: 'response.output_item.added',
-              item: { type: 'function_call', name: 'code_exec', id: 'private-id' }
+              item: { type: 'function_call', name: 'run_code', id: 'private-id' }
             },
             ...['private body', ' ', '  ', '   '].map((delta) => ({
               type: 'response.function_call_arguments.delta',
@@ -1269,7 +1269,7 @@ describe('Responses retry boundaries', () => {
             toolInputDeltas: toolInput ? 4 : 0,
             ...(toolInput
               ? {
-                  toolName: 'code_exec',
+                  toolName: 'run_code',
                   blankToolInputDeltas: 3,
                   consecutiveBlankToolInputDeltas: 3,
                   lastNonBlankToolInputIdleMs: 270_000

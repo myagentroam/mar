@@ -106,7 +106,7 @@ Code Mode concurrency uses overlapping tool execution intervals, not JavaScript 
 Heredoc coverage counts calls in cells with native blocks, not shell delimiters or data flow.
 Cell outcomes and tool failures overlap. A successful wait may select a cell that failed
 before the window. Outcomes describe selected cells, not just newly settled cells.
-Background counts track running exec handles and their exec_wait calls, not process leaks.
+Background counts track running run_command handles and their run_command_wait calls, not process leaks.
 Nonzero process exits and model cancellations are not automatically runtime faults.
 Adjacent GC input changes are observations, not isolated savings or a Direct-mode comparison.
 Checkpoint validation is opt-in, retains raw records in memory, and uses the locally built SDK;

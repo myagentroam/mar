@@ -64,7 +64,7 @@ describe('MAR Agent Todo projection', () => {
             yield {
               type: 'client_tool.call',
               callId: `call-${round}`,
-              name: codeMode ? 'code_exec' : 'todo',
+              name: codeMode ? 'run_code' : 'todo',
               arguments: codeMode ? (protocol === 'OPENAI_RESPONSES' ? code : { code }) : input
             };
             yield { type: 'completed', reason: 'tool_use' };

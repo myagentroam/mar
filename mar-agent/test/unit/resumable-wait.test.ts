@@ -46,13 +46,13 @@ describe('resumable wait outcomes', () => {
   it('projects only declared wait outcomes and a steer reason for interrupted waits', () => {
     const base = { cellId: 'cell', status: 'running' };
     expect(
-      structuredToolEventData('code_exec', { ...base, waitOutcome: 'unexpected', reason: 'steer' })
+      structuredToolEventData('run_code', { ...base, waitOutcome: 'unexpected', reason: 'steer' })
     ).not.toHaveProperty('waitOutcome');
     expect(
-      structuredToolEventData('code_exec', { ...base, waitOutcome: 'completion', reason: 'steer' })
+      structuredToolEventData('run_code', { ...base, waitOutcome: 'completion', reason: 'steer' })
     ).not.toHaveProperty('reason');
     expect(
-      structuredToolEventData('code_exec', { ...base, waitOutcome: 'interrupted', reason: 'steer' })
+      structuredToolEventData('run_code', { ...base, waitOutcome: 'interrupted', reason: 'steer' })
     ).toMatchObject({ waitOutcome: 'interrupted', reason: 'steer' });
   });
 

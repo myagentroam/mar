@@ -125,10 +125,12 @@ describe('local workspace tools', () => {
       'tool_search',
       'read',
       'view_image',
-      'exec',
-      'exec_wait',
-      'code_exec',
-      'code_exec_wait',
+      'audio_read',
+      'video_read',
+      'run_command',
+      'run_command_wait',
+      'run_code',
+      'run_code_wait',
       'apply_patch',
       'question',
       'todo',
@@ -138,13 +140,22 @@ describe('local workspace tools', () => {
     expect([...AGENT_TOOL_HANDLERS.keys()]).toEqual([
       'skill_load',
       'sleep',
+      'audio_read',
+      'video_read',
       'tool_search',
       'todo',
       'thought',
       'question'
     ]);
     expect(names.some((name) => name.startsWith('agent_'))).toBe(false);
-    for (const name of ['todo_read', 'todo_write']) {
+    for (const name of [
+      'todo_read',
+      'todo_write',
+      'code_exec',
+      'code_exec_wait',
+      'exec',
+      'exec_wait'
+    ]) {
       expect(names).not.toContain(name);
       expect(AGENT_TOOL_HANDLERS.has(name)).toBe(false);
     }
@@ -1839,7 +1850,7 @@ describe('local workspace tools', () => {
     const startedAt = Date.now();
     const execution = host.executeTool(
       {
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${process.execPath} -e "setTimeout(() => {}, 30000)"`,
           yieldMs: 10_000,
@@ -1863,7 +1874,7 @@ describe('local workspace tools', () => {
     });
     await host.executeTool(
       {
-        name: 'exec_wait',
+        name: 'run_command_wait',
         arguments: {
           action: 'cancel',
           processId: resources.processes[0]!.processId
@@ -1940,7 +1951,7 @@ describe('local workspace tools', () => {
     const host = new LocalAgentHost({ homeDirectory: join(root, 'home'), workspace: root });
     const started = await host.executeTool(
       {
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${process.execPath} -e "setTimeout(() => {}, 30000)"`,
           yieldMs: 10,
@@ -1959,7 +1970,7 @@ describe('local workspace tools', () => {
     const controller = new AbortController();
     const startedAt = Date.now();
     const polling = host.executeTool(
-      { name: 'exec_wait', arguments: { action: 'poll', processId, yieldMs: 1_000 } },
+      { name: 'run_command_wait', arguments: { action: 'poll', processId, yieldMs: 1_000 } },
       {
         mode: 'run',
         signal: controller.signal,
@@ -1980,7 +1991,7 @@ describe('local workspace tools', () => {
     });
     await expect(
       host.executeTool(
-        { name: 'exec_wait', arguments: { action: 'poll', processId } },
+        { name: 'run_command_wait', arguments: { action: 'poll', processId } },
         {
           mode: 'run',
           signal: new AbortController().signal,
@@ -1990,7 +2001,7 @@ describe('local workspace tools', () => {
       )
     ).rejects.toMatchObject({ code: 'MAR_AGENT_PROCESS_NOT_FOUND' });
     await host.executeTool(
-      { name: 'exec_wait', arguments: { action: 'cancel', processId } },
+      { name: 'run_command_wait', arguments: { action: 'cancel', processId } },
       {
         mode: 'run',
         signal: new AbortController().signal,
@@ -2066,7 +2077,7 @@ describe('local workspace tools', () => {
 
     await expect(
       host.executeTool(
-        { name: 'exec', arguments: { command: 'ignored' } },
+        { name: 'run_command', arguments: { command: 'ignored' } },
         {
           mode: 'run',
           signal: controller.signal,
@@ -2100,7 +2111,7 @@ describe('local workspace tools', () => {
     await expect(
       host.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: {
             command: `${JSON.stringify(process.execPath)} -e "process.stdout.write(process.env.MAR_EXECUTOR_TEST ?? '')"`,
             yieldMs: 1_000
@@ -2135,7 +2146,7 @@ describe('local workspace tools', () => {
     await expect(
       rejecting.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: { command: `echo fallback > ${JSON.stringify(marker)}` }
         },
         {

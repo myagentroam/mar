@@ -263,8 +263,8 @@ describe('tool call scheduler', () => {
     const started: string[] = [];
     const result = scheduleToolCallBatch(
       [
-        { callId: 'exec-1', name: 'exec' },
-        { callId: 'exec-2', name: 'exec' }
+        { callId: 'exec-1', name: 'run_command' },
+        { callId: 'exec-2', name: 'run_command' }
       ],
       [execToolDefinition],
       async (call) => {
@@ -325,14 +325,14 @@ describe('tool call scheduler', () => {
       'skill_load',
       'read',
       'view_image',
-      'exec',
-      'exec_wait',
-      'code_exec_wait',
+      'run_command',
+      'run_command_wait',
+      'run_code_wait',
       'apply_patch',
       'question',
       'sleep',
       'tool_search',
-      'code_exec'
+      'run_code'
     ])
       expect(safety.get(name), name).toBe('safe');
   });

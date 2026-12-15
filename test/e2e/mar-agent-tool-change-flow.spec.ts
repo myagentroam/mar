@@ -77,23 +77,23 @@ test('real Server and Node resume captured Auto calls after online approval and 
     try {
       const body = JSON.parse(await readRequest(request));
       const tools = body.tools ?? [];
-      const code = tools.find((entry: { name: string }) => entry.name === 'code_exec');
+      const code = tools.find((entry: { name: string }) => entry.name === 'run_code');
       if (!code || awaitingResult) {
         awaitingResult = false;
         sendText(response, randomUUID(), 'Change completed.');
         return;
       }
+      expect(code.input_schema.properties.code).toMatchObject({ type: 'string' });
+      expect(code.input_schema.required).toContain('code');
+      expect(code.input_schema.properties).not.toHaveProperty('command');
       if (askFirst) {
         askFirst = false;
-        const key = Object.keys(code.input_schema.properties).find(
-          (name) => name !== 'permission'
-        )!;
         sendTools(response, randomUUID(), [
           {
             id: 'outer-ask',
-            name: 'code_exec',
+            name: 'run_code',
             input: {
-              [key]: 'await tools.exec({command:"touch rejected.txt"});',
+              code: 'await tools.run_command({command:"touch rejected.txt"});',
               permission: { action: 'ask', reason: 'Confirm this Code Mode call.' }
             }
           }
@@ -104,13 +104,12 @@ test('real Server and Node resume captured Auto calls after online approval and 
         after = phase++ === 0 ? 'B' : 'C';
       const patch = `*** Begin Patch\n*** Update File: file.txt\n@@\n-${before}\n+${after}\n*** End Patch`;
       awaitingResult = true;
-      const key = Object.keys(code.input_schema.properties)[0]!;
       sendTools(response, randomUUID(), [
         {
           id: `change-${phase}`,
-          name: 'code_exec',
+          name: 'run_code',
           input: {
-            [key]: `await tools.apply_patch({input:${JSON.stringify(patch)}});`,
+            code: `await tools.apply_patch({input:${JSON.stringify(patch)}});`,
             ...(phase === 1
               ? { permission: { action: 'ask', reason: 'Confirm this captured change.' } }
               : {})

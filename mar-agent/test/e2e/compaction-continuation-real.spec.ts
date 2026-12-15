@@ -148,13 +148,14 @@ describe.runIf(enabled)('compaction real development continuation', () => {
     expect(patchIndex).toBeGreaterThanOrEqual(0);
     const prePatchExecCalls = capture.toolCalls
       .slice(0, patchIndex)
-      .filter((call) => call.name === 'exec')
+      .filter((call) => call.name === 'run_command')
       .map((call) => JSON.stringify(call.arguments));
     expect(
       capture.toolCalls
         .slice(patchIndex + 1)
         .some(
-          (call) => call.name === 'exec' && JSON.stringify(call.arguments).includes('node --test')
+          (call) =>
+            call.name === 'run_command' && JSON.stringify(call.arguments).includes('node --test')
         )
     ).toBe(true);
 
@@ -349,7 +350,7 @@ async function seedDevelopmentState(store: JsonlSessionStore, sessionId: string)
     type: 'turn.user',
     payload: {
       prompt: [
-        'Current objective: fix inaccurate truncation diagnostics for large exec output with the smallest compatible change.',
+        'Current objective: fix inaccurate truncation diagnostics for large run_command output with the smallest compatible change.',
         'Only src/token-budget.js and src/agent-output.js may change. Preserve public APIs and existing truncation behavior.',
         'Do not add dependencies, commit, push, or use external services.'
       ].join('\n')

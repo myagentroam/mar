@@ -105,7 +105,7 @@ const cellContext = {
   }
 };
 async function cell(code, expected, input = cellContext, expectedCalls) {
-  const output = await host.executeTool({ name: 'code_exec', arguments: code }, input);
+  const output = await host.executeTool({ name: 'run_code', arguments: code }, input);
   if (typeof expected === 'function') expected(output);
   else assert.equal(output.observations?.at(-1)?.value, String(expected));
   if (expectedCalls !== undefined) assert.equal(output.data.toolCalls, expectedCalls);

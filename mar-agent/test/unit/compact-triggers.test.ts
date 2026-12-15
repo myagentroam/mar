@@ -200,7 +200,7 @@ describe('Compact triggers', () => {
               {
                 type: 'client_tool.call',
                 callId: 'code',
-                name: mode === 'direct' ? 'smart_compact' : 'code_exec',
+                name: mode === 'direct' ? 'smart_compact' : 'run_code',
                 arguments:
                   mode === 'direct'
                     ? {}

@@ -2,14 +2,9 @@
 export function codeInputSource(input: unknown): string | undefined {
   if (typeof input === 'string') return input;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
-  const keys = Object.keys(input);
-  if (keys.length !== 1) return;
-  const key = keys[0];
-  // Some models send code_exec.command instead of code_exec.code.
-  // The alias still carries JavaScript and is not part of the advertised schema.
-  if (key !== 'code' && key !== 'command') return;
-  const source = (input as Record<string, unknown>)[key];
-  return typeof source === 'string' ? source : undefined;
+  if (Object.keys(input).length !== 1 || !Object.hasOwn(input, 'code')) return;
+  const { code } = input as Record<string, unknown>;
+  return typeof code === 'string' ? code : undefined;
 }
 
 /** Auto records permission alongside the source before stripping it for execution. */

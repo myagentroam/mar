@@ -73,7 +73,7 @@ function toolResponseEvents(
   } = {
     responseId: 'response-tool',
     itemId: 'function-call-1',
-    name: 'exec',
+    name: 'run_command',
     arguments: { command: 'pwd', yieldMs: 1_000, timeoutMs: 10_000 }
   }
 ) {
@@ -246,7 +246,7 @@ async function expectWebSocketContinuationFallback(input: {
     type: 'function_call',
     id: 'function-call-1',
     call_id: 'exec-1',
-    name: 'exec',
+    name: 'run_command',
     arguments: JSON.stringify({ command: 'pwd', yieldMs: 1_000, timeoutMs: 10_000 })
   };
 
@@ -277,7 +277,7 @@ async function expectWebSocketContinuationFallback(input: {
             {
               role: 'tool_call',
               callId: 'exec-1',
-              name: 'exec',
+              name: 'run_command',
               arguments: JSON.parse(callItem.arguments),
               content: ''
             },
@@ -779,7 +779,7 @@ describe('MAR Agent runtime credentials', () => {
       type: 'function_call',
       id: 'function-call-1',
       call_id: 'exec-1',
-      name: 'exec',
+      name: 'run_command',
       arguments: JSON.stringify({ command: 'pwd', yieldMs: 1_000, timeoutMs: 10_000 })
     };
 
@@ -810,7 +810,7 @@ describe('MAR Agent runtime credentials', () => {
               {
                 role: 'tool_call',
                 callId: 'exec-1',
-                name: 'exec',
+                name: 'run_command',
                 arguments: { command: 'pwd', yieldMs: 1_000, timeoutMs: 10_000 },
                 content: ''
               },

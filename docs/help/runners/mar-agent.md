@@ -146,7 +146,7 @@ Auto 由当前模型判断。普通工程操作直接继续；用户已经明确
 
 会话内的 `thought`、`todo`、`sleep`、`skill_load` 和 `tool_search` 不向模型展示 Auto 的 `permission` 字段。搜索发现的 MCP 工具仍按普通工具处理。
 
-Code Mode 由模型优先在外层 `code_exec` 整体声明 ask/deny。内部 deny 只拒绝该次工具调用，在结果 `data` 中返回 `error: MAR_AGENT_PERMISSION_DENIED` 和简短 `message`，不抛出 JS 异常或结束整段代码；后续依赖步骤应先检查返回结果。该工具仍记录为失败，其他异常保持原有处理方式。
+Code Mode 由模型优先在外层 `run_code` 整体声明 ask/deny。内部 deny 只拒绝该次工具调用，在结果 `data` 中返回 `error: MAR_AGENT_PERMISSION_DENIED` 和简短 `message`，不抛出 JS 异常或结束整段代码；后续依赖步骤应先检查返回结果。该工具仍记录为失败，其他异常保持原有处理方式。
 
 需要确认时，工作台会显示审批卡，其中包含操作原因、命令或代码、工作目录和到期时间。点击允许后才会执行；每个请求分别确认。10 分钟内未决定则请求过期且不会执行；拒绝、过期和模型拒绝只影响该次调用，不会自动重试或绕过用户拒绝。已取消、决定或过期的请求不能再执行。目标模式与自动化沿用节点现有策略。独立 SDK/CLI 没有在线审批入口时会停止，后续新指令不会重放旧调用。
 
@@ -162,7 +162,7 @@ Agent 会按需加载技能，通常不必在提示中指定名称。同名时�
 
 ### 命令执行环境
 
-如果同一条命令在你的终端能运行，在 Agent 中却找不到，请先检查**节点服务账号**的环境。`exec` 默认在每条命令启动时读取该账号的登录配置，而不是浏览器用户的配置。托管对话只能读取隔离环境中的文件。
+如果同一条命令在你的终端能运行，在 Agent 中却找不到，请先检查**节点服务账号**的环境。`run_command` 默认在每条命令启动时读取该账号的登录配置，而不是浏览器用户的配置。托管对话只能读取隔离环境中的文件。
 
 Bash 按顺序读取 `~/.bash_profile`、`~/.bash_login`、`~/.profile` 中第一个可读文件。`BASH_ENV` 未设置或为空时还会加载可读的 `~/.bashrc`。PowerShell 默认加载自己的启动配置。
 
@@ -338,17 +338,17 @@ ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单
 
 ## Code Mode 工具编排
 
-JSON 工具调用中，`code_exec` 使用 `code` 传入 JavaScript 源码，例如 `{"code":"observe.text(1);"}`；`apply_patch` 使用 `input` 传入完整 Patch 文本，`tools.apply_patch({ input: patchText })` 也采用同一字段，新调用不再接受 `patch` 字段。工具以 freeform 形式提供时，直接发送正文，不添加 JSON 包装。字段缺失或类型错误会指出缺失字段或预期与实际类型，不回显参数值。历史回放保留已完成工具调用的原始参数，不会再次执行这些调用。
+JSON 工具调用中，`run_code` 使用 `code` 传入 JavaScript 源码，例如 `{"code":"observe.text(1);"}`；`apply_patch` 使用 `input` 传入完整 Patch 文本，`tools.apply_patch({ input: patchText })` 也采用同一字段，新调用不再接受 `patch` 字段。工具以 freeform 形式提供时，直接发送正文，不添加 JSON 包装。字段缺失或类型错误会指出缺失字段或预期与实际类型，不回显参数值。历史回放保留已完成工具调用的原始参数，不会再次执行这些调用。
 
 六个 Agent 协作工具均支持直接调用和 Code Mode 内的 programmatic 调用。启用 Code Mode Only 后，它们通过 cell 使用，不额外保留双入口展示；子 Agent 自身按所选模型的配置使用 Code Mode。
 
-**Code Mode** 默认关闭。管理员可在模型配置中开启；当前运行环境也必须支持。主 Agent 和子 Agent 分别使用所选模型的设置。开启后默认启用 **Code Mode Only**：可编排的工具通过 `code_exec` 调用；仅支持直接调用的工具仍使用原入口。关闭 Code Mode 会恢复直接调用。此模式只改变调用入口，不扩大权限；既有授权、工具权限和节点安全限制仍然生效。更改从下一次执行开始生效。
+**Code Mode** 默认关闭。管理员可在模型配置中开启；当前运行环境也必须支持。主 Agent 和子 Agent 分别使用所选模型的设置。开启后默认启用 **Code Mode Only**：可编排的工具通过 `run_code` 调用；仅支持直接调用的工具仍使用原入口。关闭 Code Mode 会恢复直接调用。此模式只改变调用入口，不扩大权限；既有授权、工具权限和节点安全限制仍然生效。更改从下一次执行开始生效。
 
-在 Code Mode 中，通过 `tools.exec` 启动命令；用返回的 `processId` 调用 `tools.exec_wait` 等待或控制进程。用 `cellId` 调用 `code_exec_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。
+在 Code Mode 中，通过 `tools.run_command` 启动命令；用返回的 `processId` 调用 `tools.run_command_wait` 等待或控制进程。用 `cellId` 调用 `run_code_wait` 等待或取消 cell。不要混用两类 ID。等待同一进程的新 `poll` 会接管旧等待；旧等待返回 `waitOutcome: interrupted`、`reason: superseded`，但不会停止进程。
 
 开启 Code Mode 时，在 cell 中用 `tools.apply_patch({ input: patchText })` 提交补丁；关闭时直接调用 `apply_patch`。
 
-要把多行命令、脚本或补丁原样传给工具，可以在 `code_exec` 中把 Heredoc 原文块当作字符串使用。可以赋给变量、直接传给函数，也可以像下面这样用作对象的属性值。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
+要把多行命令、脚本或补丁原样传给工具，可以在 `run_code` 中把 Heredoc 原文块当作字符串使用。可以赋给变量、直接传给函数，也可以像下面这样用作对象的属性值。如果使用 `// @options:`，请把它和选项 JSON 一起写在首行。下面的例子会原样显示反引号和 `${hint}`，并保留末尾换行：
 
 ```text
 const args = { message: <<'HDOC_TEXT'
@@ -360,7 +360,7 @@ observe.text(args.message);
 
 结束标签（这里是 `HDOC_TEXT`）必须顶格写。建议让它独占一行，不加尾随空格。也可以在标签后直接续写代码，例如 `HDOC_TEXT.trim()` 或 `HDOC_TEXT;`。同一块内，独占一行的结束标签优先。后一个块复用同名标签时，它的独立结束行不会覆盖前一个块的同行写法。若正文中也有类似 `HDOC_TEXT;` 或行末的 `<<'HDOC_TEXT'`，请换一个标签，以免正文被当作代码执行。如果下一条语句以 `(` 或 `[` 开头，请在它前面加 `;`，以免 JavaScript 把它当作上一条表达式的延续。
 
-复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。原文块本身不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
+复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。原文块本身不会执行命令；把文本传给 `tools.run_command` 后，命令解释器仍会按自己的规则解析它。
 
 同一会话的 cell 可以通过 `state` 共享数据和函数。例如，先写入 `state.n = 2` 和 `state.add = x => x + state.n`。在另一条 cell 中执行 `observe.text(state.add(3))`，会看到 `5`。嵌套对象和数组也能直接修改，例如先执行 `state.debug = { rows: [] }`，再执行 `state.debug.rows.push(1)`。
 
@@ -374,15 +374,15 @@ cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、�
 
 把工具返回的对象或捕获的工具错误直接传给 `observe.result()`，模型看到的是原始输出。若只想展示修改后的字段，用 `observe.text(result.content)` 等方式单独传入该字段。
 
-`code_exec`、`code_exec_wait`、`question` 和仅限直接调用的工具不能在 cell 内调用。使用 `tools.tool_search` 查找延迟加载的工具；找到的工具从下一次模型请求起可用。每个 cell 的输入和文本输出各限 1 MiB，最多调用 128 次工具；同步 JavaScript 最多运行 120 秒，异步等待不占用该时限。取消、超时或输出超限可能发生在部分操作已完成之后；失败不会回滚已完成的更改。Code Mode 不会把有写入权限的工具变成只读，也不替代节点和操作系统的权限控制。
+`run_code`、`run_code_wait`、`question` 和仅限直接调用的工具不能在 cell 内调用。使用 `tools.tool_search` 查找延迟加载的工具；找到的工具从下一次模型请求起可用。每个 cell 的输入和文本输出各限 1 MiB，最多调用 128 次工具；同步 JavaScript 最多运行 120 秒，异步等待不占用该时限。取消、超时或输出超限可能发生在部分操作已完成之后；失败不会回滚已完成的更改。Code Mode 不会把有写入权限的工具变成只读，也不替代节点和操作系统的权限控制。
 
-后台命令返回 `processId` 后，用 `exec_wait` 获取输出。首次等待和后续轮询均默认 30 秒，最长 600 秒；低于 10000 毫秒（包括 0）的 `yieldMs` 按 10 秒处理。等待到期或被打断不会终止进程，也不会延长进程自身的超时。若状态仍为 `running`，用同一 ID 继续轮询，无需重新执行命令。
+后台命令返回 `processId` 后，用 `run_command_wait` 获取输出。首次等待和后续轮询均默认 30 秒，最长 600 秒；低于 10000 毫秒（包括 0）的 `yieldMs` 按 10 秒处理。等待到期或被打断不会终止进程，也不会延长进程自身的超时。若状态仍为 `running`，用同一 ID 继续轮询，无需重新执行命令。
 
 用 `action: "write"` 发送输入。`action: "cancel"` 会终止运行中的进程；若进程已经结束，该操作会清除缓存的结果。尽快领取需要保留的终态输出，较早结果可能被清理。
 
-启动或查询 cell 时，`yieldMs` 默认 30000 毫秒。设为 0 可立即查看当前状态。非零等待至少按 10 秒计算，再为内部工具返回结果预留 1 秒，合计最长 600 秒。若调用 `cell.yield_control()`，当前等待会结束，但代码继续运行；使用返回的 `cellId` 调用 `code_exec_wait` 查看进度或结果，传 `action: "cancel"` 才会取消 cell。结束一次执行不会自动取消已登记的 cell；会话资源回收、超时或节点关闭会终止它，重启会话后无法恢复代码。旧 cell 在原执行结束后不能再发起新的协作或审批请求。
+启动或查询 cell 时，`yieldMs` 默认 30000 毫秒。设为 0 可立即查看当前状态。非零等待至少按 10 秒计算，再为内部工具返回结果预留 1 秒，合计最长 600 秒。若调用 `cell.yield_control()`，当前等待会结束，但代码继续运行；使用返回的 `cellId` 调用 `run_code_wait` 查看进度或结果，传 `action: "cancel"` 才会取消 cell。结束一次执行不会自动取消已登记的 cell；会话资源回收、超时或节点关闭会终止它，重启会话后无法恢复代码。旧 cell 在原执行结束后不能再发起新的协作或审批请求。
 
-始终完整复制工具返回的 ID：`cellId` 以 `c_` 开头，使用 `code_exec_wait`；`processId` 以 `p_` 开头，使用 `exec_wait`。ID 类型不匹配时会返回 `MAR_AGENT_RESOURCE_HANDLE_TYPE_MISMATCH`，不会自动改用另一工具。等待输出或看到命令卡不代表后台进程或 cell 已完成；取消等待也不等于取消进程。
+始终完整复制工具返回的 ID：`cellId` 以 `c_` 开头，使用 `run_code_wait`；`processId` 以 `p_` 开头，使用 `run_command_wait`。ID 类型不匹配时会返回 `MAR_AGENT_RESOURCE_HANDLE_TYPE_MISMATCH`，不会自动改用另一工具。等待输出或看到命令卡不代表后台进程或 cell 已完成；取消等待也不等于取消进程。
 
 ## 本地 SDK 与 CLI
 

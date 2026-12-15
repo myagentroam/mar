@@ -64,7 +64,7 @@ describe('Core Extension with the existing application MCP Client', () => {
               }
               if (index === 1) {
                 return codeMode
-                  ? modelCall('code_exec', {
+                  ? modelCall('run_code', {
                       code: `observe.text(await tools.${name}({value: "REAL_MCP_TRANSPORT"}));`
                     })
                   : modelCall(name, { value: 'REAL_MCP_TRANSPORT' });
@@ -152,7 +152,7 @@ describe('Core Extension with the existing application MCP Client', () => {
             }
             if (index === 2)
               return codeMode
-                ? modelCall('code_exec', {
+                ? modelCall('run_code', {
                     code: `observe.result(await tools.${name}({value:"WRAPPED_MCP_SOURCE"}));`
                   })
                 : modelCall(name, { value: 'WRAPPED_MCP_SOURCE' });
@@ -261,7 +261,7 @@ describe('Core Extension with the existing application MCP Client', () => {
           (_request, index) =>
             index === 0
               ? codeMode
-                ? modelCall('code_exec', { code: 'observe.result(await tools.proxy({}));' })
+                ? modelCall('run_code', { code: 'observe.result(await tools.proxy({}));' })
                 : modelCall('proxy', {})
               : answer(),
           codeMode,

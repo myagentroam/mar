@@ -80,7 +80,7 @@ type CodeModeOutputCall = {
   readonly parentCallId: string;
   readonly executionId: string;
   readonly turnId?: string;
-  readonly toolName: 'exec' | 'exec_wait';
+  readonly toolName: 'run_command' | 'run_command_wait';
   readonly input: unknown;
 };
 
@@ -329,7 +329,7 @@ export class MarAgentConversationNormalizer {
           ? withPermissionStop([], permissionStopForToolEvent(event))
           : [];
       if (event.parentCallId !== undefined) {
-        if (event.toolName === 'exec' || event.toolName === 'exec_wait') {
+        if (event.toolName === 'run_command' || event.toolName === 'run_command_wait') {
           if (event.type === 'tool.started') this.#trackCodeModeOutputCall(event);
           else this.#finishCodeModeOutputCall(event.callId, event.parentCallId);
           return [];
@@ -356,7 +356,7 @@ export class MarAgentConversationNormalizer {
         const changes = patchChanges(event.data, event.resultExtensions);
         if (state?.structured || changes !== undefined) {
           // A retained cell can outlive the event stream. Only a projected terminal result
-          // supersedes the same call in a later code_exec_wait snapshot.
+          // supersedes the same call in a later run_code_wait snapshot.
           if (event.parentCallId !== undefined) this.#codeModeSourceCallIds.add(event.callId);
           const id = state?.itemId ?? itemId('tool', event.callId);
           const status = event.type === 'tool.completed' ? 'COMPLETED' : 'FAILED';
@@ -381,9 +381,9 @@ export class MarAgentConversationNormalizer {
         return [];
       let data: unknown;
       if (
-        event.toolName === 'exec_wait' ||
-        event.toolName === 'code_exec_wait' ||
-        (event.toolName === 'exec' && state.commandOrigin === undefined)
+        event.toolName === 'run_command_wait' ||
+        event.toolName === 'run_code_wait' ||
+        (event.toolName === 'run_command' && state.commandOrigin === undefined)
       ) {
         const source = executionSource(record(event.data)?.executionSource).source;
         if (!source) return [];
@@ -485,11 +485,11 @@ export class MarAgentConversationNormalizer {
     this.#clearRetainedCodeModeCellsForOtherExecutions(event.executionId);
     this.#codeModeOutputCalls.delete(event.callId);
     this.#clearCodeModeOutputSnapshots(event.callId);
-    if (event.toolName === 'exec' || event.toolName === 'exec_wait') {
+    if (event.toolName === 'run_command' || event.toolName === 'run_command_wait') {
       const input = record(event.input) ?? {};
       const action =
         input.action ??
-        (event.toolName === 'exec_wait'
+        (event.toolName === 'run_command_wait'
           ? 'poll'
           : typeof input.command === 'string'
             ? 'start'
@@ -546,7 +546,7 @@ export class MarAgentConversationNormalizer {
       ...(subagentTitle === undefined ? {} : { subagentTitle }),
       ...(subagentDetails === undefined ? {} : { subagentDetails })
     });
-    if (event.toolName === 'code_exec_wait') this.#trackCodeModeWait(event);
+    if (event.toolName === 'run_code_wait') this.#trackCodeModeWait(event);
     if (event.toolName === 'apply_patch' && 'input' in event)
       return [fileChangeItem(ownItemId, 'IN_PROGRESS', [])];
     return [
@@ -590,7 +590,10 @@ export class MarAgentConversationNormalizer {
       ...(event.outputTruncation ? { outputTruncation: event.outputTruncation } : {})
     };
 
-    if (parentCallId !== undefined && (toolName === 'exec' || toolName === 'exec_wait'))
+    if (
+      parentCallId !== undefined &&
+      (toolName === 'run_command' || toolName === 'run_command_wait')
+    )
       return this.#codeModeToolOutput(
         callId,
         parentCallId,
@@ -614,7 +617,7 @@ export class MarAgentConversationNormalizer {
     if (typeof input?.processId === 'string' && input.processId !== output.processId) return [];
 
     if (state.commandOrigin === undefined) {
-      if (toolName !== 'exec_wait' && toolName !== 'code_exec_wait') return [];
+      if (toolName !== 'run_command_wait' && toolName !== 'run_code_wait') return [];
       return [
         genericToolItem(
           state.itemId,
@@ -746,7 +749,7 @@ export class MarAgentConversationNormalizer {
   #codeModeToolOutput(
     callId: string,
     parentCallId: string,
-    toolName: 'exec' | 'exec_wait',
+    toolName: 'run_command' | 'run_command_wait',
     executionId: string,
     turnId: string | undefined,
     processId: string,
@@ -756,7 +759,7 @@ export class MarAgentConversationNormalizer {
     const child = this.#codeModeOutputCalls.get(callId);
     if (
       parent === undefined ||
-      (parent.toolName !== 'code_exec' && parent.toolName !== 'code_exec_wait') ||
+      (parent.toolName !== 'run_code' && parent.toolName !== 'run_code_wait') ||
       parent.executionId !== executionId ||
       (parent.turnId !== undefined && turnId !== undefined && parent.turnId !== turnId) ||
       child === undefined ||
@@ -837,7 +840,10 @@ export class MarAgentConversationNormalizer {
 
   #trackCodeModeOutputCall(event: Extract<AgentEvent, { type: 'tool.started' }>): void {
     const parentCallId = event.parentCallId;
-    if (parentCallId === undefined || (event.toolName !== 'exec' && event.toolName !== 'exec_wait'))
+    if (
+      parentCallId === undefined ||
+      (event.toolName !== 'run_command' && event.toolName !== 'run_command_wait')
+    )
       return;
     const parent = this.#tools.get(parentCallId);
     const retainedCell = this.#runningCodeModeCells.get(parentCallId);
@@ -845,7 +851,7 @@ export class MarAgentConversationNormalizer {
       parent !== undefined && !parent.active && retainedCell?.executionId === event.executionId;
     if (
       parent === undefined ||
-      (parent.toolName !== 'code_exec' && parent.toolName !== 'code_exec_wait') ||
+      (parent.toolName !== 'run_code' && parent.toolName !== 'run_code_wait') ||
       parent.executionId !== event.executionId ||
       (parent.turnId !== undefined && event.turnId !== undefined && parent.turnId !== event.turnId)
     )
@@ -901,7 +907,7 @@ export class MarAgentConversationNormalizer {
       const input = record(state?.input);
       if (
         state?.active === true &&
-        state.toolName === 'code_exec_wait' &&
+        state.toolName === 'run_code_wait' &&
         state.executionId === cell.executionId &&
         input?.cellId === cell.cellId
       )
@@ -919,10 +925,10 @@ export class MarAgentConversationNormalizer {
     const cellId = typeof data?.cellId === 'string' ? data.cellId : undefined;
     const status = data?.status;
 
-    if (state?.toolName === 'code_exec') {
+    if (state?.toolName === 'run_code') {
       if (
         event.type === 'tool.completed' &&
-        event.toolName === 'code_exec' &&
+        event.toolName === 'run_code' &&
         status === 'running' &&
         cellId !== undefined &&
         cellId.length > 0
@@ -937,7 +943,7 @@ export class MarAgentConversationNormalizer {
       return;
     }
 
-    if (state?.toolName === 'code_exec_wait') {
+    if (state?.toolName === 'run_code_wait') {
       const inputCellId = record(state.input)?.cellId;
       if (typeof inputCellId === 'string') this.#removeCodeModeWaiter(inputCellId, event.callId);
       if (
@@ -1015,7 +1021,7 @@ export class MarAgentConversationNormalizer {
 
   #toolCompleted(event: Extract<AgentEvent, { type: 'tool.completed' }>) {
     const state = this.#tools.get(event.callId);
-    if (event.toolName === 'exec' && state?.commandOrigin !== undefined) {
+    if (event.toolName === 'run_command' && state?.commandOrigin !== undefined) {
       const command = this.#commands.get(state.commandOrigin);
       const result = execResult(event.data, event.summary, event.outputTruncation !== undefined);
       if (command !== undefined && result !== undefined) {
@@ -1082,7 +1088,7 @@ export class MarAgentConversationNormalizer {
 
   #toolFailed(event: Extract<AgentEvent, { type: 'tool.failed' }>) {
     const state = this.#tools.get(event.callId);
-    if (event.toolName === 'exec' && state?.commandOrigin !== undefined) {
+    if (event.toolName === 'run_command' && state?.commandOrigin !== undefined) {
       const command = this.#commands.get(state.commandOrigin);
       if (command !== undefined) {
         const error = {
@@ -1234,7 +1240,7 @@ function withPermissionStop(
 function codeModeToolResults(event: AgentEvent): CodeModeToolResult[] {
   if (
     (event.type !== 'tool.completed' && event.type !== 'tool.failed') ||
-    (event.toolName !== 'code_exec' && event.toolName !== 'code_exec_wait')
+    (event.toolName !== 'run_code' && event.toolName !== 'run_code_wait')
   )
     return [];
   const data = record(record(event)?.data);
@@ -1507,7 +1513,7 @@ function codeObservationOutput(
       const source = record(observation?.source);
       if (observation?.type !== 'tool_result') continue;
       if (
-        (source?.toolName === 'exec' || source?.toolName === 'exec_wait') &&
+        (source?.toolName === 'run_command' || source?.toolName === 'run_command_wait') &&
         streams(record(result?.data))
       )
         continue;
@@ -1531,7 +1537,11 @@ function codeExecutionError(
 }
 
 function mergeToolPresentationData(toolName: string, previous: unknown, current: unknown): unknown {
-  if (toolName === 'exec_wait' || toolName === 'code_exec_wait' || toolName === 'exec') {
+  if (
+    toolName === 'run_command_wait' ||
+    toolName === 'run_code_wait' ||
+    toolName === 'run_command'
+  ) {
     const source =
       executionSource(record(current)?.executionSource).source ??
       executionSource(record(previous)?.executionSource).source;
@@ -1594,7 +1604,7 @@ function genericToolItem(
   inputTruncated = false,
   summaryTruncated = false
 ): MarAgentNormalizedItem {
-  if (toolName === 'code_exec') {
+  if (toolName === 'run_code') {
     const code = typeof input === 'string' ? input : record(input)?.code;
     const resultData = record(output);
     // Older starts may contain only {}. Use only this call's SDK-provided code.
@@ -1656,7 +1666,7 @@ function genericToolItem(
     }
     return item;
   }
-  if (toolName === 'code_exec_wait' || toolName === 'exec_wait') {
+  if (toolName === 'run_code_wait' || toolName === 'run_command_wait') {
     const inputRecord = record(input);
     const resultData = record(output);
     const display = execDisplayOutput(resultData?.displayOutput);
@@ -1669,8 +1679,8 @@ function genericToolItem(
         : [])
     ];
     const codeOutput =
-      toolName === 'code_exec_wait' ? codeObservationOutput(resultData, null) : undefined;
-    const resultError = toolName === 'code_exec_wait' ? codeExecutionError(resultData) : undefined;
+      toolName === 'run_code_wait' ? codeObservationOutput(resultData, null) : undefined;
+    const resultError = toolName === 'run_code_wait' ? codeExecutionError(resultData) : undefined;
     const action = typeof inputRecord?.action === 'string' ? inputRecord.action : 'poll';
     const inputSummary = compactRunnerValue(input, 10_000);
     const item = commandItem(
@@ -1683,7 +1693,7 @@ function genericToolItem(
         truncated: truncated || inputSummary.truncated
       },
       status,
-      toolName === 'code_exec_wait' ? 'Code execution wait' : 'Command wait',
+      toolName === 'run_code_wait' ? 'Code execution wait' : 'Command wait',
       {
         kind: 'CONTROL',
         toolName,
@@ -2005,7 +2015,7 @@ function commandItem(
   status: MarAgentNormalizedItem['status'],
   title?: string,
   execution?: ExecutionPresentation['execution'],
-  toolName = 'exec'
+  toolName = 'run_command'
 ): MarAgentNormalizedItem {
   const display = command.displayOutput;
   const detail = execution ?? {

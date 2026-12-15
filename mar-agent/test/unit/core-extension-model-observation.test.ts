@@ -28,7 +28,7 @@ describe('Core normalized model fact observation', () => {
           }
         ],
         (_request, index) =>
-          index === 0 ? call('code_exec', { code: "observe.text('captured output');" }) : answer(),
+          index === 0 ? call('run_code', { code: "observe.text('captured output');" }) : answer(),
         true,
         false,
         {},

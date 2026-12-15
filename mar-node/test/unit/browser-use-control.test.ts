@@ -64,7 +64,7 @@ it('publishes a model-compatible shared tool for access and tab selection, not p
   expect(hostPaths.join(delimiter)).toBe(commandPath);
   expect(extensions.skills?.[0]).toMatchObject({
     name: 'mar-browser-use',
-    requiredTools: ['exec', 'mar_browser']
+    requiredTools: ['run_command', 'mar_browser']
   });
   expect(definition).toMatchObject({
     name: 'mar_browser',
@@ -114,7 +114,7 @@ it('exposes mar_browser and its skill through the execution Host only while boun
     const { skills, tools } = await host.listExecutionExtensions(context);
     expect(tools?.map(({ name }) => name)).toContain('mar_browser');
     expect(skills?.find(({ name }) => name === 'mar-browser-use')?.requiredTools).toEqual([
-      'exec',
+      'run_command',
       'mar_browser'
     ]);
     const signal = new AbortController().signal;
@@ -173,7 +173,7 @@ it.runIf(process.platform !== 'win32')(
       await expect(
         host.executeTool(
           {
-            name: 'exec',
+            name: 'run_command',
             arguments: {
               command: 'playwright-cli; "$MAR_PLAYWRIGHT_NODE" "$MAR_PLAYWRIGHT_CLI" --help',
               login: false,
@@ -191,7 +191,10 @@ it.runIf(process.platform !== 'win32')(
       });
       await expect(
         host.executeTool(
-          { name: 'exec', arguments: { command: 'marctl --version', login: false, yieldMs: 5000 } },
+          {
+            name: 'run_command',
+            arguments: { command: 'marctl --version', login: false, yieldMs: 5000 }
+          },
           context
         )
       ).resolves.toMatchObject({ data: { exitCode: 0, stdout: 'fixture marctl\n' } });

@@ -44,7 +44,7 @@ const externalName = 'mcp__external__lookup';
 const programmaticOnlyName = 'mcp__external__programmatic';
 const internalName = 'mcp__builtin__status';
 const searchInCell = (name: string) => ({
-  name: 'code_exec',
+  name: 'run_code',
   arguments: { code: `await tools.tool_search({ query: ${JSON.stringify(name)} });` }
 });
 function catalog({
@@ -420,7 +420,7 @@ describe('MCP discovery runtime', () => {
       });
       const call = codeMode
         ? {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: { code: `observe.text(await tools.${externalName}({record:"record"}));` }
           }
         : { name: externalName, arguments: { record: 'record' } };
@@ -481,7 +481,7 @@ describe('MCP discovery runtime', () => {
         [{ name: externalName, arguments: { record: 'direct-only' } }],
         [
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: { code: `await tools.${externalName}({record:"by-name"});` }
           }
         ]
@@ -492,7 +492,7 @@ describe('MCP discovery runtime', () => {
       expect((await execution.result()).status).toBe('completed');
       const request = f.adapter.requests[1]!;
       expect(request.tools.map((tool) => tool.name)).toContain(externalName);
-      expect(request.tools.find((tool) => tool.name === 'code_exec')!.description).not.toContain(
+      expect(request.tools.find((tool) => tool.name === 'run_code')!.description).not.toContain(
         externalName
       );
       expect(request.messages.find((message) => message.mcpDiscovery)?.content).toContain(
@@ -508,7 +508,7 @@ describe('MCP discovery runtime', () => {
   it('invokes a known MCP without waiting for its schema inside a cell from the same response', async () => {
     const f = await fixture(true);
     const cell = {
-      name: 'code_exec',
+      name: 'run_code',
       arguments: { code: `observe.text(await tools.${externalName}({record:"visible"}));` }
     };
     try {
@@ -534,7 +534,7 @@ describe('MCP discovery runtime', () => {
           [{ name: 'tool_search', arguments: { query: externalName } }],
           [
             {
-              name: 'code_exec',
+              name: 'run_code',
               arguments: {
                 code: `observe.text((await tools.${externalName}({ record: "cell" })).content);`
               }
@@ -549,11 +549,11 @@ describe('MCP discovery runtime', () => {
         expect(f.calls).toEqual([externalName, externalName]);
         expect(events.filter((event) => event.type === 'tool.failed')).toEqual([]);
         expect(
-          f.adapter.requests[0]!.tools.find((tool) => tool.name === 'code_exec')!.description
+          f.adapter.requests[0]!.tools.find((tool) => tool.name === 'run_code')!.description
         ).not.toContain(externalName);
         const request = f.adapter.requests[1]!;
-        expect(request.tools.find((tool) => tool.name === 'code_exec')!.description).toBe(
-          f.adapter.requests[0]!.tools.find((tool) => tool.name === 'code_exec')!.description
+        expect(request.tools.find((tool) => tool.name === 'run_code')!.description).toBe(
+          f.adapter.requests[0]!.tools.find((tool) => tool.name === 'run_code')!.description
         );
         expect(request.messages.find((m) => m.toolSearchTools)?.content).toContain(
           'Private detailed lookup documentation'
@@ -584,7 +584,7 @@ describe('MCP discovery runtime', () => {
         [{ name: 'tool_search', arguments: { query: externalName } }],
         [
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: `observe.text((await tools.${externalName}({ record: "visible" })).content);`
             }
@@ -597,7 +597,7 @@ describe('MCP discovery runtime', () => {
       expect(f.calls).toEqual([externalName]);
       expect(f.adapter.requests[1]!.tools.some((tool) => tool.name === externalName)).toBe(false);
       const codeModeDescription = f.adapter.requests[1]!.tools.find(
-        (tool) => tool.name === 'code_exec'
+        (tool) => tool.name === 'run_code'
       )!.description;
       expect(codeModeDescription).not.toContain(externalName);
       expect(f.adapter.requests[1]!.messages.find((m) => m.toolSearchTools)?.content).toContain(
@@ -616,7 +616,7 @@ describe('MCP discovery runtime', () => {
       try {
         f.adapter.batches.push([
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: `const {data,content} = await tools.tool_search({query:${JSON.stringify(externalName)}});
             if (JSON.stringify(data) !== ${JSON.stringify(JSON.stringify({ tools: [externalName] }))} || content !== undefined) throw Error('unexpected search result');
@@ -636,7 +636,7 @@ describe('MCP discovery runtime', () => {
         expect(events.filter((event) => event.type === 'tool.failed')).toEqual([]);
         const [first, next] = f.adapter.requests;
         expect(first!.tools.map((tool) => tool.name)).not.toContain('tool_search');
-        expect(first!.tools.find((tool) => tool.name === 'code_exec')?.description).toContain(
+        expect(first!.tools.find((tool) => tool.name === 'run_code')?.description).toContain(
           'tools.tool_search'
         );
         const receipt = next!.messages.filter((message) => message.mcpDiscovery);
@@ -673,7 +673,7 @@ describe('MCP discovery runtime', () => {
         const session = await reopened.openSession(f.session.id);
         f.adapter.batches.push([
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: { code: `await tools.${externalName}({record:'after restart'});` }
           }
         ]);
@@ -704,7 +704,7 @@ describe('MCP discovery runtime', () => {
           [],
           [
             {
-              name: 'code_exec',
+              name: 'run_code',
               arguments: {
                 code: `await tools.${externalName}({record:'after recovery'});`
               }
@@ -736,7 +736,7 @@ describe('MCP discovery runtime', () => {
     const f = await fixture(true);
     try {
       const call = {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: {
           code: `await tools.${externalName}({record:'next cell'});`
         }
@@ -744,7 +744,7 @@ describe('MCP discovery runtime', () => {
       f.adapter.batches.push(
         [
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: `await tools.tool_search({query:${JSON.stringify(externalName)}});
           await tools.${externalName}({record:'same cell'}); throw Error('after lookup');`
@@ -759,7 +759,7 @@ describe('MCP discovery runtime', () => {
       expect(await execution.result()).toMatchObject({ status: 'completed' });
       expect(failures).toEqual([
         expect.objectContaining({
-          toolName: 'code_exec',
+          toolName: 'run_code',
           code: 'MAR_AGENT_CODE_FAILED'
         })
       ]);
@@ -779,7 +779,7 @@ describe('MCP discovery runtime', () => {
     try {
       f.adapter.batches.push([
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: {
             code: `
         await cell.yield_control();
@@ -796,10 +796,10 @@ describe('MCP discovery runtime', () => {
         .at(-1)!
         .messages.findLast((message) => message.role === 'tool');
       const { cellId } = JSON.parse(result!.content);
-      f.adapter.batches.push([{ name: 'code_exec_wait', arguments: { cellId } }]);
+      f.adapter.batches.push([{ name: 'run_code_wait', arguments: { cellId } }]);
       const next = f.session.run({ prompt: 'Wait for discovery.' });
       for await (const event of next)
-        if (event.type === 'tool.started' && event.toolName === 'code_exec_wait') release.resolve();
+        if (event.type === 'tool.started' && event.toolName === 'run_code_wait') release.resolve();
       expect(await next.result()).toMatchObject({ status: 'completed' });
       expect(
         f.adapter.requests.at(-1)!.messages.find((message) => message.mcpDiscovery)?.content
@@ -828,7 +828,7 @@ describe('MCP discovery runtime', () => {
     try {
       f.adapter.batches.push([
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: {
             code: `await cell.yield_control();
 await tools.${internalName}({record:'pause'});
@@ -862,7 +862,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       session = await reopen();
       expect(await session.compact({}).result()).toMatchObject({ status: 'completed' });
       f.adapter.batches.push([
-        { name: 'code_exec', arguments: { code: `await tools.${externalName}({record:'found'});` } }
+        { name: 'run_code', arguments: { code: `await tools.${externalName}({record:'found'});` } }
       ]);
       expect(await session.run({ prompt: 'Use the discovered tool.' }).result()).toMatchObject({
         status: 'completed'
@@ -912,7 +912,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
     try {
       f.adapter.batches.push([
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: {
             code: `
         await cell.yield_control();
@@ -966,7 +966,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
         [{ name: 'tool_search', arguments: { query: programmaticOnlyName } }],
         [
           { name: programmaticOnlyName, arguments: { record: 'direct-by-name' } },
-          { name: 'code_exec', arguments: { code: cell } }
+          { name: 'run_code', arguments: { code: cell } }
         ]
       );
       const events = [];
@@ -979,7 +979,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       const secondRequest = f.adapter.requests[1]!;
       expect(secondRequest.tools.some((tool) => tool.name === programmaticOnlyName)).toBe(false);
       const codeModeDescription = secondRequest.tools.find(
-        (tool) => tool.name === 'code_exec'
+        (tool) => tool.name === 'run_code'
       )!.description;
       expect(codeModeDescription).not.toContain(programmaticOnlyName);
       expect(secondRequest.messages.find((m) => m.toolSearchTools)?.content).toContain(
@@ -1019,7 +1019,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       const recoveredAdapter = new Adapter({ ...model, codeMode: true }, 'resumed');
       recoveredAdapter.batches.push([
         { name: programmaticOnlyName, arguments: { record: 'direct-after-resume' } },
-        { name: 'code_exec', arguments: { code: cell } }
+        { name: 'run_code', arguments: { code: cell } }
       ]);
       resumed = await createAgentWithAdapter(
         {
@@ -1054,7 +1054,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       const recoveredRequest = recoveredAdapter.requests[0]!;
       expect(recoveredRequest.tools.some((tool) => tool.name === programmaticOnlyName)).toBe(false);
       const recoveredDescription = recoveredRequest.tools.find(
-        (tool) => tool.name === 'code_exec'
+        (tool) => tool.name === 'run_code'
       )!.description;
       expect(recoveredDescription).not.toContain('Recovered programmatic resolver.');
       expect(recoveredRequest.messages.find((m) => m.toolSearchTools)?.content).toContain(
@@ -1210,7 +1210,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
         [{ name: externalName, arguments: { record: 'direct' } }],
         [
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: `const hidden=()=>!Object.keys(tools).includes('${externalName}');
               if(!hidden()||!Object.keys(tools).includes('thought'))throw Error('directory');
@@ -1299,7 +1299,7 @@ it.each([false, true])(
         [codeMode ? searchInCell(name) : { name: 'tool_search', arguments: { query: name } }],
         [
           codeMode
-            ? { name: 'code_exec', arguments: { code: 'await tools.lookup_sheet({tab:"Sheet1"})' } }
+            ? { name: 'run_code', arguments: { code: 'await tools.lookup_sheet({tab:"Sheet1"})' } }
             : { name, arguments: { tab: 'Sheet1' } }
         ]
       );

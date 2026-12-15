@@ -65,7 +65,7 @@ it.each([false, true])(
       expect(instructions).toContain('retain responsibility for the final result');
       expect(instructions).not.toContain('agent_message');
       expect(instructions).not.toContain('agent_cancel');
-      expect(instructions).not.toContain('never inside code_exec');
+      expect(instructions).not.toContain('never inside run_code');
       expect(instructions).not.toContain('# Workspace collaboration');
       expect(JSON.stringify(request.tools)).toContain(
         'Send a message to a direct child or report to the direct parent.'

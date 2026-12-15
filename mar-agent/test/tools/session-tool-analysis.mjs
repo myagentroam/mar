@@ -7,7 +7,7 @@ import {
   sourceFacts
 } from './session-code-analysis.mjs';
 
-const CELL_TOOLS = new Set(['code_exec', 'code_exec_wait']);
+const CELL_TOOLS = new Set(['run_code', 'run_code_wait']);
 
 /** Keep call identities and evidence, never command, error, observation or provider bodies. */
 export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
@@ -42,7 +42,7 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
     if (
       record.type === 'model.context' &&
       p.role === 'tool_call' &&
-      p.name === 'code_exec' &&
+      p.name === 'run_code' &&
       typeof p.callId === 'string'
     ) {
       const current = cell(p.callId);
@@ -96,10 +96,10 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
       if (record.type === 'tool.started') {
         c.startSequence ??= record.sequence;
         c.startSelected ||= selected;
-        if (p.toolName === 'code_exec') cell(p.callId).source ??= sourceFacts(p.input);
-        if (p.toolName === 'exec' && typeof p.input?.command === 'string')
+        if (p.toolName === 'run_code') cell(p.callId).source ??= sourceFacts(p.input);
+        if (p.toolName === 'run_command' && typeof p.input?.command === 'string')
           c.multiline = /[\r\n]/u.test(p.input.command.trim());
-        if (p.toolName === 'exec_wait' && typeof p.input?.processId === 'string')
+        if (p.toolName === 'run_command_wait' && typeof p.input?.processId === 'string')
           c.processId = p.input.processId;
         if (p.toolName === 'read')
           c.readPaths = array(object(p.input).reads).flatMap((read) =>
@@ -120,7 +120,7 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
           );
         if (
           record.type === 'tool.completed' &&
-          (p.toolName === 'exec' || p.toolName === 'exec_wait')
+          (p.toolName === 'run_command' || p.toolName === 'run_command_wait')
         ) {
           const data = object(p.data);
           if (typeof data.processId === 'string') {
@@ -140,7 +140,7 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
       if (CELL_TOOLS.has(p.toolName)) {
         const data = object(p.data);
         const id =
-          p.toolName === 'code_exec'
+          p.toolName === 'run_code'
             ? p.callId
             : (c.cellCallId ?? handles.get(data.cellId ?? object(p.input).cellId));
         if (id) {
@@ -263,7 +263,7 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
         lastSelectedSequence
     );
     const selectedCells = [...cells.values()].filter(
-      (c) => c.selected && calls.get(c.callId)?.toolName === 'code_exec'
+      (c) => c.selected && calls.get(c.callId)?.toolName === 'run_code'
     );
     const observations = selectedCells.flatMap((c) => [...c.observations.values()]);
     const selectedCellIds = new Set(selectedCells.map((c) => c.callId));
@@ -326,7 +326,7 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
         multiToolCellCount: sizes.filter((size) => size > 1).length,
         concurrentCellCount: concurrent.length,
         waitCallCount: visibleCalls.filter(
-          (c) => c.toolName === 'code_exec_wait' && (c.startSelected || terminal(c)?.selected)
+          (c) => c.toolName === 'run_code_wait' && (c.startSelected || terminal(c)?.selected)
         ).length,
         incompleteNestedIntervalCount: nested.filter(
           (c) => c.startSequence !== undefined && !terminal(c)

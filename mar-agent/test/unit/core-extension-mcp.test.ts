@@ -301,7 +301,7 @@ describe('native MCP connections', () => {
                 .find((tool) => tool.name === 'query');
             if (!codeMode) expect(definition?.inputSchema.properties).toHaveProperty('permission');
             return codeMode
-              ? modelCall('code_exec', {
+              ? modelCall('run_code', {
                   code: 'observe.text(await tools.query({input:{value:7},permission:null}));'
                 })
               : modelCall('query', { input: { value: 7 }, permission: null });
@@ -341,7 +341,7 @@ describe('native MCP connections', () => {
         (_request, index) =>
           index === 0
             ? codeMode
-              ? modelCall('code_exec', { code: 'observe.text(await tools.query({ value: 7 }));' })
+              ? modelCall('run_code', { code: 'observe.text(await tools.query({ value: 7 }));' })
               : modelCall('query', { value: 7 })
             : answer(),
         codeMode,
@@ -401,7 +401,7 @@ describe('native MCP connections', () => {
                 )
               ).toBe(true);
             return codeMode
-              ? modelCall('code_exec', { code: 'observe.text(await tools.query({}));' })
+              ? modelCall('run_code', { code: 'observe.text(await tools.query({}));' })
               : modelCall('query', {});
           }
           return answer();

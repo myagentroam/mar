@@ -61,7 +61,7 @@ it.each(['input', 'patch'])(
       });
       await append('model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         arguments: {
           code: `for (const patch of patches) await tools.apply_patch({ ${field}: patch });`
@@ -96,14 +96,14 @@ it.each(['input', 'patch'])(
       }
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         truncated: false,
         data: { cellId: 'cell', status: 'completed' }
       });
       await append('model.context', {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         content: renderObservations([]),
         observations: [],

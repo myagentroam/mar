@@ -75,8 +75,8 @@ export async function createRoundToolRuntimeContext(
   const codeMode = await scope.codeModeContext(call);
   const recentImages =
     scope.extensionToolNames.has(call.name) ||
-    call.name === 'code_exec' ||
-    call.name === 'code_exec_wait'
+    call.name === 'run_code' ||
+    call.name === 'run_code_wait'
       ? await scope.recentImages()
       : undefined;
   scope.assertLive();
@@ -182,7 +182,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
         return executeRegisteredTool(call.name, arguments_, call.callId, context);
       };
       const rawOutput =
-        call.name === 'code_exec' || call.name === 'code_exec_wait'
+        call.name === 'run_code' || call.name === 'run_code_wait'
           ? await runTool()
           : await scope.schedule(
               scope.tools.find((tool) => tool.name === call.name),
@@ -215,10 +215,10 @@ function createRoundToolExecutor(scope: RoundToolScope) {
       const structuredData =
         call.name === 'read' ||
         call.name === 'web_search' ||
-        call.name === 'exec' ||
-        call.name === 'exec_wait' ||
-        call.name === 'code_exec' ||
-        call.name === 'code_exec_wait'
+        call.name === 'run_command' ||
+        call.name === 'run_command_wait' ||
+        call.name === 'run_code' ||
+        call.name === 'run_code_wait'
           ? structuredToolEventData(call.name, output.eventData ?? output.data)
           : output.eventData === undefined
             ? structuredToolEventData(call.name, output.data)

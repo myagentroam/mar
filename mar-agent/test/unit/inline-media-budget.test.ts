@@ -14,7 +14,7 @@ const part = { type: 'image' as const, image };
 const call: ModelMessage = {
   role: 'tool_call',
   callId: 'cell',
-  name: 'code_exec',
+  name: 'run_code',
   arguments: { code: '' },
   content: ''
 };

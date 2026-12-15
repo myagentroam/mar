@@ -39,7 +39,12 @@ function fixture() {
     expiresAt: Date.now() + 600_000,
     reason: 'Confirm the selected target.',
     input: { command: 'echo fixture', cwd: '/fixture' },
-    source: { sessionId: 'sdk-session', executionId: 'execution', callId: 'call', toolName: 'exec' }
+    source: {
+      sessionId: 'sdk-session',
+      executionId: 'execution',
+      callId: 'call',
+      toolName: 'run_command'
+    }
   };
   return { controller, internal, host, request };
 }
@@ -55,7 +60,7 @@ describe('MAR online approval adapter', () => {
         approvalId: f.request.approvalId,
         expiresAt: f.request.expiresAt,
         payload: {
-          toolName: 'exec',
+          toolName: 'run_command',
           input: f.request.input,
           reason: f.request.reason,
           source: f.request.source

@@ -53,7 +53,7 @@ export function createCodeToolDispatch(input: {
   ): Promise<ToolExecutionResult> => {
     input.assertLive();
     const definition = definitions.get(call.name);
-    if (!definition || call.name === 'code_exec')
+    if (!definition || call.name === 'run_code')
       throw new AgentError(
         'MAR_AGENT_TOOL_NOT_AVAILABLE',
         'The requested nested tool is unavailable.'
@@ -102,9 +102,9 @@ export function createCodeToolDispatch(input: {
         const data =
           call.name === 'read' ||
           call.name === 'web_search' ||
-          call.name === 'exec' ||
-          call.name === 'exec_wait' ||
-          call.name === 'code_exec_wait'
+          call.name === 'run_command' ||
+          call.name === 'run_command_wait' ||
+          call.name === 'run_code_wait'
             ? structuredToolEventData(call.name, result.eventData ?? result.data)
             : result.eventData === undefined
               ? structuredToolEventData(call.name, result.data)
@@ -130,7 +130,7 @@ export function createCodeToolDispatch(input: {
           ...(result.artifacts ? { artifacts: result.artifacts } : {})
         });
         // The outer cell consumes retained calls for once-only Thought delivery.
-        if (call.name === 'code_exec_wait')
+        if (call.name === 'run_code_wait')
           return {
             content: bounded.content,
             data,
@@ -141,7 +141,8 @@ export function createCodeToolDispatch(input: {
         const { eventData: _eventData, eventSummary: _eventSummary, ...guestResult } = result;
         return {
           ...guestResult,
-          ...((call.name === 'exec' || call.name === 'exec_wait') && data !== undefined
+          ...((call.name === 'run_command' || call.name === 'run_command_wait') &&
+          data !== undefined
             ? { eventData: { ...data } }
             : {}),
           content: bounded.content,

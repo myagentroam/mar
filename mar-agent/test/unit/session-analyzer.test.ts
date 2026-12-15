@@ -437,11 +437,11 @@ describe('session analyzer', () => {
       result: { content: 'PRIVATE_BODY' }
     };
     await writeRecords(directory, 'events-000001.jsonl', [
-      record(1, 'tool.started', { toolName: 'code_exec', callId: 'cell' }),
+      record(1, 'tool.started', { toolName: 'run_code', callId: 'cell' }),
       record(2, 'tool.started', { toolName: 'read', callId: 'read', parentCallId: 'cell' }),
       record(3, 'tool.completed', { toolName: 'read', callId: 'read', parentCallId: 'cell' }),
       record(4, 'tool.completed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         data: { cellId: 'handle', status: 'running' }
       }),
@@ -452,12 +452,12 @@ describe('session analyzer', () => {
         calls: [null]
       }),
       record(6, 'tool.started', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         input: { cellId: 'handle' }
       }),
       record(7, 'tool.completed', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         data: { cellId: 'handle', status: 'completed' }
       }),
@@ -491,7 +491,7 @@ describe('session analyzer', () => {
           visibleIdleMs: 60_000,
           parsedEvents: 32,
           toolInputDeltas: 20,
-          toolName: 'code_exec',
+          toolName: 'run_code',
           consecutiveBlankToolInputDeltas: 12,
           lastNonBlankToolInputIdleMs: 49900,
           lastVisibleType: 'PRIVATE_BODY',
@@ -507,7 +507,7 @@ describe('session analyzer', () => {
         visibleIdleMs: 60_000,
         parsedEvents: 32,
         toolInputDeltas: 20,
-        toolName: 'code_exec',
+        toolName: 'run_code',
         consecutiveBlankToolInputDeltas: 12,
         lastNonBlankToolInputIdleMs: 49900
       }
@@ -572,7 +572,7 @@ describe('session analyzer', () => {
   it('does not label successful cell-source reclamation as lost partial patch input', async () => {
     const directory = await createSessionDirectory();
     await writeRecords(directory, 'events-000001.jsonl', [
-      record(1, 'tool.started', { toolName: 'code_exec', callId: 'cell' }),
+      record(1, 'tool.started', { toolName: 'run_code', callId: 'cell' }),
       record(2, 'tool.failed', {
         toolName: 'apply_patch',
         callId: 'partial',
@@ -581,7 +581,7 @@ describe('session analyzer', () => {
         data: { files: [], pendingFiles: [] }
       }),
       record(3, 'tool.completed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         data: { cellId: 'handle', status: 'completed' }
       }),
@@ -604,7 +604,7 @@ describe('session analyzer', () => {
       directory,
       'events-000001.jsonl',
       [
-        record(1, 'tool.started', { toolName: 'code_exec', callId: 'cell' }, 'selected'),
+        record(1, 'tool.started', { toolName: 'run_code', callId: 'cell' }, 'selected'),
         record(
           2,
           'tool.started',
@@ -627,13 +627,13 @@ describe('session analyzer', () => {
         record(
           6,
           'tool.started',
-          { toolName: 'exec', callId: 'other-child', parentCallId: 'cell' },
+          { toolName: 'run_command', callId: 'other-child', parentCallId: 'cell' },
           'other'
         ),
         record(
           7,
           'tool.started',
-          { toolName: 'exec', callId: 'foreign', parentCallId: 'not-a-code-cell' },
+          { toolName: 'run_command', callId: 'foreign', parentCallId: 'not-a-code-cell' },
           'other'
         )
       ],
@@ -669,22 +669,22 @@ describe('session analyzer', () => {
     await writeRecords(directory, 'events-000001.jsonl', [
       record(1, 'model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         arguments: '"Promise.all in a command" PRIVATE_SOURCE'
       }),
-      record(2, 'tool.started', { toolName: 'code_exec', callId: 'cell' }),
+      record(2, 'tool.started', { toolName: 'run_code', callId: 'cell' }),
       record(3, 'tool.started', { toolName: 'read', callId: 'a', parentCallId: 'cell' }),
-      record(4, 'tool.started', { toolName: 'exec', callId: 'b', parentCallId: 'cell' }),
+      record(4, 'tool.started', { toolName: 'run_command', callId: 'b', parentCallId: 'cell' }),
       record(5, 'tool.completed', { toolName: 'read', callId: 'a', parentCallId: 'cell' }),
       record(6, 'tool.completed', {
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'b',
         parentCallId: 'cell',
         data: { processId: 'p', status: 'running' }
       }),
       record(7, 'tool.completed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         data: { cellId: 'handle', status: 'running' }
       }),
@@ -694,16 +694,16 @@ describe('session analyzer', () => {
         observations: [result('a', 'tool_result', 'read'), result('v', 'value')],
         calls: [
           { callId: 'a', toolName: 'read', status: 'completed' },
-          { callId: 'b', toolName: 'exec', status: 'completed' }
+          { callId: 'b', toolName: 'run_command', status: 'completed' }
         ]
       }),
       record(9, 'tool.started', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         input: { cellId: 'handle' }
       }),
       record(10, 'tool.completed', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         data: { cellId: 'handle', status: 'completed' }
       }),
@@ -713,19 +713,19 @@ describe('session analyzer', () => {
         observations: [result('a', 'tool_result', 'read'), result('v', 'value')],
         calls: [
           { callId: 'a', toolName: 'read', status: 'completed' },
-          { callId: 'b', toolName: 'exec', status: 'completed' }
+          { callId: 'b', toolName: 'run_command', status: 'completed' }
         ]
       }),
       record(12, 'tool.started', { toolName: 'web_search', callId: 'search' }),
       record(13, 'tool.started', { toolName: 'web_search', callId: 'search' }),
       record(14, 'tool.completed', { toolName: 'web_search', callId: 'search' }),
-      record(15, 'tool.started', { toolName: 'code_exec', callId: 'second' }),
+      record(15, 'tool.started', { toolName: 'run_code', callId: 'second' }),
       record(16, 'tool.started', { toolName: 'read', callId: 'c', parentCallId: 'second' }),
       record(17, 'tool.completed', { toolName: 'read', callId: 'c', parentCallId: 'second' }),
       record(18, 'tool.started', { toolName: 'read', callId: 'd', parentCallId: 'second' }),
       record(19, 'tool.completed', { toolName: 'read', callId: 'd', parentCallId: 'second' }),
       record(20, 'tool.completed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'second',
         data: { cellId: 'second-handle', status: 'completed' }
       })
@@ -750,7 +750,7 @@ describe('session analyzer', () => {
     const directory = await createSessionDirectory();
     const error = 'MAR_AGENT_CODE_CELL_NOT_FOUND';
     await writeRecords(directory, 'events-000001.jsonl', [
-      record(1, 'tool.started', { toolName: 'code_exec', callId: 'cell' }),
+      record(1, 'tool.started', { toolName: 'run_code', callId: 'cell' }),
       record(2, 'tool.started', { toolName: 'apply_patch', callId: 'patch', parentCallId: 'cell' }),
       record(3, 'tool.failed', {
         toolName: 'apply_patch',
@@ -758,22 +758,22 @@ describe('session analyzer', () => {
         code: 'MAR_AGENT_PATCH_CONFLICT'
       }),
       record(4, 'tool.failed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         code: 'MAR_AGENT_PATCH_CONFLICT'
       }),
       record(5, 'tool.started', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait-1',
         input: { cellId: 'unknown-1' }
       }),
-      record(6, 'tool.failed', { toolName: 'code_exec_wait', callId: 'wait-1', code: error }),
+      record(6, 'tool.failed', { toolName: 'run_code_wait', callId: 'wait-1', code: error }),
       record(7, 'tool.started', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait-2',
         input: { cellId: 'unknown-2' }
       }),
-      record(8, 'tool.failed', { toolName: 'code_exec_wait', callId: 'wait-2', code: error })
+      record(8, 'tool.failed', { toolName: 'run_code_wait', callId: 'wait-2', code: error })
     ]);
     const report = await analyzeSessionDirectory(directory);
     expect(report.failures).toMatchObject({
@@ -792,7 +792,7 @@ describe('session analyzer', () => {
   it('separates correlated cell failures, command exits and model retries without logging diagnostics', async () => {
     const directory = await createSessionDirectory();
     await writeRecords(directory, 'events-000001.jsonl', [
-      record(1, 'tool.started', { toolName: 'code_exec', callId: 'cell' }),
+      record(1, 'tool.started', { toolName: 'run_code', callId: 'cell' }),
       record(2, 'tool.started', {
         toolName: 'apply_patch',
         callId: 'patch',
@@ -812,19 +812,19 @@ describe('session analyzer', () => {
         }
       }),
       record(4, 'tool.failed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         code: 'MAR_AGENT_PATCH_PARTIAL',
         message: 'PRIVATE_ERROR',
         data: { cellId: 'handle', status: 'failed' }
       }),
       record(5, 'tool.completed', {
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec',
         data: { processId: 'process', status: 'completed', exitCode: 2 }
       }),
       record(6, 'tool.completed', {
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll',
         data: { processId: 'process', status: 'completed', exitCode: 2, cached: true }
       }),
@@ -846,12 +846,12 @@ describe('session analyzer', () => {
         'cancelled'
       ),
       record(10, 'tool.started', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         input: { cellId: 'handle' }
       }),
       record(11, 'tool.failed', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         code: 'MAR_AGENT_PATCH_PARTIAL'
       })
@@ -1002,7 +1002,7 @@ describe('session analyzer', () => {
     const windowEnd = '2026-11-12T14:00:00.000Z';
     await writeRecords(directory, 'events-000001.jsonl', [
       {
-        ...record(1, 'tool.started', { callId: 'prefix-call', toolName: 'exec' }, 'exec-1'),
+        ...record(1, 'tool.started', { callId: 'prefix-call', toolName: 'run_command' }, 'exec-1'),
         timestamp: '2026-11-12T12:59:59.000Z'
       },
       {
@@ -1028,7 +1028,12 @@ describe('session analyzer', () => {
         timestamp: '2026-11-12T13:30:00.000Z'
       },
       {
-        ...record(5, 'tool.completed', { callId: 'prefix-call', toolName: 'exec' }, 'exec-1'),
+        ...record(
+          5,
+          'tool.completed',
+          { callId: 'prefix-call', toolName: 'run_command' },
+          'exec-1'
+        ),
         timestamp: '2026-11-12T13:45:00.000Z'
       },
       {
@@ -1063,7 +1068,7 @@ describe('session analyzer', () => {
       cacheReadTokens: 100,
       outputTokens: 5
     });
-    expect(filtered.tools.completedByName.exec).toBe(1);
+    expect(filtered.tools.completedByName.run_command).toBe(1);
   });
 
   it.each(['2026-11-12T14:00:00.000Z', '2026-11-12T14:00:01.000Z'])(

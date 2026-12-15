@@ -55,7 +55,7 @@ export function createSessionExtensionPrompt(ports: {
           ) &&
           !(tool.name === 'view_image' && !model.inputCapabilities.includes('IMAGE')) &&
           !(
-            ['code_exec', 'code_exec_wait'].includes(tool.name) &&
+            ['run_code', 'run_code_wait'].includes(tool.name) &&
             (!model.codeMode || !ports.codeExecute)
           )
       );

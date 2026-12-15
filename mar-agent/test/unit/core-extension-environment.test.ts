@@ -58,7 +58,7 @@ async function sdkFixture(codeMode = false) {
     (_request, index) =>
       index === 0
         ? codeMode
-          ? call('code_exec', { code: 'observe.result(await tools.env_probe({}));' })
+          ? call('run_code', { code: 'observe.result(await tools.env_probe({}));' })
           : call('env_probe', {})
         : answer(),
     codeMode,
@@ -111,7 +111,7 @@ describe('Core scoped environment', () => {
     };
     const result = await host.executeTool(
       {
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "process.stdout.write(process.env.CORE_EXTENSION_ENV)"`,
           yieldMs: 5000
@@ -121,7 +121,7 @@ describe('Core scoped environment', () => {
     );
     expect(result.data).toMatchObject({ status: 'completed', stdout: 'next-worker' });
     await host.executeTool(
-      { name: 'code_exec', arguments: { code: 'observe.text("worker");' } },
+      { name: 'run_code', arguments: { code: 'observe.text("worker");' } },
       {
         ...execution,
         codeMode: { tools: [], invoke: async () => ({ content: '' }) }
@@ -137,16 +137,18 @@ describe('Core scoped environment', () => {
         ' -e "process.stdout.write(process.env.CORE_EXTENSION_ENV)"';
       const nested = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments:
-            'observe.text((await tools.exec(' +
+            'observe.text((await tools.run_command(' +
             JSON.stringify({ command, yieldMs: 5000 }) +
             ')).data.stdout);'
         },
         {
           ...execution,
           codeMode: {
-            tools: [{ name: 'exec', description: 'exec', inputSchema: { type: 'object' } }],
+            tools: [
+              { name: 'run_command', description: 'run_command', inputSchema: { type: 'object' } }
+            ],
             invoke: (call) => host.executeTool(call, execution)
           }
         }

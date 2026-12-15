@@ -37,7 +37,7 @@ async function fixture(environment: NodeJS.ProcessEnv = {}, loginPathPrefix = ''
 async function exec(host: LocalAgentHost, command: string, login?: boolean) {
   const result = await host.executeTool(
     {
-      name: 'exec',
+      name: 'run_command',
       arguments: { command, yieldMs: 5_000, ...(login === undefined ? {} : { login }) }
     },
     {
@@ -67,7 +67,7 @@ describe('exec login input', () => {
     expect(execToolDefinition.inputSchema.properties).toMatchObject({
       login: { type: 'boolean', default: true }
     });
-    expect(execToolInput('exec', { command: 'echo test', login: false })).toMatchObject({
+    expect(execToolInput('run_command', { command: 'echo test', login: false })).toMatchObject({
       login: false
     });
   });
@@ -75,7 +75,7 @@ describe('exec login input', () => {
   it.each(['true', 1, {}, []].map((value) => [value]))(
     'rejects a non-boolean login value: %j',
     (login) => {
-      expect(() => execToolInput('exec', { command: 'echo test', login })).toThrow();
+      expect(() => execToolInput('run_command', { command: 'echo test', login })).toThrow();
     }
   );
 });

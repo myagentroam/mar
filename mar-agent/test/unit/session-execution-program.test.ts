@@ -30,7 +30,7 @@ describe('execution program ownership', () => {
       const ports = { persist: async () => {} };
       const output = (stdout: string, display: string) => ({
         type: 'tool.output' as const,
-        toolName: 'exec' as const,
+        toolName: 'run_command' as const,
         callId: 'call',
         output: {
           processId: 'p',
@@ -171,7 +171,7 @@ describe('execution program ownership', () => {
     };
     const output = {
       type: 'tool.output' as const,
-      toolName: 'exec' as const,
+      toolName: 'run_command' as const,
       callId: 'call',
       output: { processId: 'p', stdout: 'live', stderr: '', truncated: false }
     };

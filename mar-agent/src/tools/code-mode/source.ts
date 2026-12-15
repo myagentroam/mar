@@ -21,7 +21,7 @@ export function parseCodeInput(value: unknown) {
 
   const { options, optionsError, heredocs, error } = readCodeSource(source);
   if (optionsError)
-    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options must be valid JSON.');
+    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Mode options must be valid JSON.');
   if (error)
     throw new AgentError(
       error.kind === 'syntax' ? 'MAR_AGENT_CODE_SYNTAX_ERROR' : 'MAR_AGENT_TOOL_INPUT_INVALID',

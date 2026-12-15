@@ -149,14 +149,14 @@ describe('bounded marctl Session views', () => {
       runId: execution.id,
       approvalId: 'approval',
       expiresAt: 100_000,
-      payload: { toolName: 'exec', reason: 'Need access', input: 'DO_NOT_INCLUDE_INPUT' }
+      payload: { toolName: 'run_command', reason: 'Need access', input: 'DO_NOT_INCLUDE_INPUT' }
     });
     const value = detail();
     expect(value.pendingApprovals).toEqual([
       {
         approvalId: approval.id,
         runId: run.id,
-        name: 'exec',
+        name: 'run_command',
         summary: 'Need access',
         truncated: false
       }
@@ -438,18 +438,18 @@ describe('bounded marctl Session views', () => {
       changes: [{ path: 'src/example.ts', diff: 'DO_NOT_INCLUDE_DIFF' }]
     });
     emit('cell', 'tool_call', 'COMPLETED', {
-      toolName: 'code_exec',
+      toolName: 'run_code',
       inputSummary: 'DO_NOT_INCLUDE_CODE'
     });
     expect(detail().recentTools.map((tool) => tool.summary)).toEqual([
-      'code_exec',
+      'run_code',
       'src/example.ts',
       'pnpm test; exit code 0'
     ]);
     expect(JSON.stringify(detail())).not.toContain('DO_NOT_INCLUDE');
   });
 
-  it.each(['code_exec', 'code_exec_wait'] as const)(
+  it.each(['run_code', 'run_code_wait'] as const)(
     'uses normalized titles for real %s items without copying code or results',
     (toolName) => {
       const { runtime, session, emit, detail, summary } = fixture();
@@ -469,7 +469,7 @@ describe('bounded marctl Session views', () => {
           ...base,
           type: 'tool.started',
           input:
-            toolName === 'code_exec' ? 'DO_NOT_INCLUDE_CODE' : { cellId: 'DO_NOT_INCLUDE_CELL_ID' }
+            toolName === 'run_code' ? 'DO_NOT_INCLUDE_CODE' : { cellId: 'DO_NOT_INCLUDE_CELL_ID' }
         },
         {
           ...base,
@@ -484,7 +484,7 @@ describe('bounded marctl Session views', () => {
           emit(item.itemId, item.kind, item.status, item.payload);
         expect(detail().recentTools[0]).toMatchObject({
           name: 'command_execution',
-          summary: toolName === 'code_exec' ? 'Code execution' : 'Code execution wait'
+          summary: toolName === 'run_code' ? 'Code execution' : 'Code execution wait'
         });
         for (const value of [detail(), summary(), marctlSessionProgress(runtime, session.id)])
           expect(JSON.stringify(value)).not.toContain('DO_NOT_INCLUDE');

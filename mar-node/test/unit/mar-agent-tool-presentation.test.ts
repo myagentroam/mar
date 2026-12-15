@@ -933,7 +933,7 @@ describe('MAR tool presentation projection', () => {
         normalizer.normalize(
           event({
             type: 'tool.started',
-            toolName: 'exec',
+            toolName: 'run_command',
             callId: 'nested-exec',
             parentCallId: 'cell',
             input: {}
@@ -943,7 +943,7 @@ describe('MAR tool presentation projection', () => {
       const outer = normalizer.normalize(
         event({
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'cell',
           summary: 'Done',
           data: {

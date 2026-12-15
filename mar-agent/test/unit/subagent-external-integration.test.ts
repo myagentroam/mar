@@ -61,7 +61,7 @@ it('allows all six delegation tools in the live cell catalog and executes a prog
     [createSubagentExtension({ agent: () => agent })],
     (_request, index) =>
       index === 0
-        ? call('code_exec', {
+        ? call('run_code', {
             code: "await tools.agent_list({}); observe.text(JSON.stringify({eligible:Object.keys(tools).filter((name)=>name.startsWith('agent_')),read:Object.hasOwn(tools,'read')}));"
           })
         : answer(),
@@ -81,7 +81,7 @@ it('allows all six delegation tools in the live cell catalog and executes a prog
   const direct = setup.adapter.requests[0]!.tools.map((tool) => tool.name);
   expect(direct.filter((name) => names.includes(name))).toEqual([]);
   const completed = (await events).find(
-    (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+    (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
   );
   expect(completed?.type).toBe('tool.completed');
   if (completed?.type !== 'tool.completed') throw new Error('Missing cell result');
@@ -421,7 +421,7 @@ it.each([
       [createSubagentExtension({ agent: () => agent })],
       (_request, index) =>
         index === 0
-          ? call('code_exec', {
+          ? call('run_code', {
               code: `try { await tools.${name}(${JSON.stringify(input)}); } catch (error) { observe.text(error.code); }`
             })
           : answer(),
@@ -437,7 +437,7 @@ it.each([
     })();
     expect((await execution.result()).status).toBe('completed');
     const completed = (await events).find(
-      (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+      (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
     );
     expect(completed?.type).toBe('tool.completed');
     if (completed?.type === 'tool.completed')
@@ -523,7 +523,7 @@ it('starts an eligible child from a real Code Mode cell with the supplied title'
     [createSubagentExtension({ agent: () => agent })],
     (_request, index) =>
       index === 0
-        ? call('code_exec', {
+        ? call('run_code', {
             code: "const result = await tools.agent_start({title:'  Programmatic child  ',content:'inspect',role:'general-purpose'}); observe.text(result.data.agentId);"
           })
         : answer(),
@@ -541,7 +541,7 @@ it('starts an eligible child from a real Code Mode cell with the supplied title'
   })();
   expect((await execution.result()).status).toBe('completed');
   const completed = (await events).find(
-    (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+    (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
   );
   expect(completed?.type).toBe('tool.completed');
   if (completed?.type !== 'tool.completed') throw new Error('Missing cell result');
@@ -1438,7 +1438,7 @@ it('restores the caller receipt after a programmatic send and Agent restart', as
         next === 'send'
           ? { agentId: childId, content: 'Programmatic input.' }
           : { agentIds: [childId], waitMs: 0 };
-      return call('code_exec', {
+      return call('run_code', {
         code: `const result = await tools.agent_${next}(${JSON.stringify(args)}); observe.text(JSON.stringify(result.data));`
       });
     },
@@ -1463,7 +1463,7 @@ it('restores the caller receipt after a programmatic send and Agent restart', as
     })();
     expect((await run.result()).status).toBe('completed');
     const completed = (await events).find(
-      (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+      (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
     );
     if (completed?.type !== 'tool.completed') throw new Error('Missing code execution result');
     const cell = JSON.parse(completed.summary) as { observations: Array<{ value: string }> };

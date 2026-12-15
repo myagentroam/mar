@@ -75,7 +75,7 @@ const callItem = {
   type: 'custom_tool_call',
   id: 'item-code',
   call_id: 'call-code',
-  name: 'code_exec',
+  name: 'run_code',
   input: code
 };
 const answer = {
@@ -108,7 +108,7 @@ describe('Code Mode SDK and protocol integration', () => {
           for (const id of ['one', 'two'])
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: id,
               arguments: 'observe.result(await tools.read({ reads: [{ path: "input.txt" }] }));'
             };
@@ -146,8 +146,8 @@ describe('Code Mode SDK and protocol integration', () => {
         configuration,
         async *start(request) {
           requests.push(request);
-          expect(request.tools.find((tool) => tool.name === 'code_exec')).toBeDefined();
-          const wait = request.tools.find((tool) => tool.name === 'code_exec_wait');
+          expect(request.tools.find((tool) => tool.name === 'run_code')).toBeDefined();
+          const wait = request.tools.find((tool) => tool.name === 'run_code_wait');
           expect(wait?.inputSchema).toMatchObject({
             properties: { cellId: { type: 'string' } },
             required: expect.arrayContaining(['cellId'])
@@ -155,7 +155,7 @@ describe('Code Mode SDK and protocol integration', () => {
           if (requests.length === 1) {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec_wait',
+              name: 'run_code_wait',
               callId: 'expired-wait',
               arguments: { cellId: 'expired-cell', yieldMs: 0 }
             };
@@ -168,7 +168,7 @@ describe('Code Mode SDK and protocol integration', () => {
             const source = 'observe.text("fresh work");';
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'fresh-cell',
               arguments: protocol === 'ANTHROPIC_MESSAGES' ? { code: source } : source
             };
@@ -213,7 +213,7 @@ describe('Code Mode SDK and protocol integration', () => {
     { protocol: 'OPENAI_RESPONSES' as const, caller: 'programmatic' },
     { protocol: 'ANTHROPIC_MESSAGES' as const, caller: 'programmatic' }
   ])(
-    'starts in a cell and controls the process through $caller exec_wait for $protocol',
+    'starts in a cell and controls the process through $caller run_command_wait for $protocol',
     async ({ caller, ...overrides }) => {
       const { home, workspace } = await fixture();
       const configuration = {
@@ -226,7 +226,7 @@ describe('Code Mode SDK and protocol integration', () => {
         overrides.protocol === 'ANTHROPIC_MESSAGES' ? { code } : code;
       let processId: string | undefined;
       const command = `${JSON.stringify(process.execPath)} -e "process.stdin.once('data', d => { process.stdout.write(d); process.exit(0); })"`;
-      const source = `const started = await tools.exec(${JSON.stringify({ command, yieldMs: 0 })}); observe.text({ ...started.data, exitCode: started.data.exitCode });`;
+      const source = `const started = await tools.run_command(${JSON.stringify({ command, yieldMs: 0 })}); observe.text({ ...started.data, exitCode: started.data.exitCode });`;
       const adapter: ModelAdapter = {
         configuration,
         async *start(request): AsyncIterable<ModelEvent> {
@@ -237,7 +237,7 @@ describe('Code Mode SDK and protocol integration', () => {
           if (requests.length === 1) {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'start-cell',
               arguments: overrides.protocol === 'ANTHROPIC_MESSAGES' ? { code: source } : source
             };
@@ -245,25 +245,25 @@ describe('Code Mode SDK and protocol integration', () => {
             expect(result).toMatchObject({ status: 'running', processId });
             yield {
               type: 'client_tool.call',
-              name: caller === 'direct' ? 'exec_wait' : 'code_exec',
+              name: caller === 'direct' ? 'run_command_wait' : 'run_code',
               callId: 'write-process',
               arguments:
                 caller === 'direct'
                   ? { processId, action: 'write', data: 'PROGRAMMATIC_WAIT_OK\n' }
                   : encode(
-                      `observe.text((await tools.exec_wait(${JSON.stringify({ processId, action: 'write', data: 'PROGRAMMATIC_WAIT_OK\n' })})).data);`
+                      `observe.text((await tools.run_command_wait(${JSON.stringify({ processId, action: 'write', data: 'PROGRAMMATIC_WAIT_OK\n' })})).data);`
                     )
             };
           } else if (result?.status === 'running' && requests.length < 8) {
             yield {
               type: 'client_tool.call',
-              name: caller === 'direct' ? 'exec_wait' : 'code_exec',
+              name: caller === 'direct' ? 'run_command_wait' : 'run_code',
               callId: `wait-${requests.length}`,
               arguments:
                 caller === 'direct'
                   ? { processId }
                   : encode(
-                      `observe.text((await tools.exec_wait(${JSON.stringify({ processId })})).data);`
+                      `observe.text((await tools.run_command_wait(${JSON.stringify({ processId })})).data);`
                     )
             };
           } else {
@@ -298,7 +298,7 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(events).toContainEqual(
           expect.objectContaining({
             type: 'tool.completed',
-            toolName: 'exec_wait',
+            toolName: 'run_command_wait',
             data: expect.objectContaining({
               status: 'completed',
               waitOutcome: 'completion',
@@ -309,14 +309,14 @@ describe('Code Mode SDK and protocol integration', () => {
           })
         );
         for (const request of requests) {
-          expect(request.tools.some((tool) => tool.name === 'exec_wait')).toBe(false);
-          expect(request.tools.some((tool) => tool.name === 'exec')).toBe(false);
-          const description = request.tools.find((tool) => tool.name === 'code_exec')!.description;
+          expect(request.tools.some((tool) => tool.name === 'run_command_wait')).toBe(false);
+          expect(request.tools.some((tool) => tool.name === 'run_command')).toBe(false);
+          const description = request.tools.find((tool) => tool.name === 'run_code')!.description;
           const directory = JSON.parse(description.split('\nProgrammatic tools: ')[1]!);
           expect(directory).toEqual(
             expect.arrayContaining([
               expect.objectContaining({
-                name: 'exec',
+                name: 'run_command',
                 inputSchema: expect.objectContaining({
                   properties: expect.objectContaining({
                     timeoutMs: expect.objectContaining({
@@ -326,9 +326,9 @@ describe('Code Mode SDK and protocol integration', () => {
                 })
               }),
               expect.objectContaining({
-                name: 'exec_wait',
+                name: 'run_command_wait',
                 description: expect.stringContaining(
-                  'Wait for or control a Session-owned exec process by processId.'
+                  'Wait for or control a Session-owned run_command process by processId.'
                 ),
                 inputSchema: expect.objectContaining({ required: ['processId'] })
               })
@@ -336,7 +336,7 @@ describe('Code Mode SDK and protocol integration', () => {
           );
         }
         expect(
-          events.filter((event) => event.type === 'tool.started' && event.toolName === 'code_exec')
+          events.filter((event) => event.type === 'tool.started' && event.toolName === 'run_code')
         ).toHaveLength(caller === 'direct' ? 1 : requests.length - 1);
       } finally {
         await agent.dispose();
@@ -386,7 +386,7 @@ describe('Code Mode SDK and protocol integration', () => {
               const source = 'await tools.skill_load({name:"inspection"});';
               yield {
                 type: 'client_tool.call',
-                name: 'code_exec',
+                name: 'run_code',
                 callId: 'load-skill',
                 arguments: overrides.protocol === 'ANTHROPIC_MESSAGES' ? { code: source } : source
               };
@@ -395,7 +395,7 @@ describe('Code Mode SDK and protocol integration', () => {
               const source = `const r=await tools.view_image({path:"image.png"}); ${overrides.emitText ? 'observe.result(r);' : 'observe.image(r.images[0]);'}`;
               yield {
                 type: 'client_tool.call',
-                name: 'code_exec',
+                name: 'run_code',
                 callId: 'view-pixels',
                 arguments: overrides.protocol === 'ANTHROPIC_MESSAGES' ? { code: source } : source
               };
@@ -423,7 +423,7 @@ describe('Code Mode SDK and protocol integration', () => {
           BUILTIN_TOOL_DEFINITIONS.find((tool) => tool.name === 'skill_load')?.allowedCallers
         ).toEqual(['direct', 'programmatic']);
         expect(requests[0]!.tools.find((tool) => tool.name === 'skill_load')).toBeUndefined();
-        expect(requests[0]!.tools.find((tool) => tool.name === 'code_exec')!.description).toContain(
+        expect(requests[0]!.tools.find((tool) => tool.name === 'run_code')!.description).toContain(
           '"name":"skill_load"'
         );
         expect(
@@ -511,7 +511,7 @@ describe('Code Mode SDK and protocol integration', () => {
               yield {
                 type: 'client_tool.call',
                 callId: 'unfinished-image',
-                name: caller === 'direct' ? 'view_image' : 'code_exec',
+                name: caller === 'direct' ? 'view_image' : 'run_code',
                 arguments:
                   caller === 'direct'
                     ? { path: 'unfinished.png' }
@@ -564,7 +564,7 @@ describe('Code Mode SDK and protocol integration', () => {
           if (requests.length === 1) {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'old-cell',
               arguments: 'observe.text("previous work");'
             };
@@ -630,10 +630,10 @@ describe('Code Mode SDK and protocol integration', () => {
         if (requests.length === 1) {
           yield {
             type: 'client_tool.call',
-            name: 'code_exec',
+            name: 'run_code',
             callId: 'partial-cell',
             arguments:
-              'observe.text((await tools.read({reads:[{path:"input.txt"}]})).data.results[0].text); await tools.exec({action:"poll",processId:"missing-process"});'
+              'observe.text((await tools.read({reads:[{path:"input.txt"}]})).data.results[0].text); await tools.run_command({action:"poll",processId:"missing-process"});'
           };
           yield { type: 'completed', reason: 'tool_use' };
         } else {
@@ -652,7 +652,7 @@ describe('Code Mode SDK and protocol integration', () => {
     );
     try {
       const session = await agent.createSession({ workspace, title: 'Partial cell output' });
-      const run = session.run({ prompt: 'Read then attempt an invalid exec input.' });
+      const run = session.run({ prompt: 'Read then attempt an invalid run_command input.' });
       const events = [];
       for await (const event of run) events.push(event);
       expect((await run.result()).status).toBe('completed');
@@ -689,7 +689,7 @@ describe('Code Mode SDK and protocol integration', () => {
         responsesPreviousResponseId: overrides.protocol === 'OPENAI_RESPONSES'
       };
       const source =
-        'observe.result(await tools.read({reads:[{path:"input.txt"}]})); await tools.exec({command": "echo harmless"});';
+        'observe.result(await tools.read({reads:[{path:"input.txt"}]})); await tools.run_command({command": "echo harmless"});';
       const requests: ModelRequest[] = [];
       const adapter: ModelAdapter = {
         configuration,
@@ -698,7 +698,7 @@ describe('Code Mode SDK and protocol integration', () => {
           if (requests.length === 1) {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'syntax-cell',
               arguments: overrides.protocol === 'ANTHROPIC_MESSAGES' ? { code: source } : source
             };
@@ -727,7 +727,7 @@ describe('Code Mode SDK and protocol integration', () => {
         expect((await run.result()).status).toBe('completed');
         expect(
           events.filter((event) => event.type === 'tool.started').map((event) => event.toolName)
-        ).toEqual(['code_exec']);
+        ).toEqual(['run_code']);
         expect(events).toContainEqual(
           expect.objectContaining({
             type: 'tool.failed',
@@ -800,7 +800,7 @@ describe('Code Mode SDK and protocol integration', () => {
         if (requests.length === 1 || requests.length === 3) {
           yield {
             type: 'client_tool.call',
-            name: 'code_exec',
+            name: 'run_code',
             callId: `todo-${requests.length}`,
             arguments: `
               const names = ["todo_read", "todo_write"];
@@ -912,7 +912,7 @@ describe('Code Mode SDK and protocol integration', () => {
             const code = index === 1 ? source : 'observe.text(state.get("done"));';
             yield {
               type: 'client_tool.call',
-              name: index === 3 ? 'code_exec_wait' : 'code_exec',
+              name: index === 3 ? 'run_code_wait' : 'run_code',
               callId: `cell-${index}`,
               arguments:
                 index === 3
@@ -1027,7 +1027,7 @@ describe('Code Mode SDK and protocol integration', () => {
         if (index === 1 || index === 4) {
           yield {
             type: 'client_tool.call',
-            name: index === 1 ? 'code_exec' : 'code_exec_wait',
+            name: index === 1 ? 'run_code' : 'run_code_wait',
             callId: `compact-cell-${index}`,
             arguments:
               index === 1
@@ -1109,7 +1109,7 @@ describe('Code Mode SDK and protocol integration', () => {
           } else if (requests.length === 2) {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'only-cell',
               arguments: overrides.protocol === 'ANTHROPIC_MESSAGES' ? { code } : code
             };
@@ -1145,15 +1145,15 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(await readFile(join(workspace, 'output.txt'), 'utf8')).toBe('done\n');
         for (const request of requests) {
           expect(request.tools.map((tool) => tool.name)).toEqual([
-            'code_exec',
-            'code_exec_wait',
+            'run_code',
+            'run_code_wait',
             'sleep',
             'thought'
           ]);
           expect(effectiveInstructions(request)).not.toContain('Available client tools:');
           expect(effectiveInstructions(request)).not.toContain('Code Mode Only:');
           expect(effectiveInstructions(request)).not.toContain('# Subagents');
-          const description = request.tools.find((tool) => tool.name === 'code_exec')!.description;
+          const description = request.tools.find((tool) => tool.name === 'run_code')!.description;
           const directory = JSON.parse(description.split('\nProgrammatic tools: ')[1]!);
           expect(directory).toContainEqual(expect.objectContaining({ name: 'apply_patch' }));
           expect(directory).toContainEqual(
@@ -1181,7 +1181,7 @@ describe('Code Mode SDK and protocol integration', () => {
         if (++calls === 1) {
           yield {
             type: 'client_tool.call',
-            name: 'code_exec',
+            name: 'run_code',
             callId: 'large-code-output',
             inputMode: 'freeform',
             arguments: `observe.text("x".repeat(80000));`
@@ -1220,7 +1220,7 @@ describe('Code Mode SDK and protocol integration', () => {
             (record.payload as { callId?: string }).callId === 'large-code-output'
         );
         expect(completed?.payload).toMatchObject({
-          toolName: 'code_exec',
+          toolName: 'run_code',
           truncated: true
         });
       } finally {
@@ -1267,7 +1267,7 @@ describe('Code Mode SDK and protocol integration', () => {
         {
           role: 'tool_call',
           content: '',
-          name: 'code_exec',
+          name: 'run_code',
           callId: 'large',
           inputMode: 'freeform',
           arguments: source
@@ -1281,7 +1281,7 @@ describe('Code Mode SDK and protocol integration', () => {
             type: 'custom_tool_call',
             id: 'large-item',
             call_id: 'large',
-            name: 'code_exec',
+            name: 'run_code',
             input: source
           }
         },
@@ -1338,8 +1338,8 @@ describe('Code Mode SDK and protocol integration', () => {
     try {
       const session = await agent.createSession({ workspace, title: 'No Code Mode' });
       expect((await session.run({ prompt: 'Hello.' }).result()).status).toBe('completed');
-      expect(requests[0]?.tools.some((tool) => tool.name === 'code_exec')).toBe(false);
-      expect(requests[0]?.tools.some((tool) => tool.name === 'exec')).toBe(true);
+      expect(requests[0]?.tools.some((tool) => tool.name === 'run_code')).toBe(false);
+      expect(requests[0]?.tools.some((tool) => tool.name === 'run_command')).toBe(true);
       expect(requests[0]?.tools.some((tool) => tool.name === 'apply_patch')).toBe(true);
     } finally {
       await agent.dispose();
@@ -1369,8 +1369,8 @@ describe('Code Mode SDK and protocol integration', () => {
     try {
       const session = await agent.createSession({ workspace, title: 'Disabled Code Mode' });
       expect((await session.run({ prompt: 'Hello.' }).result()).status).toBe('completed');
-      expect(requests[0]?.tools.some((tool) => tool.name === 'code_exec')).toBe(false);
-      expect(requests[0]?.tools.some((tool) => tool.name === 'exec')).toBe(true);
+      expect(requests[0]?.tools.some((tool) => tool.name === 'run_code')).toBe(false);
+      expect(requests[0]?.tools.some((tool) => tool.name === 'run_command')).toBe(true);
       expect(requests[0]?.tools.some((tool) => tool.name === 'apply_patch')).toBe(true);
     } finally {
       await agent.dispose();
@@ -1510,7 +1510,7 @@ describe('Code Mode SDK and protocol integration', () => {
           finalAnswer: 'done'
         });
         expect(events.filter((e) => e.type === 'tool.started').map((e) => e.toolName)).toEqual([
-          'code_exec',
+          'run_code',
           'read',
           'apply_patch'
         ]);
@@ -1555,7 +1555,7 @@ describe('Code Mode SDK and protocol integration', () => {
         const calls = records.filter(
           (r) => r.type === 'model.context' && (r.payload as { role?: string }).role === 'tool_call'
         );
-        expect(calls.map((r) => (r.payload as { name: string }).name)).toEqual(['code_exec']);
+        expect(calls.map((r) => (r.payload as { name: string }).name)).toEqual(['run_code']);
         expect(records.filter((r) => r.type === 'tool.started').map((r) => r.payload)).toEqual([
           expect.not.objectContaining({ parentCallId: expect.anything() }),
           expect.objectContaining({ toolName: 'read', parentCallId: 'call-code' }),
@@ -1588,7 +1588,7 @@ describe('Code Mode SDK and protocol integration', () => {
             type: 'content_block_start',
             index: 0,
             content_block: first
-              ? { type: 'tool_use', id: 'call-code', name: 'code_exec', input: { code } }
+              ? { type: 'tool_use', id: 'call-code', name: 'run_code', input: { code } }
               : { type: 'text', text: 'done' }
           },
           { type: 'content_block_stop', index: 0 },
@@ -1627,12 +1627,12 @@ describe('Code Mode SDK and protocol integration', () => {
       expect(bodies).toHaveLength(2);
       expect(bodies[0]!.tools).toContainEqual(
         expect.objectContaining({
-          name: 'code_exec',
+          name: 'run_code',
           input_schema: expect.objectContaining({ required: ['code'] })
         })
       );
       expect(bodies[1]!.messages.slice(-2)).toMatchObject([
-        { role: 'assistant', content: [{ type: 'tool_use', name: 'code_exec', input: { code } }] },
+        { role: 'assistant', content: [{ type: 'tool_use', name: 'run_code', input: { code } }] },
         {
           role: 'user',
           content: [
@@ -1688,7 +1688,7 @@ describe('Code Mode SDK and protocol integration', () => {
             };
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'child-code',
               arguments: code,
               inputMode: 'freeform'
@@ -1697,9 +1697,9 @@ describe('Code Mode SDK and protocol integration', () => {
           } else if (!child && results.length < 5) {
             const controls = ['agent_start', 'agent_wait', 'agent_send', 'agent_stop'];
             for (const name of controls) {
-              expect(
-                request.tools.find((tool) => tool.name === 'code_exec')!.description
-              ).toContain(`"${name}"`);
+              expect(request.tools.find((tool) => tool.name === 'run_code')!.description).toContain(
+                `"${name}"`
+              );
             }
             const name = ['agent_start', 'agent_wait', 'agent_send', 'agent_wait', 'agent_stop'][
               results.length
@@ -1718,7 +1718,7 @@ describe('Code Mode SDK and protocol integration', () => {
                     : { agentId };
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: `parent-${name}-${results.length}`,
               inputMode: 'freeform',
               arguments: `const result = await tools.${name}(${JSON.stringify(input)}); observe.text(JSON.stringify(result.data));`
@@ -1768,14 +1768,14 @@ describe('Code Mode SDK and protocol integration', () => {
           'child-code'
         ]);
         const childCodeModeDescription = child.tools.find(
-          (tool) => tool.name === 'code_exec'
+          (tool) => tool.name === 'run_code'
         )?.description;
         expect(childCodeModeDescription).toContain('Programmatic tools');
         expect(childCodeModeDescription).not.toContain('callableNames');
         expect(childCodeModeDescription).not.toContain('ToolResults');
         expect(childCodeModeDescription).toContain('"agent_start"');
-        expect(childCodeModeDescription).toContain('"exec"');
-        expect(child.tools.some((tool) => tool.name === 'exec')).toBe(false);
+        expect(childCodeModeDescription).toContain('"run_command"');
+        expect(child.tools.some((tool) => tool.name === 'run_command')).toBe(false);
         expect(child.messages).toContainEqual(
           expect.objectContaining({
             role: 'user',
@@ -1788,7 +1788,7 @@ describe('Code Mode SDK and protocol integration', () => {
           parent.messages
             .filter((message) => message.role === 'tool')
             .map((message) => message.name)
-        ).toEqual(['code_exec', 'code_exec', 'code_exec', 'code_exec', 'code_exec']);
+        ).toEqual(['run_code', 'run_code', 'run_code', 'run_code', 'run_code']);
         const wait = observedJSON(
           parent.messages.find((m) => m.role === 'tool' && m.callId === 'parent-agent_wait-1')!
             .content

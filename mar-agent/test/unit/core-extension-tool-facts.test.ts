@@ -34,7 +34,7 @@ describe('Core tool invocation facts', () => {
     const code = 'observe.text([1,2,3]);';
     const { session } = await fixture(
       [],
-      (_request, index) => (index ? answer() : call('code_exec', { code })),
+      (_request, index) => (index ? answer() : call('run_code', { code })),
       true
     );
     const execution = session.run({ prompt: 'show the list' });
@@ -42,7 +42,7 @@ describe('Core tool invocation facts', () => {
     for await (const event of execution) events.push(event);
     expect((await execution.result()).status).toBe('completed');
     expect(events).toContainEqual(
-      expect.objectContaining({ type: 'tool.started', toolName: 'code_exec', input: { code } })
+      expect.objectContaining({ type: 'tool.started', toolName: 'run_code', input: { code } })
     );
   });
 
@@ -51,7 +51,7 @@ describe('Core tool invocation facts', () => {
       [],
       (_request, index) =>
         !index
-          ? call('code_exec', {
+          ? call('run_code', {
               code: `await tools.thought({title:'Verified',content:'reuse note'});await tools.thought({title:'',content:'invalid'});`
             })
           : answer(),
@@ -67,7 +67,7 @@ describe('Core tool invocation facts', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         input: { code: expect.stringContaining('reuse note') }
       })
     );
@@ -84,8 +84,8 @@ describe('Core tool invocation facts', () => {
         index % 2
           ? answer()
           : cellId
-            ? call('code_exec_wait', { cellId })
-            : call('code_exec', {
+            ? call('run_code_wait', { cellId })
+            : call('run_code', {
                 code: "await tools.thought({title:'Once',content:'reuse note'})"
               }),
       true
@@ -95,19 +95,19 @@ describe('Core tool invocation facts', () => {
       const execution = session.run({ prompt });
       for await (const event of execution) {
         events.push(event);
-        if (event.type === 'tool.completed' && event.toolName === 'code_exec')
+        if (event.type === 'tool.completed' && event.toolName === 'run_code')
           cellId = (event.data as { cellId: string }).cellId;
       }
       expect((await execution.result()).status).toBe('completed');
     }
-    expect(events.some((e) => e.type === 'tool.completed' && e.toolName === 'code_exec_wait')).toBe(
+    expect(events.some((e) => e.type === 'tool.completed' && e.toolName === 'run_code_wait')).toBe(
       true
     );
     expect(events.filter((e) => e.type === 'thought.recorded')).toHaveLength(1);
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.completed',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         data: expect.objectContaining({
           executionSource: expect.objectContaining({ text: expect.stringContaining('reuse note') })
         })
@@ -122,9 +122,9 @@ describe('Core tool invocation facts', () => {
       (_request, index) =>
         index % 2
           ? answer()
-          : call('code_exec', {
+          : call('run_code', {
               code: cellId
-                ? `const r=await tools.code_exec_wait({cellId:'${cellId}'});if(r.calls||!r.data.executionSource.text.includes('reuse note'))throw Error('unexpected wait result');`
+                ? `const r=await tools.run_code_wait({cellId:'${cellId}'});if(r.calls||!r.data.executionSource.text.includes('reuse note'))throw Error('unexpected wait result');`
                 : `// @options: {"yieldMs":0}\nawait cell.sleep(50);await tools.thought({title:'Later',content:'reuse note'});`
             }),
       true
@@ -134,7 +134,7 @@ describe('Core tool invocation facts', () => {
       const execution = session.run({ prompt });
       for await (const event of execution) {
         events.push(event);
-        if (event.type === 'tool.completed' && event.toolName === 'code_exec' && !cellId)
+        if (event.type === 'tool.completed' && event.toolName === 'run_code' && !cellId)
           cellId = (event.data as { cellId: string }).cellId;
       }
       expect((await execution.result()).status).toBe('completed');
@@ -146,7 +146,7 @@ describe('Core tool invocation facts', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         data: expect.objectContaining({
           status: 'running',
           executionSource: expect.objectContaining({ text: expect.stringContaining('reuse note') })
@@ -461,7 +461,7 @@ describe('Core tool invocation facts', () => {
         }
       ],
       (_request, index) =>
-        !index ? call('code_exec', { code: 'observe.result(await tools.probe({}))' }) : answer(),
+        !index ? call('run_code', { code: 'observe.result(await tools.probe({}))' }) : answer(),
       true
     );
     expect((await session.run({ prompt: 'probe' }).result()).status).toBe('completed');
@@ -491,7 +491,7 @@ describe('Core tool invocation facts', () => {
         (_request, index) =>
           !index
             ? codeMode
-              ? call('code_exec', {
+              ? call('run_code', {
                   code: "observe.result(await tools.read({reads:[{path:'input.txt'}]}))"
                 })
               : call('read', { reads: [{ path: 'input.txt' }] })

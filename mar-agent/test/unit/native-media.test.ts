@@ -95,7 +95,7 @@ it.each([
                 id: 'search',
                 call_id: 'discover',
                 type: 'function_call',
-                name: 'code_exec',
+                name: 'run_code',
                 arguments: JSON.stringify({
                   code: "await tools.tool_search({query:'mcp__external__lookup'});"
                 })

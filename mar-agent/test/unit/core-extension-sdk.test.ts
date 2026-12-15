@@ -174,7 +174,7 @@ describe('Core Extension SDK composition', () => {
           index === 0
             ? answer()
             : index === 1
-              ? call('code_exec', { code: 'observe.result(await tools.artifact_probe({}));' })
+              ? call('run_code', { code: 'observe.result(await tools.artifact_probe({}));' })
               : answer(),
         true
       );
@@ -1520,7 +1520,7 @@ describe('Core Extension SDK composition', () => {
       ],
       (_request, index) =>
         !index
-          ? call('code_exec', { code: 'observe.result(await tools.native_echo({}));' })
+          ? call('run_code', { code: 'observe.result(await tools.native_echo({}));' })
           : answer(),
       true
     );

@@ -651,7 +651,7 @@ describe('MAR Agent MCP client pool', () => {
       const binding = pool;
       const result = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `
           const r = await tools.mcp__test_server__echo({ value: 'mixed' });
           observe.result(r);
@@ -967,7 +967,7 @@ describe('MAR Agent MCP client pool', () => {
           yield {
             type: 'client_tool.call',
             callId: 'mcp-code-mode-cell',
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: `
                 let failure;
@@ -1023,14 +1023,14 @@ describe('MAR Agent MCP client pool', () => {
       expect(events).toContainEqual(
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'mcp-code-mode-cell'
         })
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
           type: 'tool.failed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'mcp-code-mode-cell'
         })
       );

@@ -18,7 +18,7 @@ describe('Code Mode exec exposure', () => {
   it('streams stdout and stderr through the SDK when only unrelated tools are intercepted', async () => {
     const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write('part');process.stderr.write('note')"`;
     const code = `const chunks = {stdout:'', stderr:''};
-      for await (const e of tools.exec.stream(${JSON.stringify({ command, login: false })})) {
+      for await (const e of tools.run_command.stream(${JSON.stringify({ command, login: false })})) {
         if (e.type === 'data') chunks[e.data.channel] += e.data.text;
         else observe.text(chunks.stdout + ':' + chunks.stderr + ':' + e.result.data.exitCode);
       }`;
@@ -35,7 +35,7 @@ describe('Code Mode exec exposure', () => {
             }
           }
         ],
-        (_, index) => (index === 0 ? call('code_exec', { code }) : answer()),
+        (_, index) => (index === 0 ? call('run_code', { code }) : answer()),
         true
       );
       const result = await session.run({ prompt: 'check', permissionMode: 'full-access' }).result();
@@ -74,7 +74,7 @@ describe('Code Mode exec exposure', () => {
             }
           }
         ],
-        (_, index) => (index === 0 ? call('code_exec', { code }) : answer()),
+        (_, index) => (index === 0 ? call('run_code', { code }) : answer()),
         true,
         false,
         {
@@ -133,7 +133,7 @@ describe('Code Mode exec exposure', () => {
       const input = {
         command: `${JSON.stringify(process.execPath)} -e "process.stdout.write('EXEC_ENTRY_OK')"`
       };
-      const code = `observe.result(await tools.exec(${JSON.stringify(input)}));`;
+      const code = `observe.result(await tools.run_command(${JSON.stringify(input)}));`;
       const requests: ModelRequest[] = [];
       const adapter: ModelAdapter = {
         configuration,
@@ -142,7 +142,7 @@ describe('Code Mode exec exposure', () => {
           if (requests.length === 1) {
             yield {
               type: 'client_tool.call',
-              name: caller === 'direct' ? 'exec' : 'code_exec',
+              name: caller === 'direct' ? 'run_command' : 'run_code',
               callId: 'run-command',
               arguments:
                 caller === 'direct'
@@ -176,7 +176,7 @@ describe('Code Mode exec exposure', () => {
         expect(events).toContainEqual(
           expect.objectContaining({
             type: 'tool.completed',
-            toolName: 'exec',
+            toolName: 'run_command',
             data: expect.objectContaining({
               status: 'completed',
               exitCode: 0,
@@ -189,8 +189,8 @@ describe('Code Mode exec exposure', () => {
           requests[1]!.messages.findLast((message) => message.role === 'tool')?.content
         ).toContain('EXEC_ENTRY_OK');
         for (const request of requests) {
-          const exec = request.tools.find((tool) => tool.name === 'exec');
-          const codeExec = request.tools.find((tool) => tool.name === 'code_exec');
+          const exec = request.tools.find((tool) => tool.name === 'run_command');
+          const codeExec = request.tools.find((tool) => tool.name === 'run_code');
           if (!codeMode) {
             expect(exec).toBeDefined();
             if (permissionMode === 'auto')
@@ -211,7 +211,7 @@ describe('Code Mode exec exposure', () => {
           );
           expect(directory).toContainEqual(
             expect.objectContaining({
-              name: 'exec',
+              name: 'run_command',
               inputSchema: expect.objectContaining({
                 required: expect.arrayContaining(['command'])
               })

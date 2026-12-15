@@ -2708,7 +2708,7 @@ describe('model adapters', () => {
         {
           type: 'content_block_start',
           index: 1,
-          content_block: { type: 'tool_use', id: 'tool_1', name: 'exec', input: {} }
+          content_block: { type: 'tool_use', id: 'tool_1', name: 'run_command', input: {} }
         },
         {
           type: 'content_block_delta',
@@ -2758,7 +2758,12 @@ describe('model adapters', () => {
           phase: 'commentary',
           text: 'done'
         },
-        { type: 'client_tool.call', callId: 'tool_1', name: 'exec', arguments: { action: 'poll' } },
+        {
+          type: 'client_tool.call',
+          callId: 'tool_1',
+          name: 'run_command',
+          arguments: { action: 'poll' }
+        },
         {
           type: 'usage',
           final: false,

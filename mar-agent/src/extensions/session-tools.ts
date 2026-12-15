@@ -74,8 +74,8 @@ export class ExtensionSessionTools {
                 return binding.invoke(input, call, onData);
               };
               const schedule = this.toolFrame?.schedule ?? this.scheduleTool;
-              return binding.definition.name === 'code_exec' ||
-                binding.definition.name === 'code_exec_wait'
+              return binding.definition.name === 'run_code' ||
+                binding.definition.name === 'run_code_wait'
                 ? invoke()
                 : schedule(binding.definition, invoke);
             },
@@ -263,24 +263,19 @@ export class ExtensionSessionTools {
           permissionPolicy?.assertDispatch();
           const normalized = this.toolRuntime.normalizeInput(
             target.arguments,
-            binding.definition.inputSchema,
-            target.name
+            binding.definition.inputSchema
           );
           const explicitlyApproved =
             approved?.name === target.name &&
             isDeepStrictEqual(
               normalized,
-              this.toolRuntime.normalizeInput(
-                approved.arguments,
-                binding.definition.inputSchema,
-                target.name
-              )
+              this.toolRuntime.normalizeInput(approved.arguments, binding.definition.inputSchema)
             );
           if (admitEarlyHandler) {
             // Only the validated terminal binding can leave an irreversible admission record.
             await admitEarlyHandler(
               context.entry === 'direct' &&
-                call.name === 'exec' &&
+                call.name === 'run_command' &&
                 target.name === call.name &&
                 target.callId === call.callId &&
                 binding.source.kind === 'builtin' &&

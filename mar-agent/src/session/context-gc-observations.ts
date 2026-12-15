@@ -70,7 +70,7 @@ function codeToolEvidence(
       isRecord(record.payload) &&
       record.payload.role === 'tool_call' &&
       record.payload.callId === parentId &&
-      record.payload.name === 'code_exec'
+      record.payload.name === 'run_code'
   );
   if (!parent) return undefined;
   const original = records.find((record) => record.recordId === result.recordId) ?? result;
@@ -84,10 +84,10 @@ function codeToolEvidence(
       (record.type === 'tool.completed' || record.type === 'tool.failed') &&
       isRecord(record.payload) &&
       record.payload.callId === outerId &&
-      (record.payload.toolName === 'code_exec' || record.payload.toolName === 'code_exec_wait')
+      (record.payload.toolName === 'run_code' || record.payload.toolName === 'run_code_wait')
   );
   if (!outer || !isRecord(outer.payload)) return undefined;
-  if (outer.payload.toolName === 'code_exec_wait') {
+  if (outer.payload.toolName === 'run_code_wait') {
     const initial = records.findLast(
       (record) =>
         record.sequence > parent.sequence &&
@@ -96,7 +96,7 @@ function codeToolEvidence(
         record.type === 'tool.completed' &&
         isRecord(record.payload) &&
         record.payload.callId === parentId &&
-        record.payload.toolName === 'code_exec'
+        record.payload.toolName === 'run_code'
     );
     if (
       !initial ||
@@ -215,7 +215,7 @@ export function retainedCodeInputs(
       record.executionId === executionId &&
       isRecord(record.payload) &&
       record.payload.callId === parentCallId &&
-      record.payload.toolName === 'code_exec'
+      record.payload.toolName === 'run_code'
   );
   const initialData =
     initial && isRecord(initial.payload) && isRecord(initial.payload.data)
@@ -237,7 +237,7 @@ export function retainedCodeInputs(
       continue;
     nestedStarts.push({ record, call: record.payload });
     nestedCallIds.add(record.payload.callId);
-    if (record.payload.toolName === 'exec' || record.payload.toolName === 'exec_wait')
+    if (record.payload.toolName === 'run_command' || record.payload.toolName === 'run_command_wait')
       nestedExecCallIds.add(record.payload.callId);
   }
   const waits = new Map<string, SessionRecord>();
@@ -245,7 +245,7 @@ export function retainedCodeInputs(
     if (
       snapshot.type === 'tool.completed' &&
       isRecord(snapshot.payload) &&
-      snapshot.payload.toolName === 'code_exec_wait' &&
+      snapshot.payload.toolName === 'run_code_wait' &&
       typeof snapshot.payload.callId === 'string'
     )
       waits.set(executionCallKey(snapshot, snapshot.payload.callId), snapshot);
@@ -264,7 +264,7 @@ export function retainedCodeInputs(
     if (
       outerId !== parentCallId ||
       snapshot.executionId !== executionId ||
-      snapshot.payload.name === 'code_exec_wait'
+      snapshot.payload.name === 'run_code_wait'
     ) {
       const outer =
         typeof outerId === 'string' ? waits.get(executionCallKey(snapshot, outerId)) : undefined;
@@ -329,7 +329,7 @@ export function retainedCodeInputs(
       : call.input;
     if (
       execOptions &&
-      (call.toolName === 'exec' || call.toolName === 'exec_wait') &&
+      (call.toolName === 'run_command' || call.toolName === 'run_command_wait') &&
       typeof call.callId === 'string' &&
       terminalExecs.has(call.callId)
     ) {
@@ -413,7 +413,7 @@ function execFactsFromRecords(
     const payload = record.payload;
     if (
       payload.role === 'tool_call' &&
-      (payload.name === 'exec' || payload.name === 'exec_wait') &&
+      (payload.name === 'run_command' || payload.name === 'run_command_wait') &&
       typeof payload.callId === 'string'
     ) {
       facts.set(executionCallKey(record, payload.callId), {
@@ -438,7 +438,7 @@ function execFactsFromRecords(
         facts.set(key, { ...fact, value: { resultSequence: record.sequence }, result });
     }
     for (const call of callsFromRecord(record) ?? []) {
-      if (call.toolName !== 'exec' && call.toolName !== 'exec_wait') continue;
+      if (call.toolName !== 'run_command' && call.toolName !== 'run_command_wait') continue;
       const started = nestedStarts.get(call.callId);
       const completed = nestedCompletions.get(call.callId);
       const data = completed && isRecord(completed.payload) ? completed.payload.data : undefined;

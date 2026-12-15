@@ -57,13 +57,13 @@ export function boundedModelToolOutput(
   data: unknown
 ): { content: string; truncated: boolean } {
   if (
-    (toolName === 'code_exec' || toolName === 'code_exec_wait') &&
+    (toolName === 'run_code' || toolName === 'run_code_wait') &&
     isRecord(data) &&
     Array.isArray(data.observations)
   )
     return { content: value, truncated: data.truncated === true };
   const execDiagnostics =
-    (toolName === 'exec' || toolName === 'exec_wait') &&
+    (toolName === 'run_command' || toolName === 'run_command_wait') &&
     isRecord(data) &&
     typeof data.stdout === 'string' &&
     typeof data.stderr === 'string'
@@ -164,7 +164,7 @@ export function publicCodeObservations(
       });
     } else if (entry.type === 'tool_result' && isRecord(entry.source) && isRecord(entry.result)) {
       const name = entry.source.toolName;
-      const shell = name === 'exec' || name === 'exec_wait';
+      const shell = name === 'run_command' || name === 'run_command_wait';
       const text = entry.result.content;
       // Skill instructions are contextual; only the unmodified success receipt is public output.
       const skillReceipt =
@@ -234,11 +234,11 @@ export function publicOutputTruncation(
 ): 'HEAD' | 'SOURCE' | undefined {
   if (!isRecord(data)) return undefined;
   if (toolName === 'read' && data.mode === 'batch' && data.truncated === true) return 'SOURCE';
-  if (toolName === 'code_exec' || toolName === 'code_exec_wait') {
+  if (toolName === 'run_code' || toolName === 'run_code_wait') {
     if (data.outputSourceTruncated === true) return 'SOURCE';
     if (data.outputHeadTruncated === true) return 'HEAD';
   }
-  if (toolName === 'exec' || toolName === 'exec_wait') {
+  if (toolName === 'run_command' || toolName === 'run_command_wait') {
     const display = isRecord(data.displayOutput) ? data.displayOutput : undefined;
     if (display)
       return Number(display.stdoutDroppedBytes) > 0 || Number(display.stderrDroppedBytes) > 0
@@ -317,7 +317,7 @@ export function structuredToolEventData(
       wakeReason: value.wakeReason
     };
   if (
-    (toolName === 'code_exec' || toolName === 'code_exec_wait') &&
+    (toolName === 'run_code' || toolName === 'run_code_wait') &&
     typeof value.cellId === 'string' &&
     ['running', 'completed', 'failed', 'cancelled'].includes(String(value.status))
   )
@@ -435,7 +435,7 @@ export function structuredToolEventData(
   }
   if (toolName === 'view_image') return parseViewImageResult(value);
   if (
-    (toolName === 'exec' || toolName === 'exec_wait') &&
+    (toolName === 'run_command' || toolName === 'run_command_wait') &&
     (value.status === 'running' || value.status === 'completed' || value.status === 'cancelled') &&
     typeof value.stdout === 'string' &&
     typeof value.stderr === 'string' &&

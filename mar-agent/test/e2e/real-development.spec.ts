@@ -157,7 +157,7 @@ describe.runIf(enabled)('gpt-5.6-luna high real development case', () => {
           event.type === 'tool.completed'
       )
       .map((event) => event.toolName);
-    expect(completedTools).toEqual(expect.arrayContaining(['exec', 'apply_patch']));
+    expect(completedTools).toEqual(expect.arrayContaining(['run_command', 'apply_patch']));
     expect(events.some((event) => event.type === 'execution.failed')).toBe(false);
     expect(await listFiles(workspace)).toEqual(initialFiles);
     const finalDiscountSource = await readFile(join(workspace, 'src', 'discount.js'), 'utf8');

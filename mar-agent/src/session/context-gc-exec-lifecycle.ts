@@ -19,13 +19,13 @@ export function terminalExecLifecycles<T>(
   for (const start of ordered) {
     if (!start.input || !start.result) continue;
     const isStart =
-      start.toolName === 'exec' &&
+      start.toolName === 'run_command' &&
       (start.input.action === 'start' ||
         (start.input.action == null && typeof start.input.command === 'string'));
     const processId =
       typeof start.input.processId === 'string' ? start.input.processId : start.result.processId;
     if (!isStart) {
-      if (start.toolName !== 'exec_wait' || !processId) continue;
+      if (start.toolName !== 'run_command_wait' || !processId) continue;
       const previous = ordered.findLast(
         (item) =>
           item.sequence < start.sequence &&

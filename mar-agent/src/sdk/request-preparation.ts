@@ -22,7 +22,7 @@ export function prepareSessionModelRequest(
   residentTools: readonly ClientToolDefinition[],
   autoPermission: boolean
 ): ModelRequest {
-  const codeMode = candidate.tools.some((tool) => tool.name === 'code_exec');
+  const codeMode = candidate.tools.some((tool) => tool.name === 'run_code');
   return {
     ...candidate,
     messages: projectSessionRequestMessages(

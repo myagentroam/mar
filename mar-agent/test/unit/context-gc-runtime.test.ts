@@ -142,7 +142,7 @@ class ContextGcAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: `thought-${lastFixtureToolRollout}`,
-        name: this.options.nested ? 'code_exec' : 'thought',
+        name: this.options.nested ? 'run_code' : 'thought',
         arguments: this.options.nested
           ? {
               code: `await tools.thought({title:'File updated',content:'read-1 superseded by patch-1'})`
@@ -460,8 +460,8 @@ describe('context GC runtime integration', () => {
         ).toEqual(
           nested
             ? [
-                expect.objectContaining({ role: 'tool_call', name: 'code_exec' }),
-                expect.objectContaining({ role: 'tool', name: 'code_exec', isError: false })
+                expect.objectContaining({ role: 'tool_call', name: 'run_code' }),
+                expect.objectContaining({ role: 'tool', name: 'run_code', isError: false })
               ]
             : [
                 expect.objectContaining({ role: 'tool_call', name: 'thought' }),

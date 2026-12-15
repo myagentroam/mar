@@ -85,30 +85,6 @@ function expectCellEnvelope(result: ToolExecutionResult, status: 'completed') {
 }
 
 describe('QuickJS Code Mode', () => {
-  it('accepts command only as a single JavaScript source field', async () => {
-    const { home, workspace } = await fixture();
-    const host = new LocalAgentHost({ homeDirectory: home, workspace });
-    const run = (args: unknown) =>
-      host.executeTool({ name: 'code_exec', arguments: args }, context());
-    try {
-      const command = 'observe.text(6 * 7)';
-      expect(observedValues(await run({ command }))).toEqual(['42']);
-      for (const args of [
-        { command, code: command },
-        { command, cwd: '.' },
-        { command: 42 },
-        { command: ' ' },
-        { input: command }
-      ])
-        await expect(run(args)).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
-      await expect(run({ command: 'git status' })).rejects.toMatchObject({
-        code: 'MAR_AGENT_CODE_SYNTAX_ERROR'
-      });
-    } finally {
-      await host.dispose();
-    }
-  });
-
   it.each([
     ['line', '\u2028'],
     ['paragraph', '\u2029'],
@@ -123,7 +99,7 @@ describe('QuickJS Code Mode', () => {
     try {
       const result = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments:
             'const r = await tools.read_value({value:1}); observe.text(r.content); observe.text(r.data.text);'
         },
@@ -143,7 +119,7 @@ describe('QuickJS Code Mode', () => {
     try {
       const result = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: [
             "const body = <<'END'",
             text + 'END',
@@ -178,7 +154,7 @@ describe('QuickJS Code Mode', () => {
     try {
       await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `await tools.empty(); await tools.empty(undefined); await tools.empty({});
             await tools.annotated(); await tools.projected();`
         },
@@ -221,7 +197,7 @@ describe('QuickJS Code Mode', () => {
     try {
       const result = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `for (const name of ['open', 'optional', 'required', 'constrained', 'composed', 'reference', 'freeform']) {
             try { await tools[name](); } catch (error) { observe.text(name + ':' + error.code); }
           }`
@@ -473,7 +449,7 @@ describe('QuickJS Code Mode', () => {
 
   it('shows where to find selectable output in the programmatic tool directory', () => {
     const projected = projectCodeModeTools(BUILTIN_TOOL_DEFINITIONS);
-    const description = projected.find((tool) => tool.name === 'code_exec')!.description;
+    const description = projected.find((tool) => tool.name === 'run_code')!.description;
     const marker = 'Programmatic tools: ';
     const directory = JSON.parse(
       description.slice(description.lastIndexOf(marker) + marker.length)
@@ -482,7 +458,7 @@ describe('QuickJS Code Mode', () => {
 
     expect(byName.get('read')).toContain('data.results[].content');
     expect(byName.get('read')).toContain('data.results[].text');
-    for (const name of ['exec', 'exec_wait']) {
+    for (const name of ['run_command', 'run_command_wait']) {
       expect(byName.get(name)).toContain('data.stdout');
       expect(byName.get(name)).toContain('data.stderr');
       expect(byName.get(name)).toContain('data.exitCode');
@@ -506,7 +482,7 @@ describe('QuickJS Code Mode', () => {
     try {
       const parallel = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `const results = await Promise.all(['a.txt', 'b.txt'].map(path => tools.read({reads: [{path}]})));
             for (const result of results) observe.result(result);`
         },
@@ -528,7 +504,7 @@ describe('QuickJS Code Mode', () => {
         '*** Begin Patch\n*** Update File: source.txt\n@@\n original=1\n+updated=2\n*** End Patch';
       const sequential = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `const read = await tools.read({reads: [{path: 'source.txt'}]});
             if (!read.data.results[0].text.includes('original=1')) throw Error('Unexpected source');
             observe.result(await tools.apply_patch({input: ${JSON.stringify(patch)}}));`
@@ -765,7 +741,7 @@ HDOC_TEXT
       try {
         const output = await host.executeTool(
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: `
           const result = await tools.read({ reads: [{ path: 'source.txt', offset: ${sample.offset}, limit: ${sample.limit} }] });
           observe.text({ source: result.data.results[0].text, display: result.data.results[0].content });
@@ -798,7 +774,7 @@ HDOC_TEXT
     };
     const definitions = projectCodeModeTools([codeModeToolDefinition, tool]);
     expect(definitions.some((entry) => entry.name === tool.name)).toBe(row.direct);
-    const outer = definitions.find((entry) => entry.name === 'code_exec')!;
+    const outer = definitions.find((entry) => entry.name === 'run_code')!;
     const marker = 'Programmatic tools: ';
     const directory = JSON.parse(
       outer.description.slice(outer.description.lastIndexOf(marker) + marker.length)
@@ -830,7 +806,7 @@ HDOC_TEXT
   });
 
   it('projects both patch entries with the full bounded programmatic input directory', () => {
-    const controls = new Set(['code_exec', 'code_exec_wait', 'question', 'sleep']);
+    const controls = new Set(['run_code', 'run_code_wait', 'question', 'sleep']);
     const legacyControls = new Set(['agent_start', 'agent_wait', 'agent_message', 'agent_cancel']);
     for (const tool of BUILTIN_TOOL_DEFINITIONS)
       expect(tool.allowedCallers, tool.name).toEqual(
@@ -871,7 +847,7 @@ HDOC_TEXT
       programmaticOnly
     ]);
     const names = definitions.map((tool) => tool.name);
-    const description = definitions.find((tool) => tool.name === 'code_exec')!.description;
+    const description = definitions.find((tool) => tool.name === 'run_code')!.description;
     const directoryMarker = 'Programmatic tools: ';
     const directory = JSON.parse(
       description.slice(description.lastIndexOf(directoryMarker) + directoryMarker.length)
@@ -898,8 +874,8 @@ HDOC_TEXT
     expect(names).toEqual([
       'audio_read',
       'video_read',
-      'code_exec',
-      'code_exec_wait',
+      'run_code',
+      'run_code_wait',
       'question',
       'thought',
       'sleep',
@@ -915,8 +891,8 @@ HDOC_TEXT
       expect.arrayContaining([
         'programmatic_only',
         'apply_patch',
-        'exec',
-        'exec_wait',
+        'run_command',
+        'run_command_wait',
         'skill_load',
         'tool_search'
       ])
@@ -943,13 +919,13 @@ HDOC_TEXT
     );
     expect(description).not.toContain('A single direct tool call is preferable');
     const withoutCodeMode = projectCodeModeTools(
-      widenedControls.filter((tool) => tool.name !== 'code_exec')
+      widenedControls.filter((tool) => tool.name !== 'run_code')
     );
-    expect(withoutCodeMode.some((tool) => tool.name === 'code_exec')).toBe(false);
+    expect(withoutCodeMode.some((tool) => tool.name === 'run_code')).toBe(false);
     expect(withoutCodeMode.some((tool) => tool.name === 'programmatic_only')).toBe(false);
     expect(withoutCodeMode.some((tool) => tool.name === 'read')).toBe(true);
     expect(withoutCodeMode.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(['exec', 'exec_wait', 'apply_patch'])
+      expect.arrayContaining(['run_command', 'run_command_wait', 'apply_patch'])
     );
     expect(withoutCodeMode.some((tool) => tool.name === 'skill_load')).toBe(true);
     expect(withoutCodeMode.some((tool) => tool.name === 'tool_search')).toBe(true);
@@ -965,7 +941,7 @@ HDOC_TEXT
     const tools = [codeModeToolDefinition, raw, direct, readToolDefinition];
     const original = structuredClone(tools);
     const definitions = projectCodeModeTools(tools);
-    const outer = definitions.find((tool) => tool.name === 'code_exec')!;
+    const outer = definitions.find((tool) => tool.name === 'run_code')!;
     const marker = 'Programmatic tools: ';
     const directory = JSON.parse(
       outer.description.slice(outer.description.lastIndexOf(marker) + marker.length)
@@ -1002,7 +978,7 @@ HDOC_TEXT
     expect(projectCodeModeSearchResult(message, false).toolSearchTools).toEqual(
       message.toolSearchTools
     );
-    expect(projectCodeModeTools(tools.filter((tool) => tool.name !== 'code_exec'))).toEqual(
+    expect(projectCodeModeTools(tools.filter((tool) => tool.name !== 'run_code'))).toEqual(
       original.slice(1)
     );
     expect(tools).toEqual(original);
@@ -1020,7 +996,7 @@ HDOC_TEXT
     try {
       const result = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: [
             `await tools.raw_text(${JSON.stringify(payload)});`,
             `await tools.raw_text(${JSON.stringify(text)});`
@@ -1051,7 +1027,7 @@ HDOC_TEXT
       [codeModeToolDefinition, ...tools].map(projectPermissionTool),
       tools.map(projectResidentPermissionTool)
     );
-    const description = projected.find((tool) => tool.name === 'code_exec')!.description;
+    const description = projected.find((tool) => tool.name === 'run_code')!.description;
     expect(description).toContain(codeModeToolDefinition.description);
     const marker = 'Programmatic tools: ';
     const serialized = description.slice(description.lastIndexOf(marker) + marker.length);
@@ -1072,7 +1048,7 @@ HDOC_TEXT
       allowedCallers: ['programmatic']
     };
     const directoryBytes = (tools: ClientToolDefinition[]) => {
-      const description = tools.find((item) => item.name === 'code_exec')!.description;
+      const description = tools.find((item) => item.name === 'run_code')!.description;
       const marker = 'Programmatic tools: ';
       return Buffer.byteLength(description.slice(description.lastIndexOf(marker) + marker.length));
     };
@@ -1100,9 +1076,9 @@ HDOC_TEXT
     try {
       const result = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `
-          const result = await tools.exec({ command: 'echo ENVELOPE_OK', yieldMs: 10000 });
+          const result = await tools.run_command({ command: 'echo ENVELOPE_OK', yieldMs: 10000 });
           observe.text({
             status: result.data.status, exitCode: result.data.exitCode,
             stdout: result.data.stdout.trim(), topLevelAlias: Object.hasOwn(result, 'exitCode')
@@ -1368,7 +1344,7 @@ HDOC_TEXT
     });
     try {
       const result = await host.executeTool(
-        { name: 'code_exec', arguments: 'observe.text(typeof process)' },
+        { name: 'run_code', arguments: 'observe.text(typeof process)' },
         context()
       );
       expect(observedText(result)).toBe('undefined');
@@ -1399,7 +1375,7 @@ HDOC_TEXT
     ];
     try {
       await expect(
-        host.executeTool({ name: 'code_exec', arguments: 'observe.text(1)' }, input)
+        host.executeTool({ name: 'run_code', arguments: 'observe.text(1)' }, input)
       ).rejects.toMatchObject({ code: 'TEST_SCHEMA_FAILED' });
       expect(spawn).not.toHaveBeenCalled();
     } finally {
@@ -1430,7 +1406,7 @@ HDOC_TEXT
     try {
       await expect(
         host.executeTool(
-          { name: 'code_exec', arguments: 'await tools.read_value({value: 1});' },
+          { name: 'run_code', arguments: 'await tools.read_value({value: 1});' },
           input
         )
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_ENGINE_FAILED' });
@@ -1483,7 +1459,7 @@ HDOC_TEXT
     ).rejects.toMatchObject({
       code: 'MAR_AGENT_TOOL_INPUT_INVALID'
     });
-    for (const name of ['unknown', 'code_exec'])
+    for (const name of ['unknown', 'run_code'])
       await expect(runner.execute(`await tools.${name}({})`, context())).rejects.toMatchObject({
         code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
       });
@@ -1513,7 +1489,7 @@ HDOC_TEXT
           allowedCallers: ['direct'],
           inputSchema: { type: 'object' }
         },
-        ...['code_exec', 'code_exec_wait', 'question', 'sleep'].map((name) => ({
+        ...['run_code', 'run_code_wait', 'question', 'sleep'].map((name) => ({
           name,
           description: 'Control tools remain direct-only.',
           allowedCallers: ['direct', 'programmatic'] as const,
@@ -1526,13 +1502,13 @@ HDOC_TEXT
       }
     };
     try {
-      for (const name of ['direct_only', 'question', 'sleep', 'code_exec_wait'])
+      for (const name of ['direct_only', 'question', 'sleep', 'run_code_wait'])
         await runner.execute(`await tools.${name}({})`, input);
-      for (const name of ['code_exec', 'unregistered'])
+      for (const name of ['run_code', 'unregistered'])
         await expect(runner.execute(`await tools.${name}({})`, input)).rejects.toMatchObject({
           code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
         });
-      expect(invoked).toEqual(['direct_only', 'question', 'sleep', 'code_exec_wait']);
+      expect(invoked).toEqual(['direct_only', 'question', 'sleep', 'run_code_wait']);
     } finally {
       await runner.dispose();
     }
@@ -1701,7 +1677,7 @@ HDOC_TEXT
       expect((await host.describe()).capabilities).toContain('code.execute');
       await expect(
         host.executeTool(
-          { name: 'code_exec', arguments: 'observe.text(1)' },
+          { name: 'run_code', arguments: 'observe.text(1)' },
           {
             ...context()
           }
@@ -1710,7 +1686,7 @@ HDOC_TEXT
       expect(spawned).toBe(0);
       blocked = false;
       await expect(
-        host.executeTool({ name: 'code_exec', arguments: 'observe.text(1)' }, context())
+        host.executeTool({ name: 'run_code', arguments: 'observe.text(1)' }, context())
       ).rejects.toMatchObject({ code: 'TEST_EXECUTOR_DENIED' });
       expect(spawned).toBe(1);
     } finally {

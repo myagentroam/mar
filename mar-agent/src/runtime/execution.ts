@@ -515,7 +515,7 @@ export class ExecutionLoop<TScope = unknown> {
       const thoughtCallIds: string[] = [];
       for (const result of toolResults) {
         // Completed notes survive a later failure of the parent cell.
-        if (result.call.name === 'code_exec' || result.call.name === 'code_exec_wait') {
+        if (result.call.name === 'run_code' || result.call.name === 'run_code_wait') {
           for (const nested of result.calls ?? []) {
             if (nested.toolName !== THOUGHT_TOOL_NAME || nested.status !== 'completed') continue;
             const title = (nested.input as { title?: unknown } | undefined)?.title;

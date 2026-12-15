@@ -233,7 +233,7 @@ export function restoreModelContext(
         ? nativeItem.name
         : undefined;
   const inputLimit =
-    toolName === 'code_exec' || toolName === 'code_exec_wait'
+    toolName === 'run_code' || toolName === 'run_code_wait'
       ? HISTORY_INPUT_LIMITS.codeMaxInputBytes
       : toolName === 'apply_patch'
         ? HISTORY_INPUT_LIMITS.patchMaxBytes

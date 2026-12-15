@@ -63,7 +63,7 @@ describe('Runner approval details', () => {
       status: 'PENDING' as const,
       expiresAt: 0,
       payload: {
-        toolName: 'exec',
+        toolName: 'run_command',
         reason: 'Confirm target.',
         input: { command: 'echo <target>', cwd: '/fixture' }
       }
@@ -1915,12 +1915,12 @@ describe('Conversation Show Aggregation', () => {
 
   it.each([
     ['codex', 'exec'],
-    ['mar-agent', 'code_exec_wait'],
+    ['mar-agent', 'run_code_wait'],
     ['mar-agent', 'custom_tool']
   ])('shows %s.%s input and output using ordinary tool details', (namespace, toolName) => {
     const code =
       'const value = await tools.read({ reads: [{ path: "README.md" }] });\nout.text(value.content);';
-    const input = toolName === 'code_exec_wait' ? '{"cellId":"cell-1","yieldMs":1500}' : code;
+    const input = toolName === 'run_code_wait' ? '{"cellId":"cell-1","yieldMs":1500}' : code;
     const payload = {
       namespace,
       toolName,
@@ -1940,10 +1940,10 @@ describe('Conversation Show Aggregation', () => {
     expect(conversationItemDetail('tool_call', payload)).toContain('# README');
   });
 
-  it.each(['exec_wait', 'code_exec_wait'])(
+  it.each(['run_command_wait', 'run_code_wait'])(
     'uses the original command, code or resource identity for %s wait rows without changing their details',
     (toolName) => {
-      const targetId = toolName === 'exec_wait' ? 'p_fixture' : 'c_fixture';
+      const targetId = toolName === 'run_command_wait' ? 'p_fixture' : 'c_fixture';
       for (const locale of ['zh-CN', 'en-US'] as const) {
         localePreferenceService().setLocale(locale);
         for (const [source, preview] of [
@@ -1955,10 +1955,10 @@ describe('Conversation Show Aggregation', () => {
           [
             {
               kind: 'CODE',
-              text: 'await tools.exec({ command: "not inferred" });',
+              text: 'await tools.run_command({ command: "not inferred" });',
               truncated: false
             },
-            'await tools.exec({ command: "not inferred" });'
+            'await tools.run_command({ command: "not inferred" });'
           ],
           [{ kind: 'CODE', text: ' \n ', truncated: false }, undefined],
           [
@@ -1993,7 +1993,7 @@ describe('Conversation Show Aggregation', () => {
     }
   );
 
-  it.each(['exec_wait', 'code_exec_wait'])(
+  it.each(['run_command_wait', 'run_code_wait'])(
     'uses the original %s tool name for write, cancel and unspecified control actions',
     (toolName) => {
       for (const locale of ['zh-CN', 'en-US'] as const) {
@@ -2030,13 +2030,13 @@ describe('Conversation Show Aggregation', () => {
       command: 'legacy command',
       toolPresentation: {
         kind: 'EXECUTION',
-        execution: { kind: 'CONTROL', toolName: 'exec_wait', action: 'poll' }
+        execution: { kind: 'CONTROL', toolName: 'run_command_wait', action: 'poll' }
       }
     };
     expect(conversationItemText('command_execution', payload)).toBe('wait');
   });
 
-  it('shows a normalized Code Exec command with unchanged JavaScript and output in both locales', () => {
+  it('shows a normalized Code Mode command with unchanged JavaScript and output in both locales', () => {
     const code =
       'const result = await tools.read({ reads: [{ path: "README.md" }] });\nout.text(result.content);';
     const payload = { command: code, outputPreview: '# README', cwd: null, exitCode: null };

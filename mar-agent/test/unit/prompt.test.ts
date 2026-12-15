@@ -29,7 +29,7 @@ describe('system prompt', () => {
         platform: 'linux',
         workspace: '/workspace',
         worktreeRoot,
-        tools: ['exec']
+        tools: ['run_command']
       });
       expect(sections.find((section) => section.id === 'core:environment-rules')?.text).toContain(
         `Worktree root: ${JSON.stringify(worktreeRoot)}.`
@@ -48,7 +48,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['exec', 'agent_wait']
+      tools: ['run_command', 'agent_wait']
     });
     expect(prompt).not.toContain('Use bounded waits');
     expect(prompt).not.toContain('terminal caches');
@@ -188,14 +188,14 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: codeMode ? ['code_exec', 'read', 'exec'] : ['read', 'exec'],
-      directTools: codeMode ? ['code_exec', 'exec'] : ['read', 'exec']
+      tools: codeMode ? ['run_code', 'read', 'run_command'] : ['read', 'run_command'],
+      directTools: codeMode ? ['run_code', 'run_command'] : ['read', 'run_command']
     });
     for (const retired of [
       '# Tools and execution',
       'Available client tools:',
       'Code Mode Only:',
-      'only as tools.NAME inside code_exec',
+      'only as tools.NAME inside run_code',
       'direct-only controls remain direct',
       'tool descriptions and schemas',
       'built-in rg'
@@ -203,7 +203,11 @@ describe('system prompt', () => {
       expect(prompt).not.toContain(retired);
   });
   it('keeps the entire base instruction stable when only environment facts change', () => {
-    const common = { mode: 'run' as const, tools: ['read', 'exec'], extension: 'HOST_CONTRACT' };
+    const common = {
+      mode: 'run' as const,
+      tools: ['read', 'run_command'],
+      extension: 'HOST_CONTRACT'
+    };
     expect(
       buildSystemPrompt({
         ...common,
@@ -265,7 +269,7 @@ describe('system prompt', () => {
       tools: [
         'skill_load',
         'read',
-        'exec',
+        'run_command',
         'apply_patch',
         'question',
         'todo',
@@ -367,7 +371,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['exec']
+      tools: ['run_command']
     } as const;
     const id = 'core:tool-call-preference';
     const preference =
@@ -394,11 +398,11 @@ describe('system prompt', () => {
       '<reasoning>\nDuring extended reasoning, earlier insights may be lost if left unrecorded.\n\nWhen you reach a conclusion useful for later reasoning - such as confirming a hypothesis, ruling out an approach, or making a decision - use `thought` to record it and its key evidence before moving on.\n\nSkip trivial observations. Do not repeat conclusions already recorded with their supporting evidence.\n</reasoning>';
     const sections = buildSystemPromptSections({
       ...input,
-      tools: ['code_exec', 'thought', 'exec'],
-      directTools: ['code_exec', 'thought']
+      tools: ['run_code', 'thought', 'run_command'],
+      directTools: ['run_code', 'thought']
     });
     expect(sections.find((section) => section.id === 'core:reasoning')?.text).toBe(guidance);
-    expect(buildSystemPrompt({ ...input, tools: ['exec'] })).toContain(guidance);
+    expect(buildSystemPrompt({ ...input, tools: ['run_command'] })).toContain(guidance);
     expect(buildSystemPrompt({ ...input, mode: 'plan', tools: [], directTools: [] })).toContain(
       guidance
     );
@@ -412,7 +416,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['skill_load', 'exec']
+      tools: ['skill_load', 'run_command']
     });
     expect(prompt).not.toContain('Reuse instructions already in context');
     expect(prompt).not.toContain('call skill before generic tools');
@@ -425,7 +429,7 @@ describe('system prompt', () => {
         mode: 'run',
         platform: 'linux',
         workspace: '/workspace',
-        tools: ['exec']
+        tools: ['run_command']
       })
     ).not.toContain('Reuse instructions already in context');
   });
@@ -435,7 +439,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'exec', 'apply_patch', 'todo']
+      tools: ['read', 'run_command', 'apply_patch', 'todo']
     } as const;
     const sections = buildSystemPromptSections(input);
     for (const id of [
@@ -480,7 +484,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'exec']
+      tools: ['read', 'run_command']
     });
 
     const security = sections.filter(({ text }) => text?.startsWith('# Security\n'));
@@ -498,7 +502,7 @@ describe('system prompt', () => {
         tools
       }).toLowerCase();
     for (const tools of [
-      ['read', 'exec', 'apply_patch'],
+      ['read', 'run_command', 'apply_patch'],
       ['read', 'apply_patch']
     ]) {
       const prompt = promptFor(tools);
@@ -518,7 +522,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'exec', 'apply_patch', 'todo']
+      tools: ['read', 'run_command', 'apply_patch', 'todo']
     }).toLowerCase();
 
     expect(normalized).not.toContain('pending verification');
@@ -541,7 +545,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['exec']
+      tools: ['run_command']
     }).toLowerCase();
     const withoutWriteTool = buildSystemPrompt({
       mode: 'run',
@@ -564,7 +568,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'exec', 'apply_patch', 'question', shortWaitToolFixture.name]
+      tools: ['read', 'run_command', 'apply_patch', 'question', shortWaitToolFixture.name]
     });
 
     expect(readToolDefinition.description).toContain('nextOffset');
@@ -583,7 +587,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'exec']
+      tools: ['read', 'run_command']
     }).toLowerCase();
 
     expect(normalized).not.toContain('# evidence');
@@ -612,7 +616,7 @@ describe('system prompt', () => {
       platform: 'win32',
       shell: { name: 'pwsh', path: 'C:\\Program Files\\PowerShell\\pwsh.exe' },
       workspace: 'C:\\second',
-      tools: ['exec', 'agent_start', 'agent_wait', 'agent_stop'],
+      tools: ['run_command', 'agent_start', 'agent_wait', 'agent_stop'],
       extension: 'SECOND_EXTENSION'
     });
     const compact = buildSystemPrompt({
@@ -650,7 +654,7 @@ describe('system prompt', () => {
     });
     const normalized = prompt.toLowerCase();
 
-    expect(normalized).not.toContain('use exec for platform-native commands');
+    expect(normalized).not.toContain('run_command');
     expect(normalized).not.toContain('prefer apply_patch');
     expect(normalized).not.toContain('agent_wait');
     expect(normalized).not.toContain('available skill');
@@ -695,7 +699,7 @@ describe('system prompt', () => {
       mode: 'plan',
       platform: 'win32',
       workspace: 'C:\\work',
-      tools: ['read', 'exec', 'apply_patch', 'question']
+      tools: ['read', 'run_command', 'apply_patch', 'question']
     });
     expect(prompt).not.toContain('Available client tools:');
     expect(prompt).toContain('behavioral guidance, not a security boundary');
@@ -785,7 +789,7 @@ describe('system prompt', () => {
       'never infer permission from prior completion, current state, capability, or convenience',
       'active instructions, constraints, and non-goals',
       'AGENTS.md instructions, Host instructions, capability policy, Skill catalogs',
-      'Code Exec cell, and Subagent inventories',
+      'Code Mode cell, and Subagent inventories',
       'Omit constraints derived solely from these restored instructions',
       'retain the names of Skills still needed',
       'Preserve task-relevant outcomes and dependencies not otherwise restored'

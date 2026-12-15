@@ -106,7 +106,7 @@ export class ExecutionToolCatalog {
     if (tool.name === 'audio_read' || tool.name === 'video_read')
       return this.input.mode !== 'compact' && mediaEnabled(this.input.model, tool.name);
     if (tool.name === 'tool_search') return this.input.registry.hasDeferred;
-    return tool.name === 'code_exec' || tool.name === 'code_exec_wait'
+    return tool.name === 'run_code' || tool.name === 'run_code_wait'
       ? this.input.model.codeMode && this.input.codeExecute
       : tool.name === 'question'
         ? this.input.mode === 'plan'

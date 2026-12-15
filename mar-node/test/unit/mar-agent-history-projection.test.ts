@@ -40,7 +40,7 @@ describe('MAR Agent history projection', () => {
   ] as const)(
     'replays code from the start input or its paired CODE source (%j, %s)',
     (input, kind, command, truncated) => {
-      const call = { toolName: 'code_exec', callId: 'cell' };
+      const call = { toolName: 'run_code', callId: 'cell' };
       const turns = projectMarAgentHistory(session, [
         entry({ ...eventBase(1, 'code-turn'), ...call, type: 'tool.started', input }),
         entry({

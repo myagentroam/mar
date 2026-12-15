@@ -192,13 +192,13 @@ describe('Execution loop boundaries', () => {
             yield { type: 'completed', reason: 'completed' };
             return;
           }
-          yield { type: 'client_tool.call', callId: 'queued', name: 'exec', arguments: {} };
+          yield { type: 'client_tool.call', callId: 'queued', name: 'run_command', arguments: {} };
           await queued.promise;
           if (ending !== 'provider cancellation')
             yield {
               type: 'client_tool.call',
               callId: 'partial',
-              name: 'exec',
+              name: 'run_command',
               arguments: {},
               argumentError: 'Incomplete arguments.'
             };
@@ -284,9 +284,9 @@ describe('Execution loop boundaries', () => {
         async function* () {
           if (round++ === 0) {
             for (const [callId, name] of [
-              ['a', 'exec'],
+              ['a', 'run_command'],
               ['b', serial.name],
-              ['c', 'exec']
+              ['c', 'run_command']
             ] as const)
               yield {
                 type: 'client_tool.call',
@@ -315,7 +315,7 @@ describe('Execution loop boundaries', () => {
           createStreamingToolRound(
             {
               ...scope,
-              canDispatchEarly: (call) => call.name === 'exec',
+              canDispatchEarly: (call) => call.name === 'run_command',
               context: {
                 ...scope.context,
                 permissionPolicy: new ExecutionToolPermissions('auto', {

@@ -23,7 +23,7 @@ async function fixture() {
   const child = (i = 0) => spawn.mock.results[i]!.value;
   const run = async (code: string, options: Partial<ToolExecutionContext> = {}) => {
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: code },
+      { name: 'run_code', arguments: code },
       {
         mode: 'run',
         sessionId: 'session',
@@ -99,11 +99,11 @@ it('interrupts a busy sibling without cancelling another cell or losing its chec
     codeMode: { tools: [], invoke: async () => ({ content: '' }) }
   };
   const start = async (code: string) => {
-    const result = await host.executeTool({ name: 'code_exec', arguments: code }, ctx);
+    const result = await host.executeTool({ name: 'run_code', arguments: code }, ctx);
     return (result.data as { cellId: string }).cellId;
   };
   const wait = (cellId: string, action: 'poll' | 'cancel') =>
-    host.executeTool({ name: 'code_exec_wait', arguments: { cellId, action } }, ctx);
+    host.executeTool({ name: 'run_code_wait', arguments: { cellId, action } }, ctx);
   try {
     const a = await start(
       'state.trace=[]; cell.yield_control(); while(!state.resume) await cell.sleep(20); state.trace.push(2);'
@@ -371,7 +371,7 @@ it.each([false, true])(
     });
     const pending = host
       .executeTool(
-        { name: 'code_exec', arguments: '1' },
+        { name: 'run_code', arguments: '1' },
         {
           sessionId: 'closing',
           executionId: 'exec',
@@ -466,14 +466,14 @@ it('cancels one context without poisoning the next lease', async () => {
     };
     const started = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: 'state.beforeCancel = 42; await cell.yield_control();await cell.sleep(30000);'
       },
       ctx
     );
     const { cellId } = started.data as { cellId: string };
     const stopped = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { action: 'cancel', cellId } },
+      { name: 'run_code_wait', arguments: { action: 'cancel', cellId } },
       ctx
     );
     expect(stopped.data).toMatchObject({ status: 'cancelled' });

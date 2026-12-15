@@ -50,7 +50,7 @@ export function retainedSessionResourcesSnapshot(
     'Reuse existing IDs instead of starting duplicates. Terminal entries need no cleanup; retrieve missing output before eviction.',
     ...(input.codeCells?.length
       ? [
-          'Code Exec cells (code_exec_wait):',
+          'Code Mode cells (run_code_wait):',
           ...input.codeCells.map((cell) => `- cellId: ${cell.cellId}; status: ${cell.status}`)
         ]
       : []),
@@ -60,7 +60,7 @@ export function retainedSessionResourcesSnapshot(
     processes.length === 0
       ? ''
       : [
-          `Managed processes (exec_wait${sharedCwd === undefined ? '' : `; shared cwd: ${sharedCwd}`}):`,
+          `Managed processes (run_command_wait${sharedCwd === undefined ? '' : `; shared cwd: ${sharedCwd}`}):`,
           ...processes.map((process) => {
             const directory = sharedCwd === undefined ? `; cwd: ${cwdPreview(process.cwd)}` : '';
             const command =

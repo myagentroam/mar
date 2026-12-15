@@ -133,7 +133,7 @@ describe('Code Mode observation GC parity', () => {
     const start = {
       value: 'start',
       callId: 'start',
-      toolName: 'exec',
+      toolName: 'run_command',
       sequence: 1,
       input: { command: 'run' },
       result: result('running')
@@ -141,7 +141,7 @@ describe('Code Mode observation GC parity', () => {
     const done = {
       value: 'done',
       callId: 'done',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       sequence: 2,
       input: { processId: 'p' },
       result: result('completed')
@@ -149,7 +149,7 @@ describe('Code Mode observation GC parity', () => {
     const failed = {
       value: 'failed',
       callId: 'failed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       sequence: 3,
       input: { processId: 'p' }
     };
@@ -165,7 +165,7 @@ describe('Code Mode observation GC parity', () => {
       )
     ).toEqual([]);
   });
-  it('uses a later code_exec_wait snapshot and exec_wait terminal to summarize the whole process lifecycle', () => {
+  it('uses a later run_code_wait snapshot and run_command_wait terminal to summarize the whole process lifecycle', () => {
     const f = records();
     const startInput = { command: 'echo fixture\n' + 'S'.repeat(5000) + '\necho done' };
     const waitInput = { processId: 'process', data: 'W'.repeat(5000) };
@@ -183,21 +183,21 @@ describe('Code Mode observation GC parity', () => {
     });
     const cell = modelContext(f.add, {
       role: 'tool_call',
-      name: 'code_exec',
+      name: 'run_code',
       callId: 'cell',
       content: '',
       arguments: { code: 'source '.repeat(9000) }
     });
     f.add('tool.started', {
       type: 'tool.started',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'start',
       parentCallId: 'cell',
       input: startInput
     });
     f.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'start',
       parentCallId: 'cell',
       truncated: false,
@@ -205,7 +205,7 @@ describe('Code Mode observation GC parity', () => {
     });
     f.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'cell',
       truncated: false,
       data: { cellId: 'c1', status: 'running' }
@@ -214,7 +214,7 @@ describe('Code Mode observation GC parity', () => {
       {
         type: 'tool_result',
         id: 'start-result',
-        source: { callId: 'start', toolName: 'exec', input: startInput },
+        source: { callId: 'start', toolName: 'run_command', input: startInput },
         outcome: 'completed',
         result: {
           content: JSON.stringify({ ...execResult('running'), waitOutcome: 'timeout' })
@@ -223,14 +223,14 @@ describe('Code Mode observation GC parity', () => {
     ];
     const startCall = {
       callId: 'start',
-      toolName: 'exec',
+      toolName: 'run_command',
       input: startInput,
       status: 'completed' as const,
       result: { content: '' }
     };
     modelContext(f.add, {
       role: 'tool',
-      name: 'code_exec',
+      name: 'run_code',
       callId: 'cell',
       content: renderObservations(value),
       observations: value,
@@ -238,21 +238,21 @@ describe('Code Mode observation GC parity', () => {
     });
     modelContext(f.add, {
       role: 'tool_call',
-      name: 'code_exec_wait',
+      name: 'run_code_wait',
       callId: 'cell-wait',
       arguments: { cellId: 'c1' },
       content: ''
     });
     f.add('tool.started', {
       type: 'tool.started',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'wait',
       parentCallId: 'cell',
       input: waitInput
     });
     f.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'wait',
       parentCallId: 'cell',
       truncated: false,
@@ -261,7 +261,7 @@ describe('Code Mode observation GC parity', () => {
     f.add('code.cell.completed', { cellId: 'c1', status: 'completed' });
     f.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'code_exec_wait',
+      toolName: 'run_code_wait',
       callId: 'cell-wait',
       truncated: false,
       data: { cellId: 'c1', status: 'completed' }
@@ -271,7 +271,7 @@ describe('Code Mode observation GC parity', () => {
     ];
     modelContext(f.add, {
       role: 'tool',
-      name: 'code_exec_wait',
+      name: 'run_code_wait',
       callId: 'cell-wait',
       content: renderObservations(later),
       observations: later,
@@ -279,7 +279,7 @@ describe('Code Mode observation GC parity', () => {
         startCall,
         {
           callId: 'wait',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           input: waitInput,
           status: 'completed',
           result: { content: '' }
@@ -318,13 +318,13 @@ describe('Code Mode observation GC parity', () => {
       [
         {
           callId: 'start',
-          toolName: 'exec',
-          input: contextGcExecInputReplacement(startInput, 'exec', 'legacy')
+          toolName: 'run_command',
+          input: contextGcExecInputReplacement(startInput, 'run_command', 'legacy')
         },
         {
           callId: 'wait',
-          toolName: 'exec_wait',
-          input: contextGcExecInputReplacement(waitInput, 'exec_wait')
+          toolName: 'run_command_wait',
+          input: contextGcExecInputReplacement(waitInput, 'run_command_wait')
         }
       ]
     );
@@ -382,8 +382,8 @@ describe('Code Mode observation GC parity', () => {
       // real process is protected. Only the retained records follow the preview.
       const lookalike = JSON.stringify({
         callId: 'inner-exec',
-        toolName: 'exec',
-        input: contextGcExecInputReplacement(input, 'exec', 'legacy')
+        toolName: 'run_command',
+        input: contextGcExecInputReplacement(input, 'run_command', 'legacy')
       });
       const code =
         state === 'active'
@@ -391,7 +391,7 @@ describe('Code Mode observation GC parity', () => {
           : 'cell-source '.repeat(5000);
       const cell = modelContext(f.add, {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell-exec',
         content: '',
         inputMode: freeform ? 'freeform' : 'json',
@@ -399,7 +399,7 @@ describe('Code Mode observation GC parity', () => {
       });
       f.add('tool.started', {
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'inner-exec',
         parentCallId: 'cell-exec',
         input
@@ -407,7 +407,7 @@ describe('Code Mode observation GC parity', () => {
       if (state === 'failed')
         f.add('tool.failed', {
           type: 'tool.failed',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'inner-exec',
           parentCallId: 'cell-exec',
           code: 'TEST_ERROR'
@@ -415,7 +415,7 @@ describe('Code Mode observation GC parity', () => {
       else
         f.add('tool.completed', {
           type: 'tool.completed',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'inner-exec',
           parentCallId: 'cell-exec',
           truncated: false,
@@ -423,7 +423,7 @@ describe('Code Mode observation GC parity', () => {
         });
       f.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell-exec',
         truncated: false,
         data: { cellId: 'cell-exec', status: 'completed' }
@@ -433,14 +433,14 @@ describe('Code Mode observation GC parity', () => {
       ];
       modelContext(f.add, {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell-exec',
         content: renderObservations(observations),
         observations,
         calls: [
           {
             callId: 'inner-exec',
-            toolName: 'exec',
+            toolName: 'run_command',
             input,
             status: state === 'failed' ? 'failed' : 'completed',
             result: { content: '' }
@@ -698,7 +698,7 @@ describe('Code Mode observation GC parity', () => {
       const cell = modelContext(f.add, {
         role: 'tool_call',
         callId: 'cell-todo',
-        name: 'code_exec',
+        name: 'run_code',
         content: '',
         arguments: { code: 'task '.repeat(5000) }
       });
@@ -719,7 +719,7 @@ describe('Code Mode observation GC parity', () => {
       });
       f.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell-todo',
         truncated: false,
         data: { cellId: 'cell-todo', status: 'completed' }
@@ -736,7 +736,7 @@ describe('Code Mode observation GC parity', () => {
       modelContext(f.add, {
         role: 'tool',
         callId: 'cell-todo',
-        name: 'code_exec',
+        name: 'run_code',
         observations,
         content: renderObservations(observations),
         calls: [
@@ -1012,7 +1012,7 @@ describe('Code Mode observation GC parity', () => {
       const { values, add } = records();
       modelContext(add, {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         arguments: { code: 'run()' },
         content: ''
@@ -1041,7 +1041,7 @@ describe('Code Mode observation GC parity', () => {
         });
       add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         truncated: true,
         data: { cellId: 'cell', status: 'completed' }
@@ -1216,14 +1216,14 @@ describe('Code Mode observation GC parity', () => {
             type: 'custom_tool_call',
             call_id: 'values-cell',
             id: 'values-alias',
-            name: 'code_exec',
+            name: 'run_code',
             input: code
           }
         });
       modelContext(fixture.add, {
         role: 'tool_call',
         callId: 'values-cell',
-        name: 'code_exec',
+        name: 'run_code',
         content: '',
         arguments: modelProtocol === 'OPENAI_RESPONSES' ? code : { code },
         ...(modelProtocol === 'OPENAI_RESPONSES' ? { inputMode: 'freeform' as const } : {})
@@ -1231,7 +1231,7 @@ describe('Code Mode observation GC parity', () => {
       fixture.add('tool.completed', {
         type: 'tool.completed',
         callId: 'values-cell',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         truncated: false,
         data: { cellId: 'values-cell', status: 'completed' }
       });
@@ -1247,7 +1247,7 @@ describe('Code Mode observation GC parity', () => {
       modelContext(fixture.add, {
         role: 'tool',
         callId: 'values-cell',
-        name: 'code_exec',
+        name: 'run_code',
         content: renderObservations(observations),
         observations,
         calls: []
@@ -1322,14 +1322,14 @@ describe('Code Mode observation GC parity', () => {
               type: 'custom_tool_call',
               call_id: id,
               id: `alias-${i}`,
-              name: 'code_exec',
+              name: 'run_code',
               input: code
             }
           });
         modelContext(fixture.add, {
           role: 'tool_call',
           callId: id,
-          name: 'code_exec',
+          name: 'run_code',
           content: '',
           arguments: modelProtocol === 'OPENAI_RESPONSES' ? code : { code },
           ...(modelProtocol === 'OPENAI_RESPONSES' ? { inputMode: 'freeform' as const } : {})
@@ -1337,7 +1337,7 @@ describe('Code Mode observation GC parity', () => {
         fixture.add('tool.completed', {
           type: 'tool.completed',
           callId: id,
-          toolName: 'code_exec',
+          toolName: 'run_code',
           truncated: false,
           data: { cellId: id, status: 'completed' }
         });
@@ -1346,7 +1346,7 @@ describe('Code Mode observation GC parity', () => {
         ];
         modelContext(fixture.add, {
           role: 'tool',
-          name: 'code_exec',
+          name: 'run_code',
           callId: id,
           content: renderObservations(observations),
           observations,
@@ -1445,10 +1445,10 @@ describe('Code Mode observation GC parity', () => {
         format === 'plain'
           ? '/*' + 'x'.repeat(1350) + '*/'
           : "// @heredoc\nhdoc.x = <<'X'\n" + '<'.repeat(1100) + '\nX\n// @endheredoc\n';
-      const code = prefix + 'observe.result(await tools.exec(state.get("arguments")));';
+      const code = prefix + 'observe.result(await tools.run_command(state.get("arguments")));';
       const call = modelContext(fixture.add, {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         content: '',
         arguments: modelProtocol === 'OPENAI_RESPONSES' ? code : { code },
@@ -1464,7 +1464,7 @@ describe('Code Mode observation GC parity', () => {
             type: 'custom_tool_call',
             id: 'alias',
             call_id: 'cell',
-            name: 'code_exec',
+            name: 'run_code',
             input: code
           }
         });
@@ -1474,7 +1474,7 @@ describe('Code Mode observation GC parity', () => {
       };
       fixture.add('tool.started', {
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'nested',
         parentCallId: 'cell',
         input
@@ -1493,7 +1493,7 @@ describe('Code Mode observation GC parity', () => {
       };
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'nested',
         parentCallId: 'cell',
         data,
@@ -1501,7 +1501,7 @@ describe('Code Mode observation GC parity', () => {
       });
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         truncated: false,
         data: { cellId: 'cell', status: 'completed' }
@@ -1511,14 +1511,14 @@ describe('Code Mode observation GC parity', () => {
           type: 'tool_result',
           id: 'exec-body',
           outcome: 'completed',
-          source: { callId: 'nested', toolName: 'exec', input },
+          source: { callId: 'nested', toolName: 'run_command', input },
           result: { content: formatExecResult(data as ExecResult).content }
         }
       ];
       modelContext(fixture.add, {
         role: 'tool',
         callId: 'cell',
-        name: 'code_exec',
+        name: 'run_code',
         observations,
         content: renderObservations(observations)
       });
@@ -1527,7 +1527,7 @@ describe('Code Mode observation GC parity', () => {
       expect(selected).toBeDefined();
       expect(
         selected!.draft.replacements.some(
-          (r) => r.kind === 'TOOL_CALL_INPUT' && r.toolName === 'code_exec'
+          (r) => r.kind === 'TOOL_CALL_INPUT' && r.toolName === 'run_code'
         )
       ).toBe(false);
       expect(selected!.draft.replacements.some((r) => r.kind === 'EXEC_OUTPUT')).toBe(true);
@@ -1553,7 +1553,7 @@ describe('Code Mode observation GC parity', () => {
     ];
     modelContext(f.add, {
       role: 'tool_call',
-      name: 'code_exec',
+      name: 'run_code',
       callId: 'call',
       content: '',
       arguments: {}
@@ -1561,7 +1561,7 @@ describe('Code Mode observation GC parity', () => {
     const message: ModelMessage = {
       role: 'tool',
       callId: 'call',
-      name: 'code_exec',
+      name: 'run_code',
       content: 'edited observation',
       observations,
       textBlocks: [{ text: 'edited observation', cache: true }]
@@ -1580,7 +1580,7 @@ describe('Code Mode observation GC parity', () => {
           recordId: row.recordId,
           role: 'tool',
           callId: 'call',
-          toolName: 'code_exec'
+          toolName: 'run_code'
         }
       }
     ]);
@@ -1601,7 +1601,7 @@ describe('Code Mode observation GC parity', () => {
             recordId: row.recordId,
             role: 'tool',
             callId: 'call',
-            toolName: 'exec'
+            toolName: 'run_command'
           }
         }
       ]).messages.at(-1)
@@ -1613,7 +1613,7 @@ describe('Code Mode observation GC parity', () => {
     const { fixture } = scenario(false);
     for (const record of fixture.values) {
       const payload = record.payload as { toolName?: string; data?: { status: string } };
-      if (record.type === 'tool.completed' && payload.toolName === 'code_exec' && payload.data)
+      if (record.type === 'tool.completed' && payload.toolName === 'run_code' && payload.data)
         payload.data.status = 'running';
     }
     for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add);
@@ -1624,7 +1624,7 @@ describe('Code Mode observation GC parity', () => {
     expect(
       selected?.draft.replacements.some(
         (replacement) =>
-          replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'code_exec'
+          replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'run_code'
       )
     ).toBe(false);
   });
@@ -1632,7 +1632,7 @@ describe('Code Mode observation GC parity', () => {
     const fixture = records();
     modelContext(fixture.add, {
       role: 'tool_call',
-      name: 'code_exec',
+      name: 'run_code',
       callId: 'code',
       content: '',
       arguments: 'observe.result(await tools.read({reads:[]}));',
@@ -1693,7 +1693,7 @@ describe('Code Mode observation GC parity', () => {
     if (!observePatch) observations.splice(observations.indexOf(patch), 1);
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'code',
       summary: 'done',
       truncated: false,
@@ -1722,7 +1722,7 @@ describe('Code Mode observation GC parity', () => {
       const outer = fixture.values.find(
         (record) =>
           record.type === 'tool.completed' &&
-          (record.payload as { toolName?: string }).toolName === 'code_exec'
+          (record.payload as { toolName?: string }).toolName === 'run_code'
       )!;
       (outer.payload as { data: { status: string } }).data.status = status;
       const observation = observations[0];
@@ -1735,7 +1735,7 @@ describe('Code Mode observation GC parity', () => {
     const outer = fixture.values.find(
       (record) =>
         record.type === 'tool.completed' &&
-        (record.payload as { toolName?: string }).toolName === 'code_exec'
+        (record.payload as { toolName?: string }).toolName === 'run_code'
     )!;
     (outer as { type: string }).type = 'tool.failed';
     (outer.payload as { type: string }).type = 'tool.failed';
@@ -1787,7 +1787,7 @@ describe('Code Mode observation GC parity', () => {
       input: { path: 'fallback' }
     });
     fixture.add('tool.completed', {
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'parent',
       data: { cellId: 'cell' }
     });
@@ -1796,7 +1796,7 @@ describe('Code Mode observation GC parity', () => {
       ['wait-b', 'other', 'incorrect']
     ]) {
       fixture.add('tool.completed', {
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: id,
         data: { cellId }
       });
@@ -1816,26 +1816,26 @@ describe('Code Mode observation GC parity', () => {
     const command = 'nested '.repeat(1000);
     modelContext(fixture.add, {
       role: 'tool_call',
-      name: 'code_exec',
+      name: 'run_code',
       callId: 'parent',
       content: '',
       arguments: { code: '' }
     });
     fixture.add('tool.started', {
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'nested',
       parentCallId: 'parent',
       input: { command }
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'nested',
       parentCallId: 'parent',
       data: { status: 'running', processId: 'nested-process', stdout: '', stderr: '' }
     });
     fixture.add('tool.completed', {
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'parent',
       data: { cellId: 'cell', status: 'running' }
     });
@@ -1843,14 +1843,16 @@ describe('Code Mode observation GC parity', () => {
       role: 'tool',
       callId: 'parent',
       content: '',
-      calls: [{ callId: 'nested', toolName: 'exec', status: 'completed', input: { command } }]
+      calls: [
+        { callId: 'nested', toolName: 'run_command', status: 'completed', input: { command } }
+      ]
     });
     const wait = (callId: string, processId: string, executionId = 'execution') => {
       fixture.add(
         'model.context',
         {
           role: 'tool_call',
-          name: 'exec_wait',
+          name: 'run_command_wait',
           callId,
           content: '',
           arguments: { processId }
@@ -1861,7 +1863,7 @@ describe('Code Mode observation GC parity', () => {
         'tool.completed',
         {
           type: 'tool.completed',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId,
           truncated: false
         },
@@ -1871,7 +1873,7 @@ describe('Code Mode observation GC parity', () => {
         'model.context',
         {
           role: 'tool',
-          name: 'exec_wait',
+          name: 'run_command_wait',
           callId,
           content: JSON.stringify({ status: 'completed', processId, stdout: '', stderr: '' })
         },
@@ -1897,14 +1899,14 @@ describe('Code Mode observation GC parity', () => {
     expect(JSON.stringify(selected())).not.toContain(command);
     modelContext(fixture.add, {
       role: 'tool_call',
-      name: 'exec_wait',
+      name: 'run_command_wait',
       callId: 'cached-failed',
       content: '',
       arguments: { processId: 'nested-process' }
     });
     fixture.add('tool.failed', {
       type: 'tool.failed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'cached-failed'
     });
     modelContext(fixture.add, { role: 'tool', callId: 'cached-failed', content: 'poll failed' });
@@ -1919,27 +1921,27 @@ describe('Code Mode observation GC parity', () => {
         if (withNestedExec) {
           modelContext(fixture.add, {
             role: 'tool_call',
-            name: 'code_exec',
+            name: 'run_code',
             callId: 'parent',
             content: '',
-            arguments: { code: 'exec' }
+            arguments: { code: 'run_command' }
           });
           fixture.add('tool.started', {
-            toolName: 'exec',
+            toolName: 'run_command',
             callId: 'nested-exec',
             parentCallId: 'parent',
             input: { command: 'x'.repeat(5000) }
           });
           fixture.add('tool.completed', {
             type: 'tool.completed',
-            toolName: 'exec',
+            toolName: 'run_command',
             callId: 'nested-exec',
             parentCallId: 'parent',
             data: { status: 'completed', processId: 'p', stdout: '', stderr: '' }
           });
         }
         fixture.add('tool.completed', {
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'parent',
           data: { cellId: 'cell' }
         });
@@ -1951,7 +1953,7 @@ describe('Code Mode observation GC parity', () => {
             calls: [
               {
                 callId: 'nested-exec',
-                toolName: 'exec',
+                toolName: 'run_command',
                 status: 'completed',
                 input: { command: 'x'.repeat(5000) }
               }
@@ -1960,12 +1962,12 @@ describe('Code Mode observation GC parity', () => {
         for (let i = 0; i < count; i++) {
           fixture.add('model.context', {
             role: 'tool_call',
-            name: 'exec',
+            name: 'run_command',
             callId: `other-${i}`,
             arguments: { command: 'echo unrelated' },
             content: ''
           });
-          fixture.add('tool.completed', { toolName: 'exec', callId: `other-${i}` });
+          fixture.add('tool.completed', { toolName: 'run_command', callId: `other-${i}` });
           fixture.add('model.context', {
             role: 'tool',
             callId: `other-${i}`,
@@ -2032,14 +2034,14 @@ describe('Code Mode observation GC parity', () => {
     }
     modelContext(fixture.add, {
       role: 'tool_call',
-      name: 'code_exec_wait',
+      name: 'run_code_wait',
       callId: 'wait',
       content: '',
       arguments: { cellId: 'cell' }
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'code_exec_wait',
+      toolName: 'run_code_wait',
       callId: 'wait',
       data: { cellId: 'cell', status: 'completed' }
     });
@@ -2048,7 +2050,7 @@ describe('Code Mode observation GC parity', () => {
     const delayed = [{ ...late, id: 'late-read' }];
     const lateResult = modelContext(fixture.add, {
       role: 'tool',
-      name: 'code_exec_wait',
+      name: 'run_code_wait',
       callId: 'wait',
       observations: delayed,
       content: renderObservations(delayed)
@@ -2078,7 +2080,7 @@ describe('Code Mode observation GC parity', () => {
       const completed = fixture.values.find(
         (record) =>
           record.type === 'tool.completed' &&
-          (record.payload as { toolName: string }).toolName === 'code_exec'
+          (record.payload as { toolName: string }).toolName === 'run_code'
       )!;
       (completed.payload as { data: { status: string } }).data.status = status;
       const checkpoint = fixture.add('context.gc.completed', {
@@ -2131,7 +2133,7 @@ describe('Code Mode observation GC parity', () => {
   });
   it.each(
     ['cell', 'unrelated-cell'].flatMap((cellId) =>
-      [undefined, 'code_exec_wait'].map((resultName) => ({ cellId, resultName }))
+      [undefined, 'run_code_wait'].map((resultName) => ({ cellId, resultName }))
     )
   )(
     'matches retained observation evidence only to its own wait cell: $cellId, name=$resultName',
@@ -2140,7 +2142,7 @@ describe('Code Mode observation GC parity', () => {
       const initial = fixture.values.find(
         (record) =>
           record.type === 'tool.completed' &&
-          (record.payload as { toolName: string }).toolName === 'code_exec'
+          (record.payload as { toolName: string }).toolName === 'run_code'
       )!;
       (initial.payload as { data: { status: string } }).data.status = 'running';
       const payload = result.payload as ModelMessage;
@@ -2150,14 +2152,14 @@ describe('Code Mode observation GC parity', () => {
       payload.content = renderObservations([]);
       modelContext(fixture.add, {
         role: 'tool_call',
-        name: 'code_exec_wait',
+        name: 'run_code_wait',
         callId: 'wait',
         content: '',
         arguments: { cellId }
       });
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         truncated: false,
         data: { cellId, status: 'completed' }
@@ -2199,7 +2201,7 @@ describe('Code Mode observation GC parity', () => {
   );
   it.each(
     [true, false].flatMap((observePatch) =>
-      [undefined, 'code_exec'].flatMap((resultName) =>
+      [undefined, 'run_code'].flatMap((resultName) =>
         ['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'].map((modelProtocol) => ({
           observePatch,
           resultName,
@@ -2268,7 +2270,7 @@ describe('Code Mode observation GC parity', () => {
       const fixture = records();
       modelContext(fixture.add, {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'code',
         content: '',
         arguments: 'observe.text(value)',
@@ -2276,7 +2278,7 @@ describe('Code Mode observation GC parity', () => {
       });
       fixture.add(status === 'failed' ? 'tool.failed' : 'tool.completed', {
         type: status === 'failed' ? 'tool.failed' : 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         summary: status,
         truncated: false,
@@ -2291,7 +2293,7 @@ describe('Code Mode observation GC parity', () => {
       modelContext(fixture.add, {
         role: 'tool',
         callId: 'code',
-        name: 'code_exec',
+        name: 'run_code',
         content: renderObservations([observation]),
         observations: [observation]
       });
@@ -2323,7 +2325,7 @@ describe('Code Mode observation GC parity', () => {
   it.each(['toolName', 'observationId'] as const)(
     'rejects forged %s at commit and restores committed observations by identity',
     (field) => {
-      const { fixture } = scenario(false, 'code_exec');
+      const { fixture } = scenario(false, 'run_code');
       for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add);
       const planned = plan(fixture.values)!;
       expect(planned).toBeDefined();
@@ -2370,8 +2372,8 @@ describe('Code Mode observation GC parity', () => {
     ).not.toBe(true);
   });
   it.each(
-    ['exec', 'exec_wait', 'web_fetch', 'value'].flatMap((kind) =>
-      [undefined, 'code_exec'].map((resultName) => ({ kind, resultName }))
+    ['run_command', 'run_command_wait', 'web_fetch', 'value'].flatMap((kind) =>
+      [undefined, 'run_code'].map((resultName) => ({ kind, resultName }))
     )
   )(
     'collects $kind records independently and validates recovery with result name=$resultName',
@@ -2379,24 +2381,24 @@ describe('Code Mode observation GC parity', () => {
       const fixture = records();
       modelContext(fixture.add, {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'code',
         content: '',
         arguments: '// ' + 'large source '.repeat(6000),
         inputMode: 'freeform'
       });
-      const isExec = kind === 'exec' || kind === 'exec_wait';
+      const isExec = kind === 'run_command' || kind === 'run_command_wait';
       const input =
-        kind === 'exec'
+        kind === 'run_command'
           ? { command: 'echo fixture' }
-          : kind === 'exec_wait'
+          : kind === 'run_command_wait'
             ? { processId: 'process' }
             : { url: 'https://example.test' };
       const data = isExec
         ? {
             processId: 'process',
             status: 'completed',
-            ...(kind === 'exec_wait' ? { cached: true, waitOutcome: 'completion' } : {}),
+            ...(kind === 'run_command_wait' ? { cached: true, waitOutcome: 'completion' } : {}),
             stdout: 'large stdout '.repeat(7000),
             stderr: '',
             exitCode: 0,
@@ -2435,7 +2437,7 @@ describe('Code Mode observation GC parity', () => {
             };
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         summary: 'done',
         truncated: false,
@@ -2465,7 +2467,7 @@ describe('Code Mode observation GC parity', () => {
         planned!.draft.replacements
       );
       expect(projected.messages).not.toEqual(original.messages);
-      if (kind === 'exec_wait') {
+      if (kind === 'run_command_wait') {
         const replacement = planned!.draft.replacements.find(
           (item) => item.kind === 'EXEC_OUTPUT' && item.target.observationId === 'large'
         )!;

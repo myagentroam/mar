@@ -99,7 +99,7 @@ describe('Tool input compatibility', () => {
       maxOutputTokens: 1,
       yieldMs: 10000
     };
-    const result = await host.executeTool({ name: 'exec', arguments: input }, context());
+    const result = await host.executeTool({ name: 'run_command', arguments: input }, context());
     expect(result.data).toMatchObject({ stdout: 'compatible', exitCode: 0 });
     expect(JSON.parse(result.content)).toMatchObject({ stdout: 'compatible', exitCode: 0 });
     expect(input.maxOutputTokens).toBe(1);
@@ -113,7 +113,7 @@ describe('Tool input compatibility', () => {
       { command: 'unused', yieldMs: -1, extra: true }
     ])
       await expect(
-        host.executeTool({ name: 'exec', arguments: arguments_ }, context())
+        host.executeTool({ name: 'run_command', arguments: arguments_ }, context())
       ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
   });
 
@@ -203,7 +203,7 @@ describe('Tool input compatibility', () => {
     const { host } = await fixture();
     const result = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: '// @options: {"maxOutputTokens":1}\nobserve.text("preserved output");'
       },
       context()
@@ -211,7 +211,7 @@ describe('Tool input compatibility', () => {
     expect(result.observations?.[0]).toMatchObject({ value: 'preserved output' });
     const replay = await host.executeTool(
       {
-        name: 'code_exec_wait',
+        name: 'run_code_wait',
         arguments: { cellId: (result.data as { cellId: string }).cellId, maxOutputTokens: 0 }
       },
       context()
@@ -258,7 +258,7 @@ describe('Tool input compatibility', () => {
             ? answer()
             : codeMode
               ? call(
-                  'code_exec',
+                  'run_code',
                   protocol === 'ANTHROPIC_MESSAGES'
                     ? {
                         code: 'observe.result(await tools.probe({ amount: 2, extra: true, optional: undefined }));'

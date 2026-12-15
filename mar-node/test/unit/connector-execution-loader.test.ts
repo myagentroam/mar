@@ -773,7 +773,7 @@ describe('ConnectorExecutionLoader', () => {
 
   it('runs a non-executable script relative to its Skill on paths with spaces, preserving cwd and arguments', async () => {
     const item = await fixture(
-      { ...baseManifest, skills: [{ name: 'demo', requiredTools: ['exec'] }] },
+      { ...baseManifest, skills: [{ name: 'demo', requiredTools: ['run_command'] }] },
       {
         'skills/demo/SKILL.md': 'Demo',
         'skills/demo/scripts/print value.mjs':

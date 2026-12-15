@@ -47,7 +47,7 @@ const runCredentialLifecycle = async (usesGit: boolean, usesPrivateMcpEnvironmen
     const probe = async (context: ToolExecutionContext) => {
       const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write(process.env.MAR_CTL_USER_TOKEN || 'missing')"`;
       const result = await host.executeTool(
-        { name: 'exec', arguments: { command, yieldMs: 1000 } },
+        { name: 'run_command', arguments: { command, yieldMs: 1000 } },
         context
       );
       return (result.data as { stdout: string }).stdout;
@@ -118,7 +118,7 @@ const runCredentialLifecycle = async (usesGit: boolean, usesPrivateMcpEnvironmen
             };
             if (processId) {
               const result = await host.executeTool(
-                { name: 'exec_wait', arguments: { processId } },
+                { name: 'run_command_wait', arguments: { processId } },
                 processContext
               );
               expect(result.data).toMatchObject({ status: 'running', processId });
@@ -126,7 +126,7 @@ const runCredentialLifecycle = async (usesGit: boolean, usesPrivateMcpEnvironmen
             } else {
               const command = `${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`;
               const started = await host.executeTool(
-                { name: 'exec', arguments: { command } },
+                { name: 'run_command', arguments: { command } },
                 processContext
               );
               processId = (started.data as { processId: string }).processId;

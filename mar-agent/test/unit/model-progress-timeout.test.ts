@@ -179,7 +179,7 @@ it.each([
       const run = collect(
         observeModelProgress(
           async function* (_signal, activity) {
-            const call = { toolName: 'code_exec' };
+            const call = { toolName: 'run_code' };
             for (let i = 0; i < 4095; i++) activity?.({ kind: 'toolInput', call, blank: true });
             yield { type: 'output.delta' };
             // The final pull settles before a delayed watchdog timer can run.
@@ -197,7 +197,7 @@ it.each([
       expect(run.events).toEqual([{ type: 'output.delta' }]);
       expect(report).toHaveBeenCalledOnce();
       expect(report).toHaveBeenCalledWith(
-        expect.objectContaining({ toolName: 'code_exec', consecutiveBlankToolInputDeltas: 4096 })
+        expect.objectContaining({ toolName: 'run_code', consecutiveBlankToolInputDeltas: 4096 })
       );
       if (reason === 'MODEL_PROGRESS_TIMEOUT') expect(state).not.toHaveProperty('retryDelayMs');
     } finally {
@@ -215,7 +215,7 @@ it('recovers sustained blank code input once, even without diagnostics, within t
       observeModelProgress(
         async function* (signal, activity) {
           state.attempts++;
-          const call = { toolName: 'code_exec' };
+          const call = { toolName: 'run_code' };
           activity?.({ kind: 'toolInput', call, blank: false });
           for (let i = 0; i < 4095; i++) activity?.({ kind: 'toolInput', call, blank: true });
           await pause(90_000, signal);
@@ -271,14 +271,14 @@ it.each([
         const call =
           scenario === 'unknown'
             ? undefined
-            : { toolName: scenario === 'other tool' ? 'exec' : 'code_exec' };
+            : { toolName: scenario === 'other tool' ? 'run_command' : 'run_code' };
         const blank = () => activity?.({ kind: 'toolInput', call, blank: true });
         if (scenario === 'short burst') await pause(100_000, signal);
         for (let i = 0; i < (scenario === 'few blanks' ? 4094 : 4095); i++) blank();
         if (scenario === 'nonblank') activity?.({ kind: 'toolInput', call, blank: false });
         if (scenario === 'reasoning') activity?.('reasoningDeltas');
         if (scenario === 'parallel')
-          activity?.({ kind: 'toolInput', call: { toolName: 'code_exec' }, blank: false });
+          activity?.({ kind: 'toolInput', call: { toolName: 'run_code' }, blank: false });
         if (scenario === 'new attempt') state.attempts = 2;
         if (scenario !== 'short burst') await pause(100_000, signal);
         blank();
@@ -298,8 +298,8 @@ it.each([
 it('samples the latest call independently across interleaved inputs and visible windows', async () => {
   vi.useFakeTimers();
   const report = vi.fn<ModelProgressReporter>();
-  const a = { toolName: 'code_exec' };
-  const b = { toolName: 'code_exec' };
+  const a = { toolName: 'run_code' };
+  const b = { toolName: 'run_code' };
   const run = collect(
     observeModelProgress(
       async function* (signal, activity) {
@@ -328,7 +328,7 @@ it('samples the latest call independently across interleaved inputs and visible 
   expect(run.failure()).toBeUndefined();
   const samples = report.mock.calls.map(([sample]) => sample);
   expect(samples[0]).toMatchObject({
-    toolName: 'code_exec',
+    toolName: 'run_code',
     toolInputDeltas: 3,
     blankToolInputDeltas: 2,
     consecutiveBlankToolInputDeltas: 1

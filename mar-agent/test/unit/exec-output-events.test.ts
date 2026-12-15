@@ -43,7 +43,7 @@ describe('exec live output and model observation separation', () => {
         (_request, index) =>
           index === 0
             ? codeMode
-              ? call('code_exec', { code: 'observe.result(await tools.result_probe({}));' })
+              ? call('run_code', { code: 'observe.result(await tools.result_probe({}));' })
               : call('result_probe', {})
             : answer(),
         codeMode
@@ -90,7 +90,7 @@ describe('exec live output and model observation separation', () => {
       [extension],
       (_request, index) =>
         index === 0
-          ? call('code_exec', {
+          ? call('run_code', {
               code: 'observe.result(await tools.source_probe({})); observe.text("x".repeat(11000) + "TAIL");'
             })
           : answer(),
@@ -103,7 +103,7 @@ describe('exec live output and model observation separation', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         outputTruncation: 'SOURCE'
       })
     );
@@ -113,7 +113,7 @@ describe('exec live output and model observation separation', () => {
         kind: 'event',
         event: expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           outputTruncation: 'SOURCE'
         })
       })
@@ -124,7 +124,7 @@ describe('exec live output and model observation separation', () => {
       [],
       (_request, index) =>
         index === 0
-          ? call('code_exec', {
+          ? call('run_code', {
               code: 'observe.text("a".repeat(1200)); observe.text("b".repeat(1200)); observe.text("c".repeat(1200));'
             })
           : answer(),
@@ -135,7 +135,7 @@ describe('exec live output and model observation separation', () => {
     for await (const event of run) events.push(event);
     await run.result();
     const complete = events.find(
-      (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+      (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
     );
     expect(complete).toMatchObject({
       truncated: false,
@@ -158,7 +158,7 @@ describe('exec live output and model observation separation', () => {
       (entry) =>
         entry.kind === 'event' &&
         entry.event.type === 'tool.completed' &&
-        entry.event.toolName === 'code_exec'
+        entry.event.toolName === 'run_code'
     );
     expect(persisted).toMatchObject({
       kind: 'event',
@@ -171,7 +171,7 @@ describe('exec live output and model observation separation', () => {
       [],
       (_request, index) =>
         index === 0
-          ? call('code_exec', { code: 'observe.text("x".repeat(12000) + "TAIL")' })
+          ? call('run_code', { code: 'observe.text("x".repeat(12000) + "TAIL")' })
           : answer(),
       true
     );
@@ -180,7 +180,7 @@ describe('exec live output and model observation separation', () => {
     for await (const event of run) events.push(event);
     await run.result();
     const live = events.find(
-      (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+      (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
     );
     expect(live).toMatchObject({ outputTruncation: 'HEAD' });
     expect(JSON.stringify(live?.type === 'tool.completed' ? live.data : null)).toContain('TAIL');
@@ -190,7 +190,7 @@ describe('exec live output and model observation separation', () => {
         kind: 'event',
         event: expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           outputTruncation: 'HEAD'
         })
       })
@@ -202,8 +202,8 @@ describe('exec live output and model observation separation', () => {
       [],
       (_request, index) =>
         index === 0
-          ? call('code_exec', {
-              code: `const r = await tools.exec({ command: ${JSON.stringify(command)} }); observe.text("eventData" in r); observe.result(r);`
+          ? call('run_code', {
+              code: `const r = await tools.run_command({ command: ${JSON.stringify(command)} }); observe.text("eventData" in r); observe.result(r);`
             })
           : answer(),
       true
@@ -215,7 +215,7 @@ describe('exec live output and model observation separation', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         outputTruncation: 'HEAD',
         data: expect.objectContaining({
           observations: [
@@ -263,13 +263,13 @@ describe('exec live output and model observation separation', () => {
         [],
         (_request, index) => {
           if (index === 0)
-            return call('code_exec', {
+            return call('run_code', {
               code: revisitFirst
-                ? '// @options: {"yieldMs":0}\nconst r=await tools.exec({command:"one"}); await tools.exec({command:"two",yieldMs:20000}); await tools.exec_wait({processId:r.data.processId});'
-                : '// @options: {"yieldMs":0}\nawait tools.exec({command:"one",yieldMs:20000}); const r=await tools.exec({command:"two"}); await tools.exec_wait({processId:r.data.processId});'
+                ? '// @options: {"yieldMs":0}\nconst r=await tools.run_command({command:"one"}); await tools.run_command({command:"two",yieldMs:20000}); await tools.run_command_wait({processId:r.data.processId});'
+                : '// @options: {"yieldMs":0}\nawait tools.run_command({command:"one",yieldMs:20000}); const r=await tools.run_command({command:"two"}); await tools.run_command_wait({processId:r.data.processId});'
             });
           if (index === 2)
-            return call('code_exec_wait', { cellId, yieldMs: 300000 }).map((event) =>
+            return call('run_code_wait', { cellId, yieldMs: 300000 }).map((event) =>
               event.type === 'client_tool.call' ? { ...event, callId: 'later-wait' } : event
             );
           return answer();
@@ -299,7 +299,7 @@ describe('exec live output and model observation separation', () => {
         await first.result();
         await collectingFirst;
         const completed = firstEvents.find(
-          (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+          (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
         );
         if (!completed || completed.type !== 'tool.completed') throw new Error('missing cell');
         cellId = (completed.data as { cellId: string }).cellId;
@@ -392,11 +392,11 @@ describe('exec live output and model observation separation', () => {
       [],
       (_request, index) => {
         if (index === 0)
-          return call('code_exec', {
-            code: '// @options: {"yieldMs":0}\nconst r = await tools.exec({command:"fixture"}); await tools.exec_wait({processId:r.data.processId});'
+          return call('run_code', {
+            code: '// @options: {"yieldMs":0}\nconst r = await tools.run_command({command:"fixture"}); await tools.run_command_wait({processId:r.data.processId});'
           });
         if (index === 2)
-          return call('code_exec_wait', { cellId, yieldMs: 300000 }).map((event) =>
+          return call('run_code_wait', { cellId, yieldMs: 300000 }).map((event) =>
             event.type === 'client_tool.call' ? { ...event, callId: 'later-wait' } : event
           );
         return answer();
@@ -424,7 +424,7 @@ describe('exec live output and model observation separation', () => {
       await first.result();
       await collectingFirst;
       const completed = firstEvents.find(
-        (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+        (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
       );
       if (!completed || completed.type !== 'tool.completed') throw new Error('missing cell');
       cellId = (completed.data as { cellId: string }).cellId;
@@ -487,11 +487,11 @@ describe('exec live output and model observation separation', () => {
       [],
       (_request, index) => {
         if (index === 0)
-          return call('code_exec', {
-            code: '// @options: {"yieldMs":0}\nobserve.result(await tools.exec({command:"fixture",yieldMs:5000}));'
+          return call('run_code', {
+            code: '// @options: {"yieldMs":0}\nobserve.result(await tools.run_command({command:"fixture",yieldMs:5000}));'
           });
         if (index === 2)
-          return call('code_exec_wait', { cellId, yieldMs: 4000 }).map((event) =>
+          return call('run_code_wait', { cellId, yieldMs: 4000 }).map((event) =>
             event.type === 'client_tool.call' ? { ...event, callId: 'later-wait' } : event
           );
         return answer();
@@ -518,7 +518,7 @@ describe('exec live output and model observation separation', () => {
       expect(await first.result()).toMatchObject({ status: 'completed' });
       await collectingFirst;
       const completed = firstEvents.find(
-        (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+        (event) => event.type === 'tool.completed' && event.toolName === 'run_code'
       );
       if (!completed || completed.type !== 'tool.completed') throw new Error('missing cell');
       cellId = (completed.data as { cellId: string }).cellId;
@@ -543,7 +543,7 @@ describe('exec live output and model observation separation', () => {
             expect.objectContaining({
               type: 'tool.output',
               callId: 'later-wait',
-              toolName: 'code_exec_wait',
+              toolName: 'run_code_wait',
               output: expect.objectContaining({
                 mode: 'delta',
                 stdout: 'new-run-output',
@@ -577,7 +577,7 @@ describe('exec live output and model observation separation', () => {
     const f = await fixture(
       [],
       (_request, index) =>
-        index === 0 ? call('exec', { command: 'fixture', yieldMs: 2000 }) : answer(),
+        index === 0 ? call('run_command', { command: 'fixture', yieldMs: 2000 }) : answer(),
       false,
       false,
       {
@@ -628,7 +628,7 @@ describe('exec live output and model observation separation', () => {
     const f = await fixture(
       [],
       (_request, index) =>
-        index === 0 ? call('exec', { command: 'fixture', yieldMs: 2000 }) : answer(),
+        index === 0 ? call('run_command', { command: 'fixture', yieldMs: 2000 }) : answer(),
       false,
       false,
       {
@@ -652,7 +652,7 @@ describe('exec live output and model observation separation', () => {
       await execution.result();
       await collecting;
       const final = events.find(
-        (event) => event.type === 'tool.completed' && event.toolName === 'exec'
+        (event) => event.type === 'tool.completed' && event.toolName === 'run_command'
       );
       expect(final?.type).toBe('tool.completed');
       if (final?.type !== 'tool.completed') throw new Error('missing result');
@@ -682,7 +682,7 @@ describe('exec live output and model observation separation', () => {
     const f = await fixture(
       [],
       (_request, index) =>
-        index === 0 ? call('exec', { command: 'fixture', yieldMs: 2000 }) : answer(),
+        index === 0 ? call('run_command', { command: 'fixture', yieldMs: 2000 }) : answer(),
       false,
       false,
       {
@@ -735,7 +735,7 @@ describe('exec live output and model observation separation', () => {
       const f = await fixture(
         [],
         (_request, index) =>
-          index === 0 ? call('exec', { command: 'fixture', yieldMs: 2000 }) : answer(),
+          index === 0 ? call('run_command', { command: 'fixture', yieldMs: 2000 }) : answer(),
         false,
         false,
         {
@@ -767,7 +767,9 @@ describe('exec live output and model observation separation', () => {
           buffered.push(next.value);
         expect(buffered.some((event) => event.type === 'tool.output')).toBe(false);
         expect(
-          buffered.find((event) => event.type === 'tool.completed' && event.toolName === 'exec')
+          buffered.find(
+            (event) => event.type === 'tool.completed' && event.toolName === 'run_command'
+          )
         ).toMatchObject({ data: { stdout: 'live only', exitCode: 0 } });
       } finally {
         child.exitCode = 0;
@@ -793,19 +795,19 @@ describe('exec live output and model observation separation', () => {
         (_request, index) =>
           index === 0
             ? call(
-                mode === 'direct' ? 'exec' : 'code_exec',
+                mode === 'direct' ? 'run_command' : 'run_code',
                 mode === 'direct'
                   ? input
                   : {
                       code:
                         `// @options: ${JSON.stringify({ yieldMs: mode === 'retained' ? 0 : 2000 })}\n` +
                         (mode === 'unobserved'
-                          ? `await tools.exec(${JSON.stringify(input)});`
-                          : `observe.result(await tools.exec(${JSON.stringify(input)}));`)
+                          ? `await tools.run_command(${JSON.stringify(input)});`
+                          : `observe.result(await tools.run_command(${JSON.stringify(input)}));`)
                     }
               )
             : index === 1 && mode === 'retained'
-              ? call('code_exec_wait', {
+              ? call('run_code_wait', {
                   cellId: JSON.parse(
                     _request.messages.findLast((message) => message.role === 'tool')!.content
                   ).cellId,
@@ -840,7 +842,7 @@ describe('exec live output and model observation separation', () => {
         const progress = events.find((event) => event.type === 'tool.output');
         expect(progress).toMatchObject({
           type: 'tool.output',
-          toolName: 'exec',
+          toolName: 'run_command',
           output: {
             stdout: 'display-first',
             stderr: 'warning',
@@ -852,7 +854,7 @@ describe('exec live output and model observation separation', () => {
           mode === 'direct' ? undefined : 'call'
         );
         expect(
-          events.some((event) => event.type === 'tool.completed' && event.toolName !== 'code_exec')
+          events.some((event) => event.type === 'tool.completed' && event.toolName !== 'run_code')
         ).toBe(false);
         expect(f.adapter.requests).toHaveLength(mode === 'retained' ? 2 : 1);
 
@@ -872,7 +874,7 @@ describe('exec live output and model observation separation', () => {
         if (mode === 'unobserved') expect(modelResult?.content).not.toContain('display-first');
         else expect(modelResult?.content).toContain('display-first-tail');
         const final = events.find(
-          (event) => event.type === 'tool.completed' && event.toolName === 'exec'
+          (event) => event.type === 'tool.completed' && event.toolName === 'run_command'
         );
         expect(final).toMatchObject({
           data: {

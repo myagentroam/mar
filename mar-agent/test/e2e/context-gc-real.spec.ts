@@ -252,7 +252,7 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
           prompt: [
             `Resolve issue ${issueId} in this package without committing or using external services.`,
             `The affected public modules are exactly: ${JSON.stringify(changedFiles)}.`,
-            `Before editing, inspect every affected module completely. In one parallel tool batch, issue exactly ${moduleCount} separate read tool calls, one call per path with one reads item; do not combine paths into one call and do not use exec, rg, cat, code_exec, or another tool to inspect source text.`,
+            `Before editing, inspect every affected module completely. In one parallel tool batch, issue exactly ${moduleCount} separate read tool calls, one call per path with one reads item; do not combine paths into one call and do not use run_command, rg, cat, run_code, or another tool to inspect source text.`,
             'Each source file is below 200 lines, so read it from the beginning with a sufficient limit in that one call. Its in-file ledger is part of the acceptance boundary.',
             'Diagnose the shared failing behavior, preserve every exported API, and make the smallest correct source change across all affected modules.',
             'Do not run tests in the same tool batch as the source patch.',
@@ -407,7 +407,7 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
     expect(
       gcVisibleCalls.some(
         (call) =>
-          (call.name === 'read' || call.name === 'exec') &&
+          (call.name === 'read' || call.name === 'run_command') &&
           changedFiles.some((path) => JSON.stringify(call.arguments).includes(path))
       )
     ).toBe(false);
@@ -423,7 +423,7 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
     expect(
       gcVisibleCalls.some(
         (call) =>
-          call.name === 'exec' &&
+          call.name === 'run_command' &&
           [targetedCommand, fullCommand].some((command) =>
             JSON.stringify(call.arguments).includes(command)
           )
@@ -454,7 +454,7 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
     expect(
       capture.toolCalls.filter(
         (call) =>
-          call.name === 'exec' &&
+          call.name === 'run_command' &&
           isRecord(call.arguments) &&
           call.arguments.command === targetedCommand
       )
@@ -462,7 +462,9 @@ describe.runIf(enabled)('Context GC real long-task E2E', () => {
     expect(
       capture.toolCalls.filter(
         (call) =>
-          call.name === 'exec' && isRecord(call.arguments) && call.arguments.command === fullCommand
+          call.name === 'run_command' &&
+          isRecord(call.arguments) &&
+          call.arguments.command === fullCommand
       )
     ).toHaveLength(1);
 

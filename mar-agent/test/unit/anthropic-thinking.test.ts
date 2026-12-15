@@ -197,7 +197,7 @@ describe('Anthropic native thinking context', () => {
           modelProtocol: 'ANTHROPIC_MESSAGES',
           system: 'System.',
           tools: [
-            { name: 'code_exec', description: '', inputSchema: { type: 'object', properties: {} } }
+            { name: 'run_code', description: '', inputSchema: { type: 'object', properties: {} } }
           ]
         },
         before,

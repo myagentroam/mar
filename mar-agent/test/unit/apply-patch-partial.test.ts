@@ -91,7 +91,7 @@ describe('partial patch execution facts', () => {
             yield {
               type: 'client_tool.call',
               callId: 'patch-call',
-              name: codeMode ? 'code_exec' : 'apply_patch',
+              name: codeMode ? 'run_code' : 'apply_patch',
               arguments: codeMode
                 ? observeError
                   ? `try { await tools.apply_patch(${JSON.stringify(patch)}); } catch (error) { observe.result(error); }`
@@ -235,7 +235,7 @@ function gcFixture(
   if (codeMode && outerStatus === 'completed') {
     context({
       role: 'tool_call',
-      name: 'code_exec',
+      name: 'run_code',
       callId: 'code',
       content: '',
       arguments: 'try { await tools.apply_patch(patch); } catch (e) {}'
@@ -272,7 +272,7 @@ function gcFixture(
     if (codeMode) {
       context({
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'read-cell',
         content: '',
         arguments: 'observe.result(await tools.read(input));'
@@ -292,7 +292,7 @@ function gcFixture(
       });
       add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'read-cell',
         data: { cellId: 'first-cell', status: 'completed' }
       });
@@ -323,7 +323,7 @@ function gcFixture(
     if (codeMode) {
       context({
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'code',
         content: '',
         arguments: 'await tools.apply_patch(patch);'
@@ -366,7 +366,7 @@ function gcFixture(
     if (wait) {
       add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         data: { cellId: 'cell', status: 'running' }
       });
@@ -374,7 +374,7 @@ function gcFixture(
       context({
         role: 'tool_call',
         callId: 'wait',
-        name: 'code_exec_wait',
+        name: 'run_code_wait',
         content: '',
         arguments: { cellId: 'cell' }
       });
@@ -382,7 +382,7 @@ function gcFixture(
     const terminalType = outerStatus === 'completed' ? 'tool.completed' : 'tool.failed';
     add(terminalType, {
       type: terminalType,
-      toolName: wait ? 'code_exec_wait' : 'code_exec',
+      toolName: wait ? 'run_code_wait' : 'run_code',
       callId: wait ? 'wait' : 'code',
       data: { cellId: 'cell', status: outerStatus }
     });
@@ -537,7 +537,7 @@ describe('partial patch stale-read GC', () => {
       const outer = fixture.values.find(
         (record) =>
           record.type === 'tool.completed' &&
-          (record.payload as { toolName?: string }).toolName === 'code_exec'
+          (record.payload as { toolName?: string }).toolName === 'run_code'
       )!;
       (outer.payload as { data: { status: string } }).data.status = status;
       const planned = plan(fixture.values)!;

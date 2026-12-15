@@ -55,7 +55,7 @@ describe('workflow tools', () => {
 
   it('documents model-visible execution and recovery behavior', () => {
     expect(execToolDefinition.description).toContain('bounded data.stdout and data.stderr');
-    expect(execToolDefinition.description).toContain('Use exec_wait with processId');
+    expect(execToolDefinition.description).toContain('Use run_command_wait with processId');
     expect(execWaitToolDefinition.allowedCallers).toEqual(['direct', 'programmatic']);
     expect(execWaitToolDefinition.codeModeExposure).toBeUndefined();
     expect(execWaitToolDefinition.description).toContain('does not stop the process');

@@ -138,7 +138,7 @@ describe('Code Mode conversation projection', () => {
 
   it.each(
     (['calls', 'observations'] as const).flatMap((source) =>
-      (['code_exec', 'code_exec_wait'] as const).flatMap((toolName) =>
+      (['run_code', 'run_code_wait'] as const).flatMap((toolName) =>
         (['tool.completed', 'tool.failed'] as const).map((type) => ({ source, toolName, type }))
       )
     )
@@ -178,7 +178,7 @@ describe('Code Mode conversation projection', () => {
         type: 'tool.started',
         toolName,
         callId: 'outer',
-        input: toolName === 'code_exec' ? 'await tools.todo_read({});' : { cellId: 'cell' }
+        input: toolName === 'run_code' ? 'await tools.todo_read({});' : { cellId: 'cell' }
       };
       const terminal: AgentEvent =
         type === 'tool.completed'
@@ -205,7 +205,7 @@ describe('Code Mode conversation projection', () => {
         data: {
           cellId: 'cell',
           status: type === 'tool.completed' ? 'completed' : 'failed',
-          cached: toolName === 'code_exec_wait',
+          cached: toolName === 'run_code_wait',
           [source]: calls.map(({ callId, toolName: nestedToolName, input, data }) => {
             const result = { content: JSON.stringify(data), data };
             return source === 'calls'
@@ -279,7 +279,7 @@ describe('Code Mode conversation projection', () => {
         executionId: 'execution',
         turnId: 'turn'
       };
-      const input = 'out.text(await tools.exec({command:"pwd"}));';
+      const input = 'out.text(await tools.run_command({command:"pwd"}));';
       normalizer.normalize({
         ...base,
         type: 'tool.started',
@@ -291,7 +291,7 @@ describe('Code Mode conversation projection', () => {
         normalizer.normalize({
           ...base,
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'nested',
           parentCallId: 'cell',
           input: { command: 'pwd' }
@@ -301,7 +301,7 @@ describe('Code Mode conversation projection', () => {
         normalizer.normalize({
           ...base,
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'direct',
           input: { command: 'pwd' }
         })
@@ -314,7 +314,7 @@ describe('Code Mode conversation projection', () => {
         normalizer.normalize({
           ...base,
           ...terminal,
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'nested',
           parentCallId: 'cell'
         })
@@ -403,7 +403,7 @@ describe('Code Mode conversation projection', () => {
     expect(turn?.items.at(-1)).toMatchObject({ permissionStop });
   });
 
-  it.each(['code_exec', 'code_exec_wait'] as const)(
+  it.each(['run_code', 'run_code_wait'] as const)(
     'maps an internal Code Mode stop to the visible %s card in live and historical projection',
     (toolName) => {
       const permissionStop = {
@@ -490,7 +490,7 @@ describe('Code Mode conversation projection', () => {
     }
   );
 
-  it.each([['code_exec_wait', { cellId: 'cell-1', yieldMs: 1_500 }]])(
+  it.each([['run_code_wait', { cellId: 'cell-1', yieldMs: 1_500 }]])(
     'projects %s as command details with its complete input and result',
     (toolName, input) => {
       const normalizer = new MarAgentConversationNormalizer();
@@ -559,7 +559,7 @@ describe('Code Mode conversation projection', () => {
     'preserves whole Code Exec %s input on failure and yield return',
     (mode) => {
       const normalizer = new MarAgentConversationNormalizer();
-      const code = 'await cell.yield_control();\nawait tools.exec({command:"pwd"});';
+      const code = 'await cell.yield_control();\nawait tools.run_command({command:"pwd"});';
       const base = {
         eventId: 'event',
         sequence: 1,
@@ -571,7 +571,7 @@ describe('Code Mode conversation projection', () => {
       const started = normalizer.normalize({
         ...base,
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         input: mode === 'freeform' ? code : { code }
       });
@@ -587,7 +587,7 @@ describe('Code Mode conversation projection', () => {
         normalizer.normalize({
           ...base,
           type: 'tool.failed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'cell',
           code: 'MAR_AGENT_CODE_EXECUTION_FAILED',
           message: 'Guest failed.'
@@ -613,7 +613,7 @@ describe('Code Mode conversation projection', () => {
         normalizer.normalize({
           ...base,
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'cell',
           summary,
           data: { cellId: 'retained', status: 'running' }
@@ -641,7 +641,7 @@ describe('Code Mode conversation projection', () => {
     const started = normalizer.normalize({
       ...base,
       type: 'tool.started',
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'cell',
       input: 'x'.repeat(20000)
     });
@@ -652,7 +652,7 @@ describe('Code Mode conversation projection', () => {
     const failed = normalizer.normalize({
       ...base,
       type: 'tool.failed',
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'cell',
       code: 'MAR_AGENT_CODE_EXECUTION_FAILED',
       message: 'x'.repeat(20000)
@@ -716,7 +716,7 @@ describe('Code Mode conversation projection', () => {
   });
 
   it.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
-    'projects real SDK code_exec file changes, web tools and partial failures in live and Catalog history for %s',
+    'projects real SDK run_code file changes, web tools and partial failures in live and Catalog history for %s',
     async (protocol) => {
       const root = await mkdtemp(join(tmpdir(), 'mar-code-mode-projection-'));
       const workspace = join(root, 'workspace');
@@ -724,7 +724,7 @@ describe('Code Mode conversation projection', () => {
       await mkdir(workspace);
       const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write('nested')"`;
       const code = [
-        `const command = await tools.exec({command: ${JSON.stringify(command)}, yieldMs: 5000});`,
+        `const command = await tools.run_command({command: ${JSON.stringify(command)}, yieldMs: 5000});`,
         'await tools.apply_patch("*** Begin Patch\\n*** Add File: created.txt\\n+created\\n*** End Patch");',
         'try { await tools.apply_patch("invalid patch"); } catch (error) {}',
         'await tools.web_fetch({ action: "open", url: "https://example.test/page" });',
@@ -756,17 +756,17 @@ describe('Code Mode conversation projection', () => {
         configuration: model,
         async *start(): AsyncIterable<ModelEvent> {
           if (round++ === 0) {
-            yield { type: 'client_tool.call', callId: 'cell', name: 'code_exec', arguments: input };
+            yield { type: 'client_tool.call', callId: 'cell', name: 'run_code', arguments: input };
             yield {
               type: 'client_tool.call',
               callId: 'direct-command',
-              name: 'exec',
+              name: 'run_command',
               arguments: { command, yieldMs: 5_000 }
             };
             yield {
               type: 'client_tool.call',
               callId: 'failed-cell',
-              name: 'code_exec',
+              name: 'run_code',
               arguments: failureInput
             };
             yield { type: 'completed', reason: 'tool_use' };
@@ -799,7 +799,7 @@ describe('Code Mode conversation projection', () => {
         () => adapter
       );
       try {
-        const session = await agent.createSession({ workspace, title: 'code_exec projection' });
+        const session = await agent.createSession({ workspace, title: 'run_code projection' });
         const execution = session.run({ prompt: 'Compose tools, then run a direct command.' });
         const events: AgentEvent[] = [];
         for await (const event of execution) events.push(event);
@@ -924,7 +924,7 @@ describe('Code Mode conversation projection', () => {
             kind: 'EXECUTION',
             execution: {
               kind: 'CODE',
-              toolName: 'code_exec',
+              toolName: 'run_code',
               error: { code: 'MAR_AGENT_CODE_FAILED', message: 'Cell failed.' }
             }
           }
