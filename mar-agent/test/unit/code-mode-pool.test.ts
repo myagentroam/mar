@@ -288,8 +288,57 @@ it('reuses the same Session runtime without capturing environment overlays', asy
   }
 });
 
+it.each([false, true])(
+  'cancels an unfinished executor start when the Session closes (during spawn: %s)',
+  async (duringSpawn) => {
+    let disposed: Promise<void> | undefined;
+    const home = await mkdtemp(join(tmpdir(), 'mar-start-'));
+    const ready = Promise.withResolvers<AbortSignal | undefined>();
+    const release = Promise.withResolvers<void>();
+    const host = new LocalAgentHost({
+      homeDirectory: home,
+      workspace: home,
+      processExecutor: {
+        async spawn(request) {
+          ready.resolve(request.signal);
+          request.signal?.addEventListener('abort', () => release.resolve(), { once: true });
+          if (duringSpawn) disposed = host.disposeSessionResources('closing');
+          await release.promise;
+          request.signal?.throwIfAborted();
+          throw Error('executor was not cancelled');
+        }
+      }
+    });
+    const pending = host
+      .executeTool(
+        { name: 'code_exec', arguments: '1' },
+        {
+          sessionId: 'closing',
+          executionId: 'exec',
+          mode: 'run',
+          signal: new AbortController().signal,
+          codeMode: { tools: [], invoke: async () => ({ content: '' }) }
+        }
+      )
+      .catch((error: unknown) => error);
+    try {
+      const signal = await ready.promise;
+      disposed ??= host.disposeSessionResources('closing');
+      expect(signal?.aborted).toBe(true);
+      await disposed;
+      expect((await host.listSessionResources('closing')).codeCells).toEqual([]);
+    } finally {
+      release.resolve();
+      await pending;
+      await host.dispose();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);
+
 it('restores the session for the first dispatched cell when its predecessor is cancelled during spawn', async () => {
   const home = await mkdtemp(join(tmpdir(), 'mar-spawn-'));
+  let starts = 0;
   const spawning = Promise.withResolvers<void>();
   const joined = Promise.withResolvers<void>();
   const tool = new CodeModeTool(
@@ -297,8 +346,10 @@ it('restores the session for the first dispatched cell when its predecessor is c
     undefined,
     {
       async spawn(request) {
+        starts++;
         spawning.resolve();
         await joined.promise;
+        request.signal?.throwIfAborted();
         return directLocalProcessExecutor.spawn(request);
       }
     },
@@ -316,19 +367,23 @@ it('restores the session for the first dispatched cell when its predecessor is c
   try {
     const first = expect(tool.execute('state.saved = 0', ctx)).rejects.toThrow('cancelled');
     await spawning.promise;
-    controller.abort(new Error('cancelled'));
     const second = tool.execute('observe.text(state.saved)', {
       ...ctx,
       signal: new AbortController().signal,
       codeMode: {
         ...ctx.codeMode!,
         get state() {
-          joined.resolve();
+          // Let the second caller join before cancelling the original waiter.
+          queueMicrotask(() => {
+            controller.abort(new Error('cancelled'));
+            joined.resolve();
+          });
           return state;
         }
       }
     });
     const [, result] = await Promise.all([first, second]);
+    expect(starts).toBe(1);
     expect(result.observations).toMatchObject([{ value: '42' }]);
   } finally {
     joined.resolve();

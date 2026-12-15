@@ -322,7 +322,8 @@ describe('Linux Bubblewrap sandbox executor', () => {
         ],
         cwd: '/',
         shell: false,
-        environment: {},
+        environment: { MAR_AGENT_SESSION_ID: 'other', MAR_AGENT_EXECUTION_ID: 'stale' },
+        environmentKeys: ['MAR_AGENT_SESSION_ID', 'MAR_AGENT_EXECUTION_ID'],
         detached: true,
         owner: { sessionId: 'session', operationId: 'operation', ownerInstanceId: 'instance' }
       });
@@ -730,6 +731,80 @@ describe('Linux Bubblewrap sandbox executor', () => {
       await expect(probeBubblewrapSandbox()).resolves.toMatchObject({
         version: expect.any(String)
       });
+    }
+  );
+
+  itRealSandbox(
+    'keeps hosted owner IDs and execution overlays scoped across nested calls',
+    async () => {
+      const fixture = await sandboxFixture('nested-env');
+      const sandbox = sandboxExecutor(fixture);
+      const workers: string[][] = [];
+      const host = new LocalAgentHost({
+        mode: 'node',
+        homeDirectory: fixture.homeDirectory,
+        workspace: fixture.workspaceDirectory,
+        workspaceWritable: false,
+        environment: { HOST_ONLY: 'base', PATH: '/usr/bin:/bin' },
+        processExecutor: {
+          async spawn(request) {
+            if (request.runtimeDirectories) workers.push(Object.keys(request.environment));
+            return sandbox.spawn(request);
+          }
+        }
+      });
+      const sessionId = 'hosted-session';
+      const run = async (id: string, code: string) => {
+        const ctx = executionContext(sessionId, id);
+        const result = await host.executeTool(
+          { name: 'code_exec', arguments: code },
+          {
+            ...ctx,
+            codeMode: {
+              tools: [{ name: 'exec', description: 'exec', inputSchema: { type: 'object' } }],
+              invoke: (call, signal) => host.executeTool(call, { ...ctx, signal })
+            }
+          }
+        );
+        return result.observations;
+      };
+      const command =
+        'printf "%s|%s|%s|%s|%s|%s" "$MAR_AGENT_SESSION_ID" "$MAR_AGENT_EXECUTION_ID" "${BOUND-unset}" "${HOST_ONLY-unset}" "$HOME" "$PWD"';
+      try {
+        for (const id of ['first', 'second']) {
+          const binding = host.bindExecutionExtensions({
+            environment: {
+              BOUND: id,
+              MAR_AGENT_SESSION_ID: 'wrong-session',
+              MAR_AGENT_EXECUTION_ID: 'wrong-execution',
+              HOME: '/wrong-home'
+            }
+          });
+          await host.listExecutionExtensions({
+            sessionId,
+            executionId: id,
+            claimExecutionScope: true
+          });
+          const setup =
+            id === 'first'
+              ? 'state.readEnv=async()=> (await tools.exec(' +
+                JSON.stringify({ command, yieldMs: 5000 }) +
+                ')).data.stdout;'
+              : '';
+          const output = await run(id, setup + 'observe.text(await state.readEnv());');
+          expect(output).toMatchObject([
+            { value: sessionId + '|' + id + '|' + id + '|unset|/home/mar|/workspace' }
+          ]);
+          if (id === 'second')
+            expect(await run('first', 'observe.text(await state.readEnv())')).toMatchObject([
+              { value: 'hosted-session|first|unset|unset|/home/mar|/workspace' }
+            ]);
+          host.unbindExecutionMcp(binding);
+        }
+        expect(workers).toEqual([['PATH']]);
+      } finally {
+        await host.dispose();
+      }
     }
   );
 
