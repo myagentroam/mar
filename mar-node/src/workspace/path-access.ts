@@ -185,7 +185,6 @@ export async function resolveWorkspaceEntryMetadata(
   const pathToCandidate = relative(root, candidate);
   if (
     isAbsolute(pathToCandidate) ||
-    pathToCandidate.startsWith('..') ||
     pathToCandidate === '..' ||
     pathToCandidate.startsWith(`..${sep}`)
   )

@@ -10,7 +10,8 @@ import { chromium } from 'playwright';
 import { BrowserTabs } from '../../src/browser/browser-tabs.js';
 
 const requests: string[] = [];
-const workspace = await mkdtemp(join(tmpdir(), 'mar-browser-html-'));
+const fixture = await mkdtemp(join(tmpdir(), 'mar-browser-html-'));
+const workspace = join(fixture, 'workspace');
 const server = createServer((request, response) => {
   const path = request.url ?? '/';
   requests.push(path);
@@ -37,16 +38,17 @@ const server = createServer((request, response) => {
 }).listen(0, '127.0.0.1');
 try {
   await once(server, 'listening');
-  await mkdir(join(workspace, 'site'));
+  await mkdir(join(workspace, 'site'), { recursive: true });
   await writeFile(
     join(workspace, 'site/index.html'),
-    '<title>Workspace HTML</title><a href="next.htm">Relative page</a><script src="code.js"></script>'
+    '<title>Workspace HTML</title><a href="..\\other\\next.htm">Relative page</a><script src="code.js"></script>'
   );
   await writeFile(join(workspace, 'site/code.js'), 'document.body.dataset.script = "loaded"');
-  await writeFile(join(workspace, 'site/next.htm'), '<h1>Relative page loaded</h1>');
-  await writeFile(join(workspace, 'outside.txt'), 'outside the preview directory');
+  await mkdir(join(workspace, 'other'));
+  await writeFile(join(workspace, 'other/next.htm'), '<h1>Relative page loaded</h1>');
+  await writeFile(join(fixture, 'outside.txt'), 'outside the workspace');
   if (process.platform !== 'win32')
-    await symlink('../outside.txt', join(workspace, 'site/escape.txt'));
+    await symlink('../../outside.txt', join(workspace, 'site/escape.txt'));
   const address = server.address();
   assert(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
@@ -276,6 +278,11 @@ try {
     await tabs.openHtml('site/index.html');
     const html = context.pages().at(-1)!;
     await html.waitForFunction(() => document.body.dataset.script === 'loaded');
+    assert.equal(
+      await html.evaluate(async () => (await fetch('../site/code.js')).text()),
+      'document.body.dataset.script = "loaded"'
+    );
+    assert.equal(await html.evaluate(async () => (await fetch('../../outside.txt')).status), 404);
     if (process.platform !== 'win32')
       assert.equal(await html.evaluate(async () => (await fetch('escape.txt')).status), 404);
     await html.getByRole('link', { name: 'Relative page' }).click();
@@ -414,7 +421,7 @@ try {
     await browser.close();
   }
 } finally {
-  await rm(workspace, { recursive: true, force: true });
+  await rm(fixture, { recursive: true, force: true });
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }

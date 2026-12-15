@@ -14,9 +14,7 @@ import { sessionShareStore } from './support/session-share-store.js';
 
 describe('Executable HTML preview', () => {
   it('requires a clean relative path and a valid configured origin', () => {
-    expect(htmlPreviewResourcePath('pages/demo', 'scripts/app.js')).toBe(
-      'pages/demo/scripts/app.js'
-    );
+    expect(htmlPreviewResourcePath('pages/demo/scripts/app.js')).toBe('pages/demo/scripts/app.js');
     for (const invalid of [
       '../secret.txt',
       '/absolute',
@@ -24,7 +22,7 @@ describe('Executable HTML preview', () => {
       'sub\\file.js',
       'sub/./file.js'
     ])
-      expect(htmlPreviewResourcePath('pages/demo', invalid)).toBeUndefined();
+      expect(htmlPreviewResourcePath(invalid)).toBeUndefined();
     expect(parseHtmlPreviewOrigin('')).toBe('');
     expect(parseHtmlPreviewOrigin('https://preview.example.test')).toBe(
       'https://preview.example.test'
@@ -73,6 +71,7 @@ describe('Executable HTML preview', () => {
     const content: Record<string, string> = {
       'pages/demo/index.html': '<script type="module" src="./js/app.mjs"></script>',
       'pages/demo/js/app.mjs': "import '../css/style.css';",
+      'shared/style.css': 'body { color: blue; }',
       'pages/demo/css/style.css': 'body { color: red; }'
     };
     const nodeControl = {
@@ -84,7 +83,7 @@ describe('Executable HTML preview', () => {
           limit: number;
         };
         seen.push(input.path);
-        if (input.previewDirectory !== undefined) expect(input.previewDirectory).toBe('pages/demo');
+        expect(input.previewDirectory).toBe('');
         const bytes = Buffer.from(content[input.path] ?? '');
         if (!Object.hasOwn(content, input.path)) throw new Error('FILE_NOT_FOUND');
         if (relayBusy && input.limit > 1) throw new Error('FILE_RELAY_BUSY');
@@ -163,6 +162,11 @@ describe('Executable HTML preview', () => {
       expect(script.statusCode).toBe(200);
       expect(script.headers['content-type']).toContain('text/javascript');
       expect(script.body).toContain('import');
+      for (const relative of ['../../shared/style.css', '..\\..\\shared\\style.css?v=1']) {
+        const style = await app.inject({ url: new URL(relative, url).pathname });
+        expect(style.headers['content-type']).toContain('text/css');
+        expect(style.body).toBe(content['shared/style.css']);
+      }
       const forbidden = await app.inject({
         method: 'GET',
         url: url.pathname.replace('index.html', '%2e%2e%2fsecret.txt')
@@ -267,10 +271,11 @@ describe('Executable HTML preview', () => {
           origin: 'http://localhost',
           cookie: SESSION_SHARE_COOKIE + '=' + credential
         },
-        payload: { path: 'pages/demo/index.html' }
+        payload: { path: 'pages/a #/index.html' }
       });
       expect(grant.statusCode).toBe(200);
       const grantPath = new URL(grant.json().url as string).pathname;
+      expect(grantPath).toMatch(/\/files\/pages\/a%20%23\/index\.html$/u);
       const beforeRead = authorize.mock.calls.length;
       const range = await app.inject({
         url: grantPath,

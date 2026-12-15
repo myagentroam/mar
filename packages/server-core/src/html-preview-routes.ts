@@ -27,29 +27,23 @@ interface Grant {
     | { readonly kind: 'SHARE'; readonly shareId: string };
   readonly nodeId: string;
   readonly workspaceId: string;
-  readonly directory: string;
   readonly origin: string;
   readonly expiresAt: number;
 }
 
-export function htmlPreviewResourcePath(directory: string, resource: string): string | undefined {
+export function htmlPreviewResourcePath(resource: unknown): string | undefined {
   if (
-    resource.length === 0 ||
-    resource.length > 4096 ||
+    !isSafeResourceText(resource) ||
     resource.includes('\\') ||
-    resource.includes('\0') ||
     resource.split('/').some((part) => part === '' || part === '.' || part === '..')
   )
     return undefined;
-  return directory === '' ? resource : `${directory}/${resource}`;
+  return resource;
 }
 
-function previewDocumentPath(path: unknown): { directory: string; name: string } | undefined {
-  if (!isSafeResourceText(path) || !/\.html?$/iu.test(path)) return undefined;
-  if (htmlPreviewResourcePath('', path) === undefined) return undefined;
-  const parts = path.split('/');
-  return { directory: parts.slice(0, -1).join('/'), name: parts.at(-1)! };
-}
+// An explicit empty directory asks Node to enforce the physical Workspace root.
+// Omitting it would select ordinary file reads without preview boundary verification.
+const PREVIEW_DIRECTORY = '';
 
 function resourceContentType(path: string): string {
   const extension = path.split('.').at(-1)?.toLowerCase();
@@ -102,14 +96,15 @@ export function registerHtmlPreviewRoutes(input: {
     authorization: Grant['authorization'],
     nodeId: string,
     workspaceId: string,
-    path: string
+    requestedPath: unknown
   ) {
-    const document = previewDocumentPath(path);
-    if (document === undefined) return sendError(reply, 400, 'FILE_RANGE_INVALID');
+    const path = htmlPreviewResourcePath(requestedPath);
+    if (path === undefined || !/\.html?$/iu.test(path))
+      return sendError(reply, 400, 'FILE_RANGE_INVALID');
     const authorized = (await nodeControl.requestNode(
       nodeId,
       'workspace.file.content.read',
-      { workspaceId, path, previewDirectory: document.directory, offset: 0, limit: 1 },
+      { workspaceId, path, previewDirectory: PREVIEW_DIRECTORY, offset: 0, limit: 1 },
       { userId: actor.userId, sessionHash: actor.sessionHash, workspaceId }
     )) as { previewBoundaryVerified?: unknown };
     if (authorized.previewBoundaryVerified !== true) throw new Error('FILE_PREVIEW_UNAVAILABLE');
@@ -123,12 +118,11 @@ export function registerHtmlPreviewRoutes(input: {
       authorization,
       nodeId,
       workspaceId,
-      directory: document.directory,
       origin,
       expiresAt: Date.now() + GRANT_LIFETIME_MS
     });
     return reply.header('cache-control', 'private, no-store').send({
-      url: `${origin}/api/html-preview/grants/${ticket}/files/${encodeURIComponent(document.name)}`
+      url: `${origin}/api/html-preview/grants/${ticket}/files/${path.split('/').map(encodeURIComponent).join('/')}`
     });
   }
   if (input.shares !== undefined)
@@ -143,8 +137,6 @@ export function registerHtmlPreviewRoutes(input: {
             request.params.shareId,
             parseCookies(request)[SESSION_SHARE_COOKIE]
           );
-          if (typeof request.body?.path !== 'string')
-            return sendError(reply, 400, 'FILE_RANGE_INVALID');
           return await createGrant(
             request,
             reply,
@@ -152,7 +144,7 @@ export function registerHtmlPreviewRoutes(input: {
             { kind: 'SHARE', shareId: request.params.shareId },
             context.nodeId,
             context.workspaceId,
-            request.body.path
+            request.body?.path
           );
         } catch (error) {
           return databaseError(reply, error);
@@ -191,8 +183,7 @@ export function registerHtmlPreviewRoutes(input: {
       if (actor === undefined) return;
       if (!validCsrf(request, actor)) return sendError(reply, 403, 'CSRF_INVALID');
       const { nodeId, workspaceId, path } = request.body ?? {};
-      const document = previewDocumentPath(path);
-      if (document === undefined || !isSafeResourceText(nodeId) || !isSafeResourceText(workspaceId))
+      if (!isSafeResourceText(nodeId) || !isSafeResourceText(workspaceId))
         return sendError(reply, 400, 'FILE_RANGE_INVALID');
       try {
         const sessionId = parseCookies(request)[SESSION_COOKIE_NAME];
@@ -204,7 +195,7 @@ export function registerHtmlPreviewRoutes(input: {
           { kind: 'ACCOUNT', sessionId },
           nodeId,
           workspaceId,
-          path as string
+          path
         );
       } catch (error) {
         return databaseError(reply, error);
@@ -230,7 +221,7 @@ export function registerHtmlPreviewRoutes(input: {
             new URL(`${new URL(grant.origin).protocol}//${request.headers.host}`).host
         )
           return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
-        const path = htmlPreviewResourcePath(grant.directory, request.params['*']);
+        const path = htmlPreviewResourcePath(request.params['*']);
         if (path === undefined) return sendError(reply, 400, 'FILE_RANGE_INVALID');
         const { size, read } = await readWorkspaceFileResponse(async (offset, limit) => {
           const current = await grantActor(grant);
@@ -240,7 +231,7 @@ export function registerHtmlPreviewRoutes(input: {
             {
               workspaceId: grant.workspaceId,
               path,
-              previewDirectory: grant.directory,
+              previewDirectory: PREVIEW_DIRECTORY,
               offset,
               limit
             },
