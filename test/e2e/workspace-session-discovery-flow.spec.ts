@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,6 @@ import { NodeDatabase } from '../../mar-node/src/database.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import type { RunnerRegistry } from '../../mar-node/src/runner/runner-registry.js';
 import type { WorkspaceSessionService } from '../../mar-node/src/workspace/workspace-session-service.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Cold Node session discovery streams batches through the real relay and slow Runner retries do not expose persistent titles early', async ({
   page,
@@ -26,14 +26,14 @@ test('Cold Node session discovery streams batches through the real relay and slo
   let passwordChanged = false;
   try {
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.status()).toBe(200);
     const initial = (await login.json()) as { csrfToken: string };
     const bootstrapCookie = login.headers()['set-cookie']!.split(';')[0]!;
     const changed = await page.request.post('/api/auth/change-password', {
       headers: { origin: baseURL!, cookie: bootstrapCookie, 'x-csrf-token': initial.csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'SessionDiscoveryFlow123!' }
+      data: { currentPassword: playwrightAdminPassword(), password: 'SessionDiscoveryFlow123!' }
     });
     expect(changed.status()).toBe(200);
     passwordChanged = true;
@@ -290,7 +290,7 @@ test('Cold Node session discovery streams batches through the real relay and slo
     if (passwordChanged && csrfToken !== undefined) {
       const restored = await page.request.post('/api/auth/change-password', {
         headers: { origin: baseURL!, 'x-csrf-token': csrfToken },
-        data: { currentPassword: 'SessionDiscoveryFlow123!', password: INITIAL_ADMIN_PASSWORD }
+        data: { currentPassword: 'SessionDiscoveryFlow123!', password: playwrightAdminPassword() }
       });
       expect(restored.status()).toBe(200);
     }

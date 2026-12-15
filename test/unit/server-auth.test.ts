@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
-import { openServerDatabase } from '../../ee/server/src/database.js';
+import { openServerDatabase, SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { createTestNodeControl } from '../support/create-test-node-control.js';
-import { INITIAL_ADMIN_PASSWORD, verifyPassword } from '../../packages/server-core/src/password.js';
+import { verifyPassword } from '../../packages/server-core/src/password.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -113,8 +113,8 @@ describe('Server SQLite initialization', () => {
 
     expect(admin.mustChangePassword).toBe(true);
     expect(admin.passwordHash).toMatch(/^argon2id\$v=19\$/);
-    expect(admin.passwordHash).not.toContain(INITIAL_ADMIN_PASSWORD);
-    expect(verifyPassword(INITIAL_ADMIN_PASSWORD, admin.passwordHash)).toBe(true);
+    expect(admin.passwordHash).not.toContain(SQLITE_TEST_PASSWORD);
+    expect(verifyPassword(SQLITE_TEST_PASSWORD, admin.passwordHash)).toBe(true);
     expect(verifyPassword('mar102030', admin.passwordHash)).toBe(false);
     expect(tableNames).toEqual(
       expect.arrayContaining([
@@ -140,7 +140,7 @@ describe('Server SQLite initialization', () => {
     try {
       const admin = reopened.getAdmin();
       expect(verifyPassword('existing-admin-fixture-password', admin.passwordHash)).toBe(true);
-      expect(verifyPassword(INITIAL_ADMIN_PASSWORD, admin.passwordHash)).toBe(false);
+      expect(verifyPassword(SQLITE_TEST_PASSWORD, admin.passwordHash)).toBe(false);
       expect(admin.mustChangePassword).toBe(true);
     } finally {
       reopened.close();
@@ -162,7 +162,7 @@ describe('Server SQLite initialization', () => {
     ).toThrow();
     expect(
       second.raw.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get()
-    ).toMatchObject({ count: 18 });
+    ).toMatchObject({ count: 19 });
     second.createNodeRegistrationToken(second.getAdmin().id);
     for (const candidate of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`])
       expect((await stat(candidate)).mode & 0o777).toBe(0o600);
@@ -174,7 +174,7 @@ describe('Server SQLite initialization', () => {
     const initial = openServerDatabase(databasePath);
     initial.raw.exec(
       `CREATE TABLE workspaces (workspace_id TEXT PRIMARY KEY) STRICT;
-       DELETE FROM schema_migrations WHERE version=18;`
+       DELETE FROM schema_migrations WHERE version>=18;`
     );
     initial.close();
 
@@ -323,7 +323,7 @@ describe('Server SQLite initialization', () => {
         .prepare('SELECT version FROM schema_migrations ORDER BY version')
         .all()
         .map((row) => row['version'])
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     expect(
       upgraded.raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'")
@@ -351,14 +351,15 @@ describe('Server SQLite initialization', () => {
       'last_heartbeat_at',
       'created_at',
       'updated_at',
-      'owner_user_id'
+      'owner_user_id',
+      'idle_upgrade_enabled'
     ]);
     upgraded.close();
 
     const reopened = openServerDatabase(databasePath);
     expect(
       reopened.raw.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get()
-    ).toMatchObject({ count: 18 });
+    ).toMatchObject({ count: 19 });
     reopened.close();
   });
 
@@ -452,7 +453,7 @@ describe('Server admin authentication', () => {
           url: '/api/auth/login',
           remoteAddress: `192.0.2.${index + 1}`,
           headers: { 'user-agent': `test-device-${index + 1}` },
-          payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+          payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
         })
       );
     }
@@ -501,7 +502,7 @@ describe('Server admin authentication', () => {
       method: 'POST',
       url: '/api/auth/login',
       headers: { 'user-agent': 'test-device-6' },
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     expect(sixth.statusCode).toBe(200);
     const sixthCookie = cookieFrom(sixth.headers['set-cookie']);
@@ -556,7 +557,7 @@ describe('Server admin authentication', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const oldCookie = cookieFrom(login.headers['set-cookie']);
     const csrfToken = login.json<{ csrfToken: string }>().csrfToken;
@@ -572,7 +573,7 @@ describe('Server admin authentication', () => {
           method: 'POST',
           url: '/api/auth/change-password',
           headers: { cookie: oldCookie },
-          payload: { password: INITIAL_ADMIN_PASSWORD }
+          payload: { password: SQLITE_TEST_PASSWORD }
         })
       ).json()
     ).toEqual({
@@ -587,7 +588,7 @@ describe('Server admin authentication', () => {
       method: 'POST',
       url: '/api/auth/change-password',
       headers: { cookie: oldCookie, 'x-csrf-token': csrfToken },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: SQLITE_TEST_PASSWORD }
     });
     const newCookie = cookieFrom(change.headers['set-cookie']);
     expect(change.statusCode).toBe(200);
@@ -609,6 +610,7 @@ describe('Server admin authentication', () => {
       ).json()
     ).toEqual({
       authenticated: true,
+      userId: 1,
       mustChangePassword: false,
       username: 'admin',
       isAdmin: true,
@@ -619,7 +621,7 @@ describe('Server admin authentication', () => {
         await app.inject({
           method: 'POST',
           url: '/api/auth/login',
-          payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+          payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
         })
       ).json()
     ).toMatchObject({ authenticated: true, mustChangePassword: false });
@@ -641,7 +643,7 @@ describe('Server admin authentication', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const response = await app.inject({
       method: 'POST',
@@ -650,7 +652,7 @@ describe('Server admin authentication', () => {
         cookie: cookieFrom(login.headers['set-cookie']),
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'short' }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'short' }
     });
 
     expect(response.statusCode).toBe(400);
@@ -669,7 +671,7 @@ describe('Server admin authentication', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const response = await app.inject({
       method: 'POST',
@@ -699,7 +701,7 @@ describe('Server admin authentication', () => {
       method: 'POST',
       url: '/api/auth/login',
       headers: { origin: 'https://attacker.example' },
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     expect(crossOrigin.json()).toEqual({
       error: {
@@ -722,7 +724,7 @@ describe('Server admin authentication', () => {
       method: 'POST',
       url: '/api/auth/login',
       remoteAddress: '192.0.2.12',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.json()).toEqual({
@@ -736,7 +738,7 @@ describe('Server admin authentication', () => {
     const resetEndpoint = await app.inject({
       method: 'POST',
       url: '/api/auth/reset-password',
-      payload: { password: INITIAL_ADMIN_PASSWORD }
+      payload: { password: SQLITE_TEST_PASSWORD }
     });
     expect(resetEndpoint.statusCode).toBe(404);
     await app.close();
@@ -748,10 +750,10 @@ describe('Server admin authentication', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const database = openServerDatabase(databasePath);
-    database.resetPassword(INITIAL_ADMIN_PASSWORD, 'local-command');
+    database.resetPassword(SQLITE_TEST_PASSWORD, 'local-command');
     database.close();
 
     expect(
@@ -774,24 +776,24 @@ describe('Server admin authentication', () => {
         await app.inject({
           method: 'POST',
           url: '/api/auth/login',
-          payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+          payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
         })
       ).json()
     ).toMatchObject({ mustChangePassword: true });
     await app.close();
   });
 
-  it('allows the local reset command to restore the documented initial password only with forced change', async () => {
+  it('allows the local reset command to restore the fixture password only with forced change', async () => {
     const databasePath = await temporaryDatabasePath();
     const database = openServerDatabase(databasePath);
-    database.resetPassword(INITIAL_ADMIN_PASSWORD, 'local-command');
+    database.resetPassword(SQLITE_TEST_PASSWORD, 'local-command');
     database.close();
 
     const app = createServerApp({ databasePath });
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
 
     expect(login.statusCode).toBe(200);
@@ -821,7 +823,7 @@ describe('Server admin authentication', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const firstCookie = cookieFrom(login.headers['set-cookie']);
     expect(
@@ -841,7 +843,7 @@ describe('Server admin authentication', () => {
         cookie: firstCookie,
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: SQLITE_TEST_PASSWORD }
     });
     await new Promise((resolve) => setTimeout(resolve, 1_050));
     const response = await app.inject({

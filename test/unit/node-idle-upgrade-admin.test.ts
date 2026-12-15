@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createTestServerApp } from '../support/create-test-server-app.ts';
-import { openServerDatabase } from '../../ee/server/src/database.ts';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.ts';
+import { openServerDatabase, SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.ts';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,7 +48,7 @@ describe('idle upgrade preference authorization', () => {
         username: 'member',
         email: 'member@example.com',
         nickname: 'Member',
-        password: INITIAL_ADMIN_PASSWORD
+        password: SQLITE_TEST_PASSWORD
       });
       // The member owns the Node, so management authority alone would otherwise pass.
       database.raw
@@ -58,12 +57,12 @@ describe('idle upgrade preference authorization', () => {
         )
         .run('member', memberNode.nodeId);
 
-      const memberLogin = await login(app, 'member', INITIAL_ADMIN_PASSWORD);
+      const memberLogin = await login(app, 'member', SQLITE_TEST_PASSWORD);
       const memberChanged = await app.inject({
         method: 'POST',
         url: '/api/auth/change-password',
         headers: { cookie: memberLogin.cookie, 'x-csrf-token': memberLogin.csrfToken },
-        payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'member-2026-pass' }
+        payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'member-2026-pass' }
       });
       expect(memberChanged.statusCode).toBe(200);
       const member = {
@@ -81,13 +80,13 @@ describe('idle upgrade preference authorization', () => {
       expect(denied.json<{ error: { code: string } }>().error.code).toBe('ADMIN_REQUIRED');
       expect(database.getNode(memberNode.nodeId)?.idleUpgradeEnabled).toBe(true);
 
-      const adminLogin = await login(app, 'admin', INITIAL_ADMIN_PASSWORD);
-      // First admin login must change the documented initial password (product rule).
+      const adminLogin = await login(app, 'admin', SQLITE_TEST_PASSWORD);
+      // First admin login must change the fixture password (product rule).
       const changed = await app.inject({
         method: 'POST',
         url: '/api/auth/change-password',
         headers: { cookie: adminLogin.cookie, 'x-csrf-token': adminLogin.csrfToken },
-        payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'mar-admin-2026' }
+        payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'mar-admin-2026' }
       });
       expect(changed.statusCode).toBe(200);
       const admin = {

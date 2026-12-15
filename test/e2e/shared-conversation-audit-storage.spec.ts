@@ -11,7 +11,6 @@ import mysql from 'mysql2/promise';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Shared Node conversation audits deduplicate transactionally in MySQL and explicitly clean up content', async ({
   browserName
@@ -21,7 +20,7 @@ test('Shared Node conversation audits deduplicate transactionally in MySQL and e
   const database = new MysqlServerDatabase(mysql.createPool(server.databaseUrl));
   let actor: { context: APIRequestContext; csrfToken: string } | undefined;
   try {
-    actor = await login(server.baseURL);
+    actor = await login(server.baseURL, server.initialPassword);
     const imported = await actor.context.post('/api/license/import', {
       headers: { 'x-csrf-token': actor.csrfToken },
       data: { document: createPlaywrightTestLicenseDocument() }
@@ -108,18 +107,21 @@ test('Shared Node conversation audits deduplicate transactionally in MySQL and e
   }
 });
 
-async function login(baseURL: string): Promise<{ context: APIRequestContext; csrfToken: string }> {
+async function login(
+  baseURL: string,
+  initialPassword: string
+): Promise<{ context: APIRequestContext; csrfToken: string }> {
   const bootstrap = await playwrightRequest.newContext({ baseURL });
   try {
     const response = await bootstrap.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: initialPassword }
     });
     const body = await expectJson<{ csrfToken: string }>(response, 200);
     const cookie = responseCookie(response);
     const password = 'SharedConversationAudit123!';
     const changed = await bootstrap.post('/api/auth/change-password', {
       headers: { 'x-csrf-token': body.csrfToken, cookie },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password }
+      data: { currentPassword: initialPassword, password }
     });
     const changedBody = await expectJson<{ csrfToken: string }>(changed, 200);
     const context = await playwrightRequest.newContext({

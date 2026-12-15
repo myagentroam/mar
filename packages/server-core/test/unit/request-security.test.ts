@@ -11,7 +11,7 @@ import {
   assertPasswordPolicy,
   assertResetPasswordPolicy,
   hashPassword,
-  INITIAL_ADMIN_PASSWORD,
+  generateInitialAdminPassword,
   verifyPassword
 } from '../../src/password.js';
 import { csrfMatches, hashOpaque } from '../../src/session-token.js';
@@ -29,10 +29,15 @@ import {
   type LoginRateRecord
 } from '../../src/login-rate.js';
 
+const INITIAL_ADMIN_PASSWORD = generateInitialAdminPassword();
 const request = (headers: Record<string, string>, protocol = 'http') =>
   ({ headers, protocol, id: 'req-test' }) as FastifyRequest;
 
 describe('password compatibility', () => {
+  it('generates independent URL-safe bootstrap credentials', () => {
+    expect(INITIAL_ADMIN_PASSWORD).toMatch(/^[A-Za-z0-9_-]{32}$/u);
+    expect(generateInitialAdminPassword() === INITIAL_ADMIN_PASSWORD).toBe(false);
+  });
   it('keeps the existing Argon2id encoding and rejects incorrect passwords and malformed hashes', () => {
     const hash = hashPassword(INITIAL_ADMIN_PASSWORD);
     expect(hash).toMatch(/^argon2id\$v=19\$m=19456,t=2,p=1\$/u);

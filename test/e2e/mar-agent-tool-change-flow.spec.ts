@@ -1,3 +1,4 @@
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -12,12 +13,12 @@ import {
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { ModelSettingsStore } from '../../packages/server-core/src/model-settings.js';
 
 // Database migrations and teardown have a separate budget from the approval and change flow.
 const test = base.extend<{
   server: {
+    initialPassword: string;
     app: Awaited<ReturnType<typeof createServerApp>>['app'];
     baseUrl: string;
     databaseUrl: string;
@@ -40,7 +41,12 @@ const test = base.extend<{
           });
           try {
             const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
-            await use({ app, baseUrl, databaseUrl: db.databaseUrl });
+            await use({
+              app,
+              initialPassword: readInitialAdminPassword(dataDirectory),
+              baseUrl,
+              databaseUrl: db.databaseUrl
+            });
           } finally {
             await app.shutdown();
           }
@@ -123,7 +129,7 @@ test('real Server and Node resume captured Auto calls after online approval and 
     await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve));
     const address = model.address() as { port: number };
     await prepareAdminAuthentication(databaseUrl);
-    const { headers } = await adminHeaders(app);
+    const { headers } = await adminHeaders(app, server.initialPassword);
     const modelId = await provisionStaticTextModel(databaseUrl, `http://127.0.0.1:${address.port}`);
     const connection = await mysql.createConnection(databaseUrl);
     try {
@@ -407,11 +413,14 @@ async function prepareAdminAuthentication(databaseUrl: string): Promise<void> {
   }
 }
 
-async function adminHeaders(app: Awaited<ReturnType<typeof createServerApp>>['app']) {
+async function adminHeaders(
+  app: Awaited<ReturnType<typeof createServerApp>>['app'],
+  initialPassword: string
+) {
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: initialPassword }
   });
   expect(login.statusCode, login.body).toBe(200);
   const body = login.json<{ csrfToken: string; mustChangePassword: boolean }>();

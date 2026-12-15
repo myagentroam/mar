@@ -1,3 +1,4 @@
+import { SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,6 @@ import {
 } from '../../packages/protocol/src/node-stream-wire.js';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
 import { RunAttachmentService } from '../../mar-node/src/service/run-attachment-service.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Fixed Workbench routes require Admin authorization and Files and Changes never fall back to generic RPC', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-workbench-server-'));
@@ -39,7 +39,7 @@ test('Fixed Workbench routes require Admin authorization and Files and Changes n
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     expect(
       (
@@ -59,7 +59,7 @@ test('Fixed Workbench routes require Admin authorization and Files and Changes n
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
       payload: {
-        currentPassword: INITIAL_ADMIN_PASSWORD,
+        currentPassword: SQLITE_TEST_PASSWORD,
         password: 'workbench-server-password-123'
       }
     });

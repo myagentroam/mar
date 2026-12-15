@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { createSocket } from 'node:dgram';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,6 @@ import type { NodeConnector } from '../../mar-node/src/connector.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import { FakeRunner } from '../../mar-node/src/fake-runner.js';
 import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 // Real Web, MySQL, HTTP/WS and Connector; only the external model Runner is deterministic.
 test('Work session shares preserve the original conversation, readonly previews and revocation', async ({
@@ -43,14 +43,14 @@ test('Work session shares preserve the original conversation, readonly previews 
     contexts.push(owner);
     const login = await json(
       await owner.request.post('/api/auth/login', {
-        data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+        data: { username: 'admin', password: playwrightAdminPassword() }
       }),
       200
     );
     const changed = await json(
       await owner.request.post('/api/auth/change-password', {
         headers: { 'x-csrf-token': login.csrfToken },
-        data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'ShareTestPassword123!' }
+        data: { currentPassword: playwrightAdminPassword(), password: 'ShareTestPassword123!' }
       }),
       200
     );

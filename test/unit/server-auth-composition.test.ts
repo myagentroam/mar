@@ -1,20 +1,22 @@
 import type { Pool } from 'mysql2/promise';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { describe, expect, it, vi } from 'vitest';
-import { openServerDatabase } from '../../ee/server/src/database.js';
+import { openServerDatabase, SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { registerAuthRoutes } from '../../ee/server/src/route/auth-routes.js';
 import { hashOpaque } from '../../packages/server-core/src/session-token.js';
+import { deliverInitialAdminPassword } from '../../ee/server/src/composition/initial-admin-password.js';
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 function transactionalDatabase() {
   const connection = {
     beginTransaction: vi.fn(async () => undefined),
     execute: vi.fn(async (sql: string) => {
       expect(sql).toEqual(expect.any(String));
+      if (sql.startsWith('SELECT id FROM users WHERE id=1')) return [[{ id: 1 }], []];
       if (sql.startsWith('SELECT session_hash')) return [[], []];
       return [{ affectedRows: 1 }, []];
     }),
@@ -30,6 +32,22 @@ function transactionalDatabase() {
 }
 
 describe('authentication persistence composition', () => {
+  it('restricts the bootstrap file to the owner and refuses to replace it', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'admin-handoff-'));
+    try {
+      await deliverInitialAdminPassword(directory, 'first-test-value');
+      await expect(
+        deliverInitialAdminPassword(directory, 'second-test-value')
+      ).rejects.toMatchObject({ code: 'EEXIST' });
+      expect(readInitialAdminPassword(directory)).toBe('first-test-value');
+      if (process.platform !== 'win32') {
+        expect((await stat(join(directory, 'initial-admin-password'))).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it.each(['reset-user', 'reset-admin', 'delete-user'] as const)(
     'invalidates the shared projection after enterprise %s commits',
     async (operation) => {
@@ -53,6 +71,7 @@ describe('authentication persistence composition', () => {
         if (sql.startsWith('SELECT id FROM users')) return [[{ id: 7 }], []] as never;
         if (sql.startsWith('SELECT session_hash')) return [[session], []] as never;
         if (sql.startsWith('SELECT username')) return [[session], []] as never;
+        if (sql.startsWith('SELECT id FROM workspace_automations')) return [[], []] as never;
         if (sql.startsWith('SELECT id FROM nodes')) return [[], []] as never;
         return [{ affectedRows: 1 }, []];
       });
@@ -88,7 +107,7 @@ describe('authentication persistence composition', () => {
         app.inject({
           method: 'POST',
           url: '/api/auth/login',
-          payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+          payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
         });
       const first = await login();
       expect(first.statusCode).toBe(200);
@@ -127,7 +146,7 @@ describe('authentication persistence composition', () => {
           cookie: String(latest.headers['set-cookie']).split(';')[0]!,
           'x-csrf-token': latest.json().csrfToken
         },
-        payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+        payload: { currentPassword: SQLITE_TEST_PASSWORD, password: SQLITE_TEST_PASSWORD }
       });
       expect(changed.statusCode).toBe(200);
       expect(changed.json().userId).toBe(userId);

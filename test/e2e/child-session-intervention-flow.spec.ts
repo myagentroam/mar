@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,6 @@ import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
 import type { AgentNetworkService } from '../../mar-node/src/orchestration/agent-network/agent-network-service.js';
 import type { AgentNetworkObservations } from '../../mar-node/src/orchestration/agent-network/agent-network-observations.js';
 import type { RunEventService } from '../../mar-node/src/service/run-event-service.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('opens a child from the session list and carries user intervention back to its parent observation', async ({
   page,
@@ -38,13 +38,13 @@ test('opens a child from the session list and carries user intervention back to 
   let passwordChanged = false;
   try {
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.status()).toBe(200);
     const initial = (await login.json()) as { csrfToken: string };
     const changed = await page.request.post('/api/auth/change-password', {
       headers: { origin: baseURL!, 'x-csrf-token': initial.csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'ChildIntervention123!' }
+      data: { currentPassword: playwrightAdminPassword(), password: 'ChildIntervention123!' }
     });
     expect(changed.status()).toBe(200);
     passwordChanged = true;
@@ -232,7 +232,7 @@ test('opens a child from the session list and carries user intervention back to 
         const resetCsrf = ((await relogin.json()) as { csrfToken: string }).csrfToken;
         const restored = await page.request.post('/api/auth/change-password', {
           headers: { origin: baseURL!, 'x-csrf-token': resetCsrf },
-          data: { currentPassword: 'ChildIntervention123!', password: INITIAL_ADMIN_PASSWORD }
+          data: { currentPassword: 'ChildIntervention123!', password: playwrightAdminPassword() }
         });
         expect(restored.status()).toBe(200);
       }

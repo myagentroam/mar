@@ -9,10 +9,15 @@ import type {
   UserLocalePreferences
 } from '../../../src/auth-contracts.js';
 import type { ProductCapabilityProvider } from '../../../src/product-capabilities.js';
-import { hashPassword, INITIAL_ADMIN_PASSWORD, verifyPassword } from '../../../src/password.js';
+import {
+  hashPassword,
+  generateInitialAdminPassword,
+  verifyPassword
+} from '../../../src/password.js';
 import { hashOpaque } from '../../../src/session-token.js';
 import type { CurrentUserSession } from '../../../src/session.js';
 
+export const INITIAL_ADMIN_PASSWORD = generateInitialAdminPassword();
 const initialHash = hashPassword(INITIAL_ADMIN_PASSWORD);
 
 export function createAuthFixture() {

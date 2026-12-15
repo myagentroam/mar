@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { LOGIN_SESSION_MAX_AGE_SECONDS } from './auth.js';
 import { withMysqlTransaction } from './mysql-reference-store.js';
-import { hashPassword, verifyPassword, INITIAL_ADMIN_PASSWORD } from './password.js';
+import { hashPassword, verifyPassword, generateInitialAdminPassword } from './password.js';
 import type { CurrentUserSession } from './session.js';
 import {
   BROWSER_CACHE_CLEANUP_DEFAULT_DAYS,
@@ -143,15 +143,21 @@ export class MysqlAuthenticationStorage {
     this.onSessionExpired?.(sessionHash);
   }
 
-  async initializeAdmin(): Promise<void> {
-    const timestamp = this.now();
-    await this.raw.execute(
-      `INSERT INTO users
-       (id, username, password_hash, must_change_password, enabled, is_fixed_admin, created_at, updated_at)
-       VALUES (1, 'admin', ?, TRUE, TRUE, TRUE, ?, ?)
-       ON DUPLICATE KEY UPDATE username=username`,
-      [hashPassword(INITIAL_ADMIN_PASSWORD), timestamp, timestamp]
-    );
+  /** Publish only for the inserting transaction. A failed local handoff must roll back the row. */
+  async initializeAdmin(deliver?: (password: string) => Promise<void>): Promise<void> {
+    await withMysqlTransaction(this.raw, async (connection) => {
+      const [rows] = await connection.execute<RowDataPacket[]>('SELECT id FROM users WHERE id=1');
+      if (rows.length) return;
+      const timestamp = this.now();
+      const password = generateInitialAdminPassword();
+      await connection.execute(
+        `INSERT INTO users
+         (id, username, password_hash, must_change_password, enabled, is_fixed_admin, created_at, updated_at)
+         VALUES (1, 'admin', ?, TRUE, TRUE, TRUE, ?, ?)`,
+        [hashPassword(password), timestamp, timestamp]
+      );
+      await deliver?.(password);
+    });
   }
 
   async locale(userId: number): Promise<UserLocale> {

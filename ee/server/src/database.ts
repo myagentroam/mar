@@ -12,13 +12,14 @@ import {
   assertPasswordPolicy,
   assertResetPasswordPolicy,
   hashPassword,
-  INITIAL_ADMIN_PASSWORD,
   verifyPassword
 } from '@myagentroam/server-core/password';
 import { SERVER_MIGRATIONS } from './migrations/index.js';
 import { AsyncAuditWriter, safeAuditMetadata } from '@myagentroam/server-core/audit';
 import { auditsPersonalServerEvent } from './audit/audit-policy.js';
 
+// The SQLite boundary fixture shares a process-local credential with its test clients only.
+export const SQLITE_TEST_PASSWORD = randomBytes(24).toString('base64url');
 const ADMIN_USERNAME = 'admin';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_USER_SESSIONS = 5;
@@ -693,7 +694,7 @@ export class ServerDatabase {
         `INSERT INTO users (id, username, email, nickname, is_admin, password_hash, must_change_password, created_at, updated_at)
          VALUES (1, ?, NULL, NULL, 1, ?, 1, ?, ?)`
       )
-      .run(ADMIN_USERNAME, hashPassword(INITIAL_ADMIN_PASSWORD), timestamp, timestamp);
+      .run(ADMIN_USERNAME, hashPassword(SQLITE_TEST_PASSWORD), timestamp, timestamp);
     this.audit({ eventType: 'admin_initialized', actorUserId: 1 });
   }
 }

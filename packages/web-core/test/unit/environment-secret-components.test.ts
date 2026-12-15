@@ -301,6 +301,7 @@ describe('Public environment secret management', () => {
     const retry = vi.fn();
     const view = renderComponent(ManagementPagination, {
       mobile: true,
+      mobileVisibleCount: 1,
       total: 2,
       page: 1,
       pageSize: 20,
@@ -371,6 +372,7 @@ describe('Public environment secret management', () => {
               nodeOpen: false,
               workspaceOpen: true,
               usageOpen: false,
+              usageDisabledReason: () => '',
               workspace: { id: workspaceId.value, label: 'Workspace fixture', path: '/fixture' },
               workspaceNodeId: 'node/id',
               workspaceSecretManageable: manageable,
@@ -526,6 +528,7 @@ describe('Public environment secret management', () => {
         render: () => h(SecretPage, { request, writable: false })
       });
       app.use(i18n);
+      app.directive('tooltip', { getSSRProps: () => ({}) });
       const html = await renderToString(app);
       expect(html).toContain(
         commonMessages[locale].generated.environmentSecretManager.environmentSecrets

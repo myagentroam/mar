@@ -1,3 +1,4 @@
+import { SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,7 +6,6 @@ import nodePackage from '../../mar-node/package.json' with { type: 'json' };
 import { expect, test } from '@playwright/test';
 import { createEnvelope, type NodeEnvelope } from '../../packages/protocol/src/index.js';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Admin queries and controls sessions through Server and Node without storing execution data on Server', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-session-e2e-'));
@@ -318,7 +318,7 @@ async function loginAndChangePassword(
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
   });
   const changed = await app.inject({
     method: 'POST',
@@ -327,7 +327,7 @@ async function loginAndChangePassword(
       cookie: cookie(login.headers['set-cookie']),
       'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
     },
-    payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'agent-session-e2e-password' }
+    payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'agent-session-e2e-password' }
   });
   return {
     headers: {

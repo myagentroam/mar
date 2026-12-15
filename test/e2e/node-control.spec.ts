@@ -1,3 +1,4 @@
+import { SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,6 @@ import { NodeConnector } from '../../mar-node/src/connector.js';
 import { openJsonlSessionStore } from '../../mar-agent/dist/session-store.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Workspace-only grants retain canonical ID-only relay access through cleanup and invalidate deleted resources', async () => {
   const server = await createEnterpriseTestServer('resource-scope');
@@ -66,7 +66,7 @@ test('Workspace-only grants retain canonical ID-only relay access through cleanu
         'x-csrf-token': ((await changed.json()) as { csrfToken: string }).csrfToken
       };
     }
-    const admin = await login('admin', INITIAL_ADMIN_PASSWORD);
+    const admin = await login('admin', server.initialPassword);
     await api(admin, 'POST', '/api/license/import', {
       document: createPlaywrightTestLicenseDocument()
     });
@@ -249,14 +249,14 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const cookie = cookieFrom(login.headers['set-cookie']);
     const changed = await app.inject({
       method: 'POST',
       url: '/api/auth/change-password',
       headers: { cookie, 'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'node-e2e-password-123' }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'node-e2e-password-123' }
     });
     const adminCookie = cookieFrom(changed.headers['set-cookie']);
     const crossOriginToken = await app.inject({
@@ -552,7 +552,7 @@ test('Node management sends the latest npm stable version not exceeding Server t
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const changed = await app.inject({
       method: 'POST',
@@ -561,7 +561,7 @@ test('Node management sends the latest npm stable version not exceeding Server t
         cookie: cookieFrom(login.headers['set-cookie']),
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'upgrade-e2e-password-123' }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'upgrade-e2e-password-123' }
     });
     const cookie = cookieFrom(changed.headers['set-cookie']);
     const csrf = changed.json<{ csrfToken: string }>().csrfToken;
@@ -667,7 +667,7 @@ test('NodeConnector reconnects with credentials and restores online status', asy
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const changed = await app.inject({
       method: 'POST',
@@ -676,7 +676,7 @@ test('NodeConnector reconnects with credentials and restores online status', asy
         cookie: cookieFrom(login.headers['set-cookie']),
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'connector-e2e-password-123' }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'connector-e2e-password-123' }
     });
     const adminCookie = cookieFrom(changed.headers['set-cookie']);
     const token = await app.inject({
@@ -763,7 +763,7 @@ test('Server relays Rewind and Rollback to a persisted MAR Agent history', async
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     expect(login.statusCode).toBe(200);
     const changed = await app.inject({
@@ -773,7 +773,7 @@ test('Server relays Rewind and Rollback to a persisted MAR Agent history', async
         cookie: cookieFrom(login.headers['set-cookie']),
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'history-relay-password-123' }
+      payload: { currentPassword: SQLITE_TEST_PASSWORD, password: 'history-relay-password-123' }
     });
     expect(changed.statusCode).toBe(200);
     const headers = {

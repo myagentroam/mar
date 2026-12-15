@@ -20,7 +20,6 @@ import {
   createEnterpriseTestServer,
   type EnterpriseTestServer
 } from './support/enterprise-test-server.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { isolateRunnerEnvironment } from '../support/isolate-runner-environment.js';
 import { cleanupSharedAuditFixture } from '../support/shared-audit-fixture-cleanup.js';
 import { nativeTranscriptAdapter } from '../../mar-node/src/native-transcript-adapters.js';
@@ -58,7 +57,7 @@ test('Shared organization Node conversations expose content only through audit d
     server = await createEnterpriseTestServer('shared-conversation-audit-flow');
     const baseURL = server.baseURL;
     await prepareGitWorkspace(workspacePath);
-    actor = await login(baseURL);
+    actor = await login(baseURL, server.initialPassword);
     await expectJson(
       await actor.context.post('/api/license/import', {
         headers: { 'x-csrf-token': actor.csrfToken },
@@ -349,16 +348,19 @@ test('Shared organization Node conversations expose content only through audit d
   }
 });
 
-async function login(baseURL: string): Promise<{ context: APIRequestContext; csrfToken: string }> {
+async function login(
+  baseURL: string,
+  initialPassword: string
+): Promise<{ context: APIRequestContext; csrfToken: string }> {
   const bootstrap = await playwrightRequest.newContext({ baseURL });
   try {
     const loginResponse = await bootstrap.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: initialPassword }
     });
     const login = await expectJson<{ csrfToken: string }>(loginResponse, 200);
     const changedResponse = await bootstrap.post('/api/auth/change-password', {
       headers: { cookie: responseCookie(loginResponse), 'x-csrf-token': login.csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'SharedConversationAudit123!' }
+      data: { currentPassword: initialPassword, password: 'SharedConversationAudit123!' }
     });
     const changed = await expectJson<{ csrfToken: string }>(changedResponse, 200);
     return {

@@ -51,7 +51,6 @@ import {
   startResponsesServer,
   templateDraft
 } from './support/hosted-conversation-flow-fixture.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { isolatedRunnerEnvironment } from '../support/isolate-runner-environment.js';
 
 interface AuthenticatedContext {
@@ -128,7 +127,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     const fakeModel = await startResponsesServer(modelRequests, workspace);
     modelServer = fakeModel.server;
 
-    admin = await login(webUrl, 'admin', INITIAL_ADMIN_PASSWORD, 'HostedAdminPassword123!');
+    admin = await login(webUrl, 'admin', server.initialPassword, 'HostedAdminPassword123!');
     await writeJson(admin, 'POST', '/api/license/import', {
       document: createPlaywrightTestLicenseDocument()
     });

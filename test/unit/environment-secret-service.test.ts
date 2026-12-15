@@ -2,10 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openServerDatabase } from '../../ee/server/src/database.js';
+import { openServerDatabase, SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { EnvironmentSecretService } from '../../ee/server/src/service/environment-secret-service.js';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -133,7 +132,7 @@ describe('EnvironmentSecretService', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const cookie = String(login.headers['set-cookie']).split(';', 1)[0]!;
     const csrf = login.json<{ csrfToken: string }>().csrfToken;

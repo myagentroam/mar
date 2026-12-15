@@ -1,5 +1,5 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
@@ -58,10 +58,10 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
   test.setTimeout(60_000);
   if (!baseURL) throw new Error('Missing Playwright base URL');
   const origin = new URL(baseURL).origin;
-  const csrf = await login(page, INITIAL_ADMIN_PASSWORD);
+  const csrf = await login(page, playwrightAdminPassword());
   const changed = await page.request.post('/api/auth/change-password', {
     headers: { origin, 'x-csrf-token': csrf },
-    data: { currentPassword: INITIAL_ADMIN_PASSWORD, password }
+    data: { currentPassword: playwrightAdminPassword(), password }
   });
   expect(changed.ok()).toBe(true);
   const phone = await browser.newContext({
@@ -633,7 +633,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await phone.close();
     const restored = await page.request.post('/api/auth/change-password', {
       headers: { origin, 'x-csrf-token': await currentCsrf(page, origin) },
-      data: { currentPassword: password, password: INITIAL_ADMIN_PASSWORD }
+      data: { currentPassword: password, password: playwrightAdminPassword() }
     });
     expect(restored.ok()).toBe(true);
   }

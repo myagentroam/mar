@@ -34,6 +34,7 @@ describe('Workbench surface host slots', () => {
         },
         layout: {},
         selection: { workspaceTabs: [] },
+        sessionList: { collaborationEnabled: false, setCollaborationAnchor: vi.fn() },
         resources: {},
         files: { mountSurface: vi.fn(), unmountSurface: vi.fn() },
         mainPaneController: {

@@ -2,7 +2,8 @@ import https from 'node:https';
 
 const MAX_RESPONSE_BYTES = 110 * 1024 * 1024;
 
-/** Anonymous catalog HTTPS transport. Skips certificate verification without following redirects. */
+/** Skill/MCP discovery deliberately supports private CAs without setup. Operators must
+ * trust the source and network. Keep the response cap and do not extend this to other HTTP clients. */
 export const publicHttpsFetch: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.protocol !== 'https:') throw new Error('SKILL_SOURCE_TLS_FAILED');

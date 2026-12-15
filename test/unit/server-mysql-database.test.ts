@@ -13,12 +13,12 @@ import {
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from '../e2e/support/playwright-test-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { hashOpaque } from '../../packages/server-core/src/session-token.js';
 
 describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
   'Server MySQL database integration',
   () => {
+    let initialPassword: string;
     let pool: Awaited<ReturnType<typeof openMysqlDatabase>>;
     let database: MysqlServerDatabase;
     let target: ReturnType<typeof resolvePlaywrightTestDatabase> | undefined;
@@ -32,7 +32,9 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
       target = candidate;
       pool = await openMysqlDatabase({ url: target.databaseUrl });
       database = new MysqlServerDatabase(pool);
-      await database.initialize();
+      await database.initialize(async (password) => {
+        initialPassword = password;
+      });
     });
 
     afterAll(async () => {
@@ -53,6 +55,8 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
       const admin = await database.getAdmin();
       const login = await database.findUserForLogin('admin');
       expect(login?.id).toBe(admin.id);
+      expect(admin.mustChangePassword).toBe(true);
+      expect(await database.verifyUserPassword(admin.id, initialPassword)).toBe(true);
       const session = await database.createUserSession(admin.id, {
         ipAddress: '127.0.0.1',
         userAgent: 'mysql-integration-test'
@@ -80,7 +84,7 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
         const fresh = await create();
         expect(database.findCurrentUserSession(fresh.sessionId)?.userId).toBe(id);
       } finally {
-        await database.resetPassword(INITIAL_ADMIN_PASSWORD, 'local-command');
+        await database.resetPassword(initialPassword, 'local-command');
       }
     });
 
@@ -97,7 +101,7 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
           mustChangePassword: true
         });
       } finally {
-        await database.resetPassword(INITIAL_ADMIN_PASSWORD, 'local-command');
+        await database.resetPassword(initialPassword, 'local-command');
       }
     });
 
@@ -153,7 +157,7 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
       } finally {
         traffic.close();
         await app.close();
-        await database.resetPassword(INITIAL_ADMIN_PASSWORD, 'local-command');
+        await database.resetPassword(initialPassword, 'local-command');
       }
     });
 
@@ -543,6 +547,7 @@ function mysqlDeletionFixture(options: {
         )
       )
         return [[], []];
+      if (statement.startsWith('SELECT id FROM workspace_automations')) return [[], []];
       if (statement.startsWith('SELECT id FROM skill_favorites')) return [[], []];
       return [{ affectedRows: 1 }, []];
     })

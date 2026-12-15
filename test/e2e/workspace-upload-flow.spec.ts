@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -11,7 +12,6 @@ import type { WorkspaceUploadService } from '../../mar-node/src/workspace/worksp
 import { workspaceUploadTemporaryName } from '../../mar-node/src/workspace/files.js';
 import type { harness } from '../../packages/web-core/test/e2e/workspace-upload-flow.js';
 import { NODE_STREAM_CHUNK_BYTES } from '../../packages/protocol/src/node-stream-wire.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 declare global {
   interface Window {
@@ -75,12 +75,12 @@ test('Workspace streams preserve direct upload recovery and reuse the Relay carr
     await writeFile(join(directory, 'history.png'), workingImage);
     const password = 'upload-flow-test-password-123';
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.ok()).toBe(true);
     const changed = await page.request.post('/api/auth/change-password', {
       headers: { 'x-csrf-token': (await login.json()).csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password }
+      data: { currentPassword: playwrightAdminPassword(), password }
     });
     expect(changed.ok()).toBe(true);
     const csrfToken = (await changed.json()).csrfToken as string;
@@ -427,7 +427,7 @@ test('Workspace streams preserve direct upload recovery and reuse the Relay carr
       await connector.stop();
       await page.request.post('/api/auth/change-password', {
         headers,
-        data: { currentPassword: password, password: INITIAL_ADMIN_PASSWORD }
+        data: { currentPassword: password, password: playwrightAdminPassword() }
       });
     }
   } finally {
