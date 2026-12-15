@@ -4,7 +4,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture(['test/e2e/support/mar-select.html']);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -307,7 +307,9 @@ test('collapsed tags remain readable and the grouped list stays reachable on tou
     await expect(summary).toHaveAttribute('aria-expanded', 'false');
     await summary.tap();
     await expect(preview).toBeVisible();
-    await branches.tap();
+    // The center of the field can belong to the separate +N preview button.
+    const fieldTap = { position: { x: 6, y: 10 } };
+    await branches.tap(fieldTap);
     await expect(preview).toBeHidden();
     const list = page.getByRole('listbox', { name: 'Git branches' });
     await expect(list).toBeInViewport();
@@ -320,7 +322,7 @@ test('collapsed tags remain readable and the grouped list stays reachable on tou
     await list.getByRole('option', { name: 'Release' }).tap();
     await expect(page.getByTestId('branches')).toHaveText('["main","topic"]');
     await expect(list).toBeVisible();
-    await branches.tap();
+    await branches.tap(fieldTap);
     await expect(list).toBeHidden();
     await page.getByRole('button', { name: 'Open commands' }).tap();
     const menu = page.getByRole('menu');

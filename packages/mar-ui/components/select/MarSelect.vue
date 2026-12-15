@@ -54,14 +54,19 @@ const emit = defineEmits<{
   change: [value: Selection];
   clear: [];
   blur: [event: FocusEvent];
+  search: [query: string];
+  loadMore: [];
+  retry: [];
 }>();
 const locale = useMarUiLocale();
 const vTooltip = inject(marUiTooltipDirectiveKey, {});
 const id = useId();
 const createId = `${id}-create`;
+const retryId = `${id}-retry`;
 const field = useTemplateRef<HTMLElement>('field');
 const trigger = useTemplateRef<HTMLElement>('trigger');
 const list = useTemplateRef<HTMLElement>('list');
+const nextPage = useTemplateRef<HTMLElement>('nextPage');
 const label = useTemplateRef<HTMLElement>('label');
 const tagLabels = useTemplateRef<HTMLElement[]>('tagLabels');
 const overflowText = () =>
@@ -80,7 +85,10 @@ const selectedValues = computed<readonly OptionValue[]>(() => {
     ? [value]
     : [];
 });
-const choicesByValue = computed(() => new Map([...choices].map((item) => [item.value, item])));
+const choicesByValue = computed(
+  () =>
+    new Map([...choices].filter((item) => item.id !== retryId).map((item) => [item.value, item]))
+);
 const selected = computed(() =>
   selectedValues.value.map((value) => ({
     value,
@@ -127,6 +135,29 @@ const { open, show, close } = usePopup(() => {
   pointerDriven.value = false;
   query.value = '';
 });
+
+// v-model commits composed input as a whole. Closing also resets the remote filter.
+watch(query, (text) => {
+  if (props.remote) emit('search', text);
+});
+// Both keyboard navigation and pointer scrolling reveal the same end marker.
+watch(
+  nextPage,
+  (marker, _, onCleanup) => {
+    if (!marker) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting || nextPage.value !== marker) return;
+        observer.disconnect();
+        emit('loadMore');
+      },
+      { root: marker.parentElement, rootMargin: '0px 0px 48px' }
+    );
+    observer.observe(marker);
+    onCleanup(() => observer.disconnect());
+  },
+  { flush: 'post' }
+);
 
 function revealCollapsedTags() {
   if (summaryButton.value && summarySurface.value)
@@ -190,7 +221,7 @@ function controlAttrs(attrs: Record<string, unknown>) {
     'aria-expanded': open.value,
     'aria-controls': id,
     'aria-activedescendant': open.value ? active.value?.id : undefined,
-    'aria-busy': props.loading || undefined,
+    'aria-busy': props.loading || props.loadingMore || undefined,
     disabled: controlDisabled.value
   };
 }
@@ -204,7 +235,8 @@ function visible(item: Choice) {
     !props.loading &&
     (item.id === createId
       ? canCreate.value
-      : !normalizedQuery.value ||
+      : props.remote ||
+        !normalizedQuery.value ||
         String(item.label).toLocaleLowerCase().includes(normalizedQuery.value))
   );
 }
@@ -228,6 +260,13 @@ function publish(value: OptionValue | OptionValue[] | undefined) {
 
 function choose(item: Choice) {
   if (controlDisabled.value || !visible(item) || disabled(item)) return;
+  if (item.id === retryId) {
+    // Retry disappears during the read. Keep the keyboard at the page boundary,
+    // not at the selected value, which may be several pages above it.
+    active.value = orderedAvailable().at(-2);
+    emit('retry');
+    return;
+  }
   if (props.multiple) {
     const value = item.value;
     const values = selectedValues.value;
@@ -271,7 +310,7 @@ provide(optionContext, {
   },
   visible,
   groupVisible: (group) => visibleItems.value.some((item) => item.group === group),
-  selected: (item) => selectedValues.value.includes(item.value),
+  selected: (item) => item.id !== retryId && selectedValues.value.includes(item.value),
   active: (item) => item === active.value,
   disabled,
   multiple: () => Boolean(props.multiple),
@@ -541,7 +580,6 @@ watch(controlDisabled, (disabled) => {
           <div
             v-if="hiddenTags.length"
             class="mar-ui-select__tag mar-ui-select__summary"
-            @pointerenter="$event.pointerType === 'mouse' && revealCollapsedTags()"
             @pointerleave="$event.pointerType === 'mouse' && closeCollapsedTags()"
           >
             <button
@@ -551,6 +589,7 @@ watch(controlDisabled, (disabled) => {
               class="mar-ui-select__action"
               :aria-describedby="`${id}-summary`"
               :aria-expanded="collapsedTagsOpen"
+              @pointerenter="$event.pointerType === 'mouse' && revealCollapsedTags()"
               @pointerdown="onSummaryPointerDown"
               @click="onSummaryClick"
               @focus="onSummaryFocus"
@@ -610,7 +649,7 @@ watch(controlDisabled, (disabled) => {
       role="listbox"
       :aria-label="ariaLabel"
       :aria-labelledby="ariaLabelledby"
-      :aria-busy="loading || undefined"
+      :aria-busy="loading || loadingMore || undefined"
       :aria-multiselectable="multiple || undefined"
     >
       <div class="mar-ui-popup__content">
@@ -622,9 +661,11 @@ watch(controlDisabled, (disabled) => {
           :label="item.label"
         />
         <slot />
-        <div v-if="loading" class="mar-ui-select__empty">
+        <div v-if="loading || loadingMore" class="mar-ui-select__empty">
           <MarIconGraphic name="loading-content" class="mar-ui-select__loading" />
         </div>
+        <MarOption v-else-if="retryLabel" :id="retryId" :value="retryId" :label="retryLabel" />
+        <div v-else-if="open && hasMore" ref="nextPage" aria-hidden="true" />
         <div v-else-if="visibleItems.length === 0" class="mar-ui-select__empty">
           {{ locale.noData }}
         </div>

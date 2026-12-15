@@ -1497,15 +1497,20 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect(diff.locator('.diff-minimap-row.is-deleted')).toHaveCount(2);
   await expect(diff.locator('.diff-minimap-row.is-context')).toHaveCount(1);
   await expect(diff.locator('.diff-minimap-viewport')).toBeVisible();
-  const diffCounter = diff.locator('.diff-preview-toolbar .diff-toolbar-count').nth(1);
-  await expect(diffCounter).toHaveText('1 / 2');
-  await diff.getByRole('button', { name: '下一个差异' }).click();
-  await expect(diffCounter).toHaveText('2 / 2');
+  const diffCounter = diff
+    .locator('.diff-preview-toolbar .diff-toolbar-count')
+    .filter({ hasText: '差异' });
+  await expect(diffCounter).toHaveText('差异 1 / 2');
+  await diff.getByRole('button', { name: '更多文件操作' }).click();
+  await diff.getByRole('menuitem', { name: '下一个差异' }).click();
+  await expect(diffCounter).toHaveText('差异 2 / 2');
   await page.keyboard.press('ArrowUp');
-  await expect(diffCounter).toHaveText('1 / 2');
-  await diff.getByRole('button', { name: '下一个文件' }).click();
+  await expect(diffCounter).toHaveText('差异 1 / 2');
+  await diff.getByRole('button', { name: '更多文件操作' }).click();
+  await diff.getByRole('menuitem', { name: '下一个文件' }).click();
   await expect(diff).toHaveAccessibleName('src/staged.ts Git 差异');
-  await diff.getByRole('button', { name: '上一个文件' }).click();
+  await diff.getByRole('button', { name: '更多文件操作' }).click();
+  await diff.getByRole('menuitem', { name: '上一个文件' }).click();
   await expect(diff).toHaveAccessibleName('src/main.ts Git 差异');
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.locator('.workspace-file-tabs .workspace-file-tab-close').click();

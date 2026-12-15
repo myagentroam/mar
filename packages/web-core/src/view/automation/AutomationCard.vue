@@ -286,6 +286,7 @@ p {
 }
 .card-meta {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
   color: var(--mar-text-muted);
   gap: 0.125rem 0.5rem;
@@ -294,16 +295,18 @@ dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.next-run,
+.no-upcoming {
+  display: block;
+  line-height: calc(var(--mar-font-size-title) * 1.2);
+}
 .next-run {
   font-variant-numeric: tabular-nums;
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-title);
   font-weight: 600;
-  line-height: 1.2;
 }
 .no-upcoming {
-  display: block;
-  padding-block: 0.25rem;
   color: var(--mar-text-muted);
 }
 .schedule-state .state-tag {

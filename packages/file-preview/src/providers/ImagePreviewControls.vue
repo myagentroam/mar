@@ -26,6 +26,7 @@ defineProps<{
   locale?: PreviewLocale;
   placement?: 'top' | 'bottom';
   animatedMenu?: boolean;
+  labeled?: boolean;
 }>();
 
 const vTooltip = inject(marUiTooltipDirectiveKey, undefined) ?? {};
@@ -50,27 +51,42 @@ const directions = [
       :aria-label="imagePreviewLabels[locale ?? 'en-US'].zoomOut"
       :icon="marIcon('zoom-out')"
       :disabled="!controls.canZoomOut"
-      circle
+      :circle="!labeled"
+      :text="labeled"
       @click="controls.zoomBy(1 / 1.5)"
-    />
+    >
+      <template v-if="labeled" #default>{{
+        imagePreviewLabels[locale ?? 'en-US'].zoomOut
+      }}</template></MarButton
+    >
     <MarButton
       class="image-preview-control"
       v-tooltip="imagePreviewLabels[locale ?? 'en-US'].fit"
       :aria-label="imagePreviewLabels[locale ?? 'en-US'].fit"
       :icon="marIcon('fit')"
       :disabled="!controls.canZoomOut"
-      circle
+      :circle="!labeled"
+      :text="labeled"
       @click="controls.fit()"
-    />
+    >
+      <template v-if="labeled" #default>{{
+        imagePreviewLabels[locale ?? 'en-US'].fit
+      }}</template></MarButton
+    >
     <MarButton
       class="image-preview-control"
       v-tooltip="imagePreviewLabels[locale ?? 'en-US'].zoomIn"
       :aria-label="imagePreviewLabels[locale ?? 'en-US'].zoomIn"
       :icon="marIcon('zoom-in')"
       :disabled="!controls.canZoomIn"
-      circle
+      :circle="!labeled"
+      :text="labeled"
       @click="controls.zoomBy(1.5)"
-    />
+    >
+      <template v-if="labeled" #default>{{
+        imagePreviewLabels[locale ?? 'en-US'].zoomIn
+      }}</template></MarButton
+    >
     <MarDropdown
       :placement="placement ?? 'top'"
       :disabled="!controls.canPan"
@@ -81,8 +97,13 @@ const directions = [
         v-tooltip="imagePreviewLabels[locale ?? 'en-US'].pan.label"
         :aria-label="imagePreviewLabels[locale ?? 'en-US'].pan.label"
         :icon="marIcon('pan')"
-        circle
-      />
+        :circle="!labeled"
+        :text="labeled"
+      >
+        <template v-if="labeled" #default>{{
+          imagePreviewLabels[locale ?? 'en-US'].pan.label
+        }}</template></MarButton
+      >
       <template #dropdown>
         <MarDropdownMenu :aria-label="imagePreviewLabels[locale ?? 'en-US'].pan.label">
           <MarDropdownItem

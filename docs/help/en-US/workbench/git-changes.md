@@ -1,6 +1,6 @@
 ---
 title: Git Changes and Diff
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # Git Changes and Diff
@@ -9,7 +9,9 @@ Open **Git Changes** in the side pane of a Workspace with a Git repository. To s
 
 Git Changes lists the root repository, initialized submodules, and linked worktrees in separate groups. Group headings show repository type, branch, and availability; linked worktrees also show their full Node-side path. Each group lists modified, added, deleted, renamed, and untracked files.
 
-Select a text file to open its working-tree Diff in a file tab. Ctrl-click (Command-click on macOS) the file to open the same content in a separate window, then use the previous/next controls and minimap to navigate changes.
+Select a text file to open its working-tree Diff in a file tab. Ctrl-click (Command-click on macOS) the file to open the same content in a separate window. The two line numbers show the old and new positions. Added lines have only a new number; deleted lines have only an old number.
+
+On desktop, use **More** to switch between files or changes when there is more than one. With focus in the Diff, press Left or Right to switch files and Up or Down to jump between changes.
 
 In supported browsers, right-click the Diff body or touch and hold if the browser sends a context menu request. The menu offers Copy, Select all, Quote, and Reload. Native selection stays available when the app cannot handle the request. Selecting text also shows a floating **Quote** button. The Diff toolbar also offers Reload. Diff is read-only, so Paste is unavailable.
 
@@ -17,7 +19,7 @@ Ctrl/Cmd-click a recognized code symbol or import path in a Working Tree Diff to
 
 Supported images, PDF, Office, and media formats open directly in file preview without an extra **Open file preview** step. Git Changes reads the corresponding worktree version; Git History reads the selected commit, never the current worktree. Unknown binary files and unsupported formats retain file information and fallback actions.
 
-On mobile, drag anywhere on the minimap to move through the file. The bottom-right action group uses two rows: file and change navigation above, then find, download, and close below.
+On mobile, drag anywhere on the minimap to move through the file. Use the bottom-right toolbar to switch files or changes. Open **More file actions** to find text, download the Diff, or open the source file.
 
 ## Check the scope before restoring files
 

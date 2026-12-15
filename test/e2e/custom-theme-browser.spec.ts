@@ -812,8 +812,15 @@ for (const scheme of ['Dark', 'Light']) {
               const background = getComputedStyle(probe).color;
               probe.style.color = `var(--mar-ui-control-color-${tone})`;
               const semanticColor = getComputedStyle(probe).color;
+              probe.style.color = `color-mix(in srgb, ${semanticColor} 70%, var(--mar-text-primary))`;
+              const hoverColor = getComputedStyle(probe).color;
               probe.remove();
-              return { color: getComputedStyle(element).color, background, semanticColor };
+              return {
+                color: getComputedStyle(element).color,
+                background,
+                semanticColor,
+                hoverColor
+              };
             }, type);
           await page.mouse.move(0, 0);
           const normal = await appearance(action);
@@ -822,7 +829,8 @@ for (const scheme of ['Dark', 'Light']) {
           expect(colorContrast(normal.color, normal.background)).toBeGreaterThanOrEqual(4.5);
           await action.hover();
           const hover = await appearance(action);
-          expect(hover.color).toBe(hover.semanticColor);
+          expect(resolvedColorToHex(hover.color)).not.toBe(resolvedColorToHex(normal.color));
+          expect(hover.color).toBe(normal.hoverColor);
           expect(colorContrast(hover.color, hover.background)).toBeGreaterThanOrEqual(4.5);
           expect(resolvedColorToHex(hover.color)).not.toBe(resolvedColorToHex(inactive.color));
           await expect(action.locator('svg')).toHaveCSS('color', hover.color);
@@ -2833,7 +2841,7 @@ for (const scheme of ['Light', 'Dark']) {
       await link.hover();
       await expect(link).toHaveCSS(
         'color',
-        scheme === 'Dark' ? 'rgb(240, 240, 240)' : 'rgb(18, 58, 120)'
+        scheme === 'Dark' ? 'rgb(176, 176, 176)' : 'rgb(12, 39, 79)'
       );
       await expect(link).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       const anchor = controls.getByRole('link', { name: 'Sample anchor', exact: true });
@@ -2876,7 +2884,7 @@ for (const scheme of ['Light', 'Dark']) {
       await expect(neutral).not.toHaveCSS('outline-style', 'none');
       await controls.screenshot({ path: testInfo.outputPath('action-hierarchy.png') });
       const management = page.getByRole('region', { name: 'Real management actions' });
-      const edit = management.locator('.prompt-actions .mar-ui-button').first();
+      const edit = management.getByRole('button', { name: 'Edit', exact: true });
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await page.mouse.move(0, 0);

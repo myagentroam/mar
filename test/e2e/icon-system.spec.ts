@@ -34,6 +34,11 @@ test('Resource navigation opens a context menu only on the blank surface', async
   await expect(sidebar.getByRole('menuitem', { name: /refresh workspaces/i })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(sidebar.getByRole('menu')).toBeHidden();
+  await expect(sidebar).toBeFocused();
+  await sidebar.click({ button: 'right', position: { x: 28, y: 145 } });
+  await expect(sidebar.getByRole('menuitem').first()).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('ArrowDown');
+  await expect(sidebar.locator('[role="menuitem"]:focus')).toHaveCSS('outline-style', 'solid');
 });
 
 for (const dpr of [1, 2, 3]) {

@@ -88,7 +88,7 @@ function handleClick(event: MouseEvent): void {
 }
 
 .mar-ui-button.mar-icon-action:is(
-    :focus-visible,
+    :focus-visible:not(:where([data-mar-pointer-return])),
     .is-active,
     [aria-expanded='true']:not(:where(.mar-icon-action--panel-toggle))
   ):not(:disabled, [aria-disabled='true']) {
@@ -240,7 +240,11 @@ function handleClick(event: MouseEvent): void {
     .mar-ui-button--ghost
   ) {
   --mar-ui-button-fg: var(--mar-ui-button-tone);
-  --mar-ui-button-hover-fg: var(--mar-ui-button-tone);
+  --mar-ui-button-hover-fg: color-mix(
+    in srgb,
+    var(--mar-ui-button-tone) 70%,
+    var(--mar-ui-text-primary)
+  );
   --mar-ui-button-bg: transparent;
   --mar-ui-button-hover-bg: transparent;
   --mar-ui-button-active-bg: transparent;

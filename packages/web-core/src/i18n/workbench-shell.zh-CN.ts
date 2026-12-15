@@ -179,7 +179,6 @@ export const workbenchShellZhCN = {
       emptySessionTasks: '此会话暂无自动化。',
       emptyHistory: '此范围暂无执行记录。',
       more: '加载更多',
-      moreSessions: '加载更多会话',
       partial: '{count} 个节点不可用，结果可能不完整。',
       offline: '离线',
       unsupported: '不支持定时',

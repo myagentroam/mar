@@ -227,9 +227,9 @@ export function automationClient(request: AutomationRequest) {
     },
     workspaces: (nodeId: string, signal: AbortSignal) =>
       request<{ workspaces: Workspace[] }>(`/api/workspaces${query({ nodeId })}`, { signal }),
-    sessions: (target: AutomationScope, signal: AbortSignal, cursor?: string) =>
+    sessions: (target: AutomationScope, signal: AbortSignal, cursor?: string, search?: string) =>
       request<{ sessions: Session[]; nextCursor: string | null }>(
-        `/api/agent-sessions${query({ ...scope(target), registeredOnly: true, sessionGroup: 'MAIN', limit: '50', cursor })}`,
+        `/api/agent-sessions${query({ ...scope(target), registeredOnly: true, sessionGroup: 'MAIN', limit: '50', cursor, query: search || undefined })}`,
         { signal }
       ),
     profiles: (target: AutomationScope, signal: AbortSignal) =>

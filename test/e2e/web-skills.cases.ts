@@ -189,6 +189,12 @@ test('Skill settings show the available internal catalog and remove Skill Center
   await expect(details.getByText('code-review', { exact: true })).toBeVisible();
   await expect(details).toContainText('Review changes before merge');
   await expect(details).toContainText('aaaaaaaa');
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
+  await expect(page.locator('main.console-shell')).not.toBeFocused();
+  await favorite.click();
+  await expect(details.getByText('code-review', { exact: true })).toBeVisible();
+  await expect(details.locator('[data-mar-dialog-panel]')).toHaveCSS('outline-style', 'none');
   await details.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(page.getByText(/Commit|收藏版本|运行时事实来源/)).toHaveCount(0);
 

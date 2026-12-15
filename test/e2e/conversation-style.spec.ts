@@ -2887,7 +2887,7 @@ test('uses the bright daylight palette with accessible interactive and text colo
     '--mar-input-border': daylight['--mar-border-default'],
     '--mar-control-focus': '#174e9e',
     '--mar-control-link-text': '#174e9e',
-    '--mar-control-link-hover': '#123a78'
+    '--mar-control-link-hover': '#0c274f'
   });
 
   for (const surface of [

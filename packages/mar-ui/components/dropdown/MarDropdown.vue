@@ -14,6 +14,7 @@ import {
   type StyleValue,
   type VNode
 } from 'vue';
+import { isPointerReturn, restoreSurfaceFocus } from '../popup/surface-focus.js';
 import { usePopup, type PopupAnchor, type PopupPlacement } from '../popup/use-popup.js';
 import {
   dropdownContext,
@@ -48,6 +49,7 @@ const renderRequested = shallowRef(false);
 let pendingOpen: symbol | undefined;
 let trigger: HTMLElement | undefined;
 let focusOrigin: HTMLElement | undefined;
+let pointerOpened = false;
 let announcedOpen = false;
 let tabLeavingMenu = false;
 const { open, show, close } = usePopup(() => {
@@ -65,8 +67,11 @@ const items = () => [
   ) ?? [])
 ];
 
-function focusItem(item?: HTMLButtonElement) {
+function focusItem(item?: HTMLButtonElement, pointer = false) {
   const menu = popup.value;
+  // Keep real focus for Enter. A navigation key can stay on the same (or only)
+  // item, so do not force focusVisible:false for the lifetime of its focus.
+  menu?.toggleAttribute('data-pointer-driven', pointer);
   (item ?? menu)?.focus({ preventScroll: true });
   // Only scroll the contents; the outer surface lets the arrow extend past its edge.
   const content = menu?.querySelector<HTMLElement>(':scope > .mar-ui-popup__content');
@@ -86,10 +91,21 @@ function canUse(element: HTMLElement) {
   );
 }
 
-function expand(anchor: PopupAnchor, origin?: HTMLElement, last = false, contextual = false) {
+function expand(
+  anchor: PopupAnchor,
+  origin?: HTMLElement,
+  {
+    last = false,
+    contextual = false,
+    pointer = false
+  }: { last?: boolean; contextual?: boolean; pointer?: boolean } = {}
+) {
   // Row context gestures do not pass through the button, so disabled gates the menu itself.
   if (props.disabled || (origin && !canUse(origin) && !props.virtualTriggering)) return;
-  if (!open.value || contextual) focusOrigin = origin;
+  if (!open.value || contextual) {
+    focusOrigin = origin;
+    pointerOpened = pointer;
+  }
   triggerId.value = props.virtualTriggering ? undefined : trigger?.id;
   const request = Symbol();
   pendingOpen = request;
@@ -127,7 +143,7 @@ function expand(anchor: PopupAnchor, origin?: HTMLElement, last = false, context
     } else if (menu.contains(menu.ownerDocument.activeElement)) return;
     const focusMenu = () => {
       if (open.value && popup.value === menu)
-        focusItem(props.initialFocus === 'menu' ? undefined : items().at(last ? -1 : 0));
+        focusItem(props.initialFocus === 'menu' ? undefined : items().at(last ? -1 : 0), pointer);
     };
     // A parent layer can release the menu's inert state in response to visible-change.
     if (menu.inert) return nextTick(focusMenu);
@@ -149,7 +165,7 @@ function dismiss(restore = false) {
     menu?.contains(menu.ownerDocument.activeElement) &&
     canUse(origin)
   )
-    origin.focus({ preventScroll: true });
+    restoreSurfaceFocus(origin, pointerOpened);
   close();
 }
 
@@ -162,7 +178,7 @@ function handleOpen() {
       ? active
       : undefined
     : trigger;
-  expand(anchor, origin);
+  expand(anchor, origin, { pointer: props.initialFocus === 'menu' });
 }
 
 function handleClose() {
@@ -172,13 +188,13 @@ function handleClose() {
 async function handleOpenAt(anchor: DropdownPoint | HTMLElement, origin?: HTMLElement) {
   if (typeof HTMLElement === 'undefined') return;
   if (anchor instanceof HTMLElement) {
-    await expand(anchor, origin ?? anchor, false, true);
+    await expand(anchor, origin ?? anchor, { contextual: true });
   } else {
     const rect = new DOMRect(anchor.clientX, anchor.clientY);
     const reference = origin
       ? { getBoundingClientRect: () => rect, contextElement: origin }
       : { getBoundingClientRect: () => rect };
-    await expand(reference, origin, false, true);
+    await expand(reference, origin, { contextual: true, pointer: true });
   }
 }
 
@@ -221,12 +237,12 @@ function setTrigger(value: Element | ComponentPublicInstance | null) {
 
 function onTriggerKey(event: KeyboardEvent) {
   const element = event.currentTarget as HTMLElement;
-  if (event.defaultPrevented || props.disabled || !canUse(element)) return;
+  if (event.defaultPrevented || event.isComposing || props.disabled || !canUse(element)) return;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const last = event.key === 'ArrowUp';
     if (open.value) focusItem(items().at(last ? -1 : 0));
-    else expand(element, element, last);
+    else expand(element, element, { last });
   } else if (
     props.trigger === 'contextmenu' &&
     (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
@@ -256,7 +272,7 @@ const Trigger = defineComponent(() => () => {
         if (event.defaultPrevented || (props.trigger !== 'click' && event.detail !== 0)) return;
         const element = event.currentTarget as HTMLElement;
         if (open.value || pendingOpen) dismiss(true);
-        else expand(element, element);
+        else expand(element, element, { pointer: event.detail > 0 || isPointerReturn(element) });
       },
       onContextmenu: (event: MouseEvent) => {
         const element = event.currentTarget as HTMLElement;
@@ -277,7 +293,13 @@ const Trigger = defineComponent(() => () => {
 });
 
 function onKey(event: KeyboardEvent) {
-  if (event.defaultPrevented || !open.value || !popup.value?.contains(event.target as Node)) return;
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    !open.value ||
+    !popup.value?.contains(event.target as Node)
+  )
+    return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();

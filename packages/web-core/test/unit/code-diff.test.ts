@@ -7,6 +7,31 @@ import {
 
 // @test-covers packages/code-editor/src/util/code-diff.ts
 
+test('navigation only counts changes present in the rendered text', () => {
+  const text = '@@ -1 +1 @@\n-old\n+new\n@@ -50 +50 @@\n-later\n+last';
+  const preview = projectCodeDiff({ text, afterText: 'new\nsecond', afterTruncated: true });
+  expect(preview.changeCount).toBe(1);
+  expect(projectCodeDiff({ text }).changeCount).toBe(2);
+  expect(
+    projectCodeDiff({ text: '@@ -1 +1 @@\n same\n@@ -5 +5 @@\n-a\n+b' }).unifiedLines.at(-1)
+      ?.diffIndex
+  ).toBe(0);
+});
+
+test('keeps both sides aligned across insertions, gaps and deletions', () => {
+  const model = projectCodeDiff({
+    text: '@@ -1 +1,2 @@\n a\n+b\n@@ -3,2 +4 @@\n-d\n e',
+    afterText: 'a\nb\nc\ne'
+  });
+  expect(model.workingTreeRows.map((row) => [row.oldLine, row.lineNumber])).toEqual([
+    [1, 1],
+    [undefined, 2],
+    [2, 3],
+    [3, null],
+    [4, 4]
+  ]);
+});
+
 test.each([
   ['@@ -1 +0,0 @@', 'second', ['removed', 'second'], 1],
   ['@@ -2 +1,0 @@', 'first\nthird', ['first', 'removed', 'third'], 2],

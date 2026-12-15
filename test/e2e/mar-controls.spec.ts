@@ -464,6 +464,19 @@ test('Dark Dropdown shows a distinct neutral highlight for pointer and keyboard'
   await menu.screenshot({ path: testInfo.outputPath('dropdown-dark-hover.png') });
   await page.mouse.move(0, 0);
   await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveCSS('outline-style', 'none');
+  await trigger.click();
+  const copy = menu.getByRole('menuitem', { name: 'Copy' });
+  await expect(copy).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+  await expect(copy).toBeFocused();
+  await expect(copy).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('ArrowDown');
+  await expect(rename).toBeFocused();
+  await expect(rename).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Escape');
   await trigger.press('ArrowUp');
   await expect(rename).toBeFocused();
   await expect(rename).toHaveCSS('background-color', hover);
@@ -770,6 +783,7 @@ test('MAR time Escape restores the time from before opening without emitting cha
   const value = page.getByLabel('Time value');
   const changes = page.getByLabel('Time changes');
 
+  await input.scrollIntoViewIfNeeded();
   await input.fill('10:15');
   await input.press('Enter');
   await expect(value).toHaveText('10:15');
@@ -788,6 +802,31 @@ test('MAR time Escape restores the time from before opening without emitting cha
   await expect(input).toHaveValue('10:15');
   await expect(value).toHaveText('10:15');
   await expect(changes).toHaveText('1');
+});
+
+test('Escape leaves the active range endpoint and time trigger ready for continued input', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}mar-controls.html`);
+  const end = page.locator('.mar-ui-date-picker').first().getByRole('textbox').last();
+  const calendar = page.getByRole('dialog', { name: 'Calendar' });
+  await end.click();
+  await expect(calendar).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(calendar).toBeHidden();
+  await expect(end).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(calendar.locator('[data-day]:focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(end).toBeFocused();
+  const time = page
+    .locator('.mar-ui-time-picker')
+    .getByRole('button', { name: 'Time', exact: true });
+  await time.focus();
+  await expect(page.getByRole('dialog', { name: 'Time' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(time).toBeFocused();
+  await expect(time).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('MAR date and time do not commit an IME confirmation key', async ({ page }) => {

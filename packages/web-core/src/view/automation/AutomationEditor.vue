@@ -101,9 +101,10 @@ const form = reactive({
   webhookEnabled: saved.value?.webhookEnabled ?? false,
   triggers: saved.value?.triggers.map((trigger) => triggerDraft(nextId++, trigger)) ?? []
 });
-const savedSessionTitle = computed(() =>
-  form.sessionId === saved.value?.sessionId ? editing?.sessionTitle : undefined
-);
+const sessionQuery = ref('');
+const selectedSessionTitle = ref(lockedSession?.title ?? editing?.sessionTitle);
+const sessionValue = (item: Session) => item.externalSessionId ?? item.id;
+const sessionLabel = (item: Session) => item.customTitle ?? item.runnerTitle ?? item.id;
 const dialog = ref<{ handleClose(): void }>();
 const taskForm = ref<FormInstance & { $el: HTMLElement }>();
 const timeForm = ref<FormInstance & { $el: HTMLElement }>();
@@ -113,7 +114,7 @@ const alive = ref(true);
 const pending = ref<string>();
 const error = ref<unknown>();
 const workspaceError = ref<unknown>();
-const targetError = ref<unknown>();
+const sessionLoadFailed = ref(false);
 const previewError = ref<unknown>();
 const workspaces = ref<Workspace[]>([]);
 const sessions = ref<Session[]>([]);
@@ -274,6 +275,7 @@ function chooseNode(): void {
 function clearTarget(): void {
   form.targetKind = '';
   form.sessionId = '';
+  selectedSessionTitle.value = undefined;
   form.runner = '';
   clearModel();
 }
@@ -308,37 +310,72 @@ watch(
 );
 
 watch(
-  () => [form.nodeId, form.workspaceId, targetReady.value] as const,
+  () =>
+    [
+      form.nodeId,
+      form.workspaceId,
+      form.targetKind,
+      targetReady.value,
+      sessionQuery.value
+    ] as const,
   (_, __, onCleanup) => {
     sessionRead = undefined;
     sessions.value = [];
     sessionCursor.value = null;
     loadingTargets.value = false;
-    targetError.value = undefined;
-    if (lockedScope || !targetReady.value) return;
+    sessionLoadFailed.value = false;
+    if (lockedScope || !targetReady.value || form.targetKind !== 'existing') return;
     const read = new AbortController();
     sessionRead = read;
-    onCleanup(() => read.abort());
-    void loadSessions();
+    loadingTargets.value = true;
+    const delay = sessionQuery.value ? setTimeout(() => void loadSessions(), 200) : undefined;
+    onCleanup(() => {
+      clearTimeout(delay);
+      read.abort();
+    });
+    if (delay === undefined) void loadSessions();
   },
   { immediate: true }
 );
-async function loadSessions(cursor?: string) {
+async function loadSessions() {
   const read = sessionRead;
-  if (!read || loadingTargets.value) return;
+  if (!read) return;
+  const cursor = sessionCursor.value ?? undefined;
   loadingTargets.value = true;
-  targetError.value = undefined;
+  sessionLoadFailed.value = false;
   try {
-    const result = await props.client.sessions(selection.value, read.signal, cursor);
+    const result = await props.client.sessions(
+      selection.value,
+      read.signal,
+      cursor,
+      sessionQuery.value
+    );
     if (read.signal.aborted) return;
-    sessions.value = [...(cursor ? sessions.value : []), ...result.sessions];
+    if (cursor && cursor === result.nextCursor) throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+    const byValue = new Map(sessions.value.map((item) => [sessionValue(item), item]));
+    for (const item of result.sessions) byValue.set(sessionValue(item), item);
+    sessions.value = [...byValue.values()];
     sessionCursor.value = result.nextCursor;
-  } catch (failure) {
-    if (!read.signal.aborted) targetError.value = failure;
+  } catch {
+    if (!read.signal.aborted) sessionLoadFailed.value = true;
   } finally {
     if (!read.signal.aborted) loadingTargets.value = false;
   }
 }
+// A bound session can be outside the first page or absent from a search result.
+watch(
+  () => sessions.value.find((item) => sessionValue(item) === form.sessionId),
+  (item) => {
+    if (item) selectedSessionTitle.value = sessionLabel(item);
+  },
+  { flush: 'sync' }
+);
+watch(
+  () => form.targetKind,
+  () => {
+    sessionQuery.value = '';
+  }
+);
 const profileError = ref<unknown>();
 const loadingProfiles = ref(false);
 watch(
@@ -600,7 +637,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           :aria-label="msg('taskTab')"
           @submit.prevent="submit()"
         >
-          <div class="fields">
+          <div class="fields mar-ui-form-grid">
             <MarFormItem :label="msg('node')" prop="nodeId">
               <MarSelect
                 v-model="form.nodeId"
@@ -644,7 +681,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
               }}</small>
             </MarFormItem>
           </div>
-          <div :class="{ fields: form.targetKind === 'existing' }">
+          <div :class="{ 'fields mar-ui-form-grid': form.targetKind === 'existing' }">
             <MarFormItem :label="msg('target')" prop="targetKind">
               <MarSelect
                 v-model="form.targetKind"
@@ -670,33 +707,32 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
                 :placeholder="msg('chooseSession')"
                 :filterable="!lockedScope"
                 :disabled="!!lockedScope || undefined"
-                :loading="loadingTargets"
+                remote
+                maxlength="160"
+                :loading="loadingTargets && !sessionCursor"
+                :loading-more="loadingTargets && !!sessionCursor"
+                :has-more="!!sessionCursor"
+                :retry-label="sessionLoadFailed ? $t('common.loadFailedRetry') : undefined"
+                @search="sessionQuery = $event.trim()"
+                @load-more="loadSessions"
+                @retry="loadSessions"
               >
                 <MarOption
                   v-if="
+                    !sessionQuery &&
                     form.sessionId &&
-                    !sessions.some((item) => (item.externalSessionId ?? item.id) === form.sessionId)
+                    !sessions.some((item) => sessionValue(item) === form.sessionId)
                   "
-                  :label="lockedSession?.title ?? savedSessionTitle ?? form.sessionId"
+                  :label="selectedSessionTitle ?? form.sessionId"
                   :value="form.sessionId"
                 />
                 <MarOption
                   v-for="item in sessions"
                   :key="item.id"
-                  :label="item.customTitle ?? item.runnerTitle ?? item.id"
-                  :value="item.externalSessionId ?? item.id"
+                  :label="sessionLabel(item)"
+                  :value="sessionValue(item)"
                 />
               </MarSelect>
-              <MarButton
-                v-if="sessionCursor"
-                link
-                :disabled="loadingTargets"
-                @click="loadSessions(sessionCursor)"
-                >{{ msg('moreSessions') }}</MarButton
-              >
-              <small v-if="targetError" role="alert">{{
-                errorSummary(targetError, msg('loadFailed'))
-              }}</small>
             </MarFormItem>
           </div>
           <div v-if="form.targetKind === 'newSession'" class="wrapping-fields">
@@ -778,7 +814,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
               :rows="5"
               maxlength="20000"
           /></MarFormItem>
-          <div class="fields toggles">
+          <div class="fields mar-ui-form-grid toggles">
             <MarFormItem :label="msg('enabled')"><MarSwitch v-model="form.enabled" /></MarFormItem>
             <MarFormItem :label="msg('terminalNotifications')">
               <MarSwitch v-model="form.notifyOnTerminal" :aria-describedby="notificationHintId" />
@@ -1078,7 +1114,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  column-gap: 0.75rem;
 }
 .wrapping-fields {
   display: flex;

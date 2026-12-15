@@ -18,9 +18,15 @@ const username = ref('');
 const password = ref('');
 const { t } = useI18n();
 
-function submit(): void {
+function submit(event: SubmitEvent): void {
   if (props.loading) return;
-  emit('login', { username: username.value, password: password.value });
+  // Autofill can change the native fields without firing v-model input events.
+  const fields = (event.currentTarget as HTMLFormElement).elements;
+  const user = fields.namedItem('username') as HTMLInputElement;
+  const secret = fields.namedItem('password') as HTMLInputElement;
+  username.value = user.value;
+  emit('login', { username: user.value, password: secret.value });
+  secret.value = '';
   password.value = '';
 }
 </script>
@@ -32,11 +38,18 @@ function submit(): void {
     :summary="t('auth.summary')"
     :logo-url="logoUrl"
   >
-    <form class="auth-form mar-ui-form" @submit.prevent="submit">
-      <label>{{ t('auth.username') }}<MarInput v-model="username" autocomplete="username" /></label>
+    <form method="post" class="auth-form mar-ui-form" @submit.prevent="submit">
+      <label
+        >{{ t('auth.username')
+        }}<MarInput v-model="username" name="username" autocomplete="username"
+      /></label>
       <label
         >{{ t('auth.password')
-        }}<MarInput v-model="password" type="password" autocomplete="current-password"
+        }}<MarInput
+          v-model="password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
       /></label>
       <MarButton type="primary" native-type="submit" :loading="loading">
         {{ t('auth.login') }}

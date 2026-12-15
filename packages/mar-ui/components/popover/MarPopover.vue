@@ -8,6 +8,7 @@ import {
   watch,
   type CSSProperties
 } from 'vue';
+import { hasPointerFocus, restoreSurfaceFocus } from '../popup/surface-focus.js';
 import { usePopup, type PopupAnchor, type PopupPlacement } from '../popup/use-popup.js';
 import '../popup/surface.css';
 
@@ -40,6 +41,7 @@ const trigger = computed(
 let timer: ReturnType<typeof setTimeout> | undefined;
 let syncing = false;
 let restoringFocus = false;
+let quietReturn = false;
 const retained = ref(false);
 let generation = 0;
 
@@ -62,6 +64,11 @@ function setVisible(open: boolean) {
 }
 function cancelTimer() {
   clearTimeout(timer);
+}
+function onSurfaceFocus(event: FocusEvent) {
+  cancelTimer();
+  // Once navigation reaches a visible control, preserve that focus on return.
+  if (event.target instanceof HTMLElement && !hasPointerFocus(event.target)) quietReturn = false;
 }
 function hide() {
   setVisible(false);
@@ -94,10 +101,11 @@ function onEscape(event: KeyboardEvent) {
   if (!reference.value || !(anchor instanceof HTMLElement)) return;
   event.preventDefault();
   event.stopPropagation();
-  if (surface.value?.contains(anchor.ownerDocument.activeElement)) {
+  const active = anchor.ownerDocument.activeElement;
+  if (active === anchor || surface.value?.contains(active)) {
     // Dismissal may return focus, but that focus must not open the same panel again.
     restoringFocus = true;
-    anchor.focus({ preventScroll: true });
+    restoreSurfaceFocus(anchor, quietReturn);
     restoringFocus = false;
   }
   hide();
@@ -127,6 +135,7 @@ watch(
   [displayed, trigger, surface, () => props.placement],
   ([open, anchor, element, placement], [wasOpen]) => {
     if (open && element && anchor) {
+      if (!wasOpen) quietReturn = anchor instanceof HTMLElement && hasPointerFocus(anchor);
       ++generation;
       retained.value = true;
       popup.show(
@@ -179,7 +188,7 @@ defineExpose({ hide });
       },
       popperStyle
     ]"
-    @focusin="cancelTimer"
+    @focusin="onSurfaceFocus"
     @focusout="schedule(false, 'focus')"
     @mouseenter="cancelTimer"
     @mouseleave="schedule(false, 'hover')"

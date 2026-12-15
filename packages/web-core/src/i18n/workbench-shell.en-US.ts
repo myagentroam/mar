@@ -185,7 +185,6 @@ export const workbenchShellEnUS = {
       emptySessionTasks: 'No automations for this session.',
       emptyHistory: 'No execution records in this scope.',
       more: 'Load more',
-      moreSessions: 'Load more sessions',
       partial: 'Some results may be missing. Unavailable nodes: {count}.',
       offline: 'Offline',
       unsupported: 'Scheduling unavailable',

@@ -11,6 +11,73 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('patch gutters show real coordinates without polluting copied text', async ({ page }) => {
+  await page.goto(`${fixture.url}file-editor-layout.html?diff=HISTORY&diff-code&shortcuts`);
+  const patch = page.locator('.unified-history-diff');
+  await expect(patch).toHaveCSS('font-size', '13px');
+  const rows = patch.locator('code > span');
+  const coords = await rows.evaluateAll((items) =>
+    items.map((item) => [item.getAttribute('data-old-line'), item.getAttribute('data-new-line')])
+  );
+  expect(coords.slice(3, 10)).toEqual([
+    [null, null],
+    ['1', '1'],
+    ['2', '2'],
+    ['3', null],
+    [null, '3'],
+    [null, '4'],
+    ['4', '5']
+  ]);
+  await patch.click();
+  await page.getByRole('button', { name: 'Select preview content' }).click();
+  expect((await page.evaluate(() => getSelection()?.toString()))?.trimEnd()).toBe(
+    (await rows.allTextContents()).join('\n').trimEnd()
+  );
+  await expect(page.locator('.diff-preview-toolbar [data-mar-icon^="chevron-"]')).toHaveCount(0);
+});
+
+test('patch menu navigation returns arrow keys to the diff body', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 400 });
+  await page.goto(
+    `${fixture.url}file-editor-layout.html?diff=HISTORY&diff-code&shortcuts&multi-hunk`
+  );
+  const toolbar = page.locator('.diff-preview-toolbar');
+  const more = toolbar.getByRole('button', { name: 'More file actions' });
+  const menu = toolbar.getByRole('menu');
+  await more.click();
+  await page.keyboard.press('ArrowDown');
+  await expect(toolbar).toContainText('Changes 1 / 2');
+  await menu.getByRole('menuitem', { name: 'Next change' }).click();
+  await expect(menu).toBeHidden();
+  await expect(toolbar).toContainText('Changes 2 / 2');
+  await expect(page.getByText('+updated', { exact: true })).toBeInViewport();
+  await page.keyboard.press('ArrowUp');
+  await expect(toolbar).toContainText('Changes 1 / 2');
+  await expect(menu).toBeHidden();
+});
+
+test('Markdown download moves into More at narrow widths and settings returns focus', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 768, height: 720 });
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&source&draft=1`);
+  const tools = page.locator('.file-preview-desktop-actions');
+  const more = tools.getByRole('button', { name: 'More file actions' });
+  await more.click();
+  await expect(tools.getByRole('menuitem', { name: 'Download file' })).toBeVisible();
+  await tools.getByRole('menuitem', { name: 'Markdown Preview Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Markdown Preview Settings' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(more).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(tools.getByRole('button', { name: 'Download file' })).toBeVisible();
+  await more.click();
+  await expect(tools.getByRole('menuitem', { name: 'Markdown Preview Settings' })).toBeVisible();
+  await expect(tools.getByRole('menuitem', { name: 'Download file' })).toHaveCount(0);
+});
+
 test('standalone Git Diff loads its shared preview actions', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
@@ -715,14 +782,18 @@ for (const theme of ['light', 'dark']) {
             name: mode.startsWith('text')
               ? 'Find in file'
               : mode.startsWith('diff')
-                ? 'Previous change'
+                ? mobile
+                  ? 'Previous change'
+                  : 'Reload'
                 : mobile
                   ? 'Zoom in'
                   : 'Download file',
             exact: true
           });
           await expect(find).toBeVisible();
-          await expect(toolbar.locator('[data-mar-icon="more"]')).toHaveCount(mobile ? 1 : 0);
+          await expect(toolbar.locator('[data-mar-icon="more"]')).toHaveCount(
+            mobile || mode.startsWith('diff') ? 1 : 0
+          );
           const header = page.locator('.workspace-file-page-frame-header');
           const frameContent = page.locator('.workspace-file-page-frame-content');
           for (const side of ['top', 'right', 'bottom', 'left']) {
@@ -791,7 +862,7 @@ for (const theme of ['light', 'dark']) {
             const css = getComputedStyle(element);
             return { color: css.color, background: css.backgroundColor, border: css.borderColor };
           });
-          const tokens = await find.evaluate((element) => {
+          const tokens = await find.evaluate((element, mobile) => {
             const probe = document.createElement('span');
             element.append(probe);
             const color = (token: string) => {
@@ -799,27 +870,31 @@ for (const theme of ['light', 'dark']) {
               return getComputedStyle(probe).color;
             };
             const result = {
-              background: color('--mar-bg-panel'),
-              floatingButtonBackground: 'rgba(0, 0, 0, 0)',
-              border: color('--mar-border-default'),
-              hoverBackground: color('--mar-fill-row-hover'),
+              background: 'rgba(0, 0, 0, 0)',
+
+              border: 'rgba(0, 0, 0, 0)',
+              hoverBackground: color('--mar-action-hover-overlay'),
               iconHoverBackground: color('--mar-action-hover-overlay'),
-              hoverBorder: color('--mar-border-medium'),
+              hoverBorder: 'rgba(0, 0, 0, 0)',
               hoverText: color('--mar-text-primary'),
-              pressedBackground: color('--mar-fill-selection'),
+              pressedBackground: mobile
+                ? color('--mar-fill-selection')
+                : color('--mar-action-hover-overlay'),
               focus: color('--mar-control-focus'),
-              disabledBorder: color('--mar-border-subtle')
+              disabledBorder: 'rgba(0, 0, 0, 0)'
             };
             probe.remove();
             return result;
-          });
+          }, mobile);
           for (const button of await toolbar.locator('.mar-ui-button:visible').all()) {
-            await expect(button).toHaveCSS(
-              'background-color',
-              mobile ? tokens.floatingButtonBackground : tokens.background
-            );
-            if (mobile) await expect(button).toHaveCSS('border-width', '0px');
-            else
+            await expect(button).toHaveCSS('background-color', tokens.background);
+            await expect(button).toHaveCSS('border-width', '0px');
+            if (!mobile) {
+              await expect(button).toHaveText(/\S/);
+              await expect(button).toHaveCSS('height', '30px');
+              await expect(button).toHaveCSS('font-size', '13px');
+            }
+            if (!mobile)
               await expect(button).toHaveCSS(
                 'border-color',
                 (await button.isDisabled()) ? tokens.disabledBorder : tokens.border
@@ -833,7 +908,7 @@ for (const theme of ['light', 'dark']) {
             }
           }
           if (mode.startsWith('text')) {
-            const idleBackground = mobile ? tokens.floatingButtonBackground : tokens.background;
+            const idleBackground = tokens.background;
             await toolbar.getByRole('button', { name: 'Edit file', exact: true }).click();
             const save = toolbar.getByRole('button', { name: 'Save', exact: true });
             await expect(save).toBeEnabled();
@@ -1096,8 +1171,8 @@ test('Unified Diff keeps only its responsive content inset without an outer fram
           : 0.5 * parseFloat(getComputedStyle(document.documentElement).fontSize)
       );
       for (const inset of bounds) expect(Math.abs(inset - expectedInset)).toBeLessThan(1);
-      await expect(diff.getByText('+new', { exact: true })).toHaveClass('is-added');
-      await expect(diff.getByText('-old', { exact: true })).toHaveClass('is-deleted');
+      await expect(diff.getByText('+new', { exact: true })).toHaveClass('is-added is-active');
+      await expect(diff.getByText('-old', { exact: true })).toHaveClass('is-deleted is-active');
       await page.screenshot({ path: testInfo.outputPath(`diff-${source}-${width}.png`) });
     }
   }

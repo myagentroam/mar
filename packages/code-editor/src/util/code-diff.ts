@@ -31,8 +31,27 @@ export interface CodeDiffInput {
 /** Project unified text and optional full new text into one model for painting and selection. */
 export function projectCodeDiff({ text = '', afterText, afterTruncated }: CodeDiffInput) {
   const afterLines = afterText === undefined ? [] : textLines(afterText);
-  const unifiedLines = unifiedDiffLines(text);
-  const hunks = parseDiffHunks(unifiedLines);
+  let maxLine = afterLines.length;
+  let patchCount = 0;
+  let hunkIndex: number | undefined;
+  const unifiedLines = unifiedDiffLines(text).map((line) => {
+    if (line.hunk) hunkIndex = undefined;
+    maxLine = Math.max(maxLine, line.newLine ?? 0, line.oldLine ?? 0);
+    const changed = (line.oldLine === undefined) !== (line.newLine === undefined);
+    if (changed && hunkIndex === undefined) hunkIndex = patchCount++;
+    return { ...line, diffIndex: changed ? hunkIndex : undefined };
+  });
+  // A patch can extend beyond the loaded worktree. Only number navigation
+  // targets with a rendered row, including a deletion at the end of a file.
+  const endOfFile = afterLines.length + 1;
+  const hunks =
+    afterText === undefined
+      ? []
+      : parseDiffHunks(unifiedLines).filter(
+          (hunk) =>
+            hunk.addedLines.some((line) => line <= afterLines.length) ||
+            hunk.deletedLines.some((line) => line.insertBefore <= endOfFile)
+        );
   const deletedBefore = new Map<number, DiffRow[]>();
   const addedAt = new Map<number, number>();
   hunks.forEach((hunk, diffIndex) => {
@@ -50,24 +69,33 @@ export function projectCodeDiff({ text = '', afterText, afterTruncated }: CodeDi
     }
   });
   const rows: DiffRow[] = [];
+  // Unchanged lines between hunks advance both sides. Insertions advance only
+  // the new side; removed rows have already consumed their old coordinates.
+  let oldLine = 1;
   afterLines.forEach((text, index) => {
     const lineNumber = index + 1;
-    rows.push(...(deletedBefore.get(lineNumber) ?? []));
+    const removed = deletedBefore.get(lineNumber);
+    if (removed) {
+      rows.push(...removed);
+      oldLine += removed.length;
+    }
     const diffIndex = addedAt.get(lineNumber);
     rows.push({
       kind: diffIndex === undefined ? 'context' : 'added',
       lineNumber,
+      ...(diffIndex === undefined && hunks.length ? { oldLine: oldLine++ } : {}),
       text,
       diffIndex
     });
   });
-  rows.push(...(deletedBefore.get(afterLines.length + 1) ?? []));
+  rows.push(...(deletedBefore.get(endOfFile) ?? []));
   return {
     hasFullText: afterText !== undefined,
     hasUnifiedText: text.length > 0,
     afterLines,
     afterTruncated: afterTruncated === true,
-    changeCount: hunks.length,
+    lineDigits: String(Math.max(oldLine - 1, maxLine)).length,
+    changeCount: afterText === undefined ? patchCount : hunks.length,
     workingTreeRows: rows,
     unifiedLines,
     unifiedLineKinds: historyDiffLineKindsFor(unifiedLines)

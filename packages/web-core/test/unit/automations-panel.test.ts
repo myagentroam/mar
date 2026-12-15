@@ -722,6 +722,53 @@ describe('Automations workbench', () => {
     }
   });
 
+  it('restarts session search without the old cursor and ignores late pages', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const late = deferred<unknown>();
+    const queries: URLSearchParams[] = [];
+    const request = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/agent-sessions?')) {
+        const params = new URL(path, 'https://test.invalid').searchParams;
+        queries.push(params);
+        if (params.has('cursor')) return late.promise;
+        return { sessions: [{ id: params.get('query') ?? 'first' }], nextCursor: 'next' };
+      }
+      if (path.includes('/same-id?'))
+        return { task: { ...task, triggers: [] }, mine: true, proposals: [] };
+      return taskPage([task]);
+    });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      await trigger(button(view, task.name), 'onClick');
+      const picker = () =>
+        view.findAll('MarSelect').find((item) => item.props.modelValue === 'session')!;
+      const page = trigger(picker(), 'onLoadMore');
+      await trigger(picker(), 'onSearch', 'release');
+      await trigger(picker(), 'onSearch', 'release & QA');
+      await vi.runOnlyPendingTimersAsync();
+      late.resolve({ sessions: [{ id: 'stale' }], nextCursor: null });
+      await page;
+      expect(queries.map((params) => [params.get('cursor'), params.get('query')])).toEqual([
+        [null, null],
+        ['next', null],
+        [null, 'release & QA']
+      ]);
+      expect(Object.fromEntries(queries[2]!)).toMatchObject({
+        ...scope,
+        registeredOnly: 'true',
+        sessionGroup: 'MAIN'
+      });
+      const options = view.findAll('MarOption').map((option) => option.props.value);
+      expect(options).toContain('release & QA');
+      expect(options).not.toContain('stale');
+      expect(picker().props.modelValue).toBe('session');
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { sessionId: 'session', label: 'Build checks' },
     { sessionId: 'replacement', label: 'replacement' }

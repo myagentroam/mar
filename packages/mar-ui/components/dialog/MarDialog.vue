@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue';
 import { useMarUiLocale } from '../../locale/index.js';
 import { MarButton } from '../button/index.js';
-import { closeModal, openModal } from './modal-layer.js';
+import { hasPointerFocus, restoreSurfaceFocus } from '../popup/surface-focus.js';
+import { closeModal, getActiveMarDialog, openModal } from './modal-layer.js';
 
 /** Owns one modal surface. The caller owns the flow, its guard and its business state. */
 defineOptions({ inheritAttrs: false });
@@ -32,7 +33,7 @@ const emit = defineEmits<{
   close: [];
   closed: [];
   opened: [];
-  focus: [];
+  focus: [options: FocusOptions];
   'close-auto-focus': [];
 }>();
 defineSlots<{
@@ -74,21 +75,13 @@ function restoreFocus(owner: HTMLDialogElement) {
   void nextTick(() => {
     const doc = owner.ownerDocument;
     const active = doc.activeElement;
-    if (active !== doc.body && active !== target && !owner.contains(active)) return;
-    if (target?.isConnected) {
-      target.focus({ preventScroll: true, ...(quiet ? { focusVisible: false } : {}) });
-      if (doc.activeElement === target) return;
-    }
+    if (active !== doc.body && !owner.contains(active)) return;
+    if (target?.isConnected) restoreSurfaceFocus(target, quiet);
     if (doc.activeElement !== doc.body) return;
-    // Older modals can still match :modal but are inert under the current layer.
-    for (const candidate of Array.from(doc.querySelectorAll('dialog:modal')).reverse()) {
-      const fallback = candidate.querySelector<HTMLElement>(':scope > [data-mar-dialog-panel]');
-      fallback?.focus({ preventScroll: true });
-      if (doc.activeElement !== doc.body) return;
-    }
-    const fallback = doc.querySelector<HTMLElement>('main');
-    if (fallback && !fallback.hasAttribute('tabindex')) fallback.setAttribute('tabindex', '-1');
-    fallback?.focus({ preventScroll: true });
+    // A row click may have no focusable invoker. Only a remaining modal needs a fallback.
+    getActiveMarDialog(doc)
+      ?.querySelector<HTMLElement>(':scope > [data-mar-dialog-panel]')
+      ?.focus({ preventScroll: true });
   });
 }
 
@@ -100,7 +93,9 @@ async function finish(fromUser: boolean, alreadyClosed = false) {
   const epoch = ++motion;
   leaving.value = true;
   // A focused action can still receive Enter before the browser applies inert.
-  if (owner.open && panel.value?.contains(owner.ownerDocument.activeElement))
+  // The reading panel itself cannot activate anything and needs no focus transfer.
+  const active = owner.ownerDocument.activeElement;
+  if (owner.open && active !== panel.value && panel.value?.contains(active))
     owner.focus({ preventScroll: true });
   emit('close');
   await nextTick();
@@ -214,14 +209,14 @@ watch(
     const active = owner.ownerDocument.activeElement;
     invoker =
       active instanceof HTMLElement && active !== owner.ownerDocument.body ? active : undefined;
-    pointerFocus = invoker !== undefined && !invoker.matches(':focus-visible');
+    pointerFocus = !!invoker && hasPointerFocus(invoker);
     const content = panel.value;
     // The panel is the default focus target, not a replacement for a field's autofocus.
     if (content) content.toggleAttribute('autofocus', !content.querySelector('[autofocus]'));
     // The native dialog would otherwise focus the invoker before the owner's close hook runs.
     invoker?.blur();
     openModal(owner);
-    emit('focus');
+    emit('focus', { preventScroll: true, ...(pointerFocus ? { focusVisible: false } : {}) });
     void nextTick(() =>
       afterMotion(owner, () => {
         if (owner.open && !leaving.value && !disposed) emit('opened');
@@ -374,6 +369,10 @@ defineExpose({
   background: var(--mar-ui-dialog-surface, var(--mar-ui-bg-panel));
   color: var(--mar-ui-text-primary);
   box-shadow: var(--mar-ui-dialog-shadow, var(--mar-ui-overlay-shadow));
+}
+/* The panel is a reading start, not an action. Tab still highlights the actual controls. */
+.mar-ui-dialog:focus {
+  outline-style: none;
 }
 .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
