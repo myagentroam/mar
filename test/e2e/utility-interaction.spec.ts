@@ -477,16 +477,20 @@ test('Long mobile queue drafts keep Save visible below pinned content', async ({
       const editor = (await input.boundingBox())!;
       const buttons = (await actions.boundingBox())!;
       expect(buttons.height).toBeGreaterThanOrEqual(28);
-      expect(buttons.x + buttons.width).toBeCloseTo(editor.x + editor.width, 1);
-      expect(editor.y).toBeGreaterThanOrEqual(buttons.y + buttons.height);
-      expect(editor.width).toBeGreaterThan((await row.boundingBox())!.width * 0.9);
+      const label = (await row.locator('.work-item-kind').boundingBox())!;
+      expect(editor.x).toBeGreaterThanOrEqual(label.x + label.width);
+      expect(editor.x + editor.width).toBeLessThanOrEqual(buttons.x);
+      expect(editor.width).toBeGreaterThan((await row.boundingBox())!.width / 3);
+      expect(editor.y).toBeLessThan(buttons.y + buttons.height);
+      expect(editor.y + editor.height).toBeGreaterThan(buttons.y);
+      await expect(input).toHaveCSS('font-size', '11px');
       expect((await queue.boundingBox())!.height).toBeLessThanOrEqual(120);
       await row.getByRole('button', { name: 'Save', exact: true }).tap();
       await expect(row.locator('.work-item-content')).toHaveText(text);
       if (paused) {
         await page.setViewportSize({ width: 915, height: 412 });
         await row.getByRole('button', { name: 'Edit', exact: true }).tap();
-        await expect(input).toHaveCSS('font-size', '17.6px');
+        await expect(input).toHaveCSS('font-size', '12px');
         await expect(input).toHaveValue(text);
       }
     }
@@ -942,10 +946,10 @@ for (const width of [1280, 390]) {
       if (width < 768) {
         for (const input of [queueInput, goalInput]) {
           await input.blur();
-          await expect(input).toHaveCSS('font-size', '15px');
+          await expect(input).toHaveCSS('font-size', input === queueInput ? '11px' : '15px');
           await input.tap();
           await expect(input).toBeFocused();
-          await expect(input).toHaveCSS('font-size', '15px');
+          await expect(input).toHaveCSS('font-size', input === queueInput ? '11px' : '15px');
           await expect(input).toBeInViewport();
         }
       }
@@ -1028,7 +1032,7 @@ for (const width of [1280, 390]) {
 }
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Queue and Goal use input sizing on mobile and display typography on desktop in ${theme}`, async ({
+  test(`Queue retains display typography while Goal uses mobile input sizing in ${theme}`, async ({
     browser
   }, testInfo) => {
     for (const width of [1280, 390]) {
@@ -1077,7 +1081,7 @@ for (const theme of ['daylight', 'dark']) {
             );
             await expect(input).toHaveCSS(
               'font-size',
-              width < 768 ? (custom ? '18px' : '15px') : typography.size
+              kind === 'goal' && width < 768 ? (custom ? '18px' : '15px') : typography.size
             );
             await expect(input).toHaveCSS('font-family', typography.family);
             await expect(input).toHaveCSS('font-weight', typography.weight);

@@ -18,7 +18,8 @@ import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkbenchSurface from './WorkbenchSurface.vue';
 import { useI18n } from 'vue-i18n';
 
-import { computed, ref } from 'vue';
+import { computed, ref, watchEffect } from 'vue';
+import { observeWorkbenchViewport } from '../../service/workbench-viewport.js';
 import NodeDetailsDialogs from '../settings/NodeDetailsDialogs.vue';
 import type { NodeDetailsData, WorkspaceDetailsData } from '../../model/node-details.js';
 import type { NodeSummary, Workspace } from '../../model/workbench.js';
@@ -28,6 +29,18 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ openWorkspaceDetails: [nodeId: string, workspace: Workspace] }>();
 const { t } = useI18n();
+const shell = ref<HTMLElement>();
+const gated = computed(
+  () =>
+    !props.page.identity.adminLoaded ||
+    !props.page.identity.admin.authenticated ||
+    props.page.identity.locked
+);
+watchEffect((cleanup) => {
+  if (shell.value && !gated.value && props.page.layout.mobileViewport) {
+    cleanup(observeWorkbenchViewport(shell.value));
+  }
+});
 const panelStyle = computed(() => {
   const sidebar = props.page.layout.panelWidths.sidebar;
   const inspector = props.page.layout.panelWidths.compact;
@@ -86,12 +99,10 @@ function closeStandaloneFileWindow(): void {
 </script>
 <template>
   <main
+    ref="shell"
     class="console-shell"
     :style="panelStyle"
-    :class="{
-      'console-shell--gate':
-        !page.identity.adminLoaded || !page.identity.admin.authenticated || page.identity.locked
-    }"
+    :class="{ 'console-shell--gate': gated }"
   >
     <div
       v-if="!page.identity.adminLoaded"
@@ -393,6 +404,9 @@ function closeStandaloneFileWindow(): void {
 
 @media (max-width: 767px) {
   .console-shell:not(.console-shell--gate) {
+    --mar-safe-top: env(safe-area-inset-top, 0px);
+    --mar-shell-top: calc(var(--mar-safe-top) + var(--mar-viewport-offset, 0px));
+    --mar-sidebar-header-height: calc(var(--mar-mobile-header-height) + var(--mar-shell-top));
     position: relative;
     display: flex;
     flex-direction: column;

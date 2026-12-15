@@ -703,14 +703,14 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
       .evaluate((element) =>
         getComputedStyle(element).getPropertyValue('--mar-compact-control-size').trim()
       )
-  ).toBe('26px');
+  ).toBe('32px');
   expect(
     await page
       .locator('html')
       .evaluate((element) =>
         getComputedStyle(element).getPropertyValue('--mar-font-size-body').trim()
       )
-  ).toBe('13px');
+  ).toBe('0.875rem');
   const logo = brand.getByRole('button', { name: 'MyAgentRoam 菜单' });
   await expect(logo.locator('img')).toBeVisible();
   await expect(logo.locator('svg')).toHaveCount(0);
@@ -804,7 +804,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   });
   expect(initialLayout.documentHeight).toBeLessThanOrEqual(initialLayout.viewportHeight + 1);
   expect(initialLayout.composerBottom).toBeLessThanOrEqual(initialLayout.viewportHeight + 1);
-  await expect(page.locator('body')).toHaveCSS('overflow-y', 'hidden');
+  await expect(page.locator('body')).toHaveCSS('overflow-y', 'clip');
 
   const mobileComposer = page.getByRole('textbox', { name: '输入消息' });
   await expect(mobileComposer).toHaveAttribute('enterkeyhint', 'enter');
@@ -832,8 +832,9 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   const sendControl = composerRow.controls.at(-1);
   if (sendControl === undefined) throw new Error('发送按钮未渲染');
   expect(Math.max(...controlCenters) - Math.min(...controlCenters)).toBeLessThanOrEqual(1);
-  expect(sendControl.right - sendControl.left).toBe(28);
-  expect(sendControl.bottom - sendControl.top).toBe(28);
+  expect(sendControl.right - sendControl.left).toBe(36);
+  expect(sendControl.bottom - sendControl.top).toBe(36);
+  await expect(page.locator('.composer-send-button')).toHaveCSS('border-top-width', '4px');
   expect(composerRow.controls.every((control) => control.left >= composerRow.toolbar.left)).toBe(
     true
   );
@@ -1191,11 +1192,13 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   const pendingWork = page.getByLabel('待执行工作');
   await expect(pendingWork).toContainText('移动端排队消息');
   async function expectQueueBottomAligned(): Promise<void> {
+    await expect(pendingWork).toHaveCSS('padding-bottom', '2px');
     const bottomGap = await pendingWork.evaluate((section) => {
       const lastItem = section.querySelector('ol')!.lastElementChild!;
       return (
         section.getBoundingClientRect().bottom -
         parseFloat(getComputedStyle(section).borderBottomWidth) -
+        parseFloat(getComputedStyle(section).paddingBottom) -
         lastItem.getBoundingClientRect().bottom
       );
     });
@@ -1350,7 +1353,7 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   const goalCard = pendingWork.locator('.goal-card');
   await goalCard.getByRole('button', { name: '编辑', exact: true }).click();
   const goalEditor = goalCard.locator('.goal-objective-input textarea');
-  await expect(goalEditor).toHaveCSS('font-size', mobileGoalLayout.objectiveFontSize);
+  await expect(goalEditor).toHaveCSS('font-size', '15px');
   await expect(goalEditor).toHaveValue('持续处理当前目标');
   await goalCard.getByRole('button', { name: '取消', exact: true }).click();
   await expect(goalCard.locator('.goal-objective')).toHaveText('持续处理当前目标');

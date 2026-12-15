@@ -360,7 +360,8 @@ html.console-ui[data-theme='dark'] .mar-runner-brand-icon[data-runner='codex'] {
 @media (max-width: 767px) {
   :root,
   .mar-theme-preview {
-    --mar-sidebar-header-height: 46px;
+    --mar-mobile-header-height: 46px;
+    --mar-sidebar-header-height: var(--mar-mobile-header-height);
     --mar-font-size-title: 0.875rem;
     --mar-font-size-body: 0.875rem;
     --mar-font-size-control: 0.8125rem;
