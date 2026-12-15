@@ -724,7 +724,7 @@ for (const { theme, width } of [
       await expect(control).toHaveCSS('height', width < 768 ? '32px' : '30px');
       await expect(control).toHaveCSS('border-radius', '8px');
     }
-    await expect(search.getByRole('textbox')).toHaveCSS('font-size', width < 768 ? '15px' : '13px');
+    await expect(search.getByRole('textbox')).toHaveCSS('font-size', '13px');
     await expect(create).toHaveCSS('font-size', '13px');
     await expect(groups).toHaveCSS('font-size', '13px');
     const field = (await search.boundingBox())!;
@@ -963,7 +963,7 @@ for (const [theme, width] of [
     const historyFilter = page.locator('.history-search-row .mar-ui-input');
     await historyFilter.screenshot({ path: testInfo.outputPath('hosted-history-filter.png') });
     const textbox = historyFilter.getByRole('textbox');
-    const font = width < 768 ? '15px' : '13px';
+    const font = '13px';
     await expect(historyFilter).toHaveCSS('height', width < 768 ? '32px' : '30px');
     await expect(page.locator('.history-refresh-button')).toHaveCSS(
       'height',
@@ -1135,7 +1135,7 @@ for (const theme of ['daylight', 'dark']) {
         });
       await page.mouse.move(0, 0);
       const normal = await appearance(standard);
-      expect(normal.font).toBe(width < 768 ? '15px' : '13px');
+      expect(normal.font).toBe('13px');
       expect(normal.height).toBe(width < 768 ? '32px' : '30px');
       expect(normal.radius).toBe('8px');
       expect(normal.shadow).toBe('rgba(0, 0, 0, 0) 0px 0px 0px 1px inset');

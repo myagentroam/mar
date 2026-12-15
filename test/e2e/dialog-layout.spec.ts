@@ -114,7 +114,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     await expect(keyword).toBeVisible();
     const selectSize = await status.evaluate((control) => getComputedStyle(control).fontSize);
     expect(selectSize).toBe('13px');
-    const inputSize = width < 768 ? '15px' : selectSize;
+
     const typography = await keyword.evaluate((input) => {
       const text = getComputedStyle(input);
       const placeholder = getComputedStyle(input, '::placeholder');
@@ -127,8 +127,8 @@ test('Node management aligns filter typography and keeps rows compact without sh
       };
     });
     expect.soft(typography).toEqual({
-      textSize: inputSize,
-      placeholderSize: inputSize,
+      textSize: selectSize,
+      placeholderSize: selectSize,
       textWeight: '400',
       placeholderWeight: '400',
       differentColors: true
@@ -175,7 +175,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     await expect(editor).toHaveValue('Node');
     const editorSize =
       width < 768
-        ? '15px'
+        ? '13px'
         : await editor.evaluate((el) =>
             getComputedStyle(el).getPropertyValue('--mar-ui-font-size-control').trim()
           );
