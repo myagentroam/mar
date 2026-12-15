@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import '../../styles/region-retry-action.css';
+import SettingsList from './SettingsList.vue';
+import SettingsListItem from './SettingsListItem.vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -12,7 +14,11 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+  QUICK_PROMPT_WRITES,
+  createQuickPromptWrites
+} from '../../service/quick-prompt-service.js';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { QuickPrompt } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -27,11 +33,15 @@ const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly refresh: () => Promise<void>;
 }>();
+const writes =
+  inject(QUICK_PROMPT_WRITES, undefined) ?? createQuickPromptWrites(props.request, () => {});
 const form = ref<FormInstance>();
 const editing = ref<QuickPrompt>();
 const dialogOpen = ref(false);
 const editorGeneration = ref(0);
 const saving = ref(false);
+const removingId = ref<string>();
+const busy = computed(() => saving.value || removingId.value !== undefined);
 const ready = ref(false);
 const retrying = ref(false);
 const draft = ref({ phrase: '', prompt: '' });
@@ -62,7 +72,7 @@ async function loadInitial(): Promise<void> {
 }
 
 async function retry(): Promise<void> {
-  if (retrying.value || props.loading) return;
+  if (retrying.value || props.loading || busy.value) return;
   retrying.value = true;
   try {
     await loadInitial();
@@ -79,6 +89,7 @@ function openCreate(): void {
   dialogOpen.value = true;
 }
 function openEdit(prompt: QuickPrompt): void {
+  if (writes.pending.has(prompt.id)) return;
   editorGeneration.value += 1;
   saving.value = false;
   editing.value = prompt;
@@ -98,19 +109,12 @@ async function save(): Promise<void> {
   if (!valid || generation !== editorGeneration.value || saving.value) return;
   saving.value = true;
   try {
-    const body = JSON.stringify(draft.value);
-    if (editing.value === undefined)
-      await props.request('/api/quick-prompts', { method: 'POST', body });
-    else
-      await props.request(`/api/quick-prompts/${encodeURIComponent(editing.value.id)}`, {
-        method: 'PATCH',
-        body
-      });
+    await writes.save(editing.value?.id, draft.value);
     if (generation !== editorGeneration.value) return;
     await props.refresh();
     if (generation !== editorGeneration.value) return;
-    showMessage(translate('quickPrompts.saved'), 'success');
     close();
+    showMessage(translate('quickPrompts.saved'), 'success');
   } catch (error) {
     if (generation === editorGeneration.value)
       showMessage(
@@ -123,24 +127,37 @@ async function save(): Promise<void> {
   }
 }
 async function remove(prompt: QuickPrompt): Promise<void> {
+  if (busy.value || props.loading) return;
+  const generation = editorGeneration.value;
   try {
     await MarMessageBox.confirm(
       translate('quickPrompts.removeConfirmation', { value0: `#${prompt.phrase}` }),
       translate('quickPrompts.remove'),
       { icon: marIcon('warning'), type: 'warning' }
     );
+  } catch {
+    return;
+  }
+  if (generation !== editorGeneration.value || busy.value || props.loading) return;
+  // A manual read during deletion could coalesce with the post-delete refresh and restore stale rows.
+  removingId.value = prompt.id;
+  try {
     await props.request(`/api/quick-prompts/${encodeURIComponent(prompt.id)}`, {
       method: 'DELETE'
     });
-    await props.refresh();
-    showMessage(translate('quickPrompts.removed'), 'success');
+    if (generation !== editorGeneration.value) return;
+    await loadInitial();
+    if (generation === editorGeneration.value)
+      showMessage(translate('quickPrompts.removed'), 'success');
   } catch (error) {
-    if (error !== 'cancel')
+    if (generation === editorGeneration.value)
       showMessage(
         translate('quickPrompts.removeFailed', { value0: errorMessage(error) }),
         'error',
         error
       );
+  } finally {
+    removingId.value = undefined;
   }
 }
 </script>
@@ -151,57 +168,60 @@ async function remove(prompt: QuickPrompt): Promise<void> {
     variant="page"
     class="quick-prompts settings-panel"
   >
-    <div class="quick-prompts-content">
-      <header>
-        <div>
-          <h2>{{ translate('quickPrompts.title') }}</h2>
-          <p>{{ translate('quickPrompts.summary') }}</p>
-        </div>
-      </header>
-      <div class="prompt-list-toolbar">
-        <MarButton :icon="marIcon('plus')" type="primary" :disabled="loading" @click="openCreate">
-          {{ translate('quickPrompts.add') }}
-        </MarButton>
-      </div>
-      <MarRegionStatus v-if="retrying || (!loading && failed)" class="prompt-status">
-        <span v-if="!retrying" role="status">{{ translate('quickPrompts.readFailed') }}</span>
-        <MarButton
-          class="mar-region-retry-action"
-          link
-          :aria-disabled="retrying || undefined"
-          :aria-busy="retrying || undefined"
-          :aria-label="retrying ? translate('common.loading') : undefined"
-          @click="retry"
+    <SettingsList
+      class="quick-prompts-content"
+      :title="translate('quickPrompts.title')"
+      :summary="translate('quickPrompts.summary')"
+      :create-label="translate('quickPrompts.add')"
+      :disabled="loading || busy"
+      :refreshing="loading && ready && !retrying && !busy"
+      :count="prompts.length"
+      :empty-text="ready && !failed && !loading ? translate('quickPrompts.empty') : ''"
+      @refresh="loadInitial"
+      @create="openCreate"
+    >
+      <template #status>
+        <MarRegionStatus v-if="retrying || (!loading && failed)" class="prompt-status">
+          <span v-if="!retrying" role="status">{{ translate('quickPrompts.readFailed') }}</span>
+          <MarButton
+            class="mar-region-retry-action"
+            link
+            :disabled="busy"
+            :aria-disabled="retrying || undefined"
+            :aria-busy="retrying || undefined"
+            :aria-label="retrying ? translate('common.loading') : undefined"
+            @click="retry"
+          >
+            <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
+            <template v-else>{{ translate('common.retry') }}</template>
+          </MarButton>
+        </MarRegionStatus>
+      </template>
+      <SettingsListItem v-for="prompt in prompts" :key="prompt.id" class="prompt-item">
+        <template #heading
+          ><code>#{{ prompt.phrase }}</code></template
         >
-          <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
-          <template v-else>{{ translate('common.retry') }}</template>
-        </MarButton>
-      </MarRegionStatus>
-      <MarRegionStatus v-else-if="ready && !loading && prompts.length === 0" class="prompt-status">
-        {{ translate('quickPrompts.empty') }}
-      </MarRegionStatus>
-      <div v-if="prompts.length > 0" class="prompt-list">
-        <article v-for="prompt in prompts" :key="prompt.id" class="prompt-item">
-          <div class="prompt-heading">
-            <code>#{{ prompt.phrase }}</code>
-          </div>
-          <p>{{ prompt.prompt }}</p>
-          <div class="prompt-actions">
-            <MarButton :icon="marIcon('edit')" link :disabled="loading" @click="openEdit(prompt)">{{
-              translate('quickPrompts.edit')
-            }}</MarButton>
-            <MarButton
-              :icon="marIcon('delete')"
-              link
-              type="danger"
-              :disabled="loading"
-              @click="remove(prompt)"
-              >{{ translate('quickPrompts.remove') }}</MarButton
-            >
-          </div>
-        </article>
-      </div>
-    </div>
+        <template #actions>
+          <MarButton
+            :icon="marIcon('edit')"
+            link
+            :disabled="loading || busy || writes.pending.has(prompt.id)"
+            @click="openEdit(prompt)"
+            >{{ translate('quickPrompts.edit') }}</MarButton
+          >
+          <MarButton
+            :icon="marIcon('delete')"
+            link
+            type="danger"
+            :disabled="loading || busy || writes.pending.has(prompt.id)"
+            :loading="removingId === prompt.id"
+            @click="remove(prompt)"
+            >{{ translate('quickPrompts.remove') }}</MarButton
+          >
+        </template>
+        <p>{{ prompt.prompt }}</p>
+      </SettingsListItem>
+    </SettingsList>
     <MarDialog
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
@@ -217,6 +237,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
         <MarFormItem :label="translate('quickPrompts.phrase')" prop="phrase">
           <MarInput
             v-model="draft.phrase"
+            :disabled="saving"
             maxlength="80"
             :placeholder="translate('quickPrompts.phraseHint')"
           >
@@ -226,6 +247,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
         <MarFormItem :label="translate('quickPrompts.prompt')" prop="prompt">
           <MarInput
             v-model="draft.prompt"
+            :disabled="saving"
             maxlength="10000"
             :rows="7"
             resize="vertical"
@@ -244,101 +266,19 @@ async function remove(prompt: QuickPrompt): Promise<void> {
 </template>
 
 <style scoped>
-.quick-prompts-content {
-  box-sizing: border-box;
-  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
-}
-
-.quick-prompts-content > header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.quick-prompts h2 {
-  margin: 0;
-  font-size: var(--mar-font-size-title);
-  line-height: 1.4;
-}
-
-.quick-prompts header p {
-  margin: 0.35rem 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
-}
-
 .prompt-status {
   padding-block: 0.5rem;
 }
-
-.prompt-list-toolbar {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  margin-bottom: 0.7rem;
-}
-
-.prompt-list {
-  border-top: 1px solid var(--mar-border-subtle);
-}
-
-.prompt-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem 1rem;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  padding: 0.75rem 0;
-}
-
-.prompt-heading,
-.prompt-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.prompt-heading code {
-  color: var(--mar-text-primary);
+.prompt-item code {
   font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  font-size: inherit;
 }
-
 .prompt-item p {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  min-width: 0;
   display: -webkit-box;
   margin: 0;
   overflow: hidden;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.prompt-actions {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: start;
-  gap: 0.625rem;
-  white-space: nowrap;
-}
-
-.prompt-actions :deep(.mar-ui-button) {
-  min-height: var(--mar-compact-control-size);
-  padding-inline: 2px;
-  font-size: var(--mar-font-size-body);
-}
-
-.prompt-actions :deep(.mar-ui-button + .mar-ui-button) {
-  margin-left: 0;
 }
 </style>

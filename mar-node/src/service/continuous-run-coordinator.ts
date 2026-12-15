@@ -237,11 +237,13 @@ export class ContinuousRunCoordinator<TAttachment> {
 
   settleSdkInitialInput(
     executionId: string,
-    outcome: 'committed' | 'handled' | 'unconfirmed'
+    outcome: 'committed' | 'handled' | 'unconfirmed',
+    rewindBefore?: string
   ): void {
     const run = this.options.runtime.getRun(executionId);
     if (!run || this.options.runtime.currentExecutionId(run.id) !== executionId) return;
-    const publish = outcome === 'committed' && this.options.runtime.confirmInitialInput(run.id);
+    const publish =
+      outcome === 'committed' && this.options.runtime.confirmInitialInput(run.id, rewindBefore);
     this.settleInitialInput(
       run.id,
       outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined

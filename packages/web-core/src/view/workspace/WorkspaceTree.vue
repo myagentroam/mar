@@ -510,6 +510,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
     <div class="workspace-tree-filter">
       <MarInput
         v-model="filterQuery"
+        class="mar-quick-filter"
         clearable
         :aria-label="translate('generated.workspaceTree.filterNodeWorkspaces')"
         :placeholder="translate('generated.workspaceTree.filterNodeWorkspaces')"
@@ -1068,7 +1069,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   --workspace-tree-label-leading: calc(
     var(--workspace-tree-control) + var(--workspace-tree-arrow-content-gap)
   );
-  padding: 8px 0;
+  padding: 0 0 8px;
 }
 
 .workspace-group {
@@ -1201,7 +1202,10 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .workspace-tree-filter {
-  padding: 8px 8px 0;
+  display: flex;
+  min-height: var(--mar-workbench-header-height);
+  align-items: center;
+  padding-inline: 8px;
 }
 
 .workspace-tree-filter :deep(.mar-ui-input) {

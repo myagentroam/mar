@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../src/host/local-agent-host.js';
+import { applyCodeModeStateMutations } from '../../src/session/code-state.js';
+import { observationModelText } from '../../src/session/code-observation-projection.js';
 import { CodeCells } from '../../src/tools/code-mode/cells.js';
 import { codeModeToolDefinition } from '../../src/tools/code-mode/index.js';
 import { structuredToolEventData } from '../../src/tools/output-projection.js';
@@ -75,6 +77,25 @@ describe('Code Exec heredocs', () => {
         arguments: { command }
       }),
       expect.any(AbortSignal)
+    );
+  });
+
+  it('runs the patch example from the tool description with literal backticks and interpolation', async () => {
+    const host = await fixture();
+    const ctx = context();
+    ctx.codeMode = {
+      tools: [applyPatchToolDefinition],
+      invoke: (call, signal) => host.executeTool(call, { ...ctx, signal })
+    };
+    const description = codeModeToolDefinition.description;
+    expect(description).toContain('Use Code Mode heredocs');
+    const patch = description.match(
+      /^await tools[.]apply_patch[(]<<'HDOC_PATCH'[\s\S]*?^HDOC_PATCH\n[)];/mu
+    );
+    expect(patch).not.toBeNull();
+    await host.executeTool({ name: 'code_exec', arguments: patch![0] }, ctx);
+    expect(await readFile(join(roots[0]!, 'workspace', 'example.md'), 'utf8')).toContain(
+      'Run `npm test` before ${action}.'
     );
   });
 
@@ -396,6 +417,80 @@ describe('Code Exec heredocs', () => {
 });
 
 describe('Code Exec retained cells', () => {
+  it('silently fills the last slot and evicts the least recently used key across cells', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const mode = ctx.codeMode!;
+    mode.state = Array.from({ length: limits.codeStateMaxEntries - 1 }, (_, i) => ({
+      key: `k${i}`,
+      value: i
+    }));
+    mode.commitState = async (changes, touches) => {
+      mode.state = applyCodeModeStateMutations(mode.state!, changes);
+      const order = new Set(mode.state.map((e) => e.key));
+      for (const key of touches ?? []) {
+        order.delete(key);
+        order.add(key);
+      }
+      mode.stateRecency = [...order];
+      return mode.state;
+    };
+    const run = (code: string) => host.executeTool({ name: 'code_exec', arguments: code }, ctx);
+    const result = await run("state.set('last', 1);");
+    const visible = ({ content, observations }: ToolExecutionResult) =>
+      observationModelText({ content, observations: observations! });
+    expect(JSON.parse(visible(result)!)).toMatchObject({ status: 'completed' });
+    expect(JSON.parse(visible(result)!)).not.toHaveProperty('warning');
+    expect(result.observations).toEqual([]);
+    const replay = await host.executeTool(
+      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      ctx
+    );
+    expect(JSON.parse(visible(replay)!)).toMatchObject({ status: 'completed', cached: true });
+    expect(JSON.parse(visible(replay)!)).not.toHaveProperty('warning');
+    expect(mode.state.at(-1)).toEqual({ key: 'last', value: 1 });
+    await run("state.set('last',2);state.get('k0');");
+    await expect(
+      run("state.get('k1');state.set('discard',1);throw Error('discard')")
+    ).rejects.toThrow();
+    const overwrite = await run("state.set('extra',3);");
+    expect(JSON.parse(visible(overwrite)!)).not.toHaveProperty('warning');
+    expect(mode.state).toHaveLength(128);
+    expect(mode.state[0]?.key).toBe('k0');
+    expect(mode.state[1]?.key).toBe('k2');
+    expect(mode.state.at(-1)?.key).toBe('extra');
+  });
+
+  it('does not report the key capacity success warning while settlement is pending or fails', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const settling = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    ctx.codeMode!.commitState = async (changes) => applyCodeModeStateMutations([], changes);
+    ctx.codeMode!.onSettled = async () => {
+      settling.resolve();
+      await finish.promise;
+      throw new Error('Settlement failed');
+    };
+    const start = await host.executeTool(
+      {
+        name: 'code_exec',
+        arguments: `// @options: {"yieldMs":0}\nfor (let i = 0; i < 128; i++) state.set('k' + i, i);`
+      },
+      ctx
+    );
+    const cellId = data(start).cellId;
+    const wait = (yieldMs: number) =>
+      host.executeTool({ name: 'code_exec_wait', arguments: { cellId, yieldMs } }, ctx);
+    await settling.promise;
+    const pending = await wait(0).finally(() => finish.resolve());
+    const failed = await wait(10000);
+    expect(data(pending).status).toBe('running');
+    expect(data(failed).status).toBe('failed');
+    for (const result of [pending, failed])
+      expect(JSON.parse(result.content)).not.toHaveProperty('warning');
+  });
+
   it('keeps the original observed read output, not the separate read card summary', async () => {
     const host = await fixture({ 'sample.txt': 'first line\nsecond line\n' });
     const ctx = context();

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/region-status.css';
 import '../../styles/region-retry-action.css';
-import './file-explorer-utility.css';
 import './git-inline-loading.css';
 import './inspector-row.css';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
@@ -201,6 +200,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
         <MarInput
           v-model="query"
           ref="input"
+          prefix-icon="search"
           role="searchbox"
           type="text"
           name="query"
@@ -210,14 +210,14 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
           autocapitalize="none"
           spellcheck="false"
           enterkeyhint="search"
-          :prefix-icon="marIcon('search')"
+          class="mar-quick-filter"
           :aria-label="translate('generated.workspaceInspector.searchSessionHistory')"
           :placeholder="translate('generated.workspaceInspector.searchSessionHistory')"
           maxlength="256"
         />
         <button
           v-tooltip="translate('generated.workspaceInspector.runSessionHistorySearch')"
-          class="file-explorer-utility-button mar-icon-button mar-icon-action"
+          class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
           :aria-label="translate('generated.workspaceInspector.runSessionHistorySearch')"
           :aria-busy="buttonLoading || undefined"
           :disabled="loading"

@@ -36,7 +36,7 @@ interface Editor {
 }
 
 function mount() {
-  const request = vi.fn().mockResolvedValue({});
+  const request = vi.fn().mockResolvedValue({ prompt: first });
   const refresh = vi.fn().mockResolvedValue(undefined);
   const validate = vi.fn().mockResolvedValue(true);
   const renderer = createRenderer<object, object>({
@@ -140,12 +140,12 @@ describe('Quick prompt editor save ownership', () => {
     view.validate.mockRejectedValueOnce(new Error('Invalid'));
     await view.editor.save();
     expect(view.request).not.toHaveBeenCalled();
-    const pending = deferred<void>();
+    const pending = deferred<{ prompt: QuickPrompt }>();
     view.request.mockReturnValueOnce(pending.promise);
     const { saving } = await startSave(view);
     await view.editor.save();
     expect(view.request).toHaveBeenCalledOnce();
-    pending.resolve();
+    pending.resolve({ prompt: first });
     await saving;
   });
 
@@ -153,8 +153,8 @@ describe('Quick prompt editor save ownership', () => {
     'ignores a late %s and finally without clearing the new save busy state',
     async (outcome) => {
       const view = mount();
-      const oldRequest = deferred<void>();
-      const newRequest = deferred<void>();
+      const oldRequest = deferred<{ prompt: QuickPrompt }>();
+      const newRequest = deferred<{ prompt: QuickPrompt }>();
       view.request.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise);
       await open(view, first);
       const old = await startSave(view);
@@ -168,14 +168,14 @@ describe('Quick prompt editor save ownership', () => {
         body: JSON.stringify({ phrase: 'second', prompt: 'Second body' })
       });
       expectSecond(view, true);
-      if (outcome === 'success') oldRequest.resolve();
+      if (outcome === 'success') oldRequest.resolve({ prompt: first });
       else oldRequest.reject(new Error('Old save failed'));
       await old.saving;
       expectSecond(view, true);
       expect(view.refresh).toHaveBeenCalledOnce();
       expect(feedback.success).not.toHaveBeenCalled();
       expect(feedback.error).not.toHaveBeenCalled();
-      newRequest.resolve();
+      newRequest.resolve({ prompt: second });
       await current.saving;
       expect(view.editor.dialogOpen).toBe(false);
       expect(feedback.success).toHaveBeenCalledOnce();

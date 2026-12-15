@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -7,6 +7,27 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await fixture?.close();
+});
+
+// @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue
+test('Node name validation on blur does not move Save out from under the pointer', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}management-page.html?area=idle-management`);
+  await expect
+    .poll(() => page.evaluate(() => window.managementPageFixture.calls()))
+    .toHaveLength(1);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByRole('textbox').first();
+  await name.fill('');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.managementPageFixture.calls()))
+    .toHaveLength(1);
 });
 
 // @test-covers packages/web-core/src/view/settings/EnvironmentSecretManager.vue
@@ -61,6 +82,332 @@ for (const area of ['secrets', 'node-secrets'] as const) {
     expect(await calls()).toHaveLength(2);
   });
 }
+
+// @test-covers packages/web-core/src/view/settings/EnvironmentSecretManager.vue
+test('Environment secret deletion defaults to cancel and locks the row until retry completes', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}management-page.html?area=secrets`);
+  const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+  await expect.poll(calls).toHaveLength(1);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  const remove = page.locator('.secret-table').getByRole('button', { name: '删除', exact: true });
+  const dialog = page.getByRole('dialog');
+  await remove.click();
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect(await calls()).toHaveLength(1);
+  for (const attempt of [1, 2]) {
+    await remove.click();
+    await dialog.getByRole('button', { name: '删除', exact: true }).click();
+    await expect.poll(calls).toHaveLength(attempt + 1);
+    expect((await calls())[attempt]).toBe('/api/environment-secrets/fixture-secret');
+    await expect(remove).toBeDisabled();
+    await expect(
+      page.locator('.secret-table').getByRole('button', { name: '更新', exact: true })
+    ).toBeDisabled();
+    await page.evaluate(
+      (index) => window.managementPageFixture.settle(index, index === 2),
+      attempt
+    );
+    if (attempt === 1) await expect(remove).toBeEnabled();
+  }
+  await expect.poll(calls).toHaveLength(4);
+  expect((await calls())[3]).toBe((await calls())[0]);
+  await page.evaluate(() => window.managementPageFixture.settle(3, true));
+  await expect(remove).toBeEnabled();
+});
+
+test('Environment secret creation locks both fields until the write completes', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}management-page.html?area=secrets`);
+  const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+  await expect.poll(calls).toHaveLength(1);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  await page.getByRole('button', { name: '新增环境密钥' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByLabel('环境变量名');
+  const value = dialog.getByLabel('密钥值');
+  await name.fill('EXAMPLE_KEY');
+  await value.fill('fixture-only');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect.poll(calls).toEqual([expect.any(String), '/api/environment-secrets']);
+  await expect(name).toBeDisabled();
+  await expect(value).toBeDisabled();
+  await page.evaluate(() => window.managementPageFixture.settle(1, true));
+  await expect(dialog).toBeHidden();
+  await expect.poll(calls).toHaveLength(3);
+  await page.evaluate(() => window.managementPageFixture.settle(2, true));
+});
+
+// @test-covers packages/web-core/src/view/settings/SystemConfigurationPage.vue
+test('SMTP validation brings the first error into view without saving on a short screen', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 510 });
+  await page.goto(`${fixture.url}management-page.html?area=idle-upgrade&locale=zh-CN`);
+  const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+  await expect.poll(calls).toEqual(['/api/system-settings']);
+  await page.evaluate(() => window.managementPageFixture.settle(0, true));
+  const row = page.getByRole('row').filter({ hasText: '邮件SMTP配置' });
+  await row.getByRole('button', { name: '编辑' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('switch').click();
+  await dialog.locator('.mar-ui-dialog__body').evaluate((body) => {
+    body.scrollTop = body.scrollHeight;
+  });
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog.getByLabel('SMTP 主机')).toBeFocused();
+  await expect(dialog.getByRole('alert').first()).toBeInViewport({ ratio: 1 });
+  expect(await calls()).toEqual(['/api/system-settings']);
+});
+
+// @test-covers packages/web-core/src/view/settings/MailTemplateManagement.vue
+// @test-covers packages/web-core/src/service/mail-template-management-service.ts
+// @test-covers packages/mar-ui/components/dialog/MarDialog.vue
+async function openMailSettings(page: Page) {
+  const writes: unknown[] = [];
+  const snapshot = {
+    smtpConfiguration: JSON.stringify({
+      host: 'smtp.example.com',
+      port: 587,
+      tls: 'STARTTLS',
+      from: 'sender@example.com'
+    })
+  };
+  await page.route('**/api/system-settings**', (route) => {
+    if (route.request().method() === 'PATCH') writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: snapshot });
+  });
+  await page.route('**/api/mail/templates', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 'mail-test',
+          kind: 'TEST',
+          locale: 'en-US',
+          name: 'English test',
+          subject: 'Check email',
+          body: 'Message',
+          revision: 1,
+          isDefault: true
+        }
+      ]
+    })
+  );
+  await page.route('**/api/mail/templates/preview', (route) =>
+    route.fulfill({ json: { subject: 'Preview', text: 'Preview message', html: '' } })
+  );
+  await page.goto(`${fixture.url}management-page.html?area=mail&locale=en-US`);
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'Email SMTP configuration' })
+    .getByRole('button', { name: 'Edit' })
+    .click();
+  const smtp = page.getByRole('dialog', { name: 'Email SMTP configuration' });
+  await expect(smtp.getByRole('switch')).toBeChecked();
+  return { smtp, writes };
+}
+
+test('SMTP disable defaults to Cancel and cannot survive a write freeze', async ({ page }) => {
+  const { smtp, writes } = await openMailSettings(page);
+  const save = smtp.getByRole('button', { name: 'Save' });
+  await smtp.getByRole('switch').click();
+  await save.focus();
+  await page.keyboard.press('Enter');
+  const confirm = page.getByRole('dialog', { name: 'Disable email sending' });
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(save).toBeFocused();
+  await save.click();
+  await expect(confirm).toBeVisible();
+  await page.evaluate(() => window.managementPageFixture.setWritable(false));
+  await expect(confirm).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await expect(smtp.getByRole('switch')).toBeDisabled();
+  await page.evaluate(() => window.managementPageFixture.setWritable(true));
+  await expect(save).toBeEnabled();
+  expect(writes).toEqual([]);
+});
+
+test('SMTP save retains edits on failure and submits one retry while the dialog is locked', async ({
+  page
+}) => {
+  const { smtp } = await openMailSettings(page);
+  const writes: string[] = [];
+  const reply = Promise.withResolvers<void>();
+  await page.route('**/api/system-settings/mail-smtp', async (route) => {
+    const { config } = route.request().postDataJSON() as { config: string };
+    writes.push(config);
+    if (writes.length === 1) return route.fulfill({ status: 503 });
+    await reply.promise;
+    return route.fulfill({ json: { smtpConfiguration: config } });
+  });
+  const host = smtp.locator('.smtp-form input').first();
+  const save = smtp.getByRole('button', { name: 'Save' });
+  try {
+    await host.fill('retry.example.com');
+    await save.click();
+    await expect(page.locator('.mar-message--error')).toBeVisible();
+    await expect(host).toHaveValue('retry.example.com');
+    await save.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    await expect.poll(() => writes.length).toBe(2);
+    await expect(host).toBeDisabled();
+    await expect(smtp.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(smtp).toBeVisible();
+    reply.resolve();
+    await expect(smtp).toHaveCount(0);
+    expect(writes).toEqual([writes[0], writes[0]]);
+    expect(JSON.parse(writes[0]!)).toMatchObject({ host: 'retry.example.com' });
+  } finally {
+    reply.resolve();
+  }
+});
+
+test('Test email keeps its recipient after failure and locks the active dialog through retry', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 540 });
+  const { smtp } = await openMailSettings(page);
+  const sent: unknown[] = [];
+  const reply = Promise.withResolvers<void>();
+  await page.route('**/api/mail/test', async (route) => {
+    sent.push(route.request().postDataJSON());
+    if (sent.length === 1) return route.fulfill({ status: 503 });
+    await reply.promise;
+    return route.fulfill({ json: { accepted: true } });
+  });
+  try {
+    await smtp.getByRole('button', { name: 'View email templates' }).click();
+    const viewer = page.getByRole('dialog', { name: 'Email templates', exact: true });
+    await viewer.getByRole('button', { name: 'Send test email' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Send test email', exact: true });
+    const recipient = dialog.getByRole('textbox', { name: 'Recipient email' });
+    const send = dialog.getByRole('button', { name: 'Send test', exact: true });
+    await send.click();
+    await expect(recipient).toBeFocused();
+    await expect(recipient).toHaveAttribute('aria-invalid', 'true');
+    expect(sent).toHaveLength(0);
+    await recipient.fill('review@example.com');
+    await send.click();
+    await expect(page.locator('.mar-message--error')).toBeVisible();
+    await expect(recipient).toHaveValue('review@example.com');
+    await page.evaluate(() => window.managementPageFixture.setWritable(false));
+    await expect(send).toBeDisabled();
+    await expect(recipient).toBeDisabled();
+    await page.evaluate(() => window.managementPageFixture.setWritable(true));
+    await send.click();
+    await expect.poll(() => sent.length).toBe(2);
+    await expect(recipient).toBeDisabled();
+    await expect(dialog.getByRole('combobox')).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await expect(dialog.locator('.mar-ui-dialog__close')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(4, 4);
+    await expect(dialog).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          // The mobile history coordinator restores its entry before requesting dismissal.
+          addEventListener(
+            'popstate',
+            () => addEventListener('popstate', () => resolve(), { once: true }),
+            { once: true }
+          );
+          history.back();
+        })
+    );
+    await expect(dialog).toBeVisible();
+    await expect(recipient).toHaveValue('review@example.com');
+    reply.resolve();
+    await expect(dialog).toHaveCount(0);
+    await expect(viewer).toBeVisible();
+    expect(sent).toEqual(Array(2).fill({ email: 'review@example.com', templateId: 'mail-test' }));
+  } finally {
+    reply.resolve();
+  }
+});
+
+test('An email catalog failure is not an empty catalog and reopening retries the read', async ({
+  page
+}) => {
+  const { smtp } = await openMailSettings(page);
+  let reads = 0;
+  await page.route('**/api/mail/templates', (route) =>
+    ++reads === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: [] })
+  );
+  const open = smtp.getByRole('button', { name: 'View email templates' });
+  const viewer = page.getByRole('dialog', { name: 'Email templates', exact: true });
+  await open.click();
+  await expect(page.locator('.mar-message--error')).toBeVisible();
+  await expect(viewer.getByText(/Check the Server database migration/)).toHaveCount(0);
+  await expect(viewer.getByRole('button', { name: 'Send test email' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await open.click();
+  await expect(viewer.getByText(/Check the Server database migration/)).toBeVisible();
+  expect(reads).toBe(2);
+});
+
+test('Selecting the same email template retries a failed preview without reopening', async ({
+  page
+}) => {
+  const { smtp } = await openMailSettings(page);
+  let previews = 0;
+  await page.route('**/api/mail/templates/preview', (route) =>
+    ++previews === 1 ? route.fulfill({ status: 503 }) : route.fallback()
+  );
+  await smtp.getByRole('button', { name: 'View email templates' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Email templates', exact: true });
+  await expect(page.locator('.mar-message--error')).toBeVisible();
+  await viewer.getByRole('button', { name: /English test/ }).click();
+  await expect(viewer.getByText('Preview message')).toBeVisible();
+  expect(previews).toBe(2);
+});
+
+test('Reopening the email viewer starts a fresh read and ignores the previous response', async ({
+  page
+}) => {
+  // Simulate a transport that delivers an obsolete response even after cancellation.
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url, init) =>
+      url === '/api/mail/templates' ? fetch(url, { ...init, signal: null }) : fetch(url, init);
+  });
+  const { smtp } = await openMailSettings(page);
+  const old = Promise.withResolvers<void>();
+  let loads = 0;
+  await page.route('**/api/mail/templates', async (route) => {
+    if (++loads > 1) return route.fallback();
+    await old.promise;
+    return route.fulfill({ status: 503 });
+  });
+  const open = smtp.getByRole('button', { name: 'View email templates' });
+  const viewer = page.getByRole('dialog', { name: 'Email templates', exact: true });
+  try {
+    await open.click();
+    await expect.poll(() => loads).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    await open.click();
+    await expect(viewer.getByText('English test')).toBeVisible();
+    const delivered = page.waitForResponse(
+      (response) => response.url().endsWith('/api/mail/templates') && response.status() === 503
+    );
+    old.resolve();
+    await delivered;
+    await expect(viewer.getByText('Preview message')).toBeVisible();
+    await expect(page.locator('.mar-message--error')).toHaveCount(0);
+  } finally {
+    old.resolve();
+  }
+});
 
 // @test-covers ee/web/src/view/settings/OAuthManagementPage.vue
 // @test-covers ee/web/src/view/settings/OrganizationManagementPage.vue

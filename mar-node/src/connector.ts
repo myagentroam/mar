@@ -849,8 +849,8 @@ export class NodeConnector {
         captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
         recordExecutionModel: (sessionId, modelId, upstreamModelId) =>
           this.runtime.recordExecutionModel(sessionId, modelId, upstreamModelId),
-        settleSdkInitialInput: (executionId, outcome) =>
-          this.continuousRunCoordinator.settleSdkInitialInput(executionId, outcome),
+        settleSdkInitialInput: (...args) =>
+          this.continuousRunCoordinator.settleSdkInitialInput(...args),
         emit: (runId, eventType, payload, status, uncommittedClientMessageId) =>
           this.runEventBridge.emitRun(
             runId,

@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
+import SettingsList from './SettingsList.vue';
+import SettingsListItem from './SettingsListItem.vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
-import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import type { UserApiKey } from '@myagentroam/protocol';
@@ -24,12 +26,25 @@ import { managementDateTime } from '../../util/time-presentation.js';
 const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
 const service = createUserApiKeyService(props.request);
 // The page owns key metadata; only the current issuance dialog may hold a secret.
-const loading = ref(false),
+const initial = ref(true);
+const failed = ref(false);
+const loading = ref(true),
   creating = ref(false),
   busy = ref(false),
   secret = ref('');
 const keys = ref<UserApiKey[]>([]),
   form = ref<FormInstance>();
+const order = ref<'ascending' | 'descending'>();
+const sortedKeys = computed(() => {
+  if (!order.value) return keys.value;
+  const direction = order.value === 'ascending' ? 1 : -1;
+  return [...keys.value].sort((a, b) =>
+    a.name < b.name ? -direction : a.name > b.name ? direction : 0
+  );
+});
+function sortByName() {
+  order.value = !order.value ? 'ascending' : order.value === 'ascending' ? 'descending' : undefined;
+}
 const draft = reactive({ name: '', manage: false, days: 90 });
 const rules: FormRules = {
   name: [
@@ -47,16 +62,20 @@ let disposed = false;
 async function load() {
   const current = ++listSequence;
   loading.value = true;
+  failed.value = false;
   try {
     const items = await service.list();
     if (current === listSequence) keys.value = items;
-  } catch (error) {
+  } catch {
     if (current === listSequence) {
       keys.value = [];
-      showMessage(errorMessage(error), 'error', error);
+      failed.value = true;
     }
   } finally {
-    if (current === listSequence) loading.value = false;
+    if (current === listSequence) {
+      loading.value = false;
+      initial.value = false;
+    }
   }
 }
 // Issuance cannot be undone and the response is the only copy of the secret. Navigation
@@ -122,70 +141,101 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="mar-management-page user-api-keys">
-    <header>
-      <div>
-        <h2 class="mar-settings-page-title">{{ t('marAgentModels.keyTitle') }}</h2>
-        <p class="mar-settings-page-summary">{{ t('marAgentModels.keySummary') }}</p>
-      </div>
-    </header>
-    <div class="mar-table-actions">
-      <MarButton
-        type="primary"
-        :icon="marIcon('plus')"
-        :disabled="busy || loading"
-        @click="creating = true"
-        >{{ t('marAgentModels.keyCreate') }}</MarButton
-      >
-      <MarButton :icon="marIcon('refresh')" :disabled="busy || loading" @click="load">{{
-        t('marAgentModels.refresh')
-      }}</MarButton>
-    </div>
-    <MarTable :data="keys" row-key="id" :aria-busy="loading">
-      <template v-if="loading" #loading
-        ><span role="progressbar" :aria-label="t('common.loading')"
-          ><MarBusyIndicator class="mar-read-loading-indicator" /></span
-      ></template>
-      <MarTableColumn sortable prop="name" min-width="140" :label="t('marAgentModels.keyName')" />
-      <MarTableColumn min-width="160" :label="t('marAgentModels.keyPermissions')"
-        ><template #default="{ row }">{{
-          row.metadata.connectors?.includes('manage') ? t('marAgentModels.keyManage') : '—'
-        }}</template></MarTableColumn
-      >
-      <MarTableColumn min-width="150" :label="t('marAgentModels.keyExpiry')"
-        ><template #default="{ row }"
-          ><MarTag v-if="row.revokedAt !== null || expired(row)" type="info" effect="plain">{{
-            t(row.revokedAt !== null ? 'marAgentModels.keyRevoked' : 'marAgentModels.keyExpired')
-          }}</MarTag
-          ><template v-else>{{
-            row.expiresAt === null
-              ? t('marAgentModels.keyNever')
-              : managementDateTime(row.expiresAt)
-          }}</template></template
-        ></MarTableColumn
-      >
-      <MarTableColumn min-width="210" :label="t('marAgentModels.actions')"
-        ><template #default="{ row }"
-          ><template v-if="row.revokedAt === null && !expired(row)"
-            ><MarButton
-              link
-              :icon="marIcon('refresh')"
-              :disabled="busy || loading"
-              @click="act('rotate', row.id)"
-              >{{ t('marAgentModels.keyRotate') }}</MarButton
-            ><MarButton
-              link
-              type="danger"
-              :icon="marIcon('delete')"
-              :disabled="busy || loading"
-              @click="act('revoke', row.id)"
-              >{{ t('marAgentModels.keyRevoke') }}</MarButton
-            ></template
-          ></template
-        ></MarTableColumn
-      >
-    </MarTable>
-  </section>
+  <MarLoadingPanel class="user-api-keys" :loading="initial" variant="page">
+    <SettingsList
+      :title="t('marAgentModels.keyTitle')"
+      :summary="t('marAgentModels.keySummary')"
+      :create-label="t('marAgentModels.keyCreate')"
+      :disabled="busy || loading"
+      :refreshing="!initial && loading"
+      :count="keys.length"
+      :empty-text="!loading && !failed ? t('settings.keysEmpty') : ''"
+      @create="creating = true"
+      @refresh="load"
+    >
+      <template #tools>
+        <MarButton
+          v-if="keys.length > 1"
+          link
+          :disabled="loading || busy"
+          :icon="
+            marIcon(
+              order === 'descending'
+                ? 'arrow-down'
+                : order === 'ascending'
+                  ? 'arrow-up'
+                  : 'chevron-down'
+            )
+          "
+          :aria-label="
+            t(
+              order === 'descending'
+                ? 'settings.keysDescending'
+                : order === 'ascending'
+                  ? 'settings.keysAscending'
+                  : 'settings.keysSortName'
+            )
+          "
+          @click="sortByName"
+          >{{ t('marAgentModels.keyName') }}</MarButton
+        >
+      </template>
+      <template #status>
+        <MarRegionStatus v-if="failed"
+          ><span role="status">{{ t('settings.keysLoadFailed') }}</span></MarRegionStatus
+        >
+      </template>
+      <SettingsListItem v-for="row in sortedKeys" :key="row.id">
+        <template #heading>
+          <span>{{ row.name }}</span>
+          <MarTag v-if="row.revokedAt !== null || expired(row)" type="info" effect="plain">
+            {{
+              t(row.revokedAt !== null ? 'marAgentModels.keyRevoked' : 'marAgentModels.keyExpired')
+            }}
+          </MarTag>
+        </template>
+        <template v-if="row.revokedAt === null && !expired(row)" #actions>
+          <MarButton
+            link
+            :icon="marIcon('swap')"
+            :disabled="busy || loading"
+            @click="act('rotate', row.id)"
+          >
+            {{ t('marAgentModels.keyRotate') }}
+          </MarButton>
+          <MarButton
+            link
+            type="danger"
+            :icon="marIcon('delete')"
+            :disabled="busy || loading"
+            @click="act('revoke', row.id)"
+          >
+            {{ t('marAgentModels.keyRevoke') }}
+          </MarButton>
+        </template>
+        <dl class="mar-settings-credential-meta">
+          <div>
+            <dt>{{ t('marAgentModels.keyPermissions') }}</dt>
+            <dd>
+              {{
+                row.metadata.connectors?.includes('manage') ? t('marAgentModels.keyManage') : '—'
+              }}
+            </dd>
+          </div>
+          <div v-if="row.revokedAt === null && !expired(row)">
+            <dt>{{ t('marAgentModels.keyExpiry') }}</dt>
+            <dd>
+              {{
+                row.expiresAt === null
+                  ? t('marAgentModels.keyNever')
+                  : managementDateTime(row.expiresAt)
+              }}
+            </dd>
+          </div>
+        </dl>
+      </SettingsListItem>
+    </SettingsList>
+  </MarLoadingPanel>
   <MarDialog
     v-if="creating || secret"
     :model-value="true"
@@ -249,9 +299,3 @@ onBeforeUnmount(() => {
     >
   </MarDialog>
 </template>
-
-<style scoped>
-.user-api-keys {
-  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
-}
-</style>

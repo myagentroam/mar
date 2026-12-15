@@ -34,6 +34,97 @@ async function expectMenuInsideViewport(menu: Locator) {
     .toBe(true);
 }
 
+test('Composer with a Runner selector keeps all three configuration values readable', async ({
+  page
+}) => {
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      `${fixture.url}composer-options.html?short&compact-names&theme=dark${width < 768 ? '&mobile' : ''}`
+    );
+    const toolbar = page.locator('.composer-toolbar');
+    const labels = toolbar.locator('.mar-ui-select__label');
+    await expect(labels).toHaveText(['MAR Agent', 'GPT-6-Luna', 'Auto']);
+    const values = await labels.evaluateAll((fields) =>
+      fields.map((field) => ({ visible: field.clientWidth, full: field.scrollWidth }))
+    );
+    for (const [index, value] of values.entries()) {
+      // Even the smallest draft must show more than an arrow or a lone ellipsis.
+      expect(value.visible).toBeGreaterThanOrEqual(Math.min(32, value.full));
+      if (width >= 390 || index === 2) expect(value.visible).toBe(value.full);
+    }
+    const fields = toolbar.locator('.mar-ui-select__field');
+    let last = (await toolbar.locator('.composer-attachment-button').boundingBox())!;
+    for (const field of await fields.all()) {
+      const box = (await field.boundingBox())!;
+      expect(box.x - last.x - last.width).toBeGreaterThanOrEqual(0);
+      expect(box.x - last.x - last.width).toBeLessThanOrEqual(6);
+      last = box;
+    }
+    await expect(toolbar.locator('.composer-send-button')).toBeInViewport({ ratio: 1 });
+    const runner = fields.first();
+    await runner.hover();
+    await expect(runner).toHaveCSS('box-shadow', 'none');
+    const trigger = runner.getByRole('combobox');
+    await trigger.click();
+    await expect(page.getByRole('option', { name: 'MAR Agent' })).toBeVisible();
+    await trigger.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  }
+});
+
+test('Composer keeps Fast, long configuration values and both run actions usable', async ({
+  page
+}) => {
+  for (const width of [320, 360, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    const url = `${fixture.url}composer-options.html?existing-session&running&fast&high-usage&theme=dark${width < 768 ? '&mobile' : ''}`;
+    await page.goto(url);
+    const toolbar = page.locator('.composer-toolbar');
+    const access = toolbar.locator('.composer-access-select');
+    await access.click();
+    await page.getByRole('option', { name: 'Full access', exact: true }).click();
+    await expect(access).toContainText('Full access');
+    await expect(toolbar.locator('.composer-fast-badge')).toBeVisible();
+    const labels = toolbar.locator('.mar-ui-select__label');
+    await expect(labels).toHaveCount(2);
+    for (const label of await labels.all()) {
+      expect(
+        await label.evaluate((el) => el.clientWidth),
+        `value at ${width}px`
+      ).toBeGreaterThanOrEqual(32);
+    }
+    const controls = toolbar.locator('.composer-attachment-button, .mar-ui-select__field');
+    const centers = await controls.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.y + rect.height / 2;
+      })
+    );
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+    const stop = toolbar.locator('.composer-stop-button');
+    const send = toolbar.locator('.composer-send-button');
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    const a = (await stop.boundingBox())!;
+    const b = (await send.boundingBox())!;
+    expect(a.y).toBeCloseTo(b.y, 1);
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+    const height = (await toolbar.boundingBox())!.height;
+    await toolbar.locator('.composer-model-effort-select').click();
+    await expect(
+      page.getByRole('option', {
+        name: 'Engineering model 1 with a descriptive configuration name',
+        exact: true
+      })
+    ).toBeVisible();
+    await page.goto(`${url}&empty`);
+    await expect(stop).toBeVisible();
+    await expect(send).toHaveCount(0);
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+  }
+});
+
 test('Composer lists MAR reasoning options from low to high regardless of profile order', async ({
   page
 }) => {
@@ -327,6 +418,11 @@ for (const [width, theme, hoverColor] of [
     const modelControl = model.getByRole('combobox');
     const access = page.locator('.composer-access-select .mar-ui-select__field');
     const control = access.getByRole('combobox', { name: 'Access' });
+    const modelBox = (await model.boundingBox())!;
+    const accessBox = (await access.boundingBox())!;
+    const gap = accessBox.x - modelBox.x - modelBox.width;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(6);
     const arrowStyle = (field: Locator) =>
       field.locator('[data-mar-icon="chevron-down"]').evaluate((icon) => {
         const { width, height, color } = getComputedStyle(icon);

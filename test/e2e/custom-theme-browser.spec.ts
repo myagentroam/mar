@@ -243,12 +243,14 @@ test('MAR choice and command menus keep selection and actions separate', async (
     return {
       leftInset: itemRect.left - menuRect.left - parseFloat(menuStyle.borderLeftWidth),
       rightInset: menuRect.right - itemRect.right - parseFloat(menuStyle.borderRightWidth),
+      dividerInset: parseFloat(divider.insetInlineStart),
       before: dividerTop - item.previousElementSibling!.getBoundingClientRect().bottom,
       after: itemRect.top - (dividerTop + parseFloat(divider.height))
     };
   });
   expect(layout.leftInset).toBeCloseTo(0, 0);
   expect(layout.rightInset).toBeCloseTo(0, 0);
+  expect(layout.dividerInset).toBeGreaterThan(0);
   expect(layout.before).toBeGreaterThan(0);
   expect(layout.after).toBeCloseTo(layout.before, 1);
   await menu.screenshot({
@@ -725,6 +727,8 @@ test('Message, Dialog and MessageBox close controls share the icon action surfac
     await page.getByTestId(trigger).click();
     const close = page.locator(selector);
     await expect(close).toBeVisible();
+    const target = (await close.boundingBox())!;
+    expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
     await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(close.locator('svg')).toHaveCSS('color', 'rgb(136, 153, 170)');
     await close.hover();
@@ -998,7 +1002,8 @@ test('Appearance choices keep file mode, icon theme and language independent on 
 
 test('custom theme JSON flows through warnings, save, Appearance, reload, export, import and deletion', async ({
   page,
-  context
+  context,
+  browserName
 }, testInfo) => {
   const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
   const apiRequests: string[] = [];
@@ -1085,7 +1090,17 @@ test('custom theme JSON flows through warnings, save, Appearance, reload, export
   expect(await readFile((await download.path())!, 'utf8')).toBe(source);
   await grantClipboardPermissions(context);
   await page.getByRole('button', { name: 'Copy JSON', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+  if (browserName === 'webkit') {
+    // WebKit restricts programmatic clipboard reads. Check the actual paste instead.
+    const target = await page.evaluateHandle(() =>
+      document.body.appendChild(document.createElement('textarea'))
+    );
+    await target.press('ControlOrMeta+v');
+    await expect.poll(() => target.inputValue()).toBe(source);
+    await target.evaluate((element) => element.remove());
+  } else {
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+  }
   await page.locator('input[type=file]').setInputFiles({
     name: 'Ocean.json',
     mimeType: 'application/json',
@@ -1724,7 +1739,7 @@ for (const scheme of ['Light', 'Dark']) {
   });
 
   test(
-    'workspace uses one neutral Git branch tag in the ' + scheme + ' theme',
+    'workspace shows the Git branch without a badge in the ' + scheme + ' theme',
     async ({ page }, testInfo) => {
       const row = page.locator('.theme-option').filter({
         has: page.getByRole('button', { name: 'Inspect ' + scheme, exact: true })
@@ -1736,22 +1751,21 @@ for (const scheme of ['Light', 'Dark']) {
       const branchName = branch.locator('.workspace-branch-name');
       const gitIcon = branch.getByRole('img', { name: 'Git' });
       const input = workspace.getByRole('textbox', { name: 'Workspace branch' });
-      const colors = scheme === 'Light' ? ['#43536b', '#b9cadf'] : ['#c2c2c2', '#474747'];
-      async function expectColors(expected: string[]): Promise<void> {
+      const colors = scheme === 'Light' ? '#52647c' : '#a0a0a0';
+      async function expectColors(expected: string): Promise<void> {
         await expect(branch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        await expect(async () => {
-          const actual = await branch.evaluate((element) => {
-            const style = getComputedStyle(element);
-            return [style.color, style.borderTopColor];
-          });
-          expect(actual.map(resolvedColorToHex)).toEqual(expected);
-          const nameColor = await branchName.evaluate((el) => getComputedStyle(el).color);
-          expect(resolvedColorToHex(nameColor)).toBe(expected[0]);
-        }).toPass({ timeout: 5_000 });
+        await expect(branch).toHaveCSS('border-width', '0px');
+        await expect(branch).toHaveCSS('padding', '0px');
+        await expect(branch).toHaveCSS('box-shadow', 'none');
+        for (const item of [branch, gitIcon, branchName]) {
+          await expect
+            .poll(async () =>
+              resolvedColorToHex(await item.evaluate((element) => getComputedStyle(element).color))
+            )
+            .toBe(expected);
+        }
       }
       await expect(branch).toHaveCount(1);
-      await expect(branch).toHaveCSS('border-top-width', '1px');
-      await expect(branch).toHaveCSS('border-top-style', 'solid');
       await expect(gitIcon).toHaveAttribute('data-mar-icon', 'branch');
       for (const name of [
         'main',
@@ -1804,7 +1818,7 @@ for (const scheme of ['Light', 'Dark']) {
       const theme = JSON.parse(await editor.inputValue());
       theme.name = scheme + ' Git labels';
       Object.assign(theme.colors, {
-        '--mar-text-secondary': '#bacac0',
+        '--mar-text-muted': '#bacac0',
         '--mar-fill-muted': '#26342e',
         '--mar-border-default': '#617469',
         '--mar-border-medium': '#758a7e'
@@ -1822,7 +1836,7 @@ for (const scheme of ['Light', 'Dark']) {
         .click();
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        await expectColors(['#bacac0', scheme === 'Light' ? '#617469' : '#758a7e']);
+        await expectColors('#bacac0');
         await workspace.locator('.session-heading').screenshot({
           path: testInfo.outputPath('workspace-labels-custom-' + width + '.png')
         });
@@ -2290,9 +2304,35 @@ test('theme preview input uses its own palette independently of the active theme
   await expect(input).toHaveCSS('box-shadow', inputShadow);
   await page.getByRole('button', { name: 'Inspect Light', exact: true }).click();
   await expect(preview).toHaveAttribute('data-theme', 'daylight');
-  await expect(input).toHaveCSS('box-shadow', 'rgb(185, 202, 223) 0px 0px 0px 1px inset');
+  const lightShadow = await input.evaluate((element) => getComputedStyle(element).boxShadow);
+  expect(resolvedColorToHex(lightShadow.split(' 0px')[0]!)).toBe('#7587a0');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(realInput).toHaveCSS('box-shadow', inputShadow);
+  // The same custom palette must produce the same field states in both scheme contexts.
+  for (const root of [page.locator('html'), preview]) {
+    await root.evaluate((element) => {
+      element.style.setProperty('--mar-border-default', '#54687a');
+      element.style.setProperty('--mar-border-strong', '#8594ae');
+      element.style.setProperty('--mar-text-muted', '#b7c4d8');
+      element.style.setProperty('--mar-text-secondary', '#d4dff0');
+    });
+  }
+  const custom = async (field: Locator) => {
+    const shadow = () => field.evaluate((element) => getComputedStyle(element).boxShadow);
+    await page.mouse.move(0, 0);
+    const resting = await shadow();
+    await field.hover();
+    const hovered = await shadow();
+    const control = field.getByRole('textbox');
+    await control.focus();
+    const focused = await shadow();
+    await control.blur();
+    expect(new Set([resting, hovered, focused]).size).toBe(3);
+    return [resting, hovered, focused];
+  };
+  const states = await custom(realInput);
+  expect(states[0]).not.toBe(inputShadow);
+  expect(await custom(input)).toEqual(states);
 });
 
 test('filled primary controls and the preview use their respective active palettes', async ({
@@ -3160,6 +3200,7 @@ test('mobile long feedback scrolls without trapping its accessible close control
   expect(layout.message.x).toBeGreaterThanOrEqual(16);
   expect(layout.message.right).toBeLessThanOrEqual(374);
   expect(layout.content.right).toBeLessThanOrEqual(layout.close.x);
+  expect(Math.min(layout.close.width, layout.close.height)).toBeGreaterThanOrEqual(24);
   expect(layout.closeOutsideContent).toBe(true);
   expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
   expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);

@@ -91,6 +91,7 @@ defineExpose({ focus, snapshot, restore });
   <div v-show="visible" class="workspace-search-panel">
     <div class="workspace-search-panel__mode">
       <MarSegmented
+        class="mar-workbench-control"
         :model-value="activeSegment"
         :options="segments"
         :label="translate('generated.workspaceInspector.search')"
@@ -150,7 +151,7 @@ defineExpose({ focus, snapshot, restore });
 .workspace-search-panel__scope {
   flex: none;
   min-width: 0;
-  padding: 0.375rem var(--mar-inspector-content-inset) 0;
+  padding: 6px var(--mar-inspector-content-inset) 0;
 }
 
 .workspace-search-panel__scope {

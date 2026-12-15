@@ -1254,6 +1254,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
     <form class="node-browser-toolbar" @submit.prevent="navigate">
       <div class="node-browser-nav" role="group" :aria-label="t('browser.navigationControls')">
         <MarButton
+          text
           class="node-browser-icon"
           icon="chevron-left"
           :aria-label="t('browser.back')"
@@ -1262,6 +1263,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
           @click="travel('back')"
         />
         <MarButton
+          text
           class="node-browser-icon"
           icon="chevron-right"
           :aria-label="t('browser.forward')"
@@ -1270,6 +1272,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
           @click="travel('forward')"
         />
         <MarButton
+          text
           class="node-browser-icon"
           :icon="active?.loading ? 'close' : 'refresh'"
           :aria-label="t(active?.loading ? 'browser.stop' : 'browser.reload')"
@@ -1328,6 +1331,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       </BrowserAddressInput>
       <MarButton
         v-if="capability.elementPick"
+        text
         class="node-browser-icon node-browser-pick-toggle"
         icon="element-picker"
         :aria-label="t('browser.pickElement')"
@@ -1343,6 +1347,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       />
       <div class="node-browser-download">
         <MarButton
+          text
           class="node-browser-icon"
           icon="download"
           :aria-label="t('browser.downloads')"
@@ -1366,6 +1371,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         @visible-change="commandsOpen = $event"
       >
         <MarButton
+          text
           class="node-browser-icon"
           icon="more"
           :aria-label="t('browser.menu')"
@@ -1636,11 +1642,13 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       :key="chooser.id"
       :model-value="true"
       :title="t('browser.uploadTitle')"
+      width="min(480px, calc(100vw - 32px))"
       @update:model-value="(open) => !open && cancelFiles()"
     >
       <label :for="fileInputId">{{ t('browser.uploadChoose') }}</label>
       <input
         :id="fileInputId"
+        class="node-browser-file-input"
         type="file"
         :multiple="chooser.multiple"
         :disabled="uploadStatus !== undefined"
@@ -1662,9 +1670,10 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       v-if="dialog"
       :model-value="true"
       :title="t('browser.dialog')"
+      width="min(480px, calc(100vw - 32px))"
       @update:model-value="(open) => !open && respond(false)"
     >
-      <p>{{ dialog.message }}</p>
+      <p class="node-browser-dialog-message">{{ dialog.message }}</p>
       <MarInput
         v-if="dialog.type === 'prompt'"
         v-model="answer"
@@ -1681,6 +1690,12 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
 </template>
 
 <style scoped>
+.node-browser-file-input {
+  max-inline-size: 100%;
+}
+.node-browser-dialog-message {
+  overflow-wrap: anywhere;
+}
 .node-browser {
   display: flex;
   flex-direction: column;
@@ -1720,14 +1735,15 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   --browser-tab-corner: 8px;
   container-type: inline-size;
   background: var(--mar-ui-bg-subtle);
-  border-block-end: 1px solid var(--mar-ui-border-default);
+  border-block-end: 1px solid var(--mar-ui-border-subtle);
 }
 .node-browser-tabs :deep(.mar-tab-strip) {
   padding-inline: var(--browser-tab-corner);
 }
 .node-browser-tabs :deep(.browser-web-tab) {
   position: relative;
-  inline-size: clamp(6rem, 28cqi, 13rem);
+  /* Leave room for the favicon and close action before fading the page title. */
+  inline-size: clamp(8.375rem, 42cqi, 13rem);
   margin-inline-start: 0;
   border: 0;
   border-radius: 10px 10px 0 0;
@@ -1773,13 +1789,23 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   background: radial-gradient(circle at 100% 0, transparent 68%, var(--mar-ui-fill-selection) 72%);
 }
 .node-browser-toolbar {
-  background: color-mix(in srgb, var(--mar-ui-bg-panel) 75%, var(--mar-ui-fill-row-hover));
-  gap: 0.25rem;
-  padding: 0.25rem;
-  border-block-end: 1px solid var(--mar-ui-border);
+  background: var(--mar-ui-bg-panel);
+  gap: 0.125rem;
+  padding: 0.375rem;
+  border-block-end: 1px solid var(--mar-ui-border-subtle);
+}
+.node-browser-address {
+  margin-inline: 0.25rem;
+}
+.node-browser-address :deep(.mar-ui-field-frame) {
+  min-block-size: 1.875rem;
 }
 .node-browser-address :deep(.mar-ui-input__body) {
+  padding-inline-start: 0.5rem;
   padding-inline-end: 2px;
+}
+.node-browser-address :deep(.mar-ui-input__field:not(:focus)) {
+  text-overflow: ellipsis;
 }
 .node-browser-address-loading {
   display: grid;
@@ -1883,24 +1909,18 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   text-align: center;
   pointer-events: none;
 }
-.node-browser-nav > :not(:first-child) {
-  margin-inline-start: -1px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-}
-.node-browser-nav > :not(:last-child) {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-.node-browser-nav > :is(:hover, :focus-visible) {
-  z-index: 1;
-}
 .node-browser-nav {
-  isolation: isolate;
   flex: none;
+  gap: 0.125rem;
 }
-.node-browser-nav > :focus-visible {
-  position: relative;
+.node-browser-nav > .node-browser-icon + .node-browser-icon {
+  margin-inline-start: 0;
+}
+@media (pointer: coarse) {
+  .node-browser-toolbar .node-browser-icon:not(.node-browser-address-external) {
+    min-inline-size: 2rem;
+    min-block-size: 2rem;
+  }
 }
 .node-browser-body {
   position: relative;

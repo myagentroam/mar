@@ -345,11 +345,14 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     }
   }
 
-  async function changePassword(input: {
-    readonly currentPassword: string;
-    readonly password: string;
-    readonly confirmation: string;
-  }): Promise<boolean> {
+  async function changePassword(
+    input: {
+      readonly currentPassword: string;
+      readonly password: string;
+      readonly confirmation: string;
+    },
+    onConfirmed?: () => void
+  ): Promise<boolean> {
     if (input.password.length < MIN_PASSWORD_LENGTH) {
       options.passwordError.value = translate(
         'generated.adminAuthService.theNewPasswordMustContainAtLeast',
@@ -386,6 +389,8 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
       options.csrfToken.value = result.csrfToken;
       window.sessionStorage.setItem(CSRF_STORAGE_KEY, result.csrfToken);
       options.password.value = '';
+      // Let the initiating dialog close before feedback chooses its visible owner.
+      onConfirmed?.();
       options.notice(
         translate('generated.adminAuthService.passwordUpdatedPreviousSignInSessionsWere'),
         'success'
@@ -501,11 +506,14 @@ export interface WorkbenchIdentityView {
     readonly userAgent: string;
     readonly current: boolean;
   }[];
-  changePassword: (input: {
-    readonly currentPassword: string;
-    readonly password: string;
-    readonly confirmation: string;
-  }) => Promise<boolean>;
+  changePassword: (
+    input: {
+      readonly currentPassword: string;
+      readonly password: string;
+      readonly confirmation: string;
+    },
+    onConfirmed?: () => void
+  ) => Promise<boolean>;
   csrfToken: string;
   formatSessionTime: (value: number, timeZone?: string) => string;
   loading: boolean;

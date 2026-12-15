@@ -17,7 +17,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { MarMessageBox } from '../../service/message-box-service.js';
+import { createManagementFormService } from '../../service/management-form-service.js';
 import { translate } from '../../service/locale-preference-service';
 import {
   createSystemConfigurationService,
@@ -122,6 +122,11 @@ const originRules: FormRules = {
   ]
 };
 const { snapshot, drafts, editingKey, savingKey, loading, beginEdit, cancelEdit } = service;
+const { saving, submit, confirm, isActive } = createManagementFormService(
+  () => props.writable,
+  () => loading.value || savingKey.value !== null
+);
+const pending = computed(() => saving.value || savingKey.value !== null);
 const initialized = ref(false);
 const originModel = computed(() => ({ origin: drafts.value.htmlPreviewOrigin }));
 const rows = computed(() =>
@@ -171,8 +176,9 @@ function openSmtpDialog(): void {
 async function load(): Promise<void> {
   try {
     await service.load();
-    initialized.value = true;
+    if (isActive()) initialized.value = true;
   } catch (error) {
+    if (!isActive()) return;
     initialized.value = false;
     showMessage(
       error instanceof Error
@@ -185,59 +191,50 @@ async function load(): Promise<void> {
 }
 
 async function save(key: string): Promise<void> {
-  if (!props.writable) return;
+  if (!props.writable || pending.value || editingKey.value !== key) return;
+  if (key === 'html-preview-origin') return submit(originForm, undefined, () => persist(key));
+  if (key !== 'mail-smtp') return persist(key);
   smtpValidationError.value = '';
-  if (key === 'html-preview-origin') {
-    try {
-      await originForm.value?.validate();
-    } catch {
-      return;
-    }
-  }
-  if (key === 'mail-smtp') {
-    if (smtpEnabled.value) {
-      try {
-        await smtpForm.value?.validate();
-      } catch {
-        return;
-      }
+  if (smtpEnabled.value) {
+    return submit(smtpForm, smtpDialogOpen, async () => {
       const config = JSON.stringify({ ...smtpModel });
       if (!service.validValue(smtpSetting, config)) {
         smtpValidationError.value = translate('generated.systemConfigurationPage.smtpInvalid');
         return;
       }
       service.setDraft(key, config);
-    } else {
-      if (snapshot.value.smtpConfiguration !== '{}') {
-        try {
-          await MarMessageBox.confirm(
-            translate('generated.systemConfigurationPage.smtpDisableConfirmation'),
-            translate('generated.systemConfigurationPage.smtpDisableTitle'),
-            {
-              icon: marIcon('warning'),
-              type: 'warning',
-              confirmButtonText: translate('generated.systemConfigurationPage.smtpDisableTitle'),
-              cancelButtonText: translate('common.cancel')
-            }
-          );
-        } catch (error) {
-          if (error === 'cancel' || error === 'close') return;
-          showMessage(
-            error instanceof Error
-              ? errorMessage(error)
-              : translate('generated.systemConfigurationPage.unableToSaveSystemConfiguration'),
-            'error',
-            error
-          );
-          return;
-        }
-      }
-      if (!smtpDialogOpen.value || editingKey.value !== key) return;
-      service.setDraft(key, '{}');
+      await persist(key);
+    });
+  }
+  if (snapshot.value.smtpConfiguration !== '{}') {
+    try {
+      if (
+        !(await confirm(
+          translate('generated.systemConfigurationPage.smtpDisableConfirmation'),
+          translate('generated.systemConfigurationPage.smtpDisableTitle'),
+          {
+            icon: marIcon('warning'),
+            type: 'warning',
+            confirmButtonType: 'danger',
+            confirmButtonText: translate('generated.systemConfigurationPage.smtpDisableTitle'),
+            cancelButtonText: translate('common.cancel')
+          }
+        ))
+      )
+        return;
+    } catch (error) {
+      if (error !== 'cancel' && error !== 'close') saveError(error);
+      return;
     }
   }
+  if (!smtpDialogOpen.value || smtpEnabled.value || editingKey.value !== key) return;
+  service.setDraft(key, '{}');
+  await persist(key);
+}
+
+async function persist(key: string): Promise<void> {
   try {
-    if (await service.save(key)) {
+    if ((await service.save(key)) && isActive()) {
       if (key === 'mail-smtp') smtpDialogOpen.value = false;
       showMessage(
         translate('generated.systemConfigurationPage.systemConfigurationSaved'),
@@ -245,14 +242,18 @@ async function save(key: string): Promise<void> {
       );
     }
   } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.systemConfigurationPage.unableToSaveSystemConfiguration'),
-      'error',
-      error
-    );
+    saveError(error);
   }
+}
+function saveError(error: unknown) {
+  if (!isActive()) return;
+  showMessage(
+    error instanceof Error
+      ? errorMessage(error)
+      : translate('generated.systemConfigurationPage.unableToSaveSystemConfiguration'),
+    'error',
+    error
+  );
 }
 
 onMounted(() => {
@@ -262,12 +263,9 @@ onMounted(() => {
 <template>
   <section class="mar-management-page">
     <div class="mar-table-actions">
-      <MarButton
-        :icon="marIcon('refresh')"
-        :disabled="loading || savingKey !== null"
-        @click="load"
-        >{{ translate('generated.systemConfigurationPage.refresh') }}</MarButton
-      >
+      <MarButton :icon="marIcon('refresh')" :disabled="loading || pending" @click="load">{{
+        translate('generated.systemConfigurationPage.refresh')
+      }}</MarButton>
     </div>
     <MarTable :data="initialized ? rows : []" row-key="key" :aria-busy="loading">
       <template v-if="loading" #loading
@@ -294,7 +292,7 @@ onMounted(() => {
             "
             :min="row.min"
             :max="row.max"
-            :disabled="savingKey !== null"
+            :disabled="pending || !writable"
             @update:model-value="service.setDraft(row.key, $event)"
             ><template #decrease-icon><MarIcon name="subtract" /></template
             ><template #increase-icon><MarIcon name="plus" /></template
@@ -303,6 +301,9 @@ onMounted(() => {
           <MarForm
             v-else-if="row.type === 'origin' && editingKey === row.key"
             ref="originForm"
+            scroll-to-error
+            :disabled="pending || !writable"
+            @submit.prevent="save(row.key)"
             :model="originModel"
             :rules="originRules"
           >
@@ -310,7 +311,6 @@ onMounted(() => {
               <MarInput
                 :model-value="originDraft(row.field)"
                 :placeholder="translate(row.placeholderKey)"
-                :disabled="savingKey !== null"
                 @update:model-value="service.setDraft(row.key, $event)"
               />
             </MarFormItem>
@@ -323,7 +323,7 @@ onMounted(() => {
           <MarSwitch
             v-else
             :model-value="drafts[row.field] === true"
-            :disabled="editingKey !== row.key || !writable || savingKey !== null"
+            :disabled="editingKey !== row.key || !writable || pending"
             @update:model-value="service.setDraft(row.key, $event)"
           />
         </template>
@@ -348,7 +348,7 @@ onMounted(() => {
               type="primary"
               :icon="marIcon('check')"
               :loading="savingKey === row.key"
-              :disabled="!writable || savingKey !== null"
+              :disabled="!writable || pending"
               @click="save(row.key)"
             >
               {{ translate('generated.systemConfigurationPage.save') }}
@@ -356,7 +356,7 @@ onMounted(() => {
             <MarButton
               link
               :icon="marIcon('close')"
-              :disabled="savingKey !== null"
+              :disabled="pending"
               @click="cancelEdit(row.key)"
             >
               {{ translate('common.cancel') }}
@@ -372,22 +372,23 @@ onMounted(() => {
       v-model="smtpDialogOpen"
       :title="translate('generated.systemConfigurationPage.smtp')"
       width="min(620px, calc(100vw - 32px))"
-      :close-on-click-modal="savingKey === null"
-      :close-on-press-escape="savingKey === null"
-      :show-close="savingKey === null"
+      :close-locked="pending"
       append-to-body
     >
       <div class="smtp-toggle">
         <span>{{ translate('generated.systemConfigurationPage.smtpEnable') }}</span>
         <MarSwitch
           v-model="smtpEnabled"
-          :disabled="savingKey !== null"
+          :disabled="pending || !writable"
           :aria-label="translate('generated.systemConfigurationPage.smtpEnable')"
         />
       </div>
       <MarForm
         v-if="smtpEnabled"
         ref="smtpForm"
+        :disabled="pending || !writable"
+        @submit.prevent="save('mail-smtp')"
+        scroll-to-error
         :model="smtpModel"
         :rules="smtpRules"
         label-position="top"
@@ -400,14 +401,9 @@ onMounted(() => {
           :closable="false"
         />
         <MarFormItem :label="translate('generated.systemConfigurationPage.smtpHost')" prop="host">
-          <MarInput
-            v-model="smtpModel.host"
-            maxlength="253"
-            autocomplete="off"
-            :disabled="savingKey !== null"
-          />
+          <MarInput v-model="smtpModel.host" maxlength="253" autocomplete="off" />
         </MarFormItem>
-        <div class="smtp-form__pair">
+        <div class="smtp-form__pair mar-ui-form-grid">
           <MarFormItem :label="translate('generated.systemConfigurationPage.smtpPort')" prop="port">
             <MarInputNumber
               v-model="smtpModel.port"
@@ -415,13 +411,11 @@ onMounted(() => {
               :min="1"
               :max="65535"
               :controls="false"
-              :disabled="savingKey !== null"
             />
           </MarFormItem>
           <MarFormItem :label="translate('generated.systemConfigurationPage.smtpTls')" prop="tls">
             <MarSelect
               v-model="smtpModel.tls"
-              :disabled="savingKey !== null"
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
             >
@@ -431,34 +425,19 @@ onMounted(() => {
           </MarFormItem>
         </div>
         <MarFormItem :label="translate('generated.systemConfigurationPage.smtpFrom')" prop="from">
-          <MarInput
-            v-model="smtpModel.from"
-            maxlength="320"
-            autocomplete="off"
-            :disabled="savingKey !== null"
-          />
+          <MarInput v-model="smtpModel.from" maxlength="320" autocomplete="off" />
         </MarFormItem>
         <MarFormItem
           :label="translate('generated.systemConfigurationPage.smtpFromName')"
           prop="fromName"
         >
-          <MarInput
-            v-model="smtpModel.fromName"
-            maxlength="128"
-            autocomplete="off"
-            :disabled="savingKey !== null"
-          />
+          <MarInput v-model="smtpModel.fromName" maxlength="128" autocomplete="off" />
         </MarFormItem>
         <MarFormItem
           :label="translate('generated.systemConfigurationPage.smtpUsername')"
           prop="username"
         >
-          <MarInput
-            v-model="smtpModel.username"
-            maxlength="320"
-            autocomplete="off"
-            :disabled="savingKey !== null"
-          />
+          <MarInput v-model="smtpModel.username" maxlength="320" autocomplete="off" />
         </MarFormItem>
         <MarFormItem
           :label="translate('generated.systemConfigurationPage.smtpPassword')"
@@ -474,21 +453,25 @@ onMounted(() => {
                 ? translate('generated.systemConfigurationPage.smtpPasswordKeep')
                 : undefined
             "
-            :disabled="savingKey !== null"
           />
         </MarFormItem>
       </MarForm>
       <div class="smtp-template-row">
-        <MailTemplateManagement :request="request" :writable="writable" />
+        <MailTemplateManagement :request="request" :writable="writable && !pending" />
       </div>
       <p class="smtp-dialog-hint">
         {{ translate('generated.systemConfigurationPage.smtpDialogHint') }}
       </p>
       <template #footer>
-        <MarButton :disabled="savingKey !== null" @click="smtpDialogOpen = false">
+        <MarButton :disabled="pending" @click="smtpDialogOpen = false">
           {{ translate('common.cancel') }}
         </MarButton>
-        <MarButton type="primary" :loading="savingKey === 'mail-smtp'" @click="save('mail-smtp')">
+        <MarButton
+          type="primary"
+          :disabled="!writable || pending"
+          :loading="savingKey === 'mail-smtp'"
+          @click="save('mail-smtp')"
+        >
           {{ translate('generated.systemConfigurationPage.save') }}
         </MarButton>
       </template>
@@ -507,9 +490,8 @@ onMounted(() => {
   padding: 4px 0 16px;
 }
 .smtp-form__pair {
-  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  column-gap: 16px;
 }
 .smtp-form__pair :deep(.mar-ui-input-number),
 .smtp-form__pair :deep(.mar-ui-select) {

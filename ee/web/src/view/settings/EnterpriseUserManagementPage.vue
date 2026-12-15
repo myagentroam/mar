@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -107,14 +108,14 @@ function dismissCredentials(): void {
   credentialSequence.value += 1;
 }
 const keyword = ref('');
-const roleFilter = ref<EnterpriseRole | ''>('');
+const roleFilter = ref<EnterpriseRole>();
 const organizationFilter = ref<number>();
 const enabledFilter = ref<boolean>();
 const sortBy = ref<string>();
 const sortOrder = ref<'asc' | 'desc'>();
 const initialFilters = managementUrlValues('users', ['keyword', 'role', 'organization', 'status']);
 keyword.value = initialFilters.keyword ?? '';
-roleFilter.value = (initialFilters.role as EnterpriseRole | undefined) ?? '';
+roleFilter.value = initialFilters.role as EnterpriseRole | undefined;
 organizationFilter.value = initialFilters.organization
   ? Number(initialFilters.organization)
   : undefined;
@@ -129,7 +130,7 @@ const usersPage = createUserManagementService<EnterpriseUser>({
   endpoint: '/api/enterprise/users',
   query: () => ({
     keyword: keyword.value,
-    role: roleFilter.value || undefined,
+    role: roleFilter.value,
     organizationId: organizationFilter.value,
     status:
       enabledFilter.value === undefined ? undefined : enabledFilter.value ? 'enabled' : 'disabled',
@@ -145,7 +146,7 @@ let loadSequence = 0;
 watch([keyword, roleFilter, organizationFilter, enabledFilter], () => {
   replaceManagementUrlValues('users', {
     keyword: keyword.value,
-    role: roleFilter.value || undefined,
+    role: roleFilter.value,
     organization: organizationFilter.value,
     status:
       enabledFilter.value === undefined ? undefined : enabledFilter.value ? 'enabled' : 'disabled'
@@ -439,7 +440,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="mar-management-page">
+  <section class="mar-management-page mar-management-list">
     <div class="mar-filter-row">
       <label class="mar-filter-field"
         ><span>{{ translate('generated.organizationUserManagementPage.user') }}</span
@@ -455,10 +456,9 @@ onUnmounted(() => {
         ><span>{{ translate('generated.organizationUserManagementPage.role') }}</span
         ><MarSelect
           v-model="roleFilter"
+          clearable
           :placeholder="translate('generated.organizationUserManagementPage.selectARole2')"
           ><MarOption
-            :label="translate('generated.organizationUserManagementPage.allRoles')"
-            value="" /><MarOption
             v-for="role in roles"
             :key="role"
             :label="roleLabel(role)"
@@ -518,7 +518,13 @@ onUnmounted(() => {
         :label="translate('generated.organizationUserManagementPage.user2')"
         sortable="custom"
         min-width="120"
-      />
+      >
+        <template #default="{ row }">
+          <ManagementDetailButton @open="openUserDetail(row)">{{
+            row.username
+          }}</ManagementDetailButton>
+        </template>
+      </MarTableColumn>
       <MarTableColumn
         prop="email"
         :label="translate('generated.organizationUserManagementPage.email')"
@@ -555,7 +561,7 @@ onUnmounted(() => {
       <MarTableColumn
         :label="translate('generated.organizationUserManagementPage.actions2')"
         :width="usersPage.mobileViewport.value ? undefined : 320"
-        :min-width="usersPage.mobileViewport.value ? 144 : undefined"
+        :min-width="usersPage.mobileViewport.value ? 264 : undefined"
         ><template #default="{ row }"
           ><div class="mar-row-actions mar-row-actions--wrap" @click.stop>
             <MarButton
@@ -611,7 +617,12 @@ onUnmounted(() => {
           : translate('generated.organizationUserManagementPage.editUser')
       "
       width="min(480px, calc(100vw - 32px))"
-      ><MarForm ref="userFormRef" :model="userForm" :rules="userRules" label-position="top"
+      ><MarForm
+        ref="userFormRef"
+        scroll-to-error
+        :model="userForm"
+        :rules="userRules"
+        label-position="top"
         ><MarFormItem
           :label="translate('generated.organizationUserManagementPage.username')"
           prop="username"

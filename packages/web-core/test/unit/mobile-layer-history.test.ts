@@ -252,6 +252,27 @@ describe('mobile temporary-layer history', () => {
     expect(closeAside).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])(
+    'does not restore across another route with copied marker=%s',
+    (copyMarker) => {
+      const browser = installFakeBrowser({ route: 'original' });
+      const coordinator = createMobileLayerHistoryCoordinator();
+      const closeParent = vi.fn();
+      const closeChild = vi.fn();
+      coordinator.register(closeParent);
+      const state = copyMarker ? browser.history.state : {};
+      browser.history.pushState({ ...state, route: 'other' }, '', '/other');
+      coordinator.register(closeChild);
+
+      browser.history.go(-3);
+      expect(browser.history.flushTraversal()).toBe(true);
+      expect(browser.history.queuedTraversals).toBe(0);
+      expect(browser.history.state).toEqual({ route: 'original' });
+      expect(closeParent).not.toHaveBeenCalled();
+      expect(closeChild).not.toHaveBeenCalled();
+    }
+  );
+
   it('borrows the restored entry for an asynchronous close confirmation', async () => {
     const browser = installFakeBrowser({ page: 'workbench', draft: 'keep' });
     const coordinator = createMobileLayerHistoryCoordinator();

@@ -14,7 +14,7 @@ import { runnerLabel } from '../../util/workbench-presentation.js';
 import { userInputQuestions } from '../../util/conversation-presentation.js';
 import { sessionTitle } from '../../util/session-presentation.js';
 import { errorMessage } from '../../util/error-presentation.js';
-import WorkspaceSessionTreeButton from '../workspace/WorkspaceSessionTreeButton.vue';
+import WorkspaceCollaborationButton from '../workspace/WorkspaceCollaborationButton.vue';
 import ConversationHeader from '../conversation/ConversationHeader.vue';
 import ConversationScroll from '../conversation/ConversationScroll.vue';
 import ConversationTimeline from '../conversation/ConversationTimeline.vue';
@@ -33,16 +33,15 @@ const props = defineProps<{
   controller: WorkspaceSessionPaneView;
   openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
   navigateSession?: OpenSessionReference;
-  treeSupported?: boolean;
   collaborationEnabled?: boolean;
   asideReady?: boolean;
   asideControls?: string;
   asideExpanded?: boolean;
   asideDisabled?: boolean;
   currentHistorySearchReady?: boolean | undefined;
-  treeOpenSessionId?: string | undefined;
-  treeSummaries?: readonly NavigationSummary[] | undefined;
-  treeStatus?: 'idle' | 'loading' | 'ready' | 'failed';
+  collaborationOpenSessionId?: string | undefined;
+  collaborationSummaries?: readonly NavigationSummary[] | undefined;
+  collaborationStatus?: 'idle' | 'loading' | 'ready' | 'failed';
 }>();
 const state = props.controller.state;
 const workspaceTarget = state.workspaceTarget;
@@ -125,13 +124,16 @@ const sessionContextKey = computed(() =>
   ])
 );
 const emit = defineEmits<{
-  openTree: [sessionId: string, anchor: HTMLElement, title: string];
+  openCollaboration: [sessionId: string, title: string];
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
   openHistorySearch: [];
-  sessionMenuOpen: [];
   previewAttachment: [attachment: ComposerAttachment];
   reload: [];
 }>();
+function showCollaboration(id: string): void {
+  const session = configuration.selectedSession;
+  if (session && session.id === id) emit('openCollaboration', id, sessionTitle(session));
+}
 const composer = ref<{
   readonly $el: HTMLElement;
   focusAt(cursor: number): void;
@@ -200,38 +202,20 @@ onBeforeUnmount(() => {
         :content-search-ready="controller.filesReady.value"
         @open-surface="emit('openSurface', $event)"
         @open-history-search="emit('openHistorySearch')"
-        @session-menu-open="emit('sessionMenuOpen')"
-        @open-tree="
-          (id, anchor) =>
-            emit(
-              'openTree',
-              id,
-              anchor,
-              configuration.selectedSession ? sessionTitle(configuration.selectedSession) : id
-            )
-        "
+        @open-collaboration="showCollaboration"
       >
         <template v-if="$slots['session-menu']" #session-menu="menu">
           <slot name="session-menu" v-bind="menu" />
         </template>
-        <template #tree="{ sessionId }">
-          <WorkspaceSessionTreeButton
-            v-if="workspaceTarget && treeSupported"
+        <template #collaboration="{ sessionId }">
+          <WorkspaceCollaborationButton
+            v-if="workspaceTarget && collaborationEnabled"
             :key="sessionId"
             :session-id="sessionId"
-            :open="treeOpenSessionId === sessionId"
-            :summary="treeSummaries?.find((item) => item.anchorSessionId === sessionId)"
-            :status="treeStatus ?? 'idle'"
-            :collaboration="collaborationEnabled === true"
-            @show="
-              (id, anchor) =>
-                emit(
-                  'openTree',
-                  id,
-                  anchor,
-                  configuration.selectedSession ? sessionTitle(configuration.selectedSession) : id
-                )
-            "
+            :open="collaborationOpenSessionId === sessionId"
+            :summary="collaborationSummaries?.find((item) => item.anchorSessionId === sessionId)"
+            :status="collaborationStatus ?? 'idle'"
+            @show="showCollaboration"
           />
         </template>
       </ConversationHeader>
@@ -332,6 +316,7 @@ onBeforeUnmount(() => {
           :runs="controller.conversationRuns.value"
           :turns="displayedTurns"
           :history-anchor="anchoredHistory.anchor.value"
+          :restoring-entry="anchoredHistory.restoringEntry.value"
           :performance="performance"
           :initializing="loadingContent"
           :initial-render-version="state.conversation.initialRenderVersion.value"

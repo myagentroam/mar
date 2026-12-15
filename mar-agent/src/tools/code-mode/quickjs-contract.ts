@@ -11,6 +11,7 @@ export interface QuickJSEngine {
     tools: readonly string[];
     parameterlessTools: readonly string[];
     state: readonly CodeModeStateEntry[];
+    stateRecency?: readonly string[];
     signal: AbortSignal;
     limits: {
       memoryBytes: number;
@@ -25,7 +26,10 @@ export interface QuickJSEngine {
       stateTotalBytes: number;
       sleepMs: number;
     };
-    onToolCall(call: ToolCall): Promise<ProgrammaticToolResult>;
+    onToolCall(
+      call: ToolCall,
+      stream?: { push(data: unknown): void; close?: () => void }
+    ): Promise<ProgrammaticToolResult>;
     onObserve(
       value:
         | { type: 'tool_result'; operationId: string }
@@ -40,6 +44,9 @@ export interface QuickJSEngine {
         | { type: 'image'; value: unknown }
     ): void;
     onYield(): void;
-  }): Promise<{ readonly stateMutations: readonly CodeModeStateMutation[] }>;
+  }): Promise<{
+    readonly stateMutations: readonly CodeModeStateMutation[];
+    readonly stateTouches: readonly string[];
+  }>;
   dispose(): Promise<void>;
 }

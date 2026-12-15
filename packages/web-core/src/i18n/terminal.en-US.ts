@@ -26,8 +26,6 @@ export const terminalEnUS = {
         'The terminal closure result is unknown. The terminal may have been closed. {value0}',
       releaseResultsUnknown:
         'Terminal release results could not all be confirmed ({value0} affected). Some terminals may still be running. {value1}',
-      terminalProfile: 'Terminal Profile',
-      terminalProfile2: 'Terminal Profile',
       collapseTerminal: 'Collapse terminal',
       expandTerminal: 'Expand terminal',
       collapseTerminal2: 'Collapse terminal',

@@ -27,11 +27,12 @@ import {
   onBeforeUpdate,
   onUpdated,
   provide,
-  reactive,
   ref,
-  watch,
-  type ComponentPublicInstance
+  watch
 } from 'vue';
+import { createConversationDisclosure } from '../../service/conversation-disclosure-service.js';
+import { createConversationRenderWindow } from '../../service/conversation-render-window-service.js';
+import { WINDOW_THRESHOLD } from '../../util/conversation-render-window.js';
 import AgentMarkdown from './AgentMarkdown.vue';
 import {
   CONVERSATION_MARKDOWN_CACHE_KEY,
@@ -49,6 +50,7 @@ import FileTypeIcon from '../workspace/FileTypeIcon.vue';
 import {
   conversationWorkProcessProjection,
   conversationWorkProcessVisibleBlocks,
+  conversationWorkProcessBlocks,
   conversationFileChangeResultBlocks,
   nextConversationRenderItemCount,
   type ConversationProcessBlock
@@ -61,6 +63,7 @@ import {
   conversationPayload,
   conversationItemCount,
   conversationRollbackBoundary,
+  conversationRewindBoundary,
   conversationTurnHasRunId,
   initialConversationRenderItemCount,
   latestConversationItems
@@ -77,6 +80,7 @@ import {
   conversationItemCopyText,
   conversationErrorCodeVisible,
   conversationErrorPresentation,
+  planExplanation,
   planSteps,
   taskListItems,
   approvalDetail,
@@ -126,6 +130,7 @@ const props = defineProps<{
   readonly loading: boolean;
   readonly initializing: boolean;
   readonly initialRenderVersion: number;
+  readonly restoringEntry?: string | undefined;
   readonly historyAnchor?: ConversationHistoryReadingAnchor | undefined;
   readonly imageAttachments: (runId: string | null, payload: unknown) => readonly ImageAttachment[];
   readonly userInputQuestions: (payload: unknown) => readonly UserInputQuestion[];
@@ -138,7 +143,7 @@ const props = defineProps<{
   readonly toolChangeEnabled?: boolean;
   readonly rewindEnabled: boolean;
   readonly rollbackEnabled: boolean;
-  readonly captureRenderAnchor: () => () => void;
+  readonly captureRenderAnchor: (mode?: 'window') => () => void;
 }>();
 
 provide(CONVERSATION_MARKDOWN_CACHE_KEY, createConversationMarkdownCache());
@@ -183,11 +188,7 @@ let previousMotionReady = (props.synchronized ?? props.nodeReady) && !props.init
 let enteringAfter: Set<string> | undefined;
 onBeforeUpdate(() => {
   if (typeof document === 'undefined') return;
-  const signature = processBlocks.value
-    .flatMap((block) =>
-      block.entries.map(({ turn, displayItem }) => `${turn.sessionId}:${displayItem.id}`)
-    )
-    .join('\n');
+  const signature = entrySignature.value;
   enteringAfter = undefined;
   if (
     signature !== previousEntrySignature &&
@@ -271,7 +272,7 @@ const processMetadata = computed(
       new Set(runDurations.value.keys())
     ).metadataBlocks
 );
-const processViews = new Map<string, InstanceType<typeof ConversationWorkProcess>>();
+
 const copiedMessage = ref<string>();
 const copyResetTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -312,13 +313,17 @@ function scheduleProgressiveRender(): void {
     if (generation !== renderGeneration) return;
     renderFrame = undefined;
     const restoreAnchor = props.captureRenderAnchor();
-    renderedItemCount.value = nextConversationRenderItemCount(
-      props.turns,
-      renderedItemCount.value,
-      processMetadata.value,
-      (id) => processViews.get(id)?.isOpen(),
-      CONVERSATION_RENDER_BATCH_ITEMS
-    );
+    // The virtual window bounds DOM work; do not re-project a long history every eight items.
+    renderedItemCount.value =
+      total > WINDOW_THRESHOLD && timelineElement.value?.closest('.conversation-scroll')
+        ? total
+        : nextConversationRenderItemCount(
+            props.turns,
+            renderedItemCount.value,
+            processMetadata.value,
+            disclosure.isOpen,
+            CONVERSATION_RENDER_BATCH_ITEMS
+          );
     await nextTick();
     if (generation !== renderGeneration) return;
     restoreAnchor();
@@ -415,9 +420,6 @@ const latestPlanItemId = computed(
       .filter((item) => item.kind === 'plan')
       .at(-1)?.id
 );
-
-const reasoningDisclosure = reactive<Record<string, boolean>>({});
-const groupedItemDisclosure = reactive<Record<string, boolean>>({});
 
 function updateReasoningDisclosure(id: string, event: Event): void {
   reasoningDisclosure[id] = (event.currentTarget as HTMLDetailsElement).open;
@@ -537,7 +539,7 @@ function hasConversationDetail(item: ConversationItem): boolean {
 
 function hasPlanContent(item: ConversationItem): boolean {
   return (
-    conversationItemText(item.kind, item.payload).length > 0 ||
+    planExplanation(item.payload).length > 0 ||
     planSteps(item.payload).length > 0 ||
     (item.id === latestPlanItemId.value && props.planContinuation !== undefined)
   );
@@ -602,62 +604,16 @@ function userMessageActions(turn: ConversationTurn, item: ConversationItem) {
   };
 }
 
-const processBlocks = computed(() =>
-  conversationFileChangeResultBlocks(
-    props.turns,
-    conversationWorkProcessVisibleBlocks(
-      renderedTurns.value,
-      processMetadata.value,
-      new Set(runDurations.value.keys())
-    ),
-    props.runs
-  )
-);
-const collaborationHitGroup = computed(() => {
-  if (props.historyAnchor === undefined) return;
-  for (const block of processBlocks.value) {
-    const hit = block.entries.find(
-      ({ turn, displayItem }) =>
-        displayItem.type === 'subagent_group' &&
-        displayItem.items.some((item) => isHistoryHit(turn, item.id))
-    );
-    if (hit !== undefined) return hit.displayItem.id;
-  }
+const processBlocks = computed(() => {
+  const footers = new Set(runDurations.value.keys());
+  // The partial first paint needs full process metadata. Once the complete data
+  // window is projected, derive blocks and process facts together in one pass.
+  const blocks =
+    renderedItemCount.value >= conversationItemCount(props.turns)
+      ? conversationWorkProcessBlocks(renderedTurns.value, props.runs, footers)
+      : conversationWorkProcessVisibleBlocks(renderedTurns.value, processMetadata.value, footers);
+  return conversationFileChangeResultBlocks(props.turns, blocks, props.runs);
 });
-watch(
-  [() => props.historyAnchor, collaborationHitGroup],
-  ([anchor, group]) => {
-    // Reveal the leaf before the scroll service positions it. Later paging must not reopen it.
-    if (anchor === undefined || group === undefined) return;
-    groupedItemDisclosure[`group:${group}`] = true;
-    groupedItemDisclosure[anchor.itemId] = true;
-  },
-  { immediate: true }
-);
-watch(
-  () => [
-    ...renderedTurns.value.flatMap((turn) =>
-      turn.items.flatMap((item) => [
-        item.id,
-        `group:${item.id}`,
-        `tool:${item.id}`,
-        ...(item.kind === 'tool_call' && toolPresentation(item.payload)?.kind === 'READ'
-          ? conversationToolEntries([item]).map(({ id }) => id)
-          : [])
-      ])
-    ),
-    // Temporary results have their own display identity.
-    ...processBlocks.value.flatMap((block) =>
-      block.entries.flatMap(({ displayItem }) => [displayItem.id, `group:${displayItem.id}`])
-    )
-  ],
-  (itemIds) => {
-    const currentIds = new Set(itemIds);
-    for (const id of Object.keys(groupedItemDisclosure)) {
-      if (!currentIds.has(id)) delete groupedItemDisclosure[id];
-    }
-  }
-);
 const synchronized = computed(() => props.synchronized ?? (props.nodeReady && !props.initializing));
 // Live observations have one presentation target, never every historical segment of a Run.
 const performanceBlockId = computed(
@@ -677,25 +633,42 @@ const responseSince = computed(() => {
   return performance.lastVisibleResponseAt ?? run.startedAt ?? undefined;
 });
 
-// Only real process groups own disclosure state. Plain entries and round footers
-// use a native section so restoring a timeline does not mount transitions for them.
+const entrySignature = computed(() =>
+  processBlocks.value
+    .flatMap((block) =>
+      block.entries.map(({ turn, displayItem }) => `${turn.sessionId}:${displayItem.id}`)
+    )
+    .join('\n')
+);
+const disclosure = createConversationDisclosure(
+  processBlocks,
+  synchronized,
+  () => props.historyAnchor
+);
+const { reasoningDisclosure, groupedItemDisclosure, hit: hitEntry } = disclosure;
+const {
+  mounted: mountedBlocks,
+  windowed,
+  trackStyle
+} = createConversationRenderWindow({
+  root: timelineElement,
+  blocks: processBlocks,
+  expanded: (block) => disclosure.isOpen(block.id) === true,
+  hit: () => hitEntry.value?.key,
+  restoringEntry: () => props.restoringEntry,
+  capture: () => props.captureRenderAnchor('window')
+});
+
+// Process disclosure survives viewport eviction, not removal from the data window.
 function processBindings(block: ConversationProcessBlock) {
   if (!block.groupId) return;
   const showPerformance = block.id === performanceBlockId.value;
-  const historyHit =
-    props.historyAnchor &&
-    block.entries.some(({ turn, displayItem }) =>
-      displayItem.type === 'item'
-        ? isHistoryHit(turn, displayItem.item.id)
-        : displayItem.id === collaborationHitGroup.value
-    );
+  const historyHit = block === hitEntry.value?.block;
   return {
-    ref(instance: Element | ComponentPublicInstance | null) {
-      if (instance)
-        processViews.set(block.id, instance as InstanceType<typeof ConversationWorkProcess>);
-      else processViews.delete(block.id);
-    },
     block,
+    manualOpen: disclosure.isOpen(block.id),
+    'onUpdate:manualOpen': (open: boolean) => disclosure.toggle(block.id, open),
+    onBodyFocus: (inside: boolean) => disclosure.focusBody(block, inside),
     synchronized: synchronized.value,
     retainKnownActivity: props.retainKnownActivity ?? false,
     performance: showPerformance ? props.performance : undefined,
@@ -717,6 +690,9 @@ function stepDuration(item: ConversationItem): string | undefined {
     v-if="renderedTurns.length"
     ref="timelineElement"
     class="conversation-timeline"
+    :data-windowed="windowed || undefined"
+    :style="trackStyle"
+    :data-seeking="trackStyle ? true : undefined"
     :class="{ 'is-initializing': initializing }"
     :aria-hidden="initializing"
     :inert="initializing"
@@ -729,113 +705,138 @@ function stepDuration(item: ConversationItem): string | undefined {
       :context-key="props.turns[0]?.sessionId"
       @copy="emit('copy', $event, () => {})"
     />
-    <component
-      v-for="block in processBlocks"
-      :is="block.groupId ? ConversationWorkProcess : 'section'"
-      :key="block.id"
-      v-bind="processBindings(block)"
-      class="conversation-turn"
-    >
-      <article
-        v-for="{ turn, displayItem } in block.entries"
-        :key="`${turn.sessionId}:${displayItem.id}`"
-        :data-entry-key="`${turn.sessionId}:${displayItem.id}`"
-        :data-history-segment="
-          displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id)
-            ? historyAnchor?.segmentId
-            : undefined
-        "
-        :data-history-item="
-          displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id)
-            ? historyAnchor?.itemId
-            : undefined
-        "
-        :tabindex="
-          displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id) ? -1 : undefined
-        "
-        :class="[
-          'conversation-item',
-          {
-            'is-pending-approval':
-              displayItem.type === 'item' &&
-              conversationApproval(displayItem.item)?.status === 'PENDING'
-          },
-          displayItem.type === 'item'
-            ? displayItem.item.kind
-            : displayItem.type === 'reasoning_group'
-              ? 'reasoning reasoning-group'
-              : displayItem.type === 'image_generation'
-                ? 'tool_call image-generation'
-                : displayItem.type === 'subagent_group'
-                  ? 'tool_call subagent-group'
-                  : displayItem.type === 'skill_group'
-                    ? 'tool_call'
-                    : displayItem.type === 'tool_group' || displayItem.type === 'read_group'
-                      ? 'tool_call tool-group'
-                      : displayItem.type === 'command_group'
-                        ? 'command_execution command-group'
-                        : 'file_change file-change-group'
-        ]"
+    <div class="conversation-window">
+      <component
+        v-for="{ block, entries, style } in mountedBlocks"
+        :style="style"
+        :data-window-block="'block:' + block.id"
+        :is="block.groupId ? ConversationWorkProcess : 'section'"
+        :key="block.id"
+        v-bind="processBindings(block)"
+        class="conversation-turn"
       >
-        <template v-if="displayItem.type === 'item' && displayItem.item.permissionStop">
-          <RunnerApprovalCard
-            class="permission-stop-card"
-            :title="
-              translate(
-                displayItem.item.permissionStop.action === 'ask'
-                  ? 'permissionStop.ask'
-                  : 'permissionStop.deny'
-              )
-            "
-            :decidable="false"
-            :disabled="true"
-          >
-            <span>{{ displayItem.item.permissionStop.source.toolName }}</span>
-            <p>{{ displayItem.item.permissionStop.reason }}</p>
-            <details class="permission-call-details" open>
-              <summary class="mar-disclosure-summary">
-                <MarIcon class="mar-disclosure-icon" name="chevron-right" />{{
-                  permissionStopDetail(displayItem.item).label
-                }}
-              </summary>
-              <pre class="approval-detail">{{ permissionStopDetail(displayItem.item).text }}</pre>
-              <span v-if="conversationPayload(displayItem.item.payload)?.truncated === true">
-                {{ translate('presentation.truncated') }}
-              </span>
-            </details>
-            <p v-if="displayItem.item.permissionStop.action === 'ask'">
-              {{ translate('permissionStop.continue') }}
-            </p>
-          </RunnerApprovalCard>
-        </template>
-        <template v-else-if="displayItem.type === 'reasoning_group'">
-          <details
-            v-if="displayItem.text"
-            :open="reasoningDisclosure[displayItem.id]"
-            @toggle="updateReasoningDisclosure(displayItem.id, $event)"
-            @vue:unmounted="delete reasoningDisclosure[displayItem.id]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon kind="reasoning" class="conversation-record-icon" />
-              <strong>{{ conversationItemLabel('reasoning') }}</strong>
-              <span
-                v-if="!reasoningDisclosure[displayItem.id] && displayItem.preview"
-                class="reasoning-subtitle"
-                >{{ displayItem.preview.text }}</span
+        <article
+          v-for="{ turn, displayItem, style: entryStyle } in entries"
+          :style="entryStyle"
+          :key="`${turn.sessionId}:${displayItem.id}`"
+          :data-entry-key="`${turn.sessionId}:${displayItem.id}`"
+          :data-history-segment="
+            displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id)
+              ? historyAnchor?.segmentId
+              : undefined
+          "
+          :data-history-item="
+            displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id)
+              ? historyAnchor?.itemId
+              : undefined
+          "
+          :tabindex="
+            displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id) ? -1 : undefined
+          "
+          :class="[
+            'conversation-item',
+            {
+              'is-pending-approval':
+                displayItem.type === 'item' &&
+                conversationApproval(displayItem.item)?.status === 'PENDING'
+            },
+            displayItem.type === 'item'
+              ? displayItem.item.kind
+              : displayItem.type === 'reasoning_group'
+                ? 'reasoning reasoning-group'
+                : displayItem.type === 'image_generation'
+                  ? 'tool_call image-generation'
+                  : displayItem.type === 'subagent_group'
+                    ? 'tool_call subagent-group'
+                    : displayItem.type === 'skill_group'
+                      ? 'tool_call'
+                      : displayItem.type === 'tool_group' || displayItem.type === 'read_group'
+                        ? 'tool_call tool-group'
+                        : displayItem.type === 'command_group'
+                          ? 'command_execution command-group'
+                          : 'file_change file-change-group'
+          ]"
+        >
+          <template v-if="displayItem.type === 'item' && displayItem.item.permissionStop">
+            <RunnerApprovalCard
+              class="permission-stop-card"
+              :title="
+                translate(
+                  displayItem.item.permissionStop.action === 'ask'
+                    ? 'permissionStop.ask'
+                    : 'permissionStop.deny'
+                )
+              "
+              :decidable="false"
+              :disabled="true"
+            >
+              <span>{{ displayItem.item.permissionStop.source.toolName }}</span>
+              <p>{{ displayItem.item.permissionStop.reason }}</p>
+              <details
+                class="permission-call-details"
+                :open="groupedItemDisclosure[displayItem.id] !== false"
+                @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
               >
-            </summary>
-            <div v-if="reasoningDisclosure[displayItem.id]" class="mar-conversation-detail-body">
-              <ConversationDetailPreview>
-                <p class="mar-conversation-detail-text">{{ displayItem.text }}</p>
-              </ConversationDetailPreview>
-            </div>
-          </details>
-        </template>
-        <template v-else-if="displayItem.type === 'image_generation'">
-          <details v-if="hasConversationDetail(displayItem.item)">
-            <summary class="mar-disclosure-summary">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <summary class="mar-disclosure-summary">
+                  <MarIcon class="mar-disclosure-icon" name="chevron-right" />{{
+                    permissionStopDetail(displayItem.item).label
+                  }}
+                </summary>
+                <pre class="approval-detail">{{ permissionStopDetail(displayItem.item).text }}</pre>
+                <span v-if="conversationPayload(displayItem.item.payload)?.truncated === true">
+                  {{ translate('presentation.truncated') }}
+                </span>
+              </details>
+              <p v-if="displayItem.item.permissionStop.action === 'ask'">
+                {{ translate('permissionStop.continue') }}
+              </p>
+            </RunnerApprovalCard>
+          </template>
+          <template v-else-if="displayItem.type === 'reasoning_group'">
+            <details
+              v-if="displayItem.text"
+              :open="reasoningDisclosure[displayItem.id]"
+              @toggle="updateReasoningDisclosure(displayItem.id, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon kind="reasoning" class="conversation-record-icon" />
+                <strong>{{ conversationItemLabel('reasoning') }}</strong>
+                <span
+                  v-if="!reasoningDisclosure[displayItem.id] && displayItem.preview"
+                  class="reasoning-subtitle"
+                  >{{ displayItem.preview.text }}</span
+                >
+              </summary>
+              <div v-if="reasoningDisclosure[displayItem.id]" class="mar-conversation-detail-body">
+                <ConversationDetailPreview>
+                  <p class="mar-conversation-detail-text">{{ displayItem.text }}</p>
+                </ConversationDetailPreview>
+              </div>
+            </details>
+          </template>
+          <template v-else-if="displayItem.type === 'image_generation'">
+            <details
+              v-if="hasConversationDetail(displayItem.item)"
+              :open="groupedItemDisclosure[displayItem.id] === true"
+              @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
+            >
+              <summary class="mar-disclosure-summary">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <strong>{{ translate('presentation.imageGeneration') }}</strong>
+                <span>{{
+                  conversationItemText(
+                    displayItem.item.kind,
+                    displayItem.item.payload,
+                    displayItem.item.status
+                  )
+                }}</span>
+              </summary>
+              <div class="mar-conversation-detail-body conversation-content-detail">
+                <p>{{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}</p>
+              </div>
+            </details>
+            <div v-else class="conversation-item-heading">
               <strong>{{ translate('presentation.imageGeneration') }}</strong>
               <span>{{
                 conversationItemText(
@@ -844,772 +845,451 @@ function stepDuration(item: ConversationItem): string | undefined {
                   displayItem.item.status
                 )
               }}</span>
-            </summary>
-            <div class="mar-conversation-detail-body conversation-content-detail">
-              <p>{{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}</p>
             </div>
-          </details>
-          <div v-else class="conversation-item-heading">
-            <strong>{{ translate('presentation.imageGeneration') }}</strong>
-            <span>{{
-              conversationItemText(
-                displayItem.item.kind,
-                displayItem.item.payload,
-                displayItem.item.status
-              )
-            }}</span>
-          </div>
-          <div
-            v-if="props.imageAttachments(turn.runId, displayItem.item.payload).length"
-            class="conversation-user-image-attachments"
-          >
-            <template
-              v-for="attachment in props.imageAttachments(turn.runId, displayItem.item.payload)"
-              :key="attachment.name"
+            <div
+              v-if="props.imageAttachments(turn.runId, displayItem.item.payload).length"
+              class="conversation-user-image-attachments"
             >
-              <ConversationImageThumbnail
-                v-if="attachment.previewUrl"
-                :source="attachment.previewUrl"
-                :direct="attachment.direct"
-                :name="attachment.name"
-                :aria-label="
-                  translate('generated.conversationTimeline.enlarge2', {
-                    value0: attachment.name
-                  })
-                "
-                @click="emit('openImage', attachment)"
-                @unavailable="emit('imageUnavailable', $event)"
-              />
-              <span v-else class="conversation-user-image-placeholder"
-                >{{ translate('nodeMessages.imageGenerated') }}: {{ attachment.name }}</span
+              <template
+                v-for="attachment in props.imageAttachments(turn.runId, displayItem.item.payload)"
+                :key="attachment.name"
               >
-            </template>
-          </div>
-        </template>
-        <template v-else-if="displayItem.type === 'subagent_group'">
-          <details
-            class="conversation-record-group"
-            :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
-            @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[`group:${displayItem.id}`]"
+                <ConversationImageThumbnail
+                  v-if="attachment.previewUrl"
+                  :source="attachment.previewUrl"
+                  :direct="attachment.direct"
+                  :name="attachment.name"
+                  :aria-label="
+                    translate('generated.conversationTimeline.enlarge2', {
+                      value0: attachment.name
+                    })
+                  "
+                  @click="emit('openImage', attachment)"
+                  @unavailable="emit('imageUnavailable', $event)"
+                />
+                <span v-else class="conversation-user-image-placeholder"
+                  >{{ translate('nodeMessages.imageGenerated') }}: {{ attachment.name }}</span
+                >
+              </template>
+            </div>
+          </template>
+          <template v-else-if="displayItem.type === 'subagent_group'">
+            <details
+              class="conversation-record-group"
+              :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
+              @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <MarIcon name="agent-collaboration" class="conversation-record-icon" />
+                <strong>{{ translate('generated.conversationPresentation.subagent') }}</strong>
+                <span class="conversation-group-meta">{{
+                  translate('presentation.agentCollaborationCount', {
+                    count: displayItem.items.length
+                  })
+                }}</span>
+              </summary>
+              <template v-if="groupedItemDisclosure[`group:${displayItem.id}`]">
+                <details
+                  v-for="item in displayItem.items"
+                  :key="item.id"
+                  :data-history-segment="isHistoryHit(turn, item.id) ? turn.id : undefined"
+                  :data-history-item="isHistoryHit(turn, item.id) ? item.id : undefined"
+                  :tabindex="isHistoryHit(turn, item.id) ? -1 : undefined"
+                  :class="
+                    item.kind === 'user_message'
+                      ? 'agent-collaboration-message'
+                      : 'conversation-tool-detail'
+                  "
+                  :open="groupedItemDisclosure[item.id] === true"
+                  @toggle="updateGroupedItemDisclosure(item.id, $event)"
+                >
+                  <summary class="mar-disclosure-summary">
+                    <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                    <template v-if="item.kind === 'user_message'">
+                      <span class="collaboration-preview">
+                        <span class="collaboration-action">{{
+                          translate('presentation.agentCollaborationMessage')
+                        }}</span>
+                        <span class="collaboration-text">{{
+                          conversationItemText(item.kind, item.payload)
+                        }}</span>
+                      </span>
+                      <span
+                        class="conversation-record-meta collaboration-source"
+                        v-text="collaborationSource(item.payload)"
+                      />
+                    </template>
+                    <template v-else>
+                      <span class="conversation-tool-preview">{{
+                        conversationItemText(item.kind, item.payload, item.status)
+                      }}</span>
+                      <span class="conversation-record-meta">{{
+                        toolPresentationStatus(item.status)
+                      }}</span>
+                    </template>
+                  </summary>
+                  <div
+                    v-if="groupedItemDisclosure[item.id] && item.kind === 'user_message'"
+                    class="mar-conversation-detail-body collaboration-message-content"
+                  >
+                    <ConversationUserMessage
+                      collaboration-detail
+                      v-bind="userMessageProps(turn, item)"
+                      :timestamp="messageTimestamp(item)"
+                      v-on="userMessageActions(turn, item)"
+                    />
+                  </div>
+                  <ConversationToolDetail
+                    v-else-if="groupedItemDisclosure[item.id]"
+                    :item="item"
+                    @copy="(text, done) => emit('copy', text, done)"
+                  />
+                </details>
+              </template>
+            </details>
+          </template>
+          <template
+            v-else-if="displayItem.type === 'tool_group' || displayItem.type === 'read_group'"
           >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <MarIcon name="agent-collaboration" class="conversation-record-icon" />
-              <strong>{{ translate('generated.conversationPresentation.subagent') }}</strong>
-              <span class="conversation-group-meta">{{
-                translate('presentation.agentCollaborationCount', {
-                  count: displayItem.items.length
-                })
-              }}</span>
-            </summary>
-            <template v-if="groupedItemDisclosure[`group:${displayItem.id}`]">
+            <details
+              class="conversation-record-group"
+              :data-tool-presentation="displayItem.type === 'read_group' ? 'READ' : undefined"
+              :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
+              @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon
+                  :kind="displayItem.type === 'read_group' ? 'READ' : 'tool_call'"
+                  class="conversation-record-icon"
+                />
+                <strong>{{
+                  displayItem.type === 'read_group'
+                    ? translate('toolPresentation.title.READ')
+                    : conversationItemLabel('tool_call')
+                }}</strong>
+                <span
+                  v-if="
+                    displayItem.type !== 'read_group' ||
+                    conversationReadFileCount(displayItem.items)
+                  "
+                  class="conversation-group-meta"
+                >
+                  <span>{{
+                    displayItem.type === 'read_group'
+                      ? translate('toolPresentation.files', {
+                          count: conversationReadFileCount(displayItem.items)
+                        })
+                      : translate('toolPresentation.calls', { count: displayItem.items.length })
+                  }}</span>
+                </span>
+              </summary>
               <details
-                v-for="item in displayItem.items"
-                :key="item.id"
-                :data-history-segment="isHistoryHit(turn, item.id) ? turn.id : undefined"
-                :data-history-item="isHistoryHit(turn, item.id) ? item.id : undefined"
-                :tabindex="isHistoryHit(turn, item.id) ? -1 : undefined"
-                :class="
-                  item.kind === 'user_message'
-                    ? 'agent-collaboration-message'
-                    : 'conversation-tool-detail'
-                "
-                :open="groupedItemDisclosure[item.id] === true"
-                @toggle="updateGroupedItemDisclosure(item.id, $event)"
-                @vue:unmounted="delete groupedItemDisclosure[item.id]"
+                v-for="entry in groupedItemDisclosure[`group:${displayItem.id}`]
+                  ? conversationToolEntries(displayItem.items)
+                  : []"
+                :key="entry.id"
+                class="conversation-tool-detail"
+                :data-read-path="entry.path"
+                :open="groupedItemDisclosure[entry.id] === true"
+                @toggle="updateGroupedItemDisclosure(entry.id, $event)"
               >
                 <summary class="mar-disclosure-summary">
                   <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                  <template v-if="item.kind === 'user_message'">
-                    <span class="collaboration-preview">
-                      <span class="collaboration-action">{{
-                        translate('presentation.agentCollaborationMessage')
-                      }}</span>
-                      <span class="collaboration-text">{{
-                        conversationItemText(item.kind, item.payload)
-                      }}</span>
-                    </span>
-                    <span
-                      class="conversation-record-meta collaboration-source"
-                      v-text="collaborationSource(item.payload)"
-                    />
-                  </template>
-                  <template v-else>
-                    <span class="conversation-tool-preview">{{
-                      conversationItemText(item.kind, item.payload, item.status)
+                  <!-- Keep the path and ranges in one text flow so ellipsis consumes the ranges first. -->
+                  <span class="conversation-tool-preview">
+                    <span class="conversation-read-path">{{
+                      entry.path ||
+                      conversationItemText(
+                        entry.item.kind,
+                        entry.item.payload,
+                        entry.item.status
+                      ) ||
+                      conversationItemLabel(entry.item.kind, entry.item.payload)
                     }}</span>
-                    <span class="conversation-record-meta">{{
-                      toolPresentationStatus(item.status)
-                    }}</span>
-                  </template>
+                    <span v-if="entry.range" class="conversation-read-range">
+                      · {{ entry.range }}</span
+                    >
+                  </span>
+                  <span class="conversation-record-meta">{{
+                    toolPresentationStatus(entry.item.status)
+                  }}</span>
                 </summary>
-                <div
-                  v-if="groupedItemDisclosure[item.id] && item.kind === 'user_message'"
-                  class="mar-conversation-detail-body collaboration-message-content"
-                >
-                  <ConversationUserMessage
-                    collaboration-detail
-                    v-bind="userMessageProps(turn, item)"
-                    :timestamp="messageTimestamp(item)"
-                    v-on="userMessageActions(turn, item)"
+                <template v-if="groupedItemDisclosure[entry.id]">
+                  <ConversationToolDetail
+                    :item="entry.item"
+                    :read-path="entry.path"
+                    @copy="(text, done) => emit('copy', text, done)"
                   />
-                </div>
+                </template>
+              </details>
+            </details>
+          </template>
+          <template v-else-if="displayItem.type === 'command_group'">
+            <details
+              class="conversation-record-group"
+              :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
+              @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon kind="command_execution" class="conversation-record-icon" />
+                <strong>{{ conversationItemLabel('command_execution') }}</strong>
+                <span class="conversation-group-meta">
+                  <span>{{
+                    translate('toolPresentation.calls', { count: displayItem.items.length })
+                  }}</span>
+                </span>
+              </summary>
+              <details
+                v-for="commandItem in groupedItemDisclosure[`group:${displayItem.id}`]
+                  ? displayItem.items
+                  : []"
+                :key="commandItem.id"
+                class="conversation-command-detail"
+                :open="groupedItemDisclosure[commandItem.id] === true"
+                @toggle="updateGroupedItemDisclosure(commandItem.id, $event)"
+              >
+                <summary class="mar-disclosure-summary">
+                  <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                  <span class="conversation-command-preview">{{
+                    conversationItemText(commandItem.kind, commandItem.payload) ||
+                    conversationItemLabel(commandItem.kind)
+                  }}</span>
+                  <span
+                    v-if="toolPresentationStatus(commandItem.status) || stepDuration(commandItem)"
+                    class="conversation-command-meta conversation-record-meta"
+                  >
+                    <span class="conversation-command-status">{{
+                      toolPresentationStatus(commandItem.status)
+                    }}</span>
+                    <span v-if="stepDuration(commandItem)" class="conversation-step-duration">{{
+                      stepDuration(commandItem)
+                    }}</span>
+                  </span>
+                </summary>
                 <ConversationToolDetail
-                  v-else-if="groupedItemDisclosure[item.id]"
-                  :item="item"
+                  v-if="groupedItemDisclosure[commandItem.id]"
+                  :item="commandItem"
                   @copy="(text, done) => emit('copy', text, done)"
                 />
               </details>
-            </template>
-          </details>
-        </template>
-        <template
-          v-else-if="displayItem.type === 'tool_group' || displayItem.type === 'read_group'"
-        >
-          <details
-            class="conversation-record-group"
-            :data-tool-presentation="displayItem.type === 'read_group' ? 'READ' : undefined"
-            :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
-            @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[`group:${displayItem.id}`]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon
-                :kind="displayItem.type === 'read_group' ? 'READ' : 'tool_call'"
-                class="conversation-record-icon"
-              />
-              <strong>{{
-                displayItem.type === 'read_group'
-                  ? translate('toolPresentation.title.READ')
-                  : conversationItemLabel('tool_call')
-              }}</strong>
-              <span
-                v-if="
-                  displayItem.type !== 'read_group' || conversationReadFileCount(displayItem.items)
-                "
-                class="conversation-group-meta"
-              >
-                <span>{{
-                  displayItem.type === 'read_group'
-                    ? translate('toolPresentation.files', {
-                        count: conversationReadFileCount(displayItem.items)
-                      })
-                    : translate('toolPresentation.calls', { count: displayItem.items.length })
-                }}</span>
-              </span>
-            </summary>
-            <details
-              v-for="entry in groupedItemDisclosure[`group:${displayItem.id}`]
-                ? conversationToolEntries(displayItem.items)
-                : []"
-              :key="entry.id"
-              class="conversation-tool-detail"
-              :data-read-path="entry.path"
-              :open="groupedItemDisclosure[entry.id] === true"
-              @toggle="updateGroupedItemDisclosure(entry.id, $event)"
-              @vue:unmounted="delete groupedItemDisclosure[entry.id]"
-            >
-              <summary class="mar-disclosure-summary">
-                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                <!-- Keep the path and ranges in one text flow so ellipsis consumes the ranges first. -->
-                <span class="conversation-tool-preview">
-                  <span class="conversation-read-path">{{
-                    entry.path ||
-                    conversationItemText(entry.item.kind, entry.item.payload, entry.item.status) ||
-                    conversationItemLabel(entry.item.kind, entry.item.payload)
-                  }}</span>
-                  <span v-if="entry.range" class="conversation-read-range">
-                    · {{ entry.range }}</span
-                  >
-                </span>
-                <span class="conversation-record-meta">{{
-                  toolPresentationStatus(entry.item.status)
-                }}</span>
-              </summary>
-              <template v-if="groupedItemDisclosure[entry.id]">
-                <ConversationToolDetail
-                  :item="entry.item"
-                  :read-path="entry.path"
-                  @copy="(text, done) => emit('copy', text, done)"
-                />
-              </template>
             </details>
-          </details>
-        </template>
-        <template v-else-if="displayItem.type === 'command_group'">
-          <details
-            class="conversation-record-group"
-            :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
-            @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[`group:${displayItem.id}`]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon kind="command_execution" class="conversation-record-icon" />
-              <strong>{{ conversationItemLabel('command_execution') }}</strong>
-              <span class="conversation-group-meta">
-                <span>{{
-                  translate('toolPresentation.calls', { count: displayItem.items.length })
-                }}</span>
-              </span>
-            </summary>
+          </template>
+          <template v-else-if="displayItem.type === 'file_change_group'">
             <details
-              v-for="commandItem in groupedItemDisclosure[`group:${displayItem.id}`]
-                ? displayItem.items
-                : []"
-              :key="commandItem.id"
-              class="conversation-command-detail"
-              :open="groupedItemDisclosure[commandItem.id] === true"
-              @toggle="updateGroupedItemDisclosure(commandItem.id, $event)"
-              @vue:unmounted="delete groupedItemDisclosure[commandItem.id]"
+              v-if="conversationFileChangeEntries(displayItem.items).length > 0"
+              class="conversation-file-change-details"
+              :open="groupedItemDisclosure[displayItem.id] === true"
+              @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
             >
-              <summary class="mar-disclosure-summary">
+              <summary class="mar-disclosure-summary conversation-record-heading">
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                <span class="conversation-command-preview">{{
-                  conversationItemText(commandItem.kind, commandItem.payload) ||
-                  conversationItemLabel(commandItem.kind)
-                }}</span>
-                <span
-                  v-if="toolPresentationStatus(commandItem.status) || stepDuration(commandItem)"
-                  class="conversation-command-meta conversation-record-meta"
+                <ConversationRecordIcon kind="file_change" class="conversation-record-icon" />
+                <strong>{{ conversationItemLabel('file_change') }}</strong>
+                <span class="conversation-group-meta"
+                  >{{ conversationFileChangeEntries(displayItem.items).length }}
+                  {{ translate('generated.conversationTimeline.files') }}</span
                 >
-                  <span class="conversation-command-status">{{
-                    toolPresentationStatus(commandItem.status)
-                  }}</span>
-                  <span v-if="stepDuration(commandItem)" class="conversation-step-duration">{{
-                    stepDuration(commandItem)
-                  }}</span>
-                </span>
+              </summary>
+              <div
+                v-if="groupedItemDisclosure[displayItem.id]"
+                class="mar-conversation-detail-body conversation-content-detail"
+              >
+                <ul class="conversation-file-change-list mar-conversation-detail-list">
+                  <li
+                    v-for="(entry, index) in conversationFileChangeEntries(displayItem.items)"
+                    :key="entry.sourceId ?? `${index}:${entry.status}:${entry.path}`"
+                    class="mar-conversation-list-row"
+                  >
+                    <span
+                      v-if="entry.status"
+                      class="conversation-file-change-status mar-conversation-list-marker mar-file-change-status"
+                      :data-file-change="entry.change"
+                      >{{ entry.status }}</span
+                    >
+                    <button
+                      v-tooltip="
+                        translate(
+                          entry.diff?.status === 'available' && toolChangeEnabled
+                            ? 'presentation.viewThisChange'
+                            : 'presentation.openCurrentFile',
+                          {
+                            value0: entry.path
+                          }
+                        )
+                      "
+                      class="conversation-file-change-button"
+                      type="button"
+                      :aria-label="
+                        translate(
+                          entry.diff?.status === 'available' && toolChangeEnabled
+                            ? 'presentation.viewThisChange'
+                            : 'presentation.openCurrentFile',
+                          {
+                            value0: entry.path
+                          }
+                        )
+                      "
+                      @click.stop="
+                        entry.diff?.status === 'available' && entry.changeId && toolChangeEnabled
+                          ? emit('openFileChange', entry)
+                          : emit(
+                              'openFile',
+                              entry.path,
+                              undefined,
+                              undefined,
+                              $event.ctrlKey || $event.metaKey
+                            )
+                      "
+                    >
+                      <FileTypeIcon
+                        class="conversation-file-change-icon"
+                        :name="fileChangeName(entry.path)"
+                      />
+                      <span class="conversation-file-change-name">{{
+                        fileChangeName(entry.path)
+                      }}</span>
+                      <span class="conversation-file-change-path">{{ entry.path }}</span>
+                    </button>
+                    <span
+                      v-tooltip="{
+                        content: translate(`presentation.diffUnavailable.${entry.diff.reason}`),
+                        touch: true
+                      }"
+                      v-if="entry.diff?.status === 'unavailable'"
+                      class="conversation-file-change-note"
+                      >{{ translate('presentation.diffUnavailableLabel') }}</span
+                    >
+                    <span class="conversation-file-change-stats">
+                      <span
+                        v-if="entry.additions !== undefined"
+                        class="change-additions"
+                        :aria-label="
+                          translate('presentation.addedLines', { count: entry.additions })
+                        "
+                        >+{{ entry.additions }}</span
+                      >
+                      <span
+                        v-if="entry.deletions !== undefined"
+                        class="change-deletions"
+                        :aria-label="
+                          translate('presentation.deletedLines', { count: entry.deletions })
+                        "
+                        >-{{ entry.deletions }}</span
+                      >
+                    </span>
+                  </li>
+                </ul>
+              </div>
+            </details>
+            <div v-else class="conversation-item-heading">
+              <strong>{{ conversationItemLabel('file_change') }}</strong>
+            </div>
+          </template>
+          <template
+            v-else-if="
+              displayItem.type === 'skill_group' ||
+              (displayItem.type === 'item' &&
+                displayItem.item.kind === 'tool_call' &&
+                toolPresentation(displayItem.item.payload))
+            "
+          >
+            <details
+              class="conversation-tool-presentation"
+              :data-tool-presentation="
+                displayItem.type === 'skill_group'
+                  ? 'SKILL'
+                  : toolPresentation(displayItem.item.payload)?.kind
+              "
+              :open="groupedItemDisclosure[`tool:${displayItem.id}`] === true"
+              @toggle="updateGroupedItemDisclosure(`tool:${displayItem.id}`, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon
+                  :kind="
+                    displayItem.type === 'skill_group'
+                      ? 'SKILL'
+                      : (toolPresentation(displayItem.item.payload)?.kind ?? 'tool_call')
+                  "
+                  class="conversation-record-icon"
+                />
+                <strong>{{
+                  displayItem.type === 'skill_group'
+                    ? translate('toolPresentation.title.SKILL')
+                    : conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
+                }}</strong>
+                <span class="conversation-record-preview">{{
+                  displayItem.type === 'skill_group'
+                    ? skillLoadNames(displayItem.items)
+                    : conversationItemText(
+                        displayItem.item.kind,
+                        displayItem.item.payload,
+                        displayItem.item.status
+                      )
+                }}</span>
+                <span class="conversation-record-meta">{{
+                  displayItem.type === 'skill_group'
+                    ? skillLoadStatus(displayItem.items)
+                    : toolPresentationStatus(displayItem.item.status)
+                }}</span>
               </summary>
               <ConversationToolDetail
-                v-if="groupedItemDisclosure[commandItem.id]"
-                :item="commandItem"
+                v-if="groupedItemDisclosure[`tool:${displayItem.id}`]"
+                :item="
+                  displayItem.type === 'skill_group' ? displayItem.items[0]! : displayItem.item
+                "
+                :skill-items="displayItem.type === 'skill_group' ? displayItem.items : undefined"
                 @copy="(text, done) => emit('copy', text, done)"
               />
             </details>
-          </details>
-        </template>
-        <template v-else-if="displayItem.type === 'file_change_group'">
-          <details
-            v-if="conversationFileChangeEntries(displayItem.items).length > 0"
-            class="conversation-file-change-details"
-            @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[displayItem.id]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon kind="file_change" class="conversation-record-icon" />
-              <strong>{{ conversationItemLabel('file_change') }}</strong>
-              <span class="conversation-group-meta"
-                >{{ conversationFileChangeEntries(displayItem.items).length }}
-                {{ translate('generated.conversationTimeline.files') }}</span
-              >
-            </summary>
-            <div
-              v-if="groupedItemDisclosure[displayItem.id]"
-              class="mar-conversation-detail-body conversation-content-detail"
-            >
-              <ul class="conversation-file-change-list mar-conversation-detail-list">
-                <li
-                  v-for="(entry, index) in conversationFileChangeEntries(displayItem.items)"
-                  :key="entry.sourceId ?? `${index}:${entry.status}:${entry.path}`"
-                  class="mar-conversation-list-row"
-                >
-                  <span
-                    v-if="entry.status"
-                    class="conversation-file-change-status mar-conversation-list-marker mar-file-change-status"
-                    :data-file-change="entry.change"
-                    >{{ entry.status }}</span
-                  >
-                  <button
-                    v-tooltip="
-                      translate(
-                        entry.diff?.status === 'available' && toolChangeEnabled
-                          ? 'presentation.viewThisChange'
-                          : 'presentation.openCurrentFile',
-                        {
-                          value0: entry.path
-                        }
-                      )
-                    "
-                    class="conversation-file-change-button"
-                    type="button"
-                    :aria-label="
-                      translate(
-                        entry.diff?.status === 'available' && toolChangeEnabled
-                          ? 'presentation.viewThisChange'
-                          : 'presentation.openCurrentFile',
-                        {
-                          value0: entry.path
-                        }
-                      )
-                    "
-                    @click.stop="
-                      entry.diff?.status === 'available' && entry.changeId && toolChangeEnabled
-                        ? emit('openFileChange', entry)
-                        : emit(
-                            'openFile',
-                            entry.path,
-                            undefined,
-                            undefined,
-                            $event.ctrlKey || $event.metaKey
-                          )
-                    "
-                  >
-                    <FileTypeIcon
-                      class="conversation-file-change-icon"
-                      :name="fileChangeName(entry.path)"
-                    />
-                    <span class="conversation-file-change-name">{{
-                      fileChangeName(entry.path)
-                    }}</span>
-                    <span class="conversation-file-change-path">{{ entry.path }}</span>
-                  </button>
-                  <span
-                    v-tooltip="{
-                      content: translate(`presentation.diffUnavailable.${entry.diff.reason}`),
-                      touch: true
-                    }"
-                    v-if="entry.diff?.status === 'unavailable'"
-                    class="conversation-file-change-note"
-                    >{{ translate('presentation.diffUnavailableLabel') }}</span
-                  >
-                  <span class="conversation-file-change-stats">
-                    <span
-                      v-if="entry.additions !== undefined"
-                      class="change-additions"
-                      :aria-label="translate('presentation.addedLines', { count: entry.additions })"
-                      >+{{ entry.additions }}</span
-                    >
-                    <span
-                      v-if="entry.deletions !== undefined"
-                      class="change-deletions"
-                      :aria-label="
-                        translate('presentation.deletedLines', { count: entry.deletions })
-                      "
-                      >-{{ entry.deletions }}</span
-                    >
-                  </span>
-                </li>
-              </ul>
-            </div>
-          </details>
-          <div v-else class="conversation-item-heading">
-            <strong>{{ conversationItemLabel('file_change') }}</strong>
-          </div>
-        </template>
-        <template
-          v-else-if="
-            displayItem.type === 'skill_group' ||
-            (displayItem.type === 'item' &&
-              displayItem.item.kind === 'tool_call' &&
-              toolPresentation(displayItem.item.payload))
-          "
-        >
-          <details
-            class="conversation-tool-presentation"
-            :data-tool-presentation="
-              displayItem.type === 'skill_group'
-                ? 'SKILL'
-                : toolPresentation(displayItem.item.payload)?.kind
-            "
-            :open="groupedItemDisclosure[`tool:${displayItem.id}`] === true"
-            @toggle="updateGroupedItemDisclosure(`tool:${displayItem.id}`, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[`tool:${displayItem.id}`]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon
-                :kind="
-                  displayItem.type === 'skill_group'
-                    ? 'SKILL'
-                    : (toolPresentation(displayItem.item.payload)?.kind ?? 'tool_call')
-                "
-                class="conversation-record-icon"
-              />
-              <strong>{{
-                displayItem.type === 'skill_group'
-                  ? translate('toolPresentation.title.SKILL')
-                  : conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
-              }}</strong>
-              <span class="conversation-record-preview">{{
-                displayItem.type === 'skill_group'
-                  ? skillLoadNames(displayItem.items)
-                  : conversationItemText(
-                      displayItem.item.kind,
-                      displayItem.item.payload,
-                      displayItem.item.status
-                    )
-              }}</span>
-              <span class="conversation-record-meta">{{
-                displayItem.type === 'skill_group'
-                  ? skillLoadStatus(displayItem.items)
-                  : toolPresentationStatus(displayItem.item.status)
-              }}</span>
-            </summary>
-            <ConversationToolDetail
-              v-if="groupedItemDisclosure[`tool:${displayItem.id}`]"
-              :item="displayItem.type === 'skill_group' ? displayItem.items[0]! : displayItem.item"
-              :skill-items="displayItem.type === 'skill_group' ? displayItem.items : undefined"
-              @copy="(text, done) => emit('copy', text, done)"
-            />
-          </details>
-        </template>
-        <template v-else-if="displayItem.item.kind === 'user_message'">
-          <ConversationUserMessage
-            v-bind="userMessageProps(turn, displayItem.item)"
-            v-on="userMessageActions(turn, displayItem.item)"
-            :timestamp="messageTimestamp(displayItem.item, turn)"
-            :can-rewind="props.rewindEnabled && Boolean(turn.rewind)"
-            :can-rollback="
-              props.rollbackEnabled &&
-              conversationRollbackBoundary(turn) !== undefined &&
-              rollbackTarget(turn, displayItem.item)
-            "
-            @rewind="emit('rewind', turn, displayItem.item)"
-            @rollback="emit('rollback', turn, displayItem.item)"
-          />
-        </template>
-        <template v-else-if="displayItem.item.kind === 'assistant_message'">
-          <div
-            v-history-match="historyMatch(turn, displayItem.item.id)"
-            :data-history-match-body="historyMatch(turn, displayItem.item.id) ? '' : undefined"
-            :data-quote-message-id="displayItem.item.id"
-            :data-quote-timestamp="
-              messageTimestamp(displayItem.item, turn) !== undefined
-                ? new Date(messageTimestamp(displayItem.item, turn)!).toISOString()
-                : undefined
-            "
-            :data-quote-streaming="
-              displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
-            "
-          >
-            <AgentMarkdown
-              :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
-              preview-fences
-              :interactive-fences="
-                conversationPayload(displayItem.item.payload)?.phase !== 'commentary'
+          </template>
+          <template v-else-if="displayItem.item.kind === 'user_message'">
+            <ConversationUserMessage
+              v-bind="userMessageProps(turn, displayItem.item)"
+              v-on="userMessageActions(turn, displayItem.item)"
+              :timestamp="messageTimestamp(displayItem.item, turn)"
+              :can-rewind="
+                props.rewindEnabled &&
+                conversationRewindBoundary(turn, displayItem.item) !== undefined
               "
-              :streaming-fences="
+              :can-rollback="
+                props.rollbackEnabled &&
+                conversationRollbackBoundary(turn) !== undefined &&
+                rollbackTarget(turn, displayItem.item)
+              "
+              @rewind="emit('rewind', turn, displayItem.item)"
+              @rollback="emit('rollback', turn, displayItem.item)"
+            />
+          </template>
+          <template v-else-if="displayItem.item.kind === 'assistant_message'">
+            <div
+              v-history-match="historyMatch(turn, displayItem.item.id)"
+              :data-history-match-body="historyMatch(turn, displayItem.item.id) ? '' : undefined"
+              :data-quote-message-id="displayItem.item.id"
+              :data-quote-timestamp="
+                messageTimestamp(displayItem.item, turn) !== undefined
+                  ? new Date(messageTimestamp(displayItem.item, turn)!).toISOString()
+                  : undefined
+              "
+              :data-quote-streaming="
                 displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
               "
-              :open-url="openUrl"
-              :navigate-session="navigateSession"
-              :cache-identity="markdownCacheIdentity(turn, displayItem.item)"
-              v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
-              :image-resource-url="imageResourceUrl"
-              @open-image="emit('openImage', $event)"
-              @open-file="
-                (path, line, column, external, heading) =>
-                  emit('openFile', path, line, column, external, undefined, heading)
-              "
-            />
-          </div>
-          <div
-            v-if="
-              messageTimestamp(displayItem.item, turn) !== undefined ||
-              conversationItemText(displayItem.item.kind, displayItem.item.payload) ||
-              (props.rewindEnabled && turn.rewind)
-            "
-            class="conversation-message-actions"
-          >
-            <time
-              v-tooltip="messageTimeTitle(messageTimestamp(displayItem.item, turn)!)"
-              v-if="messageTimestamp(displayItem.item, turn) !== undefined"
-              class="conversation-message-time"
-              :datetime="new Date(messageTimestamp(displayItem.item, turn)!).toISOString()"
-              >{{ messageTimeLabel(messageTimestamp(displayItem.item, turn)!) }}</time
             >
-            <button
-              v-tooltip="
-                translate(
-                  copiedMessage === `${turn.id}:${displayItem.item.id}`
-                    ? 'generated.conversationTimeline.copiedMessage'
-                    : 'generated.conversationTimeline.copyMessage4'
-                )
-              "
-              v-if="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
-              class="conversation-message-action mar-icon-button mar-icon-action"
-              type="button"
-              :aria-label="
-                copiedMessage === `${turn.id}:${displayItem.item.id}`
-                  ? translate('generated.conversationTimeline.copiedMessage')
-                  : translate('generated.conversationTimeline.copyMessage3', {
-                      value0: conversationItemLabel(displayItem.item.kind)
-                    })
-              "
-              @click.stop="copyItem(turn, displayItem.item)"
-            >
-              <MarIcon name="check" v-if="copiedMessage === `${turn.id}:${displayItem.item.id}`" />
-              <MarIcon name="copy" v-else />
-            </button>
-            <button
-              v-tooltip="translate('generated.conversationTimeline.createSessionBranchAfterTurn')"
-              v-if="props.rewindEnabled && turn.rewind"
-              class="conversation-message-action mar-icon-button mar-icon-action"
-              type="button"
-              :aria-label="translate('generated.conversationTimeline.createSessionBranchAfterTurn')"
-              @click.stop="emit('rewind', turn, displayItem.item)"
-            >
-              <MarIcon name="branch" />
-            </button>
-          </div>
-        </template>
-        <template v-else-if="displayItem.item.kind === 'user_input_request'">
-          <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-          <section class="user-input-card">
-            <div
-              v-for="question in props.userInputQuestions(displayItem.item.payload)"
-              :key="question.id"
-              class="user-input-question"
-            >
-              <span>{{ question.prompt }}</span>
-              <MarCheckboxGroup
-                v-if="question.input === 'MULTI_SELECT' && question.options.length"
-                :disabled="
-                  loading ||
-                  displayItem.item.status !== 'PENDING' ||
-                  props.userInputSubmitted(displayItem.item.id)
-                "
-                :model-value="userInputCheckboxAnswer(displayItem.item.id, question.id)"
-                @update:model-value="
-                  emit(
-                    'setAnswer',
-                    displayItem.item.id,
-                    question.id,
-                    Array.isArray($event) ? $event.map(String) : []
-                  )
-                "
-              >
-                <MarCheckbox
-                  v-for="option in question.options"
-                  :key="option.value"
-                  :value="option.value"
-                  >{{ option.label }}</MarCheckbox
-                >
-              </MarCheckboxGroup>
-              <MarRadioGroup
-                v-else-if="question.options.length"
-                :disabled="
-                  loading ||
-                  displayItem.item.status !== 'PENDING' ||
-                  props.userInputSubmitted(displayItem.item.id)
-                "
-                :model-value="props.userInputAnswer(displayItem.item.id, question.id)"
-                @update:model-value="
-                  emit('setAnswer', displayItem.item.id, question.id, String($event))
-                "
-              >
-                <MarRadio
-                  v-for="option in question.options"
-                  :key="option.value"
-                  :value="option.value"
-                  >{{ option.label }}</MarRadio
-                >
-              </MarRadioGroup>
-              <MarInput
-                v-if="
-                  question.options.length === 0 ||
-                  (question.allowOther && question.input !== 'MULTI_SELECT')
-                "
-                :model-value="userInputTextAnswer(displayItem.item.id, question.id)"
-                :disabled="
-                  loading ||
-                  displayItem.item.status !== 'PENDING' ||
-                  props.userInputSubmitted(displayItem.item.id)
-                "
-                :placeholder="
-                  question.allowOther
-                    ? translate('generated.conversationTimeline.orEnterAnotherAnswer')
-                    : translate('generated.conversationTimeline.enterAnAnswer')
-                "
-                @update:model-value="emit('setAnswer', displayItem.item.id, question.id, $event)"
-              />
-              <MarInput
-                v-if="question.allowOther && question.input === 'MULTI_SELECT'"
-                :model-value="
-                  userInputTextAnswer(displayItem.item.id, userInputOtherAnswerId(question.id))
-                "
-                :disabled="
-                  loading ||
-                  displayItem.item.status !== 'PENDING' ||
-                  props.userInputSubmitted(displayItem.item.id)
-                "
-                :placeholder="translate('generated.conversationTimeline.orEnterAnotherAnswer2')"
-                @update:model-value="
-                  emit(
-                    'setAnswer',
-                    displayItem.item.id,
-                    userInputOtherAnswerId(question.id),
-                    $event
-                  )
-                "
-              />
-            </div>
-            <div class="conversation-card-actions">
-              <MarButton
-                type="primary"
-                :disabled="
-                  loading ||
-                  displayItem.item.status !== 'PENDING' ||
-                  !conversationTurnHasRunId(turn) ||
-                  props.userInputSubmitted(displayItem.item.id)
-                "
-                @click="emit('submitInput', turn, displayItem.item)"
-                >{{ translate('generated.conversationTimeline.submitAnswers') }}</MarButton
-              >
-            </div>
-          </section>
-        </template>
-        <template v-else-if="displayItem.item.kind === 'approval_request'">
-          <RunnerApprovalCard
-            v-if="conversationApproval(displayItem.item)"
-            :title="approvalToolLabel(conversationApproval(displayItem.item)!)"
-            :status-label="approvalStatusLabel(conversationApproval(displayItem.item)!.status)"
-            :decidable="
-              turnActive(turn) &&
-              conversationApproval(displayItem.item)!.status === 'PENDING' &&
-              nodeReady
-            "
-            :disabled="loading || !conversationTurnHasRunId(turn)"
-            @decide="
-              emit(
-                'decideApproval',
-                turn.runId!,
-                conversationApproval(displayItem.item)!.id,
-                $event
-              )
-            "
-          >
-            <p v-if="approvalReason(conversationApproval(displayItem.item)!)">
-              {{ approvalReason(conversationApproval(displayItem.item)!) }}
-            </p>
-            <details class="permission-call-details" open>
-              <summary class="mar-disclosure-summary">
-                <MarIcon class="mar-disclosure-icon" name="chevron-right" />{{
-                  approvalDetail(conversationApproval(displayItem.item)!).label
-                }}
-              </summary>
-              <pre class="approval-detail">{{
-                approvalDetail(conversationApproval(displayItem.item)!).text
-              }}</pre>
-            </details>
-            <span
-              v-if="conversationApproval(displayItem.item)!.expiresAt > 0"
-              class="approval-expiry"
-            >
-              {{ translate('generated.conversationApprovals.expires') }}
-              {{ managementDateTime(conversationApproval(displayItem.item)!.expiresAt) }}
-            </span>
-          </RunnerApprovalCard>
-        </template>
-        <template v-else-if="displayItem.item.kind === 'todo_list'">
-          <details
-            v-if="taskListItems(displayItem.item.payload).length"
-            class="task-list"
-            :open="groupedItemDisclosure[displayItem.id] !== false"
-            @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
-            @vue:unmounted="delete groupedItemDisclosure[displayItem.id]"
-          >
-            <summary class="mar-disclosure-summary conversation-record-heading task-list-heading">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
-              <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-              <span class="conversation-group-meta">{{
-                conversationItemText(displayItem.item.kind, displayItem.item.payload)
-              }}</span>
-            </summary>
-            <div
-              v-if="groupedItemDisclosure[displayItem.id] !== false"
-              class="mar-conversation-detail-body conversation-content-detail conversation-list-detail"
-            >
-              <ConversationRecordCopy
-                :key="displayItem.item.id"
-                :record="displayItem.item"
-                @copy="(text, done) => emit('copy', text, done)"
-              />
-              <ul
-                class="task-list-items mar-conversation-detail-list mar-conversation-detail-list--status-end"
-              >
-                <li
-                  v-for="(task, index) in taskListItems(displayItem.item.payload)"
-                  :key="index"
-                  class="mar-conversation-list-row"
-                >
-                  <span
-                    class="task-list-status mar-conversation-list-marker"
-                    :class="`task-list-status--${task.tone}`"
-                  >
-                    {{ task.status }}
-                  </span>
-                  <div
-                    class="task-list-content mar-conversation-list-content mar-conversation-list-leading"
-                  >
-                    <span class="mar-conversation-list-bullet" aria-hidden="true" />
-                    <AgentMarkdown
-                      :content="task.text"
-                      v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
-                      :image-resource-url="imageResourceUrl"
-                      @open-image="emit('openImage', $event)"
-                      @open-file="
-                        (path, line, column, external, heading) =>
-                          emit('openFile', path, line, column, external, undefined, heading)
-                      "
-                    />
-                  </div>
-                </li>
-              </ul>
-            </div>
-          </details>
-          <div v-else class="conversation-item-heading">
-            <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
-            <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-          </div>
-        </template>
-        <template v-else-if="displayItem.item.kind === 'error'">
-          <section class="conversation-error-card">
-            <div class="conversation-error-heading">
-              <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-              <span
-                v-if="errorCard(displayItem.item).httpStatus !== null"
-                class="conversation-error-http-status"
-              >
-                {{
-                  translate('generated.conversationPresentation.httpStatus', {
-                    value0: errorCard(displayItem.item).httpStatus ?? ''
-                  })
-                }}
-              </span>
-              <span
-                v-if="conversationErrorCodeVisible(errorCard(displayItem.item))"
-                class="conversation-error-code"
-              >
-                {{ errorCard(displayItem.item).code }}
-              </span>
-            </div>
-            <p v-if="errorCard(displayItem.item).message" class="conversation-error-message">
-              {{ errorCard(displayItem.item).message }}
-            </p>
-          </section>
-        </template>
-        <template v-else-if="displayItem.item.kind === 'plan'">
-          <details v-if="hasPlanContent(displayItem.item)" open>
-            <summary class="mar-disclosure-summary">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-              <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-              <span
-                v-if="planSteps(displayItem.item.payload).length"
-                class="conversation-record-meta"
-                >{{ planSteps(displayItem.item.payload).length }}
-                {{ translate('generated.conversationTimeline.planItems') }}</span
-              >
-            </summary>
-            <div class="mar-conversation-detail-body conversation-content-detail">
               <AgentMarkdown
-                v-if="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
                 :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
+                preview-fences
+                :interactive-fences="
+                  conversationPayload(displayItem.item.payload)?.phase !== 'commentary'
+                "
+                :streaming-fences="
+                  displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
+                "
+                :open-url="openUrl"
+                :navigate-session="navigateSession"
+                :cache-identity="markdownCacheIdentity(turn, displayItem.item)"
                 v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
                 :image-resource-url="imageResourceUrl"
                 @open-image="emit('openImage', $event)"
@@ -1618,60 +1298,426 @@ function stepDuration(item: ConversationItem): string | undefined {
                     emit('openFile', path, line, column, external, undefined, heading)
                 "
               />
-              <ol v-if="planSteps(displayItem.item.payload).length" class="plan-step-list">
-                <li v-for="(step, index) in planSteps(displayItem.item.payload)" :key="index">
-                  <span v-if="step.status" class="plan-step-status">{{ step.status }}</span>
-                  <AgentMarkdown
-                    :content="step.text"
-                    v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
-                    :image-resource-url="imageResourceUrl"
-                    @open-image="emit('openImage', $event)"
-                    @open-file="
-                      (path, line, column, external, heading) =>
-                        emit('openFile', path, line, column, external, undefined, heading)
-                    "
-                  />
-                </li>
-              </ol>
-              <div
-                v-if="displayItem.item.id === latestPlanItemId && planContinuation"
-                class="conversation-card-actions"
+            </div>
+            <div
+              v-if="
+                messageTimestamp(displayItem.item, turn) !== undefined ||
+                conversationItemText(displayItem.item.kind, displayItem.item.payload) ||
+                (props.rewindEnabled && turn.rewind)
+              "
+              class="conversation-message-actions"
+            >
+              <time
+                v-tooltip="messageTimeTitle(messageTimestamp(displayItem.item, turn)!)"
+                v-if="messageTimestamp(displayItem.item, turn) !== undefined"
+                class="conversation-message-time"
+                :datetime="new Date(messageTimestamp(displayItem.item, turn)!).toISOString()"
+                >{{ messageTimeLabel(messageTimestamp(displayItem.item, turn)!) }}</time
               >
+              <button
+                v-tooltip="
+                  translate(
+                    copiedMessage === `${turn.id}:${displayItem.item.id}`
+                      ? 'generated.conversationTimeline.copiedMessage'
+                      : 'generated.conversationTimeline.copyMessage4'
+                  )
+                "
+                v-if="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
+                class="conversation-message-action mar-icon-button mar-icon-action"
+                type="button"
+                :aria-label="
+                  copiedMessage === `${turn.id}:${displayItem.item.id}`
+                    ? translate('generated.conversationTimeline.copiedMessage')
+                    : translate('generated.conversationTimeline.copyMessage3', {
+                        value0: conversationItemLabel(displayItem.item.kind)
+                      })
+                "
+                @click.stop="copyItem(turn, displayItem.item)"
+              >
+                <MarIcon
+                  name="check"
+                  v-if="copiedMessage === `${turn.id}:${displayItem.item.id}`"
+                />
+                <MarIcon name="copy" v-else />
+              </button>
+              <button
+                v-tooltip="translate('generated.conversationTimeline.createSessionBranchAfterTurn')"
+                v-if="
+                  props.rewindEnabled &&
+                  conversationRewindBoundary(turn, displayItem.item) !== undefined &&
+                  !turnActive(turn)
+                "
+                class="conversation-message-action mar-icon-button mar-icon-action"
+                type="button"
+                :aria-label="
+                  translate('generated.conversationTimeline.createSessionBranchAfterTurn')
+                "
+                @click.stop="emit('rewind', turn, displayItem.item)"
+              >
+                <MarIcon name="branch" />
+              </button>
+            </div>
+          </template>
+          <template v-else-if="displayItem.item.kind === 'user_input_request'">
+            <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
+            <section class="user-input-card">
+              <div
+                v-for="question in props.userInputQuestions(displayItem.item.payload)"
+                :key="question.id"
+                class="user-input-question"
+              >
+                <span>{{ question.prompt }}</span>
+                <MarCheckboxGroup
+                  v-if="question.input === 'MULTI_SELECT' && question.options.length"
+                  :disabled="
+                    loading ||
+                    displayItem.item.status !== 'PENDING' ||
+                    props.userInputSubmitted(displayItem.item.id)
+                  "
+                  :model-value="userInputCheckboxAnswer(displayItem.item.id, question.id)"
+                  @update:model-value="
+                    emit(
+                      'setAnswer',
+                      displayItem.item.id,
+                      question.id,
+                      Array.isArray($event) ? $event.map(String) : []
+                    )
+                  "
+                >
+                  <MarCheckbox
+                    v-for="option in question.options"
+                    :key="option.value"
+                    :value="option.value"
+                    >{{ option.label }}</MarCheckbox
+                  >
+                </MarCheckboxGroup>
+                <MarRadioGroup
+                  v-else-if="question.options.length"
+                  :disabled="
+                    loading ||
+                    displayItem.item.status !== 'PENDING' ||
+                    props.userInputSubmitted(displayItem.item.id)
+                  "
+                  :model-value="props.userInputAnswer(displayItem.item.id, question.id)"
+                  @update:model-value="
+                    emit('setAnswer', displayItem.item.id, question.id, String($event))
+                  "
+                >
+                  <MarRadio
+                    v-for="option in question.options"
+                    :key="option.value"
+                    :value="option.value"
+                    >{{ option.label }}</MarRadio
+                  >
+                </MarRadioGroup>
+                <MarInput
+                  v-if="
+                    question.options.length === 0 ||
+                    (question.allowOther && question.input !== 'MULTI_SELECT')
+                  "
+                  :model-value="userInputTextAnswer(displayItem.item.id, question.id)"
+                  :disabled="
+                    loading ||
+                    displayItem.item.status !== 'PENDING' ||
+                    props.userInputSubmitted(displayItem.item.id)
+                  "
+                  :placeholder="
+                    question.allowOther
+                      ? translate('generated.conversationTimeline.orEnterAnotherAnswer')
+                      : translate('generated.conversationTimeline.enterAnAnswer')
+                  "
+                  @update:model-value="emit('setAnswer', displayItem.item.id, question.id, $event)"
+                />
+                <MarInput
+                  v-if="question.allowOther && question.input === 'MULTI_SELECT'"
+                  :model-value="
+                    userInputTextAnswer(displayItem.item.id, userInputOtherAnswerId(question.id))
+                  "
+                  :disabled="
+                    loading ||
+                    displayItem.item.status !== 'PENDING' ||
+                    props.userInputSubmitted(displayItem.item.id)
+                  "
+                  :placeholder="translate('generated.conversationTimeline.orEnterAnotherAnswer2')"
+                  @update:model-value="
+                    emit(
+                      'setAnswer',
+                      displayItem.item.id,
+                      userInputOtherAnswerId(question.id),
+                      $event
+                    )
+                  "
+                />
+              </div>
+              <div class="conversation-card-actions">
                 <MarButton
                   type="primary"
-                  :disabled="loading"
-                  @click="emit('implementPlan', displayItem.item)"
-                  >{{ planContinuation.continuation?.label }}</MarButton
+                  :disabled="
+                    loading ||
+                    displayItem.item.status !== 'PENDING' ||
+                    !conversationTurnHasRunId(turn) ||
+                    props.userInputSubmitted(displayItem.item.id)
+                  "
+                  @click="emit('submitInput', turn, displayItem.item)"
+                  >{{ translate('generated.conversationTimeline.submitAnswers') }}</MarButton
                 >
               </div>
+            </section>
+          </template>
+          <template v-else-if="displayItem.item.kind === 'approval_request'">
+            <RunnerApprovalCard
+              v-if="conversationApproval(displayItem.item)"
+              :title="approvalToolLabel(conversationApproval(displayItem.item)!)"
+              :status-label="approvalStatusLabel(conversationApproval(displayItem.item)!.status)"
+              :decidable="
+                turnActive(turn) &&
+                conversationApproval(displayItem.item)!.status === 'PENDING' &&
+                nodeReady
+              "
+              :disabled="loading || !conversationTurnHasRunId(turn)"
+              @decide="
+                emit(
+                  'decideApproval',
+                  turn.runId!,
+                  conversationApproval(displayItem.item)!.id,
+                  $event
+                )
+              "
+            >
+              <p v-if="approvalReason(conversationApproval(displayItem.item)!)">
+                {{ approvalReason(conversationApproval(displayItem.item)!) }}
+              </p>
+              <details
+                class="permission-call-details"
+                :open="groupedItemDisclosure[displayItem.id] !== false"
+                @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
+              >
+                <summary class="mar-disclosure-summary">
+                  <MarIcon class="mar-disclosure-icon" name="chevron-right" />{{
+                    approvalDetail(conversationApproval(displayItem.item)!).label
+                  }}
+                </summary>
+                <pre class="approval-detail">{{
+                  approvalDetail(conversationApproval(displayItem.item)!).text
+                }}</pre>
+              </details>
+              <span
+                v-if="conversationApproval(displayItem.item)!.expiresAt > 0"
+                class="approval-expiry"
+              >
+                {{ translate('generated.conversationApprovals.expires') }}
+                {{ managementDateTime(conversationApproval(displayItem.item)!.expiresAt) }}
+              </span>
+            </RunnerApprovalCard>
+          </template>
+          <template v-else-if="displayItem.item.kind === 'todo_list'">
+            <details
+              v-if="taskListItems(displayItem.item.payload).length"
+              class="task-list"
+              :open="groupedItemDisclosure[displayItem.id] !== false"
+              @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading task-list-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
+                <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
+                <span class="conversation-group-meta">{{
+                  conversationItemText(displayItem.item.kind, displayItem.item.payload)
+                }}</span>
+              </summary>
+              <div
+                v-if="groupedItemDisclosure[displayItem.id] !== false"
+                class="mar-conversation-detail-body conversation-content-detail conversation-list-detail"
+              >
+                <ConversationRecordCopy
+                  :key="displayItem.item.id"
+                  :record="displayItem.item"
+                  @copy="(text, done) => emit('copy', text, done)"
+                />
+                <ul
+                  class="task-list-items mar-conversation-detail-list mar-conversation-detail-list--status-end"
+                >
+                  <li
+                    v-for="(task, index) in taskListItems(displayItem.item.payload)"
+                    :key="index"
+                    class="mar-conversation-list-row"
+                  >
+                    <span
+                      class="task-list-status mar-conversation-list-marker"
+                      :class="`task-list-status--${task.tone}`"
+                    >
+                      {{ task.status }}
+                    </span>
+                    <div
+                      class="task-list-content mar-conversation-list-content mar-conversation-list-leading"
+                    >
+                      <span class="mar-conversation-list-bullet" aria-hidden="true" />
+                      <AgentMarkdown
+                        :content="task.text"
+                        v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
+                        :image-resource-url="imageResourceUrl"
+                        @open-image="emit('openImage', $event)"
+                        @open-file="
+                          (path, line, column, external, heading) =>
+                            emit('openFile', path, line, column, external, undefined, heading)
+                        "
+                      />
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </details>
+            <div v-else class="conversation-item-heading">
+              <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
+              <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
             </div>
-          </details>
-          <div v-else class="conversation-item-heading">
-            <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-          </div>
-        </template>
-        <template v-else>
-          <div
-            v-if="
-              displayItem.item.kind === 'context_compaction' &&
-              conversationPayload(displayItem.item.payload)?.mode
-            "
-            class="conversation-item-heading"
-          >
-            <strong>{{
-              conversationItemText(
-                displayItem.item.kind,
-                displayItem.item.payload,
-                displayItem.item.status
-              )
-            }}</strong>
-          </div>
-          <details v-else-if="hasConversationDetail(displayItem.item)">
-            <summary class="mar-disclosure-summary">
-              <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+          </template>
+          <template v-else-if="displayItem.item.kind === 'error'">
+            <section class="conversation-error-card">
+              <div class="conversation-error-heading">
+                <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
+                <span
+                  v-if="errorCard(displayItem.item).httpStatus !== null"
+                  class="conversation-error-http-status"
+                >
+                  {{
+                    translate('generated.conversationPresentation.httpStatus', {
+                      value0: errorCard(displayItem.item).httpStatus ?? ''
+                    })
+                  }}
+                </span>
+                <span
+                  v-if="conversationErrorCodeVisible(errorCard(displayItem.item))"
+                  class="conversation-error-code"
+                >
+                  {{ errorCard(displayItem.item).code }}
+                </span>
+              </div>
+              <p v-if="errorCard(displayItem.item).message" class="conversation-error-message">
+                {{ errorCard(displayItem.item).message }}
+              </p>
+            </section>
+          </template>
+          <template v-else-if="displayItem.item.kind === 'plan'">
+            <details
+              v-if="hasPlanContent(displayItem.item)"
+              :open="groupedItemDisclosure[displayItem.id] !== false"
+              @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
+            >
+              <summary class="mar-disclosure-summary conversation-record-heading">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
+                <span
+                  v-if="planSteps(displayItem.item.payload).length"
+                  class="conversation-record-meta"
+                  >{{ planSteps(displayItem.item.payload).length }}
+                  {{ translate('generated.conversationTimeline.planItems') }}</span
+                >
+              </summary>
+              <div class="mar-conversation-detail-body conversation-content-detail">
+                <AgentMarkdown
+                  v-if="planExplanation(displayItem.item.payload)"
+                  :content="planExplanation(displayItem.item.payload)"
+                  v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
+                  :image-resource-url="imageResourceUrl"
+                  @open-image="emit('openImage', $event)"
+                  @open-file="
+                    (path, line, column, external, heading) =>
+                      emit('openFile', path, line, column, external, undefined, heading)
+                  "
+                />
+                <ol v-if="planSteps(displayItem.item.payload).length" class="plan-step-list">
+                  <li v-for="(step, index) in planSteps(displayItem.item.payload)" :key="index">
+                    <span v-if="step.status" class="plan-step-status">{{ step.status }}</span>
+                    <AgentMarkdown
+                      :content="step.text"
+                      v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
+                      :image-resource-url="imageResourceUrl"
+                      @open-image="emit('openImage', $event)"
+                      @open-file="
+                        (path, line, column, external, heading) =>
+                          emit('openFile', path, line, column, external, undefined, heading)
+                      "
+                    />
+                  </li>
+                </ol>
+                <div
+                  v-if="displayItem.item.id === latestPlanItemId && planContinuation"
+                  class="conversation-card-actions"
+                >
+                  <MarButton
+                    type="primary"
+                    :disabled="loading"
+                    @click="emit('implementPlan', displayItem.item)"
+                    >{{ planContinuation.continuation?.label }}</MarButton
+                  >
+                </div>
+              </div>
+            </details>
+            <div v-else class="conversation-item-heading">
+              <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
+            </div>
+          </template>
+          <template v-else>
+            <div
+              v-if="
+                displayItem.item.kind === 'context_compaction' &&
+                conversationPayload(displayItem.item.payload)?.mode
+              "
+              class="conversation-item-heading"
+            >
               <strong>{{
-                conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
+                conversationItemText(
+                  displayItem.item.kind,
+                  displayItem.item.payload,
+                  displayItem.item.status
+                )
               }}</strong>
+            </div>
+            <details
+              v-else-if="hasConversationDetail(displayItem.item)"
+              :open="groupedItemDisclosure[displayItem.id] === true"
+              @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
+            >
+              <summary class="mar-disclosure-summary">
+                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <strong>{{
+                  conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
+                }}</strong>
+                <span>{{
+                  conversationItemText(
+                    displayItem.item.kind,
+                    displayItem.item.payload,
+                    displayItem.item.status
+                  )
+                }}</span>
+              </summary>
+              <ConversationToolDetail
+                v-if="displayItem.item.kind === 'tool_call'"
+                :item="displayItem.item"
+                @copy="(text, done) => emit('copy', text, done)"
+              />
+              <div
+                v-else-if="displayItem.item.kind === 'reasoning'"
+                class="mar-conversation-detail-body"
+              >
+                <p class="mar-conversation-detail-text">
+                  {{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}
+                </p>
+              </div>
+              <div
+                v-else-if="conversationItemDetail(displayItem.item.kind, displayItem.item.payload)"
+                class="mar-conversation-detail-body conversation-content-detail"
+              >
+                <p>
+                  {{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}
+                </p>
+              </div>
+            </details>
+            <div v-else class="conversation-item-heading">
+              <strong>
+                {{ conversationItemLabel(displayItem.item.kind, displayItem.item.payload) }}
+              </strong>
               <span>{{
                 conversationItemText(
                   displayItem.item.kind,
@@ -1679,72 +1725,41 @@ function stepDuration(item: ConversationItem): string | undefined {
                   displayItem.item.status
                 )
               }}</span>
-            </summary>
-            <ConversationToolDetail
-              v-if="displayItem.item.kind === 'tool_call'"
-              :item="displayItem.item"
-              @copy="(text, done) => emit('copy', text, done)"
-            />
-            <div
-              v-else-if="displayItem.item.kind === 'reasoning'"
-              class="mar-conversation-detail-body"
-            >
-              <p class="mar-conversation-detail-text">
-                {{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}
-              </p>
             </div>
             <div
-              v-else-if="conversationItemDetail(displayItem.item.kind, displayItem.item.payload)"
-              class="mar-conversation-detail-body conversation-content-detail"
+              v-if="props.imageAttachments(turn.runId, displayItem.item.payload).length"
+              class="conversation-user-image-attachments"
             >
-              <p>
-                {{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}
-              </p>
-            </div>
-          </details>
-          <div v-else class="conversation-item-heading">
-            <strong>
-              {{ conversationItemLabel(displayItem.item.kind, displayItem.item.payload) }}
-            </strong>
-            <span>{{
-              conversationItemText(
-                displayItem.item.kind,
-                displayItem.item.payload,
-                displayItem.item.status
-              )
-            }}</span>
-          </div>
-          <div
-            v-if="props.imageAttachments(turn.runId, displayItem.item.payload).length"
-            class="conversation-user-image-attachments"
-          >
-            <template
-              v-for="attachment in props.imageAttachments(turn.runId, displayItem.item.payload)"
-              :key="attachment.name"
-            >
-              <ConversationImageThumbnail
-                v-if="attachment.previewUrl"
-                :source="attachment.previewUrl"
-                :direct="attachment.direct"
-                :name="attachment.name"
-                :aria-label="
-                  translate('generated.conversationTimeline.enlarge2', { value0: attachment.name })
-                "
-                @click="emit('openImage', attachment)"
-                @unavailable="emit('imageUnavailable', $event)"
-              />
-              <span v-else class="conversation-user-image-placeholder"
-                >{{ translate('generated.conversationTimeline.imageAttachment2') }}:
-                {{ attachment.name }}</span
+              <template
+                v-for="attachment in props.imageAttachments(turn.runId, displayItem.item.payload)"
+                :key="attachment.name"
               >
-            </template>
-          </div>
-        </template>
-      </article>
-      <p v-if="block.footerTurnId" class="conversation-run-duration">
-        {{ runDurations.get(block.footerTurnId) }}
-      </p>
-    </component>
+                <ConversationImageThumbnail
+                  v-if="attachment.previewUrl"
+                  :source="attachment.previewUrl"
+                  :direct="attachment.direct"
+                  :name="attachment.name"
+                  :aria-label="
+                    translate('generated.conversationTimeline.enlarge2', {
+                      value0: attachment.name
+                    })
+                  "
+                  @click="emit('openImage', attachment)"
+                  @unavailable="emit('imageUnavailable', $event)"
+                />
+                <span v-else class="conversation-user-image-placeholder"
+                  >{{ translate('generated.conversationTimeline.imageAttachment2') }}:
+                  {{ attachment.name }}</span
+                >
+              </template>
+            </div>
+          </template>
+        </article>
+        <p v-if="block.footerTurnId" class="conversation-run-duration">
+          {{ runDurations.get(block.footerTurnId) }}
+        </p>
+      </component>
+    </div>
   </div>
 </template>
 
@@ -1780,6 +1795,11 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .plan-step-list > li {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-step-list > li::marker {
+  color: var(--mar-text-secondary);
 }
 
 .plan-step-status {
@@ -1787,7 +1807,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   margin-bottom: 0.2rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .task-list-heading {
@@ -1806,6 +1826,8 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 .conversation-timeline {
+  /* Separate reading blocks without adding space between the steps of a process. */
+  --conversation-block-gap: 12px;
   --conversation-record-gap: 4px;
   --conversation-item-inset: 12px;
   display: grid;
@@ -1815,7 +1837,30 @@ function stepDuration(item: ConversationItem): string | undefined {
   max-inline-size: 900px;
   margin-inline: auto;
   min-width: 0;
-  gap: var(--conversation-record-gap);
+  gap: var(--conversation-block-gap);
+}
+
+/* Keep normal rows in the timeline grid. During native thumb tracking, the
+   compositor can move several screens before Vue patches the next slice. Clamp
+   the painted slice to the track until its replacement has been committed. */
+.conversation-window {
+  display: contents;
+}
+.conversation-timeline[data-seeking] {
+  display: block;
+}
+.conversation-timeline[data-seeking] .conversation-window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--conversation-block-gap);
+  position: sticky;
+  top: var(--window-edge);
+  bottom: var(--window-edge);
+}
+.conversation-timeline[data-seeking]::before {
+  display: block;
+  content: '';
+  height: var(--before);
 }
 
 .conversation-timeline.is-initializing {
@@ -1828,11 +1873,11 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 .conversation-turn:not(.is-group) {
-  gap: var(--conversation-record-gap);
+  gap: var(--conversation-block-gap);
 }
 
 .conversation-turn:not(.is-group):has(.assistant_message:last-child) + .conversation-turn.is-group {
-  margin-block-start: var(--conversation-record-gap);
+  margin-block-start: var(--conversation-block-gap);
 }
 
 .conversation-item {
@@ -1852,6 +1897,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   inline-size: fit-content;
   max-inline-size: 100%;
   justify-self: end;
+  padding-bottom: 8px;
 }
 
 .conversation-item.assistant_message {
@@ -1906,8 +1952,14 @@ function stepDuration(item: ConversationItem): string | undefined {
   border-left-color: var(--mar-color-warning-accent);
 }
 
+.conversation-item:is(.error, .is-pending-approval) {
+  border-start-start-radius: var(--mar-radius-control);
+  border-end-start-radius: var(--mar-radius-control);
+}
+
 .conversation-item:has(> details.conversation-tool-presentation),
 .conversation-item:has(> details.task-list),
+.conversation-item.plan:has(> details),
 .conversation-item:where(
   .reasoning-group,
   .tool-group,
@@ -1920,6 +1972,7 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .conversation-item:has(> details.conversation-tool-presentation) > details > summary,
 .conversation-item:has(> details.task-list) > details > summary,
+.conversation-item.plan > details > summary,
 .conversation-item:where(
     .reasoning-group,
     .tool-group,
@@ -2052,12 +2105,18 @@ function stepDuration(item: ConversationItem): string | undefined {
 .conversation-item summary.conversation-record-heading > .mar-disclosure-icon,
 .conversation-item summary.conversation-record-heading > .conversation-record-icon,
 .conversation-item summary.conversation-record-heading > strong,
-.conversation-item summary.conversation-record-heading > span {
+.conversation-item
+  summary.conversation-record-heading
+  > span:where(:not(.conversation-record-meta)) {
   margin-inline: 0;
 }
 
 .conversation-item summary.conversation-record-heading > strong {
   font-weight: 500;
+}
+
+.conversation-item > details[open] > summary.conversation-record-heading > strong {
+  color: var(--mar-text-primary);
 }
 
 .conversation-group-meta,
@@ -2357,7 +2416,7 @@ details.conversation-record-group[open] > details:last-child {
 
 :deep(.conversation-message-time) {
   margin-inline-end: 4px;
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-muted);
   font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2520,6 +2579,7 @@ details.conversation-record-group[open] > details:last-child {
 
 @media (max-width: 767px) {
   .conversation-timeline {
+    --conversation-block-gap: 8px;
     --conversation-item-inset: 8px;
   }
 
@@ -2560,12 +2620,12 @@ details.conversation-record-group[open] > details:last-child {
   max-height: 9rem;
   overflow: auto;
   border: 1px solid var(--mar-conversation-process-border);
-  border-radius: 6px;
+  border-radius: var(--mar-radius-control);
   background: var(--mar-conversation-code);
   padding: 0.45rem 0.55rem;
   color: var(--mar-text-primary);
   font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-control);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -3,7 +3,20 @@ import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { scratchpadId } from '@myagentroam/protocol';
-import { onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+  type CSSProperties
+} from 'vue';
+import {
+  ACCOUNT_STORAGE_KEY,
+  unboundAccountStorage
+} from '../../../service/account-storage-service.js';
 import { createMobileLayerHistoryService } from '../../../service/mobile-layer-history-service.js';
 import { createWorkbenchNotesService } from '../../../service/workbench-notes-service.js';
 import WorkbenchNotesEditor from './WorkbenchNotesEditor.vue';
@@ -17,6 +30,90 @@ const props = defineProps<{
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
 }>();
 const open = ref(false);
+const storage = inject(ACCOUNT_STORAGE_KEY, shallowRef(unboundAccountStorage));
+const sizeKey = 'mar.workbench.notes.size.v1';
+type Size = { width: number; height: number };
+const panel = ref<HTMLElement>();
+const preferred = ref<Size>();
+const preview = ref<Size>();
+const panelStyle = computed(() => {
+  const size = preview.value ?? preferred.value;
+  return size && { width: size.width + 'px', height: size.height + 'px' };
+});
+let drag: (Size & { id: number; x: number; y: number }) | undefined;
+
+// Keep the preferred desktop size independent of the temporary CSS viewport limits.
+function resize(width: number, height: number): Size {
+  return {
+    width: Math.round(Math.min(960, Math.max(320, width))),
+    height: Math.round(Math.min(720, Math.max(180, height)))
+  };
+}
+
+watch(
+  storage,
+  (local) => {
+    cancelResize();
+    preferred.value = undefined;
+    try {
+      const size = JSON.parse(local.getItem(sizeKey) ?? 'null');
+      if (Number.isFinite(size?.width) && Number.isFinite(size?.height))
+        preferred.value = resize(size.width, size.height);
+    } catch {
+      // Missing or unreadable preferences leave the responsive defaults in place.
+    }
+  },
+  { immediate: true }
+);
+
+function saveSize(size: Size) {
+  preferred.value = size;
+  try {
+    storage.value.setItem(sizeKey, JSON.stringify(size));
+  } catch {
+    // Keep resizing available for this page even if storage is blocked.
+  }
+}
+
+// Start from the visible bounds, but never save a viewport clamp on an untouched axis.
+function adjustedSize(bounds: Size, dx: number, dy: number): Size {
+  const saved = preferred.value ?? bounds;
+  return resize(
+    dx === 0 ? saved.width : bounds.width + dx,
+    dy === 0 ? saved.height : bounds.height + dy
+  );
+}
+
+function startResize(event: PointerEvent) {
+  if (!panel.value || drag || event.button !== 0 || !event.isPrimary) return;
+  event.preventDefault();
+  const { width, height } = panel.value.getBoundingClientRect();
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, width, height };
+}
+function moveResize(event: PointerEvent) {
+  if (drag?.id !== event.pointerId) return;
+  // The popover is anchored at the lower left, so upward motion increases height.
+  preview.value = adjustedSize(drag, event.clientX - drag.x, drag.y - event.clientY);
+}
+function cancelResize() {
+  drag = undefined;
+  preview.value = undefined;
+}
+function endResize(event: PointerEvent) {
+  if (drag?.id !== event.pointerId) return;
+  if (preview.value) saveSize(preview.value);
+  cancelResize();
+}
+function resizeKey(event: KeyboardEvent) {
+  if (!panel.value || drag) return;
+  const dx = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0;
+  const dy = event.key === 'ArrowDown' ? -16 : event.key === 'ArrowUp' ? 16 : 0;
+  if (!dx && !dy) return;
+  event.preventDefault();
+  saveSize(adjustedSize(panel.value.getBoundingClientRect(), dx, dy));
+}
+
 const mobileDialog = ref<InstanceType<typeof MarDialog>>();
 const mobileViewportStyle = ref<CSSProperties>();
 // Store only unconfirmed drafts in this tab. The service clears them on account teardown.
@@ -70,7 +167,10 @@ watch(selected, (id) => {
 });
 watch(open, (value) => {
   if (value) void service.refresh();
-  else if (service.pending.value) void service.flush();
+  else {
+    cancelResize();
+    if (service.pending.value) void service.flush();
+  }
 });
 watch(
   () => props.mobile && open.value,
@@ -150,7 +250,8 @@ watch(
       :hide-after="0"
       :show-arrow="false"
       placement="right-end"
-      width="min(29rem, calc(100vw - 72px))"
+      width="max-content"
+      :popper-style="{ '--mar-ui-popup-padding': '0' }"
       popper-class="mar-content-popover"
     >
       <template #reference>
@@ -165,14 +266,59 @@ watch(
           <MarIcon name="sticky-note" aria-hidden="true" />
         </button>
       </template>
-      <section v-if="open" :aria-label="$t('notes.title')">
+      <section
+        v-if="open"
+        ref="panel"
+        class="notes-desktop"
+        :aria-label="$t('notes.title')"
+        :style="panelStyle"
+      >
         <WorkbenchNotesEditor v-model="selected" :service="service" />
+        <button
+          v-if="service.snapshot.value"
+          type="button"
+          class="notes-resize"
+          :aria-label="$t('notes.resize')"
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+          @pointerdown="startResize"
+          @pointermove="moveResize"
+          @pointerup="endResize"
+          @lostpointercapture="cancelResize"
+          @keydown="resizeKey"
+        />
       </section>
     </MarPopover>
   </div>
 </template>
 
 <style scoped>
+.notes-desktop {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 12px;
+  width: 29rem;
+  height: calc(clamp(6rem, 31dvh, 13rem) + 56px);
+  max-width: calc(100vw - 80px);
+  max-height: min(calc(100dvh - 20px), max(180px, calc(100dvh - 176px)));
+}
+.notes-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline-offset: -3px;
+  cursor: nesw-resize;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .notes-entry {
   flex: none;
   width: 100%;

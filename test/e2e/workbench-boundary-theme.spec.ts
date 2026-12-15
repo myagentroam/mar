@@ -9,10 +9,15 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
 // @test-covers packages/mar-ui/components/segmented/MarSegmented.vue
 
-function luminance(color: string): number {
+function luminance(color: string, background: string): number {
   const hex = resolvedColorToHex(color);
+  // Inset edges are painted over the opaque field fill, not over black.
+  const base = resolvedColorToHex(background);
+  const opacity = hex.length === 9 ? Number.parseInt(hex.slice(7), 16) / 255 : 1;
   const linear = (offset: number) => {
-    const channel = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    const foreground = Number.parseInt(hex.slice(offset, offset + 2), 16);
+    const backdrop = Number.parseInt(base.slice(offset, offset + 2), 16);
+    const channel = (foreground * opacity + backdrop * (1 - opacity)) / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   };
   return 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
@@ -24,7 +29,57 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => await fixture?.close());
 
+function contrastRatio(color: string, background: string) {
+  const a = luminance(color, background);
+  const b = luminance(background, background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+const readColor = (shadow: string) => shadow.match(/(?:rgba?\(|color\(srgb )[^)]+\)/u)?.[0] ?? '';
+
 for (const theme of ['dark', 'daylight'] as const) {
+  test(`Empty login fields keep a readable edge through hover and keyboard focus in ${theme}`, async ({
+    page
+  }) => {
+    await page.addInitScript((value) => localStorage.setItem('mar.theme', value), theme);
+    await mockConsoleApi(page, 'MANAGED', [], []);
+    await page.route('**/api/auth/me', (route) => json(route, { authenticated: false }));
+    await page.goto(`${fixture.url}new-session-group.html`);
+    const account = page.locator('input[autocomplete="username"]');
+    const password = page.locator('input[autocomplete="current-password"]');
+    const frame = page.locator('.mar-ui-input').filter({ has: account });
+    await expect(page.locator('html')).toHaveCSS(
+      'color-scheme',
+      theme === 'dark' ? 'dark' : 'light'
+    );
+    const panel = page.locator('.gate-panel');
+    await expect(panel).toHaveCSS('border-width', '0px');
+    await expect(panel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(panel.locator('h1')).toHaveCSS('text-align', 'center');
+    await expect(frame).toHaveCSS('min-height', '42px');
+    await expect(account).toHaveValue('');
+    const surface = await frame.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const contrast = async () => {
+      const shadow = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
+      return contrastRatio(readColor(shadow), surface);
+    };
+    const resting = await contrast();
+    expect(resting).toBeGreaterThanOrEqual(3);
+    await account.hover();
+    const hovered = await contrast();
+    expect(hovered).toBeGreaterThan(resting);
+    await password.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(account).toBeFocused();
+    expect(await contrast()).toBeGreaterThan(hovered);
+    await expect(frame).toHaveCSS('outline-style', 'none');
+    await account.fill('demo');
+    await page.mouse.move(0, 0);
+    await page.keyboard.press('Tab');
+    await expect(password).toBeFocused();
+    expect(await contrast()).toBe(resting);
+  });
+
   test(`Workbench divider and input boundaries stay distinct in ${theme}`, async ({
     page
   }, info) => {
@@ -76,22 +131,27 @@ for (const theme of ['dark', 'daylight'] as const) {
       (element) => getComputedStyle(element).borderTopColor
     );
     await expect(categories).toHaveCSS('border-top-width', '1px');
-    await expect(aside.locator('.mar-tab-strip-item').first()).toHaveCSS(
-      'border-top-color',
-      trackBorder
-    );
+    // Tabs use a selection fill, not the independent outline of an input or segmented track.
+    const activeTab = aside.locator('.mar-tab-strip-item:has([aria-selected="true"])');
+    const inactiveTab = aside.locator('.mar-tab-strip-item:has([aria-selected="false"])').first();
+    const selection = await aside.evaluate((element) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--mar-fill-selection)';
+      element.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    await expect(activeTab).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    await expect(inactiveTab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(activeTab).toHaveCSS('background-color', selection);
     const panel = await aside.evaluate((element) => getComputedStyle(element).backgroundColor);
     const inputWrappers = [
       resources.locator('.workspace-tree-filter .mar-ui-input'),
       page.locator('.session-search .mar-ui-input'),
       aside.locator('.file-display-filter.mar-ui-input')
     ];
-    const readColor = (shadow: string) =>
-      shadow.match(/(?:rgba?\(|color\(srgb )[^)]+\)/u)?.[0] ?? '';
-    const contrast = (color: string, background = panel) => {
-      const [a, b] = [luminance(color), luminance(background)];
-      return (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05);
-    };
+    const contrast = (color: string, background = panel) => contrastRatio(color, background);
     for (const wrapper of inputWrappers) {
       await expect(wrapper).toBeVisible();
       const { border, background } = await wrapper.evaluate((element) => {
@@ -99,15 +159,17 @@ for (const theme of ['dark', 'daylight'] as const) {
         return { border: style.boxShadow, background: style.backgroundColor };
       });
       const borderColor = readColor(border);
-      expect(trackBorder).toBe(borderColor);
-      const normalContrast = contrast(borderColor, background);
+      expect(borderColor).toBe('rgba(0, 0, 0, 0)');
+      expect(contrast(borderColor, background)).toBe(1);
+      expect(contrast(background)).toBeGreaterThan(1);
       await wrapper.hover();
       const hoverContrast = async () => {
         const shadow = await wrapper.evaluate((element) => getComputedStyle(element).boxShadow);
         return contrast(readColor(shadow), background);
       };
-      await expect.poll(hoverContrast).toBeGreaterThan(normalContrast);
-      expect(await hoverContrast()).toBeLessThan(normalContrast + 0.35);
+      await expect.poll(hoverContrast).toBeGreaterThan(contrast(trackBorder, background));
+      // Check the actual composite of the 14% hover edge in each palette.
+      expect(await hoverContrast()).toBeCloseTo(theme === 'dark' ? 1.5 : 1.33, 1);
       await page.mouse.move(0, 0);
     }
     expect(trackBorder).not.toBe(primary);
@@ -122,45 +184,52 @@ for (const theme of ['dark', 'daylight'] as const) {
         'background-color',
         'rgb(37, 37, 37)'
       );
-      const newSession = page
-        .locator('.conversation-sidebar')
-        .getByRole('button', { name: '新建会话', exact: true });
-      const { fill, border, primaryFill } = await newSession.evaluate((button) => {
-        const probe = document.createElement('span');
-        button.append(probe);
-        const color = (token: string) => {
-          probe.style.color = `var(${token})`;
-          return getComputedStyle(probe).color;
-        };
-        const palette = {
-          fill: color('--mar-session-create-fill'),
-          border: color('--mar-input-border'),
-          primaryFill: color('--mar-control-primary-bg')
-        };
-        probe.remove();
-        return palette;
-      });
-      await expect(newSession).toHaveCSS('background-color', fill);
-      await expect(newSession).toHaveCSS('border-top-color', border);
-      await newSession.hover();
-      const liveFill = async () =>
-        luminance(
-          await newSession.evaluate((element) => getComputedStyle(element).backgroundColor)
-        );
-      await expect.poll(liveFill).toBeGreaterThan(luminance(fill));
-      expect(await liveFill()).toBeLessThan(luminance(primaryFill));
-      await expect(newSession).toHaveCSS('border-top-color', border);
-      await page.mouse.move(0, 0);
       expect(contrast(secondary)).toBeGreaterThanOrEqual(1.3);
       expect(contrast(primary)).toBeGreaterThanOrEqual(1.7);
     }
+    const newSession = page
+      .locator('.conversation-sidebar')
+      .getByRole('button', { name: '新建会话', exact: true });
+    const { fill, border, rowHover, primaryFill } = await newSession.evaluate((button) => {
+      const probe = document.createElement('span');
+      button.append(probe);
+      const color = (token: string) => {
+        probe.style.color = `var(${token})`;
+        return getComputedStyle(probe).color;
+      };
+      const palette = {
+        fill: color('--mar-session-create-fill'),
+        border: color('--mar-session-create-border'),
+        rowHover: color('--mar-fill-row-hover'),
+        primaryFill: color('--mar-control-primary-bg')
+      };
+      probe.remove();
+      return palette;
+    });
+    await expect(newSession).toHaveCSS('background-color', fill);
+    expect(contrast(fill)).toBeGreaterThan(1);
+    expect(fill).not.toBe(rowHover);
+    const filter = page.locator('.session-search .mar-ui-input');
+    const filterFill = await filter.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(contrast(filterFill)).toBeLessThan(contrast(fill));
+    expect(contrast(fill)).toBeLessThan(contrast(selection));
+    expect(contrast(border)).toBeGreaterThan(contrast(trackBorder));
+    await expect(newSession).toHaveCSS('border-top-color', border);
+    await newSession.hover();
+    const liveFill = async () =>
+      contrast(await newSession.evaluate((element) => getComputedStyle(element).backgroundColor));
+    await expect.poll(liveFill).toBeGreaterThan(contrast(fill));
+    await expect(newSession).not.toHaveCSS('background-color', selection);
+    expect(await liveFill()).toBeLessThan(contrast(primaryFill));
+    await expect(newSession).toHaveCSS('border-top-color', border);
+    await page.mouse.move(0, 0);
     const fileInput = inputWrappers[2]!;
     const textbox = fileInput.getByRole('textbox');
     await textbox.focus();
     await expect(textbox).toBeFocused();
     const focusColor = await fileInput.evaluate((element) => {
       const probe = document.createElement('span');
-      probe.style.color = 'var(--mar-input-border-focus)';
+      probe.style.color = 'var(--mar-control-focus)';
       element.append(probe);
       const color = getComputedStyle(probe).color;
       probe.remove();
@@ -175,13 +244,25 @@ for (const theme of ['dark', 'daylight'] as const) {
     await expect(textbox).toHaveCSS('outline-style', 'none');
     await textbox.blur();
 
-    await page.locator('.conversation-sidebar .session-row').first().click();
     const conversation = page.locator('.workspace-grid > .conversation-panel');
-    await expect(conversation.getByText('正在同步对话', { exact: true })).toBeVisible();
+    const watch = Promise.withResolvers<void>();
+    await page.route('**/api/agent-sessions/session-1/watch*', async (route) => {
+      await watch.promise;
+      return route.fallback();
+    });
+    const loading = conversation.getByRole('status', { name: '正在加载会话记录…' });
     const composer = conversation.locator('.composer-host');
-    await expect
-      .poll(async () => bottom((await composer.boundingBox())!))
-      .toBeCloseTo(frameBottom - 8, 1);
+    const composerBottom = async () => bottom((await composer.boundingBox())!);
+    try {
+      await page.locator('.conversation-sidebar .session-row').first().click();
+      await expect(loading).toBeVisible();
+      await expect.poll(composerBottom).toBeCloseTo(frameBottom - 8, 1);
+    } finally {
+      watch.resolve();
+    }
+    await expect(loading).toBeHidden();
+    await expect(conversation.locator('.assistant_message').first()).toBeVisible();
+    await expect.poll(composerBottom).toBeCloseTo(frameBottom - 8, 1);
 
     await page.screenshot({
       path: info.outputPath('workbench-boundaries.png'),

@@ -15,7 +15,7 @@ import { i18n, localePreferenceService } from '../../src/service/locale-preferen
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
 import type { ConversationItem, ConversationTurn, Session } from '../../src/model/workbench.js';
 import ConversationHeader from '../../src/view/conversation/ConversationHeader.vue';
-import WorkspaceSessionTreeButton from '../../src/view/workspace/WorkspaceSessionTreeButton.vue';
+import WorkspaceCollaborationButton from '../../src/view/workspace/WorkspaceCollaborationButton.vue';
 import ConversationScroll from '../../src/view/conversation/ConversationScroll.vue';
 import ConversationTimeline from '../../src/view/conversation/ConversationTimeline.vue';
 import ConversationUserMessage from '../../src/view/conversation/ConversationUserMessage.vue';
@@ -1514,7 +1514,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).toContain('data-runner="mar-agent"');
     expect(html).toContain(i18n.global.t('generated.conversationHeader.newSession'));
     expect(html).toContain(i18n.global.t('generated.conversationHeader.openSessionList'));
-    expect(html).toContain('data-mar-icon="session-list"');
+    expect(html).toContain('data-mar-icon="queue"');
     expect(html).toContain('data-mar-icon="panel-right"');
     expect(html).toContain(i18n.global.t('generated.conversationHeader.openAside'));
     expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openFiles'));
@@ -1546,7 +1546,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).toContain('conversation-title-button');
     expect(html).toContain('data-mar-icon="chevron-down"');
     expect(html).toContain(i18n.global.t('generated.conversationHeader.openSessionList'));
-    expect(html).toContain('data-mar-icon="session-list"');
+    expect(html).toContain('data-mar-icon="queue"');
     expect(html).not.toContain('data-mar-icon="panel-right');
     expect(html).not.toContain(i18n.global.t('generated.conversationHeader.files'));
     expect(html).not.toContain(i18n.global.t('generated.conversationHeader.terminal'));
@@ -1626,22 +1626,27 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
         sessionTitle: () => 'Aside session'
       },
       {
-        tree: () => h(WorkspaceSessionTreeButton, { sessionId: 'aside-session', status: 'idle' })
+        collaboration: () =>
+          h(WorkspaceCollaborationButton, {
+            sessionId: 'aside-session',
+            status: 'idle',
+            open: false
+          })
       }
     );
     expect(html).toContain('Aside session');
     expect(html).toContain('conversation-title-button');
-    expect(html).toContain(`aria-label="${i18n.global.t('sessionGroups.tree')}"`);
+    expect(html).toContain(`aria-label="${i18n.global.t('collaboration.entry')}"`);
     expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openSessionList'));
     expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openAside'));
   });
 
   it.each(['ready', 'failed'] as const)(
-    'keeps a localized label and tooltip on the tree icon (%s)',
+    'keeps a localized label and tooltip on the collaboration icon (%s)',
     async (status) => {
       const tooltipValues: unknown[] = [];
       const html = await render(
-        WorkspaceSessionTreeButton,
+        WorkspaceCollaborationButton,
         {
           sessionId: 'session-1',
           open: false,
@@ -1652,19 +1657,20 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
             activeCount: 1,
             runningCount: 1,
             sleepingCount: 0,
-            hasActiveDescendants: true
+            hasActiveDescendants: true,
+            hasRunningCollaborators: true
           }
         },
         undefined,
         tooltipValues
       );
-      expect(tooltipValues).toEqual([i18n.global.t('sessionGroups.tree')]);
-      expect(html).toContain(`aria-label="${i18n.global.t('sessionGroups.tree')}"`);
+      expect(tooltipValues).toEqual([i18n.global.t('collaboration.entry')]);
+      expect(html).toContain(`aria-label="${i18n.global.t('collaboration.entry')}"`);
       expect(html).toContain('aria-description=');
     }
   );
 
-  it('offers the session tree shortcut for root and child sessions, but not drafts', async () => {
+  it('offers the collaboration shortcut for root and child sessions, but not drafts', async () => {
     const session: Session = {
       id: 'child',
       workspaceId: 'workspace-1',
@@ -1680,8 +1686,8 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       sessionTitle: () => 'Title'
     };
     const slots = {
-      tree: () =>
-        h(WorkspaceSessionTreeButton, {
+      collaboration: () =>
+        h(WorkspaceCollaborationButton, {
           sessionId: 'child',
           open: false,
           status: 'idle'
@@ -1703,12 +1709,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       },
       slots
     );
-    expect(child).toContain(`aria-label="${i18n.global.t('sessionGroups.tree')}"`);
-    expect(child).toContain('data-mar-icon="session-tree"');
-    expect(root).toContain('data-mar-icon="session-tree"');
-    expect(root).toContain(`aria-label="${i18n.global.t('sessionGroups.tree')}"`);
+    expect(child).toContain(`aria-label="${i18n.global.t('collaboration.entry')}"`);
+    expect(child).toContain('data-mar-icon="collaboration-network"');
+    expect(root).toContain('data-mar-icon="collaboration-network"');
+    expect(root).toContain(`aria-label="${i18n.global.t('collaboration.entry')}"`);
     const draft = await render(ConversationHeader, { ...props, session: undefined }, slots);
-    expect(draft).not.toContain('data-mar-icon="session-tree"');
+    expect(draft).not.toContain('data-mar-icon="collaboration-network"');
   });
 
   it('omits duplicate header activity indicators for active and idle sessions', async () => {

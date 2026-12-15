@@ -1,13 +1,13 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # Continue on Mobile
 
 On mobile, **Work** keeps your current Agent conversation in view. Selecting **Work** or **Chat** when that mode is not active switches modes and restores the existing content without opening a resource or history menu. If nothing is selected, the existing empty state is shown. Selecting the active **Work** entry toggles the Node → Workspace resource tree; selecting the active **Chat** entry toggles its history drawer. Admin and Settings retain their existing category-menu behavior.
 
-In a work conversation, the title is on the left. The menu (which opens the session list), session tree, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
+In a work conversation, the title is on the left. The menu (which opens the session list), current session search, collaboration network, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 
 The **Sessions & notifications** icon is the first control after the logo. Swipe the main navigation sideways if space is tight. The icon opens one custom panel with separate **Recent Sessions** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates active workspace sessions. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
 

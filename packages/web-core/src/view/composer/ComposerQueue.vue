@@ -545,8 +545,7 @@ onMounted(() => {
   max-height: var(--composer-work-max-height);
   overflow: hidden;
   border-bottom: 1px solid var(--mar-border-subtle);
-  background: var(--mar-bg-panel);
-  padding: 4px 10px 0;
+  padding: 2px 10px;
 }
 
 .composer-queue ~ :deep(.mar-ui-input--textarea) {
@@ -739,24 +738,21 @@ onMounted(() => {
   box-sizing: border-box;
   min-height: 28px;
   min-width: 0;
-  border-top: 1px solid var(--mar-border-subtle);
+  border-radius: var(--mar-radius-control);
   background: transparent;
   padding: 1px 6px;
 }
 
 .goal-card {
   display: grid;
-  border-top: 0;
   align-items: center;
   gap: 8px;
 }
 
-.composer-queue ol .work-item:first-child {
-  border-top: 0;
-}
-
 .goal-card ~ .composer-work-list .queue-item:first-child {
   border-top: 1px solid var(--mar-border-subtle);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 
 .queue-item {
@@ -798,7 +794,12 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.work-item:hover,
+@media (any-hover: hover) {
+  .work-item:hover {
+    background: var(--mar-fill-row-hover);
+  }
+}
+
 .work-item:focus-within {
   background: var(--mar-fill-subtle);
 }

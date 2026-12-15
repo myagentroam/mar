@@ -48,6 +48,53 @@ test('switches a selected capture back to VIEW through the display selector', as
   await expect(page.getByTestId('desktop-view')).toHaveCount(0);
 });
 
+for (const locale of ['en-US', 'zh-CN']) {
+  test(`Remote desktop selectors share one row on a narrow phone and in landscape: ${locale}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.addInitScript((value) => localStorage.setItem('mar.locale.v2', value), locale);
+    await page.goto(`${server.url}remote-desktop-controls.html?path=relay`);
+    const quality = page.getByTestId('desktop-quality');
+    const screen = page.getByTestId('desktop-screen');
+    await expect(screen).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.desktopControls.modes.length)).toBe(1);
+    await page.evaluate(() => window.desktopControls.paint());
+    await expect(page.getByTestId('desktop-control')).toBeEnabled();
+    for (const viewport of [
+      { width: 320, height: 640 },
+      { width: 390, height: 844 },
+      { width: 667, height: 375 },
+      { width: 1024, height: 768 }
+    ]) {
+      await page.setViewportSize(viewport);
+      const a = (await quality.boundingBox())!;
+      const b = (await screen.boundingBox())!;
+      expect(a.y).toBeCloseTo(b.y, 1);
+      expect(a.x + a.width).toBeLessThan(b.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(viewport.width);
+      const control = (await page.getByTestId('desktop-control').boundingBox())!;
+      if (viewport.width >= 667) expect(control.y).toBeCloseTo(a.y, 1);
+      const paste = (await page.getByTestId('desktop-paste').boundingBox())!;
+      expect(control.y).toBeCloseTo(paste.y, 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+    }
+    await page.getByTestId('desktop-control').click();
+    const keyboard = page.getByTestId('desktop-keyboard');
+    await expect(keyboard).toBeVisible();
+    for (const width of [320, 390, 1024]) {
+      await page.setViewportSize({ width, height: 640 });
+      const view = (await page.getByTestId('desktop-view').boundingBox())!;
+      const keys = (await keyboard.boundingBox())!;
+      const paste = (await page.getByTestId('desktop-paste').boundingBox())!;
+      expect(keys.y).toBeCloseTo(view.y, 1);
+      expect(paste.y).toBeCloseTo(view.y, 1);
+      expect(paste.x + paste.width).toBeLessThanOrEqual(width);
+      expect(paste.height).toBe(view.height);
+    }
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 800 },
   { width: 390, height: 844 }
@@ -73,6 +120,8 @@ for (const viewport of [
     ).toBeVisible();
     await page.evaluate(() => window.desktopControls.paint());
     await expect(prompt).toBeVisible();
+    const mode = page.locator('.remote-desktop-title').getByRole('status');
+    await expect(mode).toHaveText(viewport.width === 390 ? '仅查看' : 'View only');
     await expect(page.locator('.remote-desktop-title')).not.toContainText('node-a-internal-id');
     await expect(page.getByTestId('desktop-node-name')).toHaveText('Fixture Node');
     const buttonStyle = (element: HTMLElement) => {
@@ -134,6 +183,7 @@ for (const viewport of [
     await expect(prompt).toBeHidden();
     await page.evaluate(() => window.desktopControls.paint());
     await expect(page.getByTestId('desktop-keyboard')).toBeVisible();
+    await expect(mode).toHaveText(viewport.width === 390 ? '控制中' : 'In control');
     await expect(prompt).toBeHidden();
   });
 }

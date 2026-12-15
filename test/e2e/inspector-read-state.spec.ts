@@ -974,8 +974,10 @@ for (const theme of ['daylight', 'dark']) {
         try {
           await page.goto(`${fixture.url}inspector-read-state.html?theme=${theme}`);
           const panel = page.getByTestId(action.panel);
-          const refresh = panel.locator(action.selector).first();
-          await expect(refresh).toBeEnabled();
+          const button = panel.locator(action.selector).first();
+          const glyph = button.locator('[data-mar-icon="refresh"]');
+          await expect(button).toBeEnabled();
+          await expect(glyph).toBeVisible();
           if (action.panel === 'Search') {
             await expect(panel.locator('.mar-ui-input [data-mar-icon="search"]')).toBeVisible();
             await panel.getByRole('textbox').fill('workspace');
@@ -989,21 +991,21 @@ for (const theme of ['daylight', 'dark']) {
             });
             if (action.panel === 'Search' && !failed)
               await panel.getByRole('textbox').press('Enter');
-            else await refresh.click();
-            await expect(refresh).toBeDisabled();
-            await expect(refresh).toHaveAttribute('aria-busy', 'true');
-            await expect(refresh.locator('svg')).toHaveCount(1);
-            const spinner = refresh.locator('[data-mar-icon="loading-action"]');
+            else await button.click();
+            await expect(button).toBeDisabled();
+            await expect(button).toHaveAttribute('aria-busy', 'true');
+            await expect(button.locator('svg')).toHaveCount(1);
+            const spinner = button.locator('[data-mar-icon="loading-action"]');
             await expect(spinner).toBeVisible();
             await expect(spinner).not.toHaveCSS('animation-name', 'none');
-            await expect(refresh.locator('[data-mar-icon="refresh"]')).toHaveCount(0);
+            await expect(glyph).toHaveCount(0);
             if (!failed)
-              await refresh.screenshot({ path: testInfo.outputPath('inspector-action-busy.png') });
+              await button.screenshot({ path: testInfo.outputPath('inspector-action-busy.png') });
             release!();
-            await expect(refresh).toBeEnabled();
-            await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
-            await expect(refresh.locator('[data-mar-icon="loading-action"]')).toHaveCount(0);
-            await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();
+            await expect(button).toBeEnabled();
+            await expect(button).not.toHaveAttribute('aria-busy', 'true');
+            await expect(button.locator('[data-mar-icon="loading-action"]')).toHaveCount(0);
+            await expect(glyph).toBeVisible();
           }
         } finally {
           release?.();

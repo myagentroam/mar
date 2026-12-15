@@ -32,7 +32,7 @@ export const fileNavigationZhCN = {
       file: '文件',
       definition: '定义',
       reference: '引用',
-      enterANameOrPath: '输入名称、路径或完整符号名…',
+      enterANameOrPath: '名称、路径或完整符号名',
       searching: '正在查找…',
       failed: '查询失败，其他可用结果仍可使用。',
       unavailable: '当前工作区或 Node 不支持此查询。',

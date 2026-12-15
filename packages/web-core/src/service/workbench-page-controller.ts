@@ -153,7 +153,7 @@ import type { PwaApplicationService } from './pwa-application-service.js';
 import { createWorkbenchNewSessionController } from './workbench-new-session-controller.js';
 import { installWorkbenchPageLifecycle } from './workbench-page-lifecycle-service.js';
 import { createComposerSkillService } from './composer-skill-service.js';
-import { createQuickPromptService } from './quick-prompt-service.js';
+import { createQuickPromptService, QUICK_PROMPT_WRITES } from './quick-prompt-service.js';
 
 import { createHostedConversationWorkspaceService } from './hosted-conversation-workspace-service.js';
 import { sendFileUploadBody } from './workspace-upload-stream.js';
@@ -817,6 +817,7 @@ export function createWorkbenchPageController<
   const composerSkillService = createComposerSkillService({ workspaceTarget, request });
   const composerSkillTargets = composerSkillService;
   const quickPromptService = createQuickPromptService({ request });
+  provide(QUICK_PROMPT_WRITES, quickPromptService.writes);
   const quickPromptTargets = quickPromptService;
   const completionPreferences = promptCompletionPreferenceService();
   const completionClient = new PromptCompletionClientService({
@@ -959,6 +960,17 @@ export function createWorkbenchPageController<
     visible: mainSurfaceVisible,
     refresh: () => refreshSelectedSessionSnapshot(),
     open: openSession,
+    openBranchAside: (session, text) => {
+      const workspace = workspaceTarget.value;
+      if (
+        !workspace ||
+        mobileViewport.value ||
+        asideLayoutFit.value?.content === false ||
+        !workbenchSessionSelectionService.openAsideSession({ ...workspace, sessionId: session.id })
+      )
+        return;
+      return asideLifecycle.fillBranchDraft(session.id, text);
+    },
     markRead: markVisibleSessionRead,
     navigation: () => workbenchSessionSelectionService,
     selection: sessionSelection,
@@ -1762,10 +1774,19 @@ export function createWorkbenchPageController<
     normalize: normalizeNewSessionOptions
   } = composerController;
 
-  const sessionTreeAnchor = ref<string>();
+  const sessionAsideSupported = computed(() =>
+    supportsSessionAside(
+      nodes.value.find((node) => node.id === workspaceNodeId.value)?.nodeAppVersion,
+      nodeManifest.value?.sessionAside
+    )
+  );
+  const collaborationEnabled = computed(
+    () => sessionAsideSupported.value && nodeManifest.value?.sessionCollaboration === true
+  );
+  const collaborationAnchor = ref<string>();
   const collaborationBoardSessionId = ref<string>();
-  function setSessionTreeAnchor(sessionId: string | undefined): void {
-    sessionTreeAnchor.value = sessionId;
+  function setCollaborationAnchor(sessionId: string | undefined): void {
+    collaborationAnchor.value = sessionId;
     collaborationBoardSessionId.value = undefined;
   }
   const sessionNavigation = createSessionNavigationProjection((workspace, missing) => {
@@ -1775,27 +1796,24 @@ export function createWorkbenchPageController<
     const target = workspaceTarget.value;
     if (target === undefined) return undefined;
     const aside = workbenchAsideService.current(target);
-    const visibleTreeAnchors: string[] = [];
+    const visibleAnchors: string[] = [];
     if (
       (!mobileViewport.value || mobileWorkspaceSurface.value === 'conversation') &&
       !draftSessionOpen.value &&
       selectedSessionId.value !== undefined
     )
-      visibleTreeAnchors.push(selectedSessionId.value);
+      visibleAnchors.push(selectedSessionId.value);
     if (
       (!mobileViewport.value || mobileWorkspaceSurface.value === 'inspector') &&
       aside.active?.kind === 'session'
     )
-      visibleTreeAnchors.push(aside.active.sessionId);
+      visibleAnchors.push(aside.active.sessionId);
     return sessionNavigationQuery({
-      enabled: supportsSessionAside(
-        nodes.value.find((node) => node.id === target.nodeId)?.nodeAppVersion,
-        nodeManifest.value?.sessionAside
-      ),
+      enabled: sessionAsideSupported.value,
       asideSessionIds: aside.sessions,
-      visibleTreeAnchors,
-      treeAnchor: sessionTreeAnchor.value,
-      collaborationEnabled: nodeManifest.value?.sessionCollaboration === true,
+      visibleAnchors,
+      collaborationAnchor: collaborationAnchor.value,
+      collaborationEnabled: collaborationEnabled.value,
       boardSessionId: collaborationBoardSessionId.value
     });
   });
@@ -2524,7 +2542,8 @@ export function createWorkbenchPageController<
       movePinnedSession,
       movePinnedSessionTo,
       setSessionPinned,
-      setSessionTreeAnchor,
+      collaborationEnabled,
+      setCollaborationAnchor,
       setCollaborationBoard: (sessionId: string | undefined) => {
         collaborationBoardSessionId.value = sessionId;
       },
@@ -2586,12 +2605,7 @@ export function createWorkbenchPageController<
         const target = workspaceTarget.value;
         return target === undefined ? undefined : workbenchAsideService.current(target);
       }),
-      asideSupported: computed(() =>
-        supportsSessionAside(
-          nodes.value.find((node) => node.id === workspaceNodeId.value)?.nodeAppVersion,
-          nodeManifest.value?.sessionAside
-        )
-      ),
+      asideSupported: sessionAsideSupported,
       asideViewMode,
       asideWidth: workbenchLayoutService.asideWidth,
       closeAsideSession: workbenchSessionSelectionService.closeAsideSession,

@@ -1,5 +1,3 @@
-import { ref } from 'vue';
-
 export interface MailTemplate {
   readonly id: string;
   readonly kind: 'TEST' | 'NOTIFICATION';
@@ -14,41 +12,29 @@ export interface MailTemplate {
 export function createMailTemplateManagementService(
   request: <T>(path: string, init?: RequestInit) => Promise<T>
 ) {
-  const templates = ref<readonly MailTemplate[]>([]);
-  const loading = ref(false);
-  const busy = ref(false);
-  async function load(): Promise<void> {
-    if (loading.value) return;
-    loading.value = true;
-    try {
-      templates.value = await request<readonly MailTemplate[]>('/api/mail/templates');
-    } finally {
-      loading.value = false;
-    }
+  function load(signal: AbortSignal) {
+    return request<readonly MailTemplate[]>('/api/mail/templates', { signal });
   }
   async function preview(
     template: MailTemplate,
-    message: string
+    message: string,
+    signal: AbortSignal
   ): Promise<{
     readonly subject: string;
     readonly text: string;
     readonly html: string;
   }> {
     return request('/api/mail/templates/preview', {
+      signal,
       method: 'POST',
       body: JSON.stringify({ templateId: template.id, message })
     });
   }
   async function test(email: string, templateId: string): Promise<void> {
-    busy.value = true;
-    try {
-      await request('/api/mail/test', {
-        method: 'POST',
-        body: JSON.stringify({ email, templateId })
-      });
-    } finally {
-      busy.value = false;
-    }
+    await request('/api/mail/test', {
+      method: 'POST',
+      body: JSON.stringify({ email, templateId })
+    });
   }
-  return { templates, loading, busy, load, preview, test };
+  return { load, preview, test };
 }

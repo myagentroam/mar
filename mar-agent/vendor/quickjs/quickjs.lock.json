@@ -1,0 +1,31 @@
+{
+  "version": "0.32.0-qjs.1ec58aa.1",
+  "core": "0.32.0",
+  "emscripten": "5.0.1",
+  "sources": {
+    "quickjs.tar.gz": {
+      "url": "https://codeload.github.com/bellard/quickjs/tar.gz/1ec58aaa769a992213ec2b871b0228074169904b",
+      "sha256": "eb308d46654ae345f2396922dfb24656abf63990ff8c2ba7f155e4c08c8ef0f1"
+    },
+    "ffi.tar.gz": {
+      "url": "https://codeload.github.com/justjake/quickjs-emscripten/tar.gz/df4efb9ef2cb25c417ecb57986da462d11b244ed",
+      "sha256": "b6f342ad8e18bcff29ab4e78467d6e33c53c9e1a47986e58b91a1462beb31a8e"
+    },
+    "bindings.tgz": {
+      "url": "https://registry.npmjs.org/@jitl/quickjs-wasmfile-release-sync/-/quickjs-wasmfile-release-sync-0.32.0.tgz",
+      "sha256": "8459053841d6b053207b70287b5a6d762fd5608a3908b40956c5aa3178dcf9c8"
+    },
+    "wasm-binaries.tar.xz": {
+      "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/bf32ae8b61ac8efeb7eca01b54c8307f992724f7/wasm-binaries.tar.xz",
+      "sha256": "bda6917b630fcc604cca39af433180adfd7195e378075331ceac926553684249"
+    }
+  },
+  "patchSha256": "10c9609e4d4943711290e512cbb363fe7cff36b87919c09d9a9cda0a0590ac75",
+  "runtime": {
+    "NOTICE": "8d69832f7b28c540202350b659af0e3e058e0c5d511a1525eba1e6de7c109ddc",
+    "emscripten-module.mjs": "913bccfce69b4cd94835a066e7da28bcc0397ad31fdf82469e45a4057fadb631",
+    "emscripten-module.wasm": "afd69d8b8e9cda40cdb075e85073d85c16ace6676078030b8a0e9103782404c2",
+    "ffi.mjs": "30010810780f1a7167def5a35b25729985d0f8e30f1f23695c01cd13870d9139",
+    "index.mjs": "26c116d24be2336a7767956d7a34f7de7d052ede8ae64f7ce787290c86025fb8"
+  }
+}

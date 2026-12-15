@@ -302,7 +302,7 @@ test('Workbench controls preserve selection, neutral action feedback, focus, and
     const action = await refresh.evaluate((button) => {
       const reference = document.createElement('span');
       reference.style.cssText =
-        'background-color: var(--mar-fill-row-hover); color: var(--mar-text-primary); outline-color: var(--mar-control-focus);';
+        'background-color: var(--mar-action-hover-overlay); color: var(--mar-text-primary); outline-color: var(--mar-control-focus);';
       button.append(reference);
       const style = getComputedStyle(reference);
       const palette = {
@@ -341,14 +341,9 @@ test('Workbench controls preserve selection, neutral action feedback, focus, and
   expect(navigationBox!.height).toBeGreaterThanOrEqual(36);
   expect(navigationBox!.x).toBeGreaterThanOrEqual(0);
   expect(navigationBox!.x + navigationBox!.width).toBeLessThanOrEqual(390);
-  const compactSize = await page
-    .locator('html')
-    .evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).getPropertyValue('--mar-compact-control-size'))
-    );
   for (const [opener, control, size] of [
-    ['打开辅助工作面', refresh, 26],
-    ['打开会话列表', page.getByRole('button', { name: '刷新当前工作区会话' }), compactSize]
+    ['打开辅助工作面', refresh, 30],
+    ['打开会话列表', page.getByRole('button', { name: '刷新当前工作区会话' }), 30]
   ] as const) {
     await page.getByRole('button', { name: opener, exact: true }).click();
     await expect(control).toBeVisible();
@@ -573,8 +568,8 @@ test('Desktop Console uses 110% density and a continuous workspace layout', asyn
 
   await page.goto('/console');
   const enterConsole = page.getByRole('button', { name: '进入控制台' });
-  await expect(page.locator('.auth-form .mar-ui-input').first()).toHaveCSS('height', '34px');
-  await expect(enterConsole).toHaveCSS('height', '34px');
+  await expect(page.locator('.auth-form .mar-ui-input').first()).toHaveCSS('height', '42px');
+  await expect(enterConsole).toHaveCSS('height', '42px');
   await enterConsole.click();
   const notificationButton = page.getByRole('button', { name: '会话与通知', exact: true });
   await expect(notificationButton.locator('.activity-entry-count')).toHaveText('1');
@@ -622,7 +617,7 @@ test('Desktop Console uses 110% density and a continuous workspace layout', asyn
   await expect(helpLink).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const helpStyle = await helpLink.evaluate((element) => {
     const probe = document.createElement('span');
-    probe.style.backgroundColor = 'var(--mar-fill-row-hover)';
+    probe.style.backgroundColor = 'var(--mar-action-hover-overlay)';
     document.body.append(probe);
     const result = {
       hoverBackground: getComputedStyle(probe).backgroundColor,
@@ -845,10 +840,11 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(page.locator('html')).toHaveCSS('--mar-border-default', '#b9cadf');
   await expect(page.locator('html')).toHaveCSS('--mar-border-subtle', '#d6e1ef');
   await expect(page.getByRole('button', { name: '进入控制台' })).toHaveClass(/mar-ui-button/);
-  await expect(page.locator('.gate-panel')).toHaveCSS('border-radius', '8px');
+  await expect(page.locator('.gate-panel')).toHaveCSS('border-width', '0px');
+  await expect(page.locator('.gate-panel')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.locator('.gate-panel')).toHaveCSS('box-shadow', 'none');
-  await expect(page.locator('.auth-form .mar-ui-input').first()).toHaveCSS('min-height', '34px');
-  await expect(page.getByRole('button', { name: '进入控制台' })).toHaveCSS('min-height', '34px');
+  await expect(page.locator('.auth-form .mar-ui-input').first()).toHaveCSS('min-height', '42px');
+  await expect(page.getByRole('button', { name: '进入控制台' })).toHaveCSS('min-height', '42px');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '工作', exact: true }).click();
   const placeholderTab = page.locator('.workbench-header .workspace-tab-placeholder');
@@ -924,11 +920,11 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
     'pointer'
   );
   await expect(page.locator('.workspace-tab.active .tab-close')).toHaveCSS('cursor', 'pointer');
-  await expect(page.locator('.new-session-button')).toHaveCSS('justify-content', 'flow-start');
-  await expect(page.locator('.new-session-button')).toHaveCSS('height', '26px');
+  await expect(page.locator('.new-session-button')).toHaveCSS('justify-content', 'center');
+  await expect(page.locator('.new-session-button')).toHaveCSS('height', '30px');
   await expect(page.locator('.session-link').first()).toHaveCSS('min-height', '32px');
   const searchSessionsButton = page.getByRole('button', { name: '刷新当前工作区会话' });
-  await expect(searchSessionsButton).toHaveCSS('height', '26px');
+  await expect(searchSessionsButton).toHaveCSS('height', '30px');
   await expect(searchSessionsButton).toHaveAttribute('type', 'submit');
   await expect(searchSessionsButton).toHaveClass(/mar-icon-action/u);
   const workspaceMoreButton = page.locator('.new-session-form .workspace-more-button');

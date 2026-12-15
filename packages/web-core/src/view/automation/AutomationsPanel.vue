@@ -108,6 +108,7 @@ const total = ref(0);
 const hasMore = ref(false);
 const failure = shallowRef<{ error: unknown; page: number; incremental: boolean }>();
 const loading = ref(false);
+const manualRefresh = ref(false);
 const listComplete = computed(() => !loading.value && !failure.value);
 const selectedTask = shallowRef<AutomationKey>();
 const taskHistory = shallowRef<AutomationKey & { name: string }>();
@@ -149,6 +150,7 @@ async function load(next: number, reset = false, incremental = props.mobile === 
   if (props.section === 'history') return;
   if (!reset && loading.value) return;
   if (reset) cancelRefresh();
+  if (reset) manualRefresh.value = false;
   listRead?.abort();
   const read = new AbortController();
   listRead = read;
@@ -195,24 +197,33 @@ async function load(next: number, reset = false, incremental = props.mobile === 
   }
 }
 const reload = () => load(1, true);
+async function refreshTasks() {
+  cancelRefresh();
+  manualRefresh.value = true;
+  try {
+    await load(1);
+  } finally {
+    manualRefresh.value = false;
+  }
+}
 const loadMore = () => {
   if (hasMore.value && !failure.value) void load(page.value + 1);
 };
 const retry = () => {
   if (failure.value) void load(failure.value.page, false, failure.value.incremental);
 };
-function resetDetail() {
+function resetRecord() {
   detailRead?.abort();
-  selectedTask.value = undefined;
   selectedOccurrence.value = undefined;
   occurrence.value = undefined;
   detailFailure.value = undefined;
   detailLoading.value = false;
   runReceipt.value = undefined;
-  editor.value = undefined;
 }
 function closeDetail() {
-  resetDetail();
+  resetRecord();
+  selectedTask.value = undefined;
+  editor.value = undefined;
   taskHistory.value = undefined;
   historyRow = undefined;
 }
@@ -301,6 +312,11 @@ async function openTask(
     if (!read.signal.aborted) detailLoading.value = false;
   }
 }
+function dismissDetail() {
+  // A record opened from the editor is a child layer, not a replacement for its draft.
+  if (editor.value && selectedOccurrence.value) resetRecord();
+  else closeDetail();
+}
 function closeEditor() {
   const invoker = editor.value === 'new' ? undefined : editor.value?.invoker;
   closeDetail();
@@ -308,7 +324,7 @@ function closeEditor() {
   if (invoker) void nextTick(() => invoker.isConnected && invoker.focus({ preventScroll: true }));
 }
 async function openOccurrence(item: OccurrenceKey) {
-  resetDetail();
+  resetRecord();
   if (taskHistory.value && document.activeElement instanceof HTMLElement)
     historyRow = document.activeElement;
   selectedOccurrence.value = item;
@@ -351,7 +367,7 @@ function openTaskHistory({ nodeId, workspaceId, id, name }: AutomationCardSummar
   taskHistory.value = { nodeId, workspaceId, id, name };
 }
 function backToTaskHistory() {
-  resetDetail();
+  resetRecord();
   const row = historyRow;
   historyRow = undefined;
   void nextTick(() => {
@@ -373,13 +389,15 @@ watch(
   (task) => {
     if (!task) return;
     if (task.reference.kind === 'proposal') void openTask(task, task.reference.id);
-    else
+    else {
+      closeDetail();
       void openOccurrence({
         nodeId: task.nodeId,
         workspaceId: task.workspaceId,
         taskId: task.id,
         occurrenceId: task.reference.id
       });
+    }
   },
   { immediate: true }
 );
@@ -387,7 +405,7 @@ watch(
 
 <template>
   <section
-    class="mar-management-page schedule-panel"
+    class="schedule-panel"
     :class="{ 'schedule-panel--tasks': section !== 'history' }"
     :aria-labelledby="panelTitleId"
   >
@@ -421,21 +439,25 @@ watch(
           @update:model-value="emit('update:ownership', $event)"
         />
       </div>
-      <div class="mar-table-actions schedule-toolbar">
+      <div class="schedule-toolbar">
         <MarButton
           v-if="sessionContext"
           :icon="marIcon('chevron-left')"
           @click="emit('backToSchedules')"
           >{{ msg('backToSchedules') }}</MarButton
         >
-        <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="reload()">{{
-          msg('refresh')
-        }}</MarButton>
+        <MarButton
+          :icon="marIcon('refresh')"
+          :disabled="loading"
+          :loading="manualRefresh"
+          @click="refreshTasks"
+          >{{ msg('refresh') }}</MarButton
+        >
         <MarButton
           :class="{ 'schedule-create--pending': nodes === undefined }"
           type="primary"
           :icon="marIcon('plus')"
-          :disabled="!canCreate"
+          :disabled="!canCreate || loading"
           @click="editor = 'new'"
           >{{ msg('create') }}</MarButton
         >
@@ -444,7 +466,7 @@ watch(
         {{ errorSummary(failure.error, msg('loadFailed')) }}
       </p>
       <div
-        v-if="loading && !tasks.length"
+        v-if="loading && !manualRefresh && !tasks.length"
         class="mar-page-loading-state"
         role="progressbar"
         :aria-label="$t('common.loading')"
@@ -467,6 +489,7 @@ watch(
         </ul>
       </template>
       <ManagementPagination
+        surface="user"
         v-if="tasks.length"
         class="schedule-pagination"
         :page="page"
@@ -475,7 +498,7 @@ watch(
         :mobile="mobile === true"
         :mobile-visible-count="tasks.length"
         :loading="loading"
-        :loading-more="mobile === true"
+        :loading-more="mobile === true && !manualRefresh"
         :failed="failure !== undefined"
         :incremental-failed="failure?.incremental === true"
         :error="failure?.error"
@@ -494,13 +517,24 @@ watch(
       :editing="editor === 'new' ? undefined : editor"
       @close="closeEditor"
       @changed="changed"
-    />
+    >
+      <template #history="{ task }">
+        <AutomationRunHistory
+          ref="historyView"
+          :client="client"
+          :mobile="mobile === true"
+          :task="task"
+          :invalidation="invalidation"
+          @open="openOccurrence"
+        />
+      </template>
+    </AutomationEditor>
     <MarDialog
       v-if="selectedTask || selectedOccurrence || taskHistory"
       :model-value="true"
       :title="selectedOccurrence ? msg('occurrence') : taskHistory ? msg('history') : msg('title')"
       width="min(720px, calc(100vw - 32px))"
-      @update:model-value="(open) => !open && closeDetail()"
+      @update:model-value="(open) => !open && dismissDetail()"
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
     >
@@ -575,18 +609,38 @@ watch(
         <MarButton v-if="runReceipt" type="primary" @click="openRunSession">{{
           msg('openRun')
         }}</MarButton>
-        <MarButton @click="closeDetail">{{ msg('close') }}</MarButton>
+        <MarButton @click="dismissDetail">{{ msg('close') }}</MarButton>
       </template>
     </MarDialog>
   </section>
 </template>
 
 <style scoped>
-.schedule-panel > header {
-  display: block;
-}
 .schedule-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  gap: 12px;
+  padding: 0.875rem 1rem;
+  background: var(--mar-bg-panel);
   color: var(--mar-text-primary);
+}
+.schedule-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.schedule-toolbar .mar-ui-button + .mar-ui-button {
+  margin-inline-start: 0;
+}
+@media (max-width: 767px) {
+  .schedule-panel {
+    padding: 0.75rem;
+  }
 }
 .schedule-panel--tasks {
   background: var(--mar-bg-page);

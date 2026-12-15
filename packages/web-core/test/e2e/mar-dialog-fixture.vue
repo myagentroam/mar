@@ -14,6 +14,7 @@ const third = ref(false);
 const showThirdOpener = ref(true);
 const focusDraft = ref(false);
 const locked = ref(false);
+const saving = ref(false);
 const forbidBackdrop = ref(false);
 const forbidEscape = ref(false);
 const closed = ref(0);
@@ -85,11 +86,13 @@ async function prompt() {
     :close-on-press-escape="!forbidEscape"
     :close-on-click-modal="!forbidBackdrop"
     :before-close="guard"
+    :close-locked="saving"
     @closed="closed += 1"
   >
     <MarInput v-model="dirty" aria-label="Draft" :autofocus="focusDraft" />
     <button type="button" v-tooltip="'Help for this field'">Field help</button>
     <button type="button" @click="showMessage('<b>Draft saved</b>', 'success')">Save draft</button>
+    <label><input v-model="saving" type="checkbox" /> Saving</label>
     <p v-for="i in 40" :key="i">Content line {{ i }}</p>
     <template #footer>
       <button type="button" @click="prompt">Rename inside editor</button>
@@ -98,6 +101,7 @@ async function prompt() {
     <Teleport to="#confirmation-host">
       <!-- Keep the later-opened confirmation before its parent in DOM order. -->
       <MarDialog v-if="child" v-model="child" title="Discard changes?">
+        <label><input v-model="saving" type="checkbox" /> Saving</label>
         <button type="button" @click="answer(true)">Keep draft</button>
         <button type="button" @click="answer(false)">Discard draft</button>
         <button v-if="showThirdOpener" type="button" @click="third = true">

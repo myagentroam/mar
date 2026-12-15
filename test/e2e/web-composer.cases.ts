@@ -294,7 +294,7 @@ test('Composer image paste prevents default rich-text insertion', async ({ page,
   await expect.poll(() => uploadCompleted).toBe(true);
 });
 
-test('Dark theme keeps new sessions in the neutral control hierarchy', async ({ page }) => {
+test('Dark theme keeps new sessions distinct from primary actions', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
 
@@ -308,7 +308,7 @@ test('Dark theme keeps new sessions in the neutral control hierarchy', async ({ 
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
 
   const newSession = page.getByRole('button', { name: '新建会话', exact: true });
-  const [neutralFill, text, primaryFill, primaryHover] = await newSession.evaluate((button) => {
+  const [createFill, text, primaryFill, primaryHover] = await newSession.evaluate((button) => {
     const probe = document.createElement('span');
     button.append(probe);
     const colors = [
@@ -323,11 +323,11 @@ test('Dark theme keeps new sessions in the neutral control hierarchy', async ({ 
     probe.remove();
     return colors;
   });
-  await expect(newSession).toHaveCSS('background-color', neutralFill!);
+  await expect(newSession).toHaveCSS('background-color', createFill!);
   await expect(newSession).not.toHaveCSS('background-color', primaryFill!);
   await expect(newSession).toHaveCSS('color', text!);
   await newSession.hover();
-  await expect(newSession).not.toHaveCSS('background-color', neutralFill!);
+  await expect(newSession).not.toHaveCSS('background-color', createFill!);
   await expect(newSession).not.toHaveCSS('background-color', primaryHover!);
   await expect(newSession).toHaveCSS('color', text!);
 });
@@ -353,10 +353,15 @@ test('Composer Alt+M opens the model menu and delegates arrow keys to it', async
   await composer.focus();
   await composer.press('Alt+m');
   const select = model.getByRole('combobox');
+  const active = menu.locator('.mar-ui-option--active');
   await expect(select).toBeFocused();
   await expect(menu).toBeVisible();
   await select.press('ArrowDown');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveCount(1);
+  await expect(active).toHaveText('GPT-5.6 Terra');
+  await select.press('ArrowRight');
+  await expect(active).toHaveText('Medium');
+  await select.press('ArrowUp');
+  await expect(active).toHaveText('Low');
   await select.press('Enter');
   await expect(menu).not.toBeVisible();
   await expect(model).toContainText('GPT-5.6 Sol Low');
@@ -368,15 +373,13 @@ test('Composer Alt+M opens the model menu and delegates arrow keys to it', async
   await expect(menu).toBeVisible();
   await select.press('Tab');
   await expect(select).toBeFocused();
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('GPT-5.6 Sol');
-  await select.press('Shift+Tab');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('Low');
+  await expect(active).toHaveText('Low');
   await select.press('ArrowDown');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('Medium');
+  await expect(active).toHaveText('Medium');
   await select.press('Tab');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('GPT-5.6 Sol');
+  await expect(active).toHaveText('GPT-5.6 Sol');
   await select.press('Shift+Tab');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('Low');
+  await expect(active).toHaveText('Low');
   await select.press('ArrowDown');
   await select.press('Enter');
   await expect(model).toContainText('GPT-5.6 Sol Medium');
@@ -384,17 +387,18 @@ test('Composer Alt+M opens the model menu and delegates arrow keys to it', async
   await expect(page.locator('.composer-access-select').getByRole('combobox')).toBeFocused();
 
   await model.click();
-  await select.press('Tab');
+  await select.press('ArrowLeft');
+  await expect(active).toHaveText('GPT-5.6 Sol');
   await select.press('ArrowDown');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('GPT-5.6 Terra');
+  await expect(active).toHaveText('GPT-5.6 Terra');
   await select.press('Enter');
   await expect(model).toContainText('GPT-5.6 Terra Medium');
   await expect(composer).toBeFocused();
   await model.click();
   await select.press('Shift+Tab');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('Medium');
+  await expect(active).toHaveText('Medium');
   await select.press('ArrowDown');
-  await expect(menu.locator('.mar-ui-option--active')).toHaveText('High');
+  await expect(active).toHaveText('High');
   await menu.getByText('High', { exact: true }).click();
   await expect(model).toContainText('GPT-5.6 Terra High');
   await expect(composer).toBeFocused();

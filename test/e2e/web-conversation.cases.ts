@@ -7,7 +7,7 @@ import {
   serializeComposerTag,
   COMPOSER_SKILL_INSTRUCTION
 } from '../../packages/protocol/src/composer-tags.js';
-import { verifyConversationThemes } from './support/conversation-visual.js';
+import { themeColor, verifyConversationThemes } from './support/conversation-visual.js';
 import {
   emitMockSessionEvent,
   fulfillMockSessionWatch,
@@ -1045,24 +1045,33 @@ test('Approval cards emphasize pending states and use neutral terminal states in
   await expect(cards).toHaveCount(states.length);
   await expect(cards.first()).toContainText('Confirm the captured target.');
   await expect(cards.first()).toContainText('/fixture');
+  const warningColors = new Set<string>();
+  const neutralColors = new Set<string>();
   for (const dark of [false, true]) {
     await page.evaluate((enabled) => {
       document.documentElement.classList.toggle('dark', enabled);
       if (enabled) document.documentElement.dataset.theme = 'dark';
       else delete document.documentElement.dataset.theme;
     }, dark);
-    await expect(cards.first()).toHaveCSS(
-      'border-left-color',
-      dark ? 'rgb(227, 179, 65)' : 'rgb(242, 176, 30)'
+    const warning = await themeColor(page, '--mar-color-warning-accent');
+    const neutral = await themeColor(page, '--mar-conversation-process-border');
+    warningColors.add(warning);
+    neutralColors.add(neutral);
+    expect(warning).not.toBe(neutral);
+    await expect(cards.first()).toHaveCSS('border-left-color', warning);
+    await expect(cards.first()).toHaveCSS('border-top-color', neutral);
+    await expect(cards.first().locator('.approval-title')).toHaveCSS(
+      'color',
+      await themeColor(page, '--mar-text-primary')
     );
     for (let index = 1; index < states.length; index += 1) {
-      await expect(cards.nth(index)).toHaveCSS(
-        'border-left-color',
-        dark ? 'rgb(32, 42, 57)' : 'rgb(229, 234, 240)'
-      );
-      await expect(cards.nth(index).locator('.conversation-card-actions')).toHaveCount(0);
+      await expect(cards.nth(index)).toHaveCSS('border-left-color', neutral);
+      await expect(cards.nth(index).locator('.approval-actions')).toHaveCount(0);
+      await expect(cards.nth(index).getByRole('button')).toHaveCount(0);
     }
   }
+  expect(warningColors.size).toBe(2);
+  expect(neutralColors.size).toBe(2);
   let submitted: unknown;
   await page.route(
     '**/api/agent-runs/run-approval-visual/approvals/approval-PENDING/decision',
@@ -3090,6 +3099,23 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     const activeSession = { ...session, activity: 'RUNNING' };
     await emitMockSessionEvent(page, 'session', { session: activeSession });
     await expect(page.locator('.composer-working')).toBeVisible();
+    if (variant === 'mar-agent') {
+      await emitMockSessionEvent(page, 'session', {
+        session: {
+          ...activeSession,
+          runtime: {
+            ...session.runtime,
+            capabilities: [...session.runtime.capabilities, 'session.rewind.running']
+          }
+        }
+      });
+      await expect(rewindButton).toBeVisible();
+      await expect(
+        assistantMessage.getByRole('button', { name: '从此轮结束处创建会话分支' })
+      ).toBeVisible();
+      await expect(rollbackButton).toHaveCount(0);
+      await emitMockSessionEvent(page, 'session', { session: activeSession });
+    }
     await expect(rewindButton).toHaveCount(0);
     await expect(rollbackButton).toHaveCount(0);
     await expect(
@@ -3158,10 +3184,18 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
   });
 }
 
-for (const outcome of ['success', 'navigation-failure'] as const) {
+for (const outcome of [
+  'success',
+  'running',
+  'running-draft',
+  'running-mobile',
+  'navigation-failure'
+] as const) {
   test(`Rewind ${outcome} keeps the committed branch distinct from navigation`, async ({
     page
   }) => {
+    const running = outcome.startsWith('running');
+    if (running) await page.setViewportSize({ width: 1600, height: 850 });
     await mockConsoleApi(
       page,
       'MANAGED',
@@ -3169,22 +3203,51 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
       [],
       'GIT_WORKSPACE',
       true,
-      'IDLE'
+      'IDLE',
+      undefined,
+      '0.11.69'
     );
+    if (running)
+      await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
+        json(route, {
+          manifest: {
+            manifestVersion: 1,
+            observedAt: 1900000000000,
+            conversation: { available: true, reasonCode: null },
+            files: { available: true, reasonCode: null },
+            git: { available: false, reasonCode: null },
+            terminal: {
+              available: false,
+              reasonCode: null,
+              supportsReplay: false,
+              supportsTakeover: false,
+              profiles: []
+            },
+            sessionAside: { apiVersion: 1 }
+          }
+        })
+      );
     const source = {
       id: 'session-1',
       workspaceId: 'workspace-1',
-      runner: 'codex',
+      runner: running ? 'mar-agent' : 'codex',
       externalSessionId: 'native-source',
       nativeControl: 'MAR_MANAGED',
       runnerTitle: 'Source conversation',
-      activity: 'IDLE',
+      activity: running ? 'RUNNING' : 'IDLE',
       control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] },
-      runtime: { level: 'MANAGED', capabilities: ['session.rollback'], reasonCode: null }
+      runtime: {
+        level: 'MANAGED',
+        capabilities: running
+          ? ['session.rewind.running', 'session.rollback']
+          : ['session.rollback'],
+        reasonCode: null
+      }
     };
     const branch = {
       ...source,
       id: 'session-3',
+      activity: 'IDLE',
       externalSessionId: 'native-branch',
       runnerTitle: 'New branch'
     };
@@ -3213,15 +3276,20 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
           turnId: 'native-turn',
           index: 0,
           runId: null,
-          status: 'SUCCEEDED',
-          rewind: { before: null, after: 'native-turn' },
+          status: running && session === source ? 'RUNNING' : 'SUCCEEDED',
+          ...(running && session === source
+            ? {}
+            : { rewind: { before: null, after: 'native-turn' } }),
           items: [
             {
               sessionId: session.id,
               id: session.id + ':user',
               kind: 'user_message',
               status: 'COMPLETED',
-              payload: { text: session.id === source.id ? 'Original user text' : 'Branch history' }
+              payload: {
+                ...(running && session === source ? { rewindBefore: 'before:native-turn' } : {}),
+                text: session.id === source.id ? 'Original user text' : 'Branch history'
+              }
             }
           ]
         }
@@ -3244,8 +3312,28 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
     await page.locator('.session-link', { hasText: 'Source conversation' }).click();
     const composer = page.getByRole('textbox', { name: '输入消息' });
     await composer.fill('Unsent source draft');
+    if (outcome === 'running-mobile') await page.setViewportSize({ width: 390, height: 850 });
+    const asideInput = page.locator('.workspace-aside').getByRole('textbox', { name: '输入消息' });
+    if (outcome === 'running-draft') {
+      const row = page.locator('.conversation-sidebar [data-session-id="session-1"]');
+      await row.hover();
+      await row.locator('.session-more-button').click();
+      await page.getByRole('menuitem', { name: '在侧栏打开' }).click();
+      await expect(page.locator('.workspace-aside')).toContainText('Original user text');
+      await asideInput.fill('Keep this Aside draft');
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            writeText: async (text: string) => {
+              document.body.dataset.copied = text;
+            }
+          }
+        });
+      });
+    }
     await page
       .locator('.conversation-item.user_message', { hasText: 'Original user text' })
+      .first()
       .getByRole('button', { name: '从此消息之前创建会话分支' })
       .click();
     const confirmation = page.locator('.mar-message-box');
@@ -3257,13 +3345,36 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
       .locator('.mar-message-box')
       .getByRole('button', { name: '创建分支', exact: true })
       .click();
-    if (outcome === 'success') {
+    if (outcome === 'running-draft') {
+      await expect(page.locator('.workspace-aside')).toContainText('Branch history');
+      await expect(asideInput).toHaveValue('Keep this Aside draft');
+      await expect(page.locator('.mar-message--success')).toContainText('已保留侧栏草稿');
+      await expect(confirmation).toHaveCount(0);
+      const copy = page
+        .locator('.conversation-item.user_message', { hasText: 'Original user text' })
+        .getByRole('button', { name: /^复制.*消息$/u });
+      await copy.click();
+      await expect(page.locator('body')).toHaveAttribute('data-copied', 'Original user text');
+      await expect(asideInput).toHaveValue('Keep this Aside draft');
+      await expect(composer.first()).toHaveValue('Unsent source draft');
+    } else if (outcome === 'success' || running) {
       await expect(page.locator('.mar-message--success [data-mar-icon="success"]')).toBeVisible();
       await expect(
         page.locator('.conversation-item.user_message', { hasText: 'Branch history' })
       ).toBeVisible();
-      await expect(composer).toHaveValue('Original user text');
-      await expect(composer).toBeFocused();
+      const target =
+        outcome === 'running'
+          ? page.locator('.workspace-aside').getByRole('textbox', { name: '输入消息' })
+          : composer;
+      await expect(target).toHaveValue('Original user text');
+      await expect(target).toBeFocused();
+      if (outcome === 'running')
+        await expect(
+          page
+            .locator('.conversation-panel')
+            .filter({ hasText: 'Original user text' })
+            .getByRole('textbox', { name: '输入消息' })
+        ).toHaveValue('Unsent source draft');
     } else {
       await expect(page.getByText(/会话分支已创建，但无法打开/)).toBeVisible();
       await expect(page.locator('.mar-message--error [data-mar-icon="error"]')).toBeVisible();
@@ -3281,7 +3392,7 @@ for (const outcome of ['success', 'navigation-failure'] as const) {
       nodeId: 'node-1',
       turnId: 'native-turn',
       position: 'BEFORE',
-      boundary: null
+      boundary: running ? 'before:native-turn' : null
     });
   });
 }
@@ -3392,6 +3503,8 @@ for (const operation of ['rewind', 'rollback'] as const) {
         hasText: 'Source history'
       });
       await expect(message).toBeVisible();
+      const composer = page.getByRole('textbox', { name: '输入消息' });
+      if (outcome === 'watch-failure') await composer.fill('Keep target draft');
       await message
         .getByRole('button', {
           name:
@@ -3433,8 +3546,13 @@ for (const operation of ['rewind', 'rollback'] as const) {
           page.locator('.conversation-item.user_message', { hasText: 'Target history' })
         ).toBeVisible();
       }
-      const composer = page.getByRole('textbox', { name: '输入消息' });
-      await composer.fill('Keep target draft');
+      if (outcome === 'watch-failure') {
+        await expect(composer).not.toBeEditable();
+        await expect(composer).toHaveValue('Keep target draft');
+      } else {
+        await expect(composer).toBeEditable();
+        await composer.fill('Keep target draft');
+      }
       await targetRow.hover();
       const response = page.waitForResponse((response) =>
         response.url().endsWith(`/session-1/${operation}`)
@@ -3482,10 +3600,14 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
   );
   const previewPaths: string[] = [];
   const previewContentPaths: string[] = [];
+  const content = '第一行\n第二行\n第三行\n目标行';
+  const relay = await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) => {
+    previewPaths.push(path);
+    return Buffer.from(content);
+  });
   const previewRoute = (route: Route) => {
     const requestUrl = new URL(route.request().url());
     const path = requestUrl.searchParams.get('path') ?? '';
-    const content = '第一行\n第二行\n第三行\n目标行';
     previewPaths.push(path);
     return json(route, {
       file: {
@@ -3760,6 +3882,7 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
   await expect(filePopup.getByRole('tabpanel', { name: 'main.ts', exact: true })).toContainText(
     '第一行'
   );
+  expect(relay().descriptors.map(({ resource }) => resource.path)).toContain('src/main.ts');
   await expect(filePopup.getByRole('button', { name: '关闭预览' })).toHaveCount(1);
   const filePopupClosed = filePopup.waitForEvent('close');
   await filePopup

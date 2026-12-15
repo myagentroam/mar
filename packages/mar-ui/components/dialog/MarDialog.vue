@@ -17,6 +17,8 @@ const props = withDefaults(
     alignCenter?: boolean;
     fullscreen?: boolean;
     showClose?: boolean;
+    /** Block user dismissal, including mobile Back. The owner can still close via modelValue. */
+    closeLocked?: boolean;
     focusCloseOnOpen?: boolean;
     closeOnClickModal?: boolean;
     closeOnPressEscape?: boolean;
@@ -97,6 +99,9 @@ async function finish(fromUser: boolean, alreadyClosed = false) {
   pending = false;
   const epoch = ++motion;
   leaving.value = true;
+  // A focused action can still receive Enter before the browser applies inert.
+  if (owner.open && panel.value?.contains(owner.ownerDocument.activeElement))
+    owner.focus({ preventScroll: true });
   emit('close');
   await nextTick();
   if (owner.open) await new Promise<void>((resolve) => afterMotion(owner, resolve));
@@ -114,7 +119,7 @@ async function finish(fromUser: boolean, alreadyClosed = false) {
 }
 
 function handleClose(): void {
-  if (!dialog.value?.open || pending || leaving.value) return;
+  if (props.closeLocked || !dialog.value?.open || pending || leaving.value) return;
   if (!props.beforeClose) {
     void finish(true);
     return;
@@ -125,7 +130,7 @@ function handleClose(): void {
     if (request !== generation || disposed) return;
     generation += 1;
     pending = false;
-    if (!cancel) void finish(true);
+    if (!cancel && !props.closeLocked) void finish(true);
   };
   // A synchronous guard may deliberately withhold done. An async guard settles on return,
   // unless it has already called done. Older callbacks never close a newer opening.
@@ -268,6 +273,7 @@ defineExpose({
         v-if="modelValue || retained || !destroyOnClose"
         v-bind="$attrs"
         ref="panel"
+        :inert="leaving"
         tabindex="-1"
         data-mar-dialog-panel
         class="mar-ui-dialog"
@@ -284,7 +290,7 @@ defineExpose({
             <h2 :id="titleId" class="mar-ui-dialog__title">{{ title }}</h2>
           </slot>
           <MarButton
-            v-if="showClose"
+            v-if="showClose && !closeLocked"
             ref="closeButton"
             class="mar-ui-dialog__close mar-icon-action"
             text
@@ -372,6 +378,7 @@ defineExpose({
 .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
   --mar-ui-dialog-bottom-gap: max(16px, env(safe-area-inset-bottom, 0px));
+  --mar-ui-dialog-padding: clamp(16px, 2vw, 20px);
   max-block-size: calc(100dvh - var(--mar-ui-dialog-top-gap) - var(--mar-ui-dialog-bottom-gap));
   max-inline-size: calc(100vw - 32px);
   margin-block: var(--mar-ui-dialog-top-gap) var(--mar-ui-dialog-bottom-gap);
@@ -415,7 +422,7 @@ defineExpose({
   --mar-ui-button-icon-size: var(--mar-ui-action-icon-size, 18px);
   align-self: flex-start;
   flex: none;
-  min-inline-size: 28px;
+  min-inline-size: 30px;
   aspect-ratio: 1;
   padding: 0;
 }
@@ -439,7 +446,18 @@ defineExpose({
   justify-content: flex-end;
   gap: 8px;
   text-align: end;
-  padding-block-start: 16px;
+  margin-block-start: 12px;
+  border-block-start: 1px solid var(--mar-ui-border-subtle);
+  padding-block-start: 12px;
+}
+.mar-ui-dialog__footer > :deep(.mar-ui-button) {
+  min-block-size: max(30px, var(--mar-ui-compact-control-size));
+}
+@media (max-height: 420px) {
+  .mar-ui-dialog__footer {
+    margin-block-start: 6px;
+    padding-block-start: 8px;
+  }
 }
 .mar-ui-dialog__footer > :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;

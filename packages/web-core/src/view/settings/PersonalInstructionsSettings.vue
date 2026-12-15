@@ -234,8 +234,8 @@ async function clear(): Promise<void> {
     :aria-busy="loading"
   >
     <header>
-      <h2>{{ translate('personalInstructions.title') }}</h2>
-      <p>{{ translate('personalInstructions.scopeHelp') }}</p>
+      <h2 class="mar-settings-page-title">{{ translate('personalInstructions.title') }}</h2>
+      <p class="mar-settings-page-summary">{{ translate('personalInstructions.scopeHelp') }}</p>
     </header>
     <div
       class="instruction-scopes"
@@ -310,7 +310,7 @@ async function clear(): Promise<void> {
           :placeholder="translate('personalInstructions.placeholder')"
         />
       </MarFormItem>
-      <div class="instruction-actions">
+      <div class="instruction-actions mar-settings-actions">
         <MarButton
           icon="delete"
           :disabled="loading || operation !== undefined"
@@ -335,33 +335,15 @@ async function clear(): Promise<void> {
 
 <style scoped>
 .personal-instructions > header {
-  flex: 0 0 auto;
-  margin-bottom: 1rem;
-}
-
-.instruction-scopes,
-.instruction-actions {
-  display: flex;
-  align-items: center;
-}
-
-h2 {
-  margin: 0;
-  font-size: var(--mar-font-size-title);
-  line-height: 1.4;
-}
-
-.personal-instructions > header p {
-  margin: 0.35rem 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
+  margin-bottom: 12px;
 }
 
 .instruction-scopes {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
+  gap: 4px;
+  margin-bottom: 12px;
 }
 
 .instruction-scopes :deep(.mar-ui-check-tag) {
@@ -376,7 +358,7 @@ h2 {
   font-size: inherit;
   font-weight: 500;
   line-height: inherit;
-  padding: 0 0.65rem;
+  padding: 0 8px;
   transition:
     border-color 120ms ease,
     background-color 120ms ease,
@@ -426,8 +408,6 @@ h2 {
   font-size: var(--mar-font-size-body);
 }
 .instruction-actions {
-  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 0.75rem;
 }
 </style>

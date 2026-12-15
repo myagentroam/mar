@@ -485,6 +485,116 @@ describe('Enterprise management components', () => {
     }
   });
 
+  it('starts each node registration with a personal owner', async () => {
+    const view = renderComponent(EnterpriseResources, {
+      request: async (path: string) => {
+        if (path === '/api/organizations') return { organizations };
+        if (path === '/api/enterprise/users') return { users: [] };
+        return { nodes: [], workspaces: [], page: 1, pageSize: 20, total: 0, hasMore: false };
+      },
+      writable: true,
+      resourceType: 'NODE',
+      edition: 'ENTERPRISE',
+      role: 'ADMIN'
+    });
+    try {
+      await flushComponent();
+      await trigger(button(view, 'Register Node'), 'onClick');
+      const owner = () => view.findAll('MarCascader').at(-1)!;
+      await trigger(owner(), 'onUpdate:modelValue', 2);
+      expect(owner().props.modelValue).toBe(2);
+      await trigger(button(view, 'Close'), 'onClick');
+      await trigger(button(view, 'Register Node'), 'onClick');
+      expect(owner().props.modelValue).toBe('PERSONAL');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('isolates resource grant drafts and late replies, even when reopening the same resource', async () => {
+    const first = Promise.withResolvers<{ grants: unknown[] }>();
+    const write = Promise.withResolvers<void>();
+    const revoke = Promise.withResolvers<void>();
+    const created = { id: 'created', targetType: 'ORGANIZATION', targetOrganizationId: 3 };
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    feedback.error.mockClear();
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ grants: [] })
+      .mockReturnValueOnce(write.promise)
+      .mockResolvedValueOnce({ grants: [] })
+      .mockResolvedValueOnce({ grants: [created] })
+      .mockReturnValueOnce(revoke.promise);
+    const exposed = ref<{ open: (row: never) => Promise<void> }>();
+    const view = renderComponent(
+      defineComponent({
+        setup: () => () =>
+          h(ResourceGrantExtension, {
+            ref: exposed,
+            request,
+            writable: true,
+            organizations,
+            users: []
+          })
+      }),
+      {},
+      {},
+      { validate: async () => true }
+    );
+    const open = (nodeId: string) =>
+      exposed.value!.open({ resourceType: 'NODE', nodeId, label: nodeId } as never);
+    try {
+      const stale = open('first');
+      await flushComponent();
+      expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(true);
+      expect(button(view, 'Grant').props.disabled).toBe(true);
+      await trigger(button(view, 'Close'), 'onClick');
+      await open('next');
+      first.resolve({
+        grants: [{ id: 'old', targetType: 'ORGANIZATION', targetOrganizationId: 3 }]
+      });
+      await stale;
+      await flushComponent();
+      expect(view.findAll('MarTable')[0]!.props.data).toEqual([]);
+      const owner = () => view.findAll('MarCascader')[0]!;
+      await trigger(owner(), 'onUpdate:modelValue', 3);
+      const submit = trigger(button(view, 'Grant'), 'onClick');
+      await flushComponent();
+      expect(button(view, 'Grant').props.loading).toBe(true);
+      expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(false);
+      expect(request).toHaveBeenCalledTimes(3);
+      await trigger(button(view, 'Close'), 'onClick');
+      await open('next');
+      await flushComponent();
+      expect(owner().props.modelValue).toBeUndefined();
+      expect(button(view, 'Grant').props.loading).toBe(false);
+      expect(button(view, 'Grant').props.disabled).toBe(false);
+      await trigger(owner(), 'onUpdate:modelValue', 2);
+      write.resolve();
+      await submit;
+      expect(request).toHaveBeenCalledTimes(5);
+      expect(view.findAll('MarTable')[0]!.props.data).toEqual([created]);
+      expect(owner().props.modelValue).toBe(2);
+      expect(button(view, 'Grant').props.disabled).toBe(false);
+      const removing = trigger(button(view, 'Revoke'), 'onClick');
+      await flushComponent();
+      expect(request).toHaveBeenLastCalledWith('/api/resource-grants/created', {
+        method: 'DELETE'
+      });
+      await trigger(button(view, 'Close'), 'onClick');
+      revoke.reject(new Error('Revoke failed'));
+      await removing;
+      expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/next.*Platform.*Revoke failed/)
+      );
+    } finally {
+      first.resolve({ grants: [] });
+      write.resolve();
+      view.unmount();
+    }
+  });
+
   it('opens resource grants, renders organization labels, and submits a scalar organization ID', async () => {
     const grants = [
       { id: 'grant-1', targetType: 'ORGANIZATION', targetOrganizationId: 3 },
@@ -829,6 +939,7 @@ describe('Enterprise management components', () => {
       {
         request: request as never,
         scopes: ['PERSONAL', 'ORGANIZATION'],
+        active: true,
         writable: true,
         organizations
       },
@@ -940,6 +1051,103 @@ describe('Enterprise management components', () => {
         body: '{"enabled":false}'
       });
     } finally {
+      view.unmount();
+    }
+  });
+
+  it.each(['Delete', 'Disable'])(
+    'cancels a pending OAuth %s confirmation when leaving management',
+    async (action) => {
+      const confirmation = Promise.withResolvers<'confirm'>();
+      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockReturnValueOnce(confirmation.promise);
+      const request = vi.fn().mockResolvedValue({
+        providers: [
+          { providerKey: 'corp-login', name: 'Corporate login', enabled: true, testedAt: 1 }
+        ]
+      });
+      const view = renderComponent(OAuthManagementPage, { request, writable: true });
+      await flushComponent();
+      const pending = trigger(button(view, action), 'onClick');
+      view.unmount();
+      confirmation.resolve('confirm');
+      await pending;
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(confirm.mock.calls[0]![2]?.signal?.aborted).toBe(true);
+    }
+  );
+
+  it('reports a submitted OAuth removal failure even after leaving management', async () => {
+    feedback.error.mockClear();
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    const removal = Promise.withResolvers<void>();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        providers: [
+          { providerKey: 'corp-login', name: 'Corporate login', enabled: true, testedAt: 1 }
+        ]
+      })
+      .mockReturnValueOnce(removal.promise);
+    const view = renderComponent(OAuthManagementPage, { request, writable: true });
+    await flushComponent();
+    const action = trigger(button(view, 'Delete'), 'onClick');
+    await flushComponent();
+    expect(request).toHaveBeenLastCalledWith('/api/oauth-providers/corp-login', {
+      method: 'DELETE'
+    });
+    view.unmount();
+    removal.reject(new Error('Removal refused'));
+    await action;
+    expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('Corporate login')
+    );
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not overwrite a new OAuth draft when a cancelled form finishes saving', async () => {
+    const write = Promise.withResolvers<void>();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ providers: [] })
+      .mockReturnValueOnce(write.promise)
+      .mockResolvedValue({ providers: [] });
+    const view = renderComponent(
+      OAuthManagementPage,
+      { request, writable: true },
+      {},
+      { validate: async () => true }
+    );
+    try {
+      await flushComponent();
+      await trigger(button(view, 'Add provider'), 'onClick');
+      const save = trigger(button(view, 'Save and disable'), 'onClick');
+      await flushComponent();
+      expect(request).toHaveBeenCalledWith(
+        '/api/oauth-providers',
+        expect.objectContaining({ method: 'POST' })
+      );
+      const providerKey = () =>
+        view
+          .findAll('MarInput')
+          .find(
+            (input) =>
+              input.props.placeholder ===
+              translate('generated.oAuthManagementPage.forExampleFeishu')
+          )!;
+      expect(button(view, 'Save and disable').props.loading).toBe(true);
+      expect(providerKey().props.disabled).toBe(true);
+      await trigger(button(view, 'Cancel'), 'onClick');
+      await trigger(button(view, 'Add provider'), 'onClick');
+      expect(providerKey().props.disabled).toBe(false);
+      expect(button(view, 'Save and disable').props.loading).toBe(false);
+      await trigger(providerKey(), 'onUpdate:modelValue', 'new-login');
+      write.resolve();
+      await save;
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(providerKey().props.modelValue).toBe('new-login');
+      expect(button(view, 'Save and disable').props.loading).toBe(false);
+    } finally {
+      write.resolve();
       view.unmount();
     }
   });

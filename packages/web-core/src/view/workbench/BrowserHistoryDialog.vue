@@ -372,6 +372,7 @@ async function confirmRemoval(urls: string[]): Promise<void> {
 }
 .browser-history-scope {
   color: var(--mar-ui-text-secondary);
+  overflow-wrap: anywhere;
 }
 .browser-history-loading {
   display: flex;

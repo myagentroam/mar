@@ -181,21 +181,32 @@ export function createWorkspaceSessionPresentationStateService(
       (selectedSessionActivity.value === 'RUNNING' &&
         !options.runService.sessionInterruptionSettled(options.selectedSessionId.value))
   );
-  const sessionControlsBusy = computed(
+  const sessionChanging = computed(
     () =>
-      composerSessionBusy.value ||
       options.selectedSessionId.value?.startsWith('draft:') === true ||
-      selectedSessionActivity.value === 'RUNNING' ||
       options.loading.value ||
       options.submissionPending.value
   );
+  const sessionControlsBusy = computed(
+    () =>
+      sessionChanging.value ||
+      composerSessionBusy.value ||
+      selectedSessionActivity.value === 'RUNNING'
+  );
   const rewindConversationEnabled = computed(
     () =>
-      nodeReady.value && options.selectedSession.value !== undefined && !sessionControlsBusy.value
+      nodeReady.value &&
+      options.selectedSession.value !== undefined &&
+      !sessionChanging.value &&
+      (!sessionControlsBusy.value ||
+        (selectedSessionActivity.value === 'RUNNING' &&
+          selectedRuntimeCapabilities.value.has('session.rewind.running')))
   );
   const rollbackConversationEnabled = computed(
     () =>
-      rewindConversationEnabled.value && selectedRuntimeCapabilities.value.has('session.rollback')
+      !sessionControlsBusy.value &&
+      rewindConversationEnabled.value &&
+      selectedRuntimeCapabilities.value.has('session.rollback')
   );
   function canDeleteSession(session: Session): boolean {
     const current =

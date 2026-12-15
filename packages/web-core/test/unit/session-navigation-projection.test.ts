@@ -125,14 +125,23 @@ describe('Session Navigation projection', () => {
   it('omits unsupported topics and does not request descendant summaries for background tabs', () => {
     const input = {
       asideSessionIds: ['front', 'background', 'front'],
-      visibleTreeAnchors: ['main', 'front'],
-      treeAnchor: 'list-anchor'
+      visibleAnchors: ['main', 'front'],
+      collaborationAnchor: 'list-anchor',
+      collaborationEnabled: true
     };
     expect(sessionNavigationQuery({ ...input, enabled: false })).toBeUndefined();
+    const unsupported = { ...input, enabled: true, collaborationEnabled: false };
+    expect(sessionNavigationQuery({ ...unsupported, asideSessionIds: [] })).toBeUndefined();
+    expect(sessionNavigationQuery(unsupported)).toEqual({
+      sessionIds: ['front', 'background'],
+      summaryAnchors: [],
+      limit: 100
+    });
     expect(sessionNavigationQuery({ ...input, enabled: true })).toEqual({
       sessionIds: ['front', 'background'],
       summaryAnchors: ['main', 'front', 'list-anchor'],
       treeAnchor: 'list-anchor',
+      collaboration: {},
       limit: 100
     });
   });

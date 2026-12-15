@@ -171,6 +171,36 @@ export async function readRecordsThroughTurn(
   throw new AgentError('MAR_AGENT_REWIND_TARGET_INVALID', 'Session rewind target was not found.');
 }
 
+/** Late tool events can carry an older Turn ID past the start of a newer Turn. */
+export function trimForkPrefix(records: SessionRecord[], turnId: string, before: boolean): void {
+  if (before) {
+    const start = records.findIndex((record) => record.turnId === turnId);
+    if (start < 1)
+      throw new AgentError(
+        'MAR_AGENT_REWIND_TARGET_INVALID',
+        'Session rewind target was not found.'
+      );
+    records.length = start;
+    if (!records.some((record) => record.turnId !== undefined)) {
+      records.length = 1;
+      return;
+    }
+  }
+  const end = records.findLastIndex(
+    (record) =>
+      (before || record.turnId === turnId) &&
+      (record.type === 'execution.completed' ||
+        record.type === 'execution.failed' ||
+        record.type === 'execution.cancelled')
+  );
+  if (end < 1)
+    throw new AgentError(
+      'MAR_AGENT_REWIND_TARGET_INVALID',
+      'Session rewind target is not complete.'
+    );
+  records.length = end + 1;
+}
+
 /** Check the already indexed tail without decoding or reading the rest of the segment. */
 export async function hasTerminatedTail(path: string, size: number): Promise<boolean> {
   if (size < 1) return false;

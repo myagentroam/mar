@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -17,7 +18,7 @@ import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MOBILE_WORKBENCH_VIEWPORT_QUERY } from '@myagentroam/web-core/mobile-workbench';
 import { managementDateTime } from '@myagentroam/web-core/time-presentation';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
+import { createManagementFormService } from '@myagentroam/web-core/management-form';
 import {
   organizationPath,
   type OrganizationSummary
@@ -39,7 +40,15 @@ const props = defineProps<{
 }>();
 const organizations = ref<readonly Organization[]>([]);
 const loading = ref(false);
-const saving = ref(false);
+const removing = ref<number>();
+const rereading = ref(false);
+const { saving, submit, confirm, isActive } = createManagementFormService(
+  () => props.writable,
+  () => removing.value !== undefined || rereading.value
+);
+const actionsDisabled = computed(
+  () => !props.writable || saving.value || removing.value !== undefined || rereading.value
+);
 let organizationLoadSequence = 0;
 const organizationOpen = ref(false);
 const editingOrganizationId = ref<number>();
@@ -121,6 +130,7 @@ function editOrganization(organization: Organization): void {
 async function load(preserveOnFailure = false): Promise<void> {
   const sequence = ++organizationLoadSequence;
   loading.value = true;
+  rereading.value = preserveOnFailure;
   try {
     const result = await props.request<{ organizations: readonly Organization[] }>(
       '/api/organizations'
@@ -140,66 +150,72 @@ async function load(preserveOnFailure = false): Promise<void> {
   } finally {
     if (sequence === organizationLoadSequence) {
       loading.value = false;
+      rereading.value = false;
     }
   }
 }
 async function saveOrganization(): Promise<void> {
-  if (!props.writable || saving.value || loading.value) return;
-  if (!(await organizationFormRef.value?.validate().catch(() => false))) return;
-  if (!props.writable || saving.value || loading.value) return;
-  saving.value = true;
-  try {
-    if (editingOrganizationId.value === undefined)
-      await props.request('/api/organizations', {
-        method: 'POST',
-        body: JSON.stringify(organizationForm.value)
-      });
-    else
-      await props.request(`/api/organizations/${editingOrganizationId.value}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name: organizationForm.value.name })
-      });
-    organizationOpen.value = false;
-    editingOrganizationId.value = undefined;
-    organizationForm.value.name = '';
-  } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.organizationUserManagementPage.unableToSaveOrganization'),
-      'error',
-      error
-    );
-    return;
-  } finally {
-    saving.value = false;
-  }
-  await load(true);
-}
-function requestOrganizationClose(done: () => void): void {
-  if (!saving.value) done();
+  if (loading.value) return;
+  await submit(organizationFormRef, organizationOpen, async (close) => {
+    if (loading.value) return;
+    try {
+      if (editingOrganizationId.value === undefined)
+        await props.request('/api/organizations', {
+          method: 'POST',
+          body: JSON.stringify(organizationForm.value)
+        });
+      else
+        await props.request(`/api/organizations/${editingOrganizationId.value}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name: organizationForm.value.name })
+        });
+      if (!close()) return;
+      editingOrganizationId.value = undefined;
+      organizationForm.value.name = '';
+    } catch (error) {
+      if (!isActive()) return;
+      showMessage(
+        error instanceof Error
+          ? errorMessage(error)
+          : translate('generated.organizationUserManagementPage.unableToSaveOrganization'),
+        'error',
+        error
+      );
+      return;
+    }
+    await load(true);
+  });
 }
 async function removeOrganization(organization: Organization): Promise<void> {
   try {
-    await MarMessageBox.confirm(
-      translate(
-        'generated.organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred',
-        { value0: path(organization.id) }
-      ),
-      translate('generated.organizationUserManagementPage.deleteOrganization'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate(
-          'generated.organizationUserManagementPage.deleteOrganization2'
+    if (
+      !(await confirm(
+        translate(
+          'generated.organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred',
+          { value0: path(organization.id) }
         ),
-        cancelButtonText: translate('generated.organizationUserManagementPage.cancel3')
-      }
-    );
-    await props.request(`/api/organizations/${organization.id}`, { method: 'DELETE' });
-    await load(true);
+        translate('generated.organizationUserManagementPage.deleteOrganization'),
+        {
+          icon: marIcon('warning'),
+          type: 'warning',
+          confirmButtonType: 'danger',
+          confirmButtonText: translate(
+            'generated.organizationUserManagementPage.deleteOrganization2'
+          ),
+          cancelButtonText: translate('generated.organizationUserManagementPage.cancel3')
+        }
+      ))
+    )
+      return;
+    removing.value = organization.id;
+    try {
+      await props.request(`/api/organizations/${organization.id}`, { method: 'DELETE' });
+    } finally {
+      removing.value = undefined;
+    }
+    if (isActive()) await load(true);
   } catch (error) {
-    if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
+    if (isActive() && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
   }
 }
 onMounted(() => {
@@ -213,7 +229,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="mar-management-page organization-management">
+  <section class="mar-management-page mar-management-list organization-management">
     <div class="mar-filter-row">
       <label class="mar-filter-field"
         ><span>{{ translate('generated.organizationUserManagementPage.organization') }}</span
@@ -227,9 +243,12 @@ onUnmounted(() => {
       /></label>
     </div>
     <div class="mar-table-actions">
-      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load()">{{
-        translate('generated.organizationUserManagementPage.refresh')
-      }}</MarButton>
+      <MarButton
+        :icon="marIcon('refresh')"
+        :disabled="loading || removing !== undefined"
+        @click="load()"
+        >{{ translate('generated.organizationUserManagementPage.refresh') }}</MarButton
+      >
     </div>
     <MarTable
       :aria-busy="loading"
@@ -248,7 +267,13 @@ onUnmounted(() => {
         prop="name"
         :label="translate('generated.organizationUserManagementPage.organizationName')"
         min-width="240"
-      />
+      >
+        <template #default="{ row }">
+          <ManagementDetailButton @open="openOrganizationDetail(row)">{{
+            row.name
+          }}</ManagementDetailButton>
+        </template>
+      </MarTableColumn>
       <MarTableColumn
         prop="id"
         :label="translate('generated.organizationUserManagementPage.organizationID')"
@@ -257,21 +282,21 @@ onUnmounted(() => {
       <MarTableColumn
         :label="translate('generated.organizationUserManagementPage.actions')"
         :width="mobileViewport ? undefined : 280"
-        :min-width="mobileViewport ? 144 : undefined"
+        :min-width="mobileViewport ? 248 : undefined"
       >
         <template #default="{ row }">
           <div class="organization-actions mar-row-actions--wrap" @click.stop>
             <MarButton
               link
               :icon="marIcon('edit')"
-              :disabled="!writable"
+              :disabled="actionsDisabled"
               @click="editOrganization(row)"
               >{{ translate('generated.organizationUserManagementPage.edit') }}</MarButton
             >
             <MarButton
               link
               :icon="marIcon('plus')"
-              :disabled="!writable"
+              :disabled="actionsDisabled"
               @click="openOrganization(row)"
               >{{ translate('generated.organizationUserManagementPage.addChild') }}</MarButton
             ><MarButton
@@ -279,7 +304,8 @@ onUnmounted(() => {
               link
               type="danger"
               :icon="marIcon('delete')"
-              :disabled="!writable"
+              :disabled="actionsDisabled"
+              :loading="removing === row.id"
               @click="removeOrganization(row)"
               >{{ translate('generated.organizationUserManagementPage.delete') }}</MarButton
             >
@@ -292,10 +318,7 @@ onUnmounted(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="organizationOpen"
       v-model="organizationOpen"
-      :before-close="requestOrganizationClose"
-      :show-close="!saving"
-      :close-on-click-modal="!saving"
-      :close-on-press-escape="!saving"
+      :close-locked="saving"
       :title="
         editingOrganizationId === undefined
           ? translate('generated.organizationUserManagementPage.createOrganization')
@@ -304,6 +327,7 @@ onUnmounted(() => {
       width="min(440px, calc(100vw - 32px))"
       ><MarForm
         ref="organizationFormRef"
+        scroll-to-error
         :model="organizationForm"
         :rules="organizationRules"
         :disabled="saving || !writable"

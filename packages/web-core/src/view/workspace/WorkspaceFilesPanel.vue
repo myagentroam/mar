@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import '../../styles/region-retry-action.css';
 import './git-inline-loading.css';
-import './file-explorer-utility.css';
 import '@myagentroam/mar-ui/region-status.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
@@ -361,7 +360,7 @@ defineExpose({
       />
       <MarInput
         v-model="fileDisplayFilter"
-        class="file-display-filter"
+        class="file-display-filter mar-quick-filter"
         :aria-label="translate('workspaceDisplayFilter.label')"
         clearable
         :placeholder="translate('workspaceDisplayFilter.placeholder')"
@@ -371,7 +370,7 @@ defineExpose({
       </MarInput>
       <button
         v-tooltip="translate('generated.workspaceInspector.refreshFiles2')"
-        class="file-explorer-utility-button mar-icon-button mar-icon-action"
+        class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
         :disabled="filesBusy"
         :aria-label="translate('generated.workspaceInspector.refreshFiles')"
         :aria-busy="buttonLoading || undefined"
@@ -382,7 +381,7 @@ defineExpose({
       </button>
       <button
         v-tooltip="translate('generated.workspaceInspector.uploadFiles2')"
-        class="file-explorer-utility-button mar-icon-button mar-icon-action"
+        class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
         :disabled="preparingUploads"
         :aria-label="translate('generated.workspaceInspector.uploadFiles')"
         :aria-busy="preparingUploads || undefined"
@@ -396,7 +395,7 @@ defineExpose({
       <MarDropdown placement="bottom-end" :persistent="false" @command="setViewMode">
         <button
           v-tooltip="translate('fileTreeView.label')"
-          class="file-explorer-utility-button mar-icon-button mar-icon-action"
+          class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
           :aria-label="translate('fileTreeView.label')"
           type="button"
         >
@@ -553,7 +552,7 @@ defineExpose({
   gap: 0.25rem;
   align-items: center;
   border-bottom: 1px solid var(--mar-border-subtle);
-  padding-block: 0.375rem;
+  padding-block: 6px;
   padding-inline: var(--mar-inspector-content-inset);
 }
 

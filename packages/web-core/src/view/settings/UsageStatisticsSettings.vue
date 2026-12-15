@@ -322,8 +322,8 @@ onUnmounted(() => {
     <div class="usage-content">
       <header>
         <div>
-          <h2>{{ t('usageStatistics.title') }}</h2>
-          <p class="usage-summary">{{ t('usageStatistics.accountScope') }}</p>
+          <h2 class="mar-settings-page-title">{{ t('usageStatistics.title') }}</h2>
+          <p class="mar-settings-page-summary">{{ t('usageStatistics.accountScope') }}</p>
         </div>
         <div class="refresh-actions">
           <span class="metadata" role="status">
@@ -770,6 +770,8 @@ onUnmounted(() => {
           >
         </MarTable>
         <ManagementPagination
+          surface="user"
+          v-if="pagination.total.value > 0"
           :page="state.page"
           :page-size="20"
           :total="Number(state.total)"
@@ -796,9 +798,6 @@ onUnmounted(() => {
 :where(.usage) :deep(.section-heading > span) {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-}
-:where(.usage) :deep(.section-heading h2) {
-  font-weight: 500;
 }
 
 .usage-purpose-select {
@@ -835,24 +834,13 @@ header {
   align-items: flex-start;
   row-gap: 0.5rem;
 }
-h2 {
-  margin: 0;
-  font-size: var(--mar-font-size-title);
-  line-height: 1.4;
-}
 h3,
 h4 {
   font-size: var(--mar-font-size-body);
   margin: 1rem 0 0.6rem;
 }
-p {
+p:where(:not(.mar-settings-page-summary)) {
   margin: 0.5rem 0;
-}
-.usage-summary {
-  margin: 5px 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
 }
 .metadata,
 .mar-empty {
@@ -909,6 +897,8 @@ p {
   min-width: 0;
 }
 .filter-selects :deep(.mar-ui-form-item__label) {
+  font-size: var(--mar-font-size-body);
+  font-weight: 400;
   line-height: 1.5;
 }
 .filters :deep(.mar-ui-select) {

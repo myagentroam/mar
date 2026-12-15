@@ -51,6 +51,11 @@ export async function checkNodeDeploySource(source, deployed) {
         : undefined,
       name !== 'binaries'
     );
+    if (name === 'agent')
+      await sameFiles(
+        resolve(original, 'vendor/quickjs/runtime'),
+        resolve(actual, 'vendor/quickjs/runtime')
+      );
     if (name === 'binaries') {
       const target = `${process.platform}-${process.arch}`;
       const packageName = `@myagentroam/binaries-${target}`;

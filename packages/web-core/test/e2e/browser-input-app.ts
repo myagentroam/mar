@@ -5,6 +5,7 @@ import type {
   BrowserPageInput,
   BrowserPickOperation,
   BrowserPickResult,
+  BrowserTabSnapshot,
   ComposerReference
 } from '@myagentroam/protocol';
 import WorkspaceNodeBrowser from '../../src/view/workbench/WorkspaceNodeBrowser.vue';
@@ -187,6 +188,9 @@ document.addEventListener('fixture-switch-quote-draft', () => {
 if (picker) browser.pickElement = (_tab, _view, operation) => fixturePick(operation);
 document.addEventListener('fixture-agent-activity', () => {
   browser.snapshot.value = { tabs: [], viewVersion: 1, agentActive: true };
+});
+document.addEventListener('fixture-browser-snapshot', (event) => {
+  browser.snapshot.value = (event as CustomEvent<BrowserTabSnapshot>).detail;
 });
 document.addEventListener('fixture-open-page', () => {
   requested.value = { url: 'https://example.test/' };

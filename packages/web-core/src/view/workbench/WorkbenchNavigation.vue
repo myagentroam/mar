@@ -46,7 +46,7 @@ const settingsIcons = {
   appearance: 'sun',
   'custom-themes': 'palette',
   notifications: 'notification',
-  'quick-prompts': 'quote',
+  'quick-prompts': 'quick-prompt',
   'personal-instructions': 'document',
   git: 'branch',
   browser: 'web',
@@ -402,7 +402,7 @@ function runBlankMenuCommand(command: string): void {
             <MarIcon name="workspace" aria-hidden="true" v-if="item.id === 'nodes'" />
             <MarIcon name="automation" aria-hidden="true" v-else-if="item.id === 'automations'" />
             <MarIcon
-              name="conversation-mode"
+              name="conversation"
               aria-hidden="true"
               v-else-if="item.id === 'conversations'"
             />
@@ -419,7 +419,7 @@ function runBlankMenuCommand(command: string): void {
       <MarLink
         v-tooltip="$t('navigation.help')"
         v-if="!mobileViewport && documentationAvailable"
-        class="nav-menu-button documentation-link mar-icon-action"
+        class="documentation-link mar-icon-action mar-workbench-action"
         :href="docsPath"
         underline="never"
         target="_blank"
@@ -724,19 +724,11 @@ function runBlankMenuCommand(command: string): void {
 .documentation-link {
   position: fixed;
   z-index: 7;
-  top: calc((var(--mar-workbench-header-height) - var(--mar-utility-control-size)) / 2);
+  top: calc((var(--mar-workbench-header-height) - var(--mar-workbench-control-size)) / 2);
   right: 8px;
-  display: grid;
-  width: var(--mar-utility-control-size);
-  height: var(--mar-utility-control-size);
-  place-items: center;
-  box-sizing: border-box;
+  justify-content: center;
   --mar-ui-link-text-color: var(--mar-text-secondary);
   --mar-ui-link-hover-text-color: var(--mar-text-primary);
-  padding: 2px;
-  cursor: pointer;
-  font-size: var(--mar-font-size-meta);
-  text-decoration: none;
 }
 
 .activity-rail
@@ -868,7 +860,7 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .documentation-link {
-    top: calc(9px + (var(--mar-workbench-header-height) - var(--mar-utility-control-size)) / 2);
+    top: calc(9px + (var(--mar-workbench-header-height) - var(--mar-workbench-control-size)) / 2);
     right: 16px;
   }
 }

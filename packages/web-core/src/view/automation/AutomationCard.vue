@@ -173,7 +173,7 @@ function onCardClick(event: MouseEvent): void {
         </div>
       </dl>
 
-      <footer class="card-actions mar-row-actions mar-row-actions--wrap">
+      <footer class="card-actions">
         <MarButton link icon="clock" @click="emit('history')">{{ msg('history') }}</MarButton>
       </footer>
     </article>
@@ -319,9 +319,14 @@ dd {
 }
 .card-layout .card-actions {
   grid-area: actions;
+  display: flex;
   align-self: end;
   min-inline-size: 0;
   flex-wrap: wrap;
+}
+.card-actions .mar-ui-button {
+  min-height: var(--mar-compact-control-size);
+  padding-inline: 2px;
 }
 @container schedule-card (inline-size >= 23rem) {
   .card-layout {

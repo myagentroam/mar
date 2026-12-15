@@ -55,6 +55,8 @@ export const resourceDetailsZhCN = {
       deletingTheNodeRegistrationRequiresANew:
         '删除节点登记后需要使用新令牌重新绑定；不会删除主机文件。',
       unregisteringTheWorkspaceRemovesOnlyItsRegistration: '删除工作区登记不会删除主机目录或文件。',
+      registrationRemoved: '已移除「{name}」的登记。',
+      removalFailed: '移除「{name}」的登记失败：{error}',
       deleteNode: '确认删除节点',
       unregisterWorkspace: '确认删除工作区',
       deleteNode2: '删除节点',

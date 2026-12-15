@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/web-core",
-  "version": "0.16.49",
+  "version": "0.16.50",
   "private": true,
   "type": "module",
   "files": [
@@ -214,6 +214,7 @@
     "./McpCenterPanel.vue": "./src/view/skill/McpCenterPanel.vue",
     "./SkillDetailsDialog.vue": "./src/view/skill/SkillDetailsDialog.vue",
     "./McpDetailsDialog.vue": "./src/view/skill/McpDetailsDialog.vue",
+    "./ManagementDetailButton.vue": "./src/view/settings/ManagementDetailButton.vue",
     "./ManagementPagination.vue": "./src/view/settings/ManagementPagination.vue",
     "./skill-configuration-messages": "./src/i18n/skill-configuration.ts",
     "./management-url": "./src/service/management-url-service.ts",
@@ -250,6 +251,7 @@
     "./resource-hosting": "./src/service/resource-hosting-service.ts",
     "./HostingNodeDetailsDialogs.vue": "./src/view/settings/HostingNodeDetailsDialogs.vue",
     "./hosting-management-messages": "./src/i18n/hosting-management.ts",
+    "./management-form": "./src/service/management-form-service.ts",
     "./management-page": "./src/service/management-page-service.ts",
     "./MobileDialogReturnService": "./src/service/mobile-dialog-return-service.ts",
     "./MessageBoxService": "./src/service/message-box-service.ts",

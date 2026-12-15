@@ -1237,7 +1237,7 @@ defineExpose({
           :aria-label="translate('fileEditor.symbols')"
           @click="symbolsOpen ? closeSymbols() : openSymbols()"
         >
-          <MarIcon name="symbols" />
+          <MarIcon name="queue" />
         </MarButton>
         <MarButton
           class="file-toolbar-control"
@@ -1376,7 +1376,7 @@ defineExpose({
       <MarDropdownItem
         v-if="codeEditorEnabled"
         data-file-symbol-toggle
-        icon="symbols"
+        icon="queue"
         @click="symbolsOpen ? closeSymbols() : openSymbols()"
       >
         {{ translate('fileEditor.symbols') }}
@@ -1913,6 +1913,15 @@ defineExpose({
 
   .file-preview-content-code :deep(.cm-content) {
     padding-block-end: calc(4px + var(--file-preview-action-clearance, 0px));
+  }
+
+  /* The bottom panel replaces the last line as the surface under the floating tools. */
+  .file-preview-content-code :deep(.cm-panels-bottom) {
+    padding-block-end: var(--file-preview-action-clearance, 0px);
+  }
+
+  .file-preview-content-code :deep(.cm-editor:has(> .cm-panels-bottom) > .cm-scroller) {
+    --file-preview-action-clearance: 0px;
   }
 }
 </style>

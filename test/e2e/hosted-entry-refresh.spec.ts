@@ -35,8 +35,8 @@ test.afterAll(async () => {
 });
 
 for (const [width, theme, createColors] of [
-  [1280, 'daylight', ['#deeaff', '#17243a', '#b9cadf']],
-  [390, 'dark', ['#323232', '#eaeaea', '#3d3d3d']]
+  [1280, 'daylight', ['#e8edf5', '#17243a', '#c7d5e8']],
+  [390, 'dark', ['#272d34', '#eaeaea', '#334354']]
 ] as const) {
   test(`Hosted directory centers its first load at ${width}px in ${theme}`, async ({
     page
@@ -91,7 +91,7 @@ for (const [width, theme, createColors] of [
       const newChat = page.getByRole('button', { name: 'New chat', exact: true });
       await expect(newChat).toBeEnabled();
       await expect(newChat).not.toHaveClass(/\bmar-ui-button--primary\b/);
-      await expect(newChat).toHaveCSS('height', '26px');
+      await expect(newChat).toHaveCSS('height', '30px');
       await expect(newChat).toHaveCSS('border-top-width', '1px');
       const colors = await newChat.evaluate((button) => {
         const style = getComputedStyle(button);
@@ -134,6 +134,7 @@ test('Hosted create action stays readable with a bright custom tool hover color'
           '--mar-fill-selection': '#353535',
           '--mar-fill-muted': '#dadada',
           '--mar-text-primary': '#eeeeee',
+          '--mar-control-focus': '#80dcb8',
           '--mar-control-primary-bg': '#ff2090'
         }
       })
@@ -142,9 +143,10 @@ test('Hosted create action stays readable with a bright custom tool hover color'
   }, '/packages/web-core/src/service/theme-preference-service.ts');
   const colors = await create.evaluate((button) => {
     const style = getComputedStyle(button);
-    return [style.backgroundColor, style.color];
+    const icon = button.querySelector('[data-mar-icon="session-add"]')!;
+    return [style.backgroundColor, style.color, getComputedStyle(icon).color];
   });
-  expect(colors.map(resolvedColorToHex)).toEqual(['#2c2c2c', '#eeeeee']);
+  expect(colors.map(resolvedColorToHex)).toEqual(['#28312d', '#eeeeee', '#80dcb8']);
 });
 
 const template = {
@@ -367,16 +369,30 @@ test.describe('Mobile hosted draft', () => {
 
     await draft.locator('.hosted-file-input').setInputFiles(
       Array.from({ length: 4 }, (_, index) => ({
-        name: `draft-${index}.txt`,
+        name: `draft-${index}-${'workspace-release-notes-'.repeat(4)}.txt`,
         mimeType: 'text/plain',
         buffer: Buffer.from('draft attachment')
       }))
     );
     await expect(draft.locator('.hosted-attachments li')).toHaveCount(4);
+    const row = draft.locator('.hosted-attachments li').first();
+    const status = row.getByRole('status');
+    await expect(status).toHaveText('Ready to upload');
+    const statusBox = (await status.boundingBox())!;
+    const removeBox = (await row.getByRole('button').boundingBox())!;
+    expect(statusBox.width).toBeGreaterThanOrEqual(
+      (await status.evaluate((el) => el.scrollWidth)) - 1
+    );
+    expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(removeBox.x);
+    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     const scrollArea = page.locator('.conversation-draft');
     await expect(scrollArea).toHaveCSS('overflow-y', 'auto');
     await scrollArea.evaluate((element) => element.scrollTo(0, element.scrollHeight));
     await expect(draft.locator('.hosted-send-button')).toBeInViewport({ ratio: 1 });
+    await row.locator(':scope > span').tap();
+    await expect(page.getByRole('tooltip')).toHaveText(
+      `draft-0-${'workspace-release-notes-'.repeat(4)}.txt`
+    );
   });
 });
 
@@ -657,6 +673,40 @@ async function openHostedSend(
     }
   };
 }
+
+test('Hosted timeline recycles distant messages and restores both ends of a long segment', async ({
+  page
+}) => {
+  const history = hostedHistoryTurn('session-1', 'First message');
+  await openHostedSend(page, {
+    historyTurns: [
+      {
+        ...history,
+        items: [
+          ...history.items,
+          ...Array.from({ length: 600 }, (_, index) => ({
+            ...history.items[0]!,
+            id: 'reply-' + index,
+            kind: 'assistant_message' as const,
+            payload: { text: 'Reply ' + index, format: 'markdown' as const, model: 'model-1' }
+          }))
+        ]
+      }
+    ]
+  });
+  const region = page.locator('.hosted-timeline-scroll .conversation-scroll');
+  const first = region.getByText('First message', { exact: true });
+  const last = region.getByText('Reply 599', { exact: true });
+  await expect(last).toBeInViewport();
+  await region.hover();
+  await page.mouse.wheel(0, -(await region.evaluate((e) => e.scrollHeight)));
+  await expect(first).toBeInViewport();
+  await expect(last).toHaveCount(0);
+  expect(await region.locator('[data-entry-key]').count()).toBeLessThan(150);
+  await page.locator('.hosted-timeline-scroll .conversation-latest').click();
+  await expect(last).toBeInViewport();
+  await expect(first).toHaveCount(0);
+});
 
 test('Hosted timeline copies process text without treating it as a reply quote', async ({
   page

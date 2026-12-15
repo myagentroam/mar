@@ -54,14 +54,16 @@ const emit = defineEmits<{ decide: [decision: 'APPROVED' | 'REJECTED'] }>();
 }
 
 .approval-title {
-  font-size: inherit;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-body);
+  font-weight: 500;
 }
 
 .approval-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 .approval-actions :deep(.mar-ui-button) {

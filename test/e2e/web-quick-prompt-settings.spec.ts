@@ -80,8 +80,8 @@ for (const viewport of [
       })
     ).toBe(true);
     const geometry = await shortRow.evaluate((row) => {
-      const heading = row.querySelector('.prompt-heading')!.getBoundingClientRect();
-      const actions = row.querySelector('.prompt-actions')!.getBoundingClientRect();
+      const heading = row.querySelector('.mar-settings-list-heading')!.getBoundingClientRect();
+      const actions = row.querySelector('.mar-settings-list-actions')!.getBoundingClientRect();
       const body = row.querySelector('p')!.getBoundingClientRect();
       const style = getComputedStyle(row);
       return {
@@ -176,6 +176,88 @@ test('Quick prompt settings create, edit, and retain failed drafts for retry', a
   });
 });
 
+test('Quick prompt deletion blocks stale refresh and other writes until the list is current', async ({
+  page
+}) => {
+  await prepare(page);
+  const pending = gate();
+  let deleted = false;
+  const prompts = [{ id: 'first', phrase: 'first', prompt: 'First body', updatedAt: 1 }];
+  await page.route('**/api/quick-prompts**', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      await pending.promise;
+      deleted = true;
+      return json(route, {});
+    }
+    return json(route, { prompts: deleted ? [] : prompts });
+  });
+  await openSettings(page);
+  const panel = page.locator('.quick-prompts');
+  const refresh = panel.getByRole('button', { name: 'Refresh', exact: true });
+  const remove = panel.getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'DELETE' && request.url().endsWith('/api/quick-prompts/first')
+  );
+  try {
+    await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click();
+    await sent;
+    await expect(remove).toHaveAttribute('aria-busy', 'true');
+    await expect(refresh).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Add prompt', exact: true })).toBeDisabled();
+  } finally {
+    pending.release();
+  }
+  await expect(panel.getByText('No quick prompts yet.')).toBeVisible();
+  await expect(refresh).toBeEnabled();
+});
+
+test('Quick prompt saves freeze both fields and keep the committed body after closing', async ({
+  page
+}) => {
+  await prepare(page);
+  const pending = gate();
+  const started = gate();
+  const prompt = { id: 'first', phrase: 'first', prompt: 'A', updatedAt: 1 };
+  const writes: unknown[] = [];
+  await page.route('**/api/quick-prompts**', async (route) => {
+    if (route.request().method() === 'GET') return json(route, { prompts: [prompt] });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    started.release();
+    await pending.promise;
+    Object.assign(prompt, body);
+    return json(route, { prompt });
+  });
+  await openSettings(page);
+  const dialog = await edit(page, 'first');
+  const phrase = dialog.getByRole('textbox', { name: /Phrase$/ });
+  const body = dialog.getByRole('textbox', { name: /Prompt$/ });
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  try {
+    await body.fill('New body B');
+    await save.click();
+    await started.promise;
+    await expect(phrase).toBeDisabled();
+    await expect(body).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('.prompt-item').getByRole('button', { name: 'Edit' })).toBeDisabled();
+  } finally {
+    pending.release();
+  }
+  await expect(page.locator('.prompt-item')).toContainText('New body B');
+  await edit(page, 'first');
+  await expect(body).toHaveValue('New body B');
+  await phrase.fill('renamed');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([
+    { phrase: 'first', prompt: 'New body B' },
+    { phrase: 'renamed', prompt: 'New body B' }
+  ]);
+});
+
 test('Quick prompt settings invalidate an in-flight save on close without reopening', async ({
   page
 }) => {
@@ -266,7 +348,14 @@ for (const outcome of ['success', 'failure'] as const) {
           currentStarted.release();
           await current.promise;
         }
-        return json(route, { prompt: prompts[1] });
+        return json(route, {
+          prompt: prompts.find((row) =>
+            route
+              .request()
+              .url()
+              .endsWith('/' + row.id)
+          )
+        });
       });
       try {
         await openSettings(page);

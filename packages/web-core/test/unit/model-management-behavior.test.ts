@@ -19,9 +19,6 @@ vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: v
 
 const messages = commonMessages['en-US'].marAgentModels;
 const previousLocale = i18n.global.locale.value;
-vi.mock('../../src/view/settings/PromptCompletionSettings.vue?unit-render', () => ({
-  default: { render: () => null }
-}));
 const model: MarAgentModelSummary = {
   id: 'model-1',
   name: 'Fixture model',
@@ -348,6 +345,33 @@ describe('Model management component behavior', () => {
     }
   });
 
+  it('blocks a validated model save if management became read-only', async () => {
+    const request = requestFixture();
+    const gate = deferred<boolean>();
+    const props = reactive({ request, canManageModels: true, writable: true, nodes: [] });
+    const view = renderComponent(Page, props, {}, { validate: () => gate.promise });
+    try {
+      await flushComponent();
+      await trigger(button(view, messages.edit), 'onClick');
+      const save = trigger(button(view, messages.save), 'onClick');
+      await flushComponent();
+      const locked = view
+        .findAll('MarForm')
+        .find((form) => (form.props.model as { name?: string }).name === model.name)
+        ?.props.disabled;
+      props.writable = false;
+      await flushComponent();
+      gate.resolve(true);
+      await save;
+      expect(request.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+      expect(locked).toBe(true);
+      expect(button(view, messages.save).props.disabled).toBe(true);
+    } finally {
+      gate.resolve(false);
+      view.unmount();
+    }
+  });
+
   it('does not start a credential login from validation belonging to a closed dialog', async () => {
     const request = requestFixture();
     const gate = deferred<boolean>();
@@ -421,7 +445,10 @@ describe('Model management component behavior', () => {
   it('opens the dedicated compact settings from the advanced management tab', async () => {
     const baseRequest = requestFixture();
     const request = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === '/api/admin/mar-agent/compact')
+      if (
+        path === '/api/admin/mar-agent/compact' ||
+        path === '/api/admin/mar-agent/prompt-completion'
+      )
         return { configuration: { enabled: true, modelId: model.id, reasoningEffort: 'high' } };
       return baseRequest(path, init);
     });
@@ -443,6 +470,10 @@ describe('Model management component behavior', () => {
         signal: expect.any(AbortSignal)
       });
       expect(button(view, messages.compactSave)).toBeDefined();
+      expect(textContent(view.root)).toContain(commonMessages['en-US'].promptCompletion.hint);
+      expect(request).toHaveBeenCalledWith('/api/admin/mar-agent/prompt-completion', {
+        signal: expect.any(AbortSignal)
+      });
     } finally {
       view.unmount();
     }

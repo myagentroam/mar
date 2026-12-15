@@ -10,11 +10,13 @@ export interface CodeModeStateEntry {
 /** Only entries determine conflicts. The checkpoint ID identifies the recovery baseline. */
 export interface CodeModeStateSnapshot {
   readonly entries: CodeModeStateEntry[];
+  /** Oldest first. Omitted when identical to insertion order. Not a value conflict. */
+  readonly recency?: readonly string[];
   readonly compactRecordId?: string;
 }
 
 export type CodeModeStateMutation =
-  | ({ readonly operation: 'set' } & CodeModeStateEntry)
+  | ({ readonly operation: 'set'; readonly evictedKey?: string } & CodeModeStateEntry)
   | { readonly operation: 'delete'; readonly key: string };
 
 export const CODE_STATE_LIMITS = Object.freeze({
@@ -39,10 +41,16 @@ export function parseCodeModeStateMutations(value: unknown): CodeModeStateMutati
       return { operation: 'delete', key: item.key };
     if (
       item.operation === 'set' &&
-      Object.keys(item).every((key) => ['operation', 'key', 'value', 'kind'].includes(key)) &&
+      Object.keys(item).every((key) =>
+        ['operation', 'key', 'value', 'kind', 'evictedKey'].includes(key)
+      ) &&
       Object.prototype.hasOwnProperty.call(item, 'value')
-    )
-      return { operation: 'set', ...cloneEntry(item.key, item.value, item.kind) };
+    ) {
+      const entry = cloneEntry(item.key, item.value, item.kind);
+      if (!('evictedKey' in item)) return { operation: 'set', ...entry };
+      if (!validKey(item.evictedKey) || item.key === item.evictedKey) throw invalidState();
+      return { operation: 'set', ...entry, evictedKey: item.evictedKey };
+    }
     throw invalidState();
   });
 }
@@ -57,7 +65,8 @@ export function restoreCodeModeSnapshot(value: unknown): CodeModeStateEntry[] {
   if (value === undefined) return [];
   try {
     const snapshot = parseCodeModeStateMutations(value);
-    if (snapshot.some((entry) => entry.operation !== 'set')) throw invalidState();
+    if (snapshot.some((entry) => entry.operation !== 'set' || entry.evictedKey !== undefined))
+      throw invalidState();
     const entries = applyCodeModeStateMutations([], snapshot);
     if (entries.length !== snapshot.length) throw invalidState();
     return entries;
@@ -67,47 +76,127 @@ export function restoreCodeModeSnapshot(value: unknown): CodeModeStateEntry[] {
   }
 }
 
+export function parseCodeModeTouches(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > limits.codeStateMaxEntries ||
+    !value.every(validKey) ||
+    new Set(value).size !== value.length
+  )
+    throw invalidState();
+  return [...value];
+}
+
+/** Merge this cell's last touches into the writer's order, not its stale starting order.
+ * Store a permutation of entry positions, never another copy of the keys or their values. */
+export function codeModeRecency(
+  entries: readonly CodeModeStateEntry[],
+  previous: readonly string[] | undefined,
+  touches: readonly string[] = []
+) {
+  const indices = new Map(entries.map(({ key }, i) => [key, i]));
+  const ordered = new Set(previous?.filter((key) => indices.has(key)));
+  for (const key of indices.keys()) ordered.add(key);
+  for (const key of touches) {
+    if (!indices.has(key)) continue;
+    ordered.delete(key);
+    ordered.add(key);
+  }
+  const order = Array.from(ordered, (key) => indices.get(key)!);
+  return order.every((index, i) => index === i) ? undefined : order;
+}
+
+function orderedSnapshot(entries: CodeModeStateEntry[], order: unknown): CodeModeStateSnapshot {
+  if (order === undefined) return { entries };
+  if (
+    !Array.isArray(order) ||
+    order.length !== entries.length ||
+    new Set(order).size !== entries.length ||
+    !order.every((i) => Number.isInteger(i) && i >= 0 && i < entries.length)
+  )
+    throw corruptState();
+  return { entries, recency: order.map((i) => entries[i]!.key) };
+}
+
+/** Recover value and access order together, including a read-only cell's promotion. */
 export function restoreCodeModeState(
   records: readonly StateRecord[],
-  initialState: CodeModeStateEntry[] = []
-): CodeModeStateEntry[] {
+  initialState: CodeModeStateSnapshot = { entries: [] }
+): CodeModeStateSnapshot {
   let state = initialState;
   for (const record of records) {
     if (record.type !== 'code.state.updated') continue;
     if (
       !isObject(record.payload) ||
-      !Object.keys(record.payload).every((key) => key === 'mutations' || key === 'snapshot')
+      !Object.keys(record.payload).every(
+        (key) => key === 'mutations' || key === 'snapshot' || key === 'recency'
+      )
     )
       throw corruptState();
     try {
       const mutations = parseCodeModeStateMutations(record.payload.mutations);
-      if (record.payload.snapshot === undefined)
-        state = applyCodeModeStateMutations(state, mutations);
+      const entries =
+        record.payload.snapshot === undefined
+          ? applyCodeModeStateMutations(state.entries, mutations)
+          : restoreCodeModeSnapshot(record.payload.snapshot);
+      state = orderedSnapshot(entries, record.payload.recency);
     } catch (error) {
       if (error instanceof AgentError) throw corruptState(error);
       throw error;
     }
-    if (record.payload.snapshot !== undefined)
-      state = restoreCodeModeSnapshot(record.payload.snapshot);
   }
   return state;
+}
+
+export function restoreCodeModeBaseline(code: unknown, order: unknown) {
+  return orderedSnapshot(restoreCodeModeSnapshot(code), order);
 }
 
 export function applyCodeModeStateMutations(
   entries: readonly CodeModeStateEntry[],
   mutations: readonly CodeModeStateMutation[]
 ): CodeModeStateEntry[] {
-  const state = new Map(entries.map(({ key, value, kind }) => [key, cloneEntry(key, value, kind)]));
+  // Bound every intermediate state, not just the final batch. Charge each entry
+  // and its separator without re-serializing the whole snapshot for every set.
+  const state = new Map<string, { entry: CodeModeStateEntry; size: number }>();
+  let bytes = 2; // []
+  const put = ({ key, value, kind }: CodeModeStateEntry) => {
+    const entry = cloneEntry(key, value, kind);
+    const size = Buffer.byteLength(JSON.stringify(entry));
+    const previous = state.get(key);
+    bytes += size - (previous?.size ?? 0);
+    if (!previous && state.size) bytes++;
+    if (bytes > limits.codeStateMaxTotalBytes)
+      throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
+    state.set(key, { entry, size });
+    if (state.size > limits.codeStateMaxEntries)
+      throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
+  };
+  const remove = (key: string) => {
+    const previous = state.get(key);
+    if (!previous) return false;
+    state.delete(key);
+    bytes -= previous.size + (state.size ? 1 : 0);
+    return true;
+  };
+  for (const entry of entries) put(entry);
   for (const mutation of mutations) {
-    if (mutation.operation === 'delete') state.delete(mutation.key);
-    else state.set(mutation.key, cloneEntry(mutation.key, mutation.value, mutation.kind));
+    if (mutation.operation === 'delete') remove(mutation.key);
+    else {
+      // Replay the exact victim observed in the cell, never choose one during recovery.
+      if (mutation.evictedKey !== undefined) {
+        if (
+          state.size !== limits.codeStateMaxEntries ||
+          state.has(mutation.key) ||
+          !remove(mutation.evictedKey)
+        )
+          throw invalidState();
+      }
+      put(mutation);
+    }
   }
-  if (state.size > limits.codeStateMaxEntries)
-    throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
-  const result = [...state.values()];
-  if (Buffer.byteLength(JSON.stringify(result)) > limits.codeStateMaxTotalBytes)
-    throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
-  return result;
+  return Array.from(state.values(), ({ entry }) => entry);
 }
 
 function validKey(value: unknown): value is string {

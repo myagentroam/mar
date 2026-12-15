@@ -7,6 +7,7 @@ import type {
   AutomationLink
 } from '../../src/service/automation-client.js';
 import { i18n } from '../../src/service/locale-preference-service.js';
+import { showMessage } from '../../src/service/message-feedback-service.js';
 import AutomationsPanel from '../../src/view/automation/AutomationsPanel.vue?unit-render';
 import {
   parseTriggerDraft,
@@ -20,8 +21,11 @@ import {
   trigger
 } from './support/component-renderer.js';
 
+vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: vi.fn() }));
+
 const originalLocale = i18n.global.locale.value;
 beforeEach(() => {
+  vi.mocked(showMessage).mockClear();
   i18n.global.locale.value = 'en-US';
   vi.stubGlobal('Document', class {});
   vi.stubGlobal('ShadowRoot', class {});
@@ -151,6 +155,17 @@ describe('Automations workbench', () => {
       await flushComponent();
       await trigger(button(taskView, task.name), 'onClick');
       expect(button(taskView, 'Delete task').props.disabled).toBe(false);
+      expect(button(taskView, 'Save').props.disabled).toBe(true);
+      const reads = () =>
+        request.mock.calls.filter(([path]) => path.startsWith('/api/automation-runs?'));
+      expect(reads()).toHaveLength(1);
+      const tabs = taskView.findAll('MarTabs')[0]!;
+      await trigger(tabs, 'onUpdate:modelValue', 'history');
+      expect(reads()).toHaveLength(2);
+      expect(reads()[1]![0]).toContain('nodeId=a&workspaceId=work&taskId=same-id');
+      expect(taskView.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
+      await trigger(tabs, 'onUpdate:modelValue', 'task');
+      expect(taskView.findAll('MarTable')).toHaveLength(0);
       expect(button(taskView, 'Save').props.disabled).toBe(true);
     } finally {
       taskView.unmount();
@@ -322,6 +337,29 @@ describe('Automations workbench', () => {
     });
   });
 
+  it('clears stale records and pagination on failed refresh but keeps the table ready to retry', async () => {
+    const error = new Error('History unavailable');
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(historyPage([history], 1, 2, 1))
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(historyPage([history]));
+    const view = renderComponent(AutomationsPanel, { request, section: 'history' });
+    try {
+      await flushComponent();
+      expect(view.findAll('MarPagination')).toHaveLength(1);
+      await trigger(button(view, 'Refresh'), 'onClick');
+      expect(view.findAll('MarTable')[0]?.props.data).toEqual([]);
+      expect(view.findAll('MarPagination')).toHaveLength(0);
+      expect(showMessage).toHaveBeenCalledExactlyOnceWith(error.message, 'error', error);
+      expect(textContent(view.root)).not.toContain(error.message);
+      await trigger(button(view, 'Refresh'), 'onClick');
+      expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('keeps the current history page on a failed load and retries only the selected task', async () => {
     const request = vi
       .fn()
@@ -341,7 +379,11 @@ describe('Automations workbench', () => {
       const pager = () => view.findAll('MarPagination').at(-1)!;
       expect(pager().props).toMatchObject({ currentPage: 1, total: 2, pageSize: 1 });
       await trigger(pager(), 'onCurrentChange', 2);
-      expect(textContent(view.root)).toContain('Second page unavailable');
+      expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+        'Second page unavailable',
+        'error',
+        expect.any(Error)
+      );
       expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
       expect(pager().props.currentPage).toBe(1);
       await trigger(pager(), 'onCurrentChange', 2);
@@ -578,6 +620,7 @@ describe('Automations workbench', () => {
       await flushComponent();
       const rows = () => view.findAll('MarTable')[0]?.props.data;
       expect(rows()).toMatchObject([history, { occurrenceId: 'second' }]);
+      expect(showMessage).not.toHaveBeenCalled();
       await trigger(button(view, 'Failed to load. Retry'), 'onClick');
       expect(
         request.mock.calls.map(([path]) =>
@@ -620,6 +663,7 @@ describe('Automations workbench', () => {
       expect(textContent(view.root)).not.toContain(empty);
       await trigger(button(view, 'Refresh'), 'onClick');
       expect(textContent(view.root)).toContain(empty);
+      expect(view.findAll('MarPagination')).toHaveLength(0);
       expect(textContent(view.root)).not.toContain('Unavailable nodes');
     } finally {
       view.unmount();

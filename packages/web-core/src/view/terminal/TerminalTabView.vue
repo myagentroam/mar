@@ -202,6 +202,7 @@ onMounted(() => {
     macOptionClickForcesSelection: true,
     fontFamily: 'SFMono-Regular, Consolas, monospace',
     fontSize: terminalFontSize(),
+    lineHeight: 1.15,
     cols: 100,
     rows: 18,
     ...(props.windowsConPty

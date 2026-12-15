@@ -25,6 +25,7 @@ navigation.start();
 const { settingsSection, mobileViewport, sidebarCollapsed, mobileSidebarOpen } = navigation;
 const settingsItems = computed(() => [
   { id: 'account' as const, label: translate('navigation.account') },
+  { id: 'api-keys' as const, label: translate('marAgentModels.keyTitle') },
   { id: 'usage' as const, label: translate('usageStatistics.title') },
   { id: 'appearance' as const, label: translate('settings.appearance') },
   { id: 'custom-themes' as const, label: translate('customThemes.title') },
@@ -50,6 +51,27 @@ const browserSettingsHttp = createWorkbenchHttpService({
 });
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (path === '/api/auth/preferences/browser-use') return { enabled: true } as T;
+  if (path === '/api/user-api-keys')
+    return {
+      keys: [
+        {
+          id: 'd59ac19e-2cf7-4d09-b905-bab65227900f',
+          name: 'Release automation',
+          createdAt: 1,
+          expiresAt: null,
+          revokedAt: null,
+          metadata: { connectors: ['manage'] }
+        },
+        {
+          id: '5bf4909c-c9fd-43cf-8add-cd79f52d2407',
+          name: 'Archive',
+          createdAt: 1,
+          expiresAt: 2,
+          revokedAt: null,
+          metadata: {}
+        }
+      ]
+    } as T;
   if (
     path === '/api/notifications/preferences' ||
     path === '/api/auth/preferences/browser-settings' ||
@@ -109,6 +131,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
             username: 'git',
             commitName: 'Example Author',
             commitEmail: 'author@example.test',
+            hasSecret: true,
+            hasPassphrase: false
+          },
+          {
+            id: 'fixture-git-https',
+            name: 'Infrastructure',
+            protocol: 'HTTPS',
+            host: 'git.example.test',
+            port: 443,
+            pathPrefix: 'platform/infrastructure-deployment-tools.git',
+            username: 'automation',
+            commitName: '',
+            commitEmail: '',
             hasSecret: true,
             hasPassphrase: false
           }

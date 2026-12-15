@@ -484,7 +484,10 @@ for (const hasTouch of [true, false]) {
   });
 }
 
-test('Read-only text selects and copies the entire file without editing it', async ({ page }) => {
+test('Read-only text selects and copies the entire file without editing it', async ({
+  page,
+  browserName
+}) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
   try {
     const content = Array.from({ length: 600 }, (_, index) => `// Source line ${index + 1}`).join(
@@ -526,7 +529,20 @@ test('Read-only text selects and copies the entire file without editing it', asy
     await page.keyboard.press('Backspace');
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+c');
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(content);
+    if (browserName === 'webkit') {
+      // WebKit denies programmatic clipboard reads. Verify the actual paste, including offscreen lines.
+      const target = await frame.evaluateHandle((element) => {
+        const field = document.createElement('textarea');
+        element.append(field);
+        return field;
+      });
+      await target.press('ControlOrMeta+v');
+      await expect.poll(() => target.inputValue()).toBe(content);
+      await target.evaluate((element) => element.remove());
+      await editor.focus();
+    } else {
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(content);
+    }
 
     await page.keyboard.press('ControlOrMeta+f');
     const search = frame.getByRole('search').getByRole('textbox', { name: 'Find', exact: true });
@@ -1261,9 +1277,17 @@ test('closing a background file tab preserves the pending foreground code naviga
     await expect(page.locator('.workspace-file-page-frame:visible .cm-line')).toHaveText(
       'export {};'
     );
+    const marker = await page.locator('.cm-editor:visible').evaluate((editor) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--mar-text-muted)';
+      editor.appendChild(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
     await expect(page.locator('.cm-code-navigation-destination:visible')).toHaveCSS(
       'box-shadow',
-      'rgb(82, 100, 124) 3px 0px 0px 0px inset'
+      `${marker} 3px 0px 0px 0px inset`
     );
   } finally {
     reply.resolve();

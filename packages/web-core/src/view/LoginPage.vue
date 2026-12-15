@@ -32,7 +32,7 @@ function submit(): void {
     :summary="t('auth.summary')"
     :logo-url="logoUrl"
   >
-    <form class="auth-form" @submit.prevent="submit">
+    <form class="auth-form mar-ui-form" @submit.prevent="submit">
       <label>{{ t('auth.username') }}<MarInput v-model="username" autocomplete="username" /></label>
       <label
         >{{ t('auth.password')

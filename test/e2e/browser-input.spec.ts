@@ -6,12 +6,14 @@ import type {
   BrowserAttachmentMessage,
   BrowserPageInput,
   BrowserPickOperation,
-  BrowserPickResult
+  BrowserPickResult,
+  BrowserTabSnapshot
 } from '../../packages/protocol/src/index.js';
 import { installBrowserContextMenu } from '../../mar-node/src/browser/browser-context-menu.js';
 import { sameBrowserElement } from '../../mar-node/src/browser/browser-element-pick.js';
 import { createBrowserLauncher } from '../../mar-node/src/browser/browser-launcher.js';
 import { BrowserPageView } from '../../mar-node/src/browser/browser-page-view.js';
+import { grantClipboardPermissions } from './support/clipboard.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 const pickRect = { x: 120, y: 110, width: 160, height: 65 };
@@ -605,6 +607,44 @@ test('Closing the last browser page requests Aside closure only after the page i
   }
 });
 
+test('Browser page dialogs fit long prompts and native file inputs without horizontal scrolling', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
+  try {
+    await page.goto(`${fixture.url}browser-input.html`);
+    await expect(page.getByRole('button', { name: 'Browser commands' })).toBeVisible();
+    const show = (snapshot: BrowserTabSnapshot) =>
+      page.evaluate((detail) => {
+        document.dispatchEvent(new CustomEvent('fixture-browser-snapshot', { detail }));
+      }, snapshot);
+    const message = `https://example.test/${'x'.repeat(450)}`;
+    await show({
+      tabs: [],
+      viewVersion: 1,
+      dialog: { id: 'prompt', type: 'prompt', message, defaultValue: 'Continue' }
+    });
+    const prompt = page.getByRole('dialog', { name: 'Page dialog' });
+    await expect(prompt.getByText(message, { exact: true })).toBeVisible();
+    await expect(prompt.getByRole('textbox')).toHaveValue('Continue');
+    const checkLayout = async (name: string, action: string) => {
+      const dialog = page.getByRole('dialog', { name });
+      const body = dialog.locator('.mar-ui-dialog__body');
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 720 });
+        await expect(dialog.getByRole('button', { name: action, exact: true })).toBeInViewport();
+        expect.soft(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      }
+    };
+    await checkLayout('Page dialog', 'OK');
+    await show({ tabs: [], viewVersion: 2, fileChooser: { id: 'files', multiple: true } });
+    await expect(page.getByLabel('Files from this device')).toBeVisible();
+    await checkLayout('Choose files for this page', 'Cancel');
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Browser zoom is a single menu row that stays open while adjusting', async ({
   page
 }, testInfo) => {
@@ -1011,7 +1051,7 @@ test('Browser opens the context menu for text, fields, and links and preserves a
     </script>`
     );
     await attach(page, remote, fixture.url);
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixture.url });
+    await grantClipboardPermissions(context, { origin: fixture.url });
     const menu = page.getByRole('menu', { name: 'Page context menu' });
     async function clickAt(x: number, y: number, button: 'left' | 'right' = 'right') {
       const position = await canvasPoint(page, x, y);

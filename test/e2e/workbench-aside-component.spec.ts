@@ -32,8 +32,9 @@ for (const [width, theme] of [
       const browserCommand = menu.getByRole('menuitem', { name: 'Browser', exact: true });
       const terminalCommand = menu.getByRole('menuitem', { name: 'Terminal', exact: true });
       await expect(add).toBeInViewport();
-      await expect(add).toHaveCSS('padding', '2px');
-      await expect(add).toHaveCSS('width', '25px');
+      await expect(add).toHaveCSS('padding', '0px');
+      await expect(add).toHaveCSS('width', '30px');
+      await expect(add).toHaveCSS('height', '30px');
       await expect(add).toHaveAttribute('aria-haspopup', 'menu');
       await expect(tabs.getByRole('button', { name: addAsideLabel })).toHaveCount(0);
       await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -285,8 +286,8 @@ for (const [language, theme, width] of [
       expect(geometry.width).toBeLessThanOrEqual(geometry.limit);
       expect(geometry.truncated).toBe(true);
       expect(geometry.closeFits).toBe(true);
-      expect(geometry.headerHeight).toBe(32);
-      expect(geometry.tabHeight).toBe(28);
+      expect(geometry.headerHeight).toBe(36);
+      expect(geometry.tabHeight).toBe(32);
       expect(geometry.activity.afterTitle).toBe(true);
       expect(geometry.activity.beforeClose).toBe(true);
       expect(geometry.activity.centerOffset).toBeLessThan(1);
@@ -342,7 +343,7 @@ for (const [language, theme, width] of [
         await expect(item).toHaveCSS('border-top-color', colors.inactiveTab);
         await expect(item).toHaveCSS('border-bottom-width', '0px');
         for (const edge of ['left', 'right']) {
-          await expect(item).toHaveCSS(`border-top-${edge}-radius`, '6px');
+          await expect(item).toHaveCSS(`border-top-${edge}-radius`, '8px');
           await expect(item).toHaveCSS(`border-bottom-${edge}-radius`, '0px');
         }
         const inset = await item.evaluate((element) => {
@@ -447,7 +448,7 @@ for (const width of [1280, 390]) {
         expect(
           await tabs.evaluate((el) => (el as HTMLElement).offsetHeight - el.clientHeight)
         ).toBe(0);
-        await expect(page.locator('.workbench-aside-header')).toHaveJSProperty('offsetHeight', 32);
+        await expect(page.locator('.workbench-aside-header')).toHaveJSProperty('offsetHeight', 36);
         await expect(host).toHaveClass(/can-scroll-previous/);
         const controls = host.locator('.mar-tab-scroll');
         await expect(controls).toHaveCount(2);

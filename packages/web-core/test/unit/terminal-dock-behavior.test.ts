@@ -524,10 +524,11 @@ describe('Terminal Dock creation ownership', () => {
       await flushComponent();
       expect(f.requests('POST')).toHaveLength(0);
       await f.expand();
-      expect(JSON.parse(f.requests('POST')[0]![1]!.body as string)).toMatchObject({
+      expect(JSON.parse(f.requests('POST')[0]![1]!.body as string)).toEqual({
         nodeId: 'node-a',
         workspaceId: 'workspace-a',
-        profileId: 'shell'
+        rows: 18,
+        cols: 100
       });
       f.opening.resolve(response({ terminal }));
       await flushComponent();

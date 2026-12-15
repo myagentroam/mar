@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import '../../styles/region-retry-action.css';
+import SettingsList from './SettingsList.vue';
+import SettingsListItem from './SettingsListItem.vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarTag } from '@myagentroam/mar-ui/tag';
-import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -37,7 +38,7 @@ const props = defineProps<{
 }>();
 const service = new PersonalGitService(props.request);
 const summary = ref<PersonalGitSummary>({ credentials: [] });
-const loading = ref(true);
+const loading = ref(false);
 const ready = ref(false);
 const failed = ref(false);
 const retrying = ref(false);
@@ -88,10 +89,11 @@ onUnmounted(() => {
 function apply(value: PersonalGitSummary): void {
   if (!alive) return;
   summary.value = value;
+  failed.value = false;
   ready.value = true;
 }
 async function load(retry = false): Promise<void> {
-  if (retry && loading.value) return;
+  if (loading.value || saving.value || removingId.value !== undefined) return;
   retrying.value = retry;
   loading.value = true;
   failed.value = false;
@@ -126,8 +128,13 @@ function closeCredential(): void {
   draft.value = emptyDraft();
   editing.value = undefined;
 }
-function openCredentialDetail(value: GitCredentialSummary): void {
-  if (saving.value) return;
+function openCredentialDetail(value: GitCredentialSummary, event?: MouseEvent): void {
+  if (loading.value || saving.value || removingId.value !== undefined) return;
+  if (event?.currentTarget instanceof HTMLElement) {
+    const selection = event.currentTarget.ownerDocument.getSelection();
+    if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true))
+      return;
+  }
   detail.value = value;
   detailOpen.value = true;
 }
@@ -260,84 +267,81 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
     :loading="loading && !ready && !retrying"
     variant="page"
   >
-    <div class="mar-management-page">
-      <header>
-        <div>
-          <h1 class="mar-settings-page-title">{{ t('personalGit.title') }}</h1>
-          <p class="git-page-hint mar-settings-page-summary">{{ t('personalGit.summary') }}</p>
-        </div>
-      </header>
-      <MarRegionStatus v-if="failed || retrying" class="git-read-status">
-        <span v-if="!retrying" role="status">{{ t('personalGit.loadFailed') }}</span>
-        <MarButton
-          class="mar-region-retry-action"
-          link
-          :aria-disabled="retrying || undefined"
-          :aria-busy="retrying || undefined"
-          :aria-label="retrying ? t('common.loading') : undefined"
-          @click="load(true)"
-        >
-          <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
-          <template v-else>{{ t('common.retry') }}</template>
-        </MarButton>
-      </MarRegionStatus>
-      <template v-else>
-        <div class="mar-table-actions">
+    <SettingsList
+      :title="t('personalGit.title')"
+      :summary="t('personalGit.summary')"
+      :create-label="t('personalGit.add')"
+      :disabled="loading || saving || removingId !== undefined"
+      :refreshing="loading && ready && !retrying"
+      :count="summary.credentials.length"
+      :empty-text="ready && !failed && !loading ? t('personalGit.empty') : ''"
+      @refresh="load()"
+      @create="openCredential()"
+    >
+      <template #status>
+        <MarRegionStatus v-if="failed || retrying" class="git-read-status">
+          <span v-if="!retrying" role="status">{{ t('personalGit.loadFailed') }}</span>
           <MarButton
-            type="primary"
-            :icon="marIcon('plus')"
-            :disabled="loading || saving || removingId !== undefined"
-            @click="openCredential()"
-            >{{ t('personalGit.add') }}</MarButton
+            class="mar-region-retry-action"
+            link
+            :disabled="saving || removingId !== undefined"
+            :aria-disabled="retrying || undefined"
+            :aria-busy="retrying || undefined"
+            :aria-label="retrying ? t('common.loading') : undefined"
+            @click="load(true)"
           >
-        </div>
-        <!-- Personal Git identity and redacted credentials are returned as one complete document. -->
-        <MarTable
-          class="clickable-rows"
-          :data="summary.credentials"
-          :empty-text="t('personalGit.empty')"
-          table-layout="auto"
-          @row-click="openCredentialDetail"
-        >
-          <MarTableColumn prop="name" :label="t('personalGit.name')" min-width="140" />
-          <MarTableColumn :label="t('personalGit.remote')" min-width="260"
-            ><template #default="{ row }"
-              ><code class="git-scope">{{ formatGitRemoteUrl(row) }}</code></template
-            ></MarTableColumn
-          >
-          <MarTableColumn prop="username" :label="t('personalGit.username')" min-width="140" />
-          <MarTableColumn :label="t('personalGit.identity')" min-width="220"
-            ><template #default="{ row }"
-              ><template v-if="row.commitName"
-                >{{ row.commitName }} &lt;{{ row.commitEmail }}&gt;</template
-              ><span v-else>{{ t('personalGit.identityEmpty') }}</span></template
-            ></MarTableColumn
-          >
-          <MarTableColumn :label="t('personalGit.actions')" width="180"
-            ><template #default="{ row }"
-              ><div class="mar-row-actions">
-                <MarButton
-                  link
-                  :icon="marIcon('edit')"
-                  :disabled="saving || removingId !== undefined"
-                  @click.stop="openCredential(row)"
-                  >{{ t('personalGit.edit') }}</MarButton
-                >
-                <MarButton
-                  link
-                  type="danger"
-                  :icon="marIcon('delete')"
-                  :disabled="saving || removingId !== undefined"
-                  :loading="removingId === row.id"
-                  @click.stop="removeCredential(row)"
-                  >{{ t('personalGit.remove') }}</MarButton
-                >
-              </div></template
-            ></MarTableColumn
-          >
-        </MarTable>
+            <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
+            <template v-else>{{ t('common.retry') }}</template>
+          </MarButton>
+        </MarRegionStatus>
       </template>
-    </div>
+      <SettingsListItem
+        v-for="row in summary.credentials"
+        :key="row.id"
+        class="git-credential"
+        @click="openCredentialDetail(row, $event)"
+      >
+        <template #heading>
+          <MarButton
+            link
+            class="git-name"
+            :disabled="loading || saving || removingId !== undefined"
+            @click.stop="openCredentialDetail(row)"
+            >{{ row.name }}</MarButton
+          >
+        </template>
+        <template #actions>
+          <MarButton
+            link
+            :icon="marIcon('edit')"
+            :disabled="loading || saving || removingId !== undefined"
+            @click.stop="openCredential(row)"
+            >{{ t('personalGit.edit') }}</MarButton
+          >
+          <MarButton
+            link
+            type="danger"
+            :icon="marIcon('delete')"
+            :disabled="loading || saving || removingId !== undefined"
+            :loading="removingId === row.id"
+            @click.stop="removeCredential(row)"
+            >{{ t('personalGit.remove') }}</MarButton
+          >
+        </template>
+        <code class="git-scope">{{ formatGitRemoteUrl(row) }}</code>
+        <dl class="mar-settings-credential-meta">
+          <div>
+            <dt>{{ t('personalGit.username') }}</dt>
+            <dd>{{ row.username }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('personalGit.identity') }}</dt>
+            <dd v-if="row.commitName">{{ row.commitName }} &lt;{{ row.commitEmail }}&gt;</dd>
+            <dd v-else>{{ t('personalGit.identityEmpty') }}</dd>
+          </div>
+        </dl>
+      </SettingsListItem>
+    </SettingsList>
     <MarDialog
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
@@ -507,19 +511,25 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
 .git-read-status {
   padding-block: 0.5rem;
 }
-.personal-git-settings .mar-management-page {
-  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
+.git-credential .git-scope {
+  margin-block-end: 0.25rem;
+  font-size: var(--mar-font-size-detail);
+  font-family: var(--mar-font-mono);
+  color: var(--mar-text-secondary);
 }
 .git-hint {
   color: var(--mar-text-secondary);
   line-height: 1.6;
 }
-.git-page-hint {
-  display: block;
-  max-inline-size: 46rem;
-}
-.clickable-rows :deep(.mar-ui-table__row) {
+.git-credential {
   cursor: pointer;
+}
+.git-name.mar-ui-button {
+  --mar-ui-button-fg: var(--mar-text-primary);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  font: inherit;
+  text-align: start;
 }
 .git-form-group-title {
   margin: 0 0 8px;
@@ -550,6 +560,9 @@ small {
   color: var(--mar-text-secondary);
 }
 @media (max-width: 600px) {
+  .git-credential .mar-settings-credential-meta {
+    flex-direction: column;
+  }
   .git-field-pair {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

@@ -461,7 +461,8 @@ function onKeydown(event: KeyboardEvent): void {
     <MarInput
       ref="input"
       v-model="query"
-      class="quick-open-input"
+      class="quick-open-input mar-quick-filter"
+      prefix-icon="search"
       :aria-label="translate('generated.quickOpenDialog.quickOpen')"
       autocomplete="off"
       :placeholder="translate('generated.quickOpenDialog.enterANameOrPath')"
@@ -614,22 +615,23 @@ function onKeydown(event: KeyboardEvent): void {
 
 .quick-open-tabs {
   display: flex;
-  gap: 0.2rem;
-  margin-bottom: 0.25rem;
+  flex-wrap: wrap;
+  gap: 0.125rem;
+  padding-bottom: 0.25rem;
   border-bottom: 1px solid var(--mar-border-subtle);
-  padding: 0 0.15rem 0.2rem;
-  overflow-x: auto;
-  scrollbar-width: none;
+  margin-bottom: 0.25rem;
 }
 .quick-open-tabs button {
   flex: 0 0 auto;
+  min-width: 24px;
+  min-height: var(--mar-compact-control-size);
   border: 0;
   border-radius: var(--mar-radius-selection);
-  padding: 0.24rem 0.5rem;
+  padding: 0.125rem clamp(0.25rem, 3vw - 0.375rem, 0.5rem);
   background: transparent;
   color: var(--mar-text-secondary);
   font: inherit;
-  font-size: var(--mar-font-size-body);
+  font-size: var(--mar-font-size-navigation);
   font-weight: 400;
   cursor: pointer;
 }
@@ -642,7 +644,7 @@ function onKeydown(event: KeyboardEvent): void {
   color: var(--mar-text-primary);
 }
 .quick-open-tabs button:focus-visible {
-  outline-offset: -1px;
+  outline-offset: -2px;
 }
 .quick-open-results {
   display: grid;
@@ -724,7 +726,8 @@ function onKeydown(event: KeyboardEvent): void {
   text-underline-offset: 0.14em;
 }
 .mar-empty {
-  margin: 1rem 0 0;
+  margin: 0;
+  padding: 1rem 0 0.5rem;
   color: var(--mar-text-secondary);
   text-align: center;
 }

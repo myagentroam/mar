@@ -147,7 +147,7 @@ export function createExecutionToolScope(input: {
       emit,
       skills: skills,
       publishSkillContext: input.publishSkillContext,
-      invokeTool: async (call, context, caller) => {
+      invokeTool: async (call, context, caller, onData) => {
         let active = true;
         const invoke = () =>
           coreExtensions.withTools(roundBindings, scheduleTool, () =>
@@ -194,7 +194,8 @@ export function createExecutionToolScope(input: {
                     roundBindings,
                     caller === 'direct' && context.parentCallId === undefined
                       ? context.admitEarlyHandler
-                      : undefined
+                      : undefined,
+                    onData
                   )
               )
             )

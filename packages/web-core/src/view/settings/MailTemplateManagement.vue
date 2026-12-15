@@ -12,7 +12,8 @@ import {
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef, triggerRef, watch } from 'vue';
+import { createManagementFormService } from '../../service/management-form-service.js';
 import { translate } from '../../service/locale-preference-service';
 import {
   createMailTemplateManagementService,
@@ -26,19 +27,19 @@ const props = defineProps<{
 }>();
 const service = createMailTemplateManagementService(props.request);
 const viewerOpen = ref(false);
-const selectedId = ref('');
-const selected = computed(() =>
-  service.templates.value.find((item) => item.id === selectedId.value)
-);
+const templates = shallowRef<readonly MailTemplate[]>();
+const loading = ref(false);
+const { saving, submit } = createManagementFormService(() => props.writable && viewerOpen.value);
+const selected = shallowRef<MailTemplate>();
 const rendered = ref<{ readonly subject: string; readonly text: string; readonly html: string }>();
 const previewing = ref(false);
-let previewSequence = 0;
+
 const testOpen = ref(false);
 const testForm = ref<FormInstance>();
 const testAddress = ref('');
 const testTemplateId = ref('');
-const testTemplates = computed(() =>
-  service.templates.value.filter((template) => template.kind === 'TEST')
+const testTemplates = computed(
+  () => templates.value?.filter((template) => template.kind === 'TEST') ?? []
 );
 const testModel = computed(() => ({ email: testAddress.value, templateId: testTemplateId.value }));
 const testRules: FormRules = {
@@ -58,41 +59,56 @@ function failure(error: unknown): string {
     ? errorMessage(error)
     : translate('generated.systemConfigurationPage.mailOperationFailed');
 }
-async function openViewer(): Promise<void> {
-  viewerOpen.value = true;
-  previewSequence += 1;
-  selectedId.value = '';
-  rendered.value = undefined;
-  try {
-    await service.load();
-    selectedId.value = service.templates.value[0]?.id ?? '';
-    if (selectedId.value !== '') await preview();
-  } catch (error) {
-    showMessage(failure(error), 'error', error);
-  }
-}
+// Each opening and selection owns its read, including errors and loading feedback.
+watch(
+  viewerOpen,
+  async (open, _, onCleanup) => {
+    templates.value = undefined;
+    selected.value = undefined;
+    if (!open) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    loading.value = true;
+    try {
+      const result = await service.load(controller.signal);
+      if (controller.signal.aborted) return;
+      templates.value = result;
+      selected.value = result[0];
+    } catch (error) {
+      if (!controller.signal.aborted) showMessage(failure(error), 'error', error);
+    } finally {
+      if (!controller.signal.aborted) loading.value = false;
+    }
+  },
+  { flush: 'sync' }
+);
+
+watch(
+  selected,
+  async (template, _, onCleanup) => {
+    rendered.value = undefined;
+    previewing.value = !!template;
+    if (!template) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const result = await service.preview(
+        template,
+        translate('generated.systemConfigurationPage.mailPreviewMessage'),
+        controller.signal
+      );
+      if (!controller.signal.aborted) rendered.value = result;
+    } catch (error) {
+      if (!controller.signal.aborted) showMessage(failure(error), 'error', error);
+    } finally {
+      if (!controller.signal.aborted) previewing.value = false;
+    }
+  },
+  { flush: 'sync' }
+);
 function select(template: MailTemplate): void {
-  selectedId.value = template.id;
-  rendered.value = undefined;
-  void preview();
-}
-async function preview(): Promise<void> {
-  const template = selected.value;
-  if (template === undefined || !viewerOpen.value) return;
-  const sequence = ++previewSequence;
-  previewing.value = true;
-  try {
-    const result = await service.preview(
-      template,
-      translate('generated.systemConfigurationPage.mailPreviewMessage')
-    );
-    if (viewerOpen.value && sequence === previewSequence && selectedId.value === template.id)
-      rendered.value = result;
-  } catch (error) {
-    if (sequence === previewSequence) showMessage(failure(error), 'error', error);
-  } finally {
-    if (sequence === previewSequence) previewing.value = false;
-  }
+  if (selected.value !== template) selected.value = template;
+  else if (!previewing.value && !rendered.value) triggerRef(selected);
 }
 function openTest(): void {
   testAddress.value = '';
@@ -101,20 +117,20 @@ function openTest(): void {
   testOpen.value = true;
 }
 async function sendTest(): Promise<void> {
-  if (!props.writable) return;
-  try {
-    await testForm.value?.validate();
-    await service.test(testAddress.value, testTemplateId.value);
-    testOpen.value = false;
-    showMessage(translate('generated.systemConfigurationPage.mailTestAccepted'), 'success');
-  } catch (error) {
-    if (error instanceof Error) showMessage(failure(error), 'error', error);
-  }
+  await submit(testForm, testOpen, async (close) => {
+    try {
+      await service.test(testAddress.value, testTemplateId.value);
+      if (close())
+        showMessage(translate('generated.systemConfigurationPage.mailTestAccepted'), 'success');
+    } catch (error) {
+      if (testForm.value) showMessage(failure(error), 'error', error);
+    }
+  });
 }
 </script>
 
 <template>
-  <MarButton :icon="marIcon('mail')" @click="openViewer">
+  <MarButton :icon="marIcon('mail')" @click="viewerOpen = true">
     {{ translate('generated.systemConfigurationPage.mailTemplateView') }}
   </MarButton>
   <MarDialog
@@ -126,23 +142,23 @@ async function sendTest(): Promise<void> {
     :title="translate('generated.systemConfigurationPage.mailTemplates')"
     width="min(780px, calc(100vw - 32px))"
   >
-    <div v-mar-loading:region="service.loading.value" class="template-viewer">
+    <div v-mar-loading:region="loading" class="template-viewer">
       <p class="template-description">
         {{ translate('generated.systemConfigurationPage.mailTemplateBuiltIn') }}
       </p>
-      <div v-if="service.templates.value.length > 0" class="template-layout">
+      <div v-if="templates?.length" class="template-layout">
         <div
           class="template-choices"
           role="group"
           :aria-label="translate('generated.systemConfigurationPage.mailTemplates')"
         >
           <button
-            v-for="template in service.templates.value"
+            v-for="template in templates"
             :key="template.id"
             type="button"
             class="template-choice"
-            :class="{ 'is-selected': selectedId === template.id }"
-            :aria-pressed="selectedId === template.id"
+            :class="{ 'is-selected': selected === template }"
+            :aria-pressed="selected === template"
             @click="select(template)"
           >
             <span class="template-choice__meta">
@@ -187,15 +203,12 @@ async function sendTest(): Promise<void> {
           </div>
         </div>
       </div>
-      <p v-else-if="!service.loading.value" class="template-empty">
+      <p v-else-if="templates?.length === 0" class="template-empty">
         {{ translate('generated.systemConfigurationPage.mailTemplateEmpty') }}
       </p>
     </div>
     <template #footer>
-      <MarButton
-        :disabled="!writable || testTemplates.length === 0 || service.busy.value"
-        @click="openTest"
-      >
+      <MarButton :disabled="!writable || testTemplates.length === 0 || saving" @click="openTest">
         {{ translate('generated.systemConfigurationPage.mailTest') }}
       </MarButton>
       <MarButton @click="viewerOpen = false">{{ translate('common.close') }}</MarButton>
@@ -206,11 +219,20 @@ async function sendTest(): Promise<void> {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="testOpen"
     v-model="testOpen"
+    :close-locked="saving"
     append-to-body
     :title="translate('generated.systemConfigurationPage.mailTest')"
     width="min(480px, calc(100vw - 32px))"
   >
-    <MarForm ref="testForm" :model="testModel" :rules="testRules" label-position="top">
+    <MarForm
+      ref="testForm"
+      scroll-to-error
+      :disabled="saving || !writable"
+      @submit.prevent="sendTest"
+      :model="testModel"
+      :rules="testRules"
+      label-position="top"
+    >
       <MarFormItem :label="translate('generated.systemConfigurationPage.mailAddress')" prop="email">
         <MarInput v-model="testAddress" type="email" />
       </MarFormItem>
@@ -234,8 +256,10 @@ async function sendTest(): Promise<void> {
       </MarFormItem>
     </MarForm>
     <template #footer>
-      <MarButton @click="testOpen = false">{{ translate('common.cancel') }}</MarButton>
-      <MarButton type="primary" :loading="service.busy.value" @click="sendTest">
+      <MarButton :disabled="saving" @click="testOpen = false">{{
+        translate('common.cancel')
+      }}</MarButton>
+      <MarButton type="primary" :loading="saving" :disabled="!writable" @click="sendTest">
         {{ translate('generated.systemConfigurationPage.mailTestSend') }}
       </MarButton>
     </template>

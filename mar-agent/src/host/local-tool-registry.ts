@@ -178,7 +178,8 @@ export class LocalToolRegistry {
                 },
                 context.waitInterrupt,
                 context.onOutput,
-                context.onExecutionSource
+                context.onExecutionSource,
+                context.onStreamData
               );
               return formatExecResult(result);
             }

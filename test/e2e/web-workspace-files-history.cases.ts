@@ -242,6 +242,26 @@ for (const language of [
       language.locale
     );
     const hash = (digit: string) => digit.repeat(40);
+    await page.route(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/, (route) =>
+      json(route, {
+        branch: 'main',
+        changes: [],
+        repositories: [
+          {
+            repositoryPath: '',
+            repositoryName: 'project',
+            source: 'ROOT',
+            current: true,
+            branch: 'main',
+            status: 'CLEAN',
+            changes: []
+          }
+        ]
+      })
+    );
+    await page.route(/\/api\/workspaces\/workspace-1\/git\/fetch(?:\?.*)?$/, (route) =>
+      json(route, { fetchFailed: false, updated: false })
+    );
     const commits = [
       { hash: hash('a'), parents: [hash('c')], subject: 'Left selected tip' },
       { hash: hash('b'), parents: [hash('c')], subject: 'Right selected tip' },
@@ -420,8 +440,10 @@ for (const language of [
       return layout;
     };
     const prefix = await verify('first-page');
-    await page.locator('.history-boundary').scrollIntoViewIfNeeded();
+    // Both tips fit in the viewport, so paging starts automatically and replaces the sentinel.
     await expect.poll(() => nextPageRequested).toBe(true);
+    await expect(page.locator('.git-history .history-load-more[role="status"]')).toBeVisible();
+    await expect(page.locator('.history-filter').first()).toContainText('project');
     releaseNextPage();
     await expect(page.locator('.history-commit')).toHaveCount(commits.length);
     const appended = await verify('appended');
@@ -460,11 +482,18 @@ for (const language of [
       for (const property of ['width', 'min-width', 'max-width'])
         (element as HTMLElement).style.removeProperty(property);
     });
-    for (const width of [320, 390, 767, 768]) {
+    const historyTab = page.getByRole('tab', { name: language.history, exact: true });
+    const openAside = page.getByRole('button', { name: /打开辅助工作面|Open auxiliary workspace/ });
+    for (const width of [320, 390, 767, 768, 1280]) {
       await page.setViewportSize({ width, height: 844 });
-      if (width === 320)
-        await page.getByRole('button', { name: /打开辅助工作面|Open auxiliary workspace/ }).click();
-      await page.getByRole('tab', { name: language.history, exact: true }).click();
+      if (width === 320) await openAside.click();
+      if (width === 768) {
+        // A narrow desktop cannot fit both Main and the minimum compact Aside.
+        await expect(openAside).toBeDisabled();
+        await expect(historyTab).toBeHidden();
+        continue;
+      }
+      await expect(historyTab).toHaveAttribute('aria-selected', 'true');
       const toolbar = page.locator('.history-toolbar');
       await expect(toolbar).toBeVisible();
       const layout = await toolbar.evaluate((element) => {
@@ -524,24 +553,39 @@ test('Git History filters all or selected branches, expands commit files, and op
   const commitFilesResponse = new Promise<void>((resolve) => {
     releaseCommitFiles = resolve;
   });
+  let releaseRepositories!: () => void;
+  const repositoriesReady = new Promise<void>((resolve) => {
+    releaseRepositories = resolve;
+  });
+  await page.route('**/api/workspaces/workspace-1/git/fetch?**', (route) =>
+    json(route, { fetchFailed: false, updated: false })
+  );
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, { files: { entries: [], nextCursor: null, truncated: false } })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/, (route) =>
-    json(route, {
+  await page.route(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/, async (route) => {
+    await repositoriesReady;
+    await json(route, {
       branch: 'main',
       changes: [],
       repositories: [
-        { repositoryPath: '', repositoryName: '根仓库', branch: 'main', changes: [] },
         {
+          source: 'ROOT',
+          repositoryPath: '',
+          repositoryName: '根仓库',
+          branch: 'main',
+          changes: []
+        },
+        {
+          source: 'SUBMODULE',
           repositoryPath: 'modules/child',
           repositoryName: 'modules/child',
           branch: 'main',
           changes: []
         }
       ]
-    })
-  );
+    });
+  });
   await page.route(/\/api\/workspaces\/workspace-1\/git\/refs(?:\?.*)?$/, (route) =>
     json(route, {
       refs: [
@@ -621,7 +665,12 @@ test('Git History filters all or selected branches, expands commit files, and op
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await page.getByRole('tab', { name: 'Git 历史' }).click();
-  await expect(page.getByRole('combobox', { name: '选择 Git 仓库' })).toHaveValue('');
+  const repository = page.getByRole('combobox', { name: '选择 Git 仓库' });
+  await expect(repository).toHaveText('请选择 Git 仓库');
+  releaseRepositories();
+  await expect(repository).toHaveText('根仓库');
+  const branches = page.getByRole('combobox', { name: '选择 Git 分支' });
+  await expect(branches).toHaveText('全部分支');
   await expect(page.getByText('初始化 Git History')).toBeVisible();
   await expect.poll(() => historyRequests).toBe(1);
   await expect(page.locator('.history-commit-row').first()).toHaveCSS('border-radius', '6px');
@@ -641,7 +690,22 @@ test('Git History filters all or selected branches, expands commit files, and op
   holdHistoryRefresh = false;
   await expect(page.getByText('初始化 Git History')).toBeVisible();
   await expect(page.getByText('aaaaaaaa')).toHaveCount(0);
-  await page.locator('.history-filter').nth(1).getByRole('combobox').click();
+  for (const [label, path] of [
+    ['modules/child', 'modules/child'],
+    ['根仓库', null]
+  ] as const) {
+    await repository.click();
+    const request = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith('/git/history') && url.searchParams.get('repositoryPath') === path
+      );
+    });
+    await page.getByRole('option', { name: label, exact: true }).click();
+    await request;
+    await expect(repository).toHaveText(label);
+  }
+  await branches.click();
   await page.getByRole('option', { name: 'main', exact: true }).click();
   await expect(page.getByText('初始化 Git History')).toBeVisible();
   await page.getByText('初始化 Git History').click();
@@ -664,13 +728,19 @@ test('Git History filters all or selected branches, expands commit files, and op
   await expect(page.getByRole('button', { name: /deeper\.ts/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'nested', exact: true }).click();
   await expect(page.getByRole('button', { name: /deeper\.ts/ })).toBeVisible();
+  const deeperRequests: string[] = [];
   await page
     .context()
     .route(/\/api\/workspaces\/workspace-1\/git\/commits\/[a-f0-9]+\/diff(?:\?.*)?$/, (route) => {
       const path = new URL(route.request().url()).searchParams.get('path');
       if (path === 'src/photo.png')
         return json(route, { diff: { binary: true, truncated: false } });
-      if (path === 'src/nested/deeper.ts')
+      if (path === 'src/nested/deeper.ts') {
+        deeperRequests.push(route.request().url());
+        if (deeperRequests.length === 2)
+          return json(route, {
+            diff: { binary: false, text: '@@ -1 +1 @@\n-before\n+recovered', truncated: false }
+          });
         return json(
           route,
           {
@@ -682,6 +752,7 @@ test('Git History filters all or selected branches, expands commit files, and op
           },
           403
         );
+      }
       return json(route, {
         diff: { binary: false, text: '@@ -1 +1 @@\n-before\n+history-popup', truncated: false }
       });
@@ -730,8 +801,14 @@ test('Git History filters all or selected branches, expands commit files, and op
   const errorPopupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: /deeper\.ts/ }).click({ modifiers: ['Control'] });
   const errorPopup = await errorPopupPromise;
-  await expect(errorPopup.getByRole('alert')).toContainText('GIT_DIFF_UNAVAILABLE');
-  await expect(errorPopup.getByRole('alert')).toContainText('request-popup-1');
+  const failure = errorPopup.locator('.file-preview-state');
+  await expect(failure.getByRole('status')).toHaveText('无法读取此文件，请重试。');
+  await expect(failure).not.toContainText('GIT_DIFF_UNAVAILABLE');
+  await expect(failure).not.toContainText('request-popup-1');
+  await failure.getByRole('button', { name: '重试' }).click();
+  await expect(errorPopup.getByText('+recovered')).toBeVisible();
+  expect(deeperRequests).toHaveLength(2);
+  expect(deeperRequests[1]).toBe(deeperRequests[0]);
   await errorPopup.close();
   await page.getByRole('button', { name: /history\.ts/ }).click();
   await expect(page.getByRole('dialog', { name: 'src/history.ts Git 差异' })).toBeVisible();

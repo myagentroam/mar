@@ -237,21 +237,18 @@ for (const [width, theme, locale] of [
     });
     await expect(copy).toHaveCount(1);
     await expect(copy).toBeVisible();
-    const [detailBounds, copyBounds] = await Promise.all([
-      taskDetail.boundingBox(),
-      copy.boundingBox()
-    ]);
-    expect(copyBounds!.x + copyBounds!.width).toBeLessThanOrEqual(
-      detailBounds!.x + detailBounds!.width
-    );
+    // Measure both edges in one frame while ancestor disclosures may still be settling.
+    const insets = await taskDetail.evaluate((detail) => {
+      const frame = detail.getBoundingClientRect();
+      const action = detail.querySelector('.tool-detail-copy')!.getBoundingClientRect();
+      return { right: frame.right - action.right, top: action.top - frame.top };
+    });
+    expect(insets.right).toBeGreaterThanOrEqual(0);
     const copyInset = await page.evaluate(
       () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.5
     );
-    expect(detailBounds!.x + detailBounds!.width - copyBounds!.x - copyBounds!.width).toBeCloseTo(
-      copyInset,
-      0
-    );
-    expect(copyBounds!.y - detailBounds!.y).toBeCloseTo(copyInset, 0);
+    expect(insets.right).toBeCloseTo(copyInset, 0);
+    expect(insets.top).toBeCloseTo(copyInset, 0);
     await expect(files.locator('li')).toHaveCount(6);
     await expect(tasks.locator('.task-list-status')).toHaveText(
       locale === 'en-US' ? ['To-do', 'In progress', 'Done'] : ['待办', '进行中', '已完成']
@@ -598,6 +595,12 @@ for (const [width, theme] of [
     }
     const plans = page.locator('.plan-step-list');
     await expect(plans).toHaveCount(2);
+    const stepsOnly = page.locator('.conversation-item.plan').filter({ hasText: 'Only step' });
+    await expect(stepsOnly.locator('summary .conversation-record-meta')).toHaveText(/^1 /);
+    await expect(stepsOnly.locator('.conversation-content-detail')).toHaveText('Only step');
+    await expect(
+      page.locator('.conversation-item.plan').filter({ hasText: 'Following step' })
+    ).toContainText('Plan introduction');
     const followingSteps = plans.filter({ hasText: 'Following step' });
     expect(
       await followingSteps.evaluate((element) => parseFloat(getComputedStyle(element).marginTop))
@@ -865,7 +868,9 @@ for (const variant of [
     expect(copied.payload.output.blocks[0].text).toContain('Returned line 40');
     await page.keyboard.press('Tab');
     await expect(more).toBeFocused();
-    await expect(more).toHaveCSS('outline', `${toggleColor.focus} solid 2px`);
+    await expect(more).toHaveCSS('outline-color', toggleColor.focus);
+    await expect(more).toHaveCSS('outline-style', 'solid');
+    await expect(more).toHaveCSS('outline-width', '2px');
     await page.keyboard.press('Enter');
     const less = file.getByRole('button', { name: variant.less, exact: true });
     await expect(less).toHaveAttribute('aria-expanded', 'true');

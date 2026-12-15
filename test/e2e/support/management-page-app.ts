@@ -13,6 +13,9 @@ import '../../../packages/web-core/src/styles.css';
 const AuditManagementPage = defineAsyncComponent(
   () => import('../../../ee/web/src/view/settings/AuditManagementPage.vue')
 );
+const ConversationTemplateManagementPage = defineAsyncComponent(
+  () => import('../../../ee/web/src/view/settings/ConversationTemplateManagementPage.vue')
+);
 const OAuthManagementPage = defineAsyncComponent(
   () => import('../../../ee/web/src/view/settings/OAuthManagementPage.vue')
 );
@@ -65,10 +68,12 @@ const nodes = Array.from({ length: many ? 85 : 45 }, (_, index) => ({
 }));
 const idleUpgradeEnabled = ref(true);
 const deploymentIdleEnabled = ref(false);
+const managementWritable = ref(true);
 
 declare global {
   interface Window {
     managementPageFixture: {
+      setWritable(value: boolean): void;
       calls(): string[];
       settle(index: number, success: boolean): Promise<void>;
       settlePath(path: string, success: boolean): Promise<void>;
@@ -77,6 +82,9 @@ declare global {
 }
 
 window.managementPageFixture = {
+  setWritable(value) {
+    managementWritable.value = value;
+  },
   calls: () => pending.map((entry) => entry.path),
   async settlePath(path, success) {
     const index = pending.findIndex((entry) => entry.path === path);
@@ -136,7 +144,10 @@ window.managementPageFixture = {
             total: 1
           });
         } else {
-          entry.resolve({ nodeIdleUpgradeEnabled: deploymentIdleEnabled.value });
+          entry.resolve({
+            nodeIdleUpgradeEnabled: deploymentIdleEnabled.value,
+            smtpConfiguration: '{}'
+          });
         }
       } else if (secrets) {
         if (url.pathname.endsWith('/fixture-secret/value')) {
@@ -303,6 +314,11 @@ const IdleNodeFixture = defineComponent({
 });
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (area === 'templates' || area === 'mail') {
+    const response = await fetch(path, init);
+    if (!response.ok) throw new Error(`Management request failed: ${response.status}`);
+    return (await response.json()) as T;
+  }
   const body = typeof init?.body === 'string' ? init.body : undefined;
   if (
     path.startsWith('/api/resources?') ||
@@ -360,6 +376,19 @@ createTooltipApp({
 
 function renderPage() {
   switch (area) {
+    case 'templates':
+      return h(ConversationTemplateManagementPage, {
+        request,
+        writable: managementWritable.value,
+        edition: 'ENTERPRISE',
+        nodes: [
+          {
+            ...nodes[0]!,
+            ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 7 },
+            capabilities: { conversationHosting: { state: 'AVAILABLE' } }
+          }
+        ]
+      });
     case 'audit':
       return h(AuditManagementPage, { request });
     case 'usage':
@@ -370,8 +399,9 @@ function renderPage() {
       return h(OrganizationManagementPage, { request, writable: false });
     case 'secrets':
       return h(SecretManagementPage, { request, writable: true });
+    case 'mail':
     case 'idle-upgrade':
-      return h(SystemConfigurationPage, { request, writable: true });
+      return h(SystemConfigurationPage, { request, writable: managementWritable.value });
     case 'idle-node':
       return h(IdleNodeFixture);
     case 'idle-management':

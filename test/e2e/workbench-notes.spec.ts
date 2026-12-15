@@ -639,6 +639,115 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
   }
 });
 
+test('Desktop Notes resize from the upper right and restore the preferred size after reload', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockConsoleApi(page, 'MANAGED', [], []);
+  await page.route('**/api/workbench/notes', (route) =>
+    json(route, {
+      revision: 1,
+      scratchpad:
+        '本周待办\n\n☑ 整理上周的评审意见\n☑ 确认桌面端的交互细节\n☐ 补充移动端截图\n☐ 周五前发出更新说明\n\n下次讨论\n把需要跟进的问题整理到一起，会上逐项确认。',
+      notes: [{ id: '00000000-0000-4000-8000-000000000001', title: '会议记录', body: '周三例会' }]
+    })
+  );
+  const entry = page.getByRole('button', { name: '便签', exact: true });
+  const panel = page.getByRole('region', { name: '便签', exact: true });
+  const grip = panel.getByRole('button', { name: '调整便签大小' });
+  const field = panel.getByRole('textbox');
+  async function open() {
+    await entry.click();
+    await expect(grip).toBeVisible();
+    await expect(field).toBeVisible();
+  }
+  const bounds = async () => (await panel.boundingBox())!;
+  async function drag(dx: number, dy: number) {
+    await grip.hover();
+    const box = (await grip.boundingBox())!;
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 5 });
+    await page.mouse.up();
+  }
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await open();
+  await grip.hover();
+  await expect(grip).toHaveCSS('cursor', 'nesw-resize');
+  await expect(grip).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const initial = await bounds();
+  const textHeight = (await field.boundingBox())!.height;
+  await page.screenshot({ path: testInfo.outputPath('notes-default.png'), animations: 'disabled' });
+  await drag(280, -200);
+  await expect.poll(async () => Math.round(initial.y - (await bounds()).y)).toBe(200);
+  const large = await bounds();
+  expect(large.x).toBeCloseTo(initial.x, 0);
+  expect(large.y + large.height).toBeCloseTo(initial.y + initial.height, 0);
+  expect(large.width - initial.width).toBeCloseTo(280, 0);
+  expect(large.height - initial.height).toBeCloseTo(200, 0);
+  expect((await field.boundingBox())!.height - textHeight).toBeCloseTo(200, 0);
+  await page.mouse.move(1000, 180);
+  await page.screenshot({
+    path: testInfo.outputPath('notes-enlarged.png'),
+    animations: 'disabled'
+  });
+  await page.reload();
+  await open();
+  await expect.poll(bounds).toEqual(large);
+  await panel.getByRole('tab', { name: '会议记录' }).click();
+  await expect(field).toHaveValue('周三例会');
+  expect(await bounds()).toEqual(large);
+  await page.setViewportSize({ width: 790, height: 480 });
+  await expect
+    .poll(async () => {
+      const b = await bounds();
+      return b.x + b.width <= 790 && b.y >= 0 && b.y + b.height <= 480;
+    })
+    .toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(bounds).toEqual(large);
+
+  // A one-axis adjustment must not save the viewport's temporary limit on the other axis.
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await grip.hover();
+  expect((await bounds()).height).toBeLessThan(large.height);
+  await drag(-40, 0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(bounds).toEqual({ ...large, width: large.width - 40 });
+  await page.setViewportSize({ width: 790, height: 900 });
+  await grip.hover();
+  expect((await bounds()).width).toBeLessThan(large.width - 40);
+  await grip.press('ArrowDown');
+  await page.reload();
+  await open();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(bounds).toEqual({
+    ...large,
+    width: large.width - 40,
+    height: large.height - 16,
+    y: large.y + 16
+  });
+  await drag(-620, 350);
+  const small = await bounds();
+  expect(small.width).toBe(320);
+  expect(small.height).toBe(180);
+  const smallField = (await field.boundingBox())!;
+  expect(smallField.y + smallField.height).toBeLessThan(small.y + small.height);
+  await grip.press('ArrowUp');
+  await expect.poll(async () => (await bounds()).height).toBeGreaterThan(small.height);
+  await drag(900, -530);
+  const max = await bounds();
+  expect(max.width).toBe(960);
+  expect(max.height).toBe(720);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await entry.click();
+  await expect(page.getByRole('dialog', { name: '便签' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '调整便签大小' })).toHaveCount(0);
+});
+
 for (const [outcome, changeNote] of [
   ['leaves later typing in the selected note', true],
   ['does not take over after focus has moved and cleared', false]

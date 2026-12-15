@@ -193,6 +193,9 @@ watch(
 );
 
 const boardOwner = computed(() => names.value.get(boardId.value));
+const boardUnsupported = computed(
+  () => boardOwner.value !== undefined && boardOwner.value.runner !== 'mar-agent'
+);
 const board = computed(() => {
   if (!boardId.value || props.status !== 'ready') return undefined;
   const result = props.snapshot?.collaboration?.board;
@@ -331,7 +334,7 @@ function time(at: number) {
           <section
             v-if="inspectorMode === 'message'"
             :key="messageSessionId"
-            class="inspector-content message-content"
+            class="inspector-content"
             :aria-label="translate('collaboration.recentMessage')"
           >
             <div class="message-heading">
@@ -347,7 +350,7 @@ function time(at: number) {
               :content="message.text"
               read-only-preview
             />
-            <div v-else class="message-state">
+            <div v-else class="inspector-state">
               <div
                 v-if="message?.kind === 'failed' || status === 'failed'"
                 class="collaboration-feedback"
@@ -412,24 +415,24 @@ function time(at: number) {
                 @click="switchBoard"
               />
             </div>
-            <p v-if="boardOwner && boardOwner.runner !== 'mar-agent'" role="status">
-              {{ translate('collaboration.noBoard') }}
-            </p>
-            <p v-else-if="status === 'failed' || board === null" role="status">
-              {{ translate('collaboration.boardUnavailable') }}
-            </p>
-            <span
-              v-else-if="board === undefined"
-              role="status"
-              :aria-label="translate('collaboration.boardLoading')"
-            >
-              <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
-            </span>
+            <div v-if="!board || boardUnsupported" class="inspector-state">
+              <p v-if="boardUnsupported" role="status">
+                {{ translate('collaboration.noBoard') }}
+              </p>
+              <p v-else-if="status === 'failed' || board === null" role="status">
+                {{ translate('collaboration.boardUnavailable') }}
+              </p>
+              <span v-else role="status" :aria-label="translate('collaboration.boardLoading')">
+                <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
+              </span>
+            </div>
             <template v-else>
               <ul v-if="board.entries.length" class="board-entries">
                 <li v-for="entry in board.entries" :key="entry.id">{{ entry.content }}</li>
               </ul>
-              <p v-else>{{ translate('collaboration.emptyBoard') }}</p>
+              <p v-else :class="{ 'inspector-state': !boardHistory.length }">
+                {{ translate('collaboration.emptyBoard') }}
+              </p>
               <section v-if="boardHistory.length" class="board-changes">
                 <h4>{{ translate('collaboration.recentChanges') }}</h4>
                 <ul>
@@ -522,11 +525,12 @@ function time(at: number) {
   overscroll-behavior: contain;
   padding: 1rem;
   overflow-wrap: anywhere;
-}
-.message-content {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+}
+.inspector-content > :not(.inspector-state) {
+  flex-shrink: 0;
 }
 .message-heading {
   margin-block-end: 0.75rem;
@@ -539,16 +543,16 @@ function time(at: number) {
   font-size: var(--mar-font-size-body);
   font-weight: 400;
 }
-.message-state {
+.inspector-state {
   display: grid;
   flex: 1 0 auto;
   place-items: center;
   text-align: center;
 }
-.message-state > * {
+.inspector-state > * {
   margin: 0;
 }
-.message-state .collaboration-feedback {
+.inspector-state .collaboration-feedback {
   justify-content: center;
   margin-block-end: 0;
 }
@@ -662,7 +666,7 @@ function time(at: number) {
   .inspector-content {
     overflow: visible;
   }
-  .message-state {
+  .inspector-state {
     /* The stacked inspector has no canvas height to fill. */
     min-block-size: 5rem;
   }

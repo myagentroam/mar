@@ -224,7 +224,7 @@ describe('Web enterprise management domain', () => {
     const composition = createEnterpriseManagementComposition();
     for (const admin of managementStates) {
       expect(composition.items(admin).filter((item) => item.id === 'mar-agent-models')).toEqual([
-        { id: 'mar-agent-models', labelKey: 'navigation.marAgentModels' }
+        { id: 'mar-agent-models', labelKey: 'navigation.marAgentModels', icon: 'model' }
       ]);
       expect(
         composition.resolve('mar-agent-models', admin).props(managementContext(admin))

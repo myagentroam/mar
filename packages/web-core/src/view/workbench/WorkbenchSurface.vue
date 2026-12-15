@@ -52,7 +52,6 @@ import { translate } from '../../service/locale-preference-service.js';
 import { useManagementComposition } from '../../service/management-composition.js';
 import WorkspaceSessionPane from './WorkspaceSessionPane.vue';
 import WorkbenchAside from './WorkbenchAside.vue';
-import WorkspaceSessionTreePopover from '../workspace/WorkspaceSessionTreePopover.vue';
 import WorkspaceCollaborationDialog from '../workspace/WorkspaceCollaborationDialog.vue';
 import type { AsideTool, AsideWorkspace } from '../../service/workbench-aside-service.js';
 import {
@@ -343,23 +342,16 @@ watch(
     props.page.aside.setAsideLayoutFit(measured ? { compact, content } : undefined),
   { immediate: true }
 );
-const treeStatus = computed(() =>
+const collaborationStatus = computed(() =>
   workspaceOffline.value
     ? 'failed'
     : props.page.application.workspaceWatchTopicStatus.sessionNavigation
 );
-const collaborationEnabled = computed(
-  () => props.page.resources.nodeManifest?.sessionCollaboration === true
-);
+const collaborationEnabled = computed(() => props.page.sessionList.collaborationEnabled);
 const automationEnabled = computed(
   () =>
     props.page.resources.nodeManifest?.automationExecution?.apiVersion ===
     automationExecutionApiVersion
-);
-const treeSummaries = computed(() =>
-  collaborationEnabled.value
-    ? props.page.sessionList.sessionNavigationSummaries
-    : props.page.sessionList.sessionNavigationSnapshot?.summaries
 );
 const asideVisible = computed(
   () =>
@@ -458,63 +450,22 @@ const searchVisible = computed(() => {
 onMounted(() => props.page.files.mountSurface());
 onBeforeUnmount(() => props.page.files.unmountSurface());
 const cleanupTarget = ref<{ readonly nodeId: string; readonly workspace: Workspace }>();
-function readSessionTree() {
-  return { tree: props.page.sessionList.sessionNavigationSnapshot?.tree, status: treeStatus.value };
-}
-const treePopup = ref<{
+const collaborationDialog = ref<{
   nodeId: string;
   workspaceId: string;
   sessionId: string;
-  anchor: HTMLElement;
   title: string;
-  placement: 'bottom-start' | 'bottom-end';
-  collaboration: boolean;
-  closing?: ReturnType<typeof readSessionTree>;
 }>();
-const openTreeSessionId = computed(() =>
-  treePopup.value?.closing === undefined ? treePopup.value?.sessionId : undefined
-);
-const treePopupContent = computed(() => treePopup.value?.closing ?? readSessionTree());
-function closeSessionTree(restoreFocus = false): void {
-  const previous = treePopup.value;
-  if (!previous || previous.closing) return;
-  if (previous.collaboration) {
-    treePopup.value = undefined;
-    props.page.sessionList.setSessionTreeAnchor(undefined);
-    return;
-  }
-  // Keep only the last rendered tree while the Popover fades out.
-  previous.closing = readSessionTree();
-  props.page.sessionList.setSessionTreeAnchor(undefined);
-  if (restoreFocus)
-    void nextTick(() => {
-      if (!openTreeSessionId.value && previous.anchor.isConnected) previous.anchor.focus();
-    });
+function closeCollaboration(): void {
+  if (!collaborationDialog.value) return;
+  collaborationDialog.value = undefined;
+  props.page.sessionList.setCollaborationAnchor(undefined);
 }
-function finishSessionTreeLeave(): void {
-  if (treePopup.value?.closing) treePopup.value = undefined;
-}
-function showSessionTree(
-  sessionId: string,
-  anchor: HTMLElement,
-  title: string,
-  placement: 'bottom-start' | 'bottom-end' = 'bottom-start'
-): void {
+function showCollaboration(sessionId: string, title: string): void {
   const target = props.page.selection.workspaceTarget;
-  if (!target || !props.page.aside.asideSupported) return;
-  if (treePopup.value?.anchor === anchor && !treePopup.value.closing) {
-    closeSessionTree(true);
-    return;
-  }
-  treePopup.value = {
-    ...target,
-    sessionId,
-    anchor,
-    title,
-    placement,
-    collaboration: collaborationEnabled.value
-  };
-  props.page.sessionList.setSessionTreeAnchor(sessionId);
+  if (!target || !collaborationEnabled.value) return;
+  collaborationDialog.value = { ...target, sessionId, title };
+  props.page.sessionList.setCollaborationAnchor(sessionId);
 }
 function openAsideTarget(target: {
   nodeId: string;
@@ -574,43 +525,28 @@ function titleMenuBindings(session: Session) {
   };
 }
 
-function openSessionFromTree(sessionId: string, destination: 'aside' | 'main'): void {
-  const popup = treePopup.value;
+function openSessionFromCollaboration(sessionId: string, destination: 'aside' | 'main'): void {
+  const dialog = collaborationDialog.value;
   const current = props.page.selection.workspaceTarget;
   if (
-    !popup ||
-    popup.closing ||
-    !current ||
-    popup.nodeId !== current.nodeId ||
-    popup.workspaceId !== current.workspaceId
+    !dialog ||
+    !collaborationEnabled.value ||
+    current?.nodeId !== dialog.nodeId ||
+    current.workspaceId !== dialog.workspaceId
   )
     return;
-  if (openSessionInPane(sessionId, destination)) closeSessionTree(false);
+  if (openSessionInPane(sessionId, destination)) closeCollaboration();
 }
 watch(
-  () => [
-    props.page.selection.workspaceTarget?.nodeId,
-    props.page.selection.workspaceTarget?.workspaceId,
-    props.page.application.view,
-    props.page.aside.asideSupported
+  [
+    () => props.page.selection.workspaceTarget?.nodeId,
+    () => props.page.selection.workspaceTarget?.workspaceId,
+    () => props.page.application.view,
+    collaborationEnabled
   ],
-  () => {
-    const popup = treePopup.value;
-    if (
-      popup &&
-      (props.page.application.view !== 'nodes' ||
-        !props.page.aside.asideSupported ||
-        props.page.selection.workspaceTarget?.nodeId !== popup.nodeId ||
-        props.page.selection.workspaceTarget.workspaceId !== popup.workspaceId)
-    ) {
-      closeSessionTree();
-      finishSessionTreeLeave();
-    }
-  }
+  closeCollaboration
 );
-onBeforeUnmount(() => {
-  if (treePopup.value) closeSessionTree();
-});
+onBeforeUnmount(closeCollaboration);
 const hostedConversationHeader = computed(() => {
   const workspace = props.page.hosted.hostedConversationWorkspace;
   return (
@@ -897,7 +833,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           v-else-if="page.resources.selectedWorkspace !== undefined"
           v-show="!workspaceOffline"
           :class="['workspace-grid', `mobile-surface-${page.layout.mobileWorkspaceSurface}`]"
-          :style="{ '--aside-width': `${asideVisible ? (asideWidth ?? 0) : 0}px` }"
+          :style="{
+            '--main-min-width': `${mainMinWidth}px`,
+            '--aside-width': `${asideVisible ? (asideWidth ?? 0) : 0}px`
+          }"
         >
           <WorkspaceSessionList
             :aside-supported="page.aside.asideSupported"
@@ -908,7 +847,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @open-aside="openAsideTarget"
             :session-group="page.sessionList.workspaceSessionGroup"
             @select-group="page.sessionList.selectWorkspaceSessionGroup"
-            @open-tree="showSessionTree"
+            @open-collaboration="showCollaboration"
             :sessions="page.sessionList.visibleWorkspaceSessions"
             :selected-session-id="page.selection.selectedSessionId"
             :mobile-viewport="page.layout.mobileViewport"
@@ -1006,13 +945,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :aside-expanded="asideVisible"
             :aside-disabled="!page.layout.mobileViewport && asideWidth === undefined"
             :current-history-search-ready="page.search.currentSessionFindAvailable"
-            :tree-supported="page.aside.asideSupported"
             :collaboration-enabled="collaborationEnabled"
-            :tree-open-session-id="openTreeSessionId"
-            :tree-summaries="treeSummaries"
-            :tree-status="treeStatus"
-            @open-tree="(id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')"
-            @session-menu-open="closeSessionTree()"
+            :collaboration-open-session-id="collaborationDialog?.sessionId"
+            :collaboration-summaries="page.sessionList.sessionNavigationSummaries"
+            :collaboration-status="collaborationStatus"
+            @open-collaboration="showCollaboration"
             @open-surface="openPaneSurface"
             @open-history-search="page.search.openCurrentSessionFind?.()"
             @preview-attachment="page.interactions.openAttachmentPreview"
@@ -1257,15 +1194,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :controller="page.aside.asidePaneController"
                     :navigate-session="navigateSession"
                     :open-browser-link="routeBrowserLink"
-                    :tree-supported="page.aside.asideSupported"
                     :collaboration-enabled="collaborationEnabled"
-                    :tree-open-session-id="openTreeSessionId"
-                    :tree-summaries="treeSummaries"
-                    :tree-status="treeStatus"
-                    @open-tree="
-                      (id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')
-                    "
-                    @session-menu-open="closeSessionTree()"
+                    :collaboration-open-session-id="collaborationDialog?.sessionId"
+                    :collaboration-summaries="page.sessionList.sessionNavigationSummaries"
+                    :collaboration-status="collaborationStatus"
+                    @open-collaboration="showCollaboration"
                     @preview-attachment="page.interactions.openAttachmentPreview"
                     @reload="page.aside.reloadAsideSession"
                   >
@@ -1420,45 +1353,17 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       />
     </template>
     <WorkspaceCollaborationDialog
-      v-if="treePopup?.collaboration"
-      :key="treePopup.sessionId"
-      :anchor="treePopup.sessionId"
-      :title="treePopup.title"
+      v-if="collaborationDialog"
+      :key="collaborationDialog.sessionId"
+      :anchor="collaborationDialog.sessionId"
+      :title="collaborationDialog.title"
       :snapshot="page.sessionList.sessionNavigationSnapshot"
-      :status="treeStatus"
-      :can-retry="!workspaceOffline && treeStatus === 'failed'"
+      :status="collaborationStatus"
+      :can-retry="!workspaceOffline && collaborationStatus === 'failed'"
       :read-message="page.sessionList.readCollaborationMessage"
-      @close="closeSessionTree()"
-      @open="openSessionFromTree"
+      @close="closeCollaboration()"
+      @open="openSessionFromCollaboration"
       @board="page.sessionList.setCollaborationBoard"
-      @retry="page.application.retryWorkspaceWatch"
-    />
-    <WorkspaceSessionTreePopover
-      v-else-if="treePopup"
-      :key="treePopup.sessionId"
-      :visible="!treePopup.closing"
-      :anchor="treePopup.anchor"
-      :placement="treePopup.placement"
-      :session-id="treePopup.sessionId"
-      :title="treePopup.title"
-      :tree="treePopupContent.tree"
-      :status="treePopupContent.status"
-      :can-retry="
-        !workspaceOffline &&
-        page.application.workspaceWatchTopicStatus.sessionNavigation === 'failed'
-      "
-      :main-session-id="
-        page.selection.draftSessionOpen ? undefined : page.selection.selectedSessionId
-      "
-      :aside-session-ids="page.aside.asideState?.sessions ?? []"
-      :active-aside-id="
-        page.aside.asideState?.active?.kind === 'session'
-          ? page.aside.asideState.active.sessionId
-          : undefined
-      "
-      @close="closeSessionTree"
-      @after-leave="finishSessionTreeLeave"
-      @open="openSessionFromTree"
       @retry="page.application.retryWorkspaceWatch"
     />
     <BrowserClearDialog
@@ -1692,10 +1597,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   }
 
   .workspace-grid {
-    grid-template-columns: min(242px, var(--mar-session-sidebar-width)) minmax(0, 1fr) var(
-        --aside-width,
-        0px
-      );
+    /* Budget from the grid before Aside is fitted, so opening it cannot resize the list. */
+    grid-template-columns:
+      min(var(--mar-session-sidebar-width), clamp(184px, 100% - var(--main-min-width), 242px))
+      minmax(0, 1fr) var(--aside-width, 0px);
   }
 }
 

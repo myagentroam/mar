@@ -16,6 +16,7 @@
       import { localePreferenceService } from '/packages/web-core/src/service/locale-preference-service.ts';
 
       const query = new URLSearchParams(location.search);
+      const usage = query.has('high-usage') ? 99.9 : 42;
       document.documentElement.dataset.theme = query.get('theme') ?? 'daylight';
       localePreferenceService().setLocale(query.get('locale') === 'zh-CN' ? 'zh-CN' : 'en-US');
       const selected = ref('model-0');
@@ -72,13 +73,13 @@
             [
               h(ComposerToolbar, {
                 draftSessionOpen: !query.has('existing-session'),
-                runner: 'mar-agent',
+                runner: query.has('fast') ? 'codex' : 'mar-agent',
                 runnerOptions: [
                   { value: 'mar-agent', label: 'MAR Agent' },
                   { value: 'codex', label: 'Codex' }
                 ],
                 runnerLoading: false,
-                runnerLabel: 'MAR Agent',
+                runnerLabel: query.has('fast') ? 'Codex' : 'MAR Agent',
                 modelEffortSelection: selection.value,
                 modelEffortLabel:
                   models.value.find((model) => model.id === selected.value)?.label ?? effort.value,
@@ -95,9 +96,9 @@
                 accessOptions,
                 configurationDisabled: false,
                 accessDisabled: false,
-                fastEnabled: false,
-                contextUsage: { percentage: 42 },
-                contextUsageLabel: '42% used',
+                fastEnabled: query.has('fast'),
+                contextUsage: { percentage: usage },
+                contextUsageLabel: `${usage}% used`,
                 canCompactContext: false,
                 mobileViewport: query.has('mobile'),
                 activeRun: query.has('running')

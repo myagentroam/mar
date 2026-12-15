@@ -30,6 +30,7 @@ const options = computed(
 <template>
   <div class="session-group-tabs">
     <MarSegmented
+      class="mar-workbench-control"
       :model-value="modelValue"
       :options="options"
       :label="translate('sessionGroups.label')"
@@ -44,6 +45,6 @@ const options = computed(
   display: flex;
   flex-shrink: 0;
   min-width: 0;
-  padding-block: 0.25rem;
+  margin-bottom: 7px;
 }
 </style>

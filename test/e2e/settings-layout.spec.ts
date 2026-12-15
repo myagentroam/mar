@@ -200,13 +200,14 @@ test('Browser link destinations keep their labels and save independently on mobi
 const sections = [
   { id: 'appearance', selector: '.full', title: 'h2' },
   { id: 'account', selector: '.full', title: 'h2' },
+  { id: 'api-keys', selector: '.user-api-keys', title: 'h2' },
   { id: 'usage', selector: '.usage-content', title: 'h2' },
   { id: 'custom-themes', selector: '.theme-settings', title: 'h2' },
   { id: 'notifications', selector: '.notification-settings', title: 'h1' },
   { id: 'quick-prompts', selector: '.quick-prompts-content', title: 'h2' },
   { id: 'personal-instructions', selector: '.personal-instructions', title: 'h2' },
   { id: 'browser', selector: '.browser-settings', title: 'h1' },
-  { id: 'git', selector: '.mar-management-page', title: 'h1' },
+  { id: 'git', selector: '.personal-git-settings', title: 'h2' },
   { id: 'registration', selector: '.full', title: 'h2' },
   { id: 'shortcuts', selector: '.full', title: 'h2' },
   { id: 'about', selector: '.about-settings', title: '.system-brand' }
@@ -324,11 +325,61 @@ for (const theme of ['daylight', 'dark']) {
             await expect(panel.getByRole('spinbutton')).toHaveValue('30');
             await expect(panel.getByRole('checkbox')).toHaveAccessibleDescription(/MAR Agent/);
           }
-          if (section.id === 'git') {
-            await expect(panel.locator('header .git-page-hint')).toBeVisible();
-            await expect(
-              panel.getByRole('cell', { name: 'Example Git', exact: true })
-            ).toBeVisible();
+          if (section.id === 'usage') {
+            await expect(panel.locator('.records')).toHaveAttribute('aria-busy', 'false');
+            await expect(panel.locator('.management-pagination')).toHaveCount(0);
+          }
+          if (['quick-prompts', 'api-keys', 'git'].includes(section.id)) {
+            const actions = panel.locator('.mar-settings-list-toolbar');
+            const refresh = actions.getByRole('button', { name: /^(刷新|Refresh)$/u });
+            const add = actions.getByRole('button').nth(1);
+            await expect(refresh).toHaveText(locale === 'zh-CN' ? '刷新' : 'Refresh');
+            await expect(refresh.locator('svg')).toBeVisible();
+            await expect(add).toHaveClass(/mar-ui-button--primary/u);
+            const left = (await refresh.boundingBox())!;
+            const right = (await add.boundingBox())!;
+            expect(left.x).toBeCloseTo((await title.boundingBox())!.x, 0);
+            expect(left.y).toBeCloseTo(right.y, 0);
+            expect(right.x - left.x - left.width).toBeCloseTo(8, 0);
+            await expect(panel.getByRole('listitem').first()).toBeVisible();
+            await expect(panel.getByRole('table')).toHaveCount(0);
+            await expect(panel.locator('.mar-ui-pagination')).toHaveCount(0);
+          }
+          if (section.id === 'git' || section.id === 'api-keys') {
+            const git = section.id === 'git';
+            const row = panel
+              .getByRole('listitem')
+              .filter({ hasText: git ? 'Example Git' : 'Release automation' });
+            await expect(row).toBeVisible();
+            if (git) {
+              await expect(panel.locator('header .mar-settings-page-summary')).toBeVisible();
+              await expect(row).toContainText('git@git.example.test');
+              await expect(row).toContainText('author@example.test');
+              const https = panel.getByRole('listitem').filter({ hasText: 'Infrastructure' });
+              await expect(https).toContainText('platform/infrastructure-deployment-tools.git');
+              await expect(https).toContainText(
+                locale === 'zh-CN' ? '保留原有身份' : 'Keep existing identity'
+              );
+            } else {
+              await expect(row).toContainText(
+                locale === 'zh-CN' ? '连接器管理' : 'Connector management'
+              );
+              const expired = panel.getByRole('listitem').filter({ hasText: 'Archive' });
+              await expect(expired).toContainText(locale === 'zh-CN' ? '已过期' : 'Expired');
+              await expect(expired.getByRole('button')).toHaveCount(0);
+            }
+            const itemName = git
+              ? row.getByRole('button', { name: 'Example Git', exact: true })
+              : row.getByText('Release automation', { exact: true });
+            expect((await itemName.boundingBox())!.x).toBeCloseTo(
+              (await title.boundingBox())!.x,
+              0
+            );
+            const actions = git
+              ? [/^(Edit|编辑)$/u, /^(Delete|删除)$/u]
+              : [/^(Rotate|轮换)$/u, /^(Revoke|撤销)$/u];
+            for (const name of actions)
+              await expect(row.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
           }
           if (section.id === 'custom-themes') {
             const editor = content.locator('.json-editor');
@@ -353,6 +404,56 @@ for (const theme of ['daylight', 'dark']) {
     });
   }
 }
+
+test('personal credential rows retain keyboard access to key ordering and Git details', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto(fixture.url + 'settings-layout.html?section=api-keys&locale=en-US');
+  const first = page.locator('.user-api-keys').getByRole('listitem').first();
+  await expect(first).toContainText('Release automation');
+  await page.getByRole('button', { name: 'Key name' }).press('Enter');
+  await expect(first).toContainText('Archive');
+  await page.getByRole('button', { name: /Key name/u }).press('Enter');
+  await expect(first).toContainText('Release automation');
+  await page.goto(fixture.url + 'settings-layout.html?section=git&locale=en-US');
+  await page.getByRole('button', { name: 'Example Git' }).press('Enter');
+  await expect(page.getByRole('dialog')).toContainText('git@git.example.test');
+});
+
+test('Account actions and instruction actions use one gap, including on narrow phones', async ({
+  page
+}) => {
+  for (const width of [320, 1365]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [section, selector] of [
+      ['account', '.account-actions'],
+      ['personal-instructions', '.instruction-actions']
+    ] as const) {
+      await page.goto(`${fixture.url}settings-layout.html?section=${section}&locale=en-US`);
+      const group = page.locator(selector);
+      await expect(group).toBeVisible();
+      const spacing = await group.evaluate((el) => {
+        const [a, b] = Array.from(el.querySelectorAll('button'), (button) =>
+          button.getBoundingClientRect()
+        );
+        return { actual: b!.left - a!.right, expected: parseFloat(getComputedStyle(el).columnGap) };
+      });
+      expect(spacing.actual).toBeCloseTo(spacing.expected, 0);
+    }
+  }
+});
+
+test('Both built-in themes leave room for the JSON editor on a short phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${fixture.url}settings-layout.html?section=custom-themes&locale=en-US`);
+  await expect(page.locator('.theme-choice')).toHaveCount(2);
+  for (const item of await page.locator('.theme-option').all()) {
+    await expect(item.locator('.theme-apply')).toBeInViewport();
+    expect(await item.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  await expect(page.locator('.json-editor textarea')).toBeInViewport({ ratio: 0.12 });
+});
 
 test('Settings navigation and theme editor respond to the available content width', async ({
   page
@@ -569,7 +670,9 @@ test.describe('Notification preferences on a touch device', () => {
 
   test('keeps the offline Push status and touch action readable', async ({ page }) => {
     await page.addInitScript(() => {
-      Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+      // Mobile WebKit may omit Notification entirely; the saved preference still needs an off switch.
+      if ('Notification' in window)
+        Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
       localStorage.setItem('mar.workbench.system-notifications.v1.settings-layout-fixture', 'true');
     });
     await page.goto(`${fixture.url}settings-layout.html?section=notifications&locale=en-US`);

@@ -2,3 +2,5 @@ dist/
 .e2e/
 node_modules/
 test/runs/
+vendor/quickjs/runtime/emscripten-module.mjs
+vendor/quickjs/runtime/ffi.mjs

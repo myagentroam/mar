@@ -861,7 +861,7 @@ test('Hosted conversation cards share visual hierarchy across themes and viewpor
   await expect(newChat).toBeVisible();
   await expect(newChat).not.toHaveClass(/\bmar-ui-button--primary\b/);
   await expect(newChat).toHaveCSS('border-top-width', '1px');
-  await expect(newChat).toHaveCSS('height', '26px');
+  await expect(newChat).toHaveCSS('height', '30px');
   await verifyConversationThemes(page, testInfo, 'hosted-desktop');
   const codeCopy = page.locator('.agent-markdown-code-copy').first();
   await codeCopy.click();
@@ -880,7 +880,7 @@ test('Hosted conversation cards share visual hierarchy across themes and viewpor
   await verifyConversationThemes(page, testInfo, 'hosted-mobile');
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(newChat).toBeVisible();
-  await expect(newChat).toHaveCSS('height', '26px');
+  await expect(newChat).toHaveCSS('height', '30px');
   await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'en-US'));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
@@ -1548,7 +1548,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
               Buffer.from('result').subarray(range.offset, range.offset + range.length)
             );
             await stream.endWrite();
-            for await (const _chunk of stream) throw new Error('Unexpected reverse DATA');
+            for await (const chunk of stream)
+              throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
           };
         }
         expect(kind).toBe('hosted-file-upload');
@@ -1705,7 +1706,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     (headerToggleBox?.x ?? 0) + (headerToggleBox?.width ?? 0)
   );
   expect(breadcrumbBox?.height).toBeLessThanOrEqual(24);
-  expect(historyHeaderBox?.height ?? Infinity).toBeLessThanOrEqual(48);
+  expect(historyHeaderBox!.height).toBeCloseTo(44, 1);
   expect(headerBox?.height).toBeCloseTo(
     await workbenchHeader.evaluate(() =>
       parseFloat(
@@ -1726,17 +1727,14 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     (historyHeaderBox?.height ?? 0) -
     ((historyTitleBox?.y ?? 0) + (historyTitleBox?.height ?? 0));
   expect(Math.abs(historyTitleTopSpace - historyTitleBottomSpace)).toBeLessThanOrEqual(1);
-  const historyTitleToSearchSpace =
-    (historySearchBox?.y ?? 0) - ((historyTitleBox?.y ?? 0) + (historyTitleBox?.height ?? 0));
-  expect(Math.abs(historyTitleTopSpace - historyTitleToSearchSpace)).toBeLessThanOrEqual(1);
+  expect(historySearchBox!.y - (historyHeaderBox!.y + historyHeaderBox!.height)).toBeCloseTo(6, 1);
   expect(historyCreateButtonBox!.y - (historySearchBox!.y + historySearchBox!.height)).toBeCloseTo(
     8,
     0
   );
-  expect((historyTitleBox?.x ?? 0) - (historyHeaderBox?.x ?? 0)).toBeCloseTo(20, 0);
+  expect((historyTitleBox?.x ?? 0) - (historyHeaderBox?.x ?? 0)).toBeCloseTo(12, 0);
   await expect(historyHeader).toHaveClass(/mar-sidebar-heading.*session-heading.*history-header/);
-  await expect(historyHeader).toHaveCSS('padding-top', '12px');
-  await expect(historyHeader).toHaveCSS('padding-bottom', '12px');
+  await expect(historyCreateButton).toHaveCSS('justify-content', 'center');
   await expect(page.locator('.history-controls')).toHaveCSS('padding-top', '0px');
   await expect(historyHeader).toHaveCSS('border-bottom-width', '0px');
   await expect(filesHeader).toHaveCSS('height', '44px');
@@ -2604,7 +2602,15 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     }
   ]);
   directoryConversations = [];
-  await page.route('**/api/resources', (route) => json(route, { nodes: [], workspaces: [] }));
+  await page.route(/\/api\/resources(?:\?.*)?$/u, (route) =>
+    json(route, {
+      nodes: [],
+      workspaces: [],
+      ...(new URL(route.request().url()).searchParams.has('page')
+        ? { page: 1, pageSize: 20, total: 0, hasMore: false }
+        : {})
+    })
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.mouse.move(389, 843);
   await expect(page.getByRole('alert')).toHaveCount(0);

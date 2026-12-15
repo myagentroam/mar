@@ -76,8 +76,7 @@ import {
 } from '../../util/mar-agent-reasoning-effort.js';
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
 import ConnectorManagement from './ConnectorManagement.vue';
-import MarAgentCompactSettings from './MarAgentCompactSettings.vue';
-import PromptCompletionSettings from './PromptCompletionSettings.vue';
+import ModelPreferenceForm from './ModelPreferenceForm.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
 
 type ProtocolChoice = ReturnType<typeof modelProtocolChoice>;
@@ -821,12 +820,13 @@ async function openEdit(model: ModelSummary, duplicate = false) {
 }
 
 async function save() {
-  if (saving.value) return;
+  const canSave = () => dialog.value && canManageModels.value && props.writable;
+  if (saving.value || !canSave()) return;
   const sequence = modelDialogSequence;
   saving.value = true;
   try {
     if (!(await formRef.value?.validate().catch(() => false))) return;
-    if (sequence !== modelDialogSequence || !dialog.value) return;
+    if (sequence !== modelDialogSequence || !canSave()) return;
     const result = await managedModels.saveModel({
       ...(editingId.value === undefined ? {} : { editingId: editingId.value }),
       ...(duplicatingId.value === undefined ? {} : { duplicatingId: duplicatingId.value }),
@@ -1829,14 +1829,16 @@ onBeforeUnmount(() => {
       >
         <template v-if="activeTab === 'compact'">
           <h3>{{ translate('promptCompletion.compact') }}</h3>
-          <MarAgentCompactSettings
+          <ModelPreferenceForm
+            kind="compact"
             :request="request"
             :writable="writable"
             :preferred-organization-id="compactPreferredOrganizationId"
           />
           <MarDivider />
           <h3>{{ translate('promptCompletion.title') }}</h3>
-          <PromptCompletionSettings
+          <ModelPreferenceForm
+            kind="prompt"
             :request="request"
             :writable="writable"
             :preferred-organization-id="compactPreferredOrganizationId"
@@ -1927,7 +1929,9 @@ onBeforeUnmount(() => {
     >
       <MarForm
         ref="formRef"
+        scroll-to-error
         :model="modelFormModel"
+        :disabled="saving || !writable"
         :rules="{ ...modelOwnershipRules, ...rules }"
         label-position="top"
       >
@@ -1935,7 +1939,7 @@ onBeforeUnmount(() => {
         <p v-if="duplicatingId" class="mar-form-hint">
           {{ translate('marAgentModels.duplicateHint') }}
         </p>
-        <div class="model-grid">
+        <div class="model-grid mar-ui-form-grid">
           <MarFormItem :label="translate('marAgentModels.name')" prop="name">
             <MarInput v-model="draft.name" />
           </MarFormItem>
@@ -2015,7 +2019,7 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.model')" prop="modelId">
           <MarInput v-model="draft.modelId" maxlength="256" />
         </MarFormItem>
-        <div class="model-grid">
+        <div class="model-grid mar-ui-form-grid">
           <MarFormItem :label="translate('marAgentModels.context')">
             <MarInputNumber
               v-model="draft.contextWindowTokens"
@@ -2124,12 +2128,12 @@ onBeforeUnmount(() => {
             }}</MarCheckbox>
             <MarCheckbox
               v-model="draft.hostedWebSearch"
-              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES'"
+              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES' ? true : undefined"
               >{{ translate('marAgentModels.webSearch') }}</MarCheckbox
             >
             <MarCheckbox
               v-model="draft.responsesPreviousResponseId"
-              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES'"
+              :disabled="draft.protocol === 'ANTHROPIC_MESSAGES' ? true : undefined"
               >{{ translate('marAgentModels.responsesContinuation') }}</MarCheckbox
             >
           </div>
@@ -2169,7 +2173,7 @@ onBeforeUnmount(() => {
       </MarForm>
       <template #footer>
         <MarButton @click="dialog = false">{{ translate('marAgentModels.cancel') }}</MarButton>
-        <MarButton type="primary" :loading="saving" @click="save">{{
+        <MarButton type="primary" :loading="saving" :disabled="!writable" @click="save">{{
           translate('marAgentModels.save')
         }}</MarButton>
       </template>
@@ -2291,6 +2295,7 @@ onBeforeUnmount(() => {
     >
       <MarForm
         ref="credentialFormRef"
+        scroll-to-error
         :model="{ ...credentialContext, ...credentialDraft }"
         :rules="{ ...credentialOwnershipRules, ...credentialRules }"
         label-position="top"
@@ -2756,6 +2761,7 @@ onBeforeUnmount(() => {
       </p>
       <MarForm
         ref="catalogFormRef"
+        scroll-to-error
         :model="catalogContext ?? {}"
         :rules="catalogOwnershipRules"
         label-position="top"
@@ -2887,9 +2893,8 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .model-grid {
-  display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  column-gap: 16px;
 }
 .dialog-summary {
   margin: 0 0 16px;

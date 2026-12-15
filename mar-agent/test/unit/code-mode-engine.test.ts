@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import {
+  applyCodeModeStateMutations,
+  codeModeSnapshot,
+  restoreCodeModeSnapshot
+} from '../../src/session/code-state.js';
+import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 import { parseCodeInput } from '../../src/tools/code-mode/source.js';
 import { createQuickJSEngine } from '../../src/tools/code-mode/quickjs-engine.js';
 import type { QuickJSEngine } from '../../src/tools/code-mode/quickjs-contract.js';
@@ -10,7 +16,7 @@ async function executeFull(
 ) {
   const engine = await createQuickJSEngine({
     coreModuleUrl: import.meta.resolve('quickjs-emscripten-core'),
-    variantModuleUrl: import.meta.resolve('@jitl/quickjs-wasmfile-release-sync')
+    variantModuleUrl: new URL('../../vendor/quickjs/runtime/index.mjs', import.meta.url).href
   });
   const output: string[] = [];
   const originalBytes: number[] = [];
@@ -26,23 +32,23 @@ async function executeFull(
         stackBytes: 262_144,
         timeoutMs: 100,
         outputBytes: 4096,
-        stateEntries: 128,
-        stateMutations: 128,
+        stateEntries: TOOL_EXECUTION_LIMITS.codeStateMaxEntries,
+        stateMutations: TOOL_EXECUTION_LIMITS.codeStateMaxMutations,
         stateKeyBytes: 256,
         stateValueBytes: 65_536,
-        stateTotalBytes: 1_048_576,
+        stateTotalBytes: TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes,
         sleepMs: 30_000
       },
       onToolCall: async (call) => ({ content: 'echo', data: call.arguments }),
       onObserve: (observation) => {
-        if (observation.type !== 'value' || observation.format === 'image') return;
+        if (observation.type !== 'value') return;
         output.push(observation.value);
         originalBytes.push(observation.originalBytes);
       },
       onYield: () => undefined,
       ...overrides
     });
-    return { output, originalBytes, stateMutations: result.stateMutations };
+    return { output, originalBytes, ...result };
   } finally {
     await engine.dispose();
   }
@@ -54,6 +60,56 @@ async function execute(
 ) {
   return (await executeFull(code, overrides)).output;
 }
+
+describe('QuickJS async iterator completion', () => {
+  it('awaits iterator cleanup on break and propagates a rejected return in QuickJS', async () => {
+    const output = await execute(
+      `
+      const order = [];
+      const values = {
+        [Symbol.asyncIterator]() { return this; },
+        async next() { return { value: 1, done: false }; },
+        async return() {
+          order.push('return');
+          await Promise.resolve();
+          order.push('cleanup');
+          throw Error('closed');
+        }
+      };
+      try { for await (const value of values) break; }
+      catch (error) { order.push(error.message); }
+      order.push('after');
+      observe.text(order.join(','));`
+    );
+    expect(output).toEqual(['return,cleanup,closed,after']);
+  });
+
+  it('finishes an async generator before leaving a loop and keeps it exhausted', async () => {
+    const output = await execute(`
+      const log = [];
+      async function* values() {
+        try { yield 1; yield 2; }
+        finally { await 0; log.push('finally'); }
+      }
+      const iterator = values();
+      for await (const value of iterator) { log.push(value); break; }
+      log.push('after', (await iterator.next()).done);
+      observe.text(log.join(','));`);
+    expect(output).toEqual(['1,finally,after,true']);
+  });
+
+  it('does not call return on natural exhaustion', async () => {
+    const output = await execute(`
+      const empty = {
+        [Symbol.asyncIterator]() { return this; },
+        async next() { return { done: true }; },
+        async return() { throw Error('unexpected close'); }
+      };
+      for await (const value of empty) throw Error('unexpected value');
+      observe.text('done');`);
+    expect(output).toEqual(['done']);
+  });
+});
 
 describe('Code Mode string expressions', () => {
   async function runCell(code: string) {
@@ -771,7 +827,7 @@ describe('restricted Code Mode engine', () => {
     expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
   });
 
-  it('lists an independent key snapshot without restoring stored functions', async () => {
+  it('lists an independent LRU key snapshot without restoring stored functions', async () => {
     const output = await execute(
       `
       const keys = state.keys();
@@ -785,7 +841,7 @@ describe('restricted Code Mode engine', () => {
     `,
       { state: [{ key: 'bad', kind: 'function', value: 'not valid source' }] }
     );
-    expect(output).toEqual(['[["bad"],["bad","a","b"]]', '["a","b"]']);
+    expect(output).toEqual(['[["bad"],["bad","b","a"]]', '["b","a"]']);
   });
 
   it('preserves embedded NULs in function keys and source across cells', async () => {
@@ -870,6 +926,128 @@ describe('restricted Code Mode engine', () => {
       '5'
     ]);
     expect(result.stateMutations).toHaveLength(3);
+  });
+
+  it('round-trips 128 keys and allows replacement or explicit deletion at capacity', async () => {
+    const first = await executeFull(`
+      for (let i = 0; i < 128; i++) state.set('k' + i, i);
+      try { state.set('k0', -1); } catch (e) { observe.text(e.message); }
+    `);
+    expect(first.output).toEqual([expect.stringMatching(/128 mutations/i)]);
+    const state = restoreCodeModeSnapshot(
+      codeModeSnapshot(applyCodeModeStateMutations([], first.stateMutations))
+    );
+    expect(state).toHaveLength(128);
+    const next = await executeFull(
+      `
+      state.get('k0');
+      state.set('k1', 123);
+      state.has('k2'); state.get('missing');
+      const keys = state.keys();
+      observe.text([keys[0], keys.slice(-2)]);
+      state.set('extra', 1);
+      observe.text([state.keys().length, state.has('k2'), state.keys().slice(0,3), state.get('k0')]);
+      state.delete('k127');
+      state.set('last', 2);
+    `,
+      { state }
+    );
+    expect(next.output).toEqual(['["k2",["k0","k1"]]', '[128,false,["k3","k4","k5"],0]']);
+    expect(next.stateMutations).toEqual([
+      { operation: 'set', key: 'k1', value: 123 },
+      { operation: 'set', key: 'extra', value: 1, evictedKey: 'k2' },
+      { operation: 'delete', key: 'k127' },
+      { operation: 'set', key: 'last', value: 2 }
+    ]);
+    expect(next.stateTouches).toEqual(['k1', 'extra', 'k0', 'last']);
+    const replaced = await executeFull(
+      `
+      for(let i=0;i<128;i++) state.set('new'+i, i);
+      observe.text([state.keys().length,state.has('k0'),state.has('new127')]);
+    `,
+      { state }
+    );
+    expect(replaced.stateMutations).toHaveLength(128);
+    expect(replaced.output).toEqual(['[128,false,true]']);
+    expect(applyCodeModeStateMutations(state, replaced.stateMutations)[0]?.key).toBe('new0');
+  });
+
+  it('evicts only after validation and releases the evicted function identity', async () => {
+    const state = Array.from({ length: 128 }, (_, i) => ({ key: 'k' + i, value: i }));
+    const result = await executeFull(
+      `
+      state.set('k0',()=>1);
+      const fn=state.get('k0');
+      try { state.set('bad', 'x'.repeat(65537)); } catch(e){ observe.text(e.code); }
+      observe.text([state.keys().length,state.has('k1')]);
+      for(let i=1;i<128;i++)state.get('k'+i);
+      state.set('new',0);
+      observe.text([fn(),state.has('k0')]);
+      state.set('k0',()=>2);
+      observe.text(state.get('k0')());
+    `,
+      { state }
+    );
+    expect(result.output).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '[128,true]', '[1,false]', '2']);
+    expect(result.stateTouches).toHaveLength(128);
+  });
+
+  it('rejects an oversized LRU replacement without evicting another key to make room', async () => {
+    const state = Array.from({ length: 128 }, (_, i) => ({
+      key: 'k' + i,
+      value: i > 0 && i <= 16 ? 'x'.repeat(65000) : ''
+    }));
+    state[127]!.value = 'x'.repeat(
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes - Buffer.byteLength(JSON.stringify(state))
+    );
+    const result = await executeFull(
+      `
+      try { state.set('xx', 'x'); } catch (e) { observe.text(e.code); }
+      observe.text([state.keys().length, state.keys()[0], state.has('xx')]);
+      state.set('xx', '');
+      observe.text([state.keys()[0], state.keys().at(-1)]);
+    `,
+      { state }
+    );
+    expect(result.output).toEqual([
+      'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+      '[128,"k0",false]',
+      '["k1","xx"]'
+    ]);
+    expect(result.stateMutations).toEqual([
+      { operation: 'set', key: 'xx', value: '', evictedKey: 'k0' }
+    ]);
+  });
+
+  it('charges exact UTF-8 snapshot bytes across replacement, rejection, deletion and re-insertion', async () => {
+    const entry = { key: 'α', value: '💡\n' };
+    const state = Array.from({ length: 16 }, (_, i) => ({
+      key: String(i),
+      value: 'x'.repeat(65000)
+    }));
+    const pad = { key: 'pad', value: '' };
+    state.push(pad);
+    pad.value = 'x'.repeat(
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes -
+        Buffer.byteLength(JSON.stringify([...state, entry]))
+    );
+    const result = await executeFull(
+      `
+      state.set('α', '💡\\n');
+      try { state.set('α', '💡\\n!'); } catch (e) { observe.text(e.code); }
+      observe.text(state.get('α'));
+      state.set('α', '');
+      state.set('α', '💡\\n');
+      state.delete('α');
+      state.set('β', '💡\\n');
+    `,
+      { state }
+    );
+    expect(result.output).toEqual(['MAR_AGENT_TOOL_OUTPUT_LIMIT', entry.value]);
+    const final = applyCodeModeStateMutations(state, result.stateMutations);
+    expect(Buffer.byteLength(JSON.stringify(final))).toBe(
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes
+    );
   });
 
   it('buffers bounded JSON state mutations and reads copies of the current values', async () => {

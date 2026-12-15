@@ -48,7 +48,91 @@ function loadTimelineHistory(): void {
     'older'
   );
 }
-if (timelineHistory && !renderingHistory) loadTimelineHistory();
+let sequence = 0;
+function appendLiveRows() {
+  const current = turns.value.at(-1)!;
+  const offset = current.items.length;
+  const additions = Array.from({ length: 500 }, (_, i) => ({
+    id: 'live-' + (offset + i),
+    kind: 'assistant_message',
+    status: 'COMPLETED',
+    payload: { text: 'Live message ' + (offset + i) }
+  }));
+  conversation.projection.mergeLiveSegments(
+    [{ ...current, items: [...current.items, ...additions] }],
+    ++sequence,
+    false
+  );
+}
+if (parameters.has('detail-history')) {
+  conversation.projection.restoreWindow(
+    [
+      {
+        id: 'mixed',
+        sessionId: selectedSessionId.value!,
+        runId: null,
+        status: 'SUCCEEDED',
+        items: [
+          {
+            id: 'changes',
+            kind: 'file_change',
+            status: 'COMPLETED',
+            payload: { changes: [{ path: 'src/main.ts', change: 'ADDED' }] }
+          },
+          { id: 'plan', kind: 'plan', status: 'COMPLETED', payload: { explanation: 'Plan body' } },
+          ...Array.from({ length: 500 }, (_, i) => ({
+            id: 'text-' + i,
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            payload: { text: 'Reply ' + i }
+          }))
+        ]
+      }
+    ],
+    null
+  );
+} else if (parameters.has('live-history')) {
+  conversation.projection.restoreWindow(
+    [
+      {
+        id: 'active',
+        sessionId: selectedSessionId.value!,
+        runId: 'running',
+        status: 'RUNNING',
+        items: []
+      }
+    ],
+    null
+  );
+  appendLiveRows();
+} else if (parameters.has('long-process')) {
+  conversation.projection.restoreWindow(
+    [
+      {
+        id: 'work',
+        sessionId: selectedSessionId.value!,
+        runId: null,
+        status: 'SUCCEEDED',
+        items: [
+          ...Array.from({ length: 500 }, (_, i) => ({
+            id: 'step-' + i,
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            processGroup: { id: 'large', ...(i === 0 ? { isStart: true } : {}) },
+            payload: { text: 'Work step ' + i }
+          })),
+          ...Array.from({ length: 150 }, (_, i) => ({
+            id: 'reply-' + i,
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            payload: { text: 'After work ' + i }
+          }))
+        ]
+      }
+    ],
+    null
+  );
+} else if (timelineHistory && !renderingHistory) loadTimelineHistory();
 const underflow = parameters.has('underflow');
 const historyHeight = ref(underflow ? 80 : 4000);
 const initialPending = ref(underflow);
@@ -334,6 +418,9 @@ onMounted(async () => {
       </button>
     </template>
     <button data-testid="restore-cache" @click="restore">Restore cached conversation</button>
+    <button v-if="parameters.has('live-history')" data-testid="append-live" @click="appendLiveRows">
+      Append live rows
+    </button>
     <button data-testid="finish-watch" @click="releaseWatch?.()">Finish Watch</button>
     <button data-testid="grow-content" @click="historyHeight += 240">Append content</button>
     <button data-testid="shrink-content" @click="historyHeight = 800">Collapse content</button>

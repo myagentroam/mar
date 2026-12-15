@@ -247,6 +247,125 @@ describe('Session writer state cache', () => {
     expect(historyReads()).toBeGreaterThan(0);
   });
 
+  it('coalesces read-only touches in memory across turns and checkpoints them on write or Compact', async () => {
+    const { home, store, id, release, owner } = await fixture();
+    const entries = Array.from({ length: 128 }, (_, i) => ({
+      operation: 'set',
+      key: 'k' + i,
+      value: i
+    }));
+    await store.commitCodeModeState(id, entries, execution);
+    const before = await store.readCodeModeStateSnapshot(id);
+    const count = (await store.read(id)).length;
+    for (let i = 0; i < 100; i++)
+      await store.commitCodeModeState(id, [], {
+        ...execution,
+        expectedSnapshot: before,
+        touches: ['k' + (i % 2)]
+      });
+    expect((await store.read(id)).length).toBe(count);
+    await release();
+    const next = await store.acquireSessionLease(id, owner);
+    releases.push(next);
+    const recent = await store.readCodeModeStateSnapshot(id);
+    expect(recent.recency?.slice(-2)).toEqual(['k0', 'k1']);
+    expect(recent.entries).toEqual(before.entries);
+    await store.commitCodeModeState(
+      id,
+      [{ operation: 'set', key: 'extra', value: 128, evictedKey: 'k2' }],
+      { ...execution, expectedSnapshot: before }
+    );
+    const after = await store.readCodeModeStateSnapshot(id);
+    expect(after.recency?.slice(-3)).toEqual(['k0', 'k1', 'extra']);
+    expect(after.entries.map((e) => e.key)).not.toContain('k2');
+    await store.commitCodeModeState(id, [], {
+      ...execution,
+      expectedSnapshot: before,
+      touches: ['k3']
+    });
+    expect(await store.readCodeModeStateSnapshot(id)).toEqual(after);
+    await next();
+    await store.close();
+    const second = await openStore(home);
+    const turn = await second.acquireSessionLease(id, owner);
+    releases.push(turn);
+    expect(await second.readCodeModeStateSnapshot(id)).toEqual(after);
+    await second.commitCodeModeState(id, [], { ...execution, touches: ['k3'] });
+    await turn();
+    await second.compact(id, { summary: 'Persist LRU' });
+    await second.close();
+    const last = await openStore(home);
+    expect((await last.readCodeModeStateSnapshot(id)).recency?.slice(-4)).toEqual([
+      'k0',
+      'k1',
+      'extra',
+      'k3'
+    ]);
+  });
+
+  it('keeps read hints across leases and the first indexed Compact of a legacy session', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.commitCodeModeState(
+      id,
+      [...set(1), { operation: 'set', key: 'other', value: 2 }],
+      execution
+    );
+    await store.append(id, { type: 'compact.completed', payload: { summary: 'Legacy' } });
+    await release();
+    await store.close();
+    const path = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    const index = JSON.parse(await actualFs.readFile(path, 'utf8'));
+    const meta = index.sessions.find((item: { id: string }) => item.id === id);
+    delete meta.stateFormat;
+    delete meta.resume;
+    await actualFs.writeFile(path, JSON.stringify(index));
+
+    const legacy = await openStore(home);
+    const end = await legacy.acquireSessionLease(id, {});
+    releases.push(end);
+    await legacy.commitCodeModeState(id, [], { ...execution, touches: ['value'] });
+    await legacy.append(id, { type: 'code.cell.completed', payload: { status: 'completed' } });
+    await end();
+    expect((await legacy.readCodeModeStateSnapshot(id)).recency).toEqual(['other', 'value']);
+    await legacy.compact(id, { summary: 'First indexed checkpoint' });
+    await legacy.close();
+    const reopened = await openStore(home);
+    expect((await reopened.readCodeModeStateSnapshot(id)).recency).toEqual(['other', 'value']);
+  });
+
+  it('discards read hints on rollback even if the last state record is unchanged', async () => {
+    const { store, id, release } = await fixture();
+    await store.append(id, { type: 'turn.user', payload: { prompt: 'first' }, ...execution });
+    await store.commitCodeModeState(
+      id,
+      [...set(1), { operation: 'set', key: 'other', value: 2 }],
+      execution
+    );
+    const initial = await store.readCodeModeStateSnapshot(id);
+    await store.append(id, { type: 'turn.user', payload: { prompt: 'second' }, turnId: 'second' });
+    await store.commitCodeModeState(id, [], { ...execution, turnId: 'second', touches: ['value'] });
+    await release();
+    expect((await store.readCodeModeStateSnapshot(id)).recency).toEqual(['other', 'value']);
+    await store.rollbackSession(id, { boundaryTurnId: 'turn' });
+    expect(await store.readCodeModeStateSnapshot(id)).toEqual(initial);
+  });
+
+  it('drops unflushed read hints on cold reopen without losing durable values or order', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.commitCodeModeState(
+      id,
+      [...set(1), { operation: 'set', key: 'other', value: 2 }],
+      execution
+    );
+    const initial = await store.readCodeModeStateSnapshot(id);
+    await store.commitCodeModeState(id, [], { ...execution, touches: ['value'] });
+    expect((await store.readCodeModeStateSnapshot(id)).recency).toEqual(['other', 'value']);
+    await release();
+    await store.close();
+    const second = await openStore(home);
+    expect(await second.readCodeModeStateSnapshot(id)).toEqual(initial);
+  });
+
   it('checks actual state rather than the number of Compacts during a cell', async () => {
     const { store, id } = await fixture();
     const before = await store.readCodeModeStateSnapshot(id);
@@ -473,7 +592,9 @@ describe('Session writer state cache', () => {
       };
       return handle;
     });
-    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 15 }, helper]);
+    const snapshot = await reopened.readCodeModeStateSnapshot(id);
+    expect(snapshot.entries).toEqual([{ key: 'value', value: 15 }, helper]);
+    expect(snapshot.recency).toEqual(['helper', 'value']);
     expect(await bytesRead.promise).toBeLessThan(4096);
     expect(historyReadPaths().map((path) => path.split(/[\\/]/).at(-1))).toEqual([
       'events-000002.jsonl'

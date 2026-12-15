@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import '../../styles/region-retry-action.css';
 import './git-inline-loading.css';
-import './file-explorer-utility.css';
 import './inspector-row.css';
 import '@myagentroam/mar-ui/region-status.css';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -9,7 +8,7 @@ import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed, nextTick, ref } from 'vue';
-import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import FileTypeIcon from './FileTypeIcon.vue';
 import { translate } from '../../service/locale-preference-service.js';
@@ -93,14 +92,15 @@ defineExpose({
         <MarInput
           ref="contentSearchInput"
           v-model="contentQuery"
+          prefix-icon="search"
           :aria-label="translate('generated.workspaceInspector.searchFileContents')"
           maxlength="256"
           :placeholder="translate('generated.workspaceInspector.searchFileContents')"
-          :prefix-icon="marIcon('search')"
+          class="mar-quick-filter"
         />
         <button
           v-tooltip="translate('generated.workspaceInspector.runContentSearch')"
-          class="content-search-button file-explorer-utility-button mar-icon-button mar-icon-action"
+          class="content-search-button file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
           :disabled="contentSearchLoading"
           :aria-label="translate('generated.workspaceInspector.runContentSearch')"
           :aria-busy="buttonLoading || undefined"

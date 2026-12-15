@@ -6,6 +6,8 @@ import { startViteFixture } from './support/vite-fixture.js';
 
 const consoleRoot = resolve(import.meta.dirname, '../../mar-web-console');
 const webRequire = createRequire(resolve(consoleRoot, 'package.json'));
+// All reads belong to the route fixtures, not the Console's offline worker.
+test.use({ serviceWorkers: 'block' });
 let consoleUrl: string;
 let closeConsole: () => Promise<void>;
 
@@ -15,6 +17,14 @@ test.beforeAll(async () => {
     createServer({
       root: consoleRoot,
       cacheDir,
+      plugins: [
+        {
+          name: 'isolated-console-fixture',
+          configResolved(config: import('vite').ResolvedConfig) {
+            config.server.proxy = {};
+          }
+        }
+      ],
       server: { host: '127.0.0.1', port: 0, watch: null },
       logLevel: 'error'
     })

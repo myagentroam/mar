@@ -1,4 +1,11 @@
 import { posix } from 'node:path';
+import {
+  backgroundReport,
+  createStateAnalysis,
+  heredocReport,
+  recordCellOutcome,
+  sourceFacts
+} from './session-code-analysis.mjs';
 
 const CELL_TOOLS = new Set(['code_exec', 'code_exec_wait']);
 
@@ -8,6 +15,7 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
   const cells = new Map();
   const handles = new Map();
   const processes = new Map();
+  const state = createStateAnalysis();
   const partials = new Map();
   const attempts = [];
   const pendingAttempts = new Map();
@@ -30,6 +38,22 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
   function observe(record, selected) {
     const p = object(record.payload);
     if (selected) lastSelectedSequence = record.sequence;
+    state.observe(record.type, p, selected);
+    if (
+      record.type === 'model.context' &&
+      p.role === 'tool_call' &&
+      p.name === 'code_exec' &&
+      typeof p.callId === 'string'
+    ) {
+      const current = cell(p.callId);
+      current.source = sourceFacts(p.arguments) ?? current.source;
+    }
+    if (record.type === 'code.cell.completed' && typeof p.callId === 'string') {
+      const current = cell(p.callId);
+      current.selected ||= selected;
+      if (typeof p.cellId === 'string') handles.set(p.cellId, p.callId);
+      recordCellOutcome(current, record.sequence, p);
+    }
     if (record.type === 'compact.completed')
       compactBoundary = p.boundarySequence ?? record.sequence;
     const attemptKey = JSON.stringify([record.executionId, p.purpose]);
@@ -72,6 +96,11 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
       if (record.type === 'tool.started') {
         c.startSequence ??= record.sequence;
         c.startSelected ||= selected;
+        if (p.toolName === 'code_exec') cell(p.callId).source ??= sourceFacts(p.input);
+        if (p.toolName === 'exec' && typeof p.input?.command === 'string')
+          c.multiline = /[\r\n]/u.test(p.input.command.trim());
+        if (p.toolName === 'exec_wait' && typeof p.input?.processId === 'string')
+          c.processId = p.input.processId;
         if (p.toolName === 'read')
           c.readPaths = array(object(p.input).reads).flatMap((read) =>
             typeof read?.path === 'string' ? [pathKey(read.path)] : []
@@ -94,6 +123,10 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
           (p.toolName === 'exec' || p.toolName === 'exec_wait')
         ) {
           const data = object(p.data);
+          if (typeof data.processId === 'string') {
+            c.processId = data.processId;
+            c.processStatus = data.status;
+          }
           if (typeof data.processId === 'string' && Number.isInteger(data.exitCode) && selected) {
             processes.set(data.processId, {
               sequence: record.sequence,
@@ -109,11 +142,12 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
         const id =
           p.toolName === 'code_exec'
             ? p.callId
-            : handles.get(data.cellId ?? object(p.input).cellId);
+            : (c.cellCallId ?? handles.get(data.cellId ?? object(p.input).cellId));
         if (id) {
           c.cellCallId = id;
           cell(id).selected ||= selected;
           if (typeof data.cellId === 'string') handles.set(data.cellId, id);
+          if (record.type !== 'tool.started') recordCellOutcome(cell(id), record.sequence, data, c);
         }
       }
       if (
@@ -147,12 +181,29 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
         });
       }
     }
-    if (record.type === 'model.context' && p.role === 'tool' && Array.isArray(p.observations)) {
+    if (record.type === 'model.context' && p.role === 'tool') {
       const outer = calls.get(p.callId);
       const id = outer?.cellCallId;
       if (!id) return;
       const current = cell(id);
       current.selected ||= selected;
+      if (
+        typeof p.content === 'string' &&
+        !current.failure?.code &&
+        current.outcome?.status !== 'completed'
+      ) {
+        let reply;
+        try {
+          reply = JSON.parse(p.content);
+        } catch {
+          /* Not all tool errors have a cell envelope. */
+        }
+        if (typeof reply?.cellId === 'string') {
+          handles.set(reply.cellId, id);
+          recordCellOutcome(current, record.sequence, reply, outer);
+        }
+      }
+      if (!Array.isArray(p.observations)) return;
       for (const entry of Array.isArray(p.calls) ? p.calls : []) {
         const nested = call(entry?.callId, entry?.toolName);
         if (!nested) continue;
@@ -218,6 +269,16 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
     const selectedCellIds = new Set(selectedCells.map((c) => c.callId));
     const nested = visibleCalls.filter((c) => selectedCellIds.has(c.parentCallId));
     const terminal = (c) => (c.terminal?.sequence <= lastSelectedSequence ? c.terminal : undefined);
+    const outcome = (c) =>
+      c.outcome?.sequence <= lastSelectedSequence ? c.outcome.status : 'unknown';
+    const failedCells = selectedCells
+      .filter((c) => outcome(c) === 'failed')
+      .map((c) => ({
+        callId: c.callId,
+        sequence: c.outcome.sequence,
+        ...(c.failure?.reportSequence <= lastSelectedSequence ? c.failure : {})
+      }))
+      .sort((a, b) => a.sequence - b.sequence);
     const status = (c) =>
       terminal(c)?.status ??
       c.ledger?.findLast((entry) => entry.sequence <= lastSelectedSequence)?.status;
@@ -255,6 +316,10 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
     return {
       codeMode: {
         cellCount: selectedCells.length,
+        terminalStatus: counts(selectedCells.map(outcome)),
+        heredoc: heredocReport(selectedCells, nested),
+        state: state.stats,
+        backgroundProcesses: backgroundReport(visibleCalls, terminal),
         nestedCallCount: nested.length,
         callsPerCell: counts(sizes),
         singleToolCellCount: sizes.filter((size) => size === 1).length,
@@ -282,6 +347,8 @@ export function createSessionToolAnalysis({ exampleLimit = 100 } = {}) {
         )
       },
       failures: {
+        failedCellCount: failedCells.length,
+        cellFailures: examples(failedCells),
         failedToolCallCount: failed.length,
         correlatedCellFailureCount: correlated.length,
         distinctToolFailureCount: failed.length - correlated.length,

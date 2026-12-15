@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-15
 ---
 
 <a id="messages-and-composer"></a>
@@ -23,6 +23,7 @@ This page covers **Work**. Regular messages queue during a task. In [Chat](hoste
 - Type `/` to see commands supported by the current Agent and skills already loaded in the Workspace. Click a command, or press Enter while the menu cursor is on its match, to run it. Unknown `/xxx` input is sent as a regular message; unsupported commands are not shown. Commands that accept arguments can take them after the command, such as `/goal <objective>`.
 - A selected skill appears as a tag above the message body; it is not sent immediately. When you send, selected skills are supplied as resource inputs in selection order and are not shown in the message. Select a tag's close button to remove it. With an empty body and the caret at the start, Backspace removes skills from last to first.
 - Create phrases in **Settings → Quick Prompts**, then type `#` to search. Suggestions follow the Settings list order, with case-insensitive alphabetical order for ties. Filtering ranks exact matches before prefixes, then substring matches. The first result is selected by default; press Enter on desktop to insert it. Selecting a suggestion replaces only the matching `#phrase`; it does not send the message or clear the rest of the draft or its attachments.
+- While a quick prompt is saving, you can’t edit its phrase or text. Closing the dialog doesn’t cancel the save. When you can edit the entry again, check the text in the list. If you’re unsure what was saved, refresh the list before making more changes.
 
 ## Resume a draft or continue a history session
 

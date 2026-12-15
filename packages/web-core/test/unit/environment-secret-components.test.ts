@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSSRApp, defineComponent, h, ref } from 'vue';
+import { createSSRApp, defineComponent, h, reactive, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import SecretPage from '../../src/view/settings/SecretManagementPage.vue?unit-render';
 import Details from '../../src/view/settings/NodeDetailsDialogs.vue?unit-render';
@@ -15,6 +15,7 @@ import {
 import { i18n } from '../../src/service/locale-preference-service.js';
 import { commonMessages } from '../../src/i18n/messages.js';
 import { AuthenticationContextChangedError } from '../../src/service/workbench-http-service.js';
+import { MarMessageBox } from '../../src/service/message-box-service.js';
 
 const originalLocale = i18n.global.locale.value;
 beforeEach(() => vi.stubGlobal('HTMLElement', class {}));
@@ -115,6 +116,110 @@ describe('Public environment secret management', () => {
       view.unmount();
     }
   });
+
+  it('reserves a single secret validation and drops it when write access is lost and restored', async () => {
+    vi.stubGlobal('window', {
+      location: { search: '', href: 'http://fixture/console' },
+      history: { replaceState: vi.fn() },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+    });
+    const pending = Promise.withResolvers<boolean>();
+    const validate = vi.fn(() => pending.promise);
+    const request = vi.fn().mockResolvedValue({ secrets: [] });
+    const props = reactive({
+      request,
+      scopes: ['NODE'],
+      nodeId: 'node',
+      writable: true,
+      active: true
+    });
+    const view = renderComponent(SecretManager, props, {}, { validate });
+    try {
+      await flushComponent();
+      await trigger(
+        view.findAll('MarButton').find((node) => node.props.type === 'primary')!,
+        'onClick'
+      );
+      const save = view
+        .findAll('MarButton')
+        .filter((node) => node.props.type === 'primary')
+        .at(-1)!;
+      const first = trigger(save, 'onClick');
+      const duplicate = trigger(save, 'onClick');
+      await flushComponent();
+      props.writable = false;
+      await flushComponent();
+      props.writable = true;
+      await flushComponent();
+      pending.resolve(true);
+      await Promise.all([first, duplicate]);
+      expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+      expect(validate).toHaveBeenCalledOnce();
+      expect(view.findAll('MarForm')[0]?.props.disabled).toBe(false);
+    } finally {
+      pending.resolve(false);
+      view.unmount();
+    }
+  });
+
+  it.each(['switch', 'freeze', 'close', 'unmount'])(
+    'invalidates a pending secret deletion on %s',
+    async (change) => {
+      vi.stubGlobal('window', {
+        location: { search: '', href: 'http://fixture/console' },
+        history: { replaceState: vi.fn() },
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+      });
+      const answer = Promise.withResolvers<'confirm'>();
+      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockReturnValue(answer.promise);
+      const row = {
+        id: 'target',
+        name: 'FIXTURE_KEY',
+        scope: 'WORKSPACE',
+        nodeId: 'node',
+        workspaceId: 'one'
+      };
+      const request = vi.fn().mockResolvedValue({ secrets: [row] });
+      const props = reactive({
+        request,
+        scopes: ['WORKSPACE'],
+        active: true,
+        writable: true,
+        nodeId: 'node',
+        workspaceId: 'one'
+      });
+      const view = renderComponent(SecretManager, props);
+      let mounted = true;
+      try {
+        await flushComponent();
+        const remove = view
+          .findAll('MarButton')
+          .find(
+            (node) =>
+              textContent(node).trim() ===
+              i18n.global.t('generated.environmentSecretManager.delete')
+          )!;
+        const pending = trigger(remove, 'onClick');
+        await flushComponent();
+        expect(confirm).toHaveBeenCalledOnce();
+        if (change === 'switch') props.workspaceId = 'two';
+        if (change === 'freeze') props.writable = false;
+        if (change === 'close') props.active = false;
+        if (change === 'unmount') {
+          view.unmount();
+          mounted = false;
+        }
+        await flushComponent();
+        answer.resolve('confirm');
+        await pending;
+        expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
+        expect(confirm.mock.lastCall?.[2]?.signal?.aborted).toBe(true);
+      } finally {
+        answer.resolve('confirm');
+        if (mounted) view.unmount();
+      }
+    }
+  );
 
   it('reads a secret only on reveal and discards a response from a closed detail', async () => {
     vi.stubGlobal('window', {
@@ -225,34 +330,39 @@ describe('Public environment secret management', () => {
         matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
       });
       const workspaceId = ref('workspace/one');
-      const request = vi.fn(async () => ({
-        secrets: [
-          {
-            id: 'node-secret',
-            scope: 'NODE',
-            nodeId: 'node/id',
-            workspaceId: null,
-            name: 'WRONG_NODE',
-            value: 'node-only'
-          },
-          {
-            id: 'other-workspace',
-            scope: 'WORKSPACE',
-            nodeId: 'node/id',
-            workspaceId: 'workspace/other',
-            name: 'WRONG_WORKSPACE',
-            value: 'other-only'
-          },
-          {
-            id: 'target',
-            scope: 'WORKSPACE',
-            nodeId: 'node/id',
-            workspaceId: workspaceId.value,
-            name: 'TARGET_WORKSPACE',
-            value: workspaceId.value
-          }
-        ]
-      }));
+      const overridesPath = () =>
+        `/api/connectors/nodes/node%2Fid/workspaces/${encodeURIComponent(workspaceId.value)}/overrides`;
+      const request = vi.fn(async (path: string, _init?: RequestInit) => {
+        if (path === overridesPath()) return { overrides: [] };
+        return {
+          secrets: [
+            {
+              id: 'node-secret',
+              scope: 'NODE',
+              nodeId: 'node/id',
+              workspaceId: null,
+              name: 'WRONG_NODE',
+              value: 'node-only'
+            },
+            {
+              id: 'other-workspace',
+              scope: 'WORKSPACE',
+              nodeId: 'node/id',
+              workspaceId: 'workspace/other',
+              name: 'WRONG_WORKSPACE',
+              value: 'other-only'
+            },
+            {
+              id: 'target',
+              scope: 'WORKSPACE',
+              nodeId: 'node/id',
+              workspaceId: workspaceId.value,
+              name: 'TARGET_WORKSPACE',
+              value: workspaceId.value
+            }
+          ]
+        };
+      });
       const view = renderComponent(
         defineComponent({
           setup: () => () =>
@@ -271,7 +381,7 @@ describe('Public environment secret management', () => {
       try {
         await flushComponent();
         if (manageable !== true) {
-          expect(request).not.toHaveBeenCalled();
+          expect(request.mock.calls.map(([path]) => path)).toEqual([overridesPath()]);
           expect(textContent(view.root)).not.toContain('TARGET_WORKSPACE');
           return;
         }
@@ -328,7 +438,13 @@ describe('Public environment secret management', () => {
     const validate = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
     const view = renderComponent(
       SecretManager,
-      { request, scopes: ['PERSONAL'], writable: true, formContext: { fixtureOwner: 27 } },
+      {
+        request,
+        scopes: ['PERSONAL'],
+        writable: true,
+        active: true,
+        formContext: { fixtureOwner: 27 }
+      },
       {
         'create-fields': () => h('p', 'Host owner fields')
       },

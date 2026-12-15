@@ -8,6 +8,7 @@ export interface SessionStateBaseline {
   readonly todo: TodoSnapshot;
   /** Validated lazily by Code Mode, independently of Todo and Extension reads. */
   readonly code?: unknown;
+  readonly codeRecency?: unknown;
   readonly extensions: readonly Record<string, unknown>[];
 }
 
@@ -64,6 +65,7 @@ export function stateBaselineFromCheckpoint(
     version: 1,
     todo: { revision, items },
     code: baseline.code,
+    codeRecency: baseline.codeRecency,
     extensions: baseline.extensions
   };
 }

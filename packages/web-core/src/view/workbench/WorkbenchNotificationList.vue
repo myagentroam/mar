@@ -198,7 +198,7 @@ async function retrySnapshot(): Promise<void> {
         v-if="
           showSnapshotStatus || (visibleNotifications.length === 0 && transferTasks.length === 0)
         "
-        class="workbench-notification-empty"
+        class="workbench-notification-empty mar-activity-empty"
       >
         <MarButton
           v-if="showSnapshotStatus && (retrying || service.snapshotState.value === 'failed')"
@@ -218,9 +218,9 @@ async function retrySnapshot(): Promise<void> {
         >
           <MarBusyIndicator class="mar-read-loading-indicator" />
         </span>
-        <template v-else>{{
-          translate('generated.workbenchNotificationCenter.noNotifications')
-        }}</template>
+        <template v-else>
+          {{ translate('generated.workbenchNotificationCenter.noNotifications') }}
+        </template>
       </div>
       <template v-for="group in notificationGroups" :key="group.kind">
         <section
@@ -295,7 +295,7 @@ async function retrySnapshot(): Promise<void> {
               @click="emit('openNotification', notification)"
             >
               <span class="workbench-notification-title">
-                <strong>{{
+                <strong class="mar-activity-title">{{
                   notification.kind === 'web-update'
                     ? translate('webUpdate.title')
                     : notification.title
@@ -315,7 +315,7 @@ async function retrySnapshot(): Promise<void> {
                   })
                 }}
               </small>
-              <small class="workbench-notification-message">{{
+              <small class="workbench-notification-message mar-activity-summary">{{
                 notification.kind === 'web-update'
                   ? translate('webUpdate.message', { value0: notification.version })
                   : notification.message
@@ -427,9 +427,9 @@ async function retrySnapshot(): Promise<void> {
 .workbench-notification-list > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5rem;
-  align-items: center;
-  padding: 0.32rem 0.65rem;
+  gap: 0.125rem 0.5rem;
+  align-items: start;
+  padding: 0.5rem 0.65rem;
   font-size: var(--mar-font-size-meta);
 }
 .workbench-notification-upload + .workbench-notification-upload,
@@ -453,20 +453,15 @@ async function retrySnapshot(): Promise<void> {
   white-space: nowrap;
 }
 .workbench-notification-upload small,
-.workbench-notification-list small {
+.workbench-notification-list small:not(.mar-activity-summary) {
   color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
 }
 .workbench-notification-upload .workbench-upload-status-active {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.workbench-notification-list > li > button:first-child strong {
-  font-size: var(--mar-font-size-meta);
-  font-weight: 400;
-  line-height: 1.35;
-}
 .workbench-notification-list > li > button:first-child small {
-  font-size: var(--mar-font-size-meta);
   line-height: 1.5;
   white-space: pre-wrap;
 }
@@ -484,7 +479,7 @@ async function retrySnapshot(): Promise<void> {
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.2rem;
+  gap: 0.125rem;
   padding: 0;
   text-align: left;
 }
@@ -520,11 +515,6 @@ async function retrySnapshot(): Promise<void> {
   justify-self: start;
   font-size: var(--mar-font-size-meta);
 }
-.workbench-notification-list time {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  font-variant-numeric: tabular-nums;
-}
 .workbench-notification-content .workbench-notification-delete {
   --mar-ui-action-icon-size: 14px;
   display: grid;
@@ -532,11 +522,7 @@ async function retrySnapshot(): Promise<void> {
   min-height: 24px;
   place-items: center;
 }
-.workbench-notification-empty {
-  margin: 0;
-  padding: 1.2rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  text-align: center;
+.workbench-notification-list .workbench-notification-delete {
+  margin-block-start: -3px;
 }
 </style>

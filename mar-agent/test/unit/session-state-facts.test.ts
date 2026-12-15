@@ -43,15 +43,59 @@ describe('Session state facts', () => {
     ]);
     const expected = [{ key: 'key', value: { nested: [1, 2] } }];
     expect(applyCodeModeStateMutations([], mutations)).toEqual(expected);
-    expect(restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }])).toEqual(
-      expected
-    );
+    expect(
+      restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }]).entries
+    ).toEqual(expected);
     expect(() =>
       restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations: null } }])
     ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' }));
     expect(() =>
       parseCodeModeStateMutations([{ operation: 'set', key: '', value: true }])
     ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' }));
+  });
+
+  it('rejects a missing eviction even if a later deletion hides the overflow', () => {
+    const entries = Array.from({ length: CODE_STATE_LIMITS.codeStateMaxEntries }, (_, i) => ({
+      key: String(i),
+      value: i
+    }));
+    const mutations = [
+      { operation: 'set', key: 'extra', value: 1 },
+      { operation: 'delete', key: '0' }
+    ];
+    expect(() =>
+      restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }], { entries })
+    ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' }));
+  });
+
+  it('rejects an over-budget eviction even if a later deletion brings the batch under budget', () => {
+    const entries = Array.from({ length: 128 }, (_, i) => ({
+      key: String(i),
+      value: i > 0 && i <= 16 ? 'x'.repeat(65000) : ''
+    }));
+    const mutations = [
+      { operation: 'set', key: 'extra', value: 'x'.repeat(65000), evictedKey: '0' },
+      { operation: 'delete', key: '1' }
+    ];
+    expect(() =>
+      restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }], { entries })
+    ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' }));
+  });
+
+  it('rejects invalid eviction targets and corrupt recency permutations', () => {
+    const set = { operation: 'set', key: 'one', value: 1 };
+    const mutations = [set, { ...set, key: 'two' }];
+    for (const payload of [
+      { mutations: [set, { ...set, key: 'two', evictedKey: 'one' }] },
+      { mutations: [{ ...set, evictedKey: 'one' }] },
+      { mutations, recency: [0, 0] },
+      { mutations, recency: [1] },
+      { mutations, recency: [2, 0] },
+      { mutations, snapshot: [{ ...set, evictedKey: 'other' }] }
+    ])
+      expect(() => restoreCodeModeState([{ type: 'code.state.updated', payload }])).toThrowError(
+        expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' })
+      );
   });
 
   it('rejects malformed function markers in code-state history', () => {

@@ -381,9 +381,14 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   border: 0;
   border-radius: 0;
   background: var(--mar-bg-panel);
-  font-size: 0.78rem;
-  line-height: 1.65;
+  font-family: var(--mar-font-mono, monospace);
+  font-size: 0.8125rem;
+  line-height: 1.6;
   white-space: pre;
+  word-break: normal;
+}
+.unified-diff-content pre > code {
+  font: inherit;
   word-break: normal;
 }
 .unified-diff-content pre.unified-history-diff {
@@ -401,6 +406,7 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 }
 .unified-history-diff code > span {
   display: block;
+  padding-inline: 0.75rem;
 }
 .unified-history-diff code > .is-added {
   background: var(--mar-color-success-bg);
@@ -410,7 +416,11 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   background: var(--mar-color-danger-bg);
   color: var(--mar-color-diff-del-text) !important;
 }
-.unified-history-diff code > .is-hunk,
+.unified-history-diff code > .is-hunk {
+  background: var(--mar-fill-muted);
+  color: var(--mar-text-secondary);
+  font-weight: 500;
+}
 .unified-history-diff code > .is-meta {
   color: var(--mar-text-secondary);
 }
@@ -448,8 +458,6 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   border-radius: 0;
   box-shadow: none;
   padding: 0.55rem 5.5rem 0.55rem 0;
-  font-size: 0.76rem;
-  line-height: 1.65;
 }
 .diff-minimap {
   position: absolute;
@@ -460,9 +468,9 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   box-sizing: border-box;
   width: 5.5rem;
   overflow: hidden;
-  border-left: 1px solid var(--mar-border-medium);
-  background: color-mix(in srgb, var(--mar-fill-subtle) 92%, transparent);
-  padding: 0.55rem 0.45rem;
+  border-left: 1px solid var(--mar-border-subtle);
+  background: var(--mar-fill-subtle);
+  padding: 0.5rem 0.25rem;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -486,7 +494,7 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   min-width: 0;
   overflow: hidden;
   color: var(--mar-text-primary, inherit);
-  opacity: 0.42;
+  opacity: 0.65;
   white-space: pre;
 }
 .diff-minimap-row.is-added {
@@ -512,10 +520,13 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   position: absolute;
   right: 0;
   left: 0;
-  border: 1px solid var(--mar-text-secondary);
+  border-block: 1px solid var(--mar-border-medium);
   background: color-mix(in srgb, var(--mar-text-secondary) 48%, transparent);
-  box-shadow: 0 0 0 1px var(--mar-border-medium);
+  opacity: 0.45;
   pointer-events: none;
+}
+.diff-minimap:is(:hover, .is-dragging) .diff-minimap-viewport {
+  opacity: 0.8;
 }
 .unified-diff-code code {
   display: block;
@@ -523,8 +534,8 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 }
 .unified-diff-line {
   display: grid;
-  grid-template-columns: 3.5rem 1.2rem minmax(0, 1fr);
-  min-height: 1.65em;
+  grid-template-columns: 5.5ch 2.5ch minmax(0, 1fr);
+  min-height: 1.6em;
   scroll-margin-block: 8rem;
 }
 .unified-diff-line-number,
@@ -534,15 +545,18 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   text-align: right;
 }
 .unified-diff-line-number {
-  padding-right: 0.8rem;
+  padding-inline-end: 0.5ch;
+  font-variant-numeric: tabular-nums;
 }
 .unified-diff-line-prefix {
-  padding-right: 0.35rem;
+  text-align: center;
+  color: inherit;
+  font-weight: 600;
 }
 .unified-diff-line-content {
   min-width: 0;
   border-left: 1px solid var(--mar-border-subtle);
-  padding: 0 1rem;
+  padding-inline: 1.25ch;
 }
 
 .diff-code-navigation-target {
@@ -567,10 +581,14 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   color: var(--mar-color-diff-add-text);
 }
 .unified-diff-line.is-active {
-  box-shadow:
-    inset 3px 0 var(--mar-text-muted),
-    inset 0 1px var(--mar-text-muted),
-    inset 0 -1px var(--mar-text-muted);
+  box-shadow: inset 3px 0 var(--mar-text-primary);
+}
+.unified-diff-line:is(.is-added, .is-deleted) .unified-diff-line-prefix {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.unified-diff-line.is-active .unified-diff-line-number {
+  color: var(--mar-text-primary);
+  font-weight: 600;
 }
 .unified-diff-empty {
   display: block;
@@ -582,15 +600,15 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
     --diff-content-inset: 0px;
   }
   .unified-diff-content pre.unified-diff-code {
-    padding-right: 4rem;
+    padding-right: 3rem;
     touch-action: pan-x pan-y;
-    font-size: calc(0.76rem * var(--mar-preview-zoom, 1));
+    font-size: calc(0.8125rem * var(--mar-preview-zoom, 1));
   }
   .unified-diff-content pre:is(.unified-diff-code, .unified-history-diff) {
     padding-block-end: calc(0.55rem + var(--file-preview-action-clearance, 0px));
   }
   .diff-minimap {
-    width: 4rem;
+    width: 3rem;
   }
 }
 </style>

@@ -63,6 +63,7 @@ import {
 
 export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
   readonly name = 'mar-agent' as const;
+  static readonly beforeTurnPrefix = 'before:';
   #contextCatalog: Promise<AgentSessionCatalog> | undefined;
   override prepareMessageInput(input: string, collaborationMode: 'default' | 'plan'): string {
     const prepared = super.prepareMessageInput(input, collaborationMode);
@@ -397,7 +398,9 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       'session.rename',
       'session.remove',
       'session.pin',
-      ...(session.externalSessionId === null ? [] : ['session.rewind', 'session.rollback'])
+      ...(session.externalSessionId === null
+        ? []
+        : ['session.rewind', 'session.rewind.running', 'session.rollback'])
     ];
     return {
       activity,
@@ -509,8 +512,13 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
     if (session.externalSessionId === null) throw new Error('SESSION_REWIND_UNAVAILABLE');
     const catalog = await openAgentSessionCatalog({ homeDirectory: this.homeDirectory });
     try {
-      return (await catalog.fork(session.externalSessionId, { boundaryTurnId: boundary, title }))
-        .id;
+      const target = boundary?.startsWith(MarAgentRunner.beforeTurnPrefix)
+        ? {
+            boundaryTurnId: boundary.slice(MarAgentRunner.beforeTurnPrefix.length),
+            beforeTurn: true
+          }
+        : { boundaryTurnId: boundary };
+      return (await catalog.fork(session.externalSessionId, { ...target, title })).id;
     } catch (error) {
       if (error instanceof AgentError) throw new Error(error.code, { cause: error });
       throw error;

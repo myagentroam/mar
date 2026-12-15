@@ -57,8 +57,19 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       let bridgeFailure;
       const deferreds = new Set();
       const unconsumedToolCalls = new Set();
+      const closingStreams = new Set();
       const sleepTimers = new Set();
       const state = new Map(input.state.map((entry) => [entry.key, entry]));
+      // Enumeration and eviction share one LRU order. Only the final touch of each live key
+      // crosses the worker boundary, even for a cell that reads in a tight loop.
+      const recency = new Set(input.stateRecency ?? state.keys());
+      const touches = new Set();
+      const touch = (key) => {
+        recency.delete(key);
+        recency.add(key);
+        touches.delete(key);
+        touches.add(key);
+      };
       const stateMutations = [];
       let outputBytes = 0;
       let textCalls = 0;
@@ -83,6 +94,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
                 );
         } finally {
           deferreds.delete(deferred);
+          closingStreams.delete(deferred);
           if (deferred.alive) deferred.dispose();
           notify();
         }
@@ -256,34 +268,97 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           };
         return { value };
       };
-      const validateState = () => {
-        if (state.size > input.limits.stateEntries)
-          return guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
-        const entries = [...state.values()];
-        if (Buffer.byteLength(JSON.stringify(entries)) > input.limits.stateTotalBytes)
-          return guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
-      };
+      const mutationLimit = () =>
+        guestError(
+          'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+          `Code Mode allows ${input.limits.stateMutations} mutations per cell. Split the writes across cells.`
+        );
+      // Match the persisted JSON array exactly. Count the initial snapshot only on the first
+      // write, then charge just the changed entry and its separating comma.
+      const encodedBytes = (value) => Buffer.byteLength(JSON.stringify(value));
+      let stateBytes;
 
+      // Buffer bounded Host frames outside the VM and materialize only the requested item.
+      // Final results/errors still use the original Promise and provenance checks.
+      const createStream = (operation, deferred) => {
+        const queue = [];
+        let waiting;
+        let ended = false;
+        const deliver = (item) => {
+          const next = waiting;
+          waiting = undefined;
+          settle(next, () => {
+            if (!item) return next.resolve(vm.undefined);
+            const handle = parse(item);
+            try {
+              next.resolve(handle);
+            } finally {
+              handle.dispose();
+            }
+          });
+        };
+        const stream = {
+          get ended() {
+            return ended;
+          },
+          push(data) {
+            if (ended) return;
+            const item = { type: 'data', data };
+            if (waiting) deliver(item);
+            else queue.push(item);
+          },
+          end() {
+            ended = true;
+            if (waiting) deliver();
+          }
+        };
+        method(operation, 'pull', () => {
+          if (queue.length) return parse(queue.shift());
+          if (ended) return vm.undefined;
+          waiting = vm.newPromise();
+          deferreds.add(waiting);
+          return waiting.handle;
+        });
+        method(operation, 'close', () => {
+          queue.length = 0;
+          if (!ended) {
+            // AsyncIteratorClose awaits detachment, not the producer. Join it at cell
+            // completion so the next statement can still unblock the physical call.
+            closingStreams.add(deferred);
+            stream.close?.();
+          }
+          stream.end();
+          return vm.undefined;
+        });
+        return stream;
+      };
       const tools = vm.newObject();
       const parameterlessTools = new Set(input.parameterlessTools);
       let toolCallSequence = 0;
       for (const name of input.tools) {
-        method(tools, name, (args = vm.undefined) => {
+        method(tools, name, (streaming, args = vm.undefined) => {
           const parsed =
             vm.typeof(args) === 'undefined' && parameterlessTools.has(name)
               ? { value: {} }
               : jsonValue(args, true);
           if (parsed.error) return parsed;
+          const operation = vm.newObject();
           const operationId = ++toolCallSequence;
           unconsumedToolCalls.add(operationId);
           const deferred = vm.newPromise();
+          const stream = vm.eq(streaming, vm.true) ? createStream(operation, deferred) : undefined;
           deferreds.add(deferred);
           void Promise.resolve()
             .then(() =>
-              input.onToolCall({ name, arguments: parsed.value, callId: String(operationId) })
+              input.onToolCall(
+                { name, arguments: parsed.value, callId: String(operationId) },
+                // return() may have detached the iterator before this microtask ran.
+                stream?.ended ? undefined : stream
+              )
             )
             .then(
               (output) => {
+                stream?.end();
                 settle(deferred, () =>
                   runGuest(() => {
                     const handle = parse(output);
@@ -303,6 +378,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
                 );
               },
               (error) => {
+                stream?.end();
                 settle(deferred, () =>
                   runGuest(() => {
                     const handle = vm.newError({
@@ -333,7 +409,6 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
                 );
               }
             );
-          const operation = vm.newObject();
           const id = vm.newNumber(operationId);
           vm.setProp(operation, 'id', id);
           vm.setProp(operation, 'promise', deferred.handle);
@@ -477,20 +552,31 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           )
         };
       };
+      const removeEntry = (key) => {
+        forgetFunction(key);
+        state.delete(key);
+        recency.delete(key);
+        touches.delete(key);
+      };
       const stateObject = vm.newObject();
-      method(stateObject, 'keys', () => parse([...state.keys()]));
+      method(stateObject, 'keys', () => parse([...recency]));
       method(stateObject, 'get', (keyHandle) => {
         const parsed = key(keyHandle);
         if (parsed.error) return parsed;
         const entry = state.get(parsed.value);
         if (!entry) return vm.undefined;
-        if (entry.kind !== 'function') return parse(entry.value);
+        if (entry.kind !== 'function') {
+          const value = parse(entry.value);
+          touch(entry.key);
+          return value;
+        }
         let fn = functions.get(entry.key);
         if (!fn) {
           fn = restoreFunction(entry);
           if (fn.error) return fn;
           functions.set(entry.key, fn);
         }
+        touch(entry.key);
         return fn.dup();
       });
       method(stateObject, 'has', (keyHandle) => {
@@ -511,37 +597,49 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           if (parsedValue.error) return parsedValue;
           entry = { key: parsedKey.value, value: parsedValue.value };
         }
-        if (Buffer.byteLength(JSON.stringify(entry.value)) > input.limits.stateValueBytes)
+        if (encodedBytes(entry.value) > input.limits.stateValueBytes)
           return { error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State value is too large.') };
-        if (stateMutations.length >= input.limits.stateMutations)
-          return { error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.') };
+        if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
+        const previous = state.get(entry.key);
+        // Plan the eviction first: a rejected value must not displace anything.
+        const victim =
+          !previous && state.size === input.limits.stateEntries
+            ? state.get(recency.values().next().value)
+            : undefined;
+        stateBytes ??= encodedBytes([...state.values()]);
+        let nextBytes = stateBytes + encodedBytes(entry);
+        if (previous) nextBytes -= encodedBytes(previous);
+        else if (victim) nextBytes -= encodedBytes(victim);
+        else if (state.size) nextBytes++;
+        if (nextBytes > input.limits.stateTotalBytes)
+          return {
+            error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.')
+          };
         const restored =
           entry.kind === 'function' ? restoreFunction(entry, valueHandle) : undefined;
         if (restored?.error) return restored;
-        const previous = state.get(entry.key);
+        if (victim) removeEntry(victim.key);
         state.set(entry.key, entry);
-        const invalid = validateState();
-        if (invalid) {
-          restored?.dispose();
-          if (previous) state.set(entry.key, previous);
-          else state.delete(entry.key);
-          return { error: invalid };
-        }
+        touch(entry.key);
+        stateBytes = nextBytes;
         forgetFunction(entry.key);
         if (restored) functions.set(entry.key, restored);
-        stateMutations.push({ operation: 'set', ...entry });
+        stateMutations.push({
+          operation: 'set',
+          ...entry,
+          ...(victim ? { evictedKey: victim.key } : {})
+        });
         return vm.undefined;
       });
       method(stateObject, 'delete', (keyHandle) => {
         const parsed = key(keyHandle);
         if (parsed.error) return parsed;
-        if (!state.has(parsed.value)) return vm.false;
-        if (stateMutations.length >= input.limits.stateMutations)
-          return {
-            error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many state mutations.')
-          };
-        forgetFunction(parsed.value);
-        state.delete(parsed.value);
+        const previous = state.get(parsed.value);
+        if (!previous) return vm.false;
+        if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
+        if (stateBytes !== undefined)
+          stateBytes -= encodedBytes(previous) + (state.size > 1 ? 1 : 0);
+        removeEntry(parsed.value);
         stateMutations.push({ operation: 'delete', key: parsed.value });
         return vm.true;
       });
@@ -575,32 +673,71 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       vm.setProp(vm.global, 'cell', cell);
       cell.dispose();
 
-      const lock = evalGuest(`
+      const lock = evalGuest(`(() => {
         const rawTools = globalThis.tools;
         const consumeToolCall = globalThis.__consumeToolCall;
-        const wrappedTools = Object.fromEntries(Object.keys(rawTools).map(name => [name, (...args) => {
-          const operation = rawTools[name](...args);
-          const consume = () => consumeToolCall(operation.id);
-          return Object.freeze({
-            then(onFulfilled, onRejected) {
-              consume();
-              return operation.promise.then(onFulfilled, onRejected);
-            },
-            catch(onRejected) {
-              consume();
-              return operation.promise.catch(onRejected);
-            },
-            finally(onFinally) {
-              consume();
-              return operation.promise.finally(onFinally);
-            }
-          });
-        }]));
+        const wrappedTools = Object.fromEntries(Object.keys(rawTools).map(name => {
+          const invoke = (...args) => {
+            const operation = rawTools[name](false, ...args);
+            const consume = () => consumeToolCall(operation.id);
+            return Object.freeze({
+              then(onFulfilled, onRejected) {
+                consume();
+                return operation.promise.then(onFulfilled, onRejected);
+              },
+              catch(onRejected) {
+                consume();
+                return operation.promise.catch(onRejected);
+              },
+              finally(onFinally) {
+                consume();
+                return operation.promise.finally(onFinally);
+              }
+            });
+          };
+          invoke.stream = (...args) => {
+            let operation, closed = false, tail;
+            // Serialize simultaneous pulls and answer every post-terminal next() with done.
+            const close = () => {
+              if (closed) return;
+              closed = true;
+              if (!operation) return;
+              operation.close();
+              consumeToolCall(operation.id);
+            };
+            const step = async () => {
+              if (closed) return {done: true};
+              operation ??= rawTools[name](true, ...args);
+              const item = await operation.pull();
+              if (closed) return {done: true};
+              if (item) return {done: false, value: item};
+              close();
+              return {done: false, value: {type: 'result', result: await operation.promise}};
+            };
+            return {
+              [Symbol.asyncIterator]() { return this; },
+              next() {
+                const next = tail ? tail.then(step) : step();
+                tail = next.then(() => {}, close);
+                return next;
+              },
+              async return() {
+                // Only detach here. The cell, not the loop, owns the physical call.
+                close();
+                return {done: true};
+              }
+            };
+          };
+          return [name, Object.freeze(invoke)];
+        }));
+        const unavailable = () => { throw Object.assign(new Error('The requested nested tool is unavailable.'),
+          { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' }); };
+        unavailable.stream = unavailable;
+        Object.freeze(unavailable);
         globalThis.tools = new Proxy(wrappedTools, { get(target, name) {
           if (name === 'then') return undefined;
           if (!Object.prototype.hasOwnProperty.call(target, name))
-            return () => { throw Object.assign(new Error('The requested nested tool is unavailable.'),
-              { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' }); };
+            return unavailable;
           return target[name];
         }});
         for (const name of ['tools', 'observe', 'state', 'cell']) {
@@ -615,7 +752,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         delete globalThis.__text;
         delete globalThis.__snapshot;
         delete globalThis.__consumeToolCall;
-      `);
+      })()`);
       if (lock.error) fail(lock.error);
       lock.value.dispose();
 
@@ -636,6 +773,16 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           if (promiseState.type === 'rejected') fail(promiseState.error);
           if (promiseState.type === 'fulfilled') {
             promiseState.value.dispose();
+            if (
+              closingStreams.size &&
+              closingStreams.size === deferreds.size &&
+              !unconsumedToolCalls.size
+            ) {
+              await new Promise((resolve) => {
+                wake = resolve;
+              });
+              continue;
+            }
             if (deferreds.size)
               throw diagnostic(
                 'MAR_AGENT_CODE_INCOMPLETE',
@@ -646,7 +793,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
                 'MAR_AGENT_CODE_INCOMPLETE',
                 'Tool calls must be awaited; completed tool operations are not rolled back.'
               );
-            return { stateMutations };
+            return { stateMutations, stateTouches: [...touches] };
           }
           if (runtime.hasPendingJob()) continue;
           if (!deferreds.size)

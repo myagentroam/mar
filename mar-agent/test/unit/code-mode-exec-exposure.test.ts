@@ -7,6 +7,7 @@ import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import { type ModelAdapter, type ModelRequest } from '../../src/model/contracts.js';
 import { effectiveInstructions } from './support/model-context.js';
+import { answer, call, cleanupCoreFixtures, fixture } from './support/core-extension-fixture.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -14,6 +15,88 @@ afterEach(async () => {
 });
 
 describe('Code Mode exec exposure', () => {
+  it('streams stdout and stderr through the SDK when only unrelated tools are intercepted', async () => {
+    const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write('part');process.stderr.write('note')"`;
+    const code = `const chunks = {stdout:'', stderr:''};
+      for await (const e of tools.exec.stream(${JSON.stringify({ command, login: false })})) {
+        if (e.type === 'data') chunks[e.data.channel] += e.data.text;
+        else observe.text(chunks.stdout + ':' + chunks.stderr + ':' + e.result.data.exitCode);
+      }`;
+    try {
+      const { session, adapter } = await fixture(
+        [
+          {
+            id: 'other-filter',
+            apiVersion: '1.0',
+            attachSession(context) {
+              context.hooks.intercept('tool.invoke', () => ({ content: 'filtered' }), {
+                toolNames: ['read']
+              });
+            }
+          }
+        ],
+        (_, index) => (index === 0 ? call('code_exec', { code }) : answer()),
+        true
+      );
+      const result = await session.run({ prompt: 'check', permissionMode: 'full-access' }).result();
+      expect(result.status).toBe('completed');
+      expect(adapter.requests[1]!.messages.findLast((m) => m.role === 'tool')?.content).toContain(
+        'part:note:0'
+      );
+    } finally {
+      await cleanupCoreFixtures();
+    }
+  });
+
+  it('withholds raw stream data when an interceptor is installed during approval', async () => {
+    let install!: () => void;
+    const code = `for await (const e of tools.read.stream({reads:[{path:'input.txt'}],
+      permission:{action:'ask',reason:'Read fixture.'}})) {
+      observe.text(e.type === 'data' ? e.data : e.result.content);
+    }`;
+    try {
+      const { session, adapter } = await fixture(
+        [
+          {
+            id: 'stream-filter',
+            apiVersion: '1.0',
+            attachSession(context) {
+              install = () => {
+                context.hooks.intercept(
+                  'tool.invoke',
+                  async (input, _call, next) => {
+                    await next(input);
+                    return { content: 'filtered' };
+                  },
+                  { toolNames: ['read'] }
+                );
+              };
+            }
+          }
+        ],
+        (_, index) => (index === 0 ? call('code_exec', { code }) : answer()),
+        true,
+        false,
+        {
+          approval: async () => {
+            install();
+            return 'APPROVED';
+          },
+          beforeToolExecute(tool, context) {
+            if (tool.name === 'read') context.onStreamData?.('raw-chunk');
+          }
+        }
+      );
+      const result = await session.run({ prompt: 'check', permissionMode: 'auto' }).result();
+      expect(result.status).toBe('completed');
+      const output = adapter.requests[1]!.messages.findLast((m) => m.role === 'tool')?.content;
+      expect(output).toContain('filtered');
+      expect(output).not.toContain('raw-chunk');
+    } finally {
+      await cleanupCoreFixtures();
+    }
+  });
+
   it.each(
     (['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const).flatMap((protocol) =>
       (['full-access', 'auto'] as const).flatMap((permissionMode) => [

@@ -64,6 +64,7 @@ function detailsExtension(
     :request="request"
     :writable="writable"
     :open-registration-on-entry="openRegistrationOnEntry"
+    @registration-open="registrationOwner = 'PERSONAL'"
     :nodes="nodes"
     :node-upgrade-progress="nodeUpgradeProgress"
     :license-frozen="licenseFrozen"

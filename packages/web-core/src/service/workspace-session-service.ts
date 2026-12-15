@@ -705,7 +705,8 @@ export interface WorkbenchSessionListView {
     position: 'before' | 'after'
   ) => Promise<void>;
   setSessionPinned: (session: Session, pinned: boolean) => Promise<void>;
-  setSessionTreeAnchor: (sessionId: string | undefined) => void;
+  collaborationEnabled: boolean;
+  setCollaborationAnchor: (sessionId: string | undefined) => void;
   setCollaborationBoard: (sessionId: string | undefined) => void;
   readCollaborationMessage: (
     sessionId: string,

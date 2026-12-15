@@ -6,7 +6,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture('test/e2e/support/workbench-mobile-drawer.html');
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -352,10 +352,13 @@ for (const theme of ['daylight', 'midnight']) {
       const iconBounds = (await help.locator('svg').boundingBox())!;
       expect(iconBounds.width).toBe(16);
       expect(iconBounds.height).toBe(16);
-      await expect(help).toHaveCSS('width', '24px');
-      await expect(help).toHaveCSS('height', '24px');
+      await expect(help).toHaveCSS('width', '30px');
+      await expect(help).toHaveCSS('height', '30px');
+      await expect(help).toHaveCSS('border-radius', '8px');
       const bounds = (await help.boundingBox())!;
       expect(bounds.width).toBe(bounds.height);
+      expect(iconBounds.x + iconBounds.width / 2).toBe(bounds.x + bounds.width / 2);
+      expect(iconBounds.y + iconBounds.height / 2).toBe(bounds.y + bounds.height / 2);
       expect(width - bounds.x - bounds.width).toBe(16);
       await help.screenshot({ path: testInfo.outputPath(`help-density-${width}.png`) });
       for (const custom of [false, true]) {
@@ -394,6 +397,10 @@ for (const theme of ['daylight', 'midnight']) {
           await control.hover();
           await expect(control).toHaveCSS('color', colors.hover);
           await expect(control).toHaveCSS('background-color', hoverBackground);
+          if (control === help) {
+            await expect(help).toHaveCSS('border-radius', '8px');
+            await expect(help.boundingBox()).resolves.toEqual(bounds);
+          }
           await control.focus();
           await page.keyboard.press('Tab');
           await page.keyboard.press('Shift+Tab');
@@ -762,6 +769,34 @@ test('Mobile menu history coalesces rapid reopening and preserves the selected r
   await settings.click();
   await expect(panel).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => history.state?.__marTemporaryLayer)).toBeUndefined();
+});
+
+test('Reload at a fixed time keeps the previous mobile menu entry separate from the new one', async ({
+  page
+}) => {
+  await page.clock.setFixedTime(new Date('2026-01-01T00:00:00Z'));
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html`);
+  const activity = page.getByRole('button', { name: 'Sessions & notifications', exact: true });
+  const panel = page.locator('.workspace-tree.mobile-open');
+  const marker = () => page.evaluate(() => history.state?.__marTemporaryLayer);
+  await activity.click();
+  await expect(panel).toBeVisible();
+  await expect.poll(marker).toBeTruthy();
+  const previous = await marker();
+
+  await page.reload();
+  await expect(activity).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  expect(await marker()).toBe(previous);
+  await activity.click();
+  await expect(panel).toBeVisible();
+  // Check ownership before Back: a reused ID used to hang the page on popstate.
+  await expect.poll(marker).not.toBe(previous);
+  expect(await marker()).toBeTruthy();
+  await page.goBack();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(marker).toBe(previous);
 });
 
 test('Forward does not revive a menu and reopening owns a new temporary entry', async ({

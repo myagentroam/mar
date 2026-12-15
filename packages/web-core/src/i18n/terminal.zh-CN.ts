@@ -23,8 +23,6 @@ export const terminalZhCN = {
       closeResultUnknown: '终端关闭结果未知，终端可能已经关闭。{value0}',
       releaseResultsUnknown:
         '{value0} 个终端的释放结果未能全部确认，部分终端可能仍在运行。{value1}',
-      terminalProfile: '终端配置',
-      terminalProfile2: '终端配置',
       collapseTerminal: '收起终端',
       expandTerminal: '展开终端',
       collapseTerminal2: '收起终端',

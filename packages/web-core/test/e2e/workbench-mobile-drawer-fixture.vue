@@ -107,13 +107,16 @@ const service = createWorkbenchNotificationService(ref('fixture-user'), {
         ...(priorityNotification
           ? [{ ...priorityNotification, read: notificationsRead || priorityNotificationRead }]
           : []),
-        ...Array.from({ length: notificationCount }, (_, index) => ({
-          ...notification,
-          id: `notification-${index}`,
-          read: notificationsRead
-        }))
+        ...Array.from(
+          { length: params.has('empty-activity') ? 0 : notificationCount },
+          (_, index) => ({
+            ...notification,
+            id: `notification-${index}`,
+            read: notificationsRead
+          })
+        )
       ],
-      recentRuns: Array.from({ length: 30 }, (_, index) => ({
+      recentRuns: Array.from({ length: params.has('empty-activity') ? 0 : 30 }, (_, index) => ({
         nodeId: 'node',
         runId: `run-${index}`,
         workspaceId: 'workspace',

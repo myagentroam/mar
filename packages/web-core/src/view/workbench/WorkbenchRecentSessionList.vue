@@ -75,7 +75,7 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
     class="recent-sessions-panel"
     :aria-label="translate('workbenchNotificationCenter.recentSessions')"
   >
-    <div v-if="runs.length === 0" class="recent-sessions-empty">
+    <div v-if="runs.length === 0" class="recent-sessions-empty mar-activity-empty">
       <MarButton
         v-if="retrying || snapshotState === 'failed'"
         link
@@ -109,7 +109,7 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
           @click="emit('openRecentRun', run)"
         >
           <span class="recent-session-heading">
-            <span class="recent-session-title">{{
+            <span class="recent-session-title mar-activity-title">{{
               translate('workbenchNotificationCenter.recentRunTitle', {
                 value0: run.workspaceName ?? run.workspaceId,
                 value1: run.sessionTitle
@@ -125,7 +125,9 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
           <MarTag class="mar-activity-tag" :type="runStatusType(run)">{{
             translate(runStatusKey(run))
           }}</MarTag>
-          <small v-tooltip="run.userMessage">{{ run.userMessage }}</small>
+          <small class="mar-activity-summary" v-tooltip="run.userMessage">{{
+            run.userMessage
+          }}</small>
           <time :datetime="new Date(recentRunTimeReference(run)).toISOString()">{{
             runTime(run)
           }}</time>
@@ -143,11 +145,7 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   overflow: hidden;
 }
 .recent-sessions-empty {
-  margin: 0;
-  padding: 1.2rem;
-  color: var(--mar-text-secondary);
-  text-align: center;
-  font-size: var(--mar-font-size-meta);
+  overflow: auto;
 }
 .recent-sessions-list {
   min-height: 0;
@@ -166,7 +164,7 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.12rem 0.6rem;
-  padding: 0.32rem 0.65rem;
+  padding: 0.5rem 0.65rem;
   border: 0;
   background: transparent;
   color: var(--mar-text-primary);
@@ -191,15 +189,9 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.recent-session-title {
-  font-weight: 400;
-  line-height: 1.35;
-}
 .recent-sessions-list small {
   grid-column: 1 / -1;
   grid-row: 2;
-  color: var(--mar-text-secondary);
-  font-size: inherit;
 }
 .recent-sessions-list .mar-ui-tag {
   grid-column: 2;
@@ -213,6 +205,5 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   max-width: 100%;
   justify-self: start;
   align-self: center;
-  color: var(--mar-text-secondary);
 }
 </style>

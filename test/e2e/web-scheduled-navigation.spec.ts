@@ -38,8 +38,7 @@ const cardFixtures = (
       ? {
           offline: true,
           enabled: true,
-          nextRunAt: Date.parse('2026-11-26T10:15:42+08:00'),
-          syncedAt: Date.parse('2026-11-26T08:12:36+08:00')
+          nextRunAt: Date.parse('2026-11-26T10:15:42+08:00')
         }
       : {
           objectivePreview,
@@ -109,14 +108,11 @@ for (const theme of ['daylight', 'dark']) {
         '2026-11-26T01:30:00.000Z'
       );
       await expect(cards.first().locator('time')).toHaveText('2026-11-26 09:30');
-      const [titleSize, clockSize] = await cards
-        .first()
-        .getByRole('button', { name: cardFixtures[0]!.name, exact: true })
-        .or(cards.first().locator('time'))
-        .evaluateAll((elements) =>
-          elements.map((element) => parseFloat(getComputedStyle(element).fontSize))
-        );
-      expect(clockSize).toBeLessThanOrEqual(titleSize!);
+      const title = cards.first().getByRole('button', { name: cardFixtures[0]!.name, exact: true });
+      const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
+      const titleSize = await title.evaluate(fontSize);
+      const clockSize = await cards.first().locator('time').evaluate(fontSize);
+      expect(clockSize).toBeLessThanOrEqual(titleSize);
       await expect(cards.first().getByText('已启用')).toHaveAttribute('data-type', 'success');
       await expect(cards.nth(2).getByText('已暂停')).toHaveAttribute('data-type', 'info');
       await expect(cards.nth(2).locator('time')).toHaveCount(0);
@@ -132,20 +128,21 @@ for (const theme of ['daylight', 'dark']) {
         'datetime',
         '2026-11-26T02:15:42.000Z'
       );
-      await expect(offlineCard.getByText('2026-11-26 08:12:36', { exact: true })).toBeVisible();
+      await expect(offlineCard.getByRole('button', { name: '执行记录' })).toBeEnabled();
 
       async function expectColumns(columns: number): Promise<void> {
-        await expect
-          .poll(() =>
-            cards.evaluateAll((elements) => {
-              const boxes = elements.map((element) => element.getBoundingClientRect());
-              return boxes.filter((box) => box.top === boxes[0]!.top).length;
-            })
-          )
-          .toBe(columns);
-        const widths = await cards.evaluateAll((elements) =>
-          elements.map((element) => element.getBoundingClientRect().width)
-        );
+        // Read one layout snapshot at the list root; Firefox crashes on evaluateAll here.
+        const measure = () =>
+          grid.evaluate((list) => {
+            const boxes = Array.from(list.children, (item) => item.getBoundingClientRect());
+            return {
+              columns: boxes.filter((box) => box.top === boxes[0]!.top).length,
+              widths: boxes.map((box) => box.width)
+            };
+          });
+        await expect.poll(async () => (await measure()).columns).toBe(columns);
+        const { widths } = await measure();
+        expect(widths).toHaveLength(cardFixtures.length);
         expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
         expect(await grid.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
           Math.ceil((await grid.boundingBox())!.width)
@@ -221,10 +218,13 @@ for (const [width, theme, locale] of [
         hasMore: false
       })
     );
+    const proposalName = 'a'.repeat(160);
     await page.route(`**/api/automations/${card.id}?**`, (route) =>
       json(route, {
         mine: true,
-        proposals: [],
+        proposals: [
+          { id: 'proposal-1', baseRevision: 1, name: proposalName, objective: null, triggers: null }
+        ],
         task: {
           ...card,
           objective: 'Saved objective',
@@ -259,6 +259,11 @@ for (const [width, theme, locale] of [
     await expect(page.getByText(/^(等待 Webhook|Waiting for Webhook)$/u)).toBeVisible();
     await page.getByRole('button', { name: card.name, exact: true }).click();
     const dialog = page.getByRole('dialog');
+    const proposal = dialog.getByText(proposalName, { exact: true });
+    await proposal.scrollIntoViewIfNeeded();
+    await expect(proposal).toBeInViewport({ ratio: 1 });
+    const body = dialog.locator('.mar-ui-dialog__body');
+    expect(await body.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await dialog.getByRole('tab', { name: 'Webhook', exact: true }).click();
     await expect(
       dialog.getByText(
@@ -282,12 +287,12 @@ for (const [width, theme, locale] of [
     await page.keyboard.press('Escape');
     await expect(tip).toBeHidden();
     await expect(attach).toBeChecked();
-    const standardButton = dialog.getByRole('button', { name: /^(取消|Cancel)$/u, exact: true });
+    const createSecret = dialog.getByRole('button', { name: /^(新建 Secret|New Secret)$/u });
     const padding = (element: HTMLElement) => {
       const style = getComputedStyle(element);
       return [style.paddingInlineStart, style.paddingInlineEnd];
     };
-    const standardPadding = await standardButton.evaluate(padding);
+    const standardPadding = await createSecret.evaluate(padding);
     const copyButtons = [];
     for (const [label, channel] of [
       ['GitHub', 'github'],
@@ -302,7 +307,7 @@ for (const [width, theme, locale] of [
       await expect(icon).toHaveAttribute('aria-hidden', 'true');
       expect(await button.evaluate(padding)).toEqual(standardPadding);
       expect((await button.boundingBox())!.height).toBeCloseTo(
-        (await standardButton.boundingBox())!.height
+        (await createSecret.boundingBox())!.height
       );
       copyButtons.push(button);
       if (browserName === 'chromium') {
@@ -317,10 +322,17 @@ for (const [width, theme, locale] of [
       expect(gitlab!.y).toBeGreaterThanOrEqual(github!.y + github!.height);
       expect(gitlab!.x).toBeCloseTo(github!.x);
     }
-    await dialog
-      .getByRole('textbox', { name: /^(名称（可选）|Name \(optional\))$/u })
-      .fill(item.name);
-    await dialog.getByRole('button', { name: /^(新建 Secret|New Secret)$/u }).click();
+    const secretName = dialog.getByRole('textbox', { name: /^(名称（可选）|Name \(optional\))$/u });
+    await secretName.fill(item.name);
+    const field = (await secretName.boundingBox())!;
+    const action = (await createSecret.boundingBox())!;
+    if (width >= 768) {
+      expect(action.x).toBeGreaterThanOrEqual(field.x + field.width);
+      expect(action.y).toBeLessThan(field.y + field.height);
+    } else if (width === 320) {
+      expect(action.y).toBeGreaterThanOrEqual(field.y + field.height);
+    }
+    await createSecret.click();
     const tableName = /^(Secret 列表|Secrets)$/u;
     const table = dialog.getByRole('table', { name: tableName });
     await expect(table.getByRole('columnheader')).toHaveText(
@@ -441,6 +453,7 @@ test('Scheduled execution records open the matching details by row click or keyb
   const table = page.getByRole('table', { name: '执行记录列表' });
   const dialog = page.getByRole('dialog', { name: '执行记录详情' });
   const recordButtons = table.getByRole('button', { name, exact: true });
+  await expect(table.getByRole('cell', { name: '2026-11-26 09:30:00', exact: true })).toBeVisible();
   await table.getByRole('cell', { name: '成功', exact: true }).first().click();
   await expect(dialog.getByText('Prompt for latest')).toBeVisible();
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();

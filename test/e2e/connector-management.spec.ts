@@ -304,7 +304,7 @@ test('a user key grants one unchecked-by-default connector management permission
   expect(keys).toMatchObject([{ name: 'CI', metadata: { connectors: ['manage'] } }]);
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('cell', { name: 'CI' })).toBeVisible();
+  await expect(page.getByRole('listitem').getByText('CI', { exact: true })).toBeVisible();
   await entry.click();
   await expect(permission).not.toBeChecked();
   await expect(page.locator('input[value="fixture-once"]')).toHaveCount(0);
@@ -358,7 +358,7 @@ test('key issuance survives Escape and failed refresh does not leave stale key a
     route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })
   );
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.getByRole('table').getByText('No data')).toBeVisible();
+  await expect(page.getByText('Unable to load API keys.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rotate' })).toHaveCount(0);
 });
 
@@ -409,6 +409,11 @@ test('installation never opens a replacement version for credential entry', asyn
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Connector type' }).click();
   await page.getByRole('option', { name: 'Custom connector' }).click();
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const choose = dialog.getByRole('button', { name: 'Choose file' });
+  await expect(choose).toBeFocused();
+  await expect(choose).toHaveAccessibleDescription(/This field is required/);
+  expect(published).toBe(false);
   await dialog.locator('input[type=file]').setInputFiles({
     name: 'hello.zip',
     mimeType: 'application/zip',

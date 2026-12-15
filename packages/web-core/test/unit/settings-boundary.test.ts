@@ -61,6 +61,7 @@ describe('Public personal settings ownership', () => {
               newPassword: '',
               passwordValidationError: '',
               registrationToken: undefined,
+              registrationLoading: false,
               loading: false,
               changePassword: async () => true,
               formatSessionTime: String,
@@ -77,6 +78,7 @@ describe('Public personal settings ownership', () => {
           )
       });
       app.use(i18n);
+      app.directive('tooltip', { getSSRProps: () => ({}) });
       const html = await renderToString(app);
       expect(html.toLowerCase()).toContain(content.toLowerCase());
       expect(html.includes('Host identity extension')).toBe(section === 'account');
@@ -113,15 +115,15 @@ describe('Public personal settings ownership', () => {
     try {
       await flushComponent();
       expect(request).toHaveBeenCalledWith('/api/personal-instructions');
-      const editor = view.findAll('textarea')[0]!;
-      expect(editor).toMatchObject({ value: instructions.common });
+      const editor = view.findAll('MarInput')[0]!;
+      expect(editor.props).toMatchObject({ type: 'textarea', modelValue: instructions.common });
       await trigger(editor, 'onUpdate:modelValue', 'Changed API-only instructions');
-      const save = view
-        .findAll('button')
-        .find((node) => String(node.props['class']).includes('mar-ui-button--primary'))!;
+      const save = view.findAll('MarButton').find((node) => node.props['type'] === 'primary')!;
       await trigger(save, 'onClick');
       expect(error).toHaveBeenCalledOnce();
-      expect(view.findAll('textarea')[0]).toMatchObject({ value: 'Changed API-only instructions' });
+      expect(view.findAll('MarInput')[0]!.props['modelValue']).toBe(
+        'Changed API-only instructions'
+      );
       await trigger(save, 'onClick');
       expect(request).toHaveBeenLastCalledWith('/api/personal-instructions/COMMON', {
         method: 'PUT',
@@ -156,7 +158,10 @@ describe('Public personal settings ownership', () => {
     });
     try {
       await flushComponent();
-      await trigger(view.findAll('MarButton')[0]!, 'onClick');
+      await trigger(
+        view.findAll('MarButton').find((node) => textContent(node).trim() === 'Add prompt')!,
+        'onClick'
+      );
       const inputs = view.findAll('MarInput');
       await trigger(inputs[0]!, 'onUpdate:modelValue', 'private-prompt');
       await trigger(inputs[1]!, 'onUpdate:modelValue', 'API-only quick prompt body');

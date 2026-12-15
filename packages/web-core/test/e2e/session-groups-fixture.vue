@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { SessionGroup } from '@myagentroam/protocol';
 import type { Session } from '../../src/model/workbench.js';
 import WorkspaceSessionList from '../../src/view/workspace/WorkspaceSessionList.vue';
-import WorkspaceSessionTreePopover from '../../src/view/workspace/WorkspaceSessionTreePopover.vue';
 import WorkspaceTabs from '../../src/view/workspace/WorkspaceTabs.vue';
 import ConversationHeader from '../../src/view/conversation/ConversationHeader.vue';
 import WorkbenchActivityCenter from '../../src/view/workbench/WorkbenchActivityCenter.vue';
@@ -17,13 +16,7 @@ const mobileOpen = ref(false);
 const mobileTarget = document.getElementById('recent-mobile')!;
 const group = ref<SessionGroup>('MAIN');
 const selected = ref('main');
-const treeSession = ref('');
-const treePopup = ref<{ sessionId: string; anchor: HTMLElement; title: string }>();
-function closeTree(restoreFocus: boolean): void {
-  const anchor = treePopup.value?.anchor;
-  treePopup.value = undefined;
-  if (restoreFocus) void nextTick(() => anchor?.focus());
-}
+const networkSession = ref('');
 onMounted(() => document.addEventListener('keydown', consoleKeyboardShortcutService.handle, true));
 onBeforeUnmount(() =>
   document.removeEventListener('keydown', consoleKeyboardShortcutService.handle, true)
@@ -164,41 +157,10 @@ const props = {
         :session-group="group"
         @select-group="group = $event"
         @open="selected = $event"
-        @open-tree="(sessionId, anchor, title) => (treePopup = { sessionId, anchor, title })"
+        collaboration-enabled
+        @open-collaboration="networkSession = $event"
       />
     </aside>
-    <WorkspaceSessionTreePopover
-      v-if="treePopup"
-      :visible="true"
-      :anchor="treePopup.anchor"
-      :session-id="treePopup.sessionId"
-      title="View session tree"
-      :tree="{
-        anchorSessionId: treePopup.sessionId,
-        parent: null,
-        nodes: [
-          {
-            id: 'child-detail',
-            parentSessionId: treePopup.sessionId,
-            title: 'Child detail',
-            runner: 'mar-agent',
-            status: 'IDLE',
-            activity: 'IDLE',
-            lastActivityAt: now
-          }
-        ],
-        truncated: false
-      }"
-      status="ready"
-      :aside-session-ids="[]"
-      @close="closeTree"
-      @open="
-        (sessionId) => {
-          treeSession = sessionId;
-          treePopup = undefined;
-        }
-      "
-    />
     <section class="conversation">
       <WorkspaceTabs
         :placement="mobile ? 'body' : 'header'"
@@ -229,7 +191,7 @@ const props = {
       />
       <p>{{ selected }}</p>
       <p>{{ translate('sessionGroups.main') }}</p>
-      <output data-testid="opened-tree-session">{{ treeSession }}</output>
+      <output data-testid="network-session">{{ networkSession }}</output>
     </section>
     <div class="recent-host">
       <WorkbenchActivityCenter

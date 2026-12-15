@@ -298,8 +298,8 @@ for (const width of [390, 1280]) {
     await opener.click();
     const dialog = page.getByRole('dialog', { name: 'Edit record' });
     const close = dialog.getByRole('button', { name: 'Close this dialog' });
-    await expect(close).toHaveCSS('width', '28px');
-    await expect(close).toHaveCSS('height', '28px');
+    await expect(close).toHaveCSS('width', '30px');
+    await expect(close).toHaveCSS('height', '30px');
     await expect(close).toHaveCSS('padding', '0px');
     await expect(close).toBeInViewport();
     const icon = close.locator('[data-mar-icon="close"]');
@@ -325,6 +325,34 @@ test('Dialog returns focus to the active parent when the nested opener is remove
   await expect(parent.locator('[data-mar-dialog-panel]')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(parent.getByRole('button', { name: 'Close this dialog' })).toBeFocused();
+});
+
+// @test-covers packages/mar-ui/components/dialog/MarDialog.vue
+test('A close lock rejects outstanding and new dismissal requests but permits owner completion', async ({
+  page
+}) => {
+  await page.getByLabel('Guard close').check();
+  const open = page.getByRole('button', { name: 'Open editor' });
+  await open.press('Enter');
+  const editor = page.getByRole('dialog', { name: 'Edit record' });
+  const close = editor.getByRole('button', { name: 'Close this dialog' });
+  await close.click();
+  const guard = page.getByRole('dialog', { name: 'Discard changes?' });
+  await guard.getByLabel('Saving').check();
+  await guard.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(guard).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(close).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.mouse.click(3, 3);
+  await expect(guard).toHaveCount(0);
+  await editor.getByLabel('Saving').uncheck();
+  await close.click();
+  await guard.getByRole('button', { name: 'Keep draft' }).click();
+  await editor.getByLabel('Saving').check();
+  await editor.getByRole('button', { name: 'Owner close' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 test('Dialog respects disabled Escape and backdrop and keeps actions visible on a short viewport', async ({
@@ -398,6 +426,33 @@ test('MessageBox keeps invalid input focused and resolves only the confirmed val
   await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel('Prompt result')).toHaveText('New name');
   await expect(trigger).toBeFocused();
+});
+
+test('Dialog cannot activate the focused save action during an Escape dismissal', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const holdExit = await page.addStyleTag({
+    content:
+      '.mar-ui-dialog-overlay[data-closing], .mar-ui-dialog-overlay[data-closing]::backdrop {animation-play-state:paused !important;}'
+  });
+  const opener = page.getByRole('button', { name: 'Open editor' });
+  await opener.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Edit record' });
+  const save = dialog.getByRole('button', { name: 'Save draft', includeHidden: true });
+  await save.focus();
+  await expect(save).toBeFocused();
+  await save.evaluate((button) =>
+    button.addEventListener('click', () => button.setAttribute('data-activated', 'true'))
+  );
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveAttribute('data-closing', 'true');
+  await page.keyboard.press('Enter');
+  expect(await save.getAttribute('data-activated')).toBeNull();
+  await holdExit.evaluate((style) => (style as HTMLStyleElement).remove());
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(page.getByText(/Draft saved/)).toHaveCount(0);
 });
 
 test('MessageBox ignores Enter while an Escape dismissal is animating', async ({ page }) => {

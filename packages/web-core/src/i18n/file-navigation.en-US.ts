@@ -32,7 +32,7 @@ export const fileNavigationEnUS = {
       file: 'File',
       definition: 'Definition',
       reference: 'Reference',
-      enterANameOrPath: 'Enter a name, path, or complete symbol…',
+      enterANameOrPath: 'Name, path, or full symbol name',
       searching: 'Searching…',
       failed: 'Search failed. Other available results remain usable.',
       unavailable: 'Unavailable for the current Workspace or Node.',

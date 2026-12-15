@@ -4,6 +4,7 @@ export const remoteDesktopEnUS = {
   controlling: 'Control desktop',
   connecting: 'Connecting to the desktop…',
   ready: 'Connected',
+  controlActive: 'In control',
   statistics: 'Connection statistics',
   statisticsHint: 'Live connection statistics; latency is the Server round trip.',
   connection: 'Connection',

@@ -13,6 +13,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
+import type { WorkbenchIdentityView } from '../../service/admin-auth-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
@@ -87,11 +88,7 @@ const props = defineProps<{
   readonly registrationToken: string | undefined;
   readonly registrationLoading: boolean;
   readonly loading: boolean;
-  readonly changePassword: (input: {
-    readonly currentPassword: string;
-    readonly password: string;
-    readonly confirmation: string;
-  }) => Promise<boolean>;
+  readonly changePassword: WorkbenchIdentityView['changePassword'];
   readonly formatSessionTime: (value: number) => string;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly quickPrompts: readonly QuickPrompt[];
@@ -198,12 +195,16 @@ async function submitPasswordChange(): Promise<void> {
   const generation = passwordDialogGeneration;
   passwordSubmitting.value = true;
   try {
-    const changed = await props.changePassword({
-      currentPassword: currentPassword.value,
-      password: password.value,
-      confirmation: confirmation.value
-    });
-    if (changed && generation === passwordDialogGeneration) closePasswordDialog();
+    await props.changePassword(
+      {
+        currentPassword: currentPassword.value,
+        password: password.value,
+        confirmation: confirmation.value
+      },
+      () => {
+        if (generation === passwordDialogGeneration) closePasswordDialog();
+      }
+    );
   } finally {
     if (generation === passwordDialogGeneration) passwordSubmitting.value = false;
   }
@@ -243,7 +244,10 @@ async function confirmLogout(): Promise<void> {
     :class="{
       'personal-instructions-content': section === 'personal-instructions',
       'page-settings-content':
-        section === 'usage' || section === 'git' || section === 'quick-prompts'
+        section === 'usage' ||
+        section === 'api-keys' ||
+        section === 'git' ||
+        section === 'quick-prompts'
     }"
   >
     <UserApiKeys v-if="section === 'api-keys'" :request="request" />
@@ -320,7 +324,7 @@ async function confirmLogout(): Promise<void> {
         </ul>
       </section>
       <slot name="account-identity" />
-      <div class="account-actions">
+      <div class="account-actions mar-settings-actions">
         <MarButton type="primary" :icon="marIcon('key')" @click="passwordDialogOpen = true">{{
           translate('generated.settingsContent.changePassword')
         }}</MarButton>
@@ -810,7 +814,7 @@ async function confirmLogout(): Promise<void> {
           <dt>{{ t('webUpdate.offlineLabel') }}</dt>
           <dd>
             <span>{{ t(`webUpdate.offline.${pwaState.offline}`) }}</span>
-            <div class="pwa-actions">
+            <div class="pwa-actions mar-settings-actions">
               <MarButton :loading="checkingForUpdates" @click="emit('checkForUpdates')">{{
                 t('webUpdate.check')
               }}</MarButton>
@@ -874,9 +878,6 @@ async function confirmLogout(): Promise<void> {
   line-height: 1.4;
 }
 .pwa-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   margin-top: 8px;
 }
 </style>
@@ -915,13 +916,14 @@ async function confirmLogout(): Promise<void> {
 
 .about-details {
   margin: 0;
+  line-height: 1.6;
 }
 
 .about-details > div {
   display: grid;
   grid-template-columns: 11rem minmax(0, 1fr);
   gap: 0.5rem 1.5rem;
-  padding-block: 1rem;
+  padding-block: 12px;
   border-bottom: 1px solid var(--mar-border-subtle);
 }
 
@@ -943,18 +945,19 @@ async function confirmLogout(): Promise<void> {
 
 .third-party-groups {
   display: grid;
-  gap: 0.75rem;
+  gap: 12px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
   margin: 0.75rem 0;
 }
 
 .third-party-groups dt {
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-primary);
   font-weight: 600;
 }
 
 .third-party-groups dd {
   margin: 0.2rem 0 0;
-  color: var(--mar-text-primary);
+  color: var(--mar-text-secondary);
   overflow-wrap: anywhere;
 }
 
@@ -1034,9 +1037,10 @@ async function confirmLogout(): Promise<void> {
 
 .shortcut-list {
   display: grid;
-  gap: 0.75rem;
-  margin: 0.75rem 0 0;
+  gap: 12px;
+  margin: 12px 0 0;
   font-size: var(--mar-font-size-body);
+  line-height: 1.5;
 }
 
 .appearance-options {
@@ -1046,7 +1050,7 @@ async function confirmLogout(): Promise<void> {
 
 .shortcut-list > div {
   display: grid;
-  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
   gap: 1rem;
   align-items: center;
 }
@@ -1064,13 +1068,15 @@ async function confirmLogout(): Promise<void> {
 }
 
 .shortcut-list kbd {
-  border: 1px solid var(--mar-border-strong);
+  border: 1px solid var(--mar-border-default);
   border-bottom-width: 2px;
-  border-radius: 4px;
-  padding: 0.08rem 0.35rem;
+  border-radius: var(--mar-radius-control);
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
   background: var(--mar-fill-subtle);
   font-family: inherit;
-  font-size: var(--mar-font-size-body);
+  font-size: var(--mar-font-size-detail);
+  line-height: 1.4;
 }
 
 .account-summary {
@@ -1105,9 +1111,14 @@ async function confirmLogout(): Promise<void> {
 }
 
 .admin-sessions {
-  margin: 0.8rem 0;
-  border-block: 1px solid var(--mar-border-subtle);
-  padding: 0.55rem 0;
+  margin-block-start: 12px;
+  border-block-start: 1px solid var(--mar-border-subtle);
+  padding-block-start: 12px;
+}
+
+.admin-sessions:not(:has(+ .account-actions)) {
+  margin-block-end: 12px;
+  border-block-end: 1px solid var(--mar-border-subtle);
 }
 
 .admin-sessions-heading {
@@ -1129,6 +1140,7 @@ async function confirmLogout(): Promise<void> {
 
 .admin-sessions ul {
   display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   margin: 0.35rem 0 0;
   padding: 0;
   list-style: none;
@@ -1136,11 +1148,12 @@ async function confirmLogout(): Promise<void> {
 
 .admin-sessions li {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) auto;
-  gap: 0.16rem 0.5rem;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 4px 12px;
   align-items: baseline;
   border-top: 1px solid var(--mar-border-subtle);
-  padding: 0.45rem 0;
+  padding: 12px 0;
 }
 
 .admin-sessions li:first-child {
@@ -1150,13 +1163,14 @@ async function confirmLogout(): Promise<void> {
 .admin-sessions li > strong {
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-body);
+  font-weight: 500;
 }
 
 .admin-sessions li > span {
   min-width: 0;
   overflow: hidden;
   color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1164,40 +1178,39 @@ async function confirmLogout(): Promise<void> {
 .admin-sessions li > small {
   grid-column: 2;
   color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.45;
+  font-size: var(--mar-font-size-detail);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .account-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 0.8rem;
-  border-top: 1px solid var(--mar-border-subtle);
-  padding-top: 0.8rem;
+  padding-top: 12px;
+}
+
+.admin-sessions + .account-actions {
+  border-block-start: 1px solid var(--mar-border-subtle);
 }
 
 @media (max-width: 520px) {
-  .admin-sessions li {
+  .admin-sessions ul {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-}
 
-@media (max-width: 520px) {
   .shortcut-list > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
   }
 
-  .admin-sessions li > strong,
-  .admin-sessions li > span,
-  .admin-sessions li > small {
+  .admin-sessions li > strong {
     grid-column: 1;
   }
-}
 
-@media (max-width: 520px) {
+  .admin-sessions li > span,
+  .admin-sessions li > small {
+    grid-column: 1 / -1;
+  }
+
   .about-details > div {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1214,7 +1227,7 @@ async function confirmLogout(): Promise<void> {
 @media (max-width: 520px) {
   :global(.admin-sessions li > .mar-ui-button) {
     grid-column: 2;
-    grid-row: 1 / span 3;
+    grid-row: 1;
   }
 }
 </style>

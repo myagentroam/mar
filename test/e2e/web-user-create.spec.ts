@@ -5,6 +5,7 @@ import { startUserManagementFixture } from './support/user-management-vite.js';
 // @test-covers ee/web/src/view/settings/EnterpriseUserManagementPage.vue
 // @test-covers ee/web/src/view/settings/OrganizationManagementPage.vue
 // @test-covers ee/web/src/view/settings/UserManagementPage.vue
+// @test-covers packages/web-core/src/view/settings/ManagementDetailButton.vue
 
 let fixture: Awaited<ReturnType<typeof startUserManagementFixture>>;
 test.beforeAll(async () => {
@@ -23,7 +24,7 @@ interface UserInput {
 }
 
 for (const [view, name, title, desktopWidth, actionCount] of [
-  ['personal', 'example-user', 'User details', 180, 2],
+  ['personal', 'example-user', 'User details', 224, 2],
   ['users', 'example-user', 'User details', 320, 3],
   ['organizations', 'Example team', 'Organization details', 280, 3]
 ] as const) {
@@ -67,14 +68,31 @@ for (const [view, name, title, desktopWidth, actionCount] of [
     const row = page.locator('.mar-ui-table').getByRole('row').filter({ hasText: name });
     const actionCell = row.getByRole('cell').last();
     const detail = page.getByRole('dialog', { name: title, exact: true });
+    const actions = actionCell.getByRole('button');
+    await expect(actions).toHaveCount(actionCount);
+    const identity = row.getByRole('button', { name, exact: true });
+    await expect(identity).toBeVisible();
+    const box = (await identity.boundingBox())!;
+    await page.mouse.move(box.x + 3, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2, { steps: 10 });
+    await page.mouse.up();
+    const selected = await page.evaluate(() => window.getSelection()?.toString());
+    expect(selected).toBeTruthy();
+    expect(name).toContain(selected);
+    await expect(detail).toBeHidden();
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    expect(await actionCell.evaluate((cell) => cell.scrollWidth <= cell.clientWidth)).toBe(true);
     await expect.poll(() => actionCell.evaluate((cell) => cell.clientWidth)).toBe(desktopWidth);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect
       .poll(() => actionCell.evaluate((cell) => cell.clientWidth))
       .toBeLessThan(desktopWidth);
-    const actions = actionCell.getByRole('button');
-    await expect(actions).toHaveCount(actionCount);
+    const tops = await actions.evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect().top)
+    );
+    expect(new Set(tops).size).toBe(1);
     for (const action of await actions.all()) {
       await action.scrollIntoViewIfNeeded();
       await expect(action).toBeInViewport();
@@ -86,7 +104,21 @@ for (const [view, name, title, desktopWidth, actionCount] of [
         })
       ).toBe(true);
     }
-    await row.getByText(name, { exact: true }).click();
+    await identity.click();
+    await expect(detail).toContainText(name);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    await identity.press('Enter');
+    await expect(detail).toContainText(name);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    await expect(identity).toBeFocused();
+    await identity.press('Space');
+    await expect(detail).toContainText(name);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    await expect(identity).toBeFocused();
+    await row.getByRole('cell').nth(1).click();
     await expect(detail).toContainText(name);
     const descriptions = detail.locator('.mar-ui-descriptions');
     async function expectDescriptionLayout(stacked: boolean) {
@@ -203,6 +235,62 @@ async function prepare(page: Page, locale = 'en-US', users: object[] = []) {
     })
   };
 }
+
+test('User filters reflow as a group and clearing the role restores the unfiltered query', async ({
+  page
+}) => {
+  const queries: URLSearchParams[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/enterprise/users') queries.push(url.searchParams);
+  });
+  await prepare(page);
+  const filters = page.locator('.mar-filter-row');
+  const fields = filters.locator('.mar-filter-field > :last-child');
+  await expect(fields).toHaveCount(4);
+  for (const [width, columns] of [
+    [1024, 4],
+    [768, 2],
+    [390, 1],
+    [320, 1]
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    const bounds = await fields.evaluateAll((controls) =>
+      controls.map((control) => {
+        const { x, y, width, height, right } = control.getBoundingClientRect();
+        return { x, y, width, height, right };
+      })
+    );
+    expect(new Set(bounds.map(({ y }) => y)).size).toBe(4 / columns);
+    for (const box of bounds) {
+      expect(bounds.filter((other) => other.y === box.y)).toHaveLength(columns);
+      expect(box.height).toBe(30);
+      if (columns === 1) {
+        expect(box.x).toBe(bounds[0]!.x);
+        expect(box.width).toBe(bounds[0]!.width);
+      }
+      expect(box.right).toBeLessThanOrEqual(width);
+    }
+    if (columns === 1) {
+      const group = (await filters.boundingBox())!;
+      expect(bounds[0]!.right).toBe(group.x + group.width);
+    }
+  }
+
+  const role = filters.getByRole('combobox', { name: /Role/ });
+  await role.click();
+  await expect(page.getByRole('option')).toHaveCount(3);
+  await page.getByRole('option', { name: 'Member', exact: true }).click();
+  await expect.poll(() => queries.at(-1)?.get('role')).toBe('MEMBER');
+  await expect(page).toHaveURL(/users\.role=MEMBER/);
+  await page.reload();
+  await expect(role).toHaveText('Member');
+  await role.hover();
+  await filters.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(role).toHaveText('Select a role');
+  await expect(page).not.toHaveURL(/users\.role=/);
+  await expect.poll(() => queries.at(-1)?.has('role')).toBe(false);
+});
 
 for (const [locale, width] of [
   ['en-US', 1280],

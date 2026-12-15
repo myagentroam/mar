@@ -92,6 +92,65 @@ async function fixture(maxProcesses = 2) {
 }
 
 describe('uncollected exec terminal results', () => {
+  it('streams decoded exec chunks independently of progress and retained output limits', async () => {
+    const { tool, owner, onNextSpawn } = await fixture();
+    const chunks: unknown[] = [];
+    const text = 'x'.repeat(9000);
+    onNextSpawn(({ state, close }) =>
+      setImmediate(() => {
+        const bytes = Buffer.from('🌏');
+        state.stdout.write(bytes.subarray(0, 2));
+        state.stderr.write('warning');
+        state.stdout.write(bytes.subarray(2));
+        state.stdout.write(text);
+        close();
+      })
+    );
+    const result = await tool.execute(
+      { command: 'fixture' },
+      undefined,
+      owner,
+      undefined,
+      async () => {},
+      undefined,
+      (chunk) => chunks.push(chunk)
+    );
+    expect(chunks).toEqual([
+      { channel: 'stderr', text: 'warning' },
+      { channel: 'stdout', text: '🌏' },
+      { channel: 'stdout', text }
+    ]);
+    expect(result).toMatchObject({
+      status: 'completed',
+      truncated: true,
+      stderr: 'warning',
+      stdoutBytes: 9004
+    });
+  });
+
+  it('detaches the data tap when the initial wait ends without draining a retained process', async () => {
+    const { tool, owner, onNextSpawn } = await fixture();
+    const child = Promise.withResolvers<Parameters<Parameters<typeof onNextSpawn>[0]>[0]>();
+    onNextSpawn(child.resolve);
+    const emit = vi.fn();
+    const started = await tool.execute(
+      { command: 'fixture' },
+      undefined,
+      owner,
+      stopWaiting,
+      undefined,
+      undefined,
+      emit
+    );
+    const { state, close } = await child.promise;
+    state.stdout.write('later');
+    close();
+    expect(emit).not.toHaveBeenCalled();
+    expect(
+      await tool.execute({ action: 'poll', processId: started.processId }, undefined, owner)
+    ).toMatchObject({ status: 'completed', stdout: 'later' });
+  });
+
   it('keeps the first terminal result beyond replay TTL, then expires replay without renewal', async () => {
     const { tool, owner, start } = await fixture();
     const running = await start();

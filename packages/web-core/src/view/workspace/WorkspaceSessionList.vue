@@ -4,7 +4,7 @@ import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { readContextMenuTrigger, useRowContextMenu } from '../overlays/row-context-menu.js';
 import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import '../session/runner-brand-icon.css';
-import '../session/session-create-action.css';
+import '../session/session-directory.css';
 import '../session/session-markers.css';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -78,7 +78,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectGroup: [group: import('@myagentroam/protocol').SessionGroup];
-  openTree: [sessionId: string, anchor: HTMLElement, title: string];
+  openCollaboration: [sessionId: string, title: string];
   openAside: [
     target: { readonly nodeId: string; readonly workspaceId: string; readonly sessionId: string }
   ];
@@ -199,6 +199,14 @@ const hoveredSessionId = ref<string>();
 const focusedSessionId = ref<string>();
 const openSessionActionsId = ref<string>();
 const searchInput = ref(props.searchQuery);
+const hasSearchTerm = computed(() => searchInput.value.trim() !== '');
+const searchActionLabel = computed(() =>
+  translate(
+    hasSearchTerm.value
+      ? 'workspaceSessions.searchAction'
+      : 'generated.workspaceSessionList.refreshWorkspaceSessions'
+  )
+);
 const searchInitialLoading = computed(() => props.searching && !props.searchReady);
 const searchActionLoading = computed(
   () => !searchInitialLoading.value && (props.refreshing || props.searching)
@@ -348,18 +356,9 @@ function openSession(sessionId: string): void {
   emit('open', sessionId);
 }
 
-function showTree(sessionId: string): void {
-  const row = [
-    ...(sessionListElement.value?.querySelectorAll<HTMLElement>('.session-row') ?? [])
-  ].find((item) => item.dataset.sessionId === sessionId);
-  const anchor = row?.querySelector<HTMLElement>('.session-link');
-  const session = props.sessions.find((item) => item.id === sessionId);
-  if (anchor && session) emit('openTree', sessionId, anchor, props.title(session));
-}
-
 function submitSessionSearch(): void {
   if (!props.nodeReady || props.searching || props.refreshing) return;
-  if (searchInput.value.trim() !== '') {
+  if (hasSearchTerm.value) {
     emit('search', searchInput.value);
     return;
   }
@@ -372,7 +371,7 @@ function submitSessionSearch(): void {
   <aside
     tabindex="-1"
     :inert="mobileViewport && !active"
-    class="conversation-sidebar"
+    class="conversation-sidebar mar-session-directory"
     :aria-label="translate('generated.workspaceSessionList.workspaceSessions')"
   >
     <div class="mar-sidebar-heading session-heading">
@@ -396,44 +395,32 @@ function submitSessionSearch(): void {
     </div>
     <form
       v-if="searchSupported"
-      class="session-search"
+      class="session-search mar-session-control-row"
       role="search"
       @submit.prevent="submitSessionSearch"
     >
       <MarInput
         v-model="searchInput"
+        prefix-icon="search"
         :placeholder="translate('workspaceSessions.searchPlaceholder')"
         :aria-label="translate('workspaceSessions.searchLabel')"
-        :prefix-icon="marIcon('search')"
+        class="mar-quick-filter"
         clearable
         @clear="emit('search', '')"
         :clear-icon="marIcon('clear-input')"
       />
       <button
-        v-tooltip="
-          translate(
-            searchInput.trim()
-              ? 'workspaceSessions.searchAction'
-              : 'generated.workspaceSessionList.refreshWorkspaceSessions'
-          )
-        "
-        class="session-search-button mar-icon-action"
-        :aria-label="
-          translate(
-            searchInput.trim()
-              ? 'workspaceSessions.searchAction'
-              : 'generated.workspaceSessionList.refreshWorkspaceSessions'
-          )
-        "
+        v-tooltip="searchActionLabel"
+        class="session-search-button mar-icon-action mar-workbench-action"
+        :aria-label="searchActionLabel"
         :aria-busy="searchActionLoading || undefined"
         :disabled="!nodeReady || searching || refreshing"
         type="submit"
       >
-        <MarIcon name="loading-action" v-if="searchActionLoading" />
-        <MarIcon name="refresh" v-else />
+        <MarIcon :name="searchActionLoading ? 'loading-action' : 'refresh'" />
       </button>
     </form>
-    <div class="new-session-form">
+    <div class="new-session-form mar-session-control-row">
       <MarButton
         v-tooltip="
           shortcutTooltip(
@@ -441,7 +428,7 @@ function submitSessionSearch(): void {
             nodeReady ? workspaceKeys.newSession : []
           )
         "
-        class="new-session-button mar-session-create-action"
+        class="new-session-button mar-session-create-action mar-workbench-control"
         icon="session-add"
         :disabled="!nodeReady"
         @click="emit('create')"
@@ -450,7 +437,7 @@ function submitSessionSearch(): void {
       </MarButton>
       <MarDropdown trigger="click" popper-class="workspace-tool-menu">
         <button
-          class="workspace-more-button mar-icon-action"
+          class="workspace-more-button mar-icon-action mar-workbench-action"
           v-tooltip="translate('generated.workspaceSessionList.moreWorkspaceActions')"
           :aria-label="translate('generated.workspaceSessionList.moreWorkspaceActions')"
           :disabled="!nodeReady"
@@ -579,24 +566,26 @@ function submitSessionSearch(): void {
                   :aria-label="translate('generated.workspaceSessionList.pinned')"
                 />
                 <strong>{{ title(session) }}</strong>
-                <NotificationUnreadBadge
-                  class="session-unread-label"
-                  :kind="unreadKind(session.id)"
-                />
-                <span
-                  v-tooltip="activityLabel(session)"
-                  v-if="nodeReady && activity(session) === 'RUNNING'"
-                  :class="['mar-session-activity', activity(session).toLocaleLowerCase()]"
-                  :aria-label="activityLabel(session)"
-                  role="img"
-                  ><i aria-hidden="true"
-                /></span>
-                <time
-                  v-tooltip="activityTitle(session)"
-                  class="session-relative-time mar-session-list-meta"
-                  :datetime="activityDateTime(session)"
-                  >{{ relativeActivity(session) }}</time
-                >
+                <span class="session-meta">
+                  <NotificationUnreadBadge
+                    class="session-unread-label"
+                    :kind="unreadKind(session.id)"
+                  />
+                  <span
+                    v-tooltip="activityLabel(session)"
+                    v-if="nodeReady && activity(session) === 'RUNNING'"
+                    :class="['mar-session-activity', activity(session).toLocaleLowerCase()]"
+                    :aria-label="activityLabel(session)"
+                    role="img"
+                    ><i aria-hidden="true"
+                  /></span>
+                  <time
+                    v-tooltip="activityTitle(session)"
+                    class="session-relative-time mar-session-list-meta"
+                    :datetime="activityDateTime(session)"
+                    >{{ relativeActivity(session) }}</time
+                  >
+                </span>
               </span>
             </span>
           </button>
@@ -609,7 +598,9 @@ function submitSessionSearch(): void {
             popper-class="session-action-menu"
             trigger="click"
             @visible-change="updateSessionActions($event, session)"
-            @command="$event === 'tree' && showTree(session.id)"
+            @command="
+              $event === 'collaboration' && emit('openCollaboration', session.id, title(session))
+            "
           >
             <button
               v-tooltip="translate('generated.workspaceSessionList.moreSessionActions2')"
@@ -824,15 +815,7 @@ function submitSessionSearch(): void {
   flex-direction: column;
   border-right: 1px solid var(--mar-workbench-divider);
   background: var(--mar-bg-chrome);
-  padding: 0.7rem;
-}
-
-.mar-sidebar-heading {
-  margin-bottom: 0.65rem;
-}
-
-.mar-sidebar-heading.session-heading {
-  margin-bottom: 0.45rem;
+  padding: 0 12px 12px;
 }
 
 .watch-status {
@@ -853,14 +836,12 @@ function submitSessionSearch(): void {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 0.35rem;
+  gap: 10px;
 }
 
 .session-heading-meta h2 {
   flex: none;
   color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-body);
-  font-weight: 500;
   line-height: 1.4;
 }
 
@@ -868,13 +849,9 @@ function submitSessionSearch(): void {
   display: inline-flex;
   min-width: 0;
   max-width: 10rem;
-  min-height: 1.5em;
   align-items: center;
   gap: 0.25rem;
-  padding-inline: 0.28rem;
-  border: 1px solid var(--mar-workbench-control-border);
-  border-radius: var(--mar-radius-marker);
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-muted);
   font-size: var(--mar-font-size-meta);
   line-height: 1.2;
 }
@@ -884,55 +861,19 @@ function submitSessionSearch(): void {
 }
 
 .workspace-branch-name {
+  min-width: 0;
   overflow: hidden;
   color: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.new-session-form {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-bottom: 0.25rem;
-}
-
-.new-session-button {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-}
-
 .session-search {
-  display: flex;
-  gap: 0.35rem;
-  margin-bottom: 0.35rem;
+  margin-bottom: 8px;
 }
 
-.session-search .mar-ui-input {
-  min-width: 0;
-}
-
-.new-session-form select {
-  min-width: 0;
-  padding: 0.37rem;
-  font-size: var(--mar-font-size-input);
-}
-
-.session-search .session-search-button,
-.new-session-form .workspace-more-button {
-  display: inline-grid;
-  width: var(--mar-compact-control-size);
-  min-width: var(--mar-compact-control-size);
-  height: var(--mar-compact-control-size);
-  min-height: var(--mar-compact-control-size);
-  margin: 0;
-  place-items: center;
-  border: 0;
-  border-radius: var(--mar-radius-control);
-  font: inherit;
-  padding: 0;
-  cursor: pointer;
+.new-session-form {
+  margin-bottom: 10px;
 }
 
 .session-search .session-search-button:disabled,
@@ -1047,6 +988,49 @@ function submitSessionSearch(): void {
   white-space: nowrap;
 }
 
+.session-meta {
+  display: contents;
+}
+
+@media (min-width: 768px) {
+  .session-list {
+    container-type: inline-size;
+  }
+
+  @container (width < 242px) {
+    .session-link {
+      padding-inline: 6px 3px;
+    }
+
+    .session-title-row {
+      gap: 3px;
+    }
+
+    .session-row-actions {
+      padding-inline: 0 2px;
+    }
+  }
+
+  /* Stack only the metadata when even compact spacing cannot fit the title beside More. */
+  @container (width < 220px) {
+    .session-link:has(.session-unread-label) {
+      padding-block: 2px;
+    }
+
+    .session-meta:has(.session-unread-label) {
+      display: grid;
+      flex: none;
+      justify-items: end;
+      align-items: center;
+      gap: 1px 3px;
+    }
+
+    .session-meta:has(.session-unread-label) .mar-session-activity {
+      grid-area: 1 / 2 / 3;
+    }
+  }
+}
+
 .sidebar-empty {
   margin: 0.9rem 0;
   font-size: var(--mar-font-size-meta);
@@ -1064,7 +1048,7 @@ function submitSessionSearch(): void {
 .session-list {
   min-height: 0;
   flex: 1 1 auto;
-  margin: 0.5rem -0.7rem 0;
+  margin: 0 -12px;
   padding: 0;
   list-style: none;
   overflow-y: auto;
@@ -1074,10 +1058,6 @@ function submitSessionSearch(): void {
 .session-list li {
   border-bottom: 0;
   padding: 1px 6px;
-}
-
-.session-group-tabs ~ .session-list {
-  margin-top: 0;
 }
 
 .session-list li:first-child {
@@ -1104,11 +1084,11 @@ function submitSessionSearch(): void {
 .effective-skill-row > div {
   min-width: 0;
   flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 .effective-skill-row p {
   margin: 4px 0 0;
   color: var(--mar-text-secondary);
-  overflow-wrap: anywhere;
 }
 .effective-skill-tags {
   display: flex;

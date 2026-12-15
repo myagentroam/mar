@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # Conversations, Tools, and Notifications
@@ -65,7 +65,13 @@ Supported Nodes save a read-only Diff for MAR Agent `apply_patch` operations. Ex
 
 ## Create a non-destructive branch from a message
 
-MAR Agent, Codex, Claude Code, and OpenCode show **Rewind** beside completed user and Agent messages when a usable history boundary exists. After confirmation, Rewind creates a new Session branch at that boundary. Rewinding a user message branches before its turn and restores the text to Composer; rewinding an Agent reply keeps the complete turn. Rewind does not change the original Session or roll back Workspace files. Rewind and Rollback are unavailable while the Session is running, submitting a message, or changing history. If the Agent does not support branching or another client holds a blocking lock, the operation fails without changing the original Session or draft and shows the actual error. A timeout does not prove failure; Node may still be creating the branch. Check the Session list before retrying to avoid a duplicate. Loading history in the background does not by itself hide an available action.
+MAR Agent, Codex, Claude Code, and OpenCode show **Rewind** beside completed user and Agent messages when a usable history boundary exists. After confirmation, Rewind creates a new Session branch at that boundary. Rewinding a user message branches before its turn and restores the text to Composer; rewinding an Agent reply keeps the complete turn. Rewind does not change the original Session or roll back Workspace files.
+
+On supported Nodes, **you can branch while MAR Agent is running**. To explore another idea, select Rewind beside the message you just sent. The new Session keeps only earlier completed turns and puts your text in Composer without sending it. Branching from the first turn starts an empty Session. On desktop, a branch from the main pane opens alongside it when possible. On mobile, the branch opens in the current pane. The original task keeps running. Both Sessions share Workspace files, so avoid editing the same file at the same time.
+
+If the side pane already has a draft, the branch keeps it instead of inserting the original message. You can copy the message from the original Session.
+
+You cannot branch from a reply that is still in progress. For other Agents, wait for the task to finish before branching. Rewind and Rollback are unavailable while submitting a message or changing Session history. If the Agent does not support branching or another client holds a blocking lock, the operation fails without changing the original Session or draft and shows the actual error. A timeout does not prove failure; Node may still be creating the branch. Check the Session list before retrying to avoid a duplicate. Loading history in the background does not by itself hide an available action.
 
 Some Sessions also offer **Rollback** beside completed user messages. MAR Agent supports it; Codex supports it only for native `paginated` Sessions, not legacy history. Claude Code and the currently integrated OpenCode history interface do not support history-only truncation. Unlike Rewind, Rollback permanently deletes the selected message and all later Session history. It does not create a branch or undo Workspace file changes, and is available only while the Session is idle; the queue need not be empty. In regular Workspaces, the current draft and unexecuted queue (including its order and paused state) are kept. The removed message is not restored to Composer, and the queue does not resume automatically. Review the boundary before confirming. A failed request shows the actual error without optimistically changing history. If the result is unclear, check history before retrying.
 

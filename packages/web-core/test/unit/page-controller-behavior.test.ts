@@ -1,7 +1,7 @@
 import type { MessageSubmissionSource } from '../../src/service/workbench-session-message-service.js';
 import type { SessionHistoryWindow } from '@myagentroam/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, nextTick, ref } from 'vue';
+import { computed, defineComponent, h, nextTick, ref, type Ref } from 'vue';
 import { createWorkbenchPageController } from '../../src/service/workbench-page-controller.js';
 import * as directCoordinator from '../../src/service/workbench-direct-transport-coordinator.js';
 import * as snapshotRefresh from '../../src/service/session-snapshot-refresh-service.js';
@@ -107,9 +107,7 @@ const captured = vi.hoisted(() => ({
         intent: import('../../src/service/standalone-file-window-service.js').StandaloneFileOpenIntent
       ) => Promise<void>)
     | undefined,
-  histories: [] as ReturnType<
-    typeof import('../../src/service/workbench-session-history-mutation-service.js').createWorkbenchSessionHistoryMutationService
-  >[],
+  histories: [] as { pending: Ref<boolean> }[],
   submissionAvailable: [] as ((source: MessageSubmissionSource) => boolean)[]
 }));
 vi.mock('../../src/service/workspace-session-pane-controller.js', async (original) => {
@@ -163,8 +161,9 @@ vi.mock('../../src/service/workbench-session-history-mutation-service.js', async
       ...args: Parameters<typeof module.createWorkbenchSessionHistoryMutationService>
     ) => {
       const history = module.createWorkbenchSessionHistoryMutationService(...args);
-      captured.histories.push(history);
-      return history;
+      const pending = ref(false);
+      captured.histories.push({ pending });
+      return { ...history, pending: computed(() => pending.value || history.pending.value) };
     }
   };
 });
@@ -2743,7 +2742,7 @@ describe('Workbench controller composition behavior', () => {
     expect(page.aside.openAsideSession({ ...workspace, sessionId: 'gone' })).toBe(true);
     expect(captured.workspaceWatch?.sessionNavigation?.()).toEqual({
       sessionIds: ['gone'],
-      summaryAnchors: ['main', 'gone'],
+      summaryAnchors: [],
       limit: 100
     });
 
@@ -2768,7 +2767,16 @@ describe('Workbench controller composition behavior', () => {
     );
     expect(page.aside.asideState?.sessions).toEqual([]);
     expect(page.sessionList.sessionNavigationSnapshot).toBeUndefined();
+    expect(captured.workspaceWatch!.sessionNavigation!()).toBeUndefined();
+    await captured.seedManifest!({
+      manifestVersion: 1,
+      observedAt: 2,
+      sessionAside: { apiVersion: 1 },
+      sessionCollaboration: true,
+      conversation: { available: true, reasonCode: null }
+    });
     const updatedQuery = captured.workspaceWatch!.sessionNavigation!()!;
+    expect(updatedQuery.summaryAnchors).toEqual(['main']);
     captured.workspaceWatch?.onSnapshot(
       'node-a',
       'workspace-a',
@@ -2795,7 +2803,7 @@ describe('Workbench controller composition behavior', () => {
     expect(page.sessionList.sessionNavigationSnapshot).toBeUndefined();
   });
 
-  it('keeps an Aside title while the captured tree query changes without exposing the old tree', async () => {
+  it('keeps an Aside title while the collaboration query changes without exposing the old graph', async () => {
     const { page } = controller();
     const workspace = { nodeId: 'node-a', workspaceId: 'workspace-a' };
     await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
@@ -2804,6 +2812,7 @@ describe('Workbench controller composition behavior', () => {
       manifestVersion: 1,
       observedAt: 1,
       sessionAside: { apiVersion: 1 },
+      sessionCollaboration: true,
       conversation: { available: true, reasonCode: null }
     });
     captured.setDraft!(false);
@@ -2830,7 +2839,7 @@ describe('Workbench controller composition behavior', () => {
       query
     );
     expect(page.aside.asideSessionMetadata).toEqual([child]);
-    page.sessionList.setSessionTreeAnchor('main');
+    page.sessionList.setCollaborationAnchor('main');
     expect(page.sessionList.sessionNavigationSnapshot).toBeUndefined();
     expect(page.aside.asideSessionMetadata).toEqual([child]);
     captured.setTarget!({ nodeId: 'node-b', workspaceId: 'workspace-a' });
@@ -2871,7 +2880,7 @@ describe('Workbench controller composition behavior', () => {
       1,
       query()
     );
-    page.sessionList.setSessionTreeAnchor('main');
+    page.sessionList.setCollaborationAnchor('main');
     expect(query()).toMatchObject({
       treeAnchor: 'main',
       collaboration: {}
@@ -2887,7 +2896,7 @@ describe('Workbench controller composition behavior', () => {
     page.sessionList.setCollaborationBoard(undefined);
     expect(query()?.collaboration?.boardSessionId).toBeUndefined();
     page.sessionList.setCollaborationBoard('peer');
-    page.sessionList.setSessionTreeAnchor(undefined);
+    page.sessionList.setCollaborationAnchor(undefined);
     expect(query()?.collaboration).toBeUndefined();
   });
 

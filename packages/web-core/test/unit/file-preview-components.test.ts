@@ -21,6 +21,14 @@ import GitDiffViewer from '../../src/view/workspace/GitDiffViewer.vue';
 import InlineFindBar from '../../src/view/workspace/InlineFindBar.vue';
 import FilePreviewLoading from '../../src/view/workspace/FilePreviewLoading.vue';
 
+// Keep the real file icons in SSR without initializing browser preferences.
+vi.mock('../../src/service/theme-preference-service.js', () => ({
+  themePreferenceService: () => ({ baseTheme: { value: 'dark' } })
+}));
+vi.mock('../../src/service/icon-theme-preference-service.js', () => ({
+  iconThemePreferenceService: () => ({ theme: { value: 'mar' } })
+}));
+
 async function render(
   component: Component,
   props: Record<string, unknown>,
@@ -664,6 +672,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
     // Decorative icons are hidden, but the preview and its controls must remain exposed.
     const withoutDecorations = html
       .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gu, '')
+      .replace(/<span class="file-type-icon [^"]*"[^>]*><\/span>/gu, '')
       .replace(/<span class="mar-ui-button__icon"[^>]*><\/span>/gu, '');
     expect(withoutDecorations).not.toContain('aria-hidden="true"');
     expect(html).not.toContain('inert');

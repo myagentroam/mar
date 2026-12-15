@@ -98,14 +98,14 @@ const nodes: NodeSummary[] = [
 const longText = Array.from({ length: 60 }, (_, i) => `Description line ${i + 1}`).join('\n');
 const entries = Array.from({ length: 60 }, (_, i) => ({
   id: `entry-${i}`,
-  name: `Skill ${i + 1}`,
+  name: i === 3 ? 's'.repeat(64) : `Skill ${i + 1}`,
   description: `Long description for entry ${i + 1}. `.repeat(4),
   localStatus: ['VALID', 'UNKNOWN_VERSION', 'PARTIAL'][i] ?? 'VALID',
   source: i === 0 ? 'NODE_HOME' : 'WORKSPACE',
   skillFilePath: `/workspace/skills/entry-${i}/SKILL.md`,
   catalogEntryId: `entry-${i}`,
   serverName: `mcp-${i + 1}`,
-  displayName: `MCP ${i + 1}`,
+  displayName: i === 3 ? 'W'.repeat(128) : `MCP ${i + 1}`,
   version: '1.0.0',
   origin: 'WORKSPACE',
   enabled: true,

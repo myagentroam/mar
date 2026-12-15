@@ -819,6 +819,7 @@ defineExpose({
           v-tooltip="translate('generated.gitDiffViewer.filesAvailable', { value0: paths.length })"
           class="diff-toolbar-count"
         >
+          <MarIcon name="document" />
           {{ currentFileNumber }} / {{ paths.length }}
         </span>
         <MarButton
@@ -856,6 +857,7 @@ defineExpose({
           v-tooltip="translate('generated.gitDiffViewer.changes', { value0: changeCount })"
           class="diff-toolbar-count"
         >
+          <MarIcon name="file-change" />
           {{ activeDiffNumber }} / {{ changeCount }}
         </span>
         <MarButton
@@ -1004,18 +1006,19 @@ defineExpose({
   font-size: var(--mar-font-size-body);
 }
 .diff-toolbar-count {
-  min-width: 2.65rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   color: var(--mar-text-secondary);
-  font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-meta);
-  text-align: center;
+  font-size: var(--mar-font-size-detail);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .diff-toolbar-divider {
   width: 1px;
   height: 1.3rem;
   margin: 0 0.1rem;
-  background: var(--mar-border-medium);
+  background: var(--mar-border-subtle);
 }
 .diff-mobile-summary {
   display: none;
@@ -1030,10 +1033,9 @@ defineExpose({
   }
   .diff-mobile-summary {
     display: flex;
-    gap: 0.55rem;
-    margin-top: 0.2rem;
+    gap: 1rem;
+    margin-top: 0.375rem;
     color: var(--mar-text-secondary);
-    font-family: var(--mar-font-mono);
     font-size: var(--mar-font-size-meta);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;

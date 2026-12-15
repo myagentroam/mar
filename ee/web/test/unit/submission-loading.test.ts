@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
 import SecretManager from '../../../../packages/web-core/src/view/settings/EnvironmentSecretManager.vue?unit-render';
 import ScheduleEditor from '../../../../packages/web-core/src/view/automation/AutomationEditor.vue?unit-render';
 import { automationClient } from '../../../../packages/web-core/src/service/automation-client.js';
@@ -92,6 +93,7 @@ describe('submission and authoritative reread loading', () => {
     const view = renderComponent(SecretManager, {
       request,
       scopes: [scope],
+      active: true,
       writable: true,
       ...(scope === 'NODE' ? { nodeId: 'node' } : {})
     });
@@ -111,9 +113,7 @@ describe('submission and authoritative reread loading', () => {
       expect(button(view, 'Cancel').props.disabled).toBe(true);
       expect(view.findAll('MarForm')[0]!.props.disabled).toBe(true);
       expect(table().props['aria-busy']).toBe(false);
-      const close = vi.fn();
-      (view.findAll('MarDialog')[0]!.props['before-close'] as (done: () => void) => void)(close);
-      expect(close).not.toHaveBeenCalled();
+      expect(view.findAll('MarDialog')[0]!.props['close-locked']).toBe(true);
       await clickPending(view, 'Save');
       expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
       if (outcome === 'failure') {
@@ -122,6 +122,7 @@ describe('submission and authoritative reread loading', () => {
         await flushComponent();
         expect(button(view, 'Save').props.loading).toBe(false);
         expect(view.findAll('MarForm')[0]!.props.disabled).toBe(false);
+        expect(view.findAll('MarDialog')[0]!.props['close-locked']).toBe(false);
         expect(request).toHaveBeenCalledTimes(2);
       } else {
         write.resolve({});
@@ -156,6 +157,76 @@ describe('submission and authoritative reread loading', () => {
     }
   });
 
+  it.each(['validation', 'confirmation'] as const)(
+    'invalidates organization %s across a write freeze',
+    async (phase) => {
+      const request = vi
+        .fn()
+        .mockResolvedValue({ organizations: [{ id: 2, name: 'Team', parentOrganizationId: 1 }] });
+      const props = reactive({ request, writable: true });
+      const validation = Promise.withResolvers<boolean>();
+      const validate = vi.fn(() => validation.promise);
+      const answer = Promise.withResolvers<'confirm'>();
+      const confirm = vi.mocked(MarMessageBox.confirm).mockReturnValue(answer.promise);
+      const view = renderComponent(OrganizationPage, props, {}, { validate });
+      try {
+        await flushComponent();
+        const label = (key: string) => translate('generated.organizationUserManagementPage.' + key);
+        if (phase === 'validation') await clickPending(view, label('edit'));
+        const first = clickPending(view, label(phase === 'validation' ? 'save' : 'delete'));
+        const second = clickPending(view, label(phase === 'validation' ? 'save' : 'delete'));
+        await flushComponent();
+        props.writable = false;
+        await flushComponent();
+        props.writable = true;
+        await flushComponent();
+        validation.resolve(true);
+        answer.resolve('confirm');
+        await Promise.all([first, second]);
+        expect(request.mock.calls.filter(([, init]) => init?.method)).toEqual([]);
+        if (phase === 'validation') expect(validate).toHaveBeenCalledOnce();
+        else {
+          expect(confirm).toHaveBeenCalledOnce();
+          expect(confirm.mock.lastCall?.[2]).toMatchObject({
+            confirmButtonType: 'danger',
+            signal: { aborted: true }
+          });
+        }
+      } finally {
+        validation.resolve(false);
+        answer.resolve('confirm');
+        view.unmount();
+      }
+    }
+  );
+
+  it.each(['success', 'failure'] as const)(
+    'does not refresh or report a late organization deletion after leaving the page (%s)',
+    async (outcome) => {
+      const write = deferred();
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({
+          organizations: [{ id: 2, name: 'Team', parentOrganizationId: 1 }]
+        })
+        .mockReturnValueOnce(write.promise);
+      const view = renderComponent(OrganizationPage, { request, writable: true });
+      await flushComponent();
+      const deletion = clickPending(
+        view,
+        translate('generated.organizationUserManagementPage.delete')
+      );
+      await flushComponent();
+      view.unmount();
+      expect(request).toHaveBeenLastCalledWith('/api/organizations/2', { method: 'DELETE' });
+      if (outcome === 'success') write.resolve({});
+      else write.reject(new Error('Late deletion failure'));
+      await deletion;
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(showMessage).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['success', 'failure'] as const)(
     'keeps the organization reread authoritative after deletion when the older refresh ends in %s',
     async (outcome) => {
@@ -187,11 +258,19 @@ describe('submission and authoritative reread loading', () => {
           translate('generated.organizationUserManagementPage.delete')
         );
         await flushComponent();
+        const removeLabel = translate('generated.organizationUserManagementPage.delete');
+        expect(button(view, removeLabel).props.loading).toBe(true);
         expect(request).toHaveBeenNthCalledWith(3, '/api/organizations/2', { method: 'DELETE' });
         expect(request).toHaveBeenCalledTimes(3);
         write.resolve({});
         await flushComponent();
         expect(request).toHaveBeenNthCalledWith(4, '/api/organizations');
+        expect(table().props['aria-busy']).toBe(true);
+        expect(button(view, removeLabel).props.loading).not.toBe(true);
+        expect(button(view, removeLabel).props.disabled).toBe(true);
+        await clickPending(view, removeLabel);
+        expect(request).toHaveBeenCalledTimes(4);
+        expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
         expect(textContent(table())).toContain('Team');
 
         if (outcome === 'success') {
@@ -288,6 +367,7 @@ describe('submission and authoritative reread loading', () => {
         await flushComponent();
         expect(view.findAll('MarForm')).toHaveLength(0);
         expect(request).toHaveBeenCalledTimes(3);
+        expect(button(view, openLabel).props.disabled).toBe(true);
         read.resolve(result);
       } else {
         write.reject(new Error('Write failed'));

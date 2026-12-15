@@ -306,15 +306,17 @@ for (const crossNode of [false, true]) {
       const confirm = page.getByRole('dialog');
       await expect(linkedRow.locator('.change-restore')).toHaveAttribute(
         'aria-label',
-        `Revert changes to ${linkedPath}/same.txt`
+        `Restore ${linkedPath}/same.txt to HEAD`
       );
       await expect(confirm).toContainText(`${linkedPath}/same.txt`);
-      await confirm.getByRole('button', { name: 'Revert', exact: true }).click({ trial: true });
+      await confirm
+        .getByRole('button', { name: 'Restore to HEAD', exact: true })
+        .click({ trial: true });
       await page.screenshot({
         path: testInfo.outputPath('restore-confirmation.png'),
         animations: 'disabled'
       });
-      await confirm.getByRole('button', { name: 'Revert', exact: true }).click();
+      await confirm.getByRole('button', { name: 'Restore to HEAD', exact: true }).click();
       await expect.poll(() => requests.length).toBe(1);
       await expect.poll(() => readFile(join(linkedPath, 'same.txt'), 'utf8')).toBe('B original\n');
       expect(await readFile(join(root, 'B', 'same.txt'), 'utf8')).toBe('B modified\n');
@@ -327,8 +329,7 @@ for (const crossNode of [false, true]) {
       expect(new URL(requests[0]!.url).searchParams.get('nodeId')).toBe(targets[1]!.nodeId);
       expect(requests[0]!.body).toEqual({
         nodeId: targets[1]!.nodeId,
-        path: 'same.txt',
-        state: 'UNSTAGED',
+        restoreToHead: { paths: ['same.txt'], removeAdded: [] },
         worktreePath: linkedPath
       });
       const untracked = changes

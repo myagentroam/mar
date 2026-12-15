@@ -5,7 +5,12 @@ import { AgentError, describeAgentError } from '../../error.js';
 import type { AgentEvent } from '../../runtime/events.js';
 import { toolEventSummary } from '../../runtime/event-projection.js';
 import { allowsToolCaller } from '../callers.js';
-import type { McpToolCallContext, ToolCall, ToolExecutionResult } from '../contracts.js';
+import type {
+  McpToolCallContext,
+  ToolCall,
+  ToolExecutionContext,
+  ToolExecutionResult
+} from '../contracts.js';
 import {
   boundedModelToolOutput,
   publicToolEventInput,
@@ -41,7 +46,11 @@ export function createCodeToolDispatch(input: {
   emit: (event: Payload) => Promise<void>;
 }) {
   const definitions = new Map(input.tools.map((tool) => [tool.name, tool]));
-  return async (call: ToolCall, signal: AbortSignal): Promise<ToolExecutionResult> => {
+  return async (
+    call: ToolCall,
+    signal: AbortSignal,
+    onData?: ToolExecutionContext['onStreamData']
+  ): Promise<ToolExecutionResult> => {
     input.assertLive();
     const definition = definitions.get(call.name);
     if (!definition || !allowsToolCaller(definition, 'programmatic'))
@@ -86,7 +95,8 @@ export function createCodeToolDispatch(input: {
               : {}),
             ...(expected ? { expectedMcpTool: expected } : {})
           },
-          'programmatic'
+          'programmatic',
+          onData
         );
         const bounded = boundedModelToolOutput(call.name, result.content, result.data);
         const data =

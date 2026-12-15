@@ -825,6 +825,10 @@ test('Search opens the main-session hit, pages in both directions and returns to
   const refresh = aside.getByRole('button', { name: '执行会话历史搜索', exact: true });
   await expect(refresh).toHaveAttribute('type', 'submit');
   await expect(refresh).toHaveText('');
+  await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();
+  await expect(
+    aside.locator('.session-history-search .mar-ui-input [data-mar-icon="search"]')
+  ).toBeVisible();
   const searchPath = '**/api/workspaces/workspace-1/session-history/search';
   const queries: string[] = [];
   page.on('request', (request) => {
@@ -1034,6 +1038,178 @@ for (const [label, tag, text, count] of [
     expect(geometry.right).toBeLessThanOrEqual(geometry.start + geometry.width + 1);
   });
 }
+
+test('Long search window pages down twice and back up without following the live tail', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 750 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openWorkspace(page);
+  const older = Promise.withResolvers<void>();
+  const requests: (string | null)[] = [];
+  function batch(start: number) {
+    return segments(start, start + 2).map((segment) => {
+      const reply = segment.items[0]!;
+      return {
+        ...segment,
+        items: Array.from({ length: 70 }, (_, i) =>
+          segment.id === 'segment-7' && i === 35
+            ? reply
+            : {
+                ...reply,
+                id: segment.id + '-' + i,
+                payload: {
+                  ...reply.payload,
+                  text: segment.id + ' reply ' + i + (i % 5 === 1 ? ' extra'.repeat(100) : '')
+                }
+              }
+        )
+      };
+    });
+  }
+  await page.route('**/api/agent-sessions/session-1/history/window?**', async (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    requests.push(cursor);
+    if (cursor === 'after-8')
+      return json(route, { segments: batch(9), beforeCursor: null, afterCursor: 'after-11' });
+    if (cursor === 'after-11')
+      return json(route, { segments: batch(12), beforeCursor: null, afterCursor: null });
+    if (cursor === 'before-6') {
+      await older.promise;
+      return json(route, { segments: batch(3), beforeCursor: null, afterCursor: null });
+    }
+    return json(route, {
+      segments: batch(6),
+      anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+      beforeCursor: 'before-6',
+      afterCursor: 'after-8'
+    });
+  });
+  await page.keyboard.press('Control+Shift+H');
+  const aside = page.locator('.workspace-aside');
+  const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+  await search.fill(needle);
+  await search.press('Enter');
+  await aside.getByText('Release planning', { exact: true }).click();
+  const pane = page.locator('.workspace-grid > .conversation-panel');
+  const scroll = pane.locator('.conversation-scroll');
+  const hit = scroll.locator('[data-history-item="item-7"]');
+  const row = (id: number, i: number) =>
+    scroll.getByText('segment-' + id + ' reply ' + i, { exact: true });
+  const latestButton = pane.getByRole('button', { name: '回到最新', exact: true });
+  await expect(hit).toBeInViewport();
+  await expect(hit).toBeFocused();
+  expect(requests).toEqual([null]);
+  await scroll.hover();
+  for (const [id, i, direction] of [
+    [8, 69, 1],
+    [11, 69, 1],
+    [6, 0, -1]
+  ] as const) {
+    await page.mouse.wheel(0, direction * (await scroll.evaluate((e) => e.scrollHeight)));
+    const retained = row(id, i);
+    await expect(retained).toBeInViewport();
+    const before = (await retained.boundingBox())!.y;
+    // Hold the prepend until we have measured its anchor. At the other edge,
+    // the same native wheel that requests a page must not scroll into it.
+    if (direction > 0) await page.mouse.wheel(0, 150);
+    else older.resolve();
+    await expect(direction > 0 ? row(id + 1, 0) : row(id - 1, 69)).toBeAttached();
+    await expect(retained).toBeInViewport();
+    await expect
+      .poll(async () => Math.abs((await retained.boundingBox())!.y - before))
+      .toBeLessThan(2);
+    await expect(latestButton).toBeVisible();
+    await expect(scroll.getByText(latest, { exact: true })).toHaveCount(0);
+    expect(await scroll.locator('[data-entry-key]').count()).toBeLessThan(120);
+  }
+  expect(requests).toEqual([null, 'after-8', 'after-11', 'before-6']);
+  await page.mouse.wheel(0, await scroll.evaluate((e) => e.scrollHeight));
+  await expect(row(14, 69)).toBeInViewport();
+  await expect(latestButton).toBeVisible();
+  await latestButton.click();
+  await expect(scroll.getByText(latest, { exact: true })).toBeInViewport();
+  await expect(hit).toHaveCount(0);
+});
+
+test('Search reveals a distant hit in long history without mounting the intervening records', async ({
+  page
+}) => {
+  await openWorkspace(page, { twoSessions: true });
+  await page.route('**/api/agent-sessions/session-1/history/window?**', (route) => {
+    const [segment] = segments(7, 7);
+    const reply = segment!.items[0]!;
+    const items = Array.from({ length: 500 }, (_, i) =>
+      i === 240
+        ? reply
+        : {
+            ...reply,
+            id: 'archived-' + i,
+            payload: { ...reply.payload, text: historyText(i + 100) }
+          }
+    );
+    return json(route, {
+      segments: [{ ...segment, items }],
+      anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+      beforeCursor: null,
+      afterCursor: null
+    });
+  });
+  await page.keyboard.press('Control+Shift+H');
+  const aside = page.locator('.workspace-aside');
+  const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+  await search.fill(needle);
+  await search.press('Enter');
+  await aside.getByText('Release planning', { exact: true }).click();
+  const hit = page.locator('[data-history-item="item-7"]');
+  await expect(hit).toBeFocused();
+  await expect(hit).toBeInViewport();
+  await expect(page.getByText(historyText(339), { exact: true })).toBeAttached();
+  await expect(page.getByText(historyText(341), { exact: true })).toBeAttached();
+  await expect(hit).toBeInViewport();
+  expect(await highlightedText(page)).toEqual([needle]);
+  expect(await page.locator('[data-entry-key]').count()).toBeLessThan(150);
+  const scroll = page.locator('.workspace-grid > .conversation-panel .conversation-scroll');
+  await scroll.focus();
+  await scroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight * 0.2;
+  });
+  await expect(hit).not.toBeInViewport();
+  const visible = scroll.locator('[data-entry-key*="archived-"]:visible');
+  await expect
+    .poll(() =>
+      visible.evaluateAll((rows) =>
+        rows.some((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.top > 0 && rect.bottom < innerHeight;
+        })
+      )
+    )
+    .toBe(true);
+  const reading = await scroll.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const center = rect.top + rect.height / 2;
+    const row = [...element.querySelectorAll<HTMLElement>('[data-entry-key]')].find(
+      (row) =>
+        row.getBoundingClientRect().top >= center - 60 &&
+        row.getBoundingClientRect().top < center + 60
+    )!;
+    element.scrollTop += row.getBoundingClientRect().top + row.clientHeight / 2 - center;
+    return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - rect.top };
+  });
+  expect(reading.key).toContain('archived-');
+  await page.locator('.session-row').filter({ hasText: 'Second conversation' }).click();
+  await expect(hit).toHaveCount(0);
+  await page.locator('.session-row').filter({ hasText: 'Release planning' }).click();
+  const restored = scroll.locator('[data-entry-key="' + reading.key + '"]');
+  await expect(restored).toBeInViewport();
+  await expect
+    .poll(async () =>
+      Math.abs((await restored.boundingBox())!.y - (await scroll.boundingBox())!.y - reading.offset)
+    )
+    .toBeLessThan(3);
+  await expect(hit).not.toBeFocused();
+});
 
 test('Search opens and focuses only the matching message in a folded Agent collaboration group', async ({
   page

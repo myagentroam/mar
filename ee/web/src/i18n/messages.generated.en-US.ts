@@ -2104,7 +2104,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'organizationUserManagementPage.enterAUsernameEmailOrDisplayName': 'Name or email',
   'organizationUserManagementPage.role': 'Role:',
   'organizationUserManagementPage.selectARole2': 'Select a role',
-  'organizationUserManagementPage.allRoles': 'All Roles',
   'organizationUserManagementPage.organization2': 'Organization:',
   'organizationUserManagementPage.selectAnOrganization2': 'Select organization',
   'organizationUserManagementPage.status': 'Status:',

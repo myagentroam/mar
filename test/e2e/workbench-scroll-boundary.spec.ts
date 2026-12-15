@@ -12,6 +12,8 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 // @test-covers packages/web-core/src/styles.css
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
+// @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
+// @test-covers packages/web-core/src/view/workspace/WorkspaceSessionList.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceFileTree.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceGitChanges.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceGitHistory.vue
@@ -209,6 +211,113 @@ for (const width of [1440, 390]) {
     expect(leadingEdges).toEqual(leadingEdges.map(() => leadingEdges[0]));
   });
 }
+
+test('Narrow desktop keeps the reading column usable beside the session list', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 768, height: 900 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  const resources = page.locator('.workspace-tree');
+  await resources.getByRole('button', { name: /node-1/ }).click();
+  await resources.getByRole('button', { name: 'project' }).click();
+  const sessions = page.locator('.conversation-sidebar');
+  await sessions.locator('.session-link').first().click();
+  const main = page.locator('.workspace-grid > .conversation-panel');
+  const reply = main.locator('.assistant_message .agent-markdown').first();
+  await expect(reply).toBeVisible();
+  const readingWidth = () => reply.evaluate((element) => element.clientWidth);
+  // Keep room for a line of CJK text as well as status and copy controls in nested rows.
+  await expect.poll(readingWidth).toBeGreaterThanOrEqual(240);
+  await expect(resources).toBeVisible();
+  const create = sessions.locator('.new-session-button');
+  await expect(create).toBeInViewport({ ratio: 1 });
+  const label = create.locator('.mar-ui-button__label');
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const field = (await sessions.locator('.session-search .mar-ui-input').boundingBox())!;
+  expect((await create.boundingBox())!.width).toBeCloseTo(field.width, 1);
+  const compactWidth = (await sessions.boundingBox())!.width;
+  const aside = page.locator('.workspace-aside');
+  await expect(aside).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(aside).toBeVisible();
+  await expect.poll(readingWidth).toBeGreaterThanOrEqual(320);
+  expect((await sessions.boundingBox())!.width).toBeGreaterThan(compactWidth);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(aside).toBeHidden();
+  await expect.poll(readingWidth).toBeGreaterThanOrEqual(240);
+  await expect(main.locator('.composer-input')).toBeInViewport({ ratio: 1 });
+});
+
+test('Narrow desktop keeps a pinned title readable with attention, time and actions', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  const now = Date.now();
+  const session = {
+    id: 'review',
+    runner: 'codex',
+    customTitle: 'Release notes and recovery checklist',
+    externalSessionId: 'native:review',
+    workspaceId: 'workspace-1',
+    pinOrder: 0,
+    activity: 'RUNNING',
+    lastActivityAt: now - 365 * 86_400_000,
+    control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
+  };
+  await page.route('**/api/agent-sessions?*', (route) =>
+    json(route, { sessions: [session], nextCursor: null })
+  );
+  await page.route('**/api/notifications', (route) =>
+    json(route, {
+      notifications: [
+        {
+          id: 'review-request',
+          kind: 'agent',
+          label: 'review_requested',
+          title: 'Review requested',
+          message: 'Check the draft',
+          createdAt: now,
+          updatedAt: now,
+          expiresAt: now + 60_000,
+          read: false,
+          target: {
+            targetType: 'WORKSPACE_SESSION',
+            nodeId: 'node-1',
+            workspaceId: session.workspaceId,
+            sessionId: session.id
+          }
+        }
+      ]
+    })
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  await tree.getByRole('button', { name: 'project' }).click();
+  const row = page
+    .locator('.conversation-sidebar .session-row')
+    .filter({ hasText: session.customTitle });
+  await expect(row.getByText('Attention', { exact: true })).toBeVisible();
+  await expect(row.locator('.mar-session-activity')).toBeVisible();
+  await expect(row.locator('time')).toHaveText('>365d');
+  await row.locator('.session-link').focus();
+  await page.keyboard.press('Tab');
+  await expect(row.locator('.session-more-button')).toBeFocused();
+  const title = row.locator('strong');
+  // Leave at least two characters plus the ellipsis, even when all markers are present.
+  expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(42);
+  expect((await row.boundingBox())!.height).toBe(32);
+  expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
 
 test('Desktop Files scrolls independently without moving the workbench frame', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });

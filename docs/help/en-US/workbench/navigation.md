@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-15
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -39,7 +39,7 @@ Use `Ctrl+W` / `Alt+W` to close the active normal tab and `Ctrl+Shift+W` / `Alt+
 
 An offline or disabled Node keeps its registered resources visible but blocks live operations. Existing tabs still activate immediately; reconnect or enable the host before using files, sessions, or terminals.
 
-A green dot next to a Node means it is available. In workspace tabs and session lists, a green dot means a task is active, including while stopping; no active tasks means no dot. A green dot on the session tree button means it has a running or sleeping descendant. In the open tree, amber marks sleeping sessions.
+A green dot next to a Node means it is available. In workspace tabs and session lists, a green dot means a task is active, including while stopping; no active tasks means no dot. A green dot on the collaboration network button means another session in the same network is running.
 
 On mobile, tap the active **Work** icon in the top bar to open the resource tree. Selecting a Workspace closes the drawer and returns to the Agent conversation. Tap the active **Chat** icon to open the chat-history drawer. Admin no longer has a separate Skill Center entry. Skill Configuration, Skill Sources, and Environment Secrets appear consecutively, while MCP Sources remains a separate Admin section; Skill Configuration switches between Skill and MCP in the page.
 
@@ -47,7 +47,9 @@ Settings contains Account Security, Appearance, Notification preferences, Quick 
 
 ## Personal notes
 
-Click **Notes** directly above **Admin** in the desktop activity rail. Click the icon again, click outside, or press `Esc` to close it. On [mobile](mobile.md), tap the same icon on the right of the top bar to open the dialog. The first tab, **Scratchpad**, is always available: you can edit or clear it, but cannot rename, move, or delete it. Use `+` in the tab bar to add a note and start typing. If you switch notes, resume editing, or move focus while it is being created, the new note is added without changing your selection or focus. Editing the note text does not change its title. If you leave the title blank or clear it, the tab shows **Untitled**. To rename, delete, or move a note you added, select its tab and open `⋯`, or right-click the tab on desktop. **Move left** and **Move right** move the tab one place. On desktop you can also drag tabs directly; on mobile, swipe to browse them.
+Click **Notes** directly above **Admin** in the desktop activity rail. Click the icon again, click outside, or press `Esc` to close it. Drag the upper-right corner of the panel to resize it. Drag up and to the right to make it larger. This browser remembers the panel size for your account across all notes. The size does not sync to other devices. On [mobile](mobile.md), tap the same icon on the right of the top bar to open the dialog.
+
+The first tab, **Scratchpad**, is always available: you can edit or clear it, but cannot rename, move, or delete it. Use `+` in the tab bar to add a note and start typing. If you switch notes, resume editing, or move focus while it is being created, the new note is added without changing your selection or focus. Editing the note text does not change its title. If you leave the title blank or clear it, the tab shows **Untitled**. To rename, delete, or move a note you added, select its tab and open `⋯`, or right-click the tab on desktop. **Move left** and **Move right** move the tab one place. On desktop you can also drag tabs directly; on mobile, swipe to browse them.
 
 Editing is available after the initial load. Reopen Notes on the same page and keep typing while it checks for updates in the background. Text saves automatically. Notes and their order sync across devices signed in to the same account on the same server. Notes are not sent to the Agent. Reloading the current browser tab restores its unsynced draft. If **Not synced** appears below the editor, select **Retry** or copy your draft before closing the tab. Separate edits merge automatically when safe. If a change cannot be merged, you can review and use the other version or save your draft as a new note.
 

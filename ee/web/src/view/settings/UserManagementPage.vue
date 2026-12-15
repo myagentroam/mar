@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -192,12 +193,12 @@ onMounted(() => {
 onUnmounted(() => usersPage.dispose());
 </script>
 <template>
-  <section class="mar-management-page">
+  <section class="mar-management-page mar-management-list">
     <div class="mar-table-actions">
       <MarButton :icon="marIcon('refresh')" :disabled="tableLoading" @click="load">{{
         translate('generated.organizationUserManagementPage.refresh')
       }}</MarButton>
-      <MarButton type="primary" @click="createOpen = true">{{
+      <MarButton type="primary" :icon="marIcon('plus')" @click="createOpen = true">{{
         translate('generated.userManagementPage.createUser')
       }}</MarButton>
     </div>
@@ -216,18 +217,28 @@ onUnmounted(() => usersPage.dispose());
       <MarTableColumn
         prop="username"
         :label="translate('generated.userManagementPage.username')"
+        min-width="140"
         sortable="custom"
-      /><MarTableColumn
+      >
+        <template #default="{ row }">
+          <ManagementDetailButton @open="openUserDetail(row)">{{
+            row.username
+          }}</ManagementDetailButton>
+        </template> </MarTableColumn
+      ><MarTableColumn
         prop="email"
         :label="translate('generated.userManagementPage.email')"
+        min-width="180"
         sortable="custom"
       /><MarTableColumn
         prop="nickname"
         :label="translate('generated.userManagementPage.nickname')"
+        min-width="140"
         sortable="custom"
       /><MarTableColumn
         prop="role"
         :label="translate('generated.userManagementPage.role')"
+        min-width="120"
         sortable="custom"
         ><template #default="{ row }">{{
           row.isAdmin
@@ -236,8 +247,8 @@ onUnmounted(() => usersPage.dispose());
         }}</template></MarTableColumn
       ><MarTableColumn
         :label="translate('generated.userManagementPage.actions')"
-        :width="usersPage.mobileViewport.value ? undefined : 180"
-        :min-width="usersPage.mobileViewport.value ? 144 : undefined"
+        :width="usersPage.mobileViewport.value ? undefined : 224"
+        :min-width="usersPage.mobileViewport.value ? 208 : undefined"
         ><template #default="{ row }"
           ><div class="mar-row-actions mar-row-actions--wrap" @click.stop>
             <MarButton v-if="!row.isAdmin" link :icon="marIcon('key')" @click="confirmReset(row)">{{

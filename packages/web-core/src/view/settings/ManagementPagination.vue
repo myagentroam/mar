@@ -7,8 +7,10 @@ import { MANAGEMENT_PAGE_SIZE } from '../../service/management-pagination-servic
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { errorMessage } from '../../util/error-presentation.js';
 
+// Shared by user workspaces and administration; the owning query supplies the page boundaries.
 const props = withDefaults(
   defineProps<{
+    readonly surface?: 'user' | 'admin';
     readonly total?: number;
     readonly page: number;
     readonly pageSize?: number;
@@ -86,7 +88,7 @@ onUnmounted(() => observer?.disconnect());
 </script>
 
 <template>
-  <div :class="['management-pagination', { 'is-desktop': !mobile }]">
+  <div :class="['management-pagination', { 'is-desktop': !mobile, 'is-user': surface === 'user' }]">
     <MarPagination
       v-if="!mobile"
       :current-page="page"
@@ -137,6 +139,16 @@ onUnmounted(() => observer?.disconnect());
   justify-content: flex-end;
   border-top: 1px solid var(--mar-border-subtle);
   background: var(--mar-bg-panel);
+}
+
+.management-pagination.is-user {
+  --mar-ui-primary-button-bg: var(--mar-fill-selection);
+  --mar-ui-primary-button-fg: var(--mar-text-primary);
+  --mar-ui-primary-button-border: transparent;
+  --mar-ui-primary-button-hover: var(--mar-fill-selection);
+  --mar-ui-primary-button-active: var(--mar-fill-selection);
+  border-block-start: 0;
+  background: transparent;
 }
 
 .management-mobile-status {

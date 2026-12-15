@@ -9,6 +9,7 @@ export class AuthenticationContextChangedError extends DOMException {
 }
 
 export interface WorkbenchHttpService {
+  readonly authenticationSignal: AbortSignal;
   readonly networkUnavailable: Readonly<Ref<boolean>>;
   request<T>(path: string, init?: RequestInit & { responseType?: 'arrayBuffer' }): Promise<T>;
   renewCsrfToken(): Promise<string>;
@@ -17,7 +18,7 @@ export interface WorkbenchHttpService {
 
 /** Local tools share the application's HTTP owner, not a second reachability state. */
 export const WORKBENCH_HTTP_KEY: InjectionKey<
-  Pick<WorkbenchHttpService, 'request' | 'networkUnavailable'>
+  Pick<WorkbenchHttpService, 'request' | 'networkUnavailable' | 'authenticationSignal'>
 > = Symbol('workbench-http');
 
 interface WorkbenchHttpServiceOptions {
@@ -31,19 +32,21 @@ export function createWorkbenchHttpService(
   options: WorkbenchHttpServiceOptions
 ): WorkbenchHttpService {
   let csrfTokenRenewal: Promise<string> | undefined;
-  let authenticationGeneration = 0;
+  let authentication = new AbortController();
   const networkUnavailable = ref(false);
   let networkRequest = 0;
   let networkObservation = 0;
 
   function invalidateAuthentication(): void {
-    authenticationGeneration += 1;
+    const previous = authentication;
+    authentication = new AbortController();
     csrfTokenRenewal = undefined;
     networkUnavailable.value = false;
+    previous.abort();
   }
 
-  function assertCurrent(generation: number): void {
-    if (generation !== authenticationGeneration) throw new AuthenticationContextChangedError();
+  function assertCurrent(generation: AbortSignal): void {
+    if (generation.aborted) throw new AuthenticationContextChangedError();
   }
 
   function observeNetwork(requestId: number, unavailable: boolean): void {
@@ -56,7 +59,7 @@ export function createWorkbenchHttpService(
   async function fetchResponse(
     path: string,
     init: RequestInit,
-    generation: number
+    generation: AbortSignal
   ): Promise<Response> {
     const requestId = ++networkRequest;
     try {
@@ -78,7 +81,7 @@ export function createWorkbenchHttpService(
     path: string,
     init: RequestInit & { responseType?: 'arrayBuffer' } = {},
     retriedAfterCsrfRenewal = false,
-    generation = authenticationGeneration
+    generation = authentication.signal
   ): Promise<T> {
     const { responseType, ...fetchInit } = init;
     const response = await fetchResponse(
@@ -117,7 +120,7 @@ export function createWorkbenchHttpService(
 
   async function renewCsrfToken(): Promise<string> {
     if (csrfTokenRenewal !== undefined) return csrfTokenRenewal;
-    csrfTokenRenewal = renewCsrfTokenOnce(authenticationGeneration);
+    csrfTokenRenewal = renewCsrfTokenOnce(authentication.signal);
     const renewal = csrfTokenRenewal;
     try {
       return await renewal;
@@ -126,7 +129,7 @@ export function createWorkbenchHttpService(
     }
   }
 
-  async function renewCsrfTokenOnce(generation: number): Promise<string> {
+  async function renewCsrfTokenOnce(generation: AbortSignal): Promise<string> {
     const response = await fetchResponse(
       '/api/auth/csrf',
       {
@@ -156,6 +159,9 @@ export function createWorkbenchHttpService(
     request,
     renewCsrfToken,
     invalidateAuthentication,
+    get authenticationSignal() {
+      return authentication.signal;
+    },
     networkUnavailable: readonly(networkUnavailable)
   };
 }

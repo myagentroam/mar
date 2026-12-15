@@ -34,7 +34,6 @@ for (const viewport of [
       createLabel: 'Create key',
       url: '/console?view=settings',
       selector: '.user-api-keys',
-      tableLoading: true,
       api: '**/api/user-api-keys',
       response: { keys: [] }
     },
@@ -88,29 +87,6 @@ for (const viewport of [
           const table = panel.locator('.mar-ui-table');
           await expect(mask).toHaveCount(0);
           await expect(table).toHaveAttribute('aria-busy', 'true');
-          if (entry.name === 'API key management') {
-            const heading = await panel.getByRole('heading').boundingBox();
-            const summary = await panel
-              .getByText('Manage keys for the MAR API.', { exact: true })
-              .boundingBox();
-            const create = await panel
-              .getByRole('button', { name: entry.createLabel, exact: true })
-              .boundingBox();
-            const refresh = await panel
-              .getByRole('button', { name: 'Refresh', exact: true })
-              .boundingBox();
-            const grid = await table.boundingBox();
-            expect(heading!.x).toBeGreaterThan((await panel.boundingBox())!.x);
-            expect(summary!.x).toBeCloseTo(heading!.x);
-            expect(create!.x).toBeCloseTo(heading!.x);
-            expect(grid!.x).toBeCloseTo(heading!.x);
-            expect(create!.y).toBeGreaterThan(summary!.y + summary!.height);
-            expect(grid!.y).toBeGreaterThan(create!.y + create!.height);
-            expect(refresh!.y).toBeCloseTo(create!.y);
-            const buttonGap = refresh!.x - (create!.x + create!.width);
-            expect(buttonGap).toBeGreaterThan(0);
-            expect(buttonGap).toBeLessThanOrEqual(grid!.y - (create!.y + create!.height));
-          }
           await expect(table.getByRole('columnheader').first()).toBeVisible();
           await expect(table.getByRole('progressbar', { name: 'Loading' })).toBeVisible();
           await expect(progress).toHaveCount(1);
@@ -142,7 +118,7 @@ for (const viewport of [
           const indicator = await spinner.evaluate((element) => {
             const style = getComputedStyle(element);
             const probe = document.createElement('span');
-            probe.style.color = 'var(--mar-text-secondary)';
+            probe.style.color = 'var(--mar-ui-control-primary-bg)';
             element.append(probe);
             const color = getComputedStyle(probe).color;
             probe.remove();
@@ -184,6 +160,27 @@ for (const viewport of [
         if ('tableLoading' in entry) {
           await expect(progress).toBeHidden();
           await expect(panel.getByText('No data', { exact: true })).toBeVisible();
+        }
+        if (entry.name === 'API key management') {
+          const heading = (await panel.getByRole('heading').boundingBox())!;
+          const summary = (await panel
+            .getByText('Manage keys for the MAR API.', { exact: true })
+            .boundingBox())!;
+          const create = (await panel
+            .getByRole('button', { name: entry.createLabel, exact: true })
+            .boundingBox())!;
+          const refresh = (await panel
+            .getByRole('button', { name: 'Refresh', exact: true })
+            .boundingBox())!;
+          const empty = panel.getByText('No API keys yet.', { exact: true });
+          await expect(empty).toBeVisible();
+          expect(heading.x).toBeGreaterThan((await panel.boundingBox())!.x);
+          expect(summary.x).toBeCloseTo(heading.x);
+          expect(refresh.x).toBeCloseTo(heading.x);
+          expect(create.y).toBeGreaterThan(summary.y + summary.height);
+          expect((await empty.boundingBox())!.y).toBeGreaterThan(create.y + create.height);
+          expect(refresh.y).toBeCloseTo(create.y);
+          expect(create.x - refresh.x - refresh.width).toBeCloseTo(8);
         }
         if (entry.name === 'environment secrets') {
           const filterSize = '12px';

@@ -780,7 +780,9 @@ onBeforeUnmount(() => {
       <ul v-if="attachments.length" class="hosted-attachments">
         <li v-for="attachment in attachments" :key="attachment.id">
           <img v-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.name" />
-          <span v-tooltip="attachment.name">{{ attachment.name }}</span>
+          <span v-tooltip="{ content: attachment.name, touch: true, overflowOnly: true }">{{
+            attachment.name
+          }}</span>
           <small v-if="attachment.status === 'PENDING'" role="status" aria-live="polite">
             {{ translate('hostedConversations.uploadAfterCreate') }}
           </small>
@@ -1032,6 +1034,7 @@ onBeforeUnmount(() => {
 
 .hosted-attachments {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   max-height: 120px;
   margin: 0;
   overflow: auto;
@@ -1041,12 +1044,11 @@ onBeforeUnmount(() => {
 }
 
 .hosted-attachments li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 36px;
-  border-bottom: 1px solid var(--mar-border-subtle);
   padding: 5px 10px;
   font-size: var(--mar-font-size-body);
 }
@@ -1058,7 +1060,9 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 
-.hosted-attachments span {
+.hosted-attachments li > span {
+  flex: 1 1 4rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1067,15 +1071,27 @@ onBeforeUnmount(() => {
 .hosted-attachments small {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
+  overflow-wrap: anywhere;
 }
 
 .hosted-attachments .attachment-error {
+  order: 1;
+  flex-basis: 100%;
   color: var(--mar-color-danger-text);
 }
 
 .hosted-attachments button {
+  flex: none;
   border: 0;
   cursor: pointer;
+}
+
+.hosted-attachments .mar-icon-action {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
 }
 
 .hosted-composer-actions {
@@ -1120,9 +1136,9 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 100%;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--composer-dropdown-trigger-gap);
   box-sizing: border-box;
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-control);
   line-height: 1;
 }
 
@@ -1160,7 +1176,7 @@ onBeforeUnmount(() => {
 
 .hosted-template-name {
   overflow: hidden;
-  padding-inline: 0.55rem;
+  padding-inline: var(--composer-dropdown-trigger-padding);
   white-space: nowrap;
   background: transparent;
   color: var(--mar-text-primary);
@@ -1189,7 +1205,9 @@ onBeforeUnmount(() => {
 
 @media (max-width: 767px) {
   .hosted-composer-toolbar {
-    grid-template-columns: auto minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+    display: grid;
+    grid-template-rows: minmax(var(--composer-toolbar-row-height), auto);
+    grid-template-columns: auto fit-content(45%) minmax(0, 1fr) auto;
   }
 
   .hosted-icon-button {
@@ -1218,10 +1236,6 @@ onBeforeUnmount(() => {
     max-width: 100%;
     grid-column: 2;
     grid-row: 1;
-  }
-
-  .hosted-template-trigger {
-    width: 100%;
   }
 
   .hosted-composer-actions {

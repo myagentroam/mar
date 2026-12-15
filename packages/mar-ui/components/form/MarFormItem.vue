@@ -143,7 +143,7 @@ watch(
       <slot name="label">{{ label }}</slot>
     </component>
     <div class="mar-ui-form-item__content">
-      <slot />
+      <slot :error-id="error && showMessage ? errorId : undefined" />
       <div v-if="error && showMessage" :id="errorId" class="mar-ui-form-item__error" role="alert">
         {{ error }}
       </div>

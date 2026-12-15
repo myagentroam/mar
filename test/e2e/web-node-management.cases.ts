@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { json, mockConsoleApi, write } from './support/web-console-api.js';
 import { mockPersonalResources } from './support/web-auth-settings-fixture.js';
 
@@ -257,7 +257,13 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await form.getByRole('button', { name: text.create, exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
     await expect(form.getByRole('button', { name: text.create, exact: true })).toBeDisabled();
-    await expect(form.getByRole('button', { name: text.close, exact: true })).toBeDisabled();
+    await expect(
+      form.locator('footer').getByRole('button', { name: text.close, exact: true })
+    ).toBeDisabled();
+    await expect(
+      form.locator('header').getByRole('button', { name: text.close, exact: true })
+    ).toHaveCount(0);
+    await expect(form.getByRole('textbox', { name: text.name })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(form).toBeVisible();
     completeCreation!();
@@ -281,7 +287,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       path: testInfo.outputPath(`registration-receipt-${locale}.png`),
       animations: 'disabled'
     });
-    await receipt.getByRole('button', { name: text.close, exact: true }).click();
+    await receipt.locator('footer').getByRole('button', { name: text.close, exact: true }).click();
     await expect(receipt).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: text.work, exact: true }).click();
@@ -453,7 +459,7 @@ test('Administrators configure SMTP, view built-in templates, and test email thr
   await expect(
     viewer.frameLocator('iframe').getByText('Example notification message')
   ).toBeVisible();
-  await viewer.getByRole('button', { name: '关闭', exact: true }).click();
+  await viewer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await smtpDialog.locator('.smtp-toggle').getByRole('switch').click();
   await expect(smtpDialog.locator('.smtp-form__pair .mar-ui-input-number input')).toHaveCSS(
     'text-align',
@@ -497,7 +503,7 @@ test('Administrators configure SMTP, view built-in templates, and test email thr
   await dialog.getByRole('button', { name: '发送测试' }).click();
   await expect(dialog).toHaveCount(0);
   expect(tests).toEqual([{ email: 'admin@example.test', templateId: 'test-en-US' }]);
-  await reopenedViewer.getByRole('button', { name: '关闭', exact: true }).click();
+  await reopenedViewer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await smtpDialog.locator('.smtp-toggle').getByRole('switch').click();
   await smtpDialog.getByRole('button', { name: '保存' }).click();
   await expect(page.getByText('停用后将删除已保存的 SMTP 配置与密码')).toBeVisible();
@@ -523,8 +529,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             loadedMcp: '已加载 MCP',
             schedule: 'MAR 自动化',
             scheduleDescription: '查看、创建和更新当前会话的自动化。',
-            notification: 'MAR 邮件通知',
-            notificationDescription: '向指定邮箱发送通知邮件。',
+            notification: 'MAR 通知',
+            notificationDescription: '按已支持能力向发起账号推送，或向获授权邮箱发信。',
             injected: '执行时注入',
             loaded: '已加载',
             noDescription: '暂无描述'
@@ -536,8 +542,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             loadedMcp: 'Loaded MCP',
             schedule: 'MAR automations',
             scheduleDescription: 'View, create, and update automations for the current session.',
-            notification: 'MAR email notifications',
-            notificationDescription: 'Send notification emails to a specified recipient.',
+            notification: 'MAR notifications',
+            notificationDescription:
+              'Send Push to the initiating account or email to an authorized recipient, when supported.',
             injected: 'Injected during execution',
             loaded: 'Loaded',
             noDescription: 'No description'
@@ -556,23 +563,25 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     );
     let reportBuiltIns = true;
     let catalogVersion = '1.0.0';
-    await page.route('**/api/mcp-catalog', (route) =>
-      json(route, {
-        entries: [
-          {
-            id: 'browser',
-            sourceId: 'registry',
-            scope: 'PERSONAL',
-            serverName: 'browser',
-            displayName: 'Browser tools',
-            description: 'Browser automation tools',
-            version: catalogVersion,
-            featured: false,
-            tags: [],
-            runtime: { transport: 'STDIO' }
-          }
-        ]
-      })
+    await page.route(
+      (url) => url.pathname === '/api/mcp-catalog',
+      (route) =>
+        json(route, {
+          entries: [
+            {
+              id: 'browser',
+              sourceId: 'registry',
+              scope: 'PERSONAL',
+              serverName: 'browser',
+              displayName: 'Browser tools',
+              description: 'Browser automation tools',
+              version: catalogVersion,
+              featured: false,
+              tags: [],
+              runtime: { transport: 'STDIO' }
+            }
+          ]
+        })
     );
     await page.route(/\/api\/workspaces\/workspace-1\/mcps\?nodeId=node-1$/, (route) =>
       json(route, {
@@ -657,6 +666,9 @@ test('Node and workspace management show resource names and use default controls
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
   await mockPersonalResources(page);
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/runner-usage/status?nodeId=node-1', (route) =>
     json(route, { statuses: [] })
   );
@@ -676,9 +688,16 @@ test('Node and workspace management show resource names and use default controls
   await page.getByRole('button', { name: '工作区管理' }).click();
   await expect(page.getByRole('cell', { name: '研发节点', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '节点管理' }).click();
+  const node = page
+    .locator('.resource-management-panel')
+    .getByRole('button', { name: '研发节点', exact: true });
+  await node.press('Enter');
+  const details = page.getByRole('dialog', { name: '节点详情' });
+  await expect(details).toContainText('node-1');
+  await page.keyboard.press('Escape');
+  await expect(node).toBeFocused();
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
 
-  const details = page.getByRole('dialog', { name: '节点详情' });
   await expect(details).toContainText('node-1');
   await details.getByRole('button', { name: '关闭', exact: true }).click();
   const deleteButtons = page
@@ -727,7 +746,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
       connected: true,
       upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.9.131' }
     },
-    ...Array.from({ length: 10 }, (_, index) => ({
+    ...Array.from({ length: 20 }, (_, index) => ({
       id: `current-${index}`,
       displayName: `当前版本-${index}`,
       connected: true,
@@ -746,20 +765,28 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
       upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.9.131' }
     }
   ];
-  await page.route('**/api/resources*', (route) =>
-    json(route, {
-      nodes: nodes.map(({ id, displayName }) => ({
-        id,
-        displayName,
-        ownership: { ownerType: 'PERSONAL', ownerUserId: id === 'node-c' ? 2 : 1 }
-      })),
-      workspaces: []
-    })
-  );
+  await page.route('**/api/resources*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const rows = nodes
+      .filter((node) => node.displayName.includes(query.get('keyword') ?? ''))
+      .map((node) => ({
+        ...node,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: node.id === 'node-c' ? 2 : 1 }
+      }));
+    if (!query.has('page')) return json(route, { nodes: rows, workspaces: [] });
+    return json(route, {
+      nodes: rows.slice(0, 20),
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: rows.length,
+      hasMore: rows.length > 20
+    });
+  });
   let upgradeable = true;
   let canManageNodeC = true;
   let pendingNodeA = false;
-  await page.route('**/api/nodes', (route) =>
+  await page.route(/\/api\/(?:management\/)?nodes$/u, (route) =>
     json(route, {
       nodes: nodes.map((node) => ({
         ...node,
@@ -777,9 +804,15 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   );
   const pushed: string[] = [];
   let failNodeB = true;
-  await page.route(/\/api\/nodes\/[^/]+\/upgrade$/, (route) => {
+  const detached = Promise.withResolvers<void>();
+  let leaving = false;
+  await page.route(/\/api\/nodes\/[^/]+\/upgrade$/, async (route) => {
     const id = route.request().url().split('/').at(-2)!;
     pushed.push(id);
+    if (leaving) {
+      await detached.promise;
+      if (id === 'node-a') return json(route, { status: 'PENDING_CONFIRMATION' });
+    }
     if (id === 'node-b' && failNodeB)
       return route.fulfill({
         status: 409,
@@ -796,6 +829,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page.getByRole('button', { name: '节点管理' }).click();
   const panel = page.locator('.resource-management-panel');
+  await expect(panel.getByRole('cell', { name: '可升级乙' })).toBeVisible();
   await expect(panel.getByRole('cell', { name: '可升级丙' })).toHaveCount(0);
   await panel.getByPlaceholder('请输入名称或 ID').fill('可升级甲');
   await expect(panel.getByRole('cell', { name: '可升级乙' })).toHaveCount(0);
@@ -818,7 +852,12 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   expect(pushed).toEqual(['node-a', 'node-b', 'node-c', 'node-a', 'node-b', 'node-c']);
   upgradeable = false;
   await panel.getByRole('button', { name: '刷新' }).click();
-  await expect(panel.getByRole('button', { name: '推送全部' })).toBeDisabled();
+  const noCandidates = page.waitForResponse((r) => /\/api\/(?:management\/)?nodes$/u.test(r.url()));
+  await panel.getByRole('button', { name: '推送全部' }).click();
+  await noCandidates;
+  await expect(panel.getByRole('button', { name: '推送全部' })).toBeEnabled();
+  await expect(confirmation).toHaveCount(0);
+  expect(pushed).toHaveLength(6);
   upgradeable = true;
   canManageNodeC = false;
   pendingNodeA = true;
@@ -827,12 +866,68 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   await expect(confirmation).toContainText('1 台可升级节点');
   await confirmation.getByRole('button', { name: '取消' }).click();
   expect(pushed).toHaveLength(6);
+  leaving = true;
+  pendingNodeA = false;
+  failNodeB = true;
+  await panel.getByRole('button', { name: '推送全部' }).click();
+  try {
+    await confirmation.getByRole('button', { name: '推送全部' }).click();
+    await expect.poll(() => pushed.slice(6)).toEqual(['node-a']);
+    await page.getByRole('button', { name: '工作区管理', exact: true }).click();
+    await expect(panel.getByRole('button', { name: '推送全部' })).toHaveCount(0);
+  } finally {
+    detached.resolve();
+  }
+  await expect(report).toHaveCount(1);
+  await expect(report).toContainText('已推送 0 台，失败 1 台：可升级乙');
+  await expect(report).toContainText('NODE_OFFLINE');
+  await report.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(
+    page
+      .locator('.mar-message--warning')
+      .filter({ hasText: '请求结果待确认，请勿立即重试：可升级甲' })
+  ).toHaveCount(1);
+  expect(pushed.slice(6)).toEqual(['node-a', 'node-b']);
 });
+
+async function mockManagementLicense(page: Page): Promise<void> {
+  await page.route('**/api/license', (route) =>
+    json(route, {
+      edition: 'ENTERPRISE',
+      state: 'ENTERPRISE_VALID',
+      reason: null,
+      licenseId: 'license-1',
+      enterpriseName: 'Management fixture',
+      expiresAt: null,
+      managementWritable: true
+    })
+  );
+}
+
+async function mockResourcePage(
+  page: Page,
+  resources: { nodes: unknown[]; workspaces: unknown[] }
+): Promise<void> {
+  await page.route('**/api/resources*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has('page')) return json(route, resources);
+    const nodes = params.get('resourceType') === 'NODE' ? resources.nodes : [];
+    const workspaces = params.get('resourceType') === 'WORKSPACE' ? resources.workspaces : [];
+    return json(route, {
+      nodes,
+      workspaces,
+      page: 1,
+      pageSize: 20,
+      total: nodes.length + workspaces.length,
+      hasMore: false
+    });
+  });
+}
 
 test('Workspace management neither displays nor requests workspace groups', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   let groupRequests = 0;
-  const resourceResponse = () => ({
+  const resources = {
     nodes: [
       {
         id: 'node-1',
@@ -852,8 +947,8 @@ test('Workspace management neither displays nor requests workspace groups', asyn
         ownership: { ownerType: 'PERSONAL', ownerUserId: 1 }
       }
     ]
-  });
-  await page.route('**/api/resources*', (route) => json(route, resourceResponse()));
+  };
+  await mockResourcePage(page, resources);
   await page.route(/\/api\/nodes$/, (route) =>
     json(route, {
       nodes: [
@@ -902,28 +997,27 @@ test('ADMIN can inspect other users personal resources in management while busin
       managementWritable: true
     })
   );
-  await page.route('**/api/resources*', (route) =>
-    json(route, {
-      nodes: [
-        {
-          id: 'other-node',
-          displayName: '其他用户节点',
-          connected: false,
-          disabled: false,
-          ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
-        }
-      ],
-      workspaces: [
-        {
-          nodeId: 'other-node',
-          nodeDisplayName: '其他用户节点',
-          workspaceId: 'other-workspace',
-          displayName: '其他用户工作区',
-          ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
-        }
-      ]
-    })
-  );
+  await mockManagementLicense(page);
+  await mockResourcePage(page, {
+    nodes: [
+      {
+        id: 'other-node',
+        displayName: '其他用户节点',
+        connected: false,
+        disabled: false,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
+      }
+    ],
+    workspaces: [
+      {
+        nodeId: 'other-node',
+        nodeDisplayName: '其他用户节点',
+        workspaceId: 'other-workspace',
+        displayName: '其他用户工作区',
+        ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
+      }
+    ]
+  });
   await page.route('**/api/management/nodes', (route) =>
     json(route, {
       nodes: [
@@ -941,13 +1035,29 @@ test('ADMIN can inspect other users personal resources in management while busin
     })
   );
   await page.route('**/api/organizations', (route) => json(route, { organizations: [] }));
-  await page.route('**/api/enterprise/users', (route) => json(route, { users: [] }));
+  // Entering management loads the user page; the owner filter reads the full snapshot.
+  await page.route('**/api/enterprise/users*', (route) =>
+    json(
+      route,
+      new URL(route.request().url()).searchParams.has('page')
+        ? { users: [], page: 1, pageSize: 20, total: 0, hasMore: false }
+        : { users: [] }
+    )
+  );
   await page.route('**/api/workspaces?nodeId=other-node', (route) =>
     json(route, { workspaces: [{ id: 'other-workspace', path: '/workspace' }] })
   );
   await page.route('**/api/environment-secrets**', (route) => json(route, { secrets: [] }));
 
+  await page.route(
+    '**/api/connectors/nodes/other-node/workspaces/other-workspace/overrides',
+    (route) => json(route, { overrides: [] })
+  );
+  await page.route('**/api/workspaces/other-workspace/git-policy?nodeId=other-node', (route) =>
+    json(route, { preserveGitConfig: false })
+  );
   await page.goto('/console');
+  await expect(page.getByRole('button', { name: '管理', exact: true })).toBeVisible();
   await expect(page.getByText('其他用户节点', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page.getByRole('button', { name: '节点管理' }).click();
@@ -1304,6 +1414,9 @@ test('Node environment secrets use compact metadata lists and reveal values only
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
   await mockPersonalResources(page);
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/resources?*', (route) =>
     json(route, {
       nodes: [
@@ -1350,9 +1463,9 @@ test('Node environment secrets use compact metadata lists and reveal values only
   await page.getByRole('cell', { name: '研发节点', exact: true }).click();
   const details = page.getByRole('dialog', { name: '节点详情' });
   const spacing = await details.evaluate((element) => {
-    const descriptions = element.querySelector('.mar-ui-descriptions')!.getBoundingClientRect();
+    const connectors = element.querySelector('.connector-overrides')!.getBoundingClientRect();
     const secrets = element.querySelector('.node-secret-manager')!.getBoundingClientRect();
-    return Math.round(secrets.top - descriptions.bottom);
+    return Math.round(secrets.top - connectors.bottom);
   });
   expect(spacing).toBeGreaterThanOrEqual(10);
   expect(spacing).toBeLessThanOrEqual(16);
@@ -1594,9 +1707,11 @@ test('Enterprise management exposes role-based sections and disables writes when
   await page.route('**/api/audit-events/audit-1', (route) => json(route, auditFixture.events[0]));
   await page.route('**/api/audit-events/audit-6', (route) => json(route, auditFixture.events[5]));
   await page.route('**/api/system-settings', (route) => json(route, { auditRetentionDays: 180 }));
-  await page.route('**/api/resources*', (route) => json(route, { nodes: [], workspaces: [] }));
+  await mockResourcePage(page, { nodes: [], workspaces: [] });
   await page.route('**/api/management/nodes', (route) => json(route, { nodes: [] }));
-  await page.route('**/api/environment-secrets', (route) => json(route, { secrets: [] }));
+  await page.route('**/api/environment-secrets*', (route) =>
+    json(route, { secrets: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '管理', exact: true }).click();
@@ -1656,15 +1771,15 @@ test('Enterprise management exposes role-based sections and disables writes when
     page
       .locator('.mar-ui-input')
       .filter({ has: page.getByPlaceholder('请输入用户、邮箱或显示名称') })
-  ).toHaveCSS('min-height', '26px');
+  ).toHaveCSS('min-height', '30px');
   const organizationFilter = filters.getByPlaceholder('请选择组织');
   await expect(organizationFilter).toBeVisible();
-  await expect(organizationFilter).toHaveCSS('font-size', '12px');
+  await expect(organizationFilter).toHaveCSS('font-size', '13px');
   expect(
     await organizationFilter.evaluate(
       (element) => getComputedStyle(element, '::placeholder').fontSize
     )
-  ).toBe('12px');
+  ).toBe('13px');
   await expect(page.getByRole('button', { name: '重置密码' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
 
@@ -1761,6 +1876,7 @@ test('Enterprise management exposes role-based sections and disables writes when
   await page.getByRole('button', { name: '系统配置' }).click();
   const frozenSettingNames = [
     '审计保留天数',
+    '空闲自动升级',
     '使用资源 URL',
     '邮件SMTP配置',
     'Web Push 离线推送',
@@ -2063,6 +2179,9 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await mockPersonalResources(page);
   const claudeAgentTitle =
     'Claude Code · 2.1.150 (Claude Code desktop integration build 2026.08.30)';
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/nodes', (route) =>
     json(route, {
       nodes: [
@@ -2092,7 +2211,7 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click({ force: true });
+  await page.getByRole('button', { name: '节点管理' }).click();
   await page.setViewportSize({ width: 390, height: 720 });
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
 
@@ -2104,6 +2223,8 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await expect
     .poll(() => claudeAgent.evaluate((element) => element.scrollWidth > element.clientWidth))
     .toBe(true);
+  await claudeAgent.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
   await claudeAgent.hover();
   await expect(page.getByRole('tooltip')).toHaveText(claudeAgentTitle);
   const overflow = await descriptions.evaluate((element) => {
@@ -2252,6 +2373,7 @@ test('Enterprise user creation and password reset expose directly copyable tempo
   });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await mockPersonalResources(page);
+  await mockManagementLicense(page);
   await page.route('**/api/auth/me', (route) =>
     json(route, {
       authenticated: true,
@@ -2273,13 +2395,17 @@ test('Enterprise user creation and password reset expose directly copyable tempo
       ]
     })
   );
-  await page.route('**/api/enterprise/users', (route) => {
+  await page.route('**/api/enterprise/users*', (route) => {
     if (route.request().method() === 'POST')
       return json(route, {
         user: { id: 3, username: 'new-member' },
         temporaryPassword: 'create-pass'
       });
     return json(route, {
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      hasMore: false,
       users: [
         {
           id: 2,

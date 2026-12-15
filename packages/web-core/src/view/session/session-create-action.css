@@ -1,7 +1,8 @@
 .mar-ui-button.mar-session-create-action {
+  --mar-ui-button-icon-size: 16px;
   --mar-ui-button-bg: var(--mar-session-create-fill);
   --mar-ui-button-fg: var(--mar-text-primary);
-  --mar-ui-button-border: var(--mar-input-border);
+  --mar-ui-button-border: var(--mar-session-create-border);
   --mar-ui-button-hover-bg: color-mix(
     in srgb,
     var(--mar-ui-button-bg) 95%,
@@ -16,4 +17,12 @@
   );
   --mar-ui-button-active-fg: var(--mar-ui-button-fg);
   --mar-ui-button-active-border: var(--mar-ui-button-border);
+  min-width: 0;
+  gap: 7px;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+
+.mar-session-create-action:enabled [data-mar-icon='session-add'] {
+  color: var(--mar-control-focus);
 }

@@ -26,6 +26,7 @@ import type {
 } from '../../session/code-observation-contract.js';
 import {
   parseCodeModeStateMutations,
+  parseCodeModeTouches,
   type CodeModeStateMutation
 } from '../../session/code-state.js';
 import { BoundedTextOutput, renderCapturedText } from './text-output.js';
@@ -44,11 +45,12 @@ export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
 - Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
+- Avoid control characters as placeholders. Never pass literal NUL to exec.
 
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
 
-Prefer Code Mode heredocs for multiline commands, embedded scripts, patches and escape-heavy text. Write backticks, backslashes, quotes and \${...} directly in the body. No JavaScript escaping or placeholders are needed.
+Use Code Mode heredocs for multiline commands, embedded scripts, patches and escape-heavy text. Write backticks, backslashes, quotes and \${...} directly in the body without JavaScript escaping or placeholders. Use template literals when JavaScript interpolation is needed.
 
 Use <<'TAG' as a string expression, including in helper arguments. End with the same tag alone, unindented, on a line that does not occur in the body. The final newline is preserved.
 
@@ -61,8 +63,18 @@ HDOC_SH
 await tools.exec({command: cmd});
 // ...
 
+await tools.apply_patch(<<'HDOC_PATCH'
+*** Begin Patch
+*** Add File: example.md
++Run \`npm test\` before \${action}.
+*** End Patch
+HDOC_PATCH
+);
+
 Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
+- For light text processing, use JS split/match, filter/map, Set for deduplication and Map or reduce for grouped totals. Observe only the needed output.
+- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. exec streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
@@ -72,7 +84,7 @@ Built-in namespaces:
 - observe.result(result) requires an unmodified tool result or caught tool error. It shows the tool's normal output, which may omit fields from data.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
-- state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot of key names. State persists across turns and compaction.
+- state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot from least to most recently used without changing the order. State persists across turns and compaction. At key capacity, new keys replace the least recently used ones.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for code_exec_wait.
@@ -191,7 +203,8 @@ function isParameterlessTool(tool: ClientToolDefinition): boolean {
 function quickjsWorkerAssets() {
   // Resolve before spawning: sandbox mounts include resolved dependency roots, not the Host's symlinks.
   const core = import.meta.resolve('quickjs-emscripten-core');
-  const variant = import.meta.resolve('@jitl/quickjs-wasmfile-release-sync');
+  // Both src and dist resolve the same pinned runtime. Mount only its files, not the build recipe.
+  const variant = new URL('../../../vendor/quickjs/runtime/index.mjs', import.meta.url).href;
   const ffi = pathToFileURL(createRequire(core).resolve('@jitl/quickjs-ffi-types')).href;
   const dependencyRoot = (url: string) => {
     const root = dirname(dirname(fileURLToPath(url)));
@@ -208,7 +221,7 @@ function quickjsWorkerAssets() {
         fileURLToPath(new URL('../input-diagnostics/', import.meta.url)),
         fileURLToPath(new URL('../../shared/streams/', import.meta.url)),
         dependencyRoot(core),
-        dependencyRoot(variant),
+        dirname(fileURLToPath(variant)),
         dependencyRoot(ffi)
       ])
     ]
@@ -326,11 +339,14 @@ export class CodeModeTool {
       available.add(tool.name);
       if (isParameterlessTool(tool)) parameterlessTools.push(tool.name);
     }
-    const invoke = createToolCallScheduler<ToolCall, ToolExecutionResult>(
+    type Job = ToolCall & { onData?: ToolExecutionContext['onStreamData'] };
+    const invoke = createToolCallScheduler<Job, ToolExecutionResult>(
       context.codeMode!.tools,
-      async (call) => {
+      async ({ onData, ...call }) => {
         context.signal.throwIfAborted();
-        return context.codeMode!.invoke(call, context.signal);
+        return onData
+          ? context.codeMode!.invoke(call, context.signal, onData)
+          : context.codeMode!.invoke(call, context.signal);
       }
     );
     const child = await this.executor.spawn({
@@ -406,6 +422,7 @@ export class CodeModeTool {
     let calls = 0;
     let complete = false;
     let stateMutations: CodeModeStateMutation[] = [];
+    let stateTouches: string[] = [];
     let failure: unknown;
     let stderr = '';
     let buffered = '';
@@ -427,19 +444,43 @@ export class CodeModeTool {
       });
     };
     context.signal.addEventListener('abort', abort, { once: true });
-    const write = async (message: unknown) => {
+    // A producer must never wait for guest consumption while holding a scheduler barrier.
+    // Bound both queued bytes and small frames across all streams; never drop data silently.
+    const streams = new Set<number>();
+    let streamBytes = 0;
+    let streamFrames = 0;
+    const write = (message: unknown, stream = false) => {
       context.signal.throwIfAborted();
       const frame = JSON.stringify(message) + '\n';
       const bytes = Buffer.byteLength(frame);
+      if (stream) {
+        streamBytes += bytes;
+        if (++streamFrames > limits.codeMaxStreamFrames || streamBytes > limits.codeMaxStreamBytes)
+          throw new AgentError(
+            'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+            'Code Mode exceeded its tool stream limit.'
+          );
+      }
       transportBytes += bytes;
       if (bytes > limits.codeMaxFrameBytes || transportBytes > limits.codeMaxTransportBytes)
         throw new AgentError(
           'MAR_AGENT_TOOL_OUTPUT_LIMIT',
           'Code Mode exceeded its message transfer limit.'
         );
-      await new Promise<void>((resolve, reject) => {
+      return new Promise<void>((resolve, reject) => {
         child.stdin.write(frame, (error) => (error ? reject(error) : resolve()));
       });
+    };
+    const publish = (id: number, data: unknown) => {
+      if (!streams.has(id) || context.signal.aborted) return;
+      if (data === undefined)
+        return fail(new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Invalid tool stream data.'));
+      try {
+        void write({ kind: 'data', id, data }, true).catch(fail);
+      } catch (error) {
+        // Stop the producer's tap synchronously, even during a burst in the same tick.
+        fail(error);
+      }
     };
     const receive = (frame: Record<string, unknown>) => {
       if (complete)
@@ -564,6 +605,8 @@ export class CodeModeTool {
             : undefined,
           displayObservation
         );
+      } else if (frame.kind === 'stream.close' && Number.isSafeInteger(frame.id)) {
+        streams.delete(frame.id as number);
       } else if (frame.kind === 'yield') {
         output?.yield();
       } else if (
@@ -593,11 +636,13 @@ export class CodeModeTool {
                 'MAR_AGENT_TOOL_NOT_AVAILABLE',
                 'The requested nested tool is unavailable.'
               );
+            if (frame.stream === true) streams.add(id);
             const rawOutput = await invoke({
               name: frame.name as string,
               arguments: frame.arguments,
-              callId: source.callId
-            });
+              callId: source.callId,
+              ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
+            }).finally(() => streams.delete(id));
             const { resultExtensions, ...output } = rawOutput;
             toolResults.set(operationId, { source, outcome: 'completed', result: output });
             recordCall({
@@ -682,6 +727,7 @@ export class CodeModeTool {
             'Code Mode returned with unawaited tool calls; completed operations are not rolled back.'
           );
         stateMutations = parseCodeModeStateMutations(frame.stateMutations);
+        stateTouches = parseCodeModeTouches(frame.stateTouches);
         complete = true;
         void this.signalProcessTree(child, 'SIGKILL').catch(fail);
       } else if (frame.kind === 'error' && typeof frame.message === 'string') {
@@ -744,6 +790,7 @@ export class CodeModeTool {
         );
       exited();
     });
+    const initialState = context.codeMode!.state ?? [];
     try {
       if (context.signal.aborted) abort();
       else
@@ -751,7 +798,8 @@ export class CodeModeTool {
           ...program,
           tools: [...available],
           parameterlessTools,
-          state: context.codeMode!.state ?? [],
+          state: initialState,
+          stateRecency: context.codeMode!.stateRecency,
           limits: {
             memoryBytes: limits.codeMemoryBytes,
             stackBytes: limits.codeStackBytes,
@@ -774,7 +822,8 @@ export class CodeModeTool {
           'MAR_AGENT_CODE_INCOMPLETE',
           'Code Mode exited without a completion message.'
         );
-      if (stateMutations.length) await context.codeMode!.commitState?.(stateMutations);
+      if (stateMutations.length || stateTouches.length)
+        await context.codeMode!.commitState?.(stateMutations, stateTouches);
       const captured = text.snapshot();
       return {
         content: observations.length

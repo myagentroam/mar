@@ -39,9 +39,13 @@ const emit = defineEmits<{
         />
       </button>
       <FileTypeIcon v-else :name="attachment.file.name" />
-      <span class="attachment-name">{{ attachment.file.name }}</span>
+      <span
+        v-tooltip="{ content: attachment.file.name, touch: true, overflowOnly: true }"
+        class="attachment-name"
+        >{{ attachment.file.name }}</span
+      >
       <small>{{ Math.ceil(attachment.file.size / 1024) }} KiB</small>
-      <small v-if="attachment.status === 'UPLOADING'">
+      <small v-if="attachment.status === 'UPLOADING'" class="attachment-progress">
         <template v-if="attachment.transport === 'ice'">
           {{ translate('generated.composerAttachments.directTransport') }} ·
         </template>
@@ -59,7 +63,7 @@ const emit = defineEmits<{
       <small v-else-if="attachment.status === 'COMPLETED'">{{
         translate('generated.composerAttachments.uploaded')
       }}</small>
-      <small v-else
+      <small v-else class="attachment-error"
         >{{ translate('generated.composerAttachments.uploadFailed')
         }}{{ attachment.error ? `: ${attachment.error}` : '' }}</small
       >
@@ -85,37 +89,37 @@ const emit = defineEmits<{
 </template>
 <style scoped>
 .attachment-list {
+  container-type: inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   max-height: 116px;
   margin: 0;
   overflow: auto;
-  border-bottom: 1px solid var(--mar-border-medium);
-  background: var(--mar-bg-panel);
+  border-bottom: 1px solid var(--mar-border-subtle);
   padding: 0;
   list-style: none;
 }
 
 .attachment-list li {
   display: grid;
-  grid-template-columns: 1rem minmax(0, 1fr) auto auto auto;
+  grid-template-columns: var(--attachment-icon-width, 1rem) minmax(0, 1fr) auto auto;
+  grid-auto-flow: column;
   align-items: center;
-  gap: 0.55rem;
+  gap: 4px 8px;
   min-height: 32px;
   border: 0;
   border-radius: 0;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  background: var(--mar-bg-panel);
   padding: 0.25rem 0.7rem;
   font-size: var(--mar-font-size-body);
 }
 
-.attachment-list li.attachment-with-preview {
-  grid-template-columns: 34px minmax(0, 1fr) auto auto auto;
+.attachment-list li > * {
+  grid-row: 1;
 }
 
-.attachment-list li:last-child {
-  border-bottom: 0;
+.attachment-list li.attachment-with-preview {
+  --attachment-icon-width: 30px;
 }
 
 .attachment-list img {
@@ -135,6 +139,20 @@ const emit = defineEmits<{
 .attachment-list small {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
+  overflow-wrap: anywhere;
+}
+
+.attachment-list .attachment-error {
+  grid-column: 2 / 5;
+  grid-row: 2;
+  color: var(--mar-color-danger-text);
+}
+
+@container (max-width: 440px) {
+  .attachment-list .attachment-progress {
+    grid-column: 2 / 5;
+    grid-row: 2;
+  }
 }
 
 .composer-attachment-preview {

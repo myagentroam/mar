@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/agent",
-  "version": "0.16.49",
+  "version": "0.16.50",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/myagentroam/mar.git",
@@ -11,7 +11,12 @@
   "type": "module",
   "files": [
     "dist/**/*.js",
-    "dist/**/*.d.ts"
+    "dist/**/*.d.ts",
+    "vendor/quickjs/runtime/NOTICE",
+    "vendor/quickjs/runtime/index.mjs",
+    "vendor/quickjs/runtime/ffi.mjs",
+    "vendor/quickjs/runtime/emscripten-module.mjs",
+    "vendor/quickjs/runtime/emscripten-module.wasm"
   ],
   "exports": {
     ".": {
@@ -53,7 +58,8 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../scripts/clean-build-output.mjs dist && tsc -p tsconfig.json && tsc -p extensions/subagent/tsconfig.json --outDir dist/cli/subagent",
+    "build": "node vendor/quickjs/verify.mjs && node ../scripts/clean-build-output.mjs dist && tsc -p tsconfig.json && tsc -p extensions/subagent/tsconfig.json --outDir dist/cli/subagent",
+    "quickjs:rebuild": "bash vendor/quickjs/rebuild.sh",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:unit": "pnpm build && vitest run --config vitest.config.ts test/unit",
     "analyze:session": "node test/tools/session-analyzer.mjs",
@@ -65,7 +71,6 @@
     "lint": "prettier --check ."
   },
   "dependencies": {
-    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/sdk": "1.32.0",
     "acorn": "8.19.0",
     "ffmpeg-static": "5.3.0",

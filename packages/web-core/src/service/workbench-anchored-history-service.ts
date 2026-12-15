@@ -75,6 +75,7 @@ export function createWorkbenchAnchoredHistory(options: {
 }) {
   const scope = getCurrentScope();
   const window = shallowRef<ReadingWindow>();
+  const restoringEntry = ref<string>();
   const anchor = shallowRef<ConversationHistoryReadingAnchor>();
   const paging = ref<Record<Direction, boolean>>({ older: false, newer: false });
   const errors = ref<Record<Direction, string>>({ older: '', newer: '' });
@@ -97,6 +98,7 @@ export function createWorkbenchAnchoredHistory(options: {
     cancelPaging();
     if (reading.value) options.scroll.setHistoryReading(false);
     window.value = undefined;
+    restoringEntry.value = undefined;
     anchor.value = undefined;
     errors.value = { older: '', newer: '' };
   }
@@ -120,6 +122,7 @@ export function createWorkbenchAnchoredHistory(options: {
     cancelPaging();
     options.scroll.setHistoryReading(true);
     errors.value = { older: '', newer: '' };
+    restoringEntry.value = undefined;
     anchor.value = nextAnchor;
     window.value = nextWindow;
     return version;
@@ -137,10 +140,13 @@ export function createWorkbenchAnchoredHistory(options: {
 
   function restore(snapshot: ConversationHistoryReadingSnapshot): () => void {
     const version = enter(snapshot.anchor, snapshot.window);
+    // The saved reader can be far outside the window around the original hit.
+    restoringEntry.value = snapshot.position?.entry?.key;
     return () => {
       if (!current(version)) return;
       if (snapshot.position === undefined) options.scroll.revealHistoryItem(snapshot.anchor, false);
       else options.scroll.restoreHistoryPosition(snapshot.position);
+      restoringEntry.value = undefined;
     };
   }
 
@@ -294,6 +300,7 @@ export function createWorkbenchAnchoredHistory(options: {
 
   return {
     anchor,
+    restoringEntry,
     reading,
     turns: computed(() => window.value?.turns),
     hasOlder: computed(() => Boolean(window.value?.beforeCursor)),

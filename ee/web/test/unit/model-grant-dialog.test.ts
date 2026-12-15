@@ -268,6 +268,7 @@ describe('Model grant dialog', () => {
     await revoking;
 
     expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
+    expect(vi.mocked(MarMessageBox.confirm).mock.calls[0]![2]?.signal?.aborted).toBe(true);
     expect(writeGrant).not.toHaveBeenCalled();
     expect(textContent(dialog())).toContain('Assistant B');
     expect(textContent(dialog())).toContain('Research');

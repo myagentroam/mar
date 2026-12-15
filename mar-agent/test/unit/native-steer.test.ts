@@ -272,6 +272,28 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
         ).toBe(false);
       }
     );
+    it('runs a branch independently while the source is still streaming', async () => {
+      const f = await fixture(protocol);
+      const source = f.session.run({ prompt: 'still working' });
+      try {
+        await f.started;
+        const branch = await f.catalog.fork(f.session.id, {
+          boundaryTurnId: source.turnId!,
+          beforeTurn: true,
+          title: 'Discussion'
+        });
+        const session = await f.agent.openSession(branch.id);
+        expect(await session.run({ prompt: 'side question' }).result()).toMatchObject({
+          status: 'completed'
+        });
+        expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('still working');
+        expect(f.aborted()).toBe(0);
+      } finally {
+        f.release();
+      }
+      expect(await source.result()).toMatchObject({ status: 'completed' });
+      expect(JSON.stringify(await f.catalog.history(f.session.id))).not.toContain('side question');
+    });
     it('forks a receive/apply difference without duplicating or losing its input', async () => {
       const f = await fixture(protocol);
       const handle = f.session.run({ prompt: 'initial' });

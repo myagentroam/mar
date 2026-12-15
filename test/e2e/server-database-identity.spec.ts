@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import mysql from 'mysql2/promise';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   CORE_MYSQL_MIGRATIONS,
   CORE_MYSQL_SCHEMA,
@@ -52,6 +52,58 @@ const personalPlan = {
   core: CORE_MYSQL_MIGRATIONS,
   validate: validateCoreMysqlDatabase
 };
+
+// The test database allocator produces unique lowercase ASCII schema names.
+function migrationLock(databaseUrl: string) {
+  return createHash('sha256')
+    .update('myagentroam:server:migrations:' + new URL(databaseUrl).pathname.slice(1))
+    .digest('hex');
+}
+
+test('Migration locks exclude other sessions in the same database without blocking another database', async () => {
+  await withDatabase('lock-a', async (first, url) => {
+    await withDatabase('lock-b', async (second, otherUrl) => {
+      const core = [
+        { version: 1, name: 'lock_probe', checksum: 'a'.repeat(64), up: async () => {} }
+      ];
+      const probe = await mysql.createConnection(url);
+      const key = migrationLock(url);
+      try {
+        await runServerMysqlMigrations(first, {
+          edition: 'personal',
+          core,
+          validate: async () => {
+            const [rows] = await probe.execute<mysql.RowDataPacket[]>(
+              'SELECT GET_LOCK(?, 0) AS acquired',
+              [key]
+            );
+            expect(rows[0]?.['acquired']).toBe(0);
+            await runServerMysqlMigrations(second, {
+              edition: 'personal',
+              core,
+              validate: async () => {
+                const [held] = await probe.execute<mysql.RowDataPacket[]>(
+                  'SELECT IS_USED_LOCK(?) AS owner_a, IS_USED_LOCK(?) AS owner_b',
+                  [key, migrationLock(otherUrl)]
+                );
+                expect(held[0]?.['owner_a']).toEqual(expect.any(Number));
+                expect(held[0]?.['owner_b']).toEqual(expect.any(Number));
+                expect(held[0]?.['owner_a']).not.toBe(held[0]?.['owner_b']);
+              }
+            });
+          }
+        });
+        const [free] = await probe.execute<mysql.RowDataPacket[]>(
+          'SELECT IS_FREE_LOCK(?) AS free_a, IS_FREE_LOCK(?) AS free_b',
+          [key, migrationLock(otherUrl)]
+        );
+        expect(free[0]).toMatchObject({ free_a: 1, free_b: 1 });
+      } finally {
+        await probe.end();
+      }
+    });
+  });
+});
 
 test('Core v46 upgrades account notes in place and accepts only one concurrent writer', async () => {
   await withDatabase('workbench-notes', async (pool) => {
@@ -431,12 +483,12 @@ test('A failed namespace migration resumes with the same checksum without writin
     );
     const lockProbe = await mysql.createConnection(databaseUrl);
     try {
-      const [locks] = await lockProbe.query<mysql.RowDataPacket[]>(
-        "SELECT GET_LOCK('myagentroam:server:migrations', 30) AS available"
+      const [locks] = await lockProbe.execute<mysql.RowDataPacket[]>(
+        'SELECT IS_FREE_LOCK(?) AS available',
+        [migrationLock(databaseUrl)]
       );
       expect(Number(locks[0]?.['available'])).toBe(1);
     } finally {
-      await lockProbe.query("SELECT RELEASE_LOCK('myagentroam:server:migrations')");
       await lockProbe.end();
     }
   });
@@ -497,6 +549,7 @@ test('Removing MySQL foreign keys preserves data and history, and a partial DDL 
             return connection.query(sql);
           },
           execute: connection.execute.bind(connection),
+          destroy: connection.destroy.bind(connection),
           release: connection.release.bind(connection)
         };
       }

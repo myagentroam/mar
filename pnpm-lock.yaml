@@ -135,9 +135,6 @@ importers:
 
   mar-agent:
     dependencies:
-      '@jitl/quickjs-wasmfile-release-sync':
-        specifier: 0.32.0
-        version: 0.32.0
       '@modelcontextprotocol/sdk':
         specifier: 1.32.0
         version: 1.32.0(supports-color@7.2.0)(zod@4.6.7)
@@ -2901,12 +2898,6 @@ packages:
     resolution:
       {
         integrity: sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==
-      }
-
-  '@jitl/quickjs-wasmfile-release-sync@0.32.0':
-    resolution:
-      {
-        integrity: sha512-BKNDI/TPBfGlLNGYpLrhcDGXmIk4xHm4MRAisOBnOzpXVn9HZWsfmMAc9WMBrAHjvvds6HOikKeaOBKdPdpVrg==
       }
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -10507,10 +10498,6 @@ snapshots:
   '@isaacs/cliui@9.0.0': {}
 
   '@jitl/quickjs-ffi-types@0.32.0': {}
-
-  '@jitl/quickjs-wasmfile-release-sync@0.32.0':
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

@@ -25,6 +25,9 @@ test('Node deploy source verifies binaries and embedded navigation and CLI again
     await put(join(source, original, content), 'fixture');
     await put(join(stage, target, content), 'fixture');
   }
+  const wasm = 'vendor/quickjs/runtime/emscripten-module.wasm';
+  await put(join(source, 'mar-agent', wasm), 'fixture');
+  await put(join(stage, 'node_modules/@myagentroam/agent', wasm), 'fixture');
   const platform = `${process.platform}-${process.arch}`;
   const platformPackage = `binaries-${platform}`;
   for (const root of [
@@ -62,6 +65,7 @@ test('Node deploy source verifies binaries and embedded navigation and CLI again
   await put(join(stage, 'dist/marctl/package.json'), '{"version":"1.0.0"}');
   await checkNodeDeploySource(source, stage);
   for (const path of [
+    `node_modules/@myagentroam/agent/${wasm}`,
     `node_modules/${runtimeName}/${runtimePath}`,
     `node_modules/@myagentroam/${platformPackage}/vendor/ripgrep/${platform}/rg`,
     'dist/browser-vnc/index.js',

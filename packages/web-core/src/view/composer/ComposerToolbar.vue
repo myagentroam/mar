@@ -178,16 +178,7 @@ function selectFiles(event: Event): void {
 </script>
 
 <template>
-  <div
-    :class="[
-      'composer-toolbar mar-composer-toolbar',
-      {
-        'has-runner-select': draftSessionOpen,
-        'has-mobile-send': canInterrupt && inputHasContent,
-        'is-mobile': mobileViewport
-      }
-    ]"
-  >
+  <div class="composer-toolbar mar-composer-toolbar" :class="{ 'is-mobile': mobileViewport }">
     <input
       ref="fileInput"
       class="attachment-file-input"
@@ -214,7 +205,7 @@ function selectFiles(event: Event): void {
           :model-value="runner"
           :tooltip="translate('common.runner')"
           :aria-label="translate('common.runner')"
-          class="composer-runner-select"
+          class="composer-runner-select mar-composer-dropdown-trigger"
           popper-class="composer-mini-popper composer-runner-popper"
           :disabled="runnerLoading || runnerDisabled"
           :loading="runnerLoading"
@@ -379,7 +370,7 @@ function selectFiles(event: Event): void {
   flex: 1 1 420px;
   flex-wrap: wrap;
   align-items: center;
-  gap: clamp(0.35rem, 0.9vw, 0.75rem);
+  gap: var(--composer-config-gap);
 }
 
 .composer-configuration > * {
@@ -390,6 +381,7 @@ function selectFiles(event: Event): void {
 
 .composer-select-slot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .composer-model-slot {
@@ -420,22 +412,17 @@ function selectFiles(event: Event): void {
   max-width: 100%;
   visibility: hidden;
   overflow: hidden;
-  padding: 1px 1.55rem 1px 0.35rem;
-  font-size: var(--mar-font-size-meta);
-  line-height: calc(var(--mar-compact-control-size) - 2px);
-  white-space: nowrap;
-}
-
-.composer-model-slot > .composer-select-slot {
-  min-width: 0;
-}
-
-:is(.composer-model-slot > .composer-select-slot, .composer-access-slot)::before {
   padding-inline-start: var(--composer-dropdown-trigger-padding);
   padding-inline-end: calc(
     var(--composer-dropdown-trigger-padding) + var(--composer-dropdown-trigger-gap) +
       var(--composer-dropdown-trigger-icon-size)
   );
+  font-size: var(--mar-font-size-control);
+  white-space: nowrap;
+}
+
+.composer-model-slot > .composer-select-slot {
+  min-width: 0;
 }
 
 .composer-runner-select,
@@ -446,13 +433,9 @@ function selectFiles(event: Event): void {
   max-width: 100%;
 }
 
-.composer-config,
 .composer-hint {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-}
-
-.composer-hint {
   flex-shrink: 0;
   margin-left: auto;
   white-space: nowrap;
@@ -499,201 +482,68 @@ function selectFiles(event: Event): void {
   );
 }
 
+@media (min-width: 768px) {
+  /* Leave room for the attachment and permission controls before wrapping long names. */
+  .composer-configuration:not(.has-runner-select) > .composer-model-slot {
+    max-width: 60%;
+  }
+}
+
 @media (max-width: 767px) {
+  /* Only the configuration values shrink. Keep the actions together at the end. */
+  .composer-configuration {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+  }
+
+  .composer-configuration > .composer-attachment-button {
+    flex: none;
+  }
+
+  .composer-configuration > .composer-access-slot {
+    flex: none;
+    max-width: 40%;
+  }
+
+  .composer-configuration > .composer-runner-slot {
+    flex: none;
+    max-width: 30%;
+  }
+
+  .composer-configuration.has-runner-select > .composer-access-slot {
+    max-width: 25%;
+  }
+
   .composer-context-button {
     min-height: var(--composer-toolbar-row-height);
   }
-
-  .composer-toolbar {
-    grid-template-columns: auto minmax(0, 1.25fr) minmax(0, 0.9fr) auto var(--composer-action-size);
-  }
 }
 
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select {
-    grid-template-columns: auto minmax(0, 0.55fr) minmax(0, 1.15fr) minmax(0, 0.8fr) auto var(
-        --composer-action-size
-      );
+@media (max-width: 460px) {
+  .composer-configuration.has-runner-select {
+    --composer-config-gap: 3px;
+    --composer-dropdown-trigger-padding: 2px;
+    --composer-dropdown-trigger-icon-size: 12px;
   }
-}
 
-@media (max-width: 767px) {
-  .composer-toolbar.has-mobile-send {
-    grid-template-columns: auto minmax(0, 1.25fr) minmax(0, 0.9fr) auto repeat(
-        2,
-        var(--composer-action-size)
-      );
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select.has-mobile-send {
-    grid-template-columns: auto minmax(0, 0.55fr) minmax(0, 1.15fr) minmax(0, 0.8fr) auto repeat(
-        2,
-        var(--composer-action-size)
-      );
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-configuration {
-    display: contents;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-configuration > .composer-attachment-button {
-    grid-column: 1;
-    grid-row: 1;
-    justify-self: start;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-configuration > .composer-model-slot {
-    grid-column: 2;
-    grid-row: 1;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-configuration > .composer-access-slot {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: start;
-  }
-}
-
-@media (max-width: 767px) {
   .composer-context-button {
-    grid-column: 4;
-    grid-row: 1;
+    padding-inline: 2px;
   }
 }
 
-@media (max-width: 767px) {
-  .composer-send-button,
-  .composer-stop-button {
-    grid-column: 5;
-    grid-row: 1;
+@media (max-width: 379px) {
+  /* Reserve the action row before typing so adding Send beside Stop never moves the input. */
+  .composer-toolbar:has(.composer-fast-badge) {
+    flex-wrap: wrap;
+
+    .composer-configuration {
+      flex-basis: 100%;
+    }
+
+    .composer-context-button {
+      margin-inline-start: auto;
+    }
   }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-mobile-send .composer-stop-button {
-    grid-column: 5;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-mobile-send .composer-send-button {
-    grid-column: 6;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select .composer-configuration > .composer-runner-slot {
-    grid-column: 2;
-    grid-row: 1;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select .composer-configuration > .composer-model-slot {
-    grid-column: 3;
-    grid-row: 1;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select .composer-configuration > .composer-access-slot {
-    grid-column: 4;
-    grid-row: 1;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select .composer-context-button {
-    grid-column: 5;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select .composer-send-button,
-  .composer-toolbar.has-runner-select .composer-stop-button {
-    grid-column: 6;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select.has-mobile-send .composer-stop-button {
-    grid-column: 6;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-toolbar.has-runner-select.has-mobile-send .composer-send-button {
-    grid-column: 7;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-select-slot::before {
-    display: none;
-  }
-}
-
-@media (max-width: 767px) {
-  .composer-runner-select,
-  .composer-model-effort-select,
-  .composer-access-select {
-    min-width: 0;
-  }
-}
-
-@media (max-width: 460px) {
-  .composer-configuration {
-    flex-basis: 100%;
-  }
-}
-
-@media (max-width: 460px) {
-  .composer-configuration > :not(.composer-attachment-button) {
-    min-width: 0;
-    flex-grow: 0;
-  }
-}
-
-@media (max-width: 460px) {
-  .composer-runner-select,
-  .composer-model-effort-select,
-  .composer-access-select {
-    width: 100%;
-  }
-}
-</style>
-
-<style scoped>
-.composer-runner-select :deep(.mar-ui-select__field) {
-  --mar-ui-select-padding: 0.35rem;
-  --mar-ui-select-height: var(--mar-compact-control-size);
-  background: transparent;
-  box-shadow: none;
-}
-
-.composer-runner-select :deep(.mar-ui-select__field:not([data-disabled]):hover) {
-  background: var(--mar-fill-soft);
-  box-shadow: 0 0 0 1px var(--mar-border-medium) inset;
-}
-
-.composer-runner-select
-  :deep(.mar-ui-select__field:not([data-disabled]):is(:focus-within, [data-expanded])) {
-  background: var(--mar-fill-soft);
-  box-shadow: 0 0 0 1px var(--mar-input-border-focus) inset;
-}
-
-.composer-runner-select :deep(.mar-ui-select__field:not([data-disabled]) .mar-ui-select__label) {
-  color: var(--mar-text-primary);
 }
 
 :global(

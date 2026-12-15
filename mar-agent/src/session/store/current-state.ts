@@ -1,32 +1,80 @@
 import { AgentError } from '../../error.js';
 import { cloneCoreJson, type ExtensionCheckpoint } from '../extension-checkpoint.js';
 import {
-  restoreCodeModeSnapshot,
+  restoreCodeModeBaseline,
   restoreCodeModeState,
   type CodeModeStateSnapshot
 } from '../code-state.js';
 import { isCompactCheckpoint } from './execution-state.js';
 import { stateBaselineFromCheckpoint } from './state-baseline.js';
-import type { SessionRecord } from './types.js';
+import type { SessionMeta, SessionRecord } from './types.js';
 
 export type ExtensionCheckpointIndex = Map<string, Map<string, Record<string, unknown>>>;
 
+/** The recovery record identifies the order's basis even before state locators exist. */
+export interface StoredCodeState extends CodeModeStateSnapshot {
+  readonly stateRecordId: string | undefined;
+}
+
 /** Derived non-model state owned by one physical Session writer lease. */
 export interface SessionCurrentState {
-  codeState?: CodeModeStateSnapshot;
+  codeState?: StoredCodeState;
   extensionCheckpoints?: ExtensionCheckpointIndex;
 }
 
-export function restoreLegacyCodeModeState(
-  records: readonly SessionRecord[]
-): CodeModeStateSnapshot {
+/** Read-only cells do not append state records. Keep just a bounded permutation
+ * across writer leases, never values or key names. A new history or a state write
+ * from another process invalidates it before any positions can be reused. */
+export class PendingCodeRecency {
+  readonly #pending = new Map<string, { version: string; order: Uint8Array }>();
+
+  #version(meta: SessionMeta, state: StoredCodeState) {
+    return JSON.stringify([
+      meta.storage?.encoding === 2 ? meta.storage.generation : undefined,
+      // Rollback can keep both the storage generation and the last state record.
+      meta.storageTransactionId,
+      state.stateRecordId
+    ]);
+  }
+
+  remember(meta: SessionMeta, state: StoredCodeState, order: readonly number[]) {
+    this.#pending.delete(meta.id);
+    this.#pending.set(meta.id, {
+      version: this.#version(meta, state),
+      order: Uint8Array.from(order)
+    });
+    if (this.#pending.size > 256) this.#pending.delete(this.#pending.keys().next().value!);
+  }
+
+  apply(meta: SessionMeta, snapshot: StoredCodeState): StoredCodeState {
+    const hint = this.#pending.get(meta.id);
+    if (!hint) return snapshot;
+    if (
+      hint.version !== this.#version(meta, snapshot) ||
+      hint.order.length !== snapshot.entries.length
+    ) {
+      this.#pending.delete(meta.id);
+      return snapshot;
+    }
+    return { ...snapshot, recency: Array.from(hint.order, (i) => snapshot.entries[i]!.key) };
+  }
+
+  clear(sessionId: string) {
+    this.#pending.delete(sessionId);
+  }
+}
+
+export function restoreLegacyCodeModeState(records: readonly SessionRecord[]): StoredCodeState {
   const boundary = latestStateBaseline(records);
   const compactRecordId = records.findLast(isCompactCheckpoint)?.recordId;
   return {
+    stateRecordId: records.findLast(
+      (r) => r.type === 'code.state.updated' || isCompactCheckpoint(r)
+    )?.recordId,
     ...(compactRecordId === undefined ? {} : { compactRecordId }),
-    entries: restoreCodeModeState(
+    ...restoreCodeModeState(
       records.slice((boundary?.index ?? -1) + 1),
-      restoreCodeModeSnapshot(boundary?.baseline.code)
+      restoreCodeModeBaseline(boundary?.baseline.code, boundary?.baseline.codeRecency)
     )
   };
 }
@@ -74,8 +122,9 @@ export function updateSessionCurrentState(
       }
       if (cache.codeState)
         cache.codeState = {
+          stateRecordId: record.recordId,
           compactRecordId: record.recordId,
-          entries: restoreCodeModeSnapshot(baseline.code)
+          ...restoreCodeModeBaseline(baseline.code, baseline.codeRecency)
         };
       if (cache.extensionCheckpoints) {
         const index: ExtensionCheckpointIndex = new Map();
@@ -89,8 +138,11 @@ export function updateSessionCurrentState(
   } else if (record.type === 'code.state.updated' && cache.codeState !== undefined) {
     try {
       cache.codeState = {
-        ...cache.codeState,
-        entries: restoreCodeModeState([JSON.parse(serialized)], cache.codeState.entries)
+        stateRecordId: record.recordId,
+        ...(cache.codeState.compactRecordId === undefined
+          ? {}
+          : { compactRecordId: cache.codeState.compactRecordId }),
+        ...restoreCodeModeState([JSON.parse(serialized)], cache.codeState)
       };
     } catch {
       // Cache maintenance must not fail an already durable append.

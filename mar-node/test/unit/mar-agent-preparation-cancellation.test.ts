@@ -279,6 +279,7 @@ it.each(['run', 'plan'] as const)(
     };
     f.session[mode].mockReturnValueOnce({
       ...f.handle,
+      turnId: 'native-turn',
       initialInputCommit: () => committed.promise,
       result: () => done.promise
     });
@@ -294,7 +295,8 @@ it.each(['run', 'plan'] as const)(
       await vi.waitFor(() =>
         expect(f.host.settleSdkInitialInput).toHaveBeenCalledExactlyOnceWith(
           'awaiting-input',
-          'committed'
+          'committed',
+          'before:native-turn'
         )
       );
       expect(f.host.recordExecutionModel).toHaveBeenCalledExactlyOnceWith(
@@ -735,7 +737,7 @@ it('confirms the SDK receipt while preparing local tools and waiting for the sha
   try {
     await f.reached;
     await vi.waitFor(() => expect(f.computerUse.bind).toHaveBeenCalledTimes(1));
-    expect(f.host.settleSdkInitialInput).toHaveBeenCalledWith('first', 'committed');
+    expect(f.host.settleSdkInitialInput).toHaveBeenCalledWith('first', 'committed', undefined);
     expect(f.session.run).toHaveBeenCalledOnce();
     f.unblock();
     await pending;

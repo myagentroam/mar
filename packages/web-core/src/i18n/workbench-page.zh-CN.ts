@@ -89,6 +89,7 @@ export const workbenchPageZhCN = {
       createSessionBranch: '创建会话分支',
       createBranch: '创建分支',
       cancel: '取消',
+      branchDraftPreserved: '已创建分支，已保留侧栏草稿。需要原文时，请从原会话复制。',
       sessionBranchCreated: '已创建会话分支。',
       sessionBranchCreatedButLoadFailed: '会话分支已创建，但无法打开：{value0}',
       rollbackCompletedButLoadFailed: '对话已回滚，但无法重新加载：{value0}',

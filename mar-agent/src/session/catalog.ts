@@ -105,7 +105,7 @@ export interface AgentSessionCatalog {
   ): Promise<import('./tool-result-resources.js').ToolResultResourcePage>;
   fork(
     sessionId: string,
-    input: { readonly boundaryTurnId: string | null; readonly title: string }
+    input: Parameters<SessionStore['forkSession']>[1]
   ): Promise<AgentSessionSummary>;
   rollback(sessionId: string, input: AgentSessionRollbackInput): Promise<AgentSessionSummary>;
   clear(sessionId: string): Promise<AgentSessionSummary>;

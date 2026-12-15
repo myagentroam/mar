@@ -117,7 +117,7 @@ function activate(event: MouseEvent) {
 .mar-ui-dropdown-item--divided::before {
   position: absolute;
   inset-block-start: -5px;
-  inset-inline: 0;
+  inset-inline: 0.75rem;
   block-size: 1px;
   background: var(--mar-ui-border-subtle);
   pointer-events: none;

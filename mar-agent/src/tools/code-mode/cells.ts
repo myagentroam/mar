@@ -551,7 +551,8 @@ export class CodeCells {
       output: bounded.content,
       observations: remapped,
       calls: [...cell.calls.values()],
-      ...(cell.result?.data as object | undefined),
+      // The worker can finish before Session settlement. Only publish success metadata once settled.
+      ...(cell.status === 'completed' ? (cell.result?.data as object) : {}),
       outputBytes: captured.originalBytes,
       outputDroppedBytes: captured.droppedBytes,
       truncated: cell.truncated,

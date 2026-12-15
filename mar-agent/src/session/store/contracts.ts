@@ -192,6 +192,7 @@ export interface SessionStore {
       readonly turnId: string;
       readonly expectedState?: readonly CodeModeStateEntry[];
       readonly expectedSnapshot?: CodeModeStateSnapshot;
+      readonly touches?: readonly string[];
     }
   ): Promise<CodeModeStateEntry[]>;
   readExtensionCheckpoint(
@@ -281,6 +282,8 @@ export interface SessionStore {
     sessionId: string,
     input: {
       readonly boundaryTurnId: string | null;
+      /** Exclude the named Turn, including any work still in progress. */
+      readonly beforeTurn?: boolean;
       readonly title: string;
     }
   ): Promise<SessionStoreSession>;

@@ -62,7 +62,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
 
   const settings = page.locator('.personal-git-settings');
   await expect(settings.getByRole('heading', { name: 'Git 配置' })).toBeVisible();
-  await expect(settings.locator('.git-page-hint')).toHaveText(
+  await expect(settings.locator('header .mar-settings-page-summary')).toHaveText(
     '仅用于 MyAgentRoam 后续新建的 Agent 执行和 Web 终端；主机终端、IDE 和其他程序不受影响。'
   );
   expect(pageErrors).toEqual([]);
@@ -127,7 +127,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
 
   const detailDialog = page.getByRole('dialog', { name: '凭据详情' });
   const editDialog = page.getByRole('dialog', { name: '编辑凭据' });
-  const credentialRow = settings.getByRole('row').filter({ hasText: credentialName });
+  const credentialRow = settings.getByRole('listitem').filter({ hasText: credentialName });
   await expect(credentialRow).toHaveCSS('cursor', 'pointer');
   await credentialRow.click();
   await expect(detailDialog).toBeVisible();
@@ -135,6 +135,14 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   await expect(detailDialog.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0);
   await expect(detailDialog.getByRole('button', { name: '删除', exact: true })).toHaveCount(0);
   await detailDialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.route(
+    '**/api/personal-git',
+    (route) => route.fulfill({ status: 503, json: { error: 'Read failed' } }),
+    { times: 1 }
+  );
+  await settings.getByRole('button', { name: '刷新', exact: true }).click();
+  const failedRead = settings.getByText('无法读取 Git 配置。', { exact: true });
+  await expect(failedRead).toBeVisible();
   await credentialRow.getByRole('button', { name: '编辑', exact: true }).click();
   await expect(editDialog).toBeVisible();
   await expect(editDialog.getByRole('textbox', { name: 'Git 远程地址' })).toHaveValue(remoteUrl);
@@ -149,6 +157,8 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   const updatedRequest = updatedResponse.request().postDataJSON() as Record<string, unknown>;
   expect(updatedRequest).not.toHaveProperty('secret');
   const updated = await personalGitResponse(Promise.resolve(updatedResponse));
+  await expect(editDialog).toHaveCount(0);
+  await expect(failedRead).toHaveCount(0);
   expect(updated.configuration.credentials).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -206,7 +216,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   );
   if (sshCredential === undefined) throw new Error('PERSONAL_GIT_SSH_CREDENTIAL_MISSING');
 
-  const sshCredentialRow = settings.getByRole('row').filter({ hasText: sshCredentialName });
+  const sshCredentialRow = settings.getByRole('listitem').filter({ hasText: sshCredentialName });
   await sshCredentialRow.click();
   await expect(detailDialog).toBeVisible();
   await expect(detailDialog.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0);
@@ -261,7 +271,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
       deleteRequests += 1;
   });
   const deleteButton = settings
-    .getByRole('row')
+    .getByRole('listitem')
     .filter({ hasText: editedCredentialName })
     .getByRole('button', { name: '删除', exact: true });
   await deleteButton.click();
@@ -311,7 +321,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   await expect(
     settings.getByRole('heading', { name: 'Git configuration', exact: true })
   ).toBeVisible();
-  await expect(settings.locator('.git-page-hint')).toHaveText(
+  await expect(settings.locator('header .mar-settings-page-summary')).toHaveText(
     'Applies only to new Agent executions and Web terminals created by MyAgentRoam; host terminals, IDEs, and other programs are unaffected.'
   );
   await expect(settings.getByRole('button', { name: 'Add credential', exact: true })).toBeVisible();

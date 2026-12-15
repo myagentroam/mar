@@ -14,32 +14,26 @@ import { sameNavigation } from './workspace-watch-service.js';
 export function sessionNavigationQuery(options: {
   readonly enabled: boolean;
   readonly asideSessionIds: readonly string[];
-  readonly visibleTreeAnchors: readonly string[];
-  readonly treeAnchor?: string | undefined;
-  readonly collaborationEnabled?: boolean;
+  readonly visibleAnchors: readonly string[];
+  readonly collaborationAnchor?: string | undefined;
+  readonly collaborationEnabled: boolean;
   readonly boardSessionId?: string | undefined;
 }): WorkspaceSessionNavigationQuery | undefined {
   if (!options.enabled) return undefined;
+  const anchor = options.collaborationEnabled ? options.collaborationAnchor : undefined;
+  const summaries = new Set(options.collaborationEnabled ? options.visibleAnchors : []);
+  if (anchor !== undefined) summaries.add(anchor);
+  if (!summaries.size && !options.asideSessionIds.length) return undefined;
   return {
     sessionIds: [...new Set(options.asideSessionIds)],
-    summaryAnchors: [
-      ...new Set([
-        ...options.visibleTreeAnchors,
-        ...(options.treeAnchor === undefined ? [] : [options.treeAnchor])
-      ])
-    ],
-    ...(options.treeAnchor === undefined
+    summaryAnchors: [...summaries],
+    // The navigation protocol carries the graph's parent and descendants under treeAnchor.
+    ...(anchor === undefined
       ? {}
       : {
-          treeAnchor: options.treeAnchor,
-          ...(options.collaborationEnabled
-            ? {
-                collaboration:
-                  options.boardSessionId === undefined
-                    ? {}
-                    : { boardSessionId: options.boardSessionId }
-              }
-            : {})
+          treeAnchor: anchor,
+          collaboration:
+            options.boardSessionId === undefined ? {} : { boardSessionId: options.boardSessionId }
         }),
     limit: 100
   };

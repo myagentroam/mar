@@ -15,21 +15,39 @@ export async function mockWorkspaceFileRelay(
   workspaceId: string,
   read: (path: string) => Buffer | Promise<Buffer>
 ) {
+  const workspace = `**/api/workspaces/${encodeURIComponent(workspaceId)}`;
+  return mockFileRelay(target, workspace, `**/api/relay/${encodeURIComponent(nodeId)}`, read);
+}
+
+export async function mockSharedFileRelay(
+  target: Page,
+  shareId: string,
+  read: (path: string) => Buffer
+) {
+  const share = `**/api/session-shares/${encodeURIComponent(shareId)}`;
+  return mockFileRelay(target, share, `${share}/relay`, read);
+}
+
+async function mockFileRelay(
+  target: Page | BrowserContext,
+  base: string,
+  relay: string,
+  read: (path: string) => Buffer | Promise<Buffer>
+) {
   const descriptors: Descriptor[] = [];
   let carriers = 0;
-  const workspace = `**/api/workspaces/${encodeURIComponent(workspaceId)}`;
-  await target.route(`${workspace}/files/direct-metadata?**`, async (route) => {
+  await target.route(`${base}/files/direct-metadata?**`, async (route) => {
     const path = new URL(route.request().url()).searchParams.get('path') ?? '';
     const bytes = await read(path);
     await route.fulfill({ json: { file: { size: bytes.byteLength, revision: 'r1' } } });
   });
-  await target.route(`${workspace}/file-stream-ticket`, async (route) => {
+  await target.route(`${base}/file-stream-ticket`, async (route) => {
     const { descriptor } = route.request().postDataJSON() as { descriptor: Descriptor };
     if (descriptor.revision !== 'r1') return route.fulfill({ status: 409 });
     descriptors.push(descriptor);
     return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
   });
-  await target.routeWebSocket(`**/api/relay/${encodeURIComponent(nodeId)}`, (socket) => {
+  await target.routeWebSocket(relay, (socket) => {
     carriers++;
     const mux = new NodeStreamMux({
       maxStreams: 8,
@@ -44,7 +62,8 @@ export async function mockWorkspaceFileRelay(
           const { offset, length } = descriptor.range ?? { offset: 0, length: bytes.byteLength };
           await stream.write(bytes.subarray(offset, offset + length));
           await stream.endWrite();
-          for await (const _chunk of stream) throw new Error('Unexpected reverse DATA');
+          for await (const chunk of stream)
+            throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
         };
       }
     });

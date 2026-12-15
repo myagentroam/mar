@@ -39,7 +39,7 @@ describe('Agent operation presentation', () => {
     expect(conversationItemText('tool_call', whiteboard.payload)).toBe('Leave whiteboard');
     expect(agentOperationTargets(whiteboard.payload)).toEqual([]);
     localePreferenceService().setLocale('zh-CN');
-    expect(conversationItemText('tool_call', whiteboard.payload)).toBe('离开白板');
+    expect(conversationItemText('tool_call', whiteboard.payload)).toBe('离开协作白板');
   });
   it('groups all operations in one process regardless of targets and discovery', () => {
     const items = [

@@ -6,6 +6,8 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      'mar-agent/vendor/quickjs/runtime/emscripten-module.mjs',
+      'mar-agent/vendor/quickjs/runtime/ffi.mjs',
       'mar-server/web/**',
       '**/node_modules/**',
       '**/.vitepress/cache/**',

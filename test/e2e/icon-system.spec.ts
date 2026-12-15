@@ -139,8 +139,8 @@ test('Git changes append at the repository boundary and refresh in place', async
       const entries = changes.locator('.change-entry');
       const marker = list.locator(':scope > .change-append-state');
       const refresh = changes.getByRole('button', { name: 'Refresh Git changes', exact: true });
-      await expect(refresh).toHaveCSS('width', '26px');
-      await expect(refresh).toHaveCSS('height', '26px');
+      await expect(refresh).toHaveCSS('width', '30px');
+      await expect(refresh).toHaveCSS('height', '30px');
       await expect(entries).toHaveCount(200);
       await expect(marker).not.toBeInViewport();
       const emptyRepository = changes.locator('[data-repository-path="empty"]');
@@ -276,8 +276,8 @@ for (const theme of ['dark', 'light']) {
       await expect(glyph).toHaveCSS('height', '14px');
       const button = (await refresh.boundingBox())!;
       const graphic = (await glyph.boundingBox())!;
-      expect(button.width).toBe(24);
-      expect(button.height).toBe(24);
+      expect(button.width).toBe(30);
+      expect(button.height).toBe(30);
       expect(graphic.x + graphic.width / 2).toBeCloseTo(button.x + button.width / 2, 1);
       expect(graphic.y + graphic.height / 2).toBeCloseTo(button.y + button.height / 2, 1);
       await refresh.focus();
@@ -340,8 +340,8 @@ for (const theme of ['dark', 'light']) {
       await expect(refreshGlyph).toHaveCSS('width', '14px');
       await expect(refreshGlyph).toHaveCSS('height', '14px');
       const refreshBounds = (await refresh.boundingBox())!;
-      expect(refreshBounds.width).toBeCloseTo(26, 2);
-      expect(refreshBounds.height).toBeCloseTo(26, 2);
+      expect(refreshBounds.width).toBeCloseTo(30, 2);
+      expect(refreshBounds.height).toBeCloseTo(30, 2);
       const refreshGlyphBounds = (await refreshGlyph.boundingBox())!;
       expect(refreshGlyphBounds.x + refreshGlyphBounds.width / 2).toBeCloseTo(
         refreshBounds.x + refreshBounds.width / 2,
@@ -1173,7 +1173,7 @@ for (const width of [390, 1280]) {
       );
       const rail = page.locator('.activity-rail');
       const chat = rail.getByRole('button', { name: 'Conversations', exact: true });
-      const icon = chat.locator('svg[data-mar-icon="conversation-mode"]');
+      const icon = chat.locator('svg[data-mar-icon="conversation"]');
       await expect(chat).toHaveAttribute('aria-current', 'page');
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute('aria-hidden', 'true');
@@ -1714,15 +1714,16 @@ for (const theme of ['daylight', 'dark']) {
       ).toEqual(sessionHover);
       if (width > 767) await expect(page.getByRole('tooltip')).toHaveText('Close terminal 1');
       await page.mouse.move(0, 0);
-      await page.keyboard.press('Shift');
-      await session.focus();
+      await page.getByRole('tab', { name: 'Session', exact: true }).press('Tab');
+      await expect(session).toBeFocused();
       await expect(session).toHaveCSS('outline-style', 'solid');
       const sessionOutline = await session.evaluate((element) => {
         const style = getComputedStyle(element);
         return [style.outlineWidth, style.outlineColor];
       });
       await expect(session).toHaveCSS('outline-offset', '-2px');
-      await terminal.focus();
+      await page.getByRole('tab', { name: 'Terminal 1', exact: true }).press('Tab');
+      await expect(terminal).toBeFocused();
       await expect(terminal).toHaveCSS('outline-style', 'solid');
       await expect(terminal).toHaveCSS('outline-offset', '1px');
       expect(
@@ -1784,20 +1785,19 @@ test('Terminal close icons preserve accessible names and close only the selected
   expect(closed).toEqual(['/api/terminals/fixture-terminal']);
 });
 
-test('Terminal headers keep multiple shell profiles reachable on narrow screens', async ({
+test('Terminal creation leaves shell selection to the Node even with multiple profiles', async ({
   page
 }) => {
-  const openedProfiles: string[] = [];
+  const opens: unknown[] = [];
   await page.route('**/api/terminals**', async (route) => {
     if (route.request().method() === 'POST') {
-      const profileId = route.request().postDataJSON().profileId as string;
-      openedProfiles.push(profileId);
+      opens.push(route.request().postDataJSON());
       await route.fulfill({
         json: {
           terminal: {
-            id: `fixture-terminal-${openedProfiles.length}`,
+            id: `fixture-terminal-${opens.length}`,
             workspaceId: 'project',
-            profileId,
+            profileId: 'shell',
             state: 'RUNNING',
             latestSequence: 0
           }
@@ -1809,33 +1809,22 @@ test('Terminal headers keep multiple shell profiles reachable on narrow screens'
   });
   for (const theme of ['light', 'dark']) {
     for (const width of [320, 390, 430]) {
+      const start = opens.length;
       await page.setViewportSize({ width, height: 844 });
       await page.goto(
         `${fixture.url}icon-system.html?terminal=1&multipleProfiles=1&theme=${theme}`
       );
       await expect(page.getByRole('tab', { name: 'Terminal 1', exact: true })).toBeVisible();
-      const profile = page.getByRole('combobox');
-      await expect(profile).toBeVisible();
-      const bounds = await page.locator('.admin-terminal-header').evaluate((header) => {
-        const headerBox = header.getBoundingClientRect();
-        const selectBox = header.querySelector('.mar-ui-select')!.getBoundingClientRect();
-        const tabsBox = header.querySelector('.terminal-tabs')!.getBoundingClientRect();
-        return {
-          height: tabsBox.top - headerBox.top,
-          left: selectBox.left - headerBox.left,
-          right: headerBox.right - selectBox.right,
-          tabsGap: tabsBox.top - selectBox.bottom
-        };
-      });
-      expect(bounds.height).toBeLessThanOrEqual(72);
-      expect(bounds.left).toBeGreaterThanOrEqual(0);
-      expect(bounds.right).toBeGreaterThanOrEqual(0);
-      expect(bounds.tabsGap).toBeGreaterThanOrEqual(0);
-      await profile.click();
-      await page.getByRole('option', { name: 'Other shell', exact: true }).click();
-      await page.getByRole('button', { name: 'New terminal', exact: true }).click();
+      const header = page.locator('.admin-terminal-header');
+      await expect(header.getByRole('combobox')).toHaveCount(0);
+      await expect(header.locator('.admin-terminal-actions')).toHaveCount(0);
+      const add = header.getByRole('button', { name: 'New terminal', exact: true });
+      await expect(add).toBeInViewport({ ratio: 1 });
+      expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await add.click();
       await expect(page.getByRole('tab', { name: 'Terminal 2', exact: true })).toBeVisible();
-      expect(openedProfiles.at(-1)).toBe('other-shell');
+      expect(opens).toHaveLength(start + 2);
+      for (const request of opens.slice(start)) expect(request).not.toHaveProperty('profileId');
     }
   }
 });
@@ -1929,22 +1918,49 @@ test('Management errors render a MAR service icon outside the component tree', a
 test('Session search clear and busy guards preserve their behavior', async ({ page }) => {
   await page.goto(`${fixture.url}icon-system.html`);
   const search = page.locator('.session-search input');
+  const action = page.locator('.session-search-button');
+  const bounds = await action.boundingBox();
+  const magnifier = page.locator('.session-search .mar-ui-input [data-mar-icon="search"]');
+  const refresh = action.locator('[data-mar-icon="refresh"]');
+  await expect(magnifier).toBeVisible();
+  await expect(refresh).toBeVisible();
+  await expect(action).toHaveAccessibleName('Refresh workspace sessions');
+  await action.click();
+  await expect(page.getByTestId('searched')).toHaveText('refreshed');
   await search.fill('review');
+  await expect(magnifier).toBeVisible();
+  await expect(refresh).toBeVisible();
+  await expect(action).toHaveAccessibleName('Search sessions');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('review');
   await search.hover();
+  expect(await action.boundingBox()).toEqual(bounds);
   await page.locator('.session-search [data-mar-icon="clear-input"]').click();
   await expect(search).toHaveValue('');
+  await expect(magnifier).toBeVisible();
+  await expect(refresh).toBeVisible();
+  await expect(action).toHaveAccessibleName('Refresh workspace sessions');
+  expect(await action.boundingBox()).toEqual(bounds);
   await expect(page.getByTestId('searched')).toHaveText('');
   await page.goto(`${fixture.url}icon-system.html?busy=1`);
   await expect(page.locator('.session-search button[type="submit"]')).toBeDisabled();
-  await expect(page.locator('.session-search [data-mar-icon="loading-action"]')).toBeVisible();
+  await expect(magnifier).toBeVisible();
+  await expect(refresh).toHaveCount(0);
+  await expect(action.locator('[data-mar-icon="loading-action"]')).toBeVisible();
   await search.fill('busy');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('');
   await search.fill('');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('');
+
+  await page.goto(`${fixture.url}icon-system.html?offline=1`);
+  const create = page.locator('.new-session-button');
+  await expect(create).toBeDisabled();
+  const disabled = await create.evaluate((el) => getComputedStyle(el).color);
+  await create.hover();
+  await expect(create.locator('[data-mar-icon="session-add"]')).toHaveCSS('color', disabled);
+  await expect(action).toBeDisabled();
 });
 
 for (const theme of ['dark', 'light']) {
@@ -2100,7 +2116,12 @@ for (const theme of ['dark', 'light'])
       expect(gap).toBeGreaterThanOrEqual(5);
       expect(centerOffset).toBeCloseTo(0, 0);
       await expect(create).toHaveCSS('border-top-width', '1px');
-      await expect(create).toHaveCSS('height', '26px');
+      await expect(create).toHaveCSS('height', '30px');
+      await expect(create).toHaveCSS('justify-content', 'center');
+      await expect(create.locator('[data-mar-icon="session-add"]')).toHaveCSS(
+        'color',
+        theme === 'dark' ? 'rgb(117, 183, 255)' : 'rgb(23, 78, 158)'
+      );
       const layout = await create.evaluate((button) => {
         const row = button.parentElement!;
         const more = row.querySelector('.workspace-more-button')!.getBoundingClientRect();
@@ -2119,8 +2140,8 @@ for (const theme of ['dark', 'light'])
       expect(layout.gap).toBeGreaterThan(0);
       const [fill, foreground, border, hover, active] =
         theme === 'dark'
-          ? (['#323232', '#eaeaea', '#3d3d3d', '#3b3b3b', '#444444'] as const)
-          : (['#deeaff', '#17243a', '#b9cadf', '#d4e0f5', '#cad6eb'] as const);
+          ? (['#272d34', '#eaeaea', '#334354', '#30373e', '#3a4047'] as const)
+          : (['#e8edf5', '#17243a', '#c7d5e8', '#dde3ec', '#d3d9e3'] as const);
       const expectCreateColors = async (background: string) => {
         const colors = await create.evaluate((button) => {
           const style = getComputedStyle(button);

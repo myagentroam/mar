@@ -1,4 +1,5 @@
 import { h } from 'vue';
+import BrowserClearDialog from '../../src/view/settings/BrowserClearDialog.vue';
 import BrowserHistoryDialog from '../../src/view/workbench/BrowserHistoryDialog.vue';
 import { createWorkbenchBrowserService } from '../../src/service/workbench-browser-service.js';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
@@ -6,6 +7,7 @@ import { createTooltipApp } from './tooltip-app.js';
 import '../../src/styles.css';
 
 localePreferenceService().setLocale('en-US');
+const options = new URLSearchParams(location.search);
 const scope = { nodeId: 'history-node', workspaceId: 'history-workspace' };
 const profile = { id: '57fd173b-d545-4a6f-823b-945462de9b21', kind: 'live', persistent: true };
 const browser = createWorkbenchBrowserService({
@@ -19,6 +21,7 @@ let items = Array.from({ length: 32 }, (_, i) => ({
 }));
 browser.profile = async (_, request) => {
   if (request.action === 'describe') return { profile };
+  if (request.action === 'clear') throw new Error('BROWSER_PROFILE_CHANGED');
   if (request.action === 'history') {
     return {
       items: items.filter((item) => item.title.toLowerCase().includes(request.input.text)),
@@ -29,18 +32,19 @@ browser.profile = async (_, request) => {
     items = items.filter((item) => !request.input.includes(item.url));
     return {};
   }
-  throw new Error(`Unexpected history fixture request: ${request.action}`);
+  throw new Error('Unexpected browser profile request');
 };
 
+const props = {
+  scope,
+  scopeLabel: options.get('workspace') ?? 'History workspace',
+  expectedLiveId: profile.id,
+  browser,
+  connected: true
+};
 createTooltipApp({
   render: () =>
-    h(BrowserHistoryDialog, {
-      scope,
-      scopeLabel: 'History workspace',
-      expectedLiveId: profile.id,
-      browser,
-      connected: true
-    })
+    options.has('clear') ? h(BrowserClearDialog, props) : h(BrowserHistoryDialog, props)
 })
   .use(i18n)
   .mount('#app');
