@@ -58,4 +58,16 @@ npm pack --dry-run --ignore-scripts
 
 Require byte-for-byte reproduction. Only `runtime/` should appear under `vendor/` in the package. Keep the engine, loader, FFI, entry point and third-party notices together. Do not publish a separate variant or substitute the upstream prebuilt engine.
 
-Check that `for await` waits for cleanup on early exit, while array and argument spread do not call `return()` when `next()` throws. Check that the scanner and worker agree on mixed Heredoc delimiters and source ranges. Exercise streaming, worker isolation, execution interrupts and memory limits. Compare representative warmed cell and JSON bridge timings with the old bundle under identical limits. If verification fails, keep the previous lock, patches, notices and runtime together until the discrepancy is resolved.
+Check that `for await` waits for cleanup on early exit, while array and argument spread do not call `return()` when `next()` throws. Check that the scanner and worker agree on mixed Heredoc delimiters and source ranges. Exercise streaming, worker isolation, execution interrupts and memory limits. If verification fails, keep the previous lock, patches, notices and runtime together until the discrepancy is resolved.
+
+## Report performance on every upgrade
+
+Include a before/after comparison even for bug-fix upgrades. Use the same machine, Node version, SDK, limits and inputs for both bundles. Run these eight cases with a mock tool that returns `{ data }` and a no-op observation sink:
+
+- Run a minimal cell (`1;`) without calling the tool.
+- Run 100 sequential `observe.result(await tools.echo({}))` calls in one cell with `data: true`.
+- For each of three payloads, run one cell that discards `await tools.echo({})` and one that passes the original result to `observe.result`. Use 128 KiB of ASCII `a`, an array of 4,000 objects with zero-based `id` and `val: "abcdefghijkl"`, and 1 MB of UTF-8 text (two Chinese characters followed by a four-byte emoji, repeated 100,000 times). Prepare the payloads outside the timer.
+
+Run five paired rounds, alternating which bundle goes first. Start a fresh Node process for each bundle in each round. For each case discard four warmups, then time 15 iterations. Create a fresh engine before each timer starts; measure from just before `execute` through completion of `dispose`. Report the median of the five round medians. Stop and investigate failed iterations rather than counting them as fast runs.
+
+Identify both runtime pins, the environment, limits and any deviations from this procedure. For each case report old and new latency in milliseconds and `100 × (new − old) / old` (negative is faster). Repeat apparent regressions and flag inconsistent results. State what improved, what slowed down and what remains uncertain. Do not extrapolate microbenchmarks to end-to-end Agent speed. If a comparison is unavailable, explain why instead of claiming a speedup.
