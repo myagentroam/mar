@@ -225,6 +225,30 @@ test.describe('Mobile workspace welcome', () => {
     deviceScaleFactor: 3
   });
 
+  test('touch Composer keeps readable text and accepts one paste from another page', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openWorkspace(page, true, true);
+    const editor = page.locator('.composer-input');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(editor).toHaveCSS('font-size', '16px');
+    await editor.tap();
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveCSS('font-size', '16px');
+    const source = await page.context().newPage();
+    await source.setContent('<textarea>Draft</textarea>');
+    await source.locator('textarea').selectText();
+    await source.keyboard.press('ControlOrMeta+c');
+    await source.close();
+    await editor.press('ControlOrMeta+v');
+    await expect(editor).toHaveValue('Draft');
+    await editor.blur();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(editor).toHaveCSS('font-size', '17.6px');
+    await expect(editor).toHaveValue('Draft');
+  });
+
   // @test-covers packages/web-core/src/view/workbench/WorkspaceSessionPane.vue
   test('centers the startup group and aligns the Agent icon with the name and arrow', async ({
     page
@@ -302,7 +326,30 @@ test.describe('Mobile workspace welcome', () => {
     });
 
     await page.setViewportSize({ width: 320, height: 300 });
-    await expect(page.locator('.composer-input')).toBeInViewport({ ratio: 1 });
+    // WebKit rounds the overflow clip width down in IntersectionObserver, even for a fully visible field.
+    const editor = page.locator('.composer-input');
+    await expect(editor).toBeInViewport();
+    await expect
+      .poll(() =>
+        editor.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+            const style = getComputedStyle(parent);
+            const box = parent.getBoundingClientRect();
+            if (style.overflowX !== 'visible' && (rect.left < box.left || rect.right > box.right))
+              return false;
+            if (style.overflowY !== 'visible' && (rect.top < box.top || rect.bottom > box.bottom))
+              return false;
+          }
+          return (
+            rect.left >= 0 &&
+            rect.top >= 0 &&
+            rect.right <= innerWidth &&
+            rect.bottom <= innerHeight
+          );
+        })
+      )
+      .toBe(true);
     await expect(page.locator('.composer-send-button')).toBeInViewport({ ratio: 1 });
 
     await page.locator('.composer-toolbar input[type=file]').setInputFiles(

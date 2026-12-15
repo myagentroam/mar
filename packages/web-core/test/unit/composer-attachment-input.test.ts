@@ -4,6 +4,7 @@ import { createComposerAttachmentInputService } from '../../src/service/composer
 function clipboardEvent(options: {
   readonly files?: readonly File[];
   readonly text?: string;
+  readonly fileHint?: boolean;
 }): ClipboardEvent {
   const preventDefault = vi.fn();
   const files = options.files ?? [];
@@ -16,9 +17,9 @@ function clipboardEvent(options: {
   );
   return {
     clipboardData: {
-      items,
+      items: options.fileHint ? [{ kind: 'file', getAsFile: () => null }] : items,
       files,
-      types: files.length > 0 ? ['Files'] : ['text/plain'],
+      types: files.length > 0 || options.fileHint ? ['Files', 'text/plain'] : ['text/plain'],
       getData: (type: string) => (type === 'text/plain' ? (options.text ?? '') : '')
     },
     preventDefault
@@ -80,9 +81,11 @@ describe('Web Composer Attachment Input', () => {
       text: Array.from({ length: 100 }, (_, index) => `line-${index}`).join('\n')
     });
     const shortEvent = clipboardEvent({ text: 'normal text' });
+    const externalEvent = clipboardEvent({ text: 'external text', fileHint: true });
 
     service.onPaste(longEvent);
     service.onPaste(shortEvent);
+    service.onPaste(externalEvent);
 
     expect(longEvent.preventDefault).toHaveBeenCalledOnce();
     expect(addFiles).toHaveBeenCalledOnce();
@@ -90,6 +93,7 @@ describe('Web Composer Attachment Input', () => {
     expect(pastedFile.name).toMatch(/^pasted-text-\d{8}-\d{6}\.txt$/);
     expect(await pastedFile.text()).toContain('line-99');
     expect(shortEvent.preventDefault).not.toHaveBeenCalled();
+    expect(externalEvent.preventDefault).not.toHaveBeenCalled();
   });
 
   it('Track nested drag-and-drop events, reject directories, and clear the highlight after a drop', async () => {
