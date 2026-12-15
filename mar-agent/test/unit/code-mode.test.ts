@@ -419,12 +419,12 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('state.add = x => x + state.n');
     expect(description).toContain('state.add(3)');
     expect(description).toContain('share data and define reusable helper functions across cells');
+    expect(description).toContain('State changes survive cell failures.');
     expect(description).not.toContain('Object.keys(state)');
     expect(description).not.toContain('delete state.');
     expect(description).toContain('Edit nested objects and arrays directly');
-    expect(description).toContain(
-      "Stored functions don't capture local variables. Use state for shared data, or this in a regular function called as a method."
-    );
+    expect(description).toContain("Stored functions don't capture local variables.");
+    expect(description).not.toContain('this in a regular function');
     expect(description).toContain('cell.yield_control(): void');
     expect(description).not.toContain('await cell.yield_control()');
     expect(description).toContain('Tool execution errors reject');

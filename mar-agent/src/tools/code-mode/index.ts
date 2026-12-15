@@ -82,9 +82,9 @@ Built-in namespaces:
 - observe.result(result) shows the original tool output or caught tool error.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
-- Use state to share data and define reusable helper functions across cells in this Session. Changes survive cell failures.
+- Use state to share data and define reusable helper functions across cells in this Session. State changes survive cell failures.
   Example: state.n = 2; state.add = x => x + state.n; observe.text(state.add(3));
-  Edit nested objects and arrays directly. Stored functions don't capture local variables. Use state for shared data, or this in a regular function called as a method.
+  Edit nested objects and arrays directly. Stored functions don't capture local variables.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for run_code_wait.
