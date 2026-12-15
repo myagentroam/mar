@@ -501,7 +501,15 @@ export class CodeModeTool {
     };
     const fail = (error: unknown) => {
       failure ??= error;
-      if (!controller.signal.aborted) controller.abort(error);
+      // The cell owns the first failure. Pending siblings inherit only cancellation,
+      // never another call's error (e.g. PROCESS_NOT_FOUND for a valid poll).
+      if (!controller.signal.aborted)
+        controller.abort(
+          new AgentError(
+            'MAR_AGENT_CODE_CANCELLED',
+            'Nested call cancelled because its Code Mode cell failed.'
+          )
+        );
     };
     context.signal.addEventListener('abort', abort, { once: true });
     // A producer must never wait for guest consumption while holding a scheduler barrier.
@@ -742,9 +750,7 @@ export class CodeModeTool {
           } catch (error) {
             // Serialization/transport failures cannot undo an already completed tool call.
             if (toolResults.get(operationId)?.outcome === 'completed') throw error;
-            if (context.signal.aborted) return;
             const diagnostic = describeAgentError(error, 'MAR_AGENT_HOST_OPERATION_FAILED');
-            const data = structuredToolFailureData(source.toolName, error);
             recordCall({
               ...source,
               status: 'failed',
@@ -753,6 +759,9 @@ export class CodeModeTool {
                 : {}),
               error: { code: diagnostic.code, message: diagnostic.message }
             });
+            // Finish the call ledger even when the guest can no longer receive replies.
+            if (context.signal.aborted) return;
+            const data = structuredToolFailureData(source.toolName, error);
             const failureResult: ToolExecutionResult = {
               content: JSON.stringify({
                 error: diagnostic.code,
