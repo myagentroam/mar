@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # Keyboard Shortcuts
@@ -49,7 +49,7 @@ While typing into a page in the [Workspace browser](../workbench/browser.md), `E
 | HTML file preview             | `Ctrl+Shift+V`                                              | `Cmd+Shift+V`                                                     | Preview the saved file in Aside; companion source windows open a separate page | A current Workspace HTML file is open in the file preview (not in find or replace fields)                    |
 | Composer model menu           | `Alt+M`                                                     | `Option+M`                                                        | Open the model menu                                                            | The Composer has focus                                                                                       |
 | Composer model menu           | `Tab/Shift+Tab`                                             | `Tab/Shift+Tab`                                                   | Switch between model and effort groups                                         | The menu is open and both groups are available                                                               |
-| Queue editor                  | `Enter` / `Ctrl+Enter`                                      | `Enter` / `Control+Enter`                                         | Save edits / steer with the edited message                                     | Editing a queued message                                                                                     |
+| Queue editor                  | `Enter` / `Ctrl+Enter`                                      | `Enter` / `Control+Enter`                                         | Save edits / steer with the edited message                                     | On mobile, Enter inserts a line break. Tap **Save** to confirm.                                              |
 | File tabs                     | `Ctrl+W` / `Alt+W`                                          | `Ctrl+W` / `Option+W`                                             | Close the active file tab                                                      | A file window is open; closing its last tab ends the window; unsaved edits require confirmation              |
 | File window                   | `Esc` / `Ctrl+Shift+W` / `Alt+Shift+W`                      | `Esc` / `Ctrl+Shift+W` / `Option+Shift+W`                         | Close all file tabs and the file window                                        | Also works in the editor; Esc first dismisses the topmost find panel, menu, or settings dialog               |
 | Embedded find in text or Diff | `Enter` / `Shift+Enter`                                     | `Enter` / `Shift+Enter`                                           | Move to the next / previous match                                              | Embedded find is open                                                                                        |

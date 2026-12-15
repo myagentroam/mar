@@ -9,6 +9,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/mar-ui/components/form/field-frame.css
 // @test-covers packages/mar-ui/components/input-number/MarInputNumber.vue
 // @test-covers packages/mar-ui/components/radio/MarRadio.vue
+// @test-covers packages/mar-ui/components/radio/MarRadioGroup.vue
 // @test-covers packages/mar-ui/components/segmented/MarSegmented.vue
 // @test-covers packages/mar-ui/components/time-picker/MarTimePicker.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -209,9 +210,31 @@ for (const [theme, width] of [
     await expect(page.getByLabel('Permissions value')).toHaveText('read');
     const scope = page.getByRole('radiogroup', { name: 'Search scope' });
     const sessionLabel = scope.getByText('Current session');
+    const session = scope.getByRole('radio', { name: 'Current session' });
+    const workspace = scope.getByRole('radio', { name: 'Entire workspace' });
+    await expect(session).toHaveCSS('appearance', 'none');
+    await expect(session).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const selectedColor = await workspace.evaluate((el) => getComputedStyle(el).borderTopColor);
+    await expect(workspace).toHaveCSS('background-color', selectedColor);
+    await expect(workspace).toHaveCSS('background-clip', 'content-box');
     await expect(sessionLabel).toHaveCSS('font-weight', '400');
     await sessionLabel.click();
-    await expect(scope.getByRole('radio', { name: 'Current session' })).toBeChecked();
+    await expect(session).toBeChecked();
+    await expect(session).toHaveCSS('background-color', selectedColor);
+    await expect(workspace).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.keyboard.press('Tab');
+    await session.focus();
+    await expect(session).toHaveCSS('outline-style', 'solid');
+    await expect(session).toHaveCSS('outline-color', focusColor);
+    await session.press('ArrowRight');
+    await expect(workspace).toBeChecked();
+    await expect(workspace).toBeFocused();
+    await expect(workspace).toHaveCSS('outline-style', 'solid');
+    await expect(workspace).toHaveCSS('outline-color', focusColor);
+    await expect(workspace).toHaveCSS('background-color', selectedColor);
+    await sessionLabel.click();
+    await expect(session).toBeChecked();
+    await expect(session).toHaveCSS('outline-style', 'none');
     await expect(sessionLabel).toHaveCSS('font-weight', '400');
     const requests = page.getByText('Requests', { exact: true });
     await expect(requests).toHaveCSS('font-size', width < 768 ? '13px' : '12px');

@@ -132,7 +132,7 @@ export const personalSettingsEnUS = {
     stopRun: 'Composer: Stop the current run',
     openFileReferences: 'Composer: Open file and folder references',
     openAgentCommands: 'Composer: Open available Agent commands',
-    saveQueuedMessage: 'Queue editor: Save the edited message',
+    saveQueuedMessage: 'Queue editor: Save on desktop, insert a line break on mobile',
     runQueuedMessage: 'Queue editor: Execute the edited message',
     closeFileTab: 'File tabs: Close the active file tab',
     modelMenuGroup: 'Model menu: Switch between models and effort levels',

@@ -11,6 +11,63 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+for (const diff of [true, false]) {
+  test(`Mobile code text keeps its own scale in ${diff ? 'Git Diff' : 'the file editor'}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const query = diff ? 'diff=WORKING_TREE&diff-code=1&theme=dark' : 'text=code&draft=1';
+    await page.goto(`${fixture.url}file-editor-layout.html?${query}`);
+    const editor = page.locator(diff ? '.unified-diff-code' : '.cm-content');
+    const line = editor.locator(diff ? '.unified-diff-line-content' : '.cm-line').first();
+    await expect(line).toBeVisible();
+    // Simulate an inherited text adjustment on engines that implement it.
+    const adjusts = await page.evaluate(() => {
+      document.body.style.setProperty('-webkit-text-size-adjust', '150%');
+      return CSS.supports('-webkit-text-size-adjust', '100%');
+    });
+    const gutter = editor.locator('.unified-diff-line.is-context').first();
+    async function expectScale(size: string) {
+      if (adjusts) await expect(line).toHaveCSS('-webkit-text-size-adjust', '100%');
+      await expect(line).toHaveCSS('font-size', size);
+      if (diff) {
+        expect(
+          await gutter.evaluate((row) =>
+            ['::before', '::after'].map((side) => getComputedStyle(row, side).fontSize)
+          )
+        ).toEqual([size, size]);
+      } else {
+        await expect(page.locator('.cm-lineNumbers .cm-gutterElement').first()).toHaveCSS(
+          'font-size',
+          size
+        );
+      }
+    }
+    await expectScale('13px');
+    if (!diff) {
+      await expect(editor).toHaveAttribute('contenteditable', 'false');
+      await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+      await expect(editor).toHaveAttribute('contenteditable', 'true');
+      await editor.focus();
+      await expect(line).toHaveCSS('font-size', '13px');
+    }
+    await editor.evaluate((element) => {
+      for (const [type, pointerId, clientX] of [
+        ['pointerdown', 1, 50],
+        ['pointerdown', 2, 150],
+        ['pointermove', 2, 200],
+        ['pointerup', 2, 200],
+        ['pointerup', 1, 50]
+      ] as const) {
+        element.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pointerType: 'touch', pointerId, clientX })
+        );
+      }
+    });
+    await expectScale('19.5px');
+  });
+}
+
 test('patch gutters show real coordinates without polluting copied text', async ({ page }) => {
   await page.goto(`${fixture.url}file-editor-layout.html?diff=HISTORY&diff-code&shortcuts`);
   const patch = page.locator('.unified-history-diff');
@@ -30,9 +87,17 @@ test('patch gutters show real coordinates without polluting copied text', async 
   ]);
   await patch.click();
   await page.getByRole('button', { name: 'Select preview content' }).click();
-  expect((await page.evaluate(() => getSelection()?.toString()))?.trimEnd()).toBe(
-    (await rows.allTextContents()).join('\n').trimEnd()
-  );
+  // Firefox omits block boundaries in Selection.toString() but copies them as newlines.
+  const expected = (await rows.allTextContents()).join('\n');
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.evaluate(() => {
+    const destination = document.createElement('textarea');
+    destination.id = 'paste-target';
+    document.body.append(destination);
+    destination.focus();
+  });
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('#paste-target')).toHaveValue(expected);
   await expect(page.locator('.diff-preview-toolbar [data-mar-icon^="chevron-"]')).toHaveCount(0);
 });
 

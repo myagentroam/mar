@@ -362,7 +362,7 @@ HDOC_TEXT
 observe.text(args.message);
 ```
 
-Start the closing tag (here, `HDOC_TEXT`) at the beginning of a line. Prefer a line of its own without trailing spaces. You can also continue the expression on the same line, as in `HDOC_TEXT.trim()`, or end the statement with `HDOC_TEXT;`. A standalone tag takes precedence over one followed by code. Choose a tag that does not occur in the text. If the next statement starts with `(` or `[`, put `;` before it so JavaScript does not treat it as part of the previous expression.
+Start the closing tag (here, `HDOC_TEXT`) at the beginning of a line. Prefer a line of its own without trailing spaces. You can also continue the expression on the same line, as in `HDOC_TEXT.trim()`, or end the statement with `HDOC_TEXT;`. A standalone closing tag takes precedence within the same block, not across blocks that reuse the tag. If the text contains a line like `HDOC_TEXT;` or a line ending in `<<'HDOC_TEXT'`, choose a different tag so the text is not executed as code. If the next statement starts with `(` or `[`, put `;` before it so JavaScript does not treat it as part of the previous expression.
 
 To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. A heredoc does not run a command by itself. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
 

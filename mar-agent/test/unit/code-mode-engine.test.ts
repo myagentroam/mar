@@ -112,6 +112,20 @@ describe('QuickJS async iterator completion', () => {
   });
 });
 
+it('does not close an iterator when next throws during array or argument spread', async () => {
+  const output = await execute(`
+      const log = [];
+      const values = {
+        [Symbol.iterator]() { return this; },
+        next() { throw Error('next failed'); },
+        return() { log.push('closed'); return {}; }
+      };
+      try { [...values]; } catch (error) { log.push(error.message); }
+      try { Math.max(...values); } catch (error) { log.push(error.message); }
+      observe.text(log.join(','));`);
+  expect(output).toEqual(['next failed,next failed']);
+});
+
 describe('Code Mode string expressions', () => {
   async function runCell(code: string) {
     const {
@@ -261,6 +275,43 @@ describe('Code Mode string expressions', () => {
       ['f\r\n', 'g\r\n'],
       'h'
     ]);
+  });
+
+  it.each(['\n', '\r\n'])(
+    'does not borrow a later same-tag block’s standalone close (%j)',
+    async (nl) => {
+      const code = [
+        "const a = <<'T'",
+        'first',
+        'T;',
+        "const b = <<'T'",
+        'second',
+        'T',
+        ';',
+        'observe.text([a,b]);'
+      ].join(nl);
+      const scan = parseCellSource(code, { maxTokens: 1024, maxDepth: 128 });
+      expect(scan.ranges.map((r) => code.slice(r.start, r.end))).toEqual([
+        "<<'T'" + nl + 'first' + nl + 'T',
+        "<<'T'" + nl + 'second' + nl + 'T'
+      ]);
+      expect(await runCell(code)).toEqual(['first' + nl, 'second' + nl]);
+    }
+  );
+
+  it('handles a repeated opener on the closing line without matching other tags', async () => {
+    const code = [
+      "const a = [<<'界'",
+      'first',
+      "界.trim(), <<'界'  ",
+      'second',
+      '界',
+      '];',
+      'observe.text(a);'
+    ].join('\n');
+    expect(await runCell(code)).toEqual(['first', 'second\n']);
+    const body = "T;\ncat <<'OTHER'\nOTHER\n";
+    expect(await runCell("observe.text([<<'T'\n" + body + 'T\n]);')).toEqual([body]);
   });
 
   it('resolves consecutive inline tags without confusing later exact delimiters', () => {

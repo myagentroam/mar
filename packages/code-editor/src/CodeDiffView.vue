@@ -381,6 +381,9 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   margin: 1rem;
 }
 .unified-diff-content pre {
+  /* Wide code rows and their generated line numbers must scale together. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   border: 0;
   border-radius: 0;
   background: var(--mar-bg-panel);

@@ -81,7 +81,7 @@ const emit = defineEmits<{
 
 const input = props.draft && props.entry ? props.entry.prompt : ref('');
 const references = ref<readonly ComposerReference[]>([]);
-const composer = ref<{ readonly $el: HTMLElement; focusAt(cursor: number): void }>();
+const composer = ref<InstanceType<typeof ConversationComposer>>();
 const attachments =
   props.draft && props.entry ? props.entry.attachments : ref<HostedAttachment[]>([]);
 const draggingAttachments = ref(false);
@@ -635,7 +635,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
 let unregisterComposerActions: (() => void) | undefined;
 onMounted(() => {
   unregisterComposerActions = registerComposerShortcuts({
-    owner: () => composer.value?.$el.querySelector('textarea') ?? undefined,
+    owner: () => composer.value?.editorElement,
     canSend: () => !props.mobileViewport,
     canStop: () => canStopCurrent.value,
     send: (intent) => {

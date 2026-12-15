@@ -166,9 +166,7 @@ function closeParticipants(): void {
 }
 let unregisterComposerShortcuts: (() => void) | undefined;
 onMounted(() => {
-  unregisterComposerShortcuts = interaction.registerShortcuts(
-    () => composer.value?.$el.querySelector('textarea') ?? undefined
-  );
+  unregisterComposerShortcuts = interaction.registerShortcuts(() => composer.value?.editorElement);
   observer.addEventListener('change', onResize);
   void chat.start();
 });

@@ -134,12 +134,7 @@ function showCollaboration(id: string): void {
   const session = configuration.selectedSession;
   if (session && session.id === id) emit('openCollaboration', id, sessionTitle(session));
 }
-const composer = ref<{
-  readonly $el: HTMLElement;
-  focusAt(cursor: number): void;
-  focus(): void;
-  replaceRange(start: number, end: number, text: string): boolean;
-}>();
+const composer = ref<InstanceType<typeof ConversationComposer>>();
 const composerToolbar = ref<{ openModelMenu(): boolean }>();
 const hasDraftAgent = computed(() =>
   props.controller.runnerOptions.value.some((option) => option.value === configuration.runner)
@@ -160,7 +155,7 @@ onMounted(() => {
     () => composerToolbar.value?.openModelMenu() === true
   );
   unregisterComposerActions = props.controller.interactions.registerShortcuts(
-    () => composer.value?.$el.querySelector('textarea') ?? undefined
+    () => composer.value?.editorElement
   );
 });
 

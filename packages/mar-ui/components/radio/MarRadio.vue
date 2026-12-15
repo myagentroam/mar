@@ -59,7 +59,31 @@ input {
   block-size: 14px;
   margin: 0;
   flex: none;
-  accent-color: var(--mar-ui-control-primary-bg);
+}
+/* Keep native rendering in forced colors so the checked dot stays visible. */
+@media not (forced-colors: active) {
+  .mar-ui-radio:not(.mar-ui-radio--button) input {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, var(--mar-ui-border-medium) 60%, var(--mar-ui-text-muted));
+    border-radius: 50%;
+    background: transparent content-box;
+  }
+  .mar-ui-radio:not(.mar-ui-radio--button):hover input:enabled:not(:checked) {
+    border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
+  }
+  .mar-ui-radio:not(.mar-ui-radio--button) input:checked {
+    border-color: var(--mar-ui-control-primary-bg);
+    background-color: var(--mar-ui-control-primary-bg);
+  }
+  .mar-ui-radio:not(.mar-ui-radio--button) input:disabled {
+    border-color: var(--mar-ui-text-disabled);
+  }
+  .mar-ui-radio:not(.mar-ui-radio--button) input:disabled:checked {
+    background-color: var(--mar-ui-text-disabled);
+  }
 }
 label,
 input {

@@ -1,6 +1,6 @@
 ---
 title: 键盘快捷键
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # 键盘快捷键
@@ -49,7 +49,7 @@ Aside 和文件标签聚焦后，使用方向键或 Home/End 移动焦点，再�
 | HTML 文件预览                | Ctrl+Shift+V                                      | Cmd+Shift+V                                             | 在侧栏浏览器预览已保存文件；独立源码窗口仍打开独立页面 | 已在文件预览中打开当前工作区 HTML 文件，查找和替换输入框内除外           |
 | 输入区模型菜单               | Alt+M                                             | Option+M                                                | 打开模型菜单                                           | 输入框已聚焦                                                             |
 | 输入区模型菜单               | Tab/Shift+Tab                                     | Tab/Shift+Tab                                           | 切换模型与推理强度分组                                 | 菜单已打开且包含两个分组                                                 |
-| 队列编辑                     | Enter / Ctrl+Enter                                | Enter / Control+Enter                                   | 保存修改 / 执行修改后的消息                            | 正在编辑排队消息                                                         |
+| 队列编辑                     | Enter / Ctrl+Enter                                | Enter / Control+Enter                                   | 保存修改 / 执行修改后的消息                            | 移动端 Enter 换行，点「保存」确认                                        |
 | 文件标签                     | Ctrl+W / Alt+W                                    | Ctrl+W / Option+W                                       | 关闭当前文件标签                                       | 文件窗口已打开；最后一个标签关闭后结束窗口；未保存编辑先确认             |
 | 文件窗口                     | Esc / Ctrl+Shift+W / Alt+Shift+W                  | Esc / Ctrl+Shift+W / Option+Shift+W                     | 关闭全部文件标签及文件窗口                             | 编辑器焦点内同样可用；Esc 先关闭最上层查找、菜单或设置弹窗               |
 | 文本文件预览或 Diff 内嵌查找 | Enter / Shift+Enter                               | Enter / Shift+Enter                                     | 跳到下一个 / 上一个匹配项                              | 内嵌查找已打开                                                           |

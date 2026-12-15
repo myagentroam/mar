@@ -1016,11 +1016,33 @@ for (const width of [1280, 390]) {
       await expect(queueEdit).not.toBeFocused();
       await expect(page.locator('body')).toHaveAttribute('data-outer-escape', '0');
       await queueEdit.click();
-      await queueInput.fill('Saved through Enter');
+      await queueInput.fill('First line');
+      const composing = await queueInput.evaluate((field) =>
+        field.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+            isComposing: true
+          })
+        )
+      );
+      expect(composing).toBe(true);
+      await expect(queueInput).toHaveValue('First line');
       await queueInput.press('Enter');
+      if (width < 768) {
+        await expect(queueInput).toHaveValue('First line\n');
+        await expect(queueInput).toBeFocused();
+        await expect(queueInput).toHaveAttribute('enterkeyhint', 'enter');
+        await queueInput.press('B');
+        await queue.locator('.queue-item-actions').getByRole('button', { name: 'Save' }).click();
+      }
       await expect(queueInput).toHaveCount(0);
-      await expect(queue.locator('.queue-item-content > p')).toHaveText('Saved through Enter');
+      await expect(queue.locator('.queue-item-content > p')).toHaveText(
+        width < 768 ? 'First line B' : 'First line'
+      );
       await queueEdit.click();
+      await expect(queueInput).toHaveValue(width < 768 ? 'First line\nB' : 'First line');
       await queueInput.fill('Execute this edit');
       await queueInput.press('Control+Enter');
       await expect(page.getByTestId('events')).toContainText('execute');

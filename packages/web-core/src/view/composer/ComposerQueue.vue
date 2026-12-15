@@ -15,6 +15,7 @@ import {
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { MOBILE_WORKBENCH_VIEWPORT_QUERY } from '../../util/mobile-workbench.js';
 import { queueKeys } from '../../service/console-shortcut-keys.js';
 import { translate } from '../../service/locale-preference-service.js';
 import type { RunnerCommandState, WorkspaceQueueItem } from '../../model/workbench.js';
@@ -270,7 +271,9 @@ onMounted(() => {
       scope: 'pane',
       owner: () => queueEditor,
       keys: queueKeys.save,
-      when: () => props.editingQueueItemId !== undefined,
+      when: (event) =>
+        props.editingQueueItemId !== undefined &&
+        (event.metaKey || !window.matchMedia(MOBILE_WORKBENCH_VIEWPORT_QUERY).matches),
       execute: () => {
         if (props.editingQueueItemId !== undefined) emit('save', props.editingQueueItemId);
         return 'HANDLED';
@@ -467,6 +470,7 @@ onMounted(() => {
             <MarInput
               v-if="editingQueueItemId === item.queueItemId"
               :ref="setQueueEditor"
+              enterkeyhint="enter"
               :model-value="editingContent"
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"

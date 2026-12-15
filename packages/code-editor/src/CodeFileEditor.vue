@@ -703,6 +703,9 @@ onBeforeUnmount(() => {
 }
 
 .code-file-editor :deep(.cm-scroller) {
+  /* Keep code and gutters on the same scale when Safari autosizes wide lines. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   overflow: auto;
   line-height: 1.45;
 }

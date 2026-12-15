@@ -1,11 +1,11 @@
 {
-  "version": "0.32.0-qjs.1ec58aa.3",
+  "version": "0.32.0-qjs.1cbb32a.1",
   "core": "0.32.0",
   "emscripten": "5.0.1",
   "sources": {
     "quickjs.tar.gz": {
-      "url": "https://codeload.github.com/bellard/quickjs/tar.gz/1ec58aaa769a992213ec2b871b0228074169904b",
-      "sha256": "eb308d46654ae345f2396922dfb24656abf63990ff8c2ba7f155e4c08c8ef0f1"
+      "url": "https://codeload.github.com/bellard/quickjs/tar.gz/1cbb32a0b5d235b04cfffb55889958b4ea147fed",
+      "sha256": "82313221b9aa8bac101c0f0a656a5bd77d904091c4a493d04ba7fbeb90db1baa"
     },
     "ffi.tar.gz": {
       "url": "https://codeload.github.com/justjake/quickjs-emscripten/tar.gz/df4efb9ef2cb25c417ecb57986da462d11b244ed",
@@ -20,12 +20,12 @@
       "sha256": "bda6917b630fcc604cca39af433180adfd7195e378075331ceac926553684249"
     }
   },
-  "patchSha256": "10c9609e4d4943711290e512cbb363fe7cff36b87919c09d9a9cda0a0590ac75",
-  "cellPatchSha256": "d02ccb0a747c31274687cf2140df5170ea679d060762e4848957ba53167d7e92",
+  "patchSha256": "6cda14529d3d471584992613771b18c1e18abd2cc3075b9b48596e8c850e3eef",
+  "cellPatchSha256": "86a06952806ea3d55e47b5392e64a28a3b20cdee6421eb3d6db66d5624cae48e",
   "runtime": {
-    "NOTICE": "3be93ec8a10d160a57061f9bc5067752a6ac673a8173a8bde55193e391d817ad",
+    "NOTICE": "7f02085413e23a8f85c841b0a0f3c2b788e5ecc2eba0af98d03ebadb2ab167df",
     "emscripten-module.mjs": "92f75a567c8317e4147e6573ef4d4ab4f901bf32aba3d959c7ea1e0572d9ed7c",
-    "emscripten-module.wasm": "0a3b1c5215b3f12bf350a8d63155971dc89e32c3931aa6bcebbf625074ba0685",
+    "emscripten-module.wasm": "da1e6f9071ed385ddea5c49ea334f3a1cbe03f0b1a20ceedf5f71d6fd65481b7",
     "ffi.mjs": "30010810780f1a7167def5a35b25729985d0f8e30f1f23695c01cd13870d9139",
     "index.mjs": "26c116d24be2336a7767956d7a34f7de7d052ede8ae64f7ce787290c86025fb8"
   }

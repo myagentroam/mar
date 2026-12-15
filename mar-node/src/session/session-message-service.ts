@@ -467,7 +467,10 @@ export class SessionMessageService {
         releaseConnectorReferences(connectorReferences);
         throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
       }
-      let acceptedByCoordinator = false;
+      let resourcesClaimed = false;
+      const onResourcesClaimed = () => {
+        resourcesClaimed = true;
+      };
       const created = (() => {
         try {
           // Pinning may yield after a permit. Do not admit a removed, changed or now busy Session.
@@ -497,9 +500,7 @@ export class SessionMessageService {
                 this.options.coordinator.attachConnectorReferencesToQueueItem(
                   restored.item.id,
                   connectorReferences,
-                  () => {
-                    acceptedByCoordinator = true;
-                  }
+                  onResourcesClaimed
                 );
                 return {
                   run: undefined,
@@ -511,13 +512,11 @@ export class SessionMessageService {
                 acceptedMessage,
                 secretEnvironment,
                 connectorReferences,
-                () => {
-                  acceptedByCoordinator = true;
-                }
+                onResourcesClaimed
               );
           return acceptedSubmission;
         } catch (error) {
-          if (!acceptedByCoordinator) releaseConnectorReferences(connectorReferences);
+          if (!resourcesClaimed) releaseConnectorReferences(connectorReferences);
           throw error;
         }
       })();
