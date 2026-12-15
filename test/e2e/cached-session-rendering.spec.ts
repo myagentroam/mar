@@ -468,21 +468,21 @@ for (const [width, itemsPerSegment, running] of [
       await expect(activity.getByRole('status')).toHaveText(knownActivity);
       await expect(activity.locator('.composer-busy-indicator')).toBeVisible();
       await expect(activity.locator('.composer-elapsed')).toBeVisible();
-      // Wait for the actual history head. Progressive mounting preserves the currently
-      // visible Item, so navigating to the top before it finishes can leave Retry above it.
-      await expect(page.getByText('Older body 0-0', { exact: true })).toBeAttached();
+      // Distant history is mounted on demand while the cached tail remains readable.
+      await expect(page.getByText('Older body 0-0', { exact: true })).toHaveCount(0);
       await expect(latest('cached', 0)).toBeInViewport();
       const scroll = page.locator('.conversation-scroll');
       await scroll.focus();
       await scroll.press('Home');
       await expect(retry).toBeInViewport();
+      await expect(page.getByText('Older body 0-0', { exact: true })).toBeInViewport();
       await retry.click();
       await expect.poll(() => pendingWatch !== undefined).toBe(true);
     }
     generation = 1;
     await finishWatch(pendingWatch!);
     if (running) {
-      await expect(latest('cached', 1)).toBeAttached();
+      await expect(latest('cached', 1)).toHaveCount(0);
       await expect(page.getByText('Older body 0-0', { exact: true })).toBeInViewport();
       await expect(latest('cached', 1)).not.toBeInViewport();
       await page.getByRole('button', { name: /回到最新|Jump to latest/u }).click();

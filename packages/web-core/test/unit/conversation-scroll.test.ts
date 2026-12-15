@@ -10,6 +10,7 @@ function scrollElement(values: {
     ...values,
     ownerDocument: { elementFromPoint: () => null },
     getBoundingClientRect: () => ({ top: 0, left: 0, width: 100, height: values.clientHeight }),
+    querySelector: () => null,
     contains: () => false
   } as unknown as HTMLElement;
 }
@@ -45,6 +46,24 @@ describe('Web session scrolling status', () => {
     state.setHistoryReading(false);
     state.scrollToLatest();
     expect(state.following.value).toBe(true);
+  });
+  it('keeps the local history end through a window swap but not a page append or user scroll', () => {
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.setHistoryReading(true);
+    const restore = state.captureRenderAnchor('window');
+    Object.assign(element, { scrollHeight: 1200 });
+    restore();
+    expect(element.scrollTop).toBe(1000);
+    expect(state.following.value).toBe(false);
+    const cancelled = state.captureRenderAnchor('window');
+    element.scrollTop = 750;
+    cancelled();
+    expect(element.scrollTop).toBe(750);
+    Object.assign(element, { scrollHeight: 1800 });
+    state.handleResize();
+    expect(element.scrollTop).toBe(750);
   });
   it.each(['capturePrependAnchor', 'captureRenderAnchor'] as const)(
     'preserves the top reading anchor without chaining through %s',
@@ -259,6 +278,35 @@ describe('Web session scrolling status', () => {
     }
   );
 
+  it('keeps the pre-resize reader unless scrolling changed the viewport before measurement', () => {
+    const element = scrollElement({ scrollHeight: 4000, scrollTop: 300, clientHeight: 200 });
+    const anchor = readingAnchor(element);
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.stopFollowing();
+    anchor.shiftContent(70);
+    state.captureRenderAnchor('window')();
+    expect(element.scrollTop).toBe(370);
+    anchor.shiftContent(90);
+    element.scrollTop = 510;
+    state.captureRenderAnchor('window')();
+    expect(element.scrollTop).toBe(510);
+  });
+
+  it('compensates only actual reading displacement during a virtual window swap', () => {
+    const element = scrollElement({ scrollHeight: 4000, scrollTop: 300, clientHeight: 200 });
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.stopFollowing();
+    const anchor = readingAnchor(element);
+    const restore = state.captureRenderAnchor('window');
+    Object.defineProperty(element, 'scrollHeight', { value: 4900 });
+    anchor.shiftContent(70);
+    restore();
+    expect(element.scrollTop).toBe(370);
+    expect(state.following.value).toBe(false);
+  });
+
   it('owns progressive mounting anchor compensation without overriding an intervening user scroll', () => {
     const element = scrollElement({ scrollHeight: 1000, scrollTop: 300, clientHeight: 200 });
     const state = createConversationScrollService();
@@ -359,6 +407,24 @@ describe('Web session scrolling status', () => {
     state.scrollToLatest();
     expect(element.scrollTop).toBe(1000);
     expect(state.following.value).toBe(true);
+  });
+
+  it('limits the animated leg of a distant virtual jump and follows subsequent growth', () => {
+    const state = createConversationScrollService();
+    const element = scrollElement({ scrollHeight: 100000, scrollTop: 20, clientHeight: 500 });
+    const scrollTo = vi.fn();
+    Object.assign(element, { scrollTo, querySelector: () => ({}) });
+    state.setElement(element);
+    state.stopFollowing();
+    state.jumpToLatest();
+    expect(element.scrollTop).toBe(98500);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 99500, behavior: 'smooth' });
+    element.scrollTop = 99500;
+    state.handleScroll(vi.fn());
+    expect(state.following.value).toBe(true);
+    Object.defineProperty(element, 'scrollHeight', { value: 100500 });
+    state.handleScroll(vi.fn());
+    expect(element.scrollTop).toBe(100500);
   });
 
   it('smoothly reaches content appended mid-scroll and then restores following', () => {

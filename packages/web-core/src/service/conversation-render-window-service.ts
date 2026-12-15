@@ -1,0 +1,275 @@
+import {
+  inject,
+  type InjectionKey,
+  nextTick,
+  onBeforeUnmount,
+  onUpdated,
+  shallowRef,
+  watch,
+  watchEffect,
+  type Ref
+} from 'vue';
+import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
+import {
+  WINDOW_THRESHOLD,
+  conversationRowWindow,
+  indexConversationRows,
+  type ConversationRowIndex,
+  type MountedBlock
+} from '../util/conversation-render-window.js';
+
+export const conversationScrollbarKey: InjectionKey<Ref<boolean>> =
+  Symbol('conversation-scrollbar');
+
+/** One timeline owns its measurements and mounted range. Only the scroll service
+ * moves the reader; grouping, disclosure and data paging stay outside this service. */
+export function createConversationRenderWindow(options: {
+  root: Ref<HTMLElement | undefined>;
+  blocks: Ref<ConversationProcessBlock[]>;
+  expanded: (block: ConversationProcessBlock) => boolean;
+  hit: () => string | undefined;
+  restoringEntry: () => string | undefined;
+  capture: () => () => void;
+}) {
+  const windowed = shallowRef(false);
+  const trackStyle = shallowRef<Record<string, string>>();
+  const mounted = shallowRef<MountedBlock[]>([]);
+  const heights = new Map<string, number>();
+  let index: ConversationRowIndex | undefined;
+  let viewport: HTMLElement | undefined;
+  let observer: ResizeObserver | undefined;
+  let frame: number | undefined;
+  let width = 0,
+    blockGap = 12,
+    recordGap = 4,
+    estimate = 64;
+  let lastRange = '';
+  let renderedTop = 0;
+  const scrollbar = inject(conversationScrollbarKey, undefined);
+  // Pointer state must not become a dependency of the full projection watcher.
+  let dragging = false;
+  let observed = new Set<HTMLElement>();
+
+  function pins(root: HTMLElement | undefined) {
+    const hit = options.hit();
+    const keys = hit ? [hit] : [];
+    if (!root) return keys;
+    const doc = root.ownerDocument;
+    const selection = doc.getSelection();
+    if (
+      selection &&
+      !selection.isCollapsed &&
+      selection.rangeCount &&
+      selection.getRangeAt(0).intersectsNode(root)
+    ) {
+      // A selection can be cleared without another scroll. Listen only while
+      // this timeline owns selected rows; the next frame re-arms if necessary.
+      doc.addEventListener('selectionchange', schedule, { once: true });
+      const range = selection.getRangeAt(0);
+      for (const item of root.querySelectorAll<HTMLElement>('[data-entry-key]'))
+        if (range.intersectsNode(item)) keys.push(item.dataset.entryKey!);
+    }
+    const active = doc.activeElement;
+    if (active && root.contains(active)) {
+      const key =
+        active.closest<HTMLElement>('[data-entry-key]')?.dataset.entryKey ??
+        active.closest<HTMLElement>('[data-window-block]')?.dataset.windowBlock;
+      if (key) keys.push(key);
+    }
+    return keys;
+  }
+
+  function render(top: number, force: boolean, compensate: boolean) {
+    if (!index) return;
+    const size = viewport?.clientHeight || 600;
+    // While dragging, measurements would move the native thumb under the
+    // pointer. Render a small moving slice and measure only its final landing.
+    const buffer = dragging ? 0.6 : 2;
+    const keep = pins(options.root.value);
+    const first = index.at(top - size * buffer),
+      last = index.at(top + size * (1 + buffer));
+    const range = JSON.stringify([first, last, keep]);
+    if (!force && lastRange === range) return;
+    lastRange = range;
+    renderedTop = top;
+    const restore = compensate ? options.capture() : undefined;
+    const { blocks, height, before, extent } = conversationRowWindow(
+      index,
+      first,
+      last,
+      keep,
+      dragging
+    );
+    trackStyle.value = dragging
+      ? {
+          height: height + 'px',
+          '--before': before + 'px',
+          '--window-edge': Math.min(0, size - extent) + 'px'
+        }
+      : undefined;
+    mounted.value = blocks;
+    if (restore) void nextTick(restore);
+  }
+
+  // Seed estimates from the first real layout, not a fixed line height. Retain
+  // the estimate for this width so scrolling never rescales the entire history.
+  function measureWidth(root: HTMLElement) {
+    width = root.clientWidth;
+    heights.clear();
+    const style = getComputedStyle(root);
+    blockGap = parseFloat(style.rowGap);
+    recordGap = parseFloat(style.getPropertyValue('--conversation-record-gap'));
+    const sample = [
+      ...root.querySelectorAll<HTMLElement>('[data-window-block]:not([data-process-id])')
+    ]
+      .map((e) => e.getBoundingClientRect().height)
+      .filter((h) => h > 0)
+      .sort((a, b) => a - b);
+    estimate = sample.length ? Math.min(240, sample[Math.floor(sample.length / 2)]!) : 64;
+  }
+  function rebuild() {
+    const root = options.root.value;
+    const blocks = options.blocks.value;
+    const next = indexConversationRows(blocks, options.expanded);
+    for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
+    if (
+      next.rows.length <= WINDOW_THRESHOLD ||
+      (root && !viewport) ||
+      typeof document === 'undefined'
+    ) {
+      trackStyle.value = undefined;
+      windowed.value = false;
+      index = undefined;
+      mounted.value = blocks.map((block) => ({ block, entries: block.entries, style: {} }));
+      return;
+    }
+    if (root && (!index || width !== root.clientWidth)) measureWidth(root);
+    next.layout(heights, blockGap, recordGap, estimate);
+    // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
+    const oldTop =
+      root && viewport
+        ? viewport.getBoundingClientRect().top - root.getBoundingClientRect().top
+        : 0;
+    const row = index?.rows[index.at(oldTop)];
+    const key =
+      row?.key ?? root?.querySelector<HTMLElement>('[data-window-block]')?.dataset.windowBlock;
+    // Restore the neighborhood, not just a single pinned node. Otherwise its
+    // estimated prefix is replaced by real neighbors *after* precise positioning.
+    const saved = options.restoringEntry();
+    const restore = saved === undefined ? undefined : next.positions.get(saved);
+    const position = key === undefined ? undefined : next.positions.get(key);
+    const top =
+      position === undefined
+        ? next.rows.at(-1)!.end - (viewport?.clientHeight || 600)
+        : next.rows[position]!.top + oldTop - (row?.top ?? 0);
+    windowed.value = true;
+    index = next;
+    render(restore === undefined ? top : next.rows[restore]!.top, true, false);
+  }
+
+  const dirty = new Set<HTMLElement>();
+  function update() {
+    frame = undefined;
+    const root = options.root.value;
+    if (!index || !root || !viewport || !root.clientWidth) return;
+    if (dragging) return;
+    let top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    const resized = width !== root.clientWidth;
+    if (resized) measureWidth(root);
+    let from = resized ? 0 : index.rows.length;
+    for (const element of resized ? observed : dirty) {
+      const key = element.dataset.windowBlock ?? element.dataset.entryKey!;
+      const body = element.dataset.processId ? element.querySelector('.process-body') : null;
+      const bounds = element.getBoundingClientRect();
+      const height = body ? body.getBoundingClientRect().top - bounds.top : bounds.height;
+      if (height > 0 && heights.get(key) !== height) {
+        heights.set(key, height);
+        from = Math.min(from, index.positions.get(key) ?? from);
+      }
+    }
+    dirty.clear();
+    const changed = from < index.rows.length;
+    if (changed) {
+      const row = index.rows[index.at(top)]!;
+      const offset = top - row.top;
+      index.layout(heights, blockGap, recordGap, estimate, from);
+      top = row.top + offset;
+    }
+    render(top, changed, true);
+  }
+  function onScroll() {
+    const root = options.root.value;
+    if (!index || !root || !viewport) return;
+    const top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    // Do not wait another paint when the destination lies outside both overscan screens.
+    if (dragging || Math.abs(top - renderedTop) > viewport.clientHeight * 2)
+      render(
+        top,
+        false,
+        !dragging && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1
+      );
+    else schedule();
+  }
+  function schedule() {
+    if (!dragging && index && frame === undefined) frame = requestAnimationFrame(update);
+  }
+  function observe() {
+    const root = options.root.value;
+    if (!root || !observer || (!index && !observed.size)) return;
+    const next = new Set(
+      index
+        ? root.querySelectorAll<HTMLElement>(
+            '[data-window-block], .process-content > [data-entry-key]'
+          )
+        : []
+    );
+    for (const element of observed)
+      if (!next.has(element)) {
+        observer.unobserve(element);
+        dirty.delete(element);
+      }
+    for (const element of next) if (!observed.has(element)) observer.observe(element);
+    observed = next;
+  }
+  function disconnect() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    observer?.disconnect();
+    observer = undefined;
+    observed.clear();
+    dirty.clear();
+    viewport?.removeEventListener('scroll', onScroll);
+    viewport?.removeEventListener('focusout', schedule);
+    viewport?.ownerDocument.removeEventListener('selectionchange', schedule);
+    viewport = undefined;
+    heights.clear();
+    index = undefined;
+  }
+  watch(options.root, (root) => {
+    disconnect();
+    viewport = root?.closest<HTMLElement>('.conversation-scroll') ?? undefined;
+    if (!viewport || !root) return;
+    observer = new ResizeObserver((entries) => {
+      for (const { target } of entries)
+        if (observed.has(target as HTMLElement)) dirty.add(target as HTMLElement);
+      schedule();
+    });
+    observer.observe(root);
+    observer.observe(viewport);
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    viewport.addEventListener('focusout', schedule);
+  });
+  watchEffect(rebuild);
+  if (scrollbar)
+    watch(scrollbar, (active) => {
+      dragging = active;
+      const root = options.root.value;
+      if (!index || !root || !viewport) return;
+      const top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      render(top, true, !active);
+      if (!active) schedule();
+    });
+  onUpdated(observe);
+  onBeforeUnmount(disconnect);
+  return { mounted, windowed, trackStyle };
+}

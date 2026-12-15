@@ -1,3 +1,7 @@
+import {
+  indexConversationRows,
+  conversationRowWindow
+} from '../../src/util/conversation-render-window.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it } from 'vitest';
 import type { ConversationItem, ConversationTurn } from '../../src/model/workbench.js';
@@ -559,6 +563,65 @@ function processBlock(blocks: ReturnType<typeof conversationWorkProcessBlocks>, 
   if (block === undefined) throw new Error(`Missing process group ${groupId}`);
   return block;
 }
+
+describe('Conversation render window', () => {
+  const blocks = conversationWorkProcessBlocks([
+    turn(
+      Array.from({ length: 5000 }, (_, i) =>
+        item('message-' + i, 'assistant_message', { payload: { text: 'Record ' + i } })
+      )
+    )
+  ]);
+  it('retains a distant search target without mounting the intervening history', () => {
+    const index = indexConversationRows(blocks, () => false);
+    index.layout(new Map(), 12, 4, 64);
+    const { blocks: mounted } = conversationRowWindow(index, index.at(7600), index.at(8360), [
+      'session-1:message-4500',
+      'removed'
+    ]);
+    expect(mounted.map((m) => m.block.id)).toEqual(
+      [...blocks.slice(100, 111), blocks[4500]!].map((b) => b.id)
+    );
+    expect(mounted[0]!.style.marginBlockStart).toBe('7600px');
+    expect(mounted.at(-1)!.style).toEqual({
+      marginBlockStart: 4389 * 76 + 'px',
+      marginBlockEnd: 499 * 76 + 'px'
+    });
+  });
+  it('reflows measured heights from the first changed row without shifting earlier rows', () => {
+    const index = indexConversationRows(blocks, () => false);
+    index.layout(new Map(), 12, 4, 64);
+    const key = index.rows[10]!.key;
+    index.layout(new Map([[key, 500]]), 12, 4, 64, 10);
+    expect(index.at(760)).toBe(10);
+    expect(index.at(1271)).toBe(10);
+    expect(index.at(1272)).toBe(11);
+    expect(index.at(-100)).toBe(0);
+    expect(index.at(Infinity)).toBe(4999);
+  });
+  it('bounds an expanded process while preserving body height and heading identity', () => {
+    const group = {
+      ...blocks[0]!,
+      groupId: 'work',
+      id: 'group',
+      entries: blocks.flatMap((b) => b.entries)
+    };
+    const index = indexConversationRows([group], () => true);
+    index.layout(new Map(), 12, 4, 64);
+    const { blocks: mounted } = conversationRowWindow(index, 201, 220, []);
+    expect(mounted[0]?.block).toBe(group);
+    expect(mounted[0]?.entries).toHaveLength(20);
+    expect(mounted[0]?.entries[0]?.style).toEqual({ marginBlockStart: 200 * 48 + 'px' });
+    expect(mounted[0]?.entries.at(-1)?.style).toEqual({ marginBlockEnd: 4780 * 48 + 'px' });
+    const track = conversationRowWindow(index, 201, 220, [], true);
+    expect(track.before).toBe(200 * 48);
+    expect(track.extent).toBe(36 + 20 * 48 - 4);
+    expect(track.height).toBe(36 + 5000 * 48 - 4);
+    expect(track.blocks[0]?.entries[0]?.style).toEqual({});
+    expect(track.blocks[0]?.entries.at(-1)?.style).toEqual({});
+    expect(indexConversationRows([group], () => false).rows).toHaveLength(1);
+  });
+});
 
 describe('Conversation work process blocks', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(

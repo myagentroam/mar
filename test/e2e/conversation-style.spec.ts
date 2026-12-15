@@ -363,6 +363,281 @@ for (const locale of ['en-US', 'zh-CN']) {
   }
 }
 
+test('Native thumb tracking holds total height and releases the reading anchor outside the pane', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await page.addStyleTag({
+    content: '[data-entry-key="previous-session:live-250"] {min-height: 700px}'
+  });
+  const { initial, tracked, visible, offset } = await region.evaluate(async (element) => {
+    const rect = element.getBoundingClientRect();
+    // Headless Chromium normally hides the native gutter. Supply its geometry
+    // and drive the same scroll events that the native thumb would deliver.
+    Object.defineProperty(element, 'offsetWidth', {
+      configurable: true,
+      value: element.clientWidth + 16
+    });
+    element.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerType: 'mouse',
+        clientX: rect.right - 8,
+        clientY: rect.bottom - 15
+      })
+    );
+    Reflect.deleteProperty(element, 'offsetWidth');
+    await new Promise(requestAnimationFrame);
+    const initial = element.scrollHeight;
+    element.scrollTop = initial / 2;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const target = element.querySelector('[data-entry-key="previous-session:live-250"]')!;
+    const bounds = target.getBoundingClientRect();
+    return {
+      initial,
+      tracked: element.scrollHeight,
+      visible: bounds.top < rect.bottom && bounds.bottom > rect.top,
+      offset: bounds.top
+    };
+  });
+  expect(visible).toBe(true);
+  expect(tracked).toBe(initial);
+  await page.evaluate(() =>
+    document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  );
+  await expect.poll(() => region.evaluate((e) => e.scrollHeight)).toBeGreaterThan(initial + 500);
+  const row = region.locator('[data-entry-key="previous-session:live-250"]');
+  await expect(row).toBeInViewport();
+  await expect.poll(async () => Math.abs((await row.boundingBox())!.y - offset)).toBeLessThan(2);
+});
+
+test('Fast timeline jumps mount the destination before paint without spanning skipped rows', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  const samples = await region.evaluate(async (e) => {
+    const rect = e.getBoundingClientRect();
+    const snapshots = [];
+    for (const fraction of [0.2, 0.6, 0.1, 0.8, 0.45]) {
+      e.scrollTop = (e.scrollHeight - e.clientHeight) * fraction;
+      // The scroll event runs before this frame callback. Deferring the first
+      // patch to a second callback lets the compositor display the empty gap.
+      await new Promise(requestAnimationFrame);
+      const rows = [...e.querySelectorAll('[data-entry-key]')];
+      snapshots.push({
+        count: rows.length,
+        visible: rows.some((row) => {
+          const r = row.getBoundingClientRect();
+          return r.bottom > rect.top && r.top < rect.bottom;
+        })
+      });
+    }
+    return snapshots;
+  });
+  for (const sample of samples) {
+    expect(sample.visible).toBe(true);
+    expect(sample.count).toBeLessThan(80);
+  }
+  await page.locator('.conversation-latest').click();
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await expect(page.getByTestId('following')).toHaveText('true');
+});
+
+async function wheelToTop(page: Page) {
+  const region = page.locator('.conversation-scroll');
+  await region.hover();
+  await page.mouse.wheel(0, -(await region.evaluate((e) => e.scrollHeight)));
+}
+
+for (const pin of ['selection', 'focus'] as const) {
+  test(`Window recycles the distant ${pin} row once released without another scroll`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&detail-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    const tail = region.getByText('Reply 499', { exact: true });
+    const plan = region.locator('[data-entry-key="previous-session:plan"] summary');
+    await expect(tail).toBeInViewport();
+    await wheelToTop(page);
+    await expect(plan).toBeInViewport();
+    if (pin === 'focus') await plan.focus();
+    else await plan.evaluate((e) => window.getSelection()!.selectAllChildren(e));
+    await region.evaluate((e) => {
+      e.scrollTop = e.scrollHeight;
+    });
+    await expect(tail).toBeInViewport();
+    await expect(region.getByText('Reply 0', { exact: true })).toHaveCount(0);
+    if (pin === 'focus') {
+      await expect(plan).toBeFocused();
+      await region.focus();
+    } else {
+      expect(await plan.evaluate((e) => window.getSelection()!.containsNode(e, true))).toBe(true);
+      await page.evaluate(() => window.getSelection()!.removeAllRanges());
+    }
+    await expect(plan).toHaveCount(0);
+    await expect(tail).toBeInViewport();
+  });
+}
+
+test('Window measurement keeps the reading position when a row above grows and shrinks', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await wheelToTop(page);
+  await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+  await region.evaluate((e) => {
+    e.scrollTop = e.scrollHeight / 2;
+  });
+  const target = region.locator('[data-entry-key="previous-session:live-250"]');
+  await expect(target).toBeInViewport();
+  const before = await target.evaluate((e) => e.getBoundingClientRect().top);
+  const above = region.locator('[data-entry-key="previous-session:live-248"]');
+  // Add a whole number of CSS pixels so integer scrollTop can exactly offset it.
+  for (const expand of [true, false]) {
+    await above.evaluate(async (row, grow) => {
+      row.style.height = grow ? row.getBoundingClientRect().height + 3000 + 'px' : '';
+      // Allow the resize notification, the window update and scroll feedback to run.
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    }, expand);
+    await expect(target).toBeInViewport();
+    expect(await target.evaluate((e) => e.getBoundingClientRect().top)).toBeCloseTo(before, 0);
+  }
+});
+
+test('Window eviction preserves manually opened file changes and collapsed plans', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&detail-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const changes = region.locator('[data-entry-key="previous-session:changes"] details');
+  const plan = region.locator('[data-entry-key="previous-session:plan"] details');
+  await expect(region.getByText('Reply 499', { exact: true })).toBeInViewport();
+  await wheelToTop(page);
+  await changes.locator('summary').click();
+  await plan.locator('summary').click();
+  await expect(changes.locator('button').first()).toBeVisible();
+  await expect(plan).toHaveJSProperty('open', false);
+  await region.focus();
+  await page.locator('.conversation-latest').click();
+  await expect(changes).toHaveCount(0);
+  await expect(plan).toHaveCount(0);
+  await wheelToTop(page);
+  await expect(changes).toHaveJSProperty('open', true);
+  await expect(plan).toHaveJSProperty('open', false);
+});
+
+test('Live history keeps a bounded DOM as one segment grows from 500 to 5000 replies', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const message = (i: number) => region.getByText('Live message ' + i, { exact: true });
+  const append = page.getByTestId('append-live');
+  await expect(message(499)).toBeInViewport();
+  const samples = [];
+  for (let count = 1000; count <= 5000; count += 500) {
+    if (count === 5000) {
+      await wheelToTop(page);
+      await expect(message(0)).toBeInViewport();
+    }
+    await append.click();
+    if (count === 5000) {
+      await expect(message(0)).toBeInViewport();
+      await expect(message(count - 1)).toHaveCount(0);
+      await page.locator('.conversation-latest').click();
+    }
+    await expect(message(count - 1)).toBeInViewport();
+    await expect(message(0)).toHaveCount(0);
+    samples.push(
+      await region.evaluate((e) => ({
+        rows: e.querySelectorAll('[data-entry-key]').length,
+        nodes: e.querySelectorAll('*').length
+      }))
+    );
+  }
+  expect(Math.max(...samples.map((s) => s.rows))).toBeLessThan(80);
+  expect(Math.max(...samples.map((s) => s.nodes))).toBeLessThan(2 * samples[0]!.nodes);
+});
+
+test('A windowed process preserves disclosure across eviction and bounds expanded work', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const heading = region.locator('.process-heading');
+  const first = region.getByText('Work step 0', { exact: true });
+  const tail = region.getByText('After work 149', { exact: true });
+  await expect(tail).toBeInViewport();
+  await wheelToTop(page);
+  await expect(heading).toBeInViewport();
+  await expect(first).toHaveCount(0);
+  await heading.click();
+  await expect(first).toBeInViewport();
+  expect(await region.locator('[data-entry-key]').count()).toBeLessThan(80);
+  await region.focus();
+  await region.evaluate((e) => {
+    e.scrollTop = e.scrollHeight / 2;
+  });
+  await expect(first).toHaveCount(0);
+  await expect(region.locator('.process-content article').first()).toBeAttached();
+  expect(await region.locator('[data-entry-key]').count()).toBeLessThan(80);
+  await page.locator('.conversation-latest').click();
+  await expect(tail).toBeInViewport();
+  await expect(heading).toHaveCount(0);
+  await wheelToTop(page);
+  await expect(first).toBeInViewport();
+  await expect(heading).toHaveAttribute('aria-expanded', 'true');
+  await heading.click();
+  await expect(first).toHaveCount(0);
+});
+
+// Observe the complete ordered history across windows, not just whichever rows happen
+// to be mounted at one instant. Return to the start only after checking the paging boundary.
+async function readTimeline(region: import('@playwright/test').Locator) {
+  return region.evaluate(async (element) => {
+    const keys = new Set<string>();
+    let peak = 0;
+    for (let step = 0; step < 160; step++) {
+      const rows = element.querySelectorAll<HTMLElement>('[data-entry-key]');
+      peak = Math.max(peak, rows.length);
+      rows.forEach((row) => keys.add(row.dataset.entryKey!));
+      if (element.scrollTop + element.clientHeight >= element.scrollHeight - 1) break;
+      element.scrollTop += element.clientHeight;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    }
+    return { keys: [...keys], peak };
+  });
+}
+
 for (const width of [1280, 390]) {
   test(`Paged timeline renders older messages without another scroll at ${width}px`, async ({
     page
@@ -374,8 +649,12 @@ for (const width of [1280, 390]) {
     const region = page.locator('.conversation-scroll');
     for (let pageNumber = 1; pageNumber <= 3; pageNumber++) {
       await region.focus();
-      await region.press('Home');
+      await wheelToTop(page);
       await expect(page.getByTestId('older-requests')).toHaveText(String(pageNumber));
+      if (pageNumber > 1)
+        await expect(
+          page.getByText(`earlier-${pageNumber - 1}-0-item-0`, { exact: true })
+        ).toBeInViewport();
       const anchor = region.locator('.conversation-item').first();
       const entryKey = await anchor.getAttribute('data-entry-key');
       const retained = region.locator(`[data-entry-key="${entryKey}"]`);
@@ -383,12 +662,26 @@ for (const width of [1280, 390]) {
       const before = (await retained.boundingBox())!.y;
       await page.getByTestId('finish-older').click();
       await expect(region.locator('.mar-busy-indicator')).toHaveCount(0);
-      await expect(region.locator('.conversation-item')).toHaveCount(3 + pageNumber * 72);
-      await expect(page.getByText(`earlier-${pageNumber}-0-item-0`, { exact: true })).toBeVisible();
+      await expect(
+        page.getByText(`earlier-${pageNumber}-2-item-23`, { exact: true })
+      ).toBeAttached();
       await expect(retained).toBeInViewport();
       await expect.poll(async () => (await retained.boundingBox())!.y).toBeCloseTo(before, 0);
       await expect(page.getByTestId('following')).toHaveText('false');
     }
+    await wheelToTop(page);
+    await expect(page.getByText('earlier-3-0-item-0', { exact: true })).toBeInViewport();
+    const { keys, peak } = await readTimeline(region);
+    expect(peak).toBeLessThan(80);
+    expect(keys).toEqual([
+      ...[3, 2, 1].flatMap((page) =>
+        Array.from(
+          { length: 72 },
+          (_, i) => `previous-session:earlier-${page}-${Math.floor(i / 24)}-item-${i % 24}`
+        )
+      ),
+      ...[0, 1, 2].map((i) => `previous-session:current-message-${i}-0`)
+    ]);
   });
 }
 
@@ -414,18 +707,21 @@ test('Older page becomes renderable when it arrives during initial progressive r
       before,
       anchorShift: anchor.getBoundingClientRect().top - anchorTop,
       total: count(),
-      busy: element.querySelector('.conversation-history-control')?.getAttribute('aria-busy'),
-      older: [...element.querySelectorAll('[data-entry-key]')].filter((entry) =>
-        entry.getAttribute('data-entry-key')?.includes(':earlier-1-')
-      ).length
+      busy: element.querySelector('.conversation-history-control')?.getAttribute('aria-busy')
     };
   });
   expect(snapshot.before).toBeGreaterThan(0);
   expect(snapshot.before).toBeLessThan(600);
   expect(snapshot.busy).toBe('false');
-  expect(snapshot.older).toBe(72);
-  expect(snapshot.total).toBe(672);
+  expect(snapshot.total).toBeLessThan(80);
   expect(snapshot.anchorShift).toBeCloseTo(0, 0);
+  const region = page.locator('.conversation-scroll');
+  await wheelToTop(page);
+  await expect(page.getByText('earlier-1-0-item-0', { exact: true })).toBeInViewport();
+  const { keys, peak } = await readTimeline(region);
+  expect(peak).toBeLessThan(80);
+  expect(keys.filter((key) => key.includes(':earlier-1-'))).toHaveLength(72);
+  expect(keys).toHaveLength(672);
 });
 
 for (const width of [1280, 390]) {

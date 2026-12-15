@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { translate } from '../../service/locale-preference-service.js';
+import { conversationScrollbarKey } from '../../service/conversation-render-window-service.js';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import {
   computed,
@@ -9,9 +10,13 @@ import {
   onBeforeUpdate,
   onMounted,
   onUpdated,
+  provide,
   ref,
   watch
 } from 'vue';
+
+const dragging = ref(false);
+provide(conversationScrollbarKey, dragging);
 
 const props = defineProps<{
   readonly contextKey?: string | undefined;
@@ -112,13 +117,23 @@ function onUpwardIntent(): void {
 }
 
 function onWheel(event: WheelEvent): void {
+  if (event.ctrlKey) return;
   if (event.deltaY < 0) onUpwardIntent();
-  else if (event.deltaY > 0) onDownwardIntent();
+  else if (event.deltaY > 0) onDownwardIntent(event);
 }
 
-function onDownwardIntent(): void {
-  if (newerMarker.value && historyMarkerVisible(newerMarker.value) && !props.newerError)
-    loadNewer();
+function onDownwardIntent(wheel?: WheelEvent): void {
+  if (!newerMarker.value || !historyMarkerVisible(newerMarker.value) || props.newerError) return;
+  // A fast response can extend the range before Chromium applies the wheel's
+  // default scroll. Consume only the outward gesture at the local history end.
+  const current = element.value;
+  if (
+    wheel?.cancelable &&
+    current &&
+    current.scrollTop + current.clientHeight >= current.scrollHeight - 1
+  )
+    wheel.preventDefault();
+  loadNewer();
 }
 
 function loadNewer(): void {
@@ -170,7 +185,17 @@ function onScrollKeydown(event: KeyboardEvent): void {
     onDownwardIntent();
 }
 
+// Native scrollbar releases can land outside the pane. Own this short-lived
+// gesture here, alongside the existing gutter hit test and paging intent.
+function releaseScrollbar() {
+  scrollbarPointerY = undefined;
+  dragging.value = false;
+  window.removeEventListener('pointerup', releaseScrollbar, true);
+  window.removeEventListener('pointercancel', releaseScrollbar, true);
+  window.removeEventListener('blur', releaseScrollbar);
+}
 function onScrollPointerdown(event: PointerEvent): void {
+  if (dragging.value) releaseScrollbar();
   scrollbarPointerY = undefined;
   if (event.button === 0) showFocusOutline.value = false;
   const current = element.value;
@@ -193,6 +218,12 @@ function onScrollPointerdown(event: PointerEvent): void {
   }
   if (event.clientX >= right - scrollbarWidth && event.clientX < right) {
     scrollbarPointerY = event.clientY;
+    if (current.querySelector('[data-windowed]')) {
+      dragging.value = true;
+      window.addEventListener('pointerup', releaseScrollbar, true);
+      window.addEventListener('pointercancel', releaseScrollbar, true);
+      window.addEventListener('blur', releaseScrollbar);
+    }
     emit('scrollIntent');
   }
 }
@@ -203,7 +234,8 @@ function onScrollbarPointermove(event: PointerEvent): void {
     if (event.clientY < scrollbarPointerY) onUpwardIntent();
     else if (event.clientY > scrollbarPointerY) onDownwardIntent();
   }
-  scrollbarPointerY = event.buttons === 1 ? event.clientY : undefined;
+  if (event.buttons === 1) scrollbarPointerY = event.clientY;
+  else releaseScrollbar();
 }
 
 const showEmptyPrompt = computed(
@@ -221,6 +253,7 @@ const showEmptyPrompt = computed(
 watch(
   () => props.contextKey,
   () => {
+    if (dragging.value) releaseScrollbar();
     initialLayoutChecked = false;
   }
 );
@@ -352,6 +385,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => {
+  releaseScrollbar();
   if (initialLayoutFrame !== undefined) cancelAnimationFrame(initialLayoutFrame);
   contentObserver?.disconnect();
   motionPreference?.removeEventListener('change', updateMotionPreference);
@@ -376,7 +410,7 @@ onBeforeUnmount(() => {
       tabindex="0"
       @focus="onScrollFocus"
       @scroll="onScroll"
-      @wheel.passive="onWheel"
+      v-bind="hasNewer ? { onWheel } : { onWheelPassive: onWheel }"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
       @keydown="onScrollKeydown"

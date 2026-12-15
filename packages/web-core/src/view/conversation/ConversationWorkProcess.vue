@@ -21,21 +21,19 @@ const props = defineProps<{
   historyHitId?: string | undefined;
 }>();
 const root = ref<HTMLElement>();
-const manualOpen = ref<boolean>();
-// Restore cached disclosure without treating cached activity as confirmed live progress.
-const defaultOpen = ref(props.block.active);
+const manualOpen = defineModel<boolean | null>('manualOpen', { default: null });
+const emit = defineEmits<{ bodyFocus: [inside: boolean] }>();
 const open = computed(
-  () => manualOpen.value ?? (props.historyHitId !== undefined || defaultOpen.value)
+  () => manualOpen.value ?? (props.historyHitId !== undefined || props.block.active)
 );
-// A search hit inside a folded process must be mounted before the reader positions it.
-watch(
-  () => props.historyHitId,
-  (id) => {
-    if (id !== undefined) manualOpen.value = undefined;
-  }
-);
-// The scheduler reads the actual disclosure state, including manual and focus overrides.
-defineExpose({ isOpen: () => open.value });
+function leaveBody(event: FocusEvent) {
+  if (
+    event.relatedTarget instanceof Node &&
+    (event.currentTarget as HTMLElement).contains(event.relatedTarget)
+  )
+    return;
+  emit('bodyFocus', false);
+}
 const statusLabel = computed(() =>
   conversationProcessLabel(props.block, props.synchronized, props.retainKnownActivity)
 );
@@ -48,16 +46,6 @@ const observedPerformance = computed(() =>
 const performanceDetails = computed(() =>
   sessionPerformanceDetails(observedPerformance.value, true)
 );
-function updateDefault() {
-  if (
-    !props.synchronized ||
-    (typeof document !== 'undefined' &&
-      root.value?.querySelector('.process-content')?.contains(document.activeElement))
-  )
-    return;
-  defaultOpen.value = props.block.active;
-}
-watch([() => props.block.active, () => props.synchronized], updateDefault);
 watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previousHit]) => {
   if (isOpen === wasOpen || hit !== previousHit) return;
   const element = root.value;
@@ -75,12 +63,7 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
 </script>
 
 <template>
-  <section
-    ref="root"
-    class="conversation-process is-group"
-    :data-process-id="block.groupId"
-    @focusout="nextTick(updateDefault)"
-  >
+  <section ref="root" class="conversation-process is-group" :data-process-id="block.groupId">
     <p v-if="block.active && synchronized && block.preview" class="process-summary">
       {{ block.preview.text }}
     </p>
@@ -127,7 +110,14 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
       :inert="!open"
     >
       <Transition name="process-content">
-        <div v-if="open" class="process-content"><slot /></div>
+        <div
+          v-if="open"
+          class="process-content"
+          @focusin="emit('bodyFocus', true)"
+          @focusout="leaveBody"
+        >
+          <slot />
+        </div>
       </Transition>
     </div>
   </section>

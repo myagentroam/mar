@@ -170,18 +170,46 @@ export function createConversationScrollService() {
       scrollToLatest();
       return;
     }
+    // Traversing thousands of estimates would retarget native smooth scrolling
+    // on every measurement. Approach the tail first, then animate the last two
+    // screens with the usual cancellation and following semantics.
+    if (
+      bottom - current.scrollTop > current.clientHeight * 3 &&
+      current.querySelector('[data-windowed]')
+    ) {
+      current.scrollTop = bottom - current.clientHeight * 2;
+    }
     lastScrollTop = current.scrollTop;
     latestScrollTarget = bottom;
     current.scrollTo({ top: bottom, behavior: 'smooth' });
   }
 
-  function captureAnchor(followBottom: boolean): () => void {
+  function captureAnchor(mode: 'progressive' | 'prepend' | 'window'): () => void {
     const target = element.value;
     if (target === undefined) return () => undefined;
     const previousHeight = target.scrollHeight;
     const previousTop = target.scrollTop;
-    const wasFollowing = followBottom && following.value;
-    const pageAnchor = followBottom ? undefined : visibleReadingAnchor(target);
+    // A jump to the local history boundary can land on an estimated spacer.
+    // Anchor that edge for this slice replacement only, never for a page append.
+    const historyEnd =
+      mode === 'window' &&
+      historyReading &&
+      previousTop > 0 &&
+      previousTop + target.clientHeight >= previousHeight - 1;
+    const wasFollowing = mode !== 'prepend' && following.value;
+    // ResizeObserver runs after the row changed height. Hit testing now can pick
+    // the newly expanded row instead of the one the reader was looking at.
+    const stableReader =
+      mode === 'window' &&
+      previousTop === lastScrollTop &&
+      readingAnchor &&
+      target.contains(readingAnchor.element)
+        ? readingAnchor
+        : undefined;
+    const pageAnchor =
+      wasFollowing || mode === 'progressive'
+        ? undefined
+        : (stableReader ?? visibleReadingAnchor(target));
     return () => {
       if (
         element.value !== target ||
@@ -189,6 +217,13 @@ export function createConversationScrollService() {
         latestScrollTarget !== undefined
       )
         return;
+      if (historyEnd && historyReading) {
+        target.scrollTop = target.scrollHeight - target.clientHeight;
+        lastScrollTop = target.scrollTop;
+        updateLayout(target);
+        captureReadingAnchor(target);
+        return;
+      }
       if (wasFollowing) {
         if (following.value) {
           scrollToLatest();
@@ -199,23 +234,25 @@ export function createConversationScrollService() {
       // A repaired page can also insert below the reader; total growth is not its displacement.
       const displacement =
         pageAnchor === undefined
-          ? target.scrollHeight - previousHeight
+          ? mode === 'window'
+            ? 0
+            : target.scrollHeight - previousHeight
           : target.contains(pageAnchor.element)
             ? pageAnchor.element.getBoundingClientRect().top - pageAnchor.top
             : 0;
-      target.scrollTop = previousTop + displacement;
+      if (displacement !== 0) target.scrollTop = previousTop + displacement;
       lastScrollTop = target.scrollTop;
       updateLayout(target);
       if (!following.value) captureReadingAnchor(target);
     };
   }
 
-  function captureRenderAnchor(): () => void {
-    return captureAnchor(true);
+  function captureRenderAnchor(mode: 'window' | 'progressive' = 'progressive'): () => void {
+    return captureAnchor(mode);
   }
 
   function capturePrependAnchor(): () => void {
-    return captureAnchor(false);
+    return captureAnchor('prepend');
   }
 
   function setHistoryReading(reading: boolean): void {

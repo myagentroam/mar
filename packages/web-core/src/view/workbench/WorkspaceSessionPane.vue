@@ -316,6 +316,7 @@ onBeforeUnmount(() => {
           :runs="controller.conversationRuns.value"
           :turns="displayedTurns"
           :history-anchor="anchoredHistory.anchor.value"
+          :restoring-entry="anchoredHistory.restoringEntry.value"
           :performance="performance"
           :initializing="loadingContent"
           :initial-render-version="state.conversation.initialRenderVersion.value"

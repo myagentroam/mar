@@ -674,6 +674,40 @@ async function openHostedSend(
   };
 }
 
+test('Hosted timeline recycles distant messages and restores both ends of a long segment', async ({
+  page
+}) => {
+  const history = hostedHistoryTurn('session-1', 'First message');
+  await openHostedSend(page, {
+    historyTurns: [
+      {
+        ...history,
+        items: [
+          ...history.items,
+          ...Array.from({ length: 600 }, (_, index) => ({
+            ...history.items[0]!,
+            id: 'reply-' + index,
+            kind: 'assistant_message' as const,
+            payload: { text: 'Reply ' + index, format: 'markdown' as const, model: 'model-1' }
+          }))
+        ]
+      }
+    ]
+  });
+  const region = page.locator('.hosted-timeline-scroll .conversation-scroll');
+  const first = region.getByText('First message', { exact: true });
+  const last = region.getByText('Reply 599', { exact: true });
+  await expect(last).toBeInViewport();
+  await region.hover();
+  await page.mouse.wheel(0, -(await region.evaluate((e) => e.scrollHeight)));
+  await expect(first).toBeInViewport();
+  await expect(last).toHaveCount(0);
+  expect(await region.locator('[data-entry-key]').count()).toBeLessThan(150);
+  await page.locator('.hosted-timeline-scroll .conversation-latest').click();
+  await expect(last).toBeInViewport();
+  await expect(first).toHaveCount(0);
+});
+
 test('Hosted timeline copies process text without treating it as a reply quote', async ({
   page
 }) => {
