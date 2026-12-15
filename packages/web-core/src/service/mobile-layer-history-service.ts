@@ -1,8 +1,8 @@
 import { watch, type WatchStopHandle } from 'vue';
 import { MOBILE_WORKBENCH_VIEWPORT_QUERY } from '../util/mobile-workbench.js';
+import { createUuid } from '../util/uuid.js';
 
 const KEY = '__marTemporaryLayer';
-let sequence = 0;
 
 interface Layer {
   readonly id: string;
@@ -13,7 +13,6 @@ interface Layer {
   entered: boolean;
   parent: unknown;
   parentUrl: string;
-  state: Record<string, unknown>;
   url: string;
 }
 
@@ -24,7 +23,7 @@ export function createMobileLayerHistoryCoordinator() {
     | {
         readonly layer: Layer;
         readonly url: string;
-        ancestors: readonly { readonly marker: unknown; readonly url: string }[];
+        readonly stack: readonly Layer[];
         remaining: number;
         route: { readonly state: Record<string, unknown>; readonly url: string } | undefined;
       }
@@ -42,6 +41,10 @@ export function createMobileLayerHistoryCoordinator() {
 
   function marker(): unknown {
     return state()[KEY];
+  }
+
+  function isReturnTarget(entry: Layer): boolean {
+    return entry.parent === marker() && entry.parentUrl === window.location.href;
   }
 
   function sync(): void {
@@ -62,10 +65,6 @@ export function createMobileLayerHistoryCoordinator() {
       window.history.back();
       return;
     }
-    if (current !== undefined) {
-      current.state = state();
-      current.url = window.location.href;
-    }
     for (const layer of layers) {
       if (!layer.active || layer.entered) continue;
       // Back-triggered close guards may mount asynchronously. Their nested
@@ -73,15 +72,12 @@ export function createMobileLayerHistoryCoordinator() {
       // fresh user activation and making all same-document entries skippable.
       if (current?.pending) {
         layer.entryOwner = current;
-        layer.parent = current.parent;
-        layer.parentUrl = current.parentUrl;
         layer.entered = true;
         continue;
       }
       layer.parent = marker();
       layer.parentUrl = window.location.href;
       window.history.pushState({ ...state(), [KEY]: layer.id }, '');
-      layer.state = state();
       layer.url = window.location.href;
       layer.entered = true;
     }
@@ -122,14 +118,8 @@ export function createMobileLayerHistoryCoordinator() {
       const top = restoration.layer;
       const entry = top.entryOwner ?? top;
       if (marker() !== entry.id || window.location.href !== restoration.url) {
-        // A queued Back can overtake forward restoration. Resume only through
-        // known ancestors, with a hop budget bounded by the owned chain.
-        if (
-          restoration.remaining > 0 &&
-          restoration.ancestors.some(
-            (ancestor) => ancestor.marker === marker() && ancestor.url === window.location.href
-          )
-        ) {
+        // A queued Back can overtake forward restoration within this stack.
+        if (restoration.remaining > 0 && restoration.stack.some(isReturnTarget)) {
           restoration.remaining--;
           restoring = restoration;
           window.history.forward();
@@ -140,35 +130,35 @@ export function createMobileLayerHistoryCoordinator() {
       }
       if (restoration.route !== undefined) {
         window.history.replaceState(restoration.route.state, '', restoration.route.url);
-        entry.state = state();
         entry.url = window.location.href;
       }
       if (top.active) requestClose(top);
       sync();
       return;
     }
-    const top = [...layers].reverse().find((layer) => layer.active && layer.entered);
-    if (top === undefined) return;
-    const entry = top.entryOwner ?? top;
-    const ancestors: { marker: unknown; url: string }[] = [];
-    for (let ancestor: Layer | undefined = entry; ancestor !== undefined;) {
-      const parent: unknown = ancestor.parent;
-      ancestors.push({ marker: parent, url: ancestor.parentUrl });
-      ancestor = layers.find((layer) => layer.id === parent);
+    // Only consecutive entries in registration order belong to this return.
+    // History markers can survive a reload; never follow them as parent links.
+    const stack: Layer[] = [];
+    let top: Layer | undefined;
+    for (const layer of layers) {
+      if (!layer.active || !layer.entered) continue;
+      top = layer;
+      const entry = layer.entryOwner ?? layer;
+      const previous = stack.at(-1);
+      if (entry === previous) continue;
+      if (previous && (entry.parent !== previous.id || entry.parentUrl !== previous.url)) {
+        stack.length = 0;
+      }
+      stack.push(entry);
     }
-    if (
-      !ancestors.some(
-        (ancestor) => ancestor.marker === marker() && ancestor.url === window.location.href
-      )
-    )
-      return;
+    if (!top || !stack.some(isReturnTarget)) return;
     // Reuse the departed entry before guarded close. Pushing from popstate
     // marks same-document entries skippable by Chromium's Back/gesture UI.
     restoring = {
       layer: top,
-      url: entry.url,
-      ancestors,
-      remaining: ancestors.length,
+      url: (top.entryOwner ?? top).url,
+      stack,
+      remaining: stack.length,
       route: undefined
     };
     window.history.forward();
@@ -192,7 +182,7 @@ export function createMobileLayerHistoryCoordinator() {
 
   function register(close: () => unknown): () => void {
     const layer: Layer = {
-      id: `layer-${Date.now()}-${++sequence}`,
+      id: createUuid(),
       close,
       entryOwner: undefined,
       active: true,
@@ -200,7 +190,6 @@ export function createMobileLayerHistoryCoordinator() {
       entered: false,
       parent: marker(),
       parentUrl: window.location.href,
-      state: state(),
       url: window.location.href
     };
     layers.push(layer);
@@ -231,18 +220,12 @@ export function createMobileLayerHistoryCoordinator() {
   }
 
   function captureRoute(): void {
-    if (
-      restoring !== undefined &&
-      restoring.ancestors.some((ancestor) => ancestor.marker === marker())
-    ) {
+    if (restoring?.stack.some((entry) => entry.parent === marker())) {
       const entry = restoring.layer.entryOwner ?? restoring.layer;
       restoring.route = {
         state: { ...state(), [KEY]: entry.id },
         url: window.location.href
       };
-      restoring.ancestors = restoring.ancestors.map((ancestor) =>
-        ancestor.marker === marker() ? { ...ancestor, url: window.location.href } : ancestor
-      );
     }
     if (releasing && (marker() === releaseState?.[KEY] || marker() === releaseParent)) {
       releaseState = state();
@@ -251,10 +234,7 @@ export function createMobileLayerHistoryCoordinator() {
       return;
     }
     const current = layers.find((layer) => layer.id === marker());
-    if (current !== undefined) {
-      current.state = state();
-      current.url = window.location.href;
-    }
+    if (current !== undefined) current.url = window.location.href;
     for (const layer of layers) {
       // A captured route may update the parent while its child is restoring.
       if (layer.parent === marker()) layer.parentUrl = window.location.href;
