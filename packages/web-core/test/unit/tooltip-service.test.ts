@@ -248,6 +248,32 @@ describe('TooltipService', () => {
     expect(service.active.value?.target).toBe(second);
   });
 
+  it.each([false, true])(
+    'does not reopen a trigger hint on Escape (menu navigation: %s)',
+    (navigate) => {
+      const { document, service } = createCoordinator();
+      const trigger = new FakeElement();
+      service.update(trigger as unknown as Element, 'Details');
+      document.dispatch('pointerdown', { target: trigger, pointerType: 'mouse' });
+      if (navigate) document.dispatch('keydown', { key: 'ArrowDown' });
+      document.dispatch('keydown', { key: 'Escape' });
+      // The surface marks its pointer return before the synchronous focusin.
+      if (navigate) trigger.setAttribute('data-mar-pointer-return', '');
+      document.activeElement = trigger;
+      document.dispatch('focusin', { target: trigger });
+      vi.advanceTimersByTime(tooltipDelays.show);
+      expect(service.active.value).toBeUndefined();
+
+      const next = new FakeElement();
+      service.update(next as unknown as Element, 'Next action');
+      document.dispatch('keydown', { target: trigger, key: 'Tab' });
+      document.activeElement = next;
+      document.dispatch('focusin', { target: next });
+      vi.advanceTimersByTime(tooltipDelays.show);
+      expect(service.active.value?.target).toBe(next);
+    }
+  );
+
   it('keeps the visible hint during a short target handoff and moves its description atomically', () => {
     const { document, service } = createCoordinator();
     const first = new FakeElement();

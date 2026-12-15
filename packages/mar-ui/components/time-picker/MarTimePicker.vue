@@ -92,9 +92,10 @@ function restoreFocus() {
   restoringFocus = false;
 }
 function cancel() {
+  const fromPanel = panel.value?.contains(panel.value.ownerDocument.activeElement);
   publish(valueOnOpen);
   close();
-  restoreFocus();
+  if (fromPanel) restoreFocus();
 }
 function clear() {
   const changed = published !== null;
@@ -172,7 +173,7 @@ function onFocusOut(event: FocusEvent) {
     @focusout="onFocusOut"
     @keydown.esc="
       (event) => {
-        if (!event.isComposing && popup.open.value) {
+        if (!event.isComposing && !event.defaultPrevented && popup.open.value) {
           event.stopPropagation();
           event.preventDefault();
           cancel();

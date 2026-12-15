@@ -45,12 +45,12 @@ const history = createMobileLayerHistoryService({
 });
 onBeforeUnmount(() => history.dispose());
 
-function show() {
+function show(options: FocusOptions) {
   history.start();
   if (props.variant === 'prompt') input.value?.focus({ preventScroll: true });
   else if (props.variant === 'confirm' && props.options.confirmButtonType === 'danger')
-    cancelAction.value?.focus({ preventScroll: true });
-  else confirmAction.value?.focus({ preventScroll: true });
+    cancelAction.value?.focus(options);
+  else confirmAction.value?.focus(options);
 }
 
 function settle(action: MarMessageBoxAction) {

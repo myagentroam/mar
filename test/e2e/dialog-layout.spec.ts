@@ -113,7 +113,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     const status = page.getByRole('combobox', { name: 'Status:', exact: true });
     await expect(keyword).toBeVisible();
     const selectSize = await status.evaluate((control) => getComputedStyle(control).fontSize);
-    expect(selectSize).toBe('12px');
+    expect(selectSize).toBe('13px');
     const typography = await keyword.evaluate((input) => {
       const text = getComputedStyle(input);
       const placeholder = getComputedStyle(input, '::placeholder');
@@ -140,7 +140,11 @@ test('Node management aligns filter typography and keeps rows compact without sh
     const sort = nameHeader.getByRole('button');
     const edit = row.getByRole('button', { name: 'Edit', exact: true });
     await expect(row).toBeVisible();
-    const compact = await status.evaluate((control) => control.getBoundingClientRect().height);
+    await expect(status).toHaveCSS('height', '30px');
+    // Toolbar filters use the navigation scale; row actions and dialog fields use compact controls.
+    const compact = await row.evaluate((el) =>
+      parseFloat(getComputedStyle(el).getPropertyValue('--mar-compact-control-size'))
+    );
     // The ownership heading can wrap to two lines at both widths.
     expect.soft((await nameHeader.boundingBox())!.height).toBeLessThanOrEqual(compact + 25);
     expect.soft((await row.boundingBox())!.height).toBeLessThanOrEqual(compact + 14);
@@ -168,10 +172,13 @@ test('Node management aligns filter typography and keeps rows compact without sh
       .getByRole('dialog', { name: 'Edit Node' })
       .getByRole('textbox', { name: 'Node Name', exact: true });
     await expect(editor).toHaveValue('Node');
-    await expect(editor).toHaveCSS('font-size', selectSize);
+    const editorSize = await editor.evaluate((el) =>
+      getComputedStyle(el).getPropertyValue('--mar-ui-font-size-control').trim()
+    );
+    await expect(editor).toHaveCSS('font-size', editorSize);
     expect(
       await editor.evaluate((input) => getComputedStyle(input, '::placeholder').fontSize)
-    ).toBe(selectSize);
+    ).toBe(editorSize);
   }
 });
 
@@ -241,26 +248,71 @@ for (const [kind, title] of [
     const trigger = page.getByRole('button', { name: 'Open content' });
     const dialog = page.getByRole('dialog', { name: title });
 
+    const initial =
+      kind === 'message'
+        ? dialog.getByRole('button', { name: 'Confirm', exact: true })
+        : dialog.locator('[data-mar-dialog-panel]');
     await trigger.click();
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await expect(initial).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
     await expect(trigger).toHaveCSS('outline-style', 'none');
+
+    await trigger.click();
+    await expect(initial).toBeFocused();
+    await expect(initial).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // Switch to keyboard activation without a fresh page or a Tab that resets focus.
+    await page.keyboard.press('Enter');
+    await expect(initial).toBeFocused();
+    if (kind === 'message') await expect(initial).toHaveCSS('outline-style', 'solid');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveCSS('outline-style', 'solid');
+
+    await trigger.click();
+    await expect(initial).toBeFocused();
+    await expect(initial).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
 
     await visit(page, kind);
     await page.keyboard.press('Tab');
     await expect(trigger).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await expect(initial).toBeFocused();
+    if (kind === 'message') await expect(initial).toHaveCSS('outline-style', 'solid');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
     await expect(trigger).not.toHaveCSS('outline-style', 'none');
   });
 }
+
+test('Reopening a detail dialog after Escape keeps the focus ring on keyboard controls only', async ({
+  page
+}) => {
+  await visit(page, 'short', 'dark');
+  const trigger = page.getByRole('button', { name: 'Open content' });
+  const dialog = page.getByRole('dialog', { name: 'Content dialog' });
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await trigger.click();
+  await expect(dialog.locator('[data-mar-dialog-panel]')).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Tab');
+  const close = dialog.getByRole('button', { name: 'Close this dialog' });
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+});
 
 test('Dialog focus return does not first refocus the opener when the dialog moves focus explicitly', async ({
   page
@@ -879,7 +931,10 @@ for (const { width, height } of [
       await expect(tooltip).toHaveCount(0);
       await expect(input).toBeFocused();
       await page.mouse.move(0, 0);
-      await row.focus();
+      // Escape only dismisses the hover. Use real keyboard navigation to the clipped result.
+      for (let i = 0; i <= workspaces.findIndex((entry) => entry.displayName === name); i++)
+        await page.keyboard.press('Tab');
+      await expect(row).toBeFocused();
       await expect(tooltip).toHaveText(name);
       await row.press('Escape');
       await expect(tooltip).toHaveCount(0);

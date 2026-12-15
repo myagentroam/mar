@@ -26,6 +26,9 @@ const surface = dropdown?.surface ?? shallowRef(null);
 </template>
 
 <style scoped>
+.mar-ui-dropdown__popup[data-pointer-driven]:focus {
+  outline-style: none;
+}
 .mar-ui-dropdown__popup {
   width: max-content;
   padding-inline: 0;

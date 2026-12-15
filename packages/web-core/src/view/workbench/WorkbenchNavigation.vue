@@ -7,7 +7,7 @@ import {
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
 import { MarIcon, marIcon, type MarIconName } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import logoIcon from '../../assets/logo-icon.png';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
@@ -271,12 +271,6 @@ const forwardWorkspaceDetails = (nodeId: string, workspace: Workspace) =>
 const forwardWorkspaceRename = (nodeId: string, workspace: Workspace) =>
   emit('renameWorkspace', nodeId, workspace);
 const blankMenu = ref<MarDropdownInstance>();
-const blankMenuAnchor = shallowRef<DOMRect>();
-const blankMenuReference = { getBoundingClientRect: () => blankMenuAnchor.value ?? new DOMRect() };
-const blankMenuVisible = ref(false);
-watch(blankMenu, (menu) => {
-  if (menu === null || menu === undefined) blankMenuVisible.value = false;
-});
 function openBlankMenu(event: MouseEvent): void {
   if (
     event.defaultPrevented ||
@@ -287,16 +281,7 @@ function openBlankMenu(event: MouseEvent): void {
     return;
   }
   if (!sidebarVisible.value || !isSupportContextMenu() || !preventNativeContextMenu(event)) return;
-  blankMenuAnchor.value = new DOMRect(event.clientX, event.clientY);
-  if (!blankMenuVisible.value) sidebarElement.value?.focus({ preventScroll: true });
-  void nextTick(() => blankMenu.value?.handleOpen());
-}
-function handleBlankMenuEscape(event: KeyboardEvent): void {
-  if (!blankMenuVisible.value) return;
-  event.preventDefault();
-  event.stopPropagation();
-  sidebarElement.value?.focus({ preventScroll: true });
-  blankMenu.value?.handleClose();
+  void blankMenu.value?.handleOpenAt(event, sidebarElement.value);
 }
 function runBlankMenuCommand(command: string): void {
   if (command === 'refresh') emit('refreshWorkspaceTree');
@@ -475,7 +460,6 @@ function runBlankMenuCommand(command: string): void {
         mobileUtilityPanel === undefined &&
         openBlankMenu($event)
       "
-      @keydown.esc="handleBlankMenuEscape"
     >
       <div
         v-show="displayUtility === 'activity'"
@@ -505,18 +489,17 @@ function runBlankMenuCommand(command: string): void {
       </nav>
       <template v-else-if="displayUtility === undefined && displayView === 'nodes'">
         <MarDropdown
-          v-if="!workspaceStartupBlocked && blankMenuAnchor && sidebarVisible"
+          v-if="!workspaceStartupBlocked && sidebarVisible"
           ref="blankMenu"
           virtual-triggering
-          :virtual-ref="blankMenuReference"
+          :persistent="false"
           trigger="contextmenu"
           placement="bottom-start"
           :offset="2"
-          @visible-change="blankMenuVisible = $event"
           @command="runBlankMenuCommand"
         >
           <template #dropdown>
-            <MarDropdownMenu :aria-label="menuLabel" @keydown.capture.esc="handleBlankMenuEscape">
+            <MarDropdownMenu :aria-label="menuLabel">
               <MarDropdownItem v-if="canRegisterNode" command="register" :icon="marIcon('plus')">{{
                 $t('generated.resourceSharingPage.registerNode')
               }}</MarDropdownItem>

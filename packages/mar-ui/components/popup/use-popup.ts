@@ -233,7 +233,19 @@ export function usePopup(onClose: () => void) {
     );
     if (typeof ResizeObserver !== 'undefined') {
       // Async options and wrapping tags can resize either side of the anchor gap.
-      resizeObserver = new ResizeObserver(place);
+      // The surface can inherit its width from the anchor. Do not resize an observed
+      // sibling in the same delivery cycle, and discard work when this opening ends.
+      let frame: number | undefined;
+      resizeObserver = new ResizeObserver(() => {
+        if (!view || frame !== undefined) return;
+        frame = view.requestAnimationFrame(() => {
+          frame = undefined;
+          place();
+        });
+      });
+      signal.addEventListener('abort', () => {
+        if (frame !== undefined) view?.cancelAnimationFrame(frame);
+      });
       resizeObserver.observe(popup);
       if (reference instanceof HTMLElement)
         resizeObserver.observe(reference, { box: 'border-box' });

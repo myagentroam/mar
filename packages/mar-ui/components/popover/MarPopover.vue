@@ -8,6 +8,7 @@ import {
   watch,
   type CSSProperties
 } from 'vue';
+import { hasPointerFocus, restoreSurfaceFocus } from '../popup/surface-focus.js';
 import { usePopup, type PopupAnchor, type PopupPlacement } from '../popup/use-popup.js';
 import '../popup/surface.css';
 
@@ -40,6 +41,7 @@ const trigger = computed(
 let timer: ReturnType<typeof setTimeout> | undefined;
 let syncing = false;
 let restoringFocus = false;
+let pointerOpened = false;
 const retained = ref(false);
 let generation = 0;
 
@@ -94,10 +96,11 @@ function onEscape(event: KeyboardEvent) {
   if (!reference.value || !(anchor instanceof HTMLElement)) return;
   event.preventDefault();
   event.stopPropagation();
-  if (surface.value?.contains(anchor.ownerDocument.activeElement)) {
+  const active = anchor.ownerDocument.activeElement;
+  if (active === anchor || surface.value?.contains(active)) {
     // Dismissal may return focus, but that focus must not open the same panel again.
     restoringFocus = true;
-    anchor.focus({ preventScroll: true });
+    restoreSurfaceFocus(anchor, pointerOpened);
     restoringFocus = false;
   }
   hide();
@@ -127,6 +130,7 @@ watch(
   [displayed, trigger, surface, () => props.placement],
   ([open, anchor, element, placement], [wasOpen]) => {
     if (open && element && anchor) {
+      if (!wasOpen) pointerOpened = anchor instanceof HTMLElement && hasPointerFocus(anchor);
       ++generation;
       retained.value = true;
       popup.show(

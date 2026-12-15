@@ -130,12 +130,12 @@ function onInput(event: Event) {
   search.value = (event.currentTarget as HTMLInputElement).value;
 }
 async function keydown(event: KeyboardEvent) {
-  if (event.isComposing) return;
+  if (event.isComposing || event.defaultPrevented) return;
   if (event.key === 'Escape' && open.value) {
     event.preventDefault();
     event.stopPropagation();
     popup.close();
-    focus();
+    if (surface.value?.contains(event.target as Node)) focus();
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const from = event.target as HTMLElement;

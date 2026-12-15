@@ -33,7 +33,7 @@
 :is(.mar-icon-action, .mar-text-action):is(
     :hover,
     :active,
-    :focus-visible,
+    :focus-visible:not(:where([data-mar-pointer-return])),
     .is-active,
     [aria-expanded='true']:not(:where(.mar-icon-action--panel-toggle))
   ):not(:disabled, .is-disabled, [aria-disabled='true']) {

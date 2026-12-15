@@ -584,6 +584,26 @@ test('Shared tooltip leaves nested native menu dismissal with its current overla
   await expect(dialog).toHaveCount(0);
 });
 
+test('Escape returns to the mobile sidebar trigger without turning a click into keyboard navigation', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}visual-alignment.html?shared-tooltip=1`);
+  const open = page.getByTestId('open-mobile-sidebar');
+  const sidebar = page.getByRole('complementary', { name: 'Mobile sidebar' });
+  await open.click();
+  await expect(sidebar).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sidebar).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(open).toHaveCSS('outline-style', 'none');
+  await open.click();
+  await expect(sidebar).toBeFocused();
+  await expect(sidebar).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Tab');
+  await expect(sidebar.getByRole('button')).toHaveCSS('outline-style', 'solid');
+});
+
 test('Shared tooltip closes a mobile sidebar menu before the sidebar itself', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}visual-alignment.html?shared-tooltip=1`);
@@ -1773,6 +1793,30 @@ test('Escape from the performance details returns focus without reopening the pa
   await expect(panel).toBeVisible();
   await trigger.press('Escape');
   await expect(panel).toBeHidden();
+});
+
+test('Escape from pointer-opened performance details returns quietly to its trigger', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}visual-alignment.html?performance=1`);
+  const trigger = page.locator('.web-performance-indicator');
+  const panel = page.locator('.web-performance-panel');
+  for (const enterPanel of [false, true]) {
+    await trigger.click();
+    await expect(panel).toBeVisible();
+    if (enterPanel) await panel.getByRole('button').focus();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveCSS('outline-style', 'none');
+  }
+  await page.keyboard.press('Enter');
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(trigger).toHaveCSS('outline-style', 'solid');
 });
 
 test('An outside click dismisses performance details without stealing focus', async ({ page }) => {

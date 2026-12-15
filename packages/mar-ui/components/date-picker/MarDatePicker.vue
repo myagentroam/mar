@@ -75,6 +75,7 @@ let published = formatted();
 let valueOnOpen = published;
 const typed = ref(false);
 let restoringFocus = false;
+const editingEnd = ref(false);
 let unmounting = false;
 const month = ref(dateAtMonth(new Date()));
 const picked = ref<Date>();
@@ -183,9 +184,9 @@ function publishTyped() {
   if (valid.value || !draft.value.some(Boolean)) publish(parse(draft.value));
 }
 
-function restoreFocus() {
+function restoreFocus(target = start.value) {
   restoringFocus = true;
-  start.value?.focus();
+  target?.focus();
   restoringFocus = false;
 }
 
@@ -209,10 +210,14 @@ function clear() {
   restoreFocus();
 }
 
-function cancel() {
+function cancel(event: KeyboardEvent) {
+  if (event.isComposing || event.defaultPrevented || !popup.open.value) return;
+  event.stopPropagation();
+  event.preventDefault();
   typed.value = false;
   popup.close();
-  restoreFocus();
+  if (panel.value?.contains(event.target as Node))
+    restoreFocus(editingEnd.value ? end.value : start.value);
 }
 
 function pick(day: Date) {
@@ -256,19 +261,12 @@ function onFocusOut(event: FocusEvent) {
     class="mar-ui-date-picker"
     :class="$attrs.class"
     :style="$attrs.style"
-    @keydown.esc="
-      (event) => {
-        if (!event.isComposing && popup.open.value) {
-          event.stopPropagation();
-          event.preventDefault();
-          cancel();
-        }
-      }
-    "
+    @keydown.esc="cancel"
     @focusout="onFocusOut"
   >
     <div
       ref="anchor"
+      @focusin="editingEnd = $event.target === end"
       class="mar-ui-date-picker__field mar-ui-field-frame"
       :data-range="range"
       :data-expanded="popup.open.value"

@@ -1,4 +1,5 @@
 import { nextTick, onMounted, watch, type WatchStopHandle } from 'vue';
+import { hasPointerFocus, restoreSurfaceFocus } from '@myagentroam/mar-ui/surface-focus';
 import { consoleKeyboardShortcutService } from './console-keyboard-shortcut-service.js';
 
 /** Custom auxiliary surfaces keep the header available, unlike modal dialogs. */
@@ -9,6 +10,7 @@ export function createMobileSurfaceFocusService(options: {
   readonly terminal?: () => boolean;
 }) {
   let trigger: HTMLElement | undefined;
+  let pointerOpened = false;
   let restoring = false;
   let focusedWithin = false;
 
@@ -59,7 +61,7 @@ export function createMobileSurfaceFocusService(options: {
 
   function focusSurface(): void {
     const region = options.regions().find((element) => element?.getClientRects().length);
-    region?.focus({ preventScroll: true });
+    region?.focus({ preventScroll: true, ...(pointerOpened ? { focusVisible: false } : {}) });
   }
 
   function restoreFocus(): void {
@@ -70,7 +72,7 @@ export function createMobileSurfaceFocusService(options: {
       !trigger.isContentEditable
         ? trigger
         : document.querySelector<HTMLElement>('.activity-rail button:not(:disabled)');
-    target?.focus({ preventScroll: true });
+    if (target) restoreSurfaceFocus(target, pointerOpened);
     focusedWithin = false;
   }
 
@@ -147,11 +149,12 @@ export function createMobileSurfaceFocusService(options: {
       options.isOpen,
       async (open, wasOpen) => {
         if (open) {
-          if (
-            document.activeElement instanceof HTMLElement &&
-            !options.regions()[0]?.contains(document.activeElement)
-          )
-            trigger = document.activeElement;
+          const active = document.activeElement;
+          trigger =
+            active instanceof HTMLElement && !options.regions()[0]?.contains(active)
+              ? active
+              : undefined;
+          pointerOpened = !!trigger && hasPointerFocus(trigger);
           await nextTick();
           if (stop !== undefined && options.isOpen() && !hasModal()) focusSurface();
         } else if (

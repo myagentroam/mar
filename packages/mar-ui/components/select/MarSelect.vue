@@ -580,7 +580,6 @@ watch(controlDisabled, (disabled) => {
           <div
             v-if="hiddenTags.length"
             class="mar-ui-select__tag mar-ui-select__summary"
-            @pointerenter="$event.pointerType === 'mouse' && revealCollapsedTags()"
             @pointerleave="$event.pointerType === 'mouse' && closeCollapsedTags()"
           >
             <button
@@ -590,6 +589,7 @@ watch(controlDisabled, (disabled) => {
               class="mar-ui-select__action"
               :aria-describedby="`${id}-summary`"
               :aria-expanded="collapsedTagsOpen"
+              @pointerenter="$event.pointerType === 'mouse' && revealCollapsedTags()"
               @pointerdown="onSummaryPointerDown"
               @click="onSummaryClick"
               @focus="onSummaryFocus"

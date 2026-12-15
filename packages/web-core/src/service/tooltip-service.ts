@@ -1,4 +1,5 @@
 import { shallowRef, type InjectionKey } from 'vue';
+import { isPointerReturn } from '@myagentroam/mar-ui/surface-focus';
 import {
   readOverflowText,
   type ReadOverflowText,
@@ -287,7 +288,9 @@ export class TooltipService {
   };
 
   private onFocusIn = (event: FocusEvent): void => {
-    this.keyboardFocus = this.input === 'keyboard';
+    this.keyboardFocus =
+      this.input === 'keyboard' &&
+      !(event.target instanceof Element && isPointerReturn(event.target));
     if (!this.keyboardFocus) return;
     const target = this.find(event.target);
     if (target) this.request(target, 'focus');
@@ -304,8 +307,12 @@ export class TooltipService {
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (!event.isComposing) this.input = 'keyboard';
-    if (event.key !== 'Escape' || event.isComposing) return;
+    if (event.isComposing) return;
+    // Dismissal alone does not change the input method.
+    if (event.key !== 'Escape') {
+      this.input = 'keyboard';
+      return;
+    }
     const active = this.active.value;
     this.close();
     if (!active) return;
