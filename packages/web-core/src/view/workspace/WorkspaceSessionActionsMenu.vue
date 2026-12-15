@@ -79,10 +79,12 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
       <MarDropdownItem :disabled="mutating" @click="emit('rename')">
         <MarIcon name="edit" />{{ translate('generated.workspaceSessionList.rename') }}
       </MarDropdownItem>
-      <MarDropdownItem v-if="canNavigate" :disabled="navigationDisabled" command="tree">
-        <MarIcon :name="collaborationEnabled ? 'collaboration-network' : 'session-tree'" />{{
-          translate(collaborationEnabled ? 'collaboration.entry' : 'sessionGroups.tree')
-        }}
+      <MarDropdownItem
+        v-if="canNavigate && collaborationEnabled"
+        :disabled="navigationDisabled"
+        command="collaboration"
+      >
+        <MarIcon name="collaboration-network" />{{ translate('collaboration.entry') }}
       </MarDropdownItem>
       <MarDropdownItem
         v-if="session.runtime?.capabilities?.includes('session.prompt')"

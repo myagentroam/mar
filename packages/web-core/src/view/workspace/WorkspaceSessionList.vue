@@ -78,7 +78,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectGroup: [group: import('@myagentroam/protocol').SessionGroup];
-  openTree: [sessionId: string, anchor: HTMLElement, title: string];
+  openCollaboration: [sessionId: string, title: string];
   openAside: [
     target: { readonly nodeId: string; readonly workspaceId: string; readonly sessionId: string }
   ];
@@ -356,15 +356,6 @@ function openSession(sessionId: string): void {
   emit('open', sessionId);
 }
 
-function showTree(sessionId: string): void {
-  const row = [
-    ...(sessionListElement.value?.querySelectorAll<HTMLElement>('.session-row') ?? [])
-  ].find((item) => item.dataset.sessionId === sessionId);
-  const anchor = row?.querySelector<HTMLElement>('.session-link');
-  const session = props.sessions.find((item) => item.id === sessionId);
-  if (anchor && session) emit('openTree', sessionId, anchor, props.title(session));
-}
-
 function submitSessionSearch(): void {
   if (!props.nodeReady || props.searching || props.refreshing) return;
   if (hasSearchTerm.value) {
@@ -607,7 +598,9 @@ function submitSessionSearch(): void {
             popper-class="session-action-menu"
             trigger="click"
             @visible-change="updateSessionActions($event, session)"
-            @command="$event === 'tree' && showTree(session.id)"
+            @command="
+              $event === 'collaboration' && emit('openCollaboration', session.id, title(session))
+            "
           >
             <button
               v-tooltip="translate('generated.workspaceSessionList.moreSessionActions2')"
@@ -1091,11 +1084,11 @@ function submitSessionSearch(): void {
 .effective-skill-row > div {
   min-width: 0;
   flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 .effective-skill-row p {
   margin: 4px 0 0;
   color: var(--mar-text-secondary);
-  overflow-wrap: anywhere;
 }
 .effective-skill-tags {
   display: flex;

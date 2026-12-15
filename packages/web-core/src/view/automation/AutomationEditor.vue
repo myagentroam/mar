@@ -1177,9 +1177,12 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
 .multiline {
   margin: 0.375rem 0;
 }
+.proposals strong,
+.multiline {
+  overflow-wrap: anywhere;
+}
 .multiline {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .failure {
   color: var(--mar-color-danger-text);

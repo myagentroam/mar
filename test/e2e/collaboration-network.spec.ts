@@ -4,7 +4,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationDialog.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationCanvas.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationToolbar.vue
-// @test-covers packages/web-core/src/view/workspace/WorkspaceSessionTreeButton.vue
+// @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationButton.vue
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
@@ -89,6 +89,31 @@ async function edgeHitPoint(edge: Locator, distance = 0) {
   }, distance);
 }
 
+async function expectCentered(feedback: Locator) {
+  await expect(feedback).toBeVisible();
+  await expect
+    .poll(() =>
+      feedback.evaluate((el) => {
+        const section = el.closest('section')!;
+        const heading = section.querySelector('h3')!.parentElement!;
+        const bounds = section.getBoundingClientRect();
+        const start =
+          heading.getBoundingClientRect().bottom +
+          parseFloat(getComputedStyle(heading).marginBlockEnd);
+        const end =
+          section.parentElement!.getBoundingClientRect().bottom -
+          parseFloat(getComputedStyle(section).paddingBlockEnd);
+        const content = el.getBoundingClientRect();
+        return {
+          room: end - start > content.height,
+          x: Math.abs(content.x + content.width / 2 - (bounds.x + bounds.width / 2)) < 2,
+          y: Math.abs(content.y + content.height / 2 - (start + end) / 2) < 2
+        };
+      })
+    )
+    .toEqual({ room: true, x: true, y: true });
+}
+
 test('centers recent-message feedback below the title on desktop and mobile', async ({
   page
 }, info) => {
@@ -111,32 +136,7 @@ test('centers recent-message feedback below the title on desktop and mobile', as
   const loading = messages.getByRole('status', { name: '正在读取最近消息' });
   const spinner = loading.locator('.mar-busy-indicator');
 
-  async function expectCentered(feedback: Locator) {
-    await expect(title).toBeVisible();
-    await expect(feedback).toBeVisible();
-    await expect
-      .poll(() =>
-        feedback.evaluate((el) => {
-          const section = el.closest('section')!;
-          const heading = section.querySelector('h3')!.parentElement!;
-          const bounds = section.getBoundingClientRect();
-          const start =
-            heading.getBoundingClientRect().bottom +
-            parseFloat(getComputedStyle(heading).marginBlockEnd);
-          const end =
-            section.parentElement!.getBoundingClientRect().bottom -
-            parseFloat(getComputedStyle(section).paddingBlockEnd);
-          const content = el.getBoundingClientRect();
-          return {
-            room: end - start > content.height,
-            x: Math.abs(content.x + content.width / 2 - (bounds.x + bounds.width / 2)) < 2,
-            y: Math.abs(content.y + content.height / 2 - (start + end) / 2) < 2
-          };
-        })
-      )
-      .toEqual({ room: true, x: true, y: true });
-  }
-
+  await expect(title).toBeVisible();
   try {
     await expectCentered(spinner);
     await dialog.locator('.mar-ui-dialog').screenshot({
@@ -514,6 +514,28 @@ test('keeps a two-line current node highlighted while another board is selected'
   await dialog.screenshot({ path: info.outputPath('collaboration-network-current-node.png') });
 });
 
+for (const [width, theme] of [
+  [1360, 'dark'],
+  [390, 'daylight']
+] as const) {
+  test(`centers whiteboard loading below the heading at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    const { dialog } = await openFullNetwork(page, theme);
+    await page.evaluate(() => window.dispatchEvent(new Event('fixture-board-loading')));
+    await showBoard(dialog);
+    const board = dialog.getByRole('region', { name: '协作白板', exact: true });
+    const loading = board.getByRole('status', { name: '正在读取协作白板' });
+    await expect(board.getByRole('heading').first()).toBeVisible();
+    await expectCentered(loading.locator('.mar-busy-indicator'));
+    await dialog
+      .locator('.mar-ui-dialog')
+      .screenshot({ path: info.outputPath(`board-loading-${width}.png`), animations: 'disabled' });
+    await page.evaluate(() => window.dispatchEvent(new Event('fixture-board-recovered')));
+    await expect(loading).toHaveCount(0);
+    await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
+  });
+}
+
 test('keeps stale board content hidden until the navigation retry succeeds', async ({ page }) => {
   const { dialog, port, current } = await openFullNetwork(page, 'dark');
   await showBoard(dialog);
@@ -528,7 +550,9 @@ test('keeps stale board content hidden until the navigation retry succeeds', asy
   await expect(port).toBeFocused();
   await expect(content).toBeHidden();
   await dialog.getByRole('button', { name: '重试' }).click();
-  await expect(board.getByRole('status', { name: '正在读取协作白板' })).toBeVisible();
+  await expectCentered(
+    board.getByRole('status', { name: '正在读取协作白板' }).locator('.mar-busy-indicator')
+  );
   await expect(content).toBeHidden();
   await expect(more).toBeDisabled();
   await expect(current).toBeVisible();
@@ -649,7 +673,7 @@ test('keeps the collaboration entry badge during a navigation load but hides it 
 }) => {
   await page.goto(`${fixture.url}collaboration-network.html?compact`);
   const entry = page.getByRole('button', { name: '查看协作网络' });
-  const badge = entry.locator('.tree-active-indicator');
+  const badge = entry.locator('.collaboration-active-indicator');
   await expect(badge).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-board-loading')));
   await expect(badge).toBeVisible();
@@ -808,7 +832,7 @@ test('shows running status and concrete board operations with a switch to the se
   await page.goto(`${fixture.url}collaboration-network.html?theme=dark&compact`);
   const entry = page.getByRole('button', { name: '查看协作网络' });
   await expect(entry).toHaveAccessibleDescription('协作网络中有其他会话正在运行');
-  await expect(entry.locator('.tree-active-indicator')).toBeVisible();
+  await expect(entry.locator('.collaboration-active-indicator')).toBeVisible();
   await entry.click();
   const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
   await dialog.getByRole('radio', { name: '查看全部' }).check();
@@ -869,7 +893,7 @@ test('shows running status and concrete board operations with a switch to the se
   await expect(current).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(entry.locator('.tree-active-indicator')).toHaveCount(0);
+  await expect(entry.locator('.collaboration-active-indicator')).toHaveCount(0);
   await expect(entry).not.toHaveAccessibleDescription(/运行/);
 });
 

@@ -7,7 +7,7 @@ import { i18n, localePreferenceService } from '../../src/service/locale-preferen
 import { themePreferenceService } from '../../src/service/theme-preference-service.js';
 import { readCollaborationMessagePreview } from '../../src/service/collaboration-message-preview.js';
 import WorkspaceCollaborationDialog from '../../src/view/workspace/WorkspaceCollaborationDialog.vue';
-import WorkspaceSessionTreeButton from '../../src/view/workspace/WorkspaceSessionTreeButton.vue';
+import WorkspaceCollaborationButton from '../../src/view/workspace/WorkspaceCollaborationButton.vue';
 import { createTooltipApp } from './tooltip-app.js';
 import '../../src/styles.css';
 
@@ -199,8 +199,7 @@ const Fixture = defineComponent({
     window.addEventListener('fixture-anchor-only-running', () => (running.value = [anchor.id]));
     window.addEventListener('fixture-none-running', () => (running.value = []));
     const trigger = (session: NavigationSession) =>
-      h(WorkspaceSessionTreeButton, {
-        collaboration: true,
+      h(WorkspaceCollaborationButton, {
         sessionId: session.id,
         open: open.value && entry.value.id === session.id,
         status: status.value,

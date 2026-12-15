@@ -1277,9 +1277,17 @@ test('closing a background file tab preserves the pending foreground code naviga
     await expect(page.locator('.workspace-file-page-frame:visible .cm-line')).toHaveText(
       'export {};'
     );
+    const marker = await page.locator('.cm-editor:visible').evaluate((editor) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--mar-text-muted)';
+      editor.appendChild(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
     await expect(page.locator('.cm-code-navigation-destination:visible')).toHaveCSS(
       'box-shadow',
-      'rgb(82, 100, 124) 3px 0px 0px 0px inset'
+      `${marker} 3px 0px 0px 0px inset`
     );
   } finally {
     reply.resolve();

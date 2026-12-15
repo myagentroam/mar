@@ -1465,7 +1465,9 @@ for (const mobile of [false, true]) {
         asideHeader.getByRole('button', { name: 'Aside session', exact: true })
       ).toBeVisible();
       await expect(aside.getByText(historyText, { exact: true })).toBeVisible();
-      await expect(asideHeader.getByRole('button', { name: 'View session tree' })).toBeVisible();
+      await expect(
+        asideHeader.getByRole('button', { name: 'View collaboration network' })
+      ).toBeVisible();
       await expect(
         asideHeader.getByRole('button', { name: listName, includeHidden: true })
       ).toHaveCount(0);
@@ -3179,7 +3181,7 @@ for (const theme of ['daylight', 'dark']) {
     const refAppearance = () =>
       branchRefs.first().evaluate((element) => {
         const style = getComputedStyle(element);
-        const row = element.closest('.history-commit-row')!;
+        const row = element.closest('.history-commit-header')!;
         const ancestry: string[] = [];
         for (let parent = element.parentElement; parent; parent = parent.parentElement) {
           ancestry.unshift(getComputedStyle(parent).backgroundColor);
@@ -3449,8 +3451,8 @@ for (const theme of ['daylight', 'dark']) {
         const options = page.getByRole('listbox', { name: 'Select Git branch' });
         const next = options.getByRole('option', { name: 'next', exact: true });
         await options.screenshot({ path: testInfo.outputPath('git-branch-options.png') });
-        await expect(branch).toHaveCSS('font-size', '12px');
-        await expect(next).toHaveCSS('font-size', '12px');
+        await expect(branch).toHaveCSS('font-size', '13px');
+        await expect(next).toHaveCSS('font-size', '13px');
         await next.click();
         await expect(inspector.locator('.git-history > .mar-region-status')).toHaveText('Loading…');
         await expect(inspector.locator('.git-history > .mar-region-status')).not.toHaveClass(

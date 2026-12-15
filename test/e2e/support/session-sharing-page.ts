@@ -35,7 +35,18 @@ export async function mockSharedConversation(
       send(): void {}
       close(): void {}
     }
-    Object.defineProperty(window, 'WebSocket', { value: ShareSocket });
+    const BrowserWebSocket = window.WebSocket;
+    Object.defineProperty(window, 'WebSocket', {
+      value: new Proxy(ShareSocket, {
+        construct(MockSocket, args) {
+          const [url, protocols] = args as ConstructorParameters<typeof WebSocket>;
+          return new URL(url, location.href).pathname ===
+            '/api/session-shares/participants-test/relay'
+            ? new BrowserWebSocket(url, protocols)
+            : new MockSocket();
+        }
+      })
+    });
   }, locale);
   await page.route('**/api/session-shares/participants-test/auth', (route) =>
     json(route, {
@@ -98,7 +109,8 @@ export async function mockSharedConversation(
                       sessionId: 'session-1',
                       workspaceId: 'workspace-1',
                       status: 'RUNNING',
-                      createdAt: Date.now() - 45000,
+                      createdAt: Date.now() - 46000,
+                      startedAt: Date.now() - 45000,
                       recoveryState: 'ACTIVE',
                       clientMessageId: 'message-1'
                     }

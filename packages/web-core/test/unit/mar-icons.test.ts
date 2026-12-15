@@ -93,10 +93,10 @@ describe('shared MAR icons', () => {
     expect(absolute).not.toContain('data-mar-icon="copy"');
   });
 
-  it('distinguishes the session hierarchy from collections and copying', () => {
-    expect(iconShapes['session-tree']).toEqual(expect.any(String));
-    expect(iconShapes['session-tree']).not.toEqual(iconShapes.collection);
-    expect(iconShapes['session-tree']).not.toEqual(iconShapes.copy);
+  it('distinguishes the collaboration network from collections and copying', () => {
+    expect(iconShapes['collaboration-network']).toEqual(expect.any(String));
+    expect(iconShapes['collaboration-network']).not.toEqual(iconShapes.collection);
+    expect(iconShapes['collaboration-network']).not.toEqual(iconShapes.copy);
   });
 
   it('renders overlapping recent-session cards with content on both layers', async () => {

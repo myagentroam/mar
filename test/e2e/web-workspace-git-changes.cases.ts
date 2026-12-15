@@ -244,15 +244,14 @@ test('Git Changes shortcut refreshes an already visible list from the session co
   const composer = page.locator('.composer-input').first();
   await composer.fill('Keep this draft');
   const changes = page.locator('.current-changes');
-  const list = changes.locator('.change-list');
   await expect
-    .poll(() => list.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .poll(() => changes.evaluate((element) => element.scrollHeight > element.clientHeight))
     .toBe(true);
-  await list.evaluate((element) => {
+  await changes.evaluate((element) => {
     element.scrollTop = 600;
   });
   const headingIntersectsListViewport = () =>
-    list.evaluate((element) => {
+    changes.evaluate((element) => {
       const viewport = element.getBoundingClientRect();
       const heading = element.querySelector('.change-repository-heading')!.getBoundingClientRect();
       return (
@@ -263,10 +262,10 @@ test('Git Changes shortcut refreshes an already visible list from the session co
       );
     });
   await expect.poll(headingIntersectsListViewport).toBe(false);
-  const scrollTop = await list.evaluate((element) => element.scrollTop);
+  const scrollTop = await changes.evaluate((element) => element.scrollTop);
   expect(scrollTop).toBeGreaterThan(0);
   const readListViewport = () =>
-    list.evaluate((element) => {
+    changes.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return { top: rect.top, height: rect.height };
     });
@@ -283,7 +282,7 @@ test('Git Changes shortcut refreshes an already visible list from the session co
     await composer.press(key);
     await expect.poll(() => releaseHeldRead !== undefined).toBe(true);
     await expect.poll(() => reads).toBe(previousReads + 1);
-    const retainedRow = await list.evaluate((element) => {
+    const retainedRow = await changes.evaluate((element) => {
       const viewport = element.getBoundingClientRect();
       const center = (viewport.top + viewport.bottom) / 2;
       return (
@@ -311,13 +310,16 @@ test('Git Changes shortcut refreshes an already visible list from the session co
     await expect(composer).toBeFocused();
     expect(await headingIntersectsListViewport()).toBe(false);
     await expect(page.getByText(retainedRow!, { exact: true })).toBeVisible();
-    expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop);
+    expect(await changes.evaluate((element) => element.scrollTop)).toBe(scrollTop);
 
     const refresh = changes.getByRole('button', { name: '刷新 Git 变更', exact: true });
     await expect(refresh).toBeDisabled();
     await expect(refresh).toHaveAttribute('aria-busy', 'true');
     expect(await readListViewport()).toEqual(listViewportBeforeRefresh);
-    const busyIndicator = changes.locator('[data-mar-icon="loading-action"]');
+    const busyIndicator = refresh.locator('[data-mar-icon="loading-action"]');
+    await expect(changes.locator('.changes-read-state')).toHaveCount(0);
+    // The action scrolls with its repository. Inspect its geometry in view, then restore the reading position.
+    await refresh.scrollIntoViewIfNeeded();
     await expect(busyIndicator).toHaveCount(1);
     const feedbackGeometry = await busyIndicator.evaluate((element) => {
       const rect = element.getBoundingClientRect();
@@ -363,32 +365,32 @@ test('Git Changes shortcut refreshes an already visible list from the session co
       path: testInfo.outputPath(`workbench-changes-refresh-pending-${outcome}.png`)
     });
 
+    await changes.evaluate((element, top) => {
+      element.scrollTop = top;
+    }, scrollTop);
     releaseHeldRead?.();
     releaseHeldRead = undefined;
     if (outcome === 'success') {
       await expect(page.getByText(`${path}-0.txt`, { exact: true })).toHaveCount(1);
       await expect(changes.locator('[data-mar-icon="loading-action"]')).toHaveCount(0);
       await expect(refresh).toBeEnabled();
-      expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop);
+      expect(await changes.evaluate((element) => element.scrollTop)).toBe(scrollTop);
       await expect(composer).toBeFocused();
     } else {
-      const retryButton = changes.getByRole('button').filter({ hasText: /重试|Retry/u });
-      await expect(retryButton).toBeVisible();
+      await expect(refresh).toBeEnabled();
+      await expect(changes.locator('.changes-read-state')).toHaveCount(0);
       await expect(changes.locator('[data-mar-icon="loading-action"]')).toHaveCount(0);
       await expect(page.getByText(retainedRow!, { exact: true })).toBeVisible();
-      expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop);
+      expect(await changes.evaluate((element) => element.scrollTop)).toBe(scrollTop);
       await expect(composer).toBeFocused();
     }
   }
 
   path = 'shortcut-recovered';
-  await changes
-    .getByRole('button')
-    .filter({ hasText: /重试|Retry/u })
-    .click();
+  await composer.press('Control+Shift+K');
   await expect(page.getByText(`${path}-0.txt`, { exact: true })).toHaveCount(1);
   await expect(changes.getByRole('button').filter({ hasText: /重试|Retry/u })).toHaveCount(0);
-  expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop);
+  expect(await changes.evaluate((element) => element.scrollTop)).toBe(scrollTop);
   await expect(composer).toHaveValue('Keep this draft');
 });
 
@@ -468,6 +470,9 @@ test('Git Changes progressively renders large result sets without losing reposit
 
 test('Files Watch snapshots cannot overwrite manually refreshed Git Changes', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route(/\/api\/workspaces\/workspace-1\/git\/fetch(?:\?.*)?$/, (route) =>
+    json(route, { fetchFailed: false, updated: false })
+  );
   await page.unroute(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/);
   let changesReads = 0;
   await page.route(/\/api\/workspaces\/workspace-1\/watch$/, async (route) =>

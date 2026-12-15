@@ -1,6 +1,36 @@
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
+test('Browser data dialogs wrap long workspace names and block clearing a changed profile', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-history.html');
+  try {
+    const workspace = 'w'.repeat(90);
+    for (const mode of ['history', 'clear']) {
+      await page.goto(`${fixture.url}browser-history.html?${mode}&workspace=${workspace}`);
+      const dialog = page.getByRole('dialog');
+      const label = dialog.getByText(workspace);
+      await expect(label).toContainText('Active persistent profile');
+      const body = dialog.locator('.mar-ui-dialog__body');
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 720 });
+        await expect(label).toBeInViewport();
+        expect.soft(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      }
+    }
+    const clear = page.getByRole('button', { name: 'Clear browsing data', exact: true });
+    await clear.click();
+    await expect(page.getByRole('alert')).toHaveText(
+      'The original browser profile is no longer available.'
+    );
+    await expect(clear).toBeDisabled();
+    await expect(page.getByRole('combobox', { name: 'Time range' })).toBeDisabled();
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Browser history selects only the current page and clears selection on filter or page change', async ({
   page
 }, testInfo) => {

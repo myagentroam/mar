@@ -340,7 +340,7 @@ describe('hosted message draft preservation', () => {
     composer.quoteTarget.capture()!(quote);
     await nextTick();
     const pending = composer.send();
-    await vi.advanceTimersByTimeAsync(5001);
+    await vi.advanceTimersByTimeAsync(8_001);
     composer.quoteTarget.capture()!({ ...quote, messageId: 'reply-2', text: 'A second snapshot' });
     responses[0]!.resolve();
     await pending;
@@ -442,23 +442,26 @@ describe('hosted message draft preservation', () => {
     }
   );
 
-  it.each([0, 5_001])('clears an unchanged draft after success delayed by %i ms', async (delay) => {
-    const { composer, responses, sendMessage, revoke } = hostedFixture();
-    composer.input.value = 'submitted';
-    composer.attachments.value = [attachment('first')];
-    await nextTick();
-    const pending = composer.send();
-    expect(composer.composerReadonly.value).toBe(true);
-    expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: 'submitted', attachmentIds: ['file-first'] })
-    );
-    await vi.advanceTimersByTimeAsync(delay);
-    responses[0]!.resolve();
-    await pending;
-    expect(composer.input.value).toBe('');
-    expect(composer.attachments.value).toEqual([]);
-    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:first');
-  });
+  it.each([0, 5_001, 8_001])(
+    'clears an unchanged draft after success delayed by %i ms',
+    async (delay) => {
+      const { composer, responses, sendMessage, revoke } = hostedFixture();
+      composer.input.value = 'submitted';
+      composer.attachments.value = [attachment('first')];
+      await nextTick();
+      const pending = composer.send();
+      expect(composer.composerReadonly.value).toBe(true);
+      expect(sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: 'submitted', attachmentIds: ['file-first'] })
+      );
+      await vi.advanceTimersByTimeAsync(delay);
+      responses[0]!.resolve();
+      await pending;
+      expect(composer.input.value).toBe('');
+      expect(composer.attachments.value).toEqual([]);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:first');
+    }
+  );
 
   it('preserves text and attachments edited after a send times out', async () => {
     const { composer, responses, revoke } = hostedFixture();
@@ -466,7 +469,9 @@ describe('hosted message draft preservation', () => {
     composer.attachments.value = [attachment('first')];
     await nextTick();
     const pending = composer.send();
-    await vi.advanceTimersByTimeAsync(5_001);
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(composer.composerReadonly.value).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
     expect(composer.composerReadonly.value).toBe(false);
     composer.input.value = 'new unsent message';
     await nextTick();
@@ -484,7 +489,7 @@ describe('hosted message draft preservation', () => {
       composer.input.value = 'submitted';
       await nextTick();
       const pending = composer.send();
-      await vi.advanceTimersByTimeAsync(5_001);
+      await vi.advanceTimersByTimeAsync(8_001);
       composer.attachments.value = [attachment('new', status)];
       responses[0]!.resolve();
       await pending;
@@ -499,14 +504,14 @@ describe('hosted message draft preservation', () => {
     composer.input.value = 'first';
     await nextTick();
     const first = composer.send();
-    await vi.advanceTimersByTimeAsync(5_001);
+    await vi.advanceTimersByTimeAsync(8_001);
     composer.input.value = 'second';
     await nextTick();
     const second = composer.send();
     responses[0]!.reject(new Error('REJECTED'));
     await first;
     expect(composer.input.value).toBe('second');
-    await vi.advanceTimersByTimeAsync(5_001);
+    await vi.advanceTimersByTimeAsync(8_001);
     const retry = composer.send();
     expect(sendMessage.mock.calls[2]![0].clientMessageId).toBe(
       sendMessage.mock.calls[1]![0].clientMessageId

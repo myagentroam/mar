@@ -423,7 +423,6 @@ onBeforeUnmount(() => {
           class="share-edit-name mar-icon-action"
           :icon="marIcon('edit')"
           :aria-label="translate('sessionShare.editName')"
-          circle
           text
           @click="editingName = true"
         />
@@ -536,6 +535,8 @@ h1 {
 }
 .share-edit-name {
   margin-inline-start: auto;
+  aspect-ratio: 1;
+  padding-inline: 0;
   opacity: 0;
   flex-shrink: 0;
 }

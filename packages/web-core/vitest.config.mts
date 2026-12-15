@@ -58,7 +58,9 @@ const componentFixtures: Plugin = {
     if (
       importer &&
       componentFixtureQuery.test(importer) &&
-      /^@myagentroam\/(?:code-editor\/diff|markdown-preview\/(?:document|rich))$/u.test(source)
+      /^@myagentroam\/(?:code-editor\/diff|file-preview\/image-viewport|markdown-preview\/(?:document|rich))$/u.test(
+        source
+      )
     ) {
       const entry = await this.resolve(source, importer, { skipSelf: true });
       return entry && { ...entry, id: `${entry.id}?unit-render` };

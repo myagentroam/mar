@@ -146,7 +146,7 @@ for (const [width, theme, locale] of [
   [1280, 'dark', 'zh-CN'],
   [390, 'dark', 'zh-CN']
 ] as const) {
-  test(`Plain session categories keep selection, unread rows and tree interaction at ${width}px ${theme} ${locale}`, async ({
+  test(`Plain session categories keep selection, unread rows and collaboration actions at ${width}px ${theme} ${locale}`, async ({
     page
   }, testInfo) => {
     const fixture = await startCustomThemeFixture();
@@ -281,18 +281,12 @@ for (const [width, theme, locale] of [
         })
       ).toHaveCount(0);
       await page
-        .getByRole('menuitem', { name: locale === 'zh-CN' ? '查看会话树' : 'View session tree' })
+        .getByRole('menuitem', {
+          name: locale === 'zh-CN' ? '查看协作网络' : 'View collaboration network'
+        })
         .click();
-      await expect(page.getByRole('dialog', { name: 'View session tree' })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog', { name: 'View session tree' })).toHaveCount(0);
-      await expect(chats.locator('.session-link')).toBeFocused();
-      await chats.locator('.session-more-button').click();
-      await page
-        .getByRole('menuitem', { name: locale === 'zh-CN' ? '查看会话树' : 'View session tree' })
-        .click();
-      await page.locator('.session-tree-node').click();
-      await expect(page.getByTestId('opened-tree-session')).toHaveText('child-detail');
+      await expect(page.getByTestId('network-session')).toHaveText('child');
+      await expect(chats.locator('.session-link')).toHaveClass(/selected/);
       await page.locator('.activity-center-trigger').click();
       await page
         .locator('.activity-tabs:visible')

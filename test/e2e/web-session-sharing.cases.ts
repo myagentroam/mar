@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 import { mockSharedConversation } from './support/session-sharing-page.js';
+import { mockSharedFileRelay } from './support/mock-workspace-file-relay.js';
 
 test('Shared conversation can Stop while a send is waiting for its receipt', async ({ page }) => {
   await mockSharedConversation(page, 'en-US');
@@ -47,7 +48,6 @@ test('Shared conversation can Stop while a send is waiting for its receipt', asy
 
 test('Shared file previews keep the conversation visible and reuse its Watch', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await mockSharedConversation(page, 'en-US', '[Preview report](output/report.txt)');
   let watches = 0;
   page.on('request', (request) => {
     if (
@@ -56,18 +56,12 @@ test('Shared file previews keep the conversation visible and reuse its Watch', a
     )
       watches += 1;
   });
-  await page.route('**/api/session-shares/participants-test/files/read?*', (route) =>
-    json(route, {
-      file: {
-        path: 'output/report.txt',
-        encoding: 'utf-8',
-        content: 'Shared preview content',
-        size: 22,
-        truncated: false,
-        nextOffset: null
-      }
-    })
-  );
+  const relay = await mockSharedFileRelay(page, 'participants-test', (path) => {
+    expect(path).toBe('output/report.txt');
+    return Buffer.from('Shared preview content');
+  });
+  // Install Playwright's binary socket routing before wrapping the conversation socket.
+  await mockSharedConversation(page, 'en-US', '[Preview report](output/report.txt)');
   await page.goto('/share/participants-test');
   const heading = page.locator('.share-heading h1');
   await expect(heading).toHaveText('Shared session');
@@ -77,6 +71,7 @@ test('Shared file previews keep the conversation visible and reuse its Watch', a
   await link.click();
   const preview = page.getByRole('dialog', { name: 'output/report.txt file preview', exact: true });
   await expect(preview.locator('.cm-content')).toHaveText('Shared preview content');
+  expect(relay().carriers).toBe(1);
   await expect(preview.locator('.file-preview-surface')).toHaveCSS('width', '1440px');
   await expect(heading).toBeVisible();
   await expect(page.locator('.share-preview')).toHaveCSS('position', 'static');

@@ -71,15 +71,8 @@ Use a coordinator to distribute work, researchers to explore alternatives, and a
 
 _User-defined session roles coordinate work; Agent Network is not a separate orchestration dashboard._
 
-<details>
-<summary>See session relationships and activity</summary>
-
-![Session tree showing the coordinator and research, experiment, review, and evidence sessions](docs/assets/session-tree.en-US.png)
-
-</details>
-
 - **Independent sessions** persist their own history and parent relationships and can be revisited across task turns.
-- **Session trees and two work surfaces** show parents, descendants, and activity. Keep the coordinator on the main surface while inspecting another session in the auxiliary surface.
+- **The collaboration network** shows session relationships and activity. Keep the coordinator on the main surface while inspecting another session in the auxiliary surface.
 - **Explicit handoffs** carry the question, scope, and artifact to inspect; a received message is not proof of completion.
 - **Reviewable work** stays in shared files and visible session histories. Concurrent writers still need non-overlapping scopes.
 

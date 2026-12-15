@@ -2151,6 +2151,9 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await mockPersonalResources(page);
   const claudeAgentTitle =
     'Claude Code · 2.1.150 (Claude Code desktop integration build 2026.08.30)';
+  await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/nodes', (route) =>
     json(route, {
       nodes: [
@@ -2180,7 +2183,7 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click({ force: true });
+  await page.getByRole('button', { name: '节点管理' }).click();
   await page.setViewportSize({ width: 390, height: 720 });
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
 
@@ -2192,6 +2195,8 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await expect
     .poll(() => claudeAgent.evaluate((element) => element.scrollWidth > element.clientWidth))
     .toBe(true);
+  await claudeAgent.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
   await claudeAgent.hover();
   await expect(page.getByRole('tooltip')).toHaveText(claudeAgentTitle);
   const overflow = await descriptions.evaluate((element) => {

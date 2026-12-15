@@ -91,18 +91,15 @@ watch([changesLoading, changesReadFailed], ([loading, failed]) => {
 watch([() => props.target?.nodeId, () => props.target?.workspaceId], () => {
   keepRetryControl.value = false;
 });
-const manualRefresh = ref(false);
+// Keyboard and button refreshes share the root action without inserting a row above the list.
 const refreshBusy = computed(
-  () => changesReady.value && changesRefreshing.value && manualRefresh.value
+  () =>
+    changesRefreshing.value &&
+    !showRetryControl.value &&
+    visibleChangeRepositories.value.some(({ source }) => source === 'ROOT')
 );
-async function refreshChanges(): Promise<void> {
-  if (changesLoading.value) return;
-  manualRefresh.value = true;
-  try {
-    await loadChanges(true);
-  } finally {
-    manualRefresh.value = false;
-  }
+function refreshChanges(): void {
+  if (!changesLoading.value) void loadChanges(true);
 }
 function retryRead(): void {
   if (changesLoading.value) return;
@@ -368,7 +365,7 @@ async function restoreToHead(
           ? 'generated.workspaceInspector.confirmFolderRestoreToHead'
           : 'generated.workspaceInspector.confirmFileRestoreToHead',
         {
-          path,
+          path: workspaceChangePath({ ...repository, path }),
           repository: repository.repositoryName,
           count: selection.paths.length
         }

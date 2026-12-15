@@ -105,18 +105,11 @@ watch(props.service.historySource, () => {
   expandedHistoryDirectories.value = {};
   closeCommitMenu();
 });
-const historyRepositorySelection = computed({
-  get: () =>
-    historyRepositoryPath.value === '' ? '__ROOT_REPOSITORY__' : historyRepositoryPath.value,
-  set: (value: string) => {
-    historyRepositoryPath.value = value === '__ROOT_REPOSITORY__' ? '' : value;
-  }
-});
 const historyRepositories = computed(() =>
   props.service.repositories.value
     .filter((repository) => repository.source !== 'WORKTREE' && repository.status !== 'UNAVAILABLE')
     .map((repository) => ({
-      value: repository.repositoryPath === '' ? '__ROOT_REPOSITORY__' : repository.repositoryPath,
+      value: repository.repositoryPath,
       label: repository.repositoryName || translate('generated.workspaceInspector.rootRepository')
     }))
 );
@@ -191,7 +184,7 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
   <section ref="historyContainer" class="git-history" @scroll.self="closeCommitMenu">
     <div class="history-toolbar">
       <MarSelect
-        v-model="historyRepositorySelection"
+        v-model="historyRepositoryPath"
         class="history-filter mar-workbench-control"
         :aria-label="translate('generated.workspaceInspector.selectGitRepository')"
         :placeholder="translate('generated.workspaceInspector.selectAGitRepository')"

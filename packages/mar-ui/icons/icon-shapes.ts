@@ -69,8 +69,6 @@ export const iconShapes = {
     '<path d="M13.75 3.75H7.5A2.25 2.25 0 0 0 5.25 6v12a2.25 2.25 0 0 0 2.25 2.25h9A2.25 2.25 0 0 0 18.75 18V8.75l-5-5Zm0 0v3.5a1.5 1.5 0 0 0 1.5 1.5h3.5"/><path d="m8.9 14.15 2.15 2.15 4.15-4.15"/>',
   collection:
     '<rect x="6.8" y="7.25" width="13.5" height="13" rx="2.3"/><path d="M16.2 3.75H5.75a2 2 0 0 0-2 2v10.2m6.9-4.65h5.8m-5.8 4h3.9"/>',
-  'session-tree':
-    '<path d="M8.5 12H12m4.25-5.5h-2.1A2.15 2.15 0 0 0 12 8.65v6.7a2.15 2.15 0 0 0 2.15 2.15h2.1"/><rect x="3.25" y="8.9" width="5.25" height="6.2" rx="1.65"/><rect x="16.25" y="4.2" width="4.5" height="4.6" rx="1.25"/><rect x="16.25" y="15.2" width="4.5" height="4.6" rx="1.25"/>',
   'collaboration-network':
     '<path d="m9.95 10.15-3.1-3.6m3.1 7.3-3.1 3.6M14 12h4"/><circle cx="5.55" cy="5" r="1.9"/><circle cx="5.55" cy="19" r="1.9"/><circle cx="11.5" cy="12" r="2.5"/><circle cx="19.9" cy="12" r="1.9"/>',
   'locate-current':

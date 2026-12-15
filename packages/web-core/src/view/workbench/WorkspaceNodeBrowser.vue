@@ -1642,11 +1642,13 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       :key="chooser.id"
       :model-value="true"
       :title="t('browser.uploadTitle')"
+      width="min(480px, calc(100vw - 32px))"
       @update:model-value="(open) => !open && cancelFiles()"
     >
       <label :for="fileInputId">{{ t('browser.uploadChoose') }}</label>
       <input
         :id="fileInputId"
+        class="node-browser-file-input"
         type="file"
         :multiple="chooser.multiple"
         :disabled="uploadStatus !== undefined"
@@ -1668,9 +1670,10 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       v-if="dialog"
       :model-value="true"
       :title="t('browser.dialog')"
+      width="min(480px, calc(100vw - 32px))"
       @update:model-value="(open) => !open && respond(false)"
     >
-      <p>{{ dialog.message }}</p>
+      <p class="node-browser-dialog-message">{{ dialog.message }}</p>
       <MarInput
         v-if="dialog.type === 'prompt'"
         v-model="answer"
@@ -1687,6 +1690,12 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
 </template>
 
 <style scoped>
+.node-browser-file-input {
+  max-inline-size: 100%;
+}
+.node-browser-dialog-message {
+  overflow-wrap: anywhere;
+}
 .node-browser {
   display: flex;
   flex-direction: column;

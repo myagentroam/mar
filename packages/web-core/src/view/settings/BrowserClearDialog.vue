@@ -197,6 +197,9 @@ async function clear(): Promise<void> {
 .browser-clear-category p {
   padding-inline-start: 1.375rem;
 }
+.browser-clear-scope {
+  overflow-wrap: anywhere;
+}
 .browser-clear-scope,
 .browser-clear-category p {
   color: var(--mar-ui-text-secondary);

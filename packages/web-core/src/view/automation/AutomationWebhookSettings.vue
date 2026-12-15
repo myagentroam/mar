@@ -202,6 +202,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
         <form class="webhook-create" @submit.prevent="create">
           <MarInput
             v-model="name"
+            class="webhook-name"
             :aria-label="msg('webhookSecretName')"
             :placeholder="msg('webhookSecretName')"
             maxlength="160"
@@ -309,7 +310,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
   flex-wrap: wrap;
   gap: 8px;
 }
-.webhook-create :deep(.mar-input) {
+.webhook-name {
   flex: 1 1 200px;
 }
 .webhook-records {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import '../session/runner-brand-icon.css';
 import { MarDropdown } from '@myagentroam/mar-ui/dropdown';
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 import type { RunnerId, Session } from '../../model/workbench.js';
 import { sessionIsDraft } from '../../util/session-presentation.js';
@@ -32,10 +32,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
   openHistorySearch: [];
-  openTree: [sessionId: string, anchor: HTMLElement];
-  sessionMenuOpen: [];
+  openCollaboration: [sessionId: string];
 }>();
-const titleButton = ref<HTMLButtonElement>();
 // Workspace navigation belongs to Main; Aside already has its own outer tab bar.
 const showWorkspaceNavigation = computed(() => props.pane !== 'aside');
 const historySearchLabel = computed(() => translate('generated.conversationHeader.findInSession'));
@@ -58,11 +56,9 @@ const asideLabel = computed(() =>
         popper-class="conversation-title-menu"
         placement="bottom-start"
         trigger="click"
-        @visible-change="$event && emit('sessionMenuOpen')"
-        @command="$event === 'tree' && titleButton && emit('openTree', session.id, titleButton)"
+        @command="$event === 'collaboration' && emit('openCollaboration', session.id)"
       >
         <button
-          ref="titleButton"
           v-tooltip="sessionTitle(session)"
           type="button"
           class="conversation-title-button conversation-title-row mar-icon-action"
@@ -127,7 +123,11 @@ const asideLabel = computed(() =>
       >
         <MarIcon name="search" />
       </button>
-      <slot v-if="session && !sessionIsDraft(session)" name="tree" :session-id="session.id" />
+      <slot
+        v-if="session && !sessionIsDraft(session)"
+        name="collaboration"
+        :session-id="session.id"
+      />
       <button
         v-if="showWorkspaceNavigation && (asideReady || filesReady || terminalReady)"
         class="mar-icon-button mar-icon-action mar-icon-action--panel-toggle conversation-header-tool"

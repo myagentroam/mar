@@ -386,6 +386,16 @@ for (const theme of ['daylight', 'dark']) {
         const dialog = page.locator('.mar-ui-dialog:visible');
         const rows = dialog.locator('.effective-skill-row');
         await expect(rows).toHaveCount(60);
+        await expect(rows.nth(3).locator('strong')).toHaveText(
+          resource === 'Skills' ? 's'.repeat(64) : 'W'.repeat(128)
+        );
+        await expect
+          .poll(() =>
+            dialog
+              .locator('.mar-ui-dialog__body')
+              .evaluate((body) => body.scrollWidth - body.clientWidth)
+          )
+          .toBe(0);
         if (resource === 'Skills') {
           await expect(rows.nth(0).locator('.mar-ui-tag')).toHaveText(['Node HOME']);
           await expect(rows.nth(1).locator('.mar-ui-tag')).toHaveText(['Workspace']);

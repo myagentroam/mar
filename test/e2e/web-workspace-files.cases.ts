@@ -1,4 +1,5 @@
 import { grantClipboardPermissions } from './support/clipboard.js';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator } from '@playwright/test';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
@@ -933,24 +934,13 @@ test('Unknown-extension binaries use bounded detection and offer download withou
     json(route, { files: { entries, nextCursor: null, truncated: false } })
   );
   const bodyRequests: string[] = [];
-  const fileReadRoute = /\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/;
-  await page.unroute(fileReadRoute);
-  await page.context().route(fileReadRoute, (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    expect(query.get('path')).toBe('archive.zip');
-    expect(query.get('offset')).toBe('0');
-    expect(query.get('limit')).toBe('4096');
-    return json(route, {
-      file: {
-        path: 'archive.zip',
-        encoding: 'base64',
-        size: 450_000,
-        content: 'UEsAAA==',
-        truncated: false,
-        nextOffset: null
-      }
-    });
-  });
+  const readArchive = (path: string) => {
+    expect(path).toBe('archive.zip');
+    const bytes = Buffer.alloc(450_000);
+    Buffer.from('UEsAAA==', 'base64').copy(bytes);
+    return bytes;
+  };
+  const previewRelay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', readArchive);
   page.context().on('request', (request) => {
     const url = request.url();
     if (
@@ -974,23 +964,18 @@ test('Unknown-extension binaries use bounded detection and offer download withou
 
   const preview = page.getByRole('dialog', { name: 'archive.zip 文件预览' });
   await expect(preview).toBeVisible();
-  await expect(
-    preview.getByText('此文件类型暂不支持浏览器预览；你仍可使用右上角按钮下载文件。')
-  ).toBeVisible();
-  await expect(preview.getByRole('button', { name: '下载文件' })).toBeVisible();
+  await expect(preview.getByText('此文件类型不支持预览。')).toBeVisible();
+  await expect(preview.locator('.file-toolbar-control[aria-label="下载文件"]')).toBeVisible();
+  await expect(preview.getByRole('button').filter({ hasText: '下载文件' })).toBeVisible();
   await page.waitForTimeout(200);
-  expect(bodyRequests).toHaveLength(1);
-  expect(bodyRequests.every((url) => new URL(url).pathname.endsWith('/files/read'))).toBe(true);
+  expect(bodyRequests).toEqual([]);
+  expect(previewRelay().descriptors.map(({ range }) => range)).toEqual([
+    { offset: 0, length: 4096 }
+  ]);
 
   const popup = await page.context().newPage();
   await mockConsoleApi(popup, 'MANAGED', ['history.read', 'turn.start'], []);
-  await popup.unroute(fileReadRoute);
-  const relay = await mockWorkspaceFileRelay(popup, 'node-1', 'workspace-1', (path) => {
-    expect(path).toBe('archive.zip');
-    const bytes = Buffer.alloc(450_000);
-    Buffer.from('UEsAAA==', 'base64').copy(bytes);
-    return bytes;
-  });
+  const relay = await mockWorkspaceFileRelay(popup, 'node-1', 'workspace-1', readArchive);
   const popupFilesRoute = /\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/;
   await popup.unroute(popupFilesRoute);
   await popup.route(popupFilesRoute, (route) =>
@@ -1010,12 +995,12 @@ test('Unknown-extension binaries use bounded detection and offer download withou
   );
   const standalonePreview = popup.getByRole('region', { name: 'archive.zip 文件预览' });
   await expect(standalonePreview).toBeVisible();
-  await expect(
-    standalonePreview.getByText('此文件类型暂不支持浏览器预览；你仍可使用右上角按钮下载文件。')
-  ).toBeVisible();
+  await expect(standalonePreview.getByText('此文件类型不支持预览。')).toBeVisible();
   await popup.waitForTimeout(200);
-  expect(bodyRequests).toHaveLength(1);
-  expect(bodyRequests.every((url) => new URL(url).pathname.endsWith('/files/read'))).toBe(true);
+  expect(bodyRequests).toEqual([]);
+  expect(previewRelay().descriptors.map(({ range }) => range)).toEqual([
+    { offset: 0, length: 4096 }
+  ]);
   expect(relay().descriptors.map(({ range }) => range)).toEqual([{ offset: 0, length: 4096 }]);
   await popup.close();
 });
@@ -1028,20 +1013,13 @@ test('Supported files open a loading preview shell before asynchronously reading
   const readReleased = new Promise<void>((resolve) => {
     releaseRead = resolve;
   });
-  const fileReadRoute = /\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/;
-  await page.unroute(fileReadRoute);
-  await page.context().route(fileReadRoute, async (route) => {
+  await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    json(route, { preparation: { state: 'UNAVAILABLE' } })
+  );
+  await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', async (path) => {
+    expect(path).toBe('src/main.ts');
     await readReleased;
-    await json(route, {
-      file: {
-        path: 'src/main.ts',
-        encoding: 'utf-8',
-        size: 25,
-        content: 'export const answer = 42;',
-        truncated: false,
-        nextOffset: null
-      }
-    });
+    return Buffer.from('export const answer = 42;');
   });
 
   await page.goto('/console');
@@ -1701,27 +1679,18 @@ test('Text files default to read-only and support editing, saving, replacement, 
     undefined,
     '0.9.12'
   );
-  const originalRevision = 'a'.repeat(64);
   const source = Array.from(
     { length: 30 },
     (_, index) => `export function answer${index + 1}() { return ${index + 1}; }`
   ).join('\n');
+  const originalRevision = createHash('sha256').update(source).digest('hex');
   await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
     json(route, { preparation: { state: 'UNAVAILABLE' } })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) =>
-    json(route, {
-      file: {
-        path: 'src/main.ts',
-        encoding: 'utf-8',
-        size: source.length,
-        content: source,
-        truncated: false,
-        nextOffset: null,
-        revision: originalRevision
-      }
-    })
-  );
+  await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe('src/main.ts');
+    return Buffer.from(source);
+  });
   let savedContent = '';
   let writeRequests = 0;
   let releaseWrite: (() => void) | undefined;

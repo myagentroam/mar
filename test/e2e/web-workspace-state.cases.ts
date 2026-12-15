@@ -140,15 +140,16 @@ test('Quick Open keyboard selection navigates to a session through the shared sh
   await expect(page.locator('.session-row.selected')).toBeVisible();
 });
 
-async function prepareDescendantTree(
+async function prepareNetwork(
   page: Page,
-  parentIndexes?: readonly number[],
   filesAvailable = true,
   beforeNavigation?: () => Promise<void>,
   options?: {
     readonly userAttachments?: string;
     readonly activityRunning?: boolean;
     readonly sessionGroups?: boolean;
+    readonly unsupported?: boolean;
+    readonly browser?: boolean;
     readonly beforeSessionWatch?: (sessionId: string) => Promise<void> | undefined;
   }
 ) {
@@ -161,7 +162,8 @@ async function prepareDescendantTree(
     true,
     'IDLE',
     undefined,
-    '0.11.69'
+    '0.11.69',
+    options?.browser
   );
   if (options?.activityRunning)
     await page.route(/\/api\/notifications(?:\?.*)?$/, (route) =>
@@ -216,6 +218,11 @@ async function prepareDescendantTree(
         files: { available: filesAvailable, reasonCode: null },
         git: { available: false, reasonCode: null },
         terminal: { available: false, reasonCode: null },
+        ...(options?.browser && {
+          browser: { apiVersion: 1, nodeGeneration: 'mock-node-generation', ice: false },
+          browserVnc: true
+        }),
+        ...(!options?.unsupported ? { sessionCollaboration: true } : {}),
         sessionAside: { apiVersion: 1 },
         ...(options?.sessionGroups ? { sessionGroups: { apiVersion: 1 } } : {})
       }
@@ -232,6 +239,9 @@ async function prepareDescendantTree(
     legacyTreeReads++;
     return json(route, {}, 500);
   });
+  await page.route('**/api/agent-sessions/tree-*/turns?**', (route) =>
+    json(route, { unit: 'SEGMENT', nextCursor: null, segments: [] })
+  );
   await page.route(/\/api\/agent-sessions\/tree-[123]\/watch(?:\?.*)?$/, async (route) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
     const session = sessions.find((item) => item.id === id)!;
@@ -280,24 +290,27 @@ async function prepareDescendantTree(
             activeCount: 1,
             runningCount: 1,
             sleepingCount: 0,
+            hasRunningCollaborators: true,
             hasActiveDescendants: true
           })),
           tree: query.treeAnchor
             ? {
                 anchorSessionId: query.treeAnchor,
                 parent: index > 1 ? node(index - 1) : null,
-                nodes:
-                  parentIndexes === undefined
-                    ? [2, 3].filter((item) => item > index).map(node)
-                    : parentIndexes.map((parent, offset) => ({
-                        ...node(offset + 2),
-                        parentSessionId: `tree-${parent}`,
-                        activity: 'IDLE',
-                        status: 'IDLE'
-                      })),
+                nodes: [2, 3].filter((item) => item > index).map(node),
                 truncated: false
               }
             : null,
+          ...(query.treeAnchor
+            ? {
+                collaboration: {
+                  anchor: node(index),
+                  peers: index === 3 ? [node(1)] : [],
+                  sharing: [],
+                  truncated: false
+                }
+              }
+            : {}),
           missingSessionIds: []
         };
       }
@@ -321,20 +334,67 @@ async function prepareDescendantTree(
   return { queries, legacyTreeReads: () => legacyTreeReads };
 }
 
-test('tree and node icon badges retain surface isolation on desktop and mobile', async ({
+function networkDialog(page: Page) {
+  return page.getByRole('dialog', { name: '协作网络', exact: true });
+}
+
+async function chooseNetworkSession(
+  page: Page,
+  id = 'tree-2',
+  destination: 'main' | 'aside' = 'aside'
+) {
+  const dialog = networkDialog(page);
+  const node = dialog.locator(`[data-network-node="${id}"]`);
+  await node.locator('.network-node').hover();
+  await node.locator('.network-node-more').click();
+  await page
+    .getByRole('menuitem', { name: destination === 'main' ? '在主工作面打开' : '在侧栏打开' })
+    .click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test('Nodes without collaboration retain Aside actions without a fallback viewer', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { queries } = await prepareNetwork(page, true, undefined, { unsupported: true });
+  const main = page.locator('.workspace-grid > .conversation-panel');
+  await expect(
+    main.locator('.conversation-header-tools').getByRole('button', { name: /协作网络|会话树/ })
+  ).toHaveCount(0);
+  await main.locator('.conversation-title-button').click();
+  await expect(page.getByRole('menuitem', { name: '复制会话 ID' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /协作网络|会话树/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  const row = page.locator('[data-session-id="tree-1"]');
+  await row.hover();
+  await row.locator('.session-more-button').click();
+  await expect(page.getByRole('menuitem', { name: '在侧栏打开' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /协作网络|会话树/ })).toHaveCount(0);
+  expect(queries).toHaveLength(0);
+  await page.getByRole('menuitem', { name: '在侧栏打开' }).click();
+  await expect(
+    page.locator('.workspace-aside').getByText('正文 tree-1', { exact: true })
+  ).toBeVisible();
+  await expect
+    .poll(() => queries.at(-1))
+    .toMatchObject({ sessionIds: ['tree-1'], summaryAnchors: [] });
+});
+
+test('collaboration and node icon badges retain surface isolation on desktop and mobile', async ({
   page
 }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await prepareDescendantTree(page, undefined, true, undefined, { activityRunning: true });
-  const treeButton = page.getByRole('button', { name: '查看会话树' }).first();
-  const treeDot = treeButton.locator('.tree-active-indicator');
+  await prepareNetwork(page, true, undefined, { activityRunning: true });
+  const networkButton = page.getByRole('button', { name: '查看协作网络' }).first();
+  const networkDot = networkButton.locator('.collaboration-active-indicator');
   const nodeButton = page.locator('.workspace-tree').getByRole('button', { name: /node-1/ });
   const nodeDot = nodeButton.locator('.state-dot');
   const activityButton = page.locator('.activity-center-trigger').first();
   const activityDot = activityButton.locator('.activity-entry-running');
   await expect(activityDot).toBeVisible();
-  await expect(treeDot).toBeVisible();
+  await expect(networkDot).toBeVisible();
   await expect(nodeDot).toHaveClass(/ready/);
   let onlineColor = '';
   for (const width of [1440, 390]) {
@@ -344,7 +404,7 @@ test('tree and node icon badges retain surface isolation on desktop and mobile',
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.mouse.move(width - 10, 850);
       const colors: string[] = [];
-      for (const button of [treeButton, nodeButton, activityButton]) {
+      for (const button of [networkButton, nodeButton, activityButton]) {
         if (width < 768 && button === nodeButton)
           await page.getByRole('button', { name: '工作', exact: true }).click();
         const geometry = await button.evaluate(
@@ -366,13 +426,13 @@ test('tree and node icon badges retain surface isolation on desktop and mobile',
               )
             };
           },
-          button === treeButton
-            ? '.tree-active-indicator'
+          button === networkButton
+            ? '.collaboration-active-indicator'
             : button === nodeButton
               ? '.state-dot'
               : '.activity-entry-running'
         );
-        const dotSize = button === treeButton ? 4 : 6;
+        const dotSize = button === networkButton ? 4 : 6;
         expect(geometry.dot.width).toBe(dotSize);
         expect(geometry.dot.height).toBe(dotSize);
         expect(geometry.dot.x + dotSize / 2).toBeGreaterThan(
@@ -382,7 +442,7 @@ test('tree and node icon badges retain surface isolation on desktop and mobile',
           geometry.icon.y + geometry.icon.height / 2
         );
         expect(geometry.shadow).toContain('0px 0px 0px 1.5px');
-        if (button === treeButton)
+        if (button === networkButton)
           expect(geometry.hit, `${width}/${theme}: ${geometry.hitElement}`).toBe(true);
         expect(geometry.animation).toBe('none');
         colors.push(geometry.color);
@@ -398,14 +458,14 @@ test('tree and node icon badges retain surface isolation on desktop and mobile',
       expect(colors).toEqual([successColor, successColor, successColor]);
       onlineColor = successColor;
       if (width >= 768) {
-        await treeButton.hover();
-        const treeHover = await treeDot.evaluate((element) => ({
+        await networkButton.hover();
+        const networkHover = await networkDot.evaluate((element) => ({
           shadow: getComputedStyle(element).boxShadow,
           buttonBackground: getComputedStyle(element.parentElement!).backgroundColor,
           surface: getComputedStyle(element.closest('.conversation-panel')!).backgroundColor
         }));
-        expect(treeHover.buttonBackground).toBe('rgba(0, 0, 0, 0)');
-        expect(treeHover.shadow).toContain(treeHover.surface);
+        expect(networkHover.buttonBackground).toBe('rgba(0, 0, 0, 0)');
+        expect(networkHover.shadow).toContain(networkHover.surface);
       }
       await nodeButton.hover();
       const row = nodeButton.locator('..');
@@ -437,7 +497,7 @@ test('tree and node icon badges retain surface isolation on desktop and mobile',
         await expect(page.locator('.sidebar-scrim')).toHaveCount(0);
         await expect(page.locator('.workspace-aside')).toBeHidden();
       }
-      await treeButton.screenshot({
+      await networkButton.screenshot({
         path: test.info().outputPath(`tree-badge-${width}-${theme}.png`)
       });
     }
@@ -466,19 +526,19 @@ test('tree and node icon badges retain surface isolation on desktop and mobile',
 test('Workspace HTML links from Aside sessions open the shared browser', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await prepareDescendantTree(page, undefined, true);
-  await page.route('**/api/html-preview/grants', (route) =>
-    json(route, { url: new URL('/html-preview-aside', page.url()).href })
-  );
-  await page.route('**/html-preview-aside', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<h1>Aside document</h1>' })
-  );
-  const main = page.locator('.conversation-panel').filter({ hasText: '正文 tree-1' });
-  await main.getByRole('button', { name: '查看会话树' }).click();
+  await prepareNetwork(page, true, undefined, { browser: true });
+  await page.context().route('**/api/html-preview/grants', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ path: 'aside.html' });
+    return json(route, { url: new URL('/html-preview-aside', page.url()).href });
+  });
   await page
-    .locator('.session-tree-popup')
-    .getByRole('button', { name: '树会话 2, 空闲', exact: true })
-    .click();
+    .context()
+    .route('**/html-preview-aside', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<h1>Aside document</h1>' })
+    );
+  const main = page.locator('.conversation-panel').filter({ hasText: '正文 tree-1' });
+  await main.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   const aside = page.locator('.workspace-aside');
   await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
   await emitMockSessionEvent(page, 'conversation', {
@@ -493,10 +553,21 @@ test('Workspace HTML links from Aside sessions open the shared browser', async (
       payload: { text: '[Aside HTML](aside.html)', format: 'markdown', model: null }
     }
   });
-  await aside.locator('.agent-markdown').getByRole('link', { name: 'Aside HTML' }).click();
-  await expect(
-    page.frameLocator('iframe[title="aside.html"]').getByText('Aside document')
-  ).toBeVisible();
+  const link = aside.locator('.agent-markdown').getByRole('link', { name: 'Aside HTML' });
+  // Only external HTML uses a preview grant. The default route opens the Node browser.
+  const [preview] = await Promise.all([
+    page.waitForEvent('popup'),
+    link.click({ modifiers: ['Control'] })
+  ]);
+  await expect(preview.frameLocator('iframe[title]').getByText('Aside document')).toBeVisible();
+  await preview.close();
+  await link.click();
+  await expect(aside.getByRole('tab', { name: '浏览器', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect(aside.locator('.node-browser')).toBeVisible();
+  await expect(aside.locator('iframe')).toHaveCount(0);
   await expect(main.getByText('正文 tree-1', { exact: true })).toBeVisible();
 });
 
@@ -506,12 +577,12 @@ test('Session list and Quick Open open in Main even when the session is in Aside
   page
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await prepareDescendantTree(page);
+  await prepareNetwork(page);
   const main = page.locator('.workspace-grid > .conversation-panel');
   const aside = page.locator('.workspace-aside');
   const cue = page.locator('.workbench-aside-session-location');
-  await main.getByRole('button', { name: '查看会话树' }).click();
-  await page.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+  await main.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
   const row = page.locator('[data-session-id="tree-2"] .session-link');
   await row.click();
@@ -573,7 +644,7 @@ test('Explicit New keeps the Main group when a pending Aside notification finish
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const childWatch = Promise.withResolvers<void>();
-  await prepareDescendantTree(page, undefined, true, undefined, {
+  await prepareNetwork(page, true, undefined, {
     sessionGroups: true,
     beforeSessionWatch: (id) => (id === 'tree-2' ? childWatch.promise : undefined)
   });
@@ -605,8 +676,8 @@ test('Explicit New keeps the Main group when a pending Aside notification finish
   );
   try {
     await expect(mainGroup).toBeChecked();
-    await main.getByRole('button', { name: '查看会话树' }).click();
-    await page.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+    await main.getByRole('button', { name: '查看协作网络' }).click();
+    await chooseNetworkSession(page);
     await clickBrowserNotification(page, 'pending-child');
     await expect(aside.getByRole('tabpanel', { name: '树会话 2' })).toBeFocused();
     await expect(aside.locator('.conversation-loading-initial')).toBeVisible();
@@ -628,15 +699,15 @@ for (const mobile of [false, true]) {
     page
   }) => {
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await prepareDescendantTree(page);
+    await prepareNetwork(page);
     const main = page.locator('.workspace-grid > .conversation-panel');
     const aside = page.locator('.workspace-aside');
     const cue = aside.locator('.workbench-aside-session-location');
     const asidePanel = aside.getByRole('tabpanel', { name: '树会话 2', exact: true });
     const mainText = main.getByText('正文 tree-1', { exact: true });
     const asideText = aside.getByText('正文 tree-2', { exact: true });
-    await main.getByRole('button', { name: '查看会话树' }).click();
-    await page.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+    await main.getByRole('button', { name: '查看协作网络' }).click();
+    await chooseNetworkSession(page);
     await expect(asideText).toBeVisible();
     await expect(cue).toHaveCount(0);
     const hideAside = async () => {
@@ -729,12 +800,12 @@ test('A notification opens in Main without a cue when the desktop cannot show As
   page
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await prepareDescendantTree(page);
+  await prepareNetwork(page);
   const main = page.locator('.workspace-grid > .conversation-panel');
   const aside = page.locator('.workspace-aside');
   const childText = '正文 tree-2';
-  await main.getByRole('button', { name: '查看会话树' }).click();
-  await page.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+  await main.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   await expect(aside.getByText(childText, { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 1000, height: 900 });
@@ -779,21 +850,21 @@ test('A notification opens in Main without a cue when the desktop cannot show As
   await expect(cue).toHaveCount(0);
 });
 
-test('live descendant tree uses Workspace Watch and routes nodes to Aside or Main', async ({
+test('live collaboration network uses Workspace Watch and routes nodes to Aside or Main', async ({
   page
 }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { queries, legacyTreeReads } = await prepareDescendantTree(page);
+  const { queries, legacyTreeReads } = await prepareNetwork(page);
   const main = page.locator('.conversation-panel').filter({ hasText: '正文 tree-1' });
   const header = main.locator('.conversation-header');
   const title = header.locator('.conversation-title-button');
-  const treeButton = main.getByRole('button', { name: '查看会话树' });
+  const networkButton = main.getByRole('button', { name: '查看协作网络' });
   const tools = header.locator('.conversation-header-tools');
   const asideToggle = tools.getByRole('button', { name: '收起辅助工作面' });
   const aside = page.locator('.workspace-aside');
   await expect(tools.getByRole('button')).toHaveCount(2);
-  await expect(tools.getByRole('button').first()).toHaveAccessibleName('查看会话树');
+  await expect(tools.getByRole('button').first()).toHaveAccessibleName('查看协作网络');
   await expect(asideToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(asideToggle).toHaveAttribute('aria-controls', (await aside.getAttribute('id'))!);
   await expect(header).not.toContainText('tree-1');
@@ -811,62 +882,51 @@ test('live descendant tree uses Workspace Watch and routes nodes to Aside or Mai
       .locator('.conversation-scroll')
       .evaluate((el) => getComputedStyle(el).backgroundColor)
   );
-  const [headerBox, titleBox, treeBox] = await Promise.all([
+  const [headerBox, titleBox, networkBox] = await Promise.all([
     header.boundingBox(),
     title.boundingBox(),
-    treeButton.boundingBox()
+    networkButton.boundingBox()
   ]);
-  if (!headerBox || !titleBox || !treeBox) throw new Error('Missing header geometry');
+  if (!headerBox || !titleBox || !networkBox) throw new Error('Missing header geometry');
   expect(headerBox.height).toBeLessThanOrEqual(52);
-  expect(treeBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
-  expect(treeBox.y + treeBox.height / 2).toBeCloseTo(titleBox.y + titleBox.height / 2, 0);
-  expect(treeBox.y + treeBox.height).toBeLessThan(headerBox.y + headerBox.height);
+  expect(networkBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+  expect(networkBox.y + networkBox.height / 2).toBeCloseTo(titleBox.y + titleBox.height / 2, 0);
+  expect(networkBox.y + networkBox.height).toBeLessThan(headerBox.y + headerBox.height);
   await main.screenshot({
     path: test.info().outputPath('conversation-header-desktop.png'),
     animations: 'disabled'
   });
   await asideToggle.click();
   await expect(aside).toBeHidden();
-  await expect(treeButton.locator('.tree-active-indicator')).toBeVisible();
-  await treeButton.click();
-  const tree = page.locator('.session-tree-popup');
-  await expect(tree).toBeVisible();
-  await expect(tree.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
-  await expect(page.locator('.session-tree-popover')).toHaveClass(/mar-ui-popover--no-arrow/);
-  await expect(tree.locator('.session-tree-list .session-tree-title')).toHaveText([
+  await expect(networkButton.locator('.collaboration-active-indicator')).toBeVisible();
+  await networkButton.click();
+  const network = networkDialog(page);
+  await expect(network.locator('.network-node-title')).toHaveText([
+    '树会话 1',
     '树会话 2',
     '树会话 3'
   ]);
   await expect.poll(() => queries.some((query) => query.treeAnchor === 'tree-1')).toBe(true);
-  await tree.screenshot({
-    path: test.info().outputPath('session-tree-popover.png'),
-    animations: 'disabled'
-  });
-  const firstRow = tree.locator('.session-tree-row').first();
-  await firstRow.getByRole('button', { name: '树会话 2, 空闲', exact: true }).hover();
-  const actions = firstRow.getByRole('button', { name: '会话操作' });
+  const child = network.locator('[data-network-node="tree-2"]');
+  await child.locator('.network-node').hover();
+  const actions = child.locator('.network-node-more');
   await expect(actions).toHaveClass(/mar-icon-action/);
   await actions.click();
   await expect(
     page.getByRole('menuitem', { name: '在侧栏打开' }).locator('[data-mar-icon="split"]')
   ).toHaveCount(1);
-  await page
-    .locator('.session-tree-menu:visible')
-    .screenshot({ path: test.info().outputPath('session-tree-menu.png'), animations: 'disabled' });
-  await page.keyboard.press('Escape');
-  await tree.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+  await page.getByRole('menuitem', { name: '在侧栏打开' }).click();
   await expect(
     page.locator('.workspace-aside').getByText('正文 tree-2', { exact: true })
   ).toBeVisible();
-  await expect(tree).toHaveCount(0);
+  await expect(network).toHaveCount(0);
   await expect(main.getByText('正文 tree-1', { exact: true })).toBeVisible();
-  await page.locator('.workspace-aside').getByRole('button', { name: '查看会话树' }).click();
-  await expect(tree.locator('.session-tree-parent')).toContainText('树会话 1');
-  await expect(tree.locator('.session-tree-list .session-tree-title')).toHaveText(['树会话 3']);
-  await tree.locator('.session-tree-row').first().click({ button: 'right' });
+  await page.locator('.workspace-aside').getByRole('button', { name: '查看协作网络' }).click();
+  await expect(network.locator('[data-network-node="tree-1"]')).toContainText('树会话 1');
+  await network.locator('[data-network-node="tree-3"] .network-node').click({ button: 'right' });
   await page.getByRole('menuitem', { name: '在主工作面打开' }).click();
   await expect(page.getByText('正文 tree-3', { exact: true })).toBeVisible();
-  await expect(tree).toHaveCount(0);
+  await expect(network).toHaveCount(0);
   await page.locator('.workspace-aside .conversation-title-button').click();
   const asideTitleMenu = page.locator('.conversation-title-menu:visible');
   await expect(asideTitleMenu.getByRole('menuitem', { name: '复制会话 ID' })).toBeVisible();
@@ -903,35 +963,36 @@ test('live descendant tree uses Workspace Watch and routes nodes to Aside or Mai
   expect(legacyTreeReads()).toBe(0);
 });
 
-test('Mobile session title opens its actions without overlapping the session tree', async ({
+test('Mobile session title opens its actions without overlapping the collaboration network', async ({
   page
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await prepareDescendantTree(page);
+  await prepareNetwork(page);
   const header = page.locator('.conversation-header');
   const title = header.locator('.conversation-title-button');
-  const tree = header.getByRole('button', { name: '查看会话树' });
+  const entry = header.getByRole('button', { name: '查看协作网络' });
   const tools = header.locator('.conversation-header-tools');
   await expect(tools.getByRole('button')).toHaveCount(3);
   await expect(tools.locator('[data-mar-icon]')).toHaveCount(3);
   const icons = await tools
     .locator('[data-mar-icon]')
     .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-mar-icon')));
-  expect(icons).toEqual(['session-list', 'session-tree', 'panel-right']);
-  const [titleBounds, treeBounds, listBounds, asideBounds, headerBounds] = await Promise.all([
+  expect(icons).toEqual(['queue', 'collaboration-network', 'panel-right']);
+  const [titleBounds, networkBounds, listBounds, asideBounds, headerBounds] = await Promise.all([
     title.boundingBox(),
-    tree.boundingBox(),
+    entry.boundingBox(),
     tools.getByRole('button', { name: '打开会话列表' }).boundingBox(),
     tools.getByRole('button', { name: '打开辅助工作面' }).boundingBox(),
     header.boundingBox()
   ]);
   const titleGap = listBounds!.x - (titleBounds!.x + titleBounds!.width);
-  const treeGap = treeBounds!.x - (listBounds!.x + listBounds!.width);
-  const toolsGap = asideBounds!.x - (treeBounds!.x + treeBounds!.width);
+  const networkGap = networkBounds!.x - (listBounds!.x + listBounds!.width);
+  const toolsGap = asideBounds!.x - (networkBounds!.x + networkBounds!.width);
   const rightInset = headerBounds!.x + headerBounds!.width - (asideBounds!.x + asideBounds!.width);
-  expect(treeGap).toBeGreaterThan(0);
-  expect(treeGap).toBeCloseTo(toolsGap, 1);
-  expect(titleGap).toBeGreaterThan(treeGap);
+  // Compact header tools have adjacent, non-overlapping touch targets.
+  expect(networkGap).toBe(0);
+  expect(networkGap).toBeCloseTo(toolsGap, 1);
+  expect(titleGap).toBeGreaterThan(networkGap);
   expect(rightInset).toBeCloseTo(titleBounds!.x - headerBounds!.x, 1);
   const scroll = page.locator(
     '.conversation-header + .conversation-scroll-region .conversation-scroll'
@@ -950,20 +1011,22 @@ test('Mobile session title opens its actions without overlapping the session tre
   await title.click();
   const titleMenu = page.locator('.conversation-title-menu');
   const actions = titleMenu.getByRole('menuitem');
-  await expect(actions).toHaveText(['分享对话', '重命名', '查看会话树', '复制会话 ID']);
-  await expect(tree).toBeVisible();
+  await expect(actions).toHaveText(['分享对话', '重命名', '查看协作网络', '复制会话 ID']);
+  await expect(entry).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath('conversation-title-menu-mobile.png'),
     animations: 'disabled'
   });
-  await titleMenu.getByRole('menuitem', { name: '查看会话树' }).click();
-  const treePopup = page.locator('.session-tree-popup');
-  await expect(treePopup).toBeVisible();
+  await titleMenu.getByRole('menuitem', { name: '查看协作网络' }).click();
+  const networkPopup = networkDialog(page);
+  await expect(networkPopup).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(networkPopup).toHaveCount(0);
   await title.click();
   await expect(titleMenu).toBeVisible();
-  await expect(treePopup).toHaveCount(0);
-  await titleMenu.getByRole('menuitem', { name: '查看会话树' }).click();
-  await expect(treePopup).toBeVisible();
+  await expect(networkPopup).toHaveCount(0);
+  await titleMenu.getByRole('menuitem', { name: '查看协作网络' }).click();
+  await expect(networkPopup).toBeVisible();
   await page.keyboard.press('Escape');
   await header.getByRole('button', { name: '打开会话列表' }).click();
   const listRow = page.locator('[data-session-id="tree-1"]');
@@ -976,7 +1039,7 @@ test('Mobile session title opens its actions without overlapping the session tre
     '置顶',
     '分享对话',
     '重命名',
-    '查看会话树',
+    '查看协作网络',
     '复制会话 ID',
     '删除'
   ]);
@@ -1017,9 +1080,7 @@ test('sidebar opens the current Main in Aside and keeps its title during Main se
   });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await prepareDescendantTree(page, undefined, true, () =>
-    navigationHeld ? navigationBarrier : Promise.resolve()
-  );
+  await prepareNetwork(page, true, () => (navigationHeld ? navigationBarrier : Promise.resolve()));
   const main = page.locator('.workspace-grid > .conversation-panel');
   const aside = page.locator('.workspace-aside');
   const sidebar = page.locator('.conversation-sidebar');
@@ -1087,7 +1148,7 @@ test('sent image attachments in Aside use the shared preview dialog and their ow
   const attachments = serializeComposerTag('mar_attachments', {
     files: [{ name, mime: 'image/png', path }]
   });
-  await prepareDescendantTree(page, undefined, true, undefined, { userAttachments: attachments });
+  await prepareNetwork(page, true, undefined, { userAttachments: attachments });
   let expired = false;
   let reads = 0;
   await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
@@ -1133,7 +1194,7 @@ test('sent image attachments in Aside use the shared preview dialog and their ow
   expect(reads).toBe(3);
 });
 
-test('same session stays independent in Main and Aside without a title flash during tree navigation', async ({
+test('same session stays independent in Main and Aside without a title flash during network navigation', async ({
   page
 }) => {
   test.setTimeout(90_000);
@@ -1141,7 +1202,7 @@ test('same session stays independent in Main and Aside without a title flash dur
   let release: (() => void) | undefined;
   let entered: (() => void) | undefined;
   let pending: Promise<void> | undefined;
-  await prepareDescendantTree(page, undefined, true, async () => {
+  await prepareNetwork(page, true, async () => {
     const gate = pending;
     if (gate !== undefined) {
       pending = undefined;
@@ -1162,9 +1223,8 @@ test('same session stays independent in Main and Aside without a title flash dur
   });
   const main = page.locator('.conversation-panel').filter({ hasText: '正文 tree-1' });
   await main.getByRole('textbox', { name: '输入消息' }).fill('main pane draft');
-  await main.getByRole('button', { name: '查看会话树' }).click();
-  const tree = page.locator('.session-tree-popup');
-  await tree.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+  await main.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   const aside = page.locator('.workspace-aside');
   await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
   const tab = aside.getByRole('tab', { name: '树会话 2', exact: true });
@@ -1191,18 +1251,11 @@ test('same session stays independent in Main and Aside without a title flash dur
   pending = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await main.getByRole('button', { name: '查看会话树' }).click();
+  await main.getByRole('button', { name: '查看协作网络' }).click();
   await requested;
   await expect(tab).toBeVisible();
   release!();
-  const sessionRow = tree.locator('.session-tree-row').filter({
-    has: page.getByRole('button', { name: '树会话 2, 空闲', exact: true })
-  });
-  const rowButton = sessionRow.getByRole('button', { name: '树会话 2, 空闲', exact: true });
-  await expect(rowButton).toBeVisible();
-  await rowButton.hover();
-  await sessionRow.getByRole('button', { name: '会话操作' }).click();
-  await page.getByRole('menuitem', { name: '在主工作面打开' }).click();
+  await chooseNetworkSession(page, 'tree-2', 'main');
   await expect(page.locator('.conversation-panel').filter({ hasText: '正文 tree-2' })).toHaveCount(
     2
   );
@@ -1259,20 +1312,20 @@ test('same session stays independent in Main and Aside without a title flash dur
     }
   });
   await expect(mainSame.getByText('Main remains live', { exact: true })).toBeVisible();
-  await mainSame.getByRole('button', { name: '查看会话树' }).click();
-  await tree.getByRole('button', { name: /树会话 3,/ }).click();
+  await mainSame.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page, 'tree-3');
   await expect(aside.getByText('正文 tree-3', { exact: true })).toBeVisible();
   await expect(aside.getByRole('textbox', { name: '输入消息' })).toHaveValue('aside pane draft');
   await expect(draft).toHaveValue('main pane draft');
-  await aside.getByRole('button', { name: '查看会话树' }).click();
-  await tree.getByRole('button', { name: '树会话 2, 空闲', exact: true }).click();
+  await aside.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   await expect(aside.getByRole('textbox', { name: '输入消息' })).toHaveValue('aside pane draft');
 });
 
 test('samples mobile Aside open and close with a long mounted conversation', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 844 });
-  await prepareDescendantTree(page);
+  await prepareNetwork(page);
   const session = { id: 'tree-2', workspaceId: 'workspace-1' };
   const text = Array.from(
     { length: 120 },
@@ -1283,11 +1336,8 @@ test('samples mobile Aside open and close with a long mounted conversation', asy
       ? json(route, { released: true })
       : fulfillMockSessionWatch(page, route, session, sessionWatchSnapshot(session, text))
   );
-  await page.getByRole('button', { name: '查看会话树' }).click();
-  await page
-    .locator('.session-tree-popup')
-    .getByRole('button', { name: '树会话 2, 空闲', exact: true })
-    .click();
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   await expect(
     page.locator('.workspace-aside').getByText(/Long conversation paragraph 119/)
   ).toBeVisible();
@@ -1329,105 +1379,14 @@ test('samples mobile Aside open and close with a long mounted conversation', asy
   });
 });
 
-for (const width of [390, 1280]) {
-  for (const [shape, parents] of [
-    ['siblings', [1, 1, 1, 1]],
-    ['nested-last-leaf', [1, 2, 3, 2, 1, 6, 1]],
-    ['nested-last-parent', [1, 2, 2, 1, 5]],
-    ['single', [1]]
-  ] as const) {
-    test(`descendant tree connectors stay continuous (${shape}, ${width}px)`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await prepareDescendantTree(page, parents);
-      await page.getByRole('button', { name: '查看会话树' }).click();
-      const tree = page.locator('.session-tree-popup');
-      await expect(tree.locator('.session-tree-row')).toHaveCount(parents.length);
-      const { nodes, segments } = await tree.evaluate((element) => {
-        const segments: Array<{ x: number; start: number; end: number }> = [];
-        const nodes = Array.from(element.querySelectorAll('.session-tree-row')).map((row) => {
-          const marker = row.querySelector('.session-tree-marker')!.getBoundingClientRect();
-          for (const stem of row.querySelectorAll(
-            '.session-tree-origin-stem, .session-tree-child-stem'
-          )) {
-            const bounds = stem.getBoundingClientRect();
-            segments.push({ x: bounds.left, start: bounds.top, end: bounds.bottom });
-          }
-          for (const branch of row.querySelectorAll('.session-tree-branch')) {
-            const bounds = branch.getBoundingClientRect();
-            if (Number.parseFloat(getComputedStyle(branch).borderInlineStartWidth) > 0)
-              segments.push({ x: bounds.left, start: bounds.top, end: bounds.bottom });
-            else if (branch.classList.contains('is-leaf')) {
-              const corner = getComputedStyle(branch, '::before');
-              segments.push({
-                x: bounds.left,
-                start: bounds.top,
-                end:
-                  bounds.top +
-                  Number.parseFloat(corner.height) +
-                  Number.parseFloat(corner.borderBottomWidth)
-              });
-            }
-          }
-          return {
-            title: row.querySelector('.session-tree-title')!.textContent!.trim(),
-            x: marker.left + marker.width / 2,
-            y: marker.top + marker.height / 2
-          };
-        });
-        return { nodes, segments };
-      });
-      const points = new Map(nodes.map((node) => [node.title, node]));
-      const connections: Array<{ x: number; start: number; end: number }> = [];
-      let previousRoot: (typeof nodes)[number] | undefined;
-      for (const [offset, parent] of parents.entries()) {
-        const child = points.get(`树会话 ${offset + 2}`)!;
-        const source = parent === 1 ? previousRoot : points.get(`树会话 ${parent}`);
-        if (source) connections.push({ x: source.x, start: source.y, end: child.y });
-        if (parent === 1) previousRoot = child;
-      }
-      for (const connection of connections) {
-        const column = segments
-          .filter((segment) => Math.abs(segment.x - connection.x) <= 1)
-          .sort((a, b) => a.start - b.start);
-        let covered = connection.start;
-        for (const segment of column) {
-          if (segment.end < covered || segment.start > connection.end) continue;
-          expect(segment.start, `${shape}: disconnected tree spine`).toBeLessThanOrEqual(
-            covered + 1
-          );
-          covered = Math.max(covered, segment.end);
-        }
-        expect(covered).toBeGreaterThanOrEqual(connection.end - 1);
-      }
-      for (const segment of segments) {
-        const column = connections.filter((connection) => Math.abs(connection.x - segment.x) <= 1);
-        expect(column.length, `${shape}: unexpected dangling connector`).toBeGreaterThan(0);
-        expect(segment.start).toBeGreaterThanOrEqual(
-          Math.min(...column.map((connection) => connection.start)) - 1
-        );
-        expect(segment.end).toBeLessThanOrEqual(
-          Math.max(...column.map((connection) => connection.end)) + 1
-        );
-      }
-      await tree.screenshot({
-        path: test.info().outputPath(`tree-lines-${shape}-${width}.png`),
-        animations: 'disabled'
-      });
-    });
-  }
-}
-
 test('Aside animates mobile visibility and desktop widths without remounting or delaying drag', async ({
   page
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 2400, height: 900 });
-  await prepareDescendantTree(page);
-  await page.getByRole('button', { name: '查看会话树' }).click();
-  await page
-    .locator('.session-tree-popup')
-    .getByRole('button', { name: '树会话 2, 空闲', exact: true })
-    .click();
+  await prepareNetwork(page);
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
   const aside = page.locator('.workspace-aside');
   const grid = page.locator('.workspace-grid');
   await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
@@ -1518,13 +1477,10 @@ for (const width of [390, 1600]) {
         }
       });
     });
-    await prepareDescendantTree(page);
+    await prepareNetwork(page);
     const main = page.locator('.workspace-grid > .conversation-panel');
-    await main.getByRole('button', { name: '查看会话树' }).click();
-    await page
-      .locator('.session-tree-popup')
-      .getByRole('button', { name: '树会话 2, 空闲', exact: true })
-      .click();
+    await main.getByRole('button', { name: '查看协作网络' }).click();
+    await chooseNetworkSession(page);
     const aside = page.locator('.workspace-aside');
     await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
     await aside.locator('.conversation-header').evaluate((element) => {
@@ -1614,13 +1570,11 @@ test('mobile More restores an Aside session without file or terminal capabilitie
   });
   const page = await context.newPage();
   try {
-    await prepareDescendantTree(page, undefined, false);
+    await prepareNetwork(page, false);
     const main = page.locator('.workspace-grid > .conversation-panel');
-    await main.getByRole('button', { name: '查看会话树' }).tap();
-    await page
-      .locator('.session-tree-popup')
-      .getByRole('button', { name: '树会话 2, 空闲', exact: true })
-      .tap();
+    await main.getByRole('button', { name: '查看协作网络' }).tap();
+    await networkDialog(page).locator('[data-network-node="tree-2"] .network-node-more').tap();
+    await page.getByRole('menuitem', { name: '在侧栏打开' }).tap();
     const aside = page.locator('.workspace-aside');
     await expect(aside.getByRole('tab')).toHaveCount(1);
     await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
@@ -1634,7 +1588,7 @@ test('mobile More restores an Aside session without file or terminal capabilitie
   }
 });
 
-test('mobile descendant tree fits the viewport and Back closes only the tree', async ({
+test('mobile collaboration network fits the viewport and Back closes only the dialog', async ({
   browser
 }) => {
   test.setTimeout(90_000);
@@ -1644,49 +1598,30 @@ test('mobile descendant tree fits the viewport and Back closes only the tree', a
   });
   try {
     const page = await context.newPage();
-    const { queries } = await prepareDescendantTree(page);
+    const { queries } = await prepareNetwork(page);
     await page.setViewportSize({ width: 390, height: 844 });
     const main = page.locator('.conversation-panel').filter({ hasText: '正文 tree-1' });
-    const button = main.getByRole('button', { name: '查看会话树' });
+    const button = main.getByRole('button', { name: '查看协作网络' });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await button.tap();
-    const tree = page.locator('.session-tree-popup');
-    await expect(tree.locator('.session-tree-list .session-tree-title')).toHaveText([
-      '树会话 2',
-      '树会话 3'
-    ]);
-    const box = await page.locator('.session-tree-popover:visible').boundingBox();
+    const network = networkDialog(page);
+    await expect(network.locator('.network-node')).toHaveCount(3);
+    const box = await network.locator('.mar-ui-dialog').boundingBox();
     expect(box).not.toBeNull();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-    await tree.locator('.session-tree-row').first().getByRole('button', { name: '会话操作' }).tap();
+    await network.locator('[data-network-node="tree-2"] .network-node-more').tap();
     await expect(page.getByRole('menuitem', { name: '在主工作面打开' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menuitem', { name: '在主工作面打开' })).toBeHidden();
-    await expect(tree).toBeVisible();
+    await expect(network).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(tree).toHaveCount(0);
+    await expect(network).toHaveCount(0);
     await button.tap();
-    await expect(tree).toBeVisible();
+    await expect(network).toBeVisible();
     await expect.poll(() => queries.at(-1)?.treeAnchor).toBe('tree-1');
-    const popover = page.locator('.session-tree-popover');
-    await expect(popover).toHaveCSS('opacity', '1');
-    await popover.evaluate((element) => {
-      element.addEventListener('animationstart', (event) => {
-        if (
-          event instanceof AnimationEvent &&
-          event.animationName.startsWith('mar-popover-out') &&
-          element.hasAttribute('data-closing')
-        ) {
-          document.documentElement.dataset.treeLeave = String(
-            element.querySelector('.session-tree-popup')?.hasAttribute('inert')
-          );
-        }
-      });
-    });
     await page.goBack();
-    await expect(page.locator('html')).toHaveAttribute('data-tree-leave', 'true');
-    await expect(tree).toHaveCount(0);
+    await expect(network).toHaveCount(0);
     await expect(button).toHaveAttribute('aria-expanded', 'false');
     await expect(main.getByText('正文 tree-1', { exact: true })).toBeVisible();
     await expect.poll(() => queries.at(-1)?.treeAnchor).toBeUndefined();
@@ -1705,7 +1640,7 @@ test('mobile Aside preserves reading position after Back and repositions a remou
   });
   try {
     const page = await context.newPage();
-    await prepareDescendantTree(page);
+    await prepareNetwork(page);
     await page.route(/\/api\/agent-sessions\/tree-2\/watch(?:\?.*)?$/, (route) => {
       if (route.request().method() === 'DELETE') return json(route, { released: true });
       const session = {
@@ -1728,12 +1663,9 @@ test('mobile Aside preserves reading position after Back and repositions a remou
     await page
       .locator('.conversation-panel')
       .filter({ hasText: '正文 tree-1' })
-      .getByRole('button', { name: '查看会话树' })
+      .getByRole('button', { name: '查看协作网络' })
       .click();
-    await page
-      .locator('.session-tree-popup')
-      .getByRole('button', { name: '树会话 2, 空闲', exact: true })
-      .click();
+    await chooseNetworkSession(page);
     const aside = page.locator('.workspace-aside');
     await expect(aside.getByText(/Reading paragraph 79/)).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1771,7 +1703,7 @@ test('mobile Aside preserves reading position after Back and repositions a remou
     });
     expect(afterText).toBe(before.text);
     await aside.getByRole('tab', { name: '文件', exact: true }).tap();
-    await aside.getByRole('tab', { name: 'tree-2', exact: true }).tap();
+    await aside.getByRole('tab', { name: '树会话 2', exact: true }).tap();
     await expect
       .poll(() =>
         scroll.evaluate(
