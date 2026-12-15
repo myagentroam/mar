@@ -1315,6 +1315,59 @@ describe('restricted Code Mode engine', () => {
     ).toEqual(['[15,4,false,"not source"]']);
   });
 
+  it('drops nested closures on suspension without detaching live aliases', async () => {
+    const first = await executeFull(`
+      const localOnly = 1;
+      const makeProbe = () => () => typeof localOnly;
+      state.job = { rows: [{}] };
+      const job = state.job, row = job.rows[0];
+      job.probe = makeProbe();
+      row.probe = makeProbe();
+      await cell.sleep(1);
+      observe.text([job === state.job, row === state.job.rows[0], job.probe(), row.probe()]);
+      const stable = job.probe;
+      row.probe = makeProbe();
+      await cell.sleep(1);
+      observe.text([stable === job.probe, row.probe()]);
+    `);
+    expect(first.output).toEqual(['[true,true,"undefined","undefined"]', '[true,"undefined"]']);
+    const state = applyCodeModeStateMutations([], first.stateMutations);
+    expect(
+      await execute('observe.text([state.job.probe(), state.job.rows[0].probe()]);', { state })
+    ).toEqual(['["undefined","undefined"]']);
+  });
+
+  it('restores only new function slots without rewriting unrelated state properties', async () => {
+    expect(
+      await execute(`
+      const localOnly = 1;
+      state.job = { config: { value: 1 }, rows: [] };
+      const job = state.job;
+      Object.freeze(job.config);
+      job.rows[2] = () => typeof localOnly;
+      await cell.sleep(1);
+      observe.text([job.rows[2](), 0 in job.rows, job.config.value]);
+    `)
+    ).toEqual(['["undefined",false,1]']);
+  });
+
+  it('keeps the previous checkpoint when a later nested function cannot be restored', async () => {
+    const saved = vi.fn();
+    await expect(
+      execute(
+        `state.job = { step: 1 };
+         state.job.step++;
+         state.job.probe = () => 1;
+         state.job.invalid = Math.max;
+         await cell.sleep(1);`,
+        { onFailureState: saved }
+      )
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
+    expect(saved.mock.calls[0]?.[0].stateMutations).toEqual([
+      { operation: 'set', key: 'job', value: { step: 1 } }
+    ]);
+  });
+
   it('rejects a malformed nested function before it can run in the caller', async () => {
     expect(
       await execute(`try{state.work;}catch(e){observe.text(e.code)}`, {
