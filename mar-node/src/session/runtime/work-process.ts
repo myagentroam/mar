@@ -24,12 +24,13 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** A send can open a Turn. Unmarked legacy openers may be the original Session task. */
+/** A send that opens a Turn is its visible task, not an in-progress collaboration. */
 function collaborationOrigin(
   item: NodeConversationItem,
   userItemId: NodeConversationTurn['userItemId']
 ) {
-  if (item.kind !== 'user_message' || item.permissionStop !== undefined) return undefined;
+  if (item.kind !== 'user_message' || item.id === userItemId || item.permissionStop !== undefined)
+    return undefined;
   const payload = record(item.payload);
   if (payload.source === 'SCHEDULED' || typeof payload.text !== 'string') return undefined;
   const parts = parseComposerTags(payload.text);
@@ -37,7 +38,6 @@ function collaborationOrigin(
   if (
     !origin?.payload.sessionId ||
     origin.payload.sessionId === item.sessionId ||
-    (item.id === userItemId && !origin.payload.sendId) ||
     parts.some(({ kind }) =>
       [
         'mar_channel',

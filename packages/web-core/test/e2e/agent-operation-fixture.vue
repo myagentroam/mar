@@ -61,6 +61,7 @@ const turns = ref<ConversationTurn[]>([
                 text: `Review the implementation.\n${serializeComposerTag('mar_session_origin', {
                   sessionId: 'parent',
                   name: 'Planning session',
+                  sendId: '4b29241b-adef-4334-a27f-57d3fb1bf48e',
                   relation: 'parent'
                 })}`
               }
