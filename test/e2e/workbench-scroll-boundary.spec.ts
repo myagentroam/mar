@@ -10,6 +10,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 // @test-covers packages/web-core/src/styles.css
+// @test-covers packages/web-core/src/view/LoginPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
 // @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
@@ -407,6 +408,61 @@ test('Desktop Files scrolls independently without moving the workbench frame', a
   expect((await header.boundingBox())!.y).toBe(headerTop);
   expect((await workbench.boundingBox())!.y).toBe(panelTop);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('login uses the autofilled username when only the password is edited', async ({ page }) => {
+  await mockConsoleApi(page, 'MANAGED', [], []);
+  await page.goto(`${fixture.url}new-session-group.html`);
+  const username = page.locator('input[autocomplete="username"]');
+  const password = page.locator('input[autocomplete="current-password"]');
+  // No username input event or prior submit to synchronize the form model.
+  await username.evaluate((input: HTMLInputElement) => {
+    input.value = 'admin';
+  });
+  await password.fill('updated');
+  const login = page.waitForRequest('**/api/auth/login');
+  await password.press('Enter');
+  const body = (await login).postDataJSON();
+  expect(body.username).toBe('admin');
+  expect(body.password === 'updated').toBe(true);
+  await expect(username).toBeHidden();
+});
+
+test('login prefers autofill over stale input and clears only the password on failure', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', [], []);
+  await page.route(
+    '**/api/auth/login',
+    (route) => json(route, { code: 'INVALID_CREDENTIALS' }, 401),
+    { times: 1 }
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  const username = page.locator('input[autocomplete="username"]');
+  const password = page.locator('input[autocomplete="current-password"]');
+  // Simulate a password manager filling fields without input events.
+  await username.fill('previous-user');
+  await username.evaluate((input: HTMLInputElement) => {
+    input.value = 'admin';
+  });
+  await password.evaluate((input: HTMLInputElement) => {
+    input.value = 'saved';
+  });
+  const first = page.waitForRequest('**/api/auth/login');
+  await page.locator('.auth-form button[type="submit"]').click();
+  const initial = (await first).postDataJSON();
+  expect(initial.username).toBe('admin');
+  expect(initial.password === 'saved').toBe(true);
+  await expect(page.locator('.auth-form button[type="submit"]')).toBeEnabled();
+  await expect(username).toHaveValue('admin');
+  await expect(password).toHaveValue('');
+  await password.fill(' updated ');
+  const retry = page.waitForRequest('**/api/auth/login');
+  await password.press('Enter');
+  const body = (await retry).postDataJSON();
+  expect(body.username).toBe('admin');
+  expect(body.password === ' updated ').toBe(true);
+  await expect(username).toBeHidden();
 });
 
 test('Desktop login keeps both ends of the form reachable in a short window', async ({ page }) => {
