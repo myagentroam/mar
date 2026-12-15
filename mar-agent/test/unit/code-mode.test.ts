@@ -418,10 +418,13 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('state.n = 2');
     expect(description).toContain('state.add = x => x + state.n');
     expect(description).toContain('state.add(3)');
-    expect(description).toContain('delete state.n');
-    expect(description).toContain('delete state.add');
+    expect(description).toContain('share data and define reusable helper functions across cells');
+    expect(description).not.toContain('Object.keys(state)');
+    expect(description).not.toContain('delete state.');
     expect(description).toContain('Edit nested objects and arrays directly');
-    expect(description).toContain('Functions keep source, not closures');
+    expect(description).toContain(
+      "Stored functions don't capture local variables. Use state for shared data, or this in a regular function called as a method."
+    );
     expect(description).toContain('cell.yield_control(): void');
     expect(description).not.toContain('await cell.yield_control()');
     expect(description).toContain('Tool execution errors reject');
@@ -628,6 +631,15 @@ HDOC_TEXT
         observe.text([state.get('scope')(), await state.get('read')(1)]);
       `)
       ).toBe('["undefined","item1"]');
+      await run(`state.counter = {
+        count: 0,
+        next: function () { return ++this.count; },
+        read: () => state.counter.count
+      };`);
+      expect(await run('observe.text([state.counter.next(), state.counter.read()]);')).toBe(
+        '[1,1]'
+      );
+      expect(await run('observe.text(state.counter.next()); delete state.counter;')).toBe('2');
       await run('state.n = 2; state.add = x => x + state.n;');
       expect(
         await run(`
