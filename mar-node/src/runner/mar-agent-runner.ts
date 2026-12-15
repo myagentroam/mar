@@ -512,12 +512,21 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
     if (session.externalSessionId === null) throw new Error('SESSION_REWIND_UNAVAILABLE');
     const catalog = await openAgentSessionCatalog({ homeDirectory: this.homeDirectory });
     try {
-      const target = boundary?.startsWith(MarAgentRunner.beforeTurnPrefix)
+      const message = boundary?.match(/^(reply|input):([^:]+):([^:]+)$/);
+      const target: Omit<Parameters<AgentSessionCatalog['fork']>[1], 'title'> = message
         ? {
-            boundaryTurnId: boundary.slice(MarAgentRunner.beforeTurnPrefix.length),
-            beforeTurn: true
+            boundaryTurnId: message[2]!,
+            messageBoundary: {
+              kind: message[1] === 'reply' ? 'afterMessage' : 'beforeInput',
+              id: message[3]!
+            }
           }
-        : { boundaryTurnId: boundary };
+        : boundary?.startsWith(MarAgentRunner.beforeTurnPrefix)
+          ? {
+              boundaryTurnId: boundary.slice(MarAgentRunner.beforeTurnPrefix.length),
+              beforeTurn: true
+            }
+          : { boundaryTurnId: boundary };
       return (await catalog.fork(session.externalSessionId, { ...target, title })).id;
     } catch (error) {
       if (error instanceof AgentError) throw new Error(error.code, { cause: error });

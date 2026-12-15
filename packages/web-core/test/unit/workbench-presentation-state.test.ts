@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { conversationRewindTarget } from '../../src/util/conversation-history.js';
 import { computed, ref } from 'vue';
 import {
   createWorkbenchPresentationStateService,
@@ -11,6 +12,7 @@ import { createWorkbenchWorkspaceContext } from '../../src/service/workspace-con
 import type { SessionContextUsage } from '../../src/service/conversation-state-service';
 import { localePreferenceService } from '../../src/service/locale-preference-service';
 import type {
+  ConversationTurn,
   RunnerCommand,
   RunnerProfile,
   Session,
@@ -81,7 +83,7 @@ function controlsFixture(sessionResolved = true) {
     selectedSession,
     sessions: ref([session.value]),
     runs: runService.runs,
-    turns: ref([]),
+    turns: ref<ConversationTurn[]>([]),
     attachments: ref([]),
     draftOpen,
     runnerProfilesLoading: ref(false),
@@ -135,6 +137,7 @@ function controlsFixture(sessionResolved = true) {
   });
   return {
     state,
+    turns: inputs.turns,
     configuration,
     profiles,
     session,
@@ -283,6 +286,44 @@ describe('Workbench mutually exclusive controls', () => {
       control: { level: 'MANAGED', capabilities: ['history.read'] }
     };
     expect(f.state.canUseComposer.value).toBe(false);
+  });
+
+  it('does not treat a finished Segment as a finished Turn after history hydration', () => {
+    const f = controlsFixture();
+    const first: ConversationTurn = {
+      id: 'first',
+      turnId: 'native',
+      sessionId: 'session-1',
+      runId: 'run',
+      status: 'SUCCEEDED',
+      segmentIndex: 0,
+      rewind: { before: null, after: 'native' },
+      items: [
+        {
+          id: 'input',
+          kind: 'user_message',
+          status: 'COMPLETED',
+          payload: { rewindBefore: 'input:native:record' }
+        },
+        {
+          id: 'reply',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: { rewindAfter: 'reply:native:event' }
+        }
+      ]
+    };
+    f.turns.value = [
+      first,
+      { ...first, id: 'next', segmentIndex: 1, status: 'RUNNING', items: [] }
+    ];
+    const targets = () => {
+      const segment = f.state.displayedConversationTurns.value[0]!;
+      return segment.items.map((item) => conversationRewindTarget(segment, item)?.boundary);
+    };
+    expect(targets()).toEqual(['input:native:record', 'reply:native:event']);
+    f.turns.value[1] = { ...f.turns.value[1]!, status: 'SUCCEEDED' };
+    expect(targets()).toEqual([null, 'native']);
   });
 
   it('hides history mutations and locks configuration and compact before an active Run arrives', () => {

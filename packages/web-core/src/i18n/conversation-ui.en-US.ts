@@ -270,6 +270,7 @@ export const conversationUiEnUS = {
       rollbackConversation: 'Roll back this conversation',
       copyMessage3: 'Copy {value0} message',
       copyMessage4: 'Copy message',
+      createSessionBranchAfterMessage: 'Create a session branch after this reply',
       createSessionBranchAfterTurn: 'Create a session branch after this turn',
       orEnterAnotherAnswer: 'Or enter another answer',
       enterAnAnswer: 'Enter an answer',

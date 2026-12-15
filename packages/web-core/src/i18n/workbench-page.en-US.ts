@@ -90,6 +90,8 @@ export const workbenchPageEnUS = {
       unableToCreateARegistrationToken: 'Unable to create a registration key: {value0}',
       createANewSessionBranchBeforeThis:
         'Create a new session branch before this user message and prefill it. The original session and workspace files will not change.',
+      branchThroughMessage:
+        'The new session will include this reply but nothing after it. The original task continues. Workspace files will not be rolled back.',
       createANewSessionBranchThatRetains:
         'Create a new session branch that retains the complete turn containing this agent message. The original session and workspace files will not change.',
       createSessionBranch: 'Create session branch',

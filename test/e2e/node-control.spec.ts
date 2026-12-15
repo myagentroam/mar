@@ -826,6 +826,40 @@ test('Server relays Rewind and Rollback to a persisted MAR Agent history', async
     const liveStore = await openJsonlSessionStore(directory);
     const release = await liveStore.acquireSessionLease(sessionId, {});
     try {
+      for (const eventId of ['earlier', 'later'])
+        await liveStore.append(sessionId, {
+          type: 'message.completed',
+          turnId: 'second',
+          executionId: 'second',
+          payload: {
+            type: 'message.completed',
+            turnId: 'second',
+            executionId: 'second',
+            sessionId,
+            eventId,
+            itemId: eventId,
+            text: eventId,
+            phase: 'commentary',
+            timestamp: new Date().toISOString(),
+            sequence: eventId === 'earlier' ? 1 : 2
+          }
+        });
+      const partial = await post(url(sessionId) + '/rewind', {
+        ...target,
+        position: 'AFTER',
+        boundary: 'reply:second:earlier'
+      });
+      expect(partial.statusCode, partial.body).toBe(201);
+      const replies = (id: string) =>
+        liveStore
+          .read(id)
+          .then((records) =>
+            records
+              .filter((r) => r.type === 'message.completed')
+              .map((r) => (r.payload as { text: string }).text)
+          );
+      expect(await replies(partial.json().session.id)).toEqual(['earlier']);
+      expect(await replies(sessionId)).toEqual(['earlier', 'later']);
       const live = await post(url(sessionId) + '/rewind', {
         ...target,
         position: 'BEFORE',

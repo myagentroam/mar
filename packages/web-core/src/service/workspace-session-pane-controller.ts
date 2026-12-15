@@ -595,13 +595,15 @@ export function createWorkspaceSessionPaneController(
     selectedSession: configuration.selectedSession,
     canRewind: () => presentation.rewindConversationEnabled.value,
     canRollback: () => presentation.rollbackConversationEnabled.value,
-    confirmRewind: async (before) => {
+    confirmRewind: async (position) => {
       try {
         await MarMessageBox.confirm(
           translate(
-            before
+            position === 'before'
               ? 'generated.workbenchPageController.createANewSessionBranchBeforeThis'
-              : 'generated.workbenchPageController.createANewSessionBranchThatRetains'
+              : position === 'afterMessage'
+                ? 'generated.workbenchPageController.branchThroughMessage'
+                : 'generated.workbenchPageController.createANewSessionBranchThatRetains'
           ),
           translate('generated.workbenchPageController.createSessionBranch'),
           {

@@ -162,10 +162,13 @@ export function projectMarAgentHistory(
           : event.type === 'execution.failed'
             ? 'FAILED'
             : 'INTERRUPTED';
-      // A wait may end without installing anything. Like live projection, close
-      // the notice at execution end without changing its installation phase.
+      // A partial branch ends with cancellation and cannot inherit active work.
+      // A normal completion may still receive retained tool results after this event.
       for (const [id, item] of turn.itemsById) {
-        if (item.kind === 'context_compaction' && activeConversationItem(item.status))
+        if (
+          (event.type === 'execution.cancelled' || item.kind === 'context_compaction') &&
+          activeConversationItem(item.status)
+        )
           turn.itemsById.set(id, {
             ...item,
             status: completedStatusForRun(status),

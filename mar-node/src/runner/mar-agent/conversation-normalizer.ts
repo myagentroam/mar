@@ -202,6 +202,7 @@ export class MarAgentConversationNormalizer {
         clientMessageId: entry.clientMessageId ?? null,
         contexts: [],
         delivery: 'ACCEPTED',
+        ...(entry.recordId ? { rewindBefore: 'input:' + entry.turnId + ':' + entry.recordId } : {}),
         recordId: entry.recordId
       }
     };
@@ -263,6 +264,12 @@ export class MarAgentConversationNormalizer {
       const itemId = this.messageItemId(event.itemId);
       const payload = {
         text: event.type === 'message.completed' ? event.text : '',
+        ...(event.type === 'message.completed' &&
+        event.turnId &&
+        event.eventId &&
+        options.nodeExecutionId
+          ? { rewindAfter: 'reply:' + event.turnId + ':' + event.eventId }
+          : {}),
         format: 'markdown' as const,
         model: typeof modelName === 'string' ? modelName : null,
         phase: event.phase

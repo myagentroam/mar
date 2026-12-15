@@ -3188,6 +3188,7 @@ for (const outcome of [
   'success',
   'running',
   'running-draft',
+  'running-reply',
   'running-mobile',
   'navigation-failure'
 ] as const) {
@@ -3195,6 +3196,7 @@ for (const outcome of [
     page
   }) => {
     const running = outcome.startsWith('running');
+    const reply = outcome === 'running-reply';
     if (running) await page.setViewportSize({ width: 1600, height: 850 });
     await mockConsoleApi(
       page,
@@ -3276,8 +3278,8 @@ for (const outcome of [
           turnId: 'native-turn',
           index: 0,
           runId: null,
-          status: running && session === source ? 'RUNNING' : 'SUCCEEDED',
-          ...(running && session === source
+          status: running && !reply && session === source ? 'RUNNING' : 'SUCCEEDED',
+          ...(running && !reply && session === source
             ? {}
             : { rewind: { before: null, after: 'native-turn' } }),
           items: [
@@ -3290,9 +3292,46 @@ for (const outcome of [
                 ...(running && session === source ? { rewindBefore: 'before:native-turn' } : {}),
                 text: session.id === source.id ? 'Original user text' : 'Branch history'
               }
-            }
+            },
+            ...(reply && session === source
+              ? [
+                  {
+                    sessionId: session.id,
+                    id: 'done',
+                    kind: 'assistant_message',
+                    status: 'COMPLETED',
+                    payload: {
+                      text: 'Finished step',
+                      format: 'markdown',
+                      phase: 'commentary',
+                      rewindAfter: 'reply:native-turn:one'
+                    }
+                  }
+                ]
+              : [])
           ]
-        }
+        },
+        ...(reply && session === source
+          ? [
+              {
+                sessionId: session.id,
+                id: session.id + ':segment:1',
+                turnId: 'native-turn',
+                index: 1,
+                runId: null,
+                status: 'RUNNING',
+                items: [
+                  {
+                    sessionId: session.id,
+                    id: 'pending',
+                    kind: 'assistant_message',
+                    status: 'IN_PROGRESS',
+                    payload: { text: 'Still writing', format: 'markdown' }
+                  }
+                ]
+              }
+            ]
+          : [])
       ]);
       return fulfillMockSessionWatch(page, route, session, { ...payload, session });
     });
@@ -3331,11 +3370,21 @@ for (const outcome of [
         });
       });
     }
-    await page
-      .locator('.conversation-item.user_message', { hasText: 'Original user text' })
-      .first()
-      .getByRole('button', { name: '从此消息之前创建会话分支' })
-      .click();
+    if (reply) {
+      const action = '从此回复之后创建会话分支';
+      await expect(page.getByText('Still writing', { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: action })).toHaveCount(1);
+      await page
+        .locator('.conversation-item.assistant_message', { hasText: 'Finished step' })
+        .getByRole('button', { name: action })
+        .click();
+      await expect(page.locator('.mar-message-box')).toContainText('不包含之后的内容');
+    } else
+      await page
+        .locator('.conversation-item.user_message', { hasText: 'Original user text' })
+        .first()
+        .getByRole('button', { name: '从此消息之前创建会话分支' })
+        .click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation.locator('[data-mar-icon="warning"]')).toBeVisible();
     await expect(
@@ -3363,11 +3412,11 @@ for (const outcome of [
         page.locator('.conversation-item.user_message', { hasText: 'Branch history' })
       ).toBeVisible();
       const target =
-        outcome === 'running'
+        outcome === 'running' || reply
           ? page.locator('.workspace-aside').getByRole('textbox', { name: '输入消息' })
           : composer;
-      await expect(target).toHaveValue('Original user text');
-      await expect(target).toBeFocused();
+      await expect(target).toHaveValue(reply ? '' : 'Original user text');
+      if (!reply) await expect(target).toBeFocused();
       if (outcome === 'running')
         await expect(
           page
@@ -3391,8 +3440,8 @@ for (const outcome of [
     expect(body).toEqual({
       nodeId: 'node-1',
       turnId: 'native-turn',
-      position: 'BEFORE',
-      boundary: running ? 'before:native-turn' : null
+      position: reply ? 'AFTER' : 'BEFORE',
+      boundary: reply ? 'reply:native-turn:one' : running ? 'before:native-turn' : null
     });
   });
 }

@@ -203,6 +203,8 @@ export interface ConversationItem {
 
 export interface ConversationTurn {
   readonly id: string;
+  /** Display-only status of the owning Turn, including its last hidden Segment. */
+  readonly ownerTurnStatus?: string;
   /** Original protocol Turn ID when this Web projection represents one Segment. */
   readonly turnId?: string;
   readonly segmentIndex?: number;

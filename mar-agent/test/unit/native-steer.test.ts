@@ -288,6 +288,39 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
         });
         expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('still working');
         expect(f.aborted()).toBe(0);
+        const message = (await f.catalog.history(f.session.id)).entries.find(
+          (entry) => entry.kind === 'event' && entry.event.type === 'message.completed'
+        );
+        if (message?.kind !== 'event') throw new Error('Missing commentary');
+        const steer = await f.session.steer({
+          expectedExecutionId: source.executionId,
+          prompt: 'later guidance',
+          clientMessageId: 'later'
+        });
+        if (steer.status !== 'accepted' || !steer.entry.recordId) throw new Error('Missing input');
+        await expect(
+          f.catalog.fork(f.session.id, {
+            boundaryTurnId: source.turnId!,
+            title: 'Invalid',
+            messageBoundary: { kind: 'afterMessage', id: steer.entry.recordId }
+          })
+        ).rejects.toMatchObject({ code: 'MAR_AGENT_REWIND_TARGET_INVALID' });
+        for (const point of [
+          { kind: 'afterMessage', id: message.event.eventId },
+          { kind: 'beforeInput', id: steer.entry.recordId }
+        ] as const) {
+          const copy = await f.catalog.fork(f.session.id, {
+            boundaryTurnId: source.turnId!,
+            title: 'Partial',
+            messageBoundary: point
+          });
+          const discussion = await f.agent.openSession(copy.id);
+          expect((await discussion.run({ prompt: 'discuss' }).result()).status).toBe('completed');
+          const contents = f.requests.at(-1)!.messages.map((m) => m.content);
+          expect(contents).toContain('Work completed before guidance');
+          expect(contents).not.toContain('later guidance');
+        }
+        expect(f.aborted()).toBe(0);
       } finally {
         f.release();
       }

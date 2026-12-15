@@ -2310,6 +2310,7 @@ const assistantMessageItemSchema = conversationItemBaseSchema.extend({
     text: z.string(),
     format: z.literal('markdown'),
     model: z.string().max(128).nullable(),
+    rewindAfter: z.string().min(1).max(256).optional(),
     phase: z.enum(['commentary', 'final_answer']).optional()
   })
 });

@@ -243,19 +243,23 @@ export function latestConversationVisibleAt(turns: readonly ConversationTurn[]):
   return Math.max(0, ...turns.map((turn) => Math.max(turn.startedAt ?? 0, turn.completedAt ?? 0)));
 }
 
-/** A committed live input may have a before-only anchor, never an after or rollback target. */
-export function conversationRewindBoundary(
+/** A live message anchor is never a whole-turn or rollback boundary. */
+export function conversationRewindTarget(
   turn: ConversationTurn,
   item: ConversationTurn['items'][number]
-): string | null | undefined {
+): { boundary: string | null; position: 'before' | 'afterMessage' | 'afterTurn' } | undefined {
   if (item.status !== 'COMPLETED') return undefined;
+  const payload = conversationPayload(item.payload);
+  const complete = isTerminalRunStatus(turn.ownerTurnStatus ?? turn.status);
   if (item.kind === 'user_message') {
-    if (turn.rewind) return turn.rewind.before;
-    const before = conversationPayload(item.payload)?.rewindBefore;
-    return typeof before === 'string' ? before : undefined;
+    if (typeof payload?.rewindBefore === 'string' && (!turn.rewind || !complete))
+      return { boundary: payload.rewindBefore, position: 'before' };
+    return turn.rewind ? { boundary: turn.rewind.before, position: 'before' } : undefined;
   }
-  return item.kind === 'assistant_message' && isTerminalRunStatus(turn.status)
-    ? turn.rewind?.after
+  if (item.kind !== 'assistant_message') return undefined;
+  if (complete && turn.rewind) return { boundary: turn.rewind.after, position: 'afterTurn' };
+  return typeof payload?.rewindAfter === 'string'
+    ? { boundary: payload.rewindAfter, position: 'afterMessage' }
     : undefined;
 }
 

@@ -63,7 +63,7 @@ import {
   conversationPayload,
   conversationItemCount,
   conversationRollbackBoundary,
-  conversationRewindBoundary,
+  conversationRewindTarget,
   conversationTurnHasRunId,
   initialConversationRenderItemCount,
   latestConversationItems
@@ -524,6 +524,13 @@ function rollbackTarget(turn: ConversationTurn, item: ConversationItem): boolean
     item.kind === 'user_message' &&
     item.status === 'COMPLETED' &&
     ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(turn.status)
+  );
+}
+function assistantBranchLabel(turn: ConversationTurn, item: ConversationItem) {
+  return translate(
+    conversationRewindTarget(turn, item)?.position === 'afterMessage'
+      ? 'generated.conversationTimeline.createSessionBranchAfterMessage'
+      : 'generated.conversationTimeline.createSessionBranchAfterTurn'
   );
 }
 function turnActive(turn: ConversationTurn): boolean {
@@ -1279,7 +1286,7 @@ function stepDuration(item: ConversationItem): string | undefined {
               :timestamp="messageTimestamp(displayItem.item, turn)"
               :can-rewind="
                 props.rewindEnabled &&
-                conversationRewindBoundary(turn, displayItem.item) !== undefined
+                conversationRewindTarget(turn, displayItem.item) !== undefined
               "
               :can-rollback="
                 props.rollbackEnabled &&
@@ -1329,7 +1336,7 @@ function stepDuration(item: ConversationItem): string | undefined {
               v-if="
                 messageTimestamp(displayItem.item, turn) !== undefined ||
                 conversationItemText(displayItem.item.kind, displayItem.item.payload) ||
-                (props.rewindEnabled && turn.rewind)
+                (props.rewindEnabled && conversationRewindTarget(turn, displayItem.item))
               "
               class="conversation-message-actions"
             >
@@ -1367,17 +1374,14 @@ function stepDuration(item: ConversationItem): string | undefined {
                 <MarIcon name="copy" v-else />
               </button>
               <button
-                v-tooltip="translate('generated.conversationTimeline.createSessionBranchAfterTurn')"
+                v-tooltip="assistantBranchLabel(turn, displayItem.item)"
                 v-if="
                   props.rewindEnabled &&
-                  conversationRewindBoundary(turn, displayItem.item) !== undefined &&
-                  !turnActive(turn)
+                  conversationRewindTarget(turn, displayItem.item) !== undefined
                 "
                 class="conversation-message-action mar-icon-button mar-icon-action"
                 type="button"
-                :aria-label="
-                  translate('generated.conversationTimeline.createSessionBranchAfterTurn')
-                "
+                :aria-label="assistantBranchLabel(turn, displayItem.item)"
                 @click.stop="emit('rewind', turn, displayItem.item)"
               >
                 <MarIcon name="branch" />
