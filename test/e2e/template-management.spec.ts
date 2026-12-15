@@ -173,11 +173,19 @@ test('Template deletion defaults to Cancel and a pending delete prevents competi
     await remove.click();
     await dialog.getByRole('button', { name: 'Delete' }).click();
     await expect.poll(() => writes).toBe(1);
+    await expect(dialog).toHaveAttribute('aria-busy', 'true');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await page.mouse.click(2, 2);
+    await expect(dialog).toBeVisible();
     await expect(remove).toBeDisabled();
     for (const name of ['Edit', 'Publish', 'Disable', 'Archive', 'Grant']) {
       await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
     }
     gate.resolve();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(remove).toBeEnabled();
     expect(writes).toBe(1);
   } finally {

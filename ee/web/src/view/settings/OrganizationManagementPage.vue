@@ -198,6 +198,14 @@ async function removeOrganization(organization: Organization): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: async () => {
+            removing.value = organization.id;
+            try {
+              await props.request(`/api/organizations/${organization.id}`, { method: 'DELETE' });
+            } finally {
+              removing.value = undefined;
+            }
+          },
           confirmButtonType: 'danger',
           confirmButtonText: translate(
             'generated.organizationUserManagementPage.deleteOrganization2'
@@ -207,12 +215,6 @@ async function removeOrganization(organization: Organization): Promise<void> {
       ))
     )
       return;
-    removing.value = organization.id;
-    try {
-      await props.request(`/api/organizations/${organization.id}`, { method: 'DELETE' });
-    } finally {
-      removing.value = undefined;
-    }
     if (isActive()) await load(true);
   } catch (error) {
     if (isActive() && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
@@ -318,7 +320,7 @@ onUnmounted(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="organizationOpen"
       v-model="organizationOpen"
-      :close-locked="saving"
+      :doing="saving"
       :title="
         editingOrganizationId === undefined
           ? translate('generated.organizationUserManagementPage.createOrganization')

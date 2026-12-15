@@ -715,6 +715,63 @@ test('Switching from an empty cached pane does not fade in existing messages', a
   expect(restored).toEqual(Array(8).fill(true));
 });
 
+for (const change of ['growth', 'shrink', 'group-shrink', 'resize-shrink', 'interrupt']) {
+  test(`Late layout near a virtual tail keeps the viewport covered: ${change}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    const last = region.getByText('Live message 499', { exact: true });
+    await expect(last).toBeInViewport();
+    await expect(region.locator('[data-windowed]')).toBeVisible();
+    const samples = await region.evaluate(async (el, change) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      await frame();
+      await frame();
+      // Keep the late image or preview height across virtual eviction.
+      const style = document.createElement('style');
+      const target = change.endsWith('-shrink')
+        ? '[data-entry-key$=":live-497"], [data-entry-key$=":live-498"]'
+        : '[data-entry-key$=":live-498"]';
+      style.textContent = target + ' { height:4000px }';
+      document.head.append(style);
+      if (change === 'interrupt') {
+        await frame();
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+        el.scrollTop -= 120;
+      } else if (change.endsWith('shrink')) {
+        for (let i = 0; i < 6; i++) await frame();
+        if (change === 'resize-shrink') {
+          el.style.width = '70%';
+          for (let i = 0; i < 6; i++) await frame();
+        }
+        style.remove();
+      }
+      const frames = [];
+      for (let i = 0; i < 8; i++) {
+        await frame();
+        const box = el.getBoundingClientRect();
+        const mid = box.top + box.height / 2;
+        const selector = change.endsWith('shrink')
+          ? '[data-window-block]'
+          : '[data-entry-key$=":live-498"]';
+        const covered = [...el.querySelectorAll(selector)].some((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.top <= mid && rect.bottom >= mid;
+        });
+        frames.push([covered, el.scrollHeight - el.scrollTop - el.clientHeight]);
+      }
+      return frames;
+    }, change);
+    expect(samples).toEqual(Array(8).fill([true, change === 'interrupt' ? 120 : 0]));
+    await expect(page.getByTestId('following')).toHaveText(String(change !== 'interrupt'));
+    if (change !== 'interrupt') await expect(last).toBeInViewport();
+    expect(await region.locator('[data-entry-key]').count()).toBeLessThan(80);
+  });
+}
+
 test('Direct long cached switches keep the destination tail visible during progressive mounting', async ({
   page
 }) => {

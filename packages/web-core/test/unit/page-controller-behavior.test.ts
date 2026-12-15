@@ -433,7 +433,9 @@ beforeEach(() => {
   captured.submissionAvailable.length = 0;
   captured.paneConstruction.length = 0;
   captured.waitForReady.mockResolvedValue(true);
-  const location = new URL('https://console.example.test/console');
+  const location = Object.assign(new URL('https://console.example.test/console'), {
+    reload: vi.fn()
+  });
   const storage = { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() };
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', storage);
@@ -902,7 +904,7 @@ describe('Workbench controller composition behavior', () => {
     expect(page.hosted.restoringHostedConversationRoute).toBe(false);
   });
 
-  it('hands the same Node and Workspace to the next account without drafts, attachments or late upload side effects', async () => {
+  it('reloads before handing the same Node and Workspace to the next account without drafts, attachments or late upload side effects', async () => {
     function storage(): Storage {
       const values = new Map<string, string>();
       return {
@@ -974,7 +976,7 @@ describe('Workbench controller composition behavior', () => {
     >;
     const target = { kind: 'workspace' as const, nodeId: node.id, workspaceId: 'shared-workspace' };
     await page.identity.login({ username: 'first', password: 'password' });
-    const firstKey = page.identity.accountKey;
+    expect(window.location.reload).not.toHaveBeenCalled();
     const slot = drafts.forTarget(target);
     slot.input.value = 'Private first-account question';
     slot.persist();
@@ -988,8 +990,8 @@ describe('Workbench controller composition behavior', () => {
     ).not.toBeNull();
     try {
       await page.identity.login({ username: 'second', password: 'password' });
-      expect(page.identity.admin.userId).toBe(2);
-      expect(page.identity.accountKey).not.toBe(firstKey);
+      expect(page.identity.admin.authenticated).toBe(false);
+      expect(window.location.reload).toHaveBeenCalledOnce();
       expect(sendBody.mock.calls[0]?.[0].signal?.aborted).toBe(true);
       expect(pane.attachments.value).toEqual([]);
       expect(owner.preview.value).toBeUndefined();
@@ -1000,7 +1002,7 @@ describe('Workbench controller composition behavior', () => {
       ).toBeNull();
       release();
       await flushComponent();
-      expect(page.identity.admin.userId).toBe(2);
+      expect(page.identity.admin.authenticated).toBe(false);
       expect(paths.some((path) => /\/(cancel|complete)$/.test(path))).toBe(false);
       expect(
         session.getItem('mar.account.v1.2.mar.workbench.draft.node-a.shared-workspace')
@@ -1352,8 +1354,9 @@ describe('Workbench controller composition behavior', () => {
         }
         return new Response(JSON.stringify({ csrfToken: 'fixture', nodes: [], profiles: [] }));
       });
-      vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async () => {
-        if (outcome === 'cancel') throw new Error('cancel');
+      vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+        if (outcome === 'cancel') throw 'cancel';
+        await options!.submit!(new AbortController().signal);
         return 'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>;
       });
       const submitting =

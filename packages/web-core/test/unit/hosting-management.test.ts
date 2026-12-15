@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import { createResourceHostingService } from '../../src/service/resource-hosting-service.js';
 vi.mock('../../src/service/message-box-service.js', () => ({
-  MarMessageBox: { confirm: vi.fn(async () => 'confirm') }
+  MarMessageBox: {
+    confirm: vi.fn(async (_m, _t, options) => {
+      await options.submit();
+      return 'confirm';
+    })
+  }
 }));
 import {
   conversationHostingEnablementAvailability,

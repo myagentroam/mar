@@ -1,11 +1,15 @@
 ---
 title: Account Security and Sign-in Sessions
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Account Security and Sign-in Sessions
 
 Used a shared device or noticed an unfamiliar sign-in? Open **Settings → Account Security** and review the devices, IP addresses, sign-in times, and expiry dates under **Sign-in Sessions**. Revoke sessions for devices you no longer use or recognize. Sign out before leaving a public device. Never share your password or browser cookies.
+
+After you confirm **Sign out**, the console blocks input while it signs you out. Wait for the page to reload and show the sign-in screen before leaving a shared device. If sign-out fails, try again. Revoking the current session also reloads the page.
+
+While a password change is being submitted, you can’t edit the fields or dismiss the dialog. If it fails, check the message and correct the entries before retrying.
 
 ## Before changing your password
 

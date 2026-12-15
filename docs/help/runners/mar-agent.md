@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # 配置和使用 MAR Agent
@@ -166,7 +166,7 @@ Agent 会按需加载技能，通常不必在提示中指定名称。同名时�
 
 Bash 按顺序读取 `~/.bash_profile`、`~/.bash_login`、`~/.profile` 中第一个可读文件。`BASH_ENV` 未设置或为空时还会加载可读的 `~/.bashrc`。PowerShell 默认加载自己的启动配置。
 
-需要跳过启动配置时，可让 Agent 使用 `exec({ command: "…", login: false })`。若命令找不到工具，请先确认该工具在节点服务账号的 `PATH` 中；一次命令里的环境变量更改不会写入节点或后续命令。
+需要跳过启动配置时，可让 Agent 使用 `run_command({ command: "…", login: false })`。若命令找不到工具，请先确认该工具在节点服务账号的 `PATH` 中；一次命令里的环境变量更改不会写入节点或后续命令。
 
 ### 子 Agent 高级控制
 

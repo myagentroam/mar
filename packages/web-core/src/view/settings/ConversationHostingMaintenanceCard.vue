@@ -45,6 +45,7 @@ const loadFailed = ref(false);
 const contextSequence = ref(0);
 let previewRequestSequence = 0;
 let executeRequestSequence = 0;
+let confirmation = new AbortController();
 
 const availability = computed(() =>
   conversationHostingMaintenanceAvailability(
@@ -102,6 +103,8 @@ function clearPreview(): void {
 
 async function loadStorage(): Promise<void> {
   const nodeId = props.nodeId;
+  confirmation.abort();
+  confirmation = new AbortController();
   const sequence = ++contextSequence.value;
   previewRequestSequence += 1;
   executeRequestSequence += 1;
@@ -217,6 +220,15 @@ async function executeCleanup(): Promise<void> {
     inactiveDays: current.inactiveDays,
     sequence
   };
+  const requestSequence = ++executeRequestSequence;
+  let nextResult: ConversationHostingCleanupResult | undefined;
+  const currentRequest = () =>
+    requestSequence === executeRequestSequence &&
+    sameConversationHostingMaintenanceContext(requestContext, {
+      nodeId: props.nodeId,
+      inactiveDays: inactiveDays.value,
+      sequence: contextSequence.value
+    });
   try {
     await MarMessageBox.confirm(
       translate('conversationHostingMaintenance.executeConfirm', {
@@ -226,38 +238,29 @@ async function executeCleanup(): Promise<void> {
       }),
       translate('conversationHostingMaintenance.executeConfirmTitle'),
       {
+        signal: confirmation.signal,
+        submit: async () => {
+          if (!currentRequest() || preview.value !== current || !canExecuteCleanup.value)
+            throw 'cancel';
+          executing.value = true;
+          try {
+            nextResult = await service.execute(requestContext.nodeId, requestContext.inactiveDays);
+          } finally {
+            if (currentRequest()) executing.value = false;
+          }
+        },
+        submitError: (error) =>
+          error instanceof Error
+            ? errorMessage(error)
+            : translate('conversationHostingMaintenance.executeFailed'),
         icon: marIcon('warning'),
         type: 'warning',
         confirmButtonText: translate('conversationHostingMaintenance.execute'),
         cancelButtonText: translate('conversationHostingMaintenance.cancel')
       }
     );
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') return;
-    throw error;
-  }
-  if (
-    preview.value !== current ||
-    !sameConversationHostingMaintenanceContext(requestContext, {
-      nodeId: props.nodeId,
-      inactiveDays: inactiveDays.value,
-      sequence: contextSequence.value
-    })
-  )
-    return;
-  const requestSequence = ++executeRequestSequence;
-  executing.value = true;
-  try {
-    const nextResult = await service.execute(requestContext.nodeId, requestContext.inactiveDays);
-    if (
-      requestSequence !== executeRequestSequence ||
-      !sameConversationHostingMaintenanceContext(requestContext, {
-        nodeId: props.nodeId,
-        inactiveDays: inactiveDays.value,
-        sequence: contextSequence.value
-      })
-    )
-      return;
+    if (!nextResult || !currentRequest()) return;
+    executing.value = true;
     lastResult.value = nextResult;
     clearPreview();
     showMessage(translate('conversationHostingMaintenance.cleanupComplete'), 'success');
@@ -294,22 +297,8 @@ async function executeCleanup(): Promise<void> {
       );
     }
   } catch (error) {
-    if (
-      requestSequence !== executeRequestSequence ||
-      !sameConversationHostingMaintenanceContext(requestContext, {
-        nodeId: props.nodeId,
-        inactiveDays: inactiveDays.value,
-        sequence: contextSequence.value
-      })
-    )
-      return;
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('conversationHostingMaintenance.executeFailed'),
-      'error',
-      error
-    );
+    if (currentRequest() && error !== 'cancel' && error !== 'close')
+      showMessage(errorMessage(error), 'error', error);
   } finally {
     if (requestSequence === executeRequestSequence) executing.value = false;
   }
@@ -349,6 +338,7 @@ watch(inactiveDays, () => {
 });
 onMounted(loadStorage);
 onBeforeUnmount(() => {
+  confirmation.abort();
   contextSequence.value += 1;
   previewRequestSequence += 1;
   executeRequestSequence += 1;

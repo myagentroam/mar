@@ -87,6 +87,98 @@ const answer = {
 };
 
 describe('Code Mode SDK and protocol integration', () => {
+  it('keeps a missing process local to its poll when a cell aborts sibling waits', async () => {
+    const { home, workspace } = await fixture();
+    const command = `${JSON.stringify(process.execPath)} -e "process.stdin.once('data', () => process.exit(0))"`;
+    const missing = 'p_000000000000';
+    const cells = [
+      `const started = await tools.run_command(${JSON.stringify({ command, yieldMs: 0 })});
+       state.pid = started.data.processId;
+       await Promise.all([
+         tools.run_command_wait({processId: state.pid}),
+         tools.run_command_wait({processId: '${missing}'})
+       ]);`,
+      `const processId = state.pid;
+       await tools.run_command_wait({processId, action: 'write', data: 'finish'});
+       const results = await Promise.allSettled([
+         tools.run_command_wait({processId}),
+         tools.run_command_wait({processId: '${missing}'})
+       ]);
+       observe.text([results[0].value.data.exitCode, results[1].reason.code]);`
+    ];
+    let turn = 0;
+    const adapter: ModelAdapter = {
+      configuration: model,
+      async *start() {
+        const source = cells[turn++];
+        if (source) {
+          yield {
+            type: 'client_tool.call',
+            name: 'run_code',
+            callId: `cell-${turn}`,
+            arguments: source
+          };
+          yield { type: 'completed', reason: 'tool_use' };
+        } else {
+          yield { type: 'text.completed', itemId: 'answer', text: 'done' };
+          yield { type: 'completed', reason: 'completed' };
+        }
+      }
+    };
+    const agent = await createMarAgent(
+      {
+        mode: 'normal',
+        host: new LocalAgentHost({ homeDirectory: home, workspace }),
+        models: [model]
+      },
+      () => adapter
+    );
+    try {
+      const session = await agent.createSession({ workspace, title: 'Concurrent polls' });
+      const run = session.run({ prompt: 'Poll a running process alongside a missing handle.' });
+      const events = [];
+      for await (const event of run) events.push(event);
+      const failures = events.filter((e) => e.type === 'tool.failed');
+      const notFound = 'MAR_AGENT_PROCESS_NOT_FOUND';
+      const cancelled = 'MAR_AGENT_CODE_CANCELLED';
+      expect(failures).toMatchObject([
+        { toolName: 'run_command_wait', parentCallId: 'cell-1', code: notFound },
+        { toolName: 'run_command_wait', parentCallId: 'cell-1', code: cancelled },
+        { toolName: 'run_code', callId: 'cell-1', code: notFound },
+        { toolName: 'run_command_wait', parentCallId: 'cell-2', code: notFound }
+      ]);
+      expect(
+        events.filter((e) => e.type === 'tool.started' && e.toolName === 'run_command')
+      ).toHaveLength(1);
+      const store = await JsonlSessionStore.open(home);
+      try {
+        const results = (await store.read(session.id)).filter(
+          (r) => r.type === 'model.context' && (r.payload as { role?: string }).role === 'tool'
+        );
+        expect(results[0]?.payload).toMatchObject({
+          calls: [
+            { toolName: 'run_command', status: 'completed' },
+            { callId: failures[1]!.callId, status: 'failed', error: { code: cancelled } },
+            {
+              callId: failures[0]!.callId,
+              status: 'failed',
+              input: { processId: missing },
+              error: { code: notFound }
+            }
+          ]
+        });
+        expect(observedJSON((results[1]!.payload as { content: string }).content)).toEqual([
+          0,
+          notFound
+        ]);
+      } finally {
+        await store.close();
+      }
+    } finally {
+      await agent.dispose();
+    }
+  });
+
   it('starts two independent outer code cells concurrently in one model batch', async () => {
     const { home, workspace } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: home, workspace });

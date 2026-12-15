@@ -2,12 +2,7 @@ import { workspaceTargetRef } from './support/workspace-fixture.js';
 import { ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
-import type {
-  NodeSummary,
-  Workspace,
-  WorkspaceTab,
-  WorkspaceTarget
-} from '../../src/model/workbench.js';
+import type { NodeSummary, Workspace, WorkspaceTab } from '../../src/model/workbench.js';
 import type { WorkbenchWorkspaceTreeControllerOptions } from '../../src/service/workbench-workspace-tree-controller.js';
 import { createWorkbenchWorkspaceTreeController } from '../../src/service/workbench-workspace-tree-controller.js';
 import { createWorkspaceTabService } from '../../src/service/workspace-tab-service.js';
@@ -1027,9 +1022,16 @@ describe('Public Workspace tree controller', () => {
       lastActiveAt: 1
     };
     f.tabs.restore([tab]);
-    vi.mocked(MarMessageBox.confirm).mockResolvedValue(
-      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
-    );
+    const feedback = vi.fn();
+    vi.mocked(MarMessageBox.confirm).mockImplementation(async (_message, _title, options) => {
+      try {
+        await options!.submit!(new AbortController().signal);
+        return 'confirm' as const;
+      } catch (cause) {
+        feedback(options!.submitError!(cause), cause);
+        throw 'cancel';
+      }
+    });
     const error = new Error('network unavailable');
     f.request.mockRejectedValue(error);
 
@@ -1040,11 +1042,8 @@ describe('Public Workspace tree controller', () => {
     expect(f.selectedRunId.value).toBe('run-1');
     expect(f.tabs.tabs.value).toEqual([tab]);
     expect(f.loading.value).toBe(false);
-    expect(f.notice).toHaveBeenCalledWith(
-      expect.stringContaining('network unavailable'),
-      'error',
-      error
-    );
+    expect(feedback).toHaveBeenCalledWith(expect.stringContaining('network unavailable'), error);
+    expect(f.notice).not.toHaveBeenCalled();
   });
 
   it('preserves selection, releases loading, and skips list refresh when session cleanup fails', async () => {
@@ -1196,9 +1195,10 @@ describe('Public Workspace tree controller', () => {
     f.nodes.value = [node('node-1', { workspaceCreatable: true, manageable: false })];
     f.workspaces.value = [value];
     f.tree.cacheWorkspaces('node-1', [value]);
-    vi.mocked(MarMessageBox.confirm).mockResolvedValue(
-      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
-    );
+    vi.mocked(MarMessageBox.confirm).mockImplementation(async (_message, _title, options) => {
+      await options?.submit?.(new AbortController().signal);
+      return 'confirm' as const;
+    });
 
     await f.controller.removeWorkspace('node-1', value);
 
@@ -1212,9 +1212,10 @@ describe('Public Workspace tree controller', () => {
     f.nodes.value = [node('node-1', { workspaceCreatable: false, manageable: false })];
     f.workspaces.value = [value];
     f.tree.cacheWorkspaces('node-1', [value]);
-    vi.mocked(MarMessageBox.confirm).mockResolvedValue(
-      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
-    );
+    vi.mocked(MarMessageBox.confirm).mockImplementation(async (_message, _title, options) => {
+      await options?.submit?.(new AbortController().signal);
+      return 'confirm' as const;
+    });
     await f.controller.removeWorkspace('node-1', value);
     expect(f.request).toHaveBeenCalledWith('/api/workspaces/workspace-1?nodeId=node-1', {
       method: 'DELETE'

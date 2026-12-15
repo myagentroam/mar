@@ -30,6 +30,7 @@ browser.profile = async (_, request) => {
   }
   if (request.action === 'delete') {
     items = items.filter((item) => !request.input.includes(item.url));
+    if (options.has('unknown')) throw new Error('BROWSER_OUTCOME_UNKNOWN');
     return {};
   }
   throw new Error('Unexpected browser profile request');

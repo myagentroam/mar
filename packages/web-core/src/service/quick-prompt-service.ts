@@ -8,28 +8,46 @@ type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
 export const QUICK_PROMPT_WRITES: InjectionKey<ReturnType<typeof createQuickPromptWrites>> =
   Symbol('quick-prompt-writes');
 
-// A save belongs to the account list even when the initiating editor has been dismissed.
-export function createQuickPromptWrites(request: Request, publish: (prompt: QuickPrompt) => void) {
+// Account writes outlive the settings panel; only the initiating account can publish them.
+export function createQuickPromptWrites(
+  request: Request,
+  publish: (id: string, prompt?: QuickPrompt) => void
+) {
   const pending = reactive(new Set<string>());
-  let generation = 0;
-  async function save(id: string | undefined, draft: Pick<QuickPrompt, 'phrase' | 'prompt'>) {
-    const account = generation;
+  let active = true;
+  async function write(id: string | undefined, init: RequestInit) {
+    if (!active) return;
     if (id !== undefined) pending.add(id);
     try {
       const result = await request<{ prompt: QuickPrompt }>(
         id === undefined ? '/api/quick-prompts' : `/api/quick-prompts/${encodeURIComponent(id)}`,
-        { method: id === undefined ? 'POST' : 'PATCH', body: JSON.stringify(draft) }
+        init
       );
-      if (account === generation) publish(result.prompt);
+      if (!active) return;
+      if (init.method === 'DELETE' && id !== undefined) publish(id);
+      else publish(result.prompt.id, result.prompt);
     } finally {
-      if (account === generation && id !== undefined) pending.delete(id);
+      if (id !== undefined) pending.delete(id);
     }
   }
   return {
     pending,
-    save,
-    clear() {
-      generation++;
+    save(
+      id: string | undefined,
+      draft: Pick<QuickPrompt, 'phrase' | 'prompt'>,
+      signal?: AbortSignal
+    ) {
+      return write(id, {
+        method: id === undefined ? 'POST' : 'PATCH',
+        body: JSON.stringify(draft),
+        ...(signal && { signal })
+      });
+    },
+    remove(id: string, signal?: AbortSignal) {
+      return write(id, { method: 'DELETE', ...(signal && { signal }) });
+    },
+    dispose() {
+      active = false;
       pending.clear();
     }
   };
@@ -45,11 +63,12 @@ export function createQuickPromptService(options: { readonly request: Request })
   const failed = ref(false);
   let inflight: Promise<void> | undefined;
 
-  const writes = createQuickPromptWrites(options.request, (prompt) => {
+  const writes = createQuickPromptWrites(options.request, (id, prompt) => {
     // A GET started before this commit may not replace the canonical response.
     const reading = inflight !== undefined;
     inflight = undefined;
-    prompts.value = sorted([...prompts.value.filter((row) => row.id !== prompt.id), prompt]);
+    const remaining = prompts.value.filter((row) => row.id !== id);
+    prompts.value = prompt ? sorted([...remaining, prompt]) : remaining;
     if (reading) void refresh();
   });
 
@@ -79,8 +98,8 @@ export function createQuickPromptService(options: { readonly request: Request })
 
   return {
     writes,
-    clear: () => {
-      writes.clear();
+    dispose: () => {
+      writes.dispose();
       inflight = undefined;
       prompts.value = [];
       loading.value = false;

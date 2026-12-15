@@ -105,7 +105,6 @@ let detailsGeneration = 0;
 const details = shallowRef<Row>();
 const editing = shallowRef<Row>();
 const savingEdit = ref(false);
-let editGeneration = 0;
 const lifetime = new AbortController();
 const editName = ref('');
 const editFormRef = ref<FormInstance>();
@@ -655,8 +654,7 @@ async function cancelUpgrade(row: Row): Promise<void> {
   }
 }
 function openEdit(row: Row): void {
-  editGeneration++;
-  savingEdit.value = false;
+  if (savingEdit.value) return;
   editing.value = row;
   editName.value = row.label;
   props.prepareEdit?.(row);
@@ -735,9 +733,7 @@ async function refreshNodeDetails(row = details.value): Promise<void> {
 async function saveEdit(): Promise<void> {
   const row = editing.value;
   if (!row || !props.writable || savingEdit.value) return;
-  const generation = editGeneration;
-  const current = () =>
-    !lifetime.signal.aborted && generation === editGeneration && editing.value === row;
+  const current = () => !lifetime.signal.aborted && editing.value === row;
   savingEdit.value = true;
   try {
     if (!(await editFormRef.value?.validate().catch(() => false)) || !current() || !props.writable)
@@ -766,7 +762,7 @@ async function saveEdit(): Promise<void> {
       error
     );
   } finally {
-    if (generation === editGeneration) savingEdit.value = false;
+    savingEdit.value = false;
   }
 }
 async function registerNode(): Promise<void> {
@@ -810,6 +806,11 @@ function openRegistration(): void {
   registrationOpen.value = true;
 }
 async function removeResource(row: Row): Promise<void> {
+  const removalError = (error: unknown) =>
+    translate('generated.resourceSharingPage.removalFailed', {
+      name: row.label,
+      error: errorMessage(error)
+    });
   const isNode = row.resourceType === 'NODE';
   try {
     await MarMessageBox.confirm(
@@ -825,6 +826,21 @@ async function removeResource(row: Row): Promise<void> {
         icon: marIcon('warning'),
         signal: lifetime.signal,
         type: 'warning',
+        submit: async () => {
+          if (!props.writable) throw 'cancel';
+          try {
+            await props.request(
+              isNode
+                ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
+                : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`,
+              { method: 'DELETE' }
+            );
+          } catch (error) {
+            if (lifetime.signal.aborted) showMessage(removalError(error), 'error', error);
+            throw error;
+          }
+        },
+        submitError: removalError,
         confirmButtonText: isNode
           ? translate('generated.resourceSharingPage.deleteNode2')
           : translate('generated.resourceSharingPage.unregisterWorkspace2'),
@@ -836,32 +852,7 @@ async function removeResource(row: Row): Promise<void> {
       showMessage(errorMessage(error), 'error', error);
     return;
   }
-  if (lifetime.signal.aborted || !props.writable) return;
-  try {
-    await props.request(
-      isNode
-        ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
-        : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`,
-      { method: 'DELETE' }
-    );
-  } catch (error) {
-    showMessage(
-      translate('generated.resourceSharingPage.removalFailed', {
-        name: row.label,
-        error: errorMessage(error)
-      }),
-      'error',
-      error
-    );
-    return;
-  }
-  if (lifetime.signal.aborted) {
-    showMessage(
-      translate('generated.resourceSharingPage.registrationRemoved', { name: row.label }),
-      'success'
-    );
-    return;
-  }
+  if (lifetime.signal.aborted) return;
   if (details.value?.key === row.key) closeDetails();
   await load();
   if (!lifetime.signal.aborted) emit('changed');
@@ -1071,6 +1062,7 @@ onBeforeUnmount(() => {
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editing !== undefined"
+      :doing="savingEdit"
       :model-value="editing !== undefined"
       :title="
         resourceType === 'NODE'
@@ -1108,7 +1100,7 @@ onBeforeUnmount(() => {
               :model-value="translate('generated.resourceSharingPage.personal3')"
               disabled /></MarFormItem></slot></MarForm
       ><template #footer
-        ><MarButton @click="editing = undefined">{{
+        ><MarButton :disabled="savingEdit" @click="editing = undefined">{{
           translate('generated.resourceSharingPage.cancel4')
         }}</MarButton
         ><MarButton type="primary" :disabled="!writable" :loading="savingEdit" @click="saveEdit">{{
@@ -1156,7 +1148,7 @@ onBeforeUnmount(() => {
       v-model="registrationOpen"
       :title="translate('generated.resourceSharingPage.registerNode2')"
       width="min(460px, calc(100vw - 32px))"
-      :close-locked="creatingRegistrationToken"
+      :doing="creatingRegistrationToken"
       ><MarForm
         ref="registrationFormRef"
         scroll-to-error

@@ -307,12 +307,12 @@ export function createSkillCenterService<Scope extends string = string, Context 
     });
   }
 
-  async function remove(favoriteId: string): Promise<void> {
+  async function remove(favoriteId: string, refresh = true): Promise<void> {
     await withLoading(async () => {
       await request(`/api/skill-favorites/${encodeURIComponent(favoriteId)}`, {
         method: 'DELETE'
       });
-      await loadCatalog();
+      if (refresh) await loadCatalog();
     });
   }
 
@@ -333,20 +333,24 @@ export function createSkillCenterService<Scope extends string = string, Context 
     });
   }
 
-  async function setSourceEnabled(sourceId: string, enabled: boolean): Promise<void> {
+  async function setSourceEnabled(
+    sourceId: string,
+    enabled: boolean,
+    refresh = true
+  ): Promise<void> {
     await withLoading(async () => {
       await request(`/api/skill-sources/${encodeURIComponent(sourceId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ enabled })
       });
-      await loadSources();
+      if (refresh) await loadSources();
     });
   }
 
-  async function removeSource(sourceId: string): Promise<void> {
+  async function removeSource(sourceId: string, refresh = true): Promise<void> {
     await withLoading(async () => {
       await request(`/api/skill-sources/${encodeURIComponent(sourceId)}`, { method: 'DELETE' });
-      await loadSources();
+      if (refresh) await loadSources();
     });
   }
 

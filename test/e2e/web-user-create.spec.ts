@@ -264,7 +264,7 @@ test('User filters reflow as a group and clearing the role restores the unfilter
     expect(new Set(bounds.map(({ y }) => y)).size).toBe(4 / columns);
     for (const box of bounds) {
       expect(bounds.filter((other) => other.y === box.y)).toHaveLength(columns);
-      expect(box.height).toBe(30);
+      expect(box.height).toBe(width < 768 ? 32 : 30);
       if (columns === 1) {
         expect(box.x).toBe(bounds[0]!.x);
         expect(box.width).toBe(bounds[0]!.width);
@@ -453,7 +453,7 @@ test('Registered users form preserves failures for correction and delivers succe
 });
 
 for (const outcome of ['success', 'failure'] as const) {
-  test(`Registered users isolates a late ${outcome} after cancelling and reopening`, async ({
+  test(`Registered users locks user creation until ${outcome} and clears the next draft`, async ({
     page
   }) => {
     const ui = await prepare(page);
@@ -474,12 +474,11 @@ for (const outcome of ['success', 'failure'] as const) {
     await ui.dialog.getByRole('textbox', { name: 'Username' }).fill('old-user');
     await ui.dialog.getByRole('button', { name: 'Create user', exact: true }).click();
     await expect.poll(() => ui.writes.length).toBe(1);
-    await ui.dialog.locator('.mar-ui-dialog__close').click();
-    await expect(ui.dialog).toHaveCount(0);
-    await ui.create.click();
     const username = ui.dialog.getByRole('textbox', { name: 'Username' });
-    await expect(username).toHaveValue('');
-    await username.fill('next-user');
+    await expect(ui.dialog.locator('.mar-ui-dialog__close')).toHaveCount(0);
+    await expect(username).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(ui.dialog).toBeVisible();
     const response = page.waitForResponse(
       (res) => res.request().method() === 'POST' && res.url().includes('/api/enterprise/users')
     );
@@ -490,10 +489,17 @@ for (const outcome of ['success', 'failure'] as const) {
       await expect(receipt).toContainText('old-user-password');
       await expect.poll(ui.reads).toBe(2);
       await receipt.getByRole('button', { name: 'Done', exact: true }).click();
+    } else {
+      await expect(page.locator('.mar-message--error')).toBeVisible();
+      await expect(username).toHaveValue('old-user');
+      await ui.dialog.getByRole('button', { name: 'Cancel' }).click();
     }
+    await ui.create.click();
+    await expect(username).toHaveValue('');
+    await username.fill('next-user');
     await expect(username).toHaveValue('next-user');
     await expect(ui.dialog.getByRole('button', { name: 'Create user', exact: true })).toBeEnabled();
-    await expect(page.locator('.mar-message--error')).toHaveCount(0);
+    if (outcome === 'success') await expect(page.locator('.mar-message--error')).toHaveCount(0);
     expect(ui.writes).toHaveLength(1);
   });
 }
@@ -532,12 +538,12 @@ test('Registered users refreshes the saved row without closing the next edit dra
     );
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     expect((await patch).postDataJSON()).toMatchObject({ nickname: 'Alice saved' });
-    await dialog.locator('.mar-ui-dialog__close').click();
+    await expect(dialog.locator('.mar-ui-dialog__close')).toHaveCount(0);
+    await expect(name).toBeDisabled();
+    release();
     await expect(dialog).toHaveCount(0);
     await row('bob').getByRole('button', { name: 'Edit', exact: true }).click();
     await name.fill('Bob draft');
-
-    release();
     await expect(row('alice')).toContainText('Alice saved');
     expect(ui.reads()).toBe(2);
     await expect(dialog.getByRole('textbox', { name: 'Username' })).toHaveValue('bob');
@@ -547,7 +553,7 @@ test('Registered users refreshes the saved row without closing the next edit dra
   }
 });
 
-test('Registered users preserves both one-time credentials when the old write finishes last', async ({
+test('Registered users preserves both one-time credentials without overlapping creates', async ({
   page
 }) => {
   const ui = await prepare(page);
@@ -567,19 +573,19 @@ test('Registered users preserves both one-time credentials when the old write fi
   await ui.dialog.getByRole('textbox', { name: 'Username' }).fill('old-user');
   await ui.dialog.getByRole('button', { name: 'Create user', exact: true }).click();
   await expect.poll(() => ui.writes.length).toBe(1);
-  await ui.dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(ui.dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+  release();
+  const receipt = page.getByRole('dialog', { name: 'User Created', exact: true });
+  await expect(receipt).toContainText('old-password');
+  await expect(receipt).toContainText('old-user');
+  await receipt.getByRole('button', { name: 'Done', exact: true }).click();
   await ui.create.click();
   await ui.dialog.getByRole('textbox', { name: 'Username' }).fill('current-user');
   await ui.dialog.getByRole('button', { name: 'Create user', exact: true }).click();
-  const receipt = page.getByRole('dialog', { name: 'User Created', exact: true });
-  await expect(receipt).toContainText('current-password');
-  release();
+
   await expect.poll(ui.reads).toBe(3);
   await expect(receipt).toContainText('current-password');
   await expect(receipt).not.toContainText('old-password');
-  await receipt.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(receipt).toContainText('old-password');
-  await expect(receipt).toContainText('old-user');
   await receipt.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(receipt).toHaveCount(0);
 });

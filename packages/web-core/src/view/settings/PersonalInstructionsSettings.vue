@@ -11,7 +11,7 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import codexLogo from '../../assets/runner-codex.png';
 import claudeCodeLogo from '../../assets/runner-claude-code.png';
 import marAgentLogo from '../../assets/logo-icon.png';
@@ -91,6 +91,8 @@ const rules: FormRules = {
   ]
 };
 
+const lifetime = new AbortController();
+onBeforeUnmount(() => lifetime.abort());
 onMounted(() => void load());
 
 function saveDraft(): void {
@@ -199,30 +201,32 @@ async function clear(): Promise<void> {
     await MarMessageBox.confirm(
       translate('personalInstructions.clearConfirmation'),
       translate('personalInstructions.clear'),
-      { icon: marIcon('warning'), type: 'warning' }
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        signal: lifetime.signal,
+        submit: async (signal) => {
+          operation.value = 'clear';
+          try {
+            const response = await props.request<{ instructions: Instructions }>(
+              `/api/personal-instructions/${scope}`,
+              { method: 'DELETE', signal }
+            );
+            if (lifetime.signal.aborted || signal.aborted) return;
+            mergeSubmittedScope(property, content, response.instructions);
+            if (activeScope.value === scope) void form.value?.clearValidate();
+          } finally {
+            operation.value = undefined;
+          }
+        },
+        submitError: (error) =>
+          translate('personalInstructions.clearFailed', { value0: errorMessage(error) })
+      }
     );
-  } catch {
-    return;
-  }
-  if (operation.value !== undefined) return;
-  operation.value = 'clear';
-  try {
-    const response = await props.request<{ instructions: Instructions }>(
-      `/api/personal-instructions/${scope}`,
-      { method: 'DELETE' }
-    );
-    mergeSubmittedScope(property, content, response.instructions);
-    if (activeScope.value === scope) void form.value?.clearValidate();
-    showMessage(translate('personalInstructions.cleared'), 'success');
+    if (!lifetime.signal.aborted) showMessage(translate('personalInstructions.cleared'), 'success');
   } catch (error) {
-    if (error !== 'cancel')
-      showMessage(
-        translate('personalInstructions.clearFailed', { value0: errorMessage(error) }),
-        'error',
-        error
-      );
-  } finally {
-    operation.value = undefined;
+    if (!lifetime.signal.aborted && error !== 'cancel')
+      showMessage(errorMessage(error), 'error', error);
   }
 }
 </script>

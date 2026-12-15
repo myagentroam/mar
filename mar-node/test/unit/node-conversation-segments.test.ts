@@ -436,7 +436,7 @@ describe('Node Conversation Segment', () => {
     }
   });
 
-  it('groups a send that opens a later Turn with its work even when history starts there', () => {
+  it('shows a send opening a later Turn outside work even when history starts there', () => {
     const source = serializeComposerTag('mar_session_origin', {
       sessionId: 'sender',
       name: 'Peer',
@@ -460,13 +460,49 @@ describe('Node Conversation Segment', () => {
       items: [...native!.items, work]
     })[0]!.items;
     expect(message?.id).toBe(native!.userItemId);
-    expect(message?.processGroup).toEqual({ id: expect.any(String), isStart: true });
-    expect(tool?.processGroup).toEqual({ id: message?.processGroup?.id });
+    expect(message?.processGroup).toBeUndefined();
+    expect(message?.payload).toMatchObject({ text: `${source}\nReview complete` });
+    expect(tool?.processGroup).toEqual({ id: expect.any(String), isStart: true });
     const live = turn('runtime', ['user_message', 'tool_call']);
     live.items[0]!.payload.text = `${source}\nReview complete`;
-    const liveItems = conversationSegments({ ...live, userItemId: live.items[0]!.id })[0]!.items;
+    const liveItems = conversationSegments({
+      ...live,
+      userItemId: live.items[0]!.id,
+      items: [live.items[0]!, { ...live.items[1]!, sourceItemId: work.id }]
+    })[0]!.items;
     expect(liveItems.map((entry) => entry.processGroup)).toEqual([
       message?.processGroup,
+      tool?.processGroup
+    ]);
+
+    // The same send delivered during a Turn still anchors work across different item IDs.
+    const inProgress = (input: NodeConversationTurn) => {
+      const first = { ...input.items[0]!, id: 'first', payload: { text: 'Original task' } };
+      return conversationSegments({
+        ...input,
+        userItemId: first.id,
+        items: [first, ...input.items]
+      })[0]!.items;
+    };
+    const [, update, next] = inProgress({ ...native!, items: [...native!.items, work] });
+    expect(update?.processGroup).toEqual({ id: expect.any(String), isStart: true });
+    expect(next?.processGroup).toEqual({ id: update?.processGroup?.id });
+    expect(inProgress(live).map((entry) => entry.processGroup)).toEqual([
+      undefined,
+      update?.processGroup,
+      next?.processGroup
+    ]);
+
+    // Reproject old snapshots that grouped the opener and its first tool together.
+    const restored = conversationSegments({
+      ...native!,
+      items: [
+        { ...native!.items[0]!, processGroup: { id: 'old', isStart: true } },
+        { ...work, processGroup: { id: 'old' } }
+      ]
+    });
+    expect(restored[0]!.items.map((entry) => entry.processGroup)).toEqual([
+      undefined,
       tool?.processGroup
     ]);
   });

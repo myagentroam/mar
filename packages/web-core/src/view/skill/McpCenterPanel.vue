@@ -175,7 +175,9 @@ onMounted(() => {
   void execute(service.loadCatalog);
   void initialize();
 });
+const lifetime = new AbortController();
 onUnmounted(() => {
+  lifetime.abort();
   service.clearTarget();
   pagination.dispose();
 });
@@ -257,6 +259,23 @@ async function remove(serverName: string): Promise<void> {
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submitError: mcpErrorMessage,
+        submit: async () => {
+          if (
+            targetWriteDisabled.value ||
+            kind !== targetKind.value ||
+            nodeId !== targetNodeId.value ||
+            (kind === 'WORKSPACE' && workspaceId !== targetWorkspaceId.value)
+          )
+            throw 'cancel';
+          mutationPending.value = true;
+          try {
+            await service.run(() => service.remove(kind, nodeId, workspaceId, serverName));
+          } finally {
+            mutationPending.value = false;
+          }
+        },
         confirmButtonText: translate('generated.mcpCenterPanel.remove'),
         cancelButtonText: translate('generated.mcpCenterPanel.cancel')
       }
@@ -264,22 +283,8 @@ async function remove(serverName: string): Promise<void> {
   } catch {
     return;
   }
-  if (
-    targetWriteDisabled.value ||
-    kind !== targetKind.value ||
-    nodeId !== targetNodeId.value ||
-    (kind === 'WORKSPACE' && workspaceId !== targetWorkspaceId.value)
-  )
-    return;
-  mutationPending.value = true;
-  try {
-    await execute(
-      () => service.remove(kind, nodeId, workspaceId, serverName),
-      translate('generated.mcpCenterPanel.mCPServerRemoved')
-    );
-  } finally {
-    mutationPending.value = false;
-  }
+  if (!lifetime.signal.aborted)
+    showMessage(translate('generated.mcpCenterPanel.mCPServerRemoved'), 'success');
 }
 
 async function execute(operation: () => Promise<void>, success?: string): Promise<void> {

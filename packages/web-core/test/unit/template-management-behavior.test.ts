@@ -244,7 +244,13 @@ describe('Template management component behavior', () => {
     async (action) => {
       const answer = Promise.withResolvers<'confirm'>();
       const refresh = Promise.withResolvers<void>();
-      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockReturnValue(answer.promise);
+      const confirm = vi
+        .spyOn(MarMessageBox, 'confirm')
+        .mockImplementation(async (_message, _title, options) => {
+          await answer.promise;
+          await options!.submit!(new AbortController().signal);
+          return 'confirm' as const;
+        });
       const base = fixture();
       const request = vi.fn(async (path: string, init?: RequestInit) => {
         if (init?.method) return;
@@ -262,7 +268,7 @@ describe('Template management component behavior', () => {
         expect(request.mock.calls.filter(([, init]) => init?.method)).toEqual([
           [
             `/api/admin/conversation-templates/template-1${action === 'Delete' ? '' : '/' + action.toLowerCase()}`,
-            { method: action === 'Delete' ? 'DELETE' : 'POST' }
+            { method: action === 'Delete' ? 'DELETE' : 'POST', signal: expect.any(AbortSignal) }
           ]
         ]);
         expect(button(view, action).props.loading).toBe(true);

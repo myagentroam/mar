@@ -81,14 +81,22 @@ export function createSessionState(initial, order, limits) {
   }
   // Walk descriptors rather than invoking toJSON or accessors. Paths are a
   // side table: even data shaped like a function marker stays inert.
-  function encode(value) {
-    const paths = [],
+  function encode(value, restored) {
+    const slots = [],
+      paths = [],
       seen = new Set();
     let nodes = 0;
-    function visit(v, path) {
+    function visit(v, path, parent) {
       if (++nodes > limits.stateValueBytes) invalid('State value is too large.');
       if (typeof v === 'function') {
         const source = Function.prototype.toString.call(v);
+        if (restored)
+          slots.push({
+            parent,
+            key: path[path.length - 1],
+            source,
+            known: WeakSet.prototype.has.call(restored, v)
+          });
         paths.push(path);
         return source;
       }
@@ -106,13 +114,14 @@ export function createSessionState(initial, order, limits) {
         if (!d || !('value' in d)) invalid('State cannot contain accessors.');
         if (array && (String(name >>> 0) !== name || +name >= v.length))
           invalid('State arrays require indexed properties.');
-        copy[name] = visit(d.value, [...path, name]);
+        copy[name] = visit(d.value, [...path, name], v);
       }
       seen.delete(v);
       return copy;
     }
     const data = visit(value, []);
     return {
+      slots,
       kind: paths.length ? 'tree' : undefined,
       raw: JSON.stringify(paths.length ? [data, paths] : data)
     };
@@ -164,6 +173,10 @@ export function bindCellState(owner, compile) {
   const isArray = Array.isArray;
   const source = Function.prototype.call.bind(Function.prototype.toString);
   const cache = Object.create(null);
+  // Identical source can hide a newly assigned closure. Only reuse functions
+  // already restored in this cell, never a function from the shared snapshot.
+  const restored = new WeakSet();
+  const remember = restored.add.bind(restored);
   let epoch = owner.epoch();
   // Keep local aliases alive only for live slots. An insertion loop can evict
   // many more keys than the configured state limit before its first await.
@@ -199,8 +212,10 @@ export function bindCellState(owner, compile) {
         const key = path[j];
         if (!parent || typeof parent !== 'object' || !hasOwn(parent, key))
           invalid('Invalid state function path.');
-        if (j + 1 === path.length) parent[key] = compile(parent[key]);
-        else parent = parent[key];
+        if (j + 1 === path.length) {
+          parent[key] = compile(parent[key]);
+          remember(parent[key]);
+        } else parent = parent[key];
       }
     }
     return root;
@@ -325,9 +340,21 @@ export function bindCellState(owner, compile) {
       }
       if (local.item !== item) continue;
       try {
-        const { raw, kind } = invoke('encode', local.value);
-        if (raw === item.raw && kind === item.entry.kind) continue;
-        if (kind) unpack(raw, kind);
+        const { raw, kind, slots } = invoke('encode', local.value, restored);
+        const changed = raw !== item.raw || kind !== item.entry.kind;
+        for (let j = 0; j < slots.length; j++) {
+          const slot = slots[j];
+          if (changed || !slot.known) slot.fn = compile(slot.source);
+        }
+        // Only patch new functions after the entire tree passed validation. Rewriting
+        // sibling data could fill array holes or redefine frozen properties.
+        for (let j = 0; j < slots.length; j++) {
+          const slot = slots[j];
+          if (slot.known) continue;
+          remember(slot.fn);
+          defineProperty(slot.parent, slot.key, { __proto__: null, value: slot.fn });
+        }
+        if (!changed) continue;
         if (owner.peek(key) === item) local.item = invoke('put', key, kind, raw, item.id);
       } catch (error) {
         failure ??= error;

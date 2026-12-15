@@ -288,6 +288,7 @@ export const workbenchShellZhCN = {
     }
   },
   common: {
+    submissionUnknown: '操作结果未确认，请刷新列表核对后再决定是否重试。',
     productVersion: 'MyAgentRoam {version}',
     close: '关闭',
     node: '节点',

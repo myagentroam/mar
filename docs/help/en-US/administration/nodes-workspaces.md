@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # Manage Nodes and Workspaces
@@ -20,7 +20,7 @@ Use **Admin → Nodes** to register hosts, review their status, and manage upgra
 
 Admin lists show 20 entries per page. Filtering and sorting cover all resources you manage. The **Work** tree is not limited to that page; its filter only searches loaded names, groups, and paths.
 
-If you manage an organization resource, select **Grant** beside its Node or Workspace to grant or revoke access. Closing the dialog doesn’t cancel a submitted change. Check the resource and recipient in the result message. If the list fails to load or the result is unclear, reopen the same resource’s grant list to verify access before trying again.
+If you manage an organization resource, select **Grant** beside its Node or Workspace to grant or revoke access. You can close the dialog while the list loads, but not while a grant or revocation is being submitted. Check the resource and recipient in the result message. If the list fails to load or the result is unclear, reopen the same resource’s grant list to verify access before trying again.
 
 ## Organize Workspaces
 

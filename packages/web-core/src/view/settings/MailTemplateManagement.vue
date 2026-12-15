@@ -219,7 +219,7 @@ async function sendTest(): Promise<void> {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="testOpen"
     v-model="testOpen"
-    :close-locked="saving"
+    :doing="saving"
     append-to-body
     :title="translate('generated.systemConfigurationPage.mailTest')"
     width="min(480px, calc(100vw - 32px))"

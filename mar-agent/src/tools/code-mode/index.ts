@@ -82,8 +82,9 @@ Built-in namespaces:
 - observe.result(result) shows the original tool output or caught tool error.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
-- state is shared by cells in this Session. Changes survive cell failures. Example: state.n = 2; state.add = x => x + state.n; observe.text(state.add(3));
-  List names with Object.keys(state). Remove entries with delete state.n or delete state.add. Edit nested objects and arrays directly. Functions keep source, not closures.
+- Use state to share data and define reusable helper functions across cells in this Session. State changes survive cell failures.
+  Example: state.n = 2; state.add = x => x + state.n; observe.text(state.add(3));
+  Edit nested objects and arrays directly. Stored functions don't capture local variables.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for run_code_wait.
@@ -500,7 +501,15 @@ export class CodeModeTool {
     };
     const fail = (error: unknown) => {
       failure ??= error;
-      if (!controller.signal.aborted) controller.abort(error);
+      // The cell owns the first failure. Pending siblings inherit only cancellation,
+      // never another call's error (e.g. PROCESS_NOT_FOUND for a valid poll).
+      if (!controller.signal.aborted)
+        controller.abort(
+          new AgentError(
+            'MAR_AGENT_CODE_CANCELLED',
+            'Nested call cancelled because its Code Mode cell failed.'
+          )
+        );
     };
     context.signal.addEventListener('abort', abort, { once: true });
     // A producer must never wait for guest consumption while holding a scheduler barrier.
@@ -741,9 +750,7 @@ export class CodeModeTool {
           } catch (error) {
             // Serialization/transport failures cannot undo an already completed tool call.
             if (toolResults.get(operationId)?.outcome === 'completed') throw error;
-            if (context.signal.aborted) return;
             const diagnostic = describeAgentError(error, 'MAR_AGENT_HOST_OPERATION_FAILED');
-            const data = structuredToolFailureData(source.toolName, error);
             recordCall({
               ...source,
               status: 'failed',
@@ -752,6 +759,9 @@ export class CodeModeTool {
                 : {}),
               error: { code: diagnostic.code, message: diagnostic.message }
             });
+            // Finish the call ledger even when the guest can no longer receive replies.
+            if (context.signal.aborted) return;
+            const data = structuredToolFailureData(source.toolName, error);
             const failureResult: ToolExecutionResult = {
               content: JSON.stringify({
                 error: diagnostic.code,

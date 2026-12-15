@@ -358,7 +358,12 @@ describe('Enterprise management components', () => {
       supportsExistingConversations: true
     } as const;
     const request = vi.fn(async () => ({ capability: enabled }));
-    const confirm = vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirmed' as never);
+    const confirm = vi
+      .spyOn(MarMessageBox, 'confirm')
+      .mockImplementation(async (_message, _title, options) => {
+        await options?.submit?.(new AbortController().signal);
+        return 'confirm' as const;
+      });
     const context = { role: 'ADMIN' as const, writable: true, edition: 'ENTERPRISE' as const };
     const service = createResourceHostingService(request as never, () => context);
     const organizationNode = {
@@ -511,89 +516,117 @@ describe('Enterprise management components', () => {
     }
   });
 
-  it('isolates resource grant drafts and late replies, even when reopening the same resource', async () => {
-    const first = Promise.withResolvers<{ grants: unknown[] }>();
-    const write = Promise.withResolvers<void>();
-    const revoke = Promise.withResolvers<void>();
-    const created = { id: 'created', targetType: 'ORGANIZATION', targetOrganizationId: 3 };
-    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
-    feedback.error.mockClear();
-    const request = vi
-      .fn()
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValueOnce({ grants: [] })
-      .mockReturnValueOnce(write.promise)
-      .mockResolvedValueOnce({ grants: [] })
-      .mockResolvedValueOnce({ grants: [created] })
-      .mockReturnValueOnce(revoke.promise);
-    const exposed = ref<{ open: (row: never) => Promise<void> }>();
-    const view = renderComponent(
-      defineComponent({
-        setup: () => () =>
-          h(ResourceGrantExtension, {
-            ref: exposed,
-            request,
-            writable: true,
-            organizations,
-            users: []
-          })
-      }),
-      {},
-      {},
-      { validate: async () => true }
-    );
-    const open = (nodeId: string) =>
-      exposed.value!.open({ resourceType: 'NODE', nodeId, label: nodeId } as never);
-    try {
-      const stale = open('first');
-      await flushComponent();
-      expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(true);
-      expect(button(view, 'Grant').props.disabled).toBe(true);
-      await trigger(button(view, 'Close'), 'onClick');
-      await open('next');
-      first.resolve({
-        grants: [{ id: 'old', targetType: 'ORGANIZATION', targetOrganizationId: 3 }]
+  it.each(['success', 'failure'] as const)(
+    'isolates resource grant drafts and reports detached revoke %s after reopening the same resource',
+    async (outcome) => {
+      const first = Promise.withResolvers<{ grants: unknown[] }>();
+      const write = Promise.withResolvers<void>();
+      const revoke = Promise.withResolvers<void>();
+      const created = { id: 'created', targetType: 'ORGANIZATION', targetOrganizationId: 3 };
+      vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+        await Promise.race([
+          options!.submit!(new AbortController().signal),
+          new Promise<never>((_, reject) =>
+            options!.signal!.addEventListener('abort', () => reject('cancel'), { once: true })
+          )
+        ]);
+        return 'confirm' as const;
       });
-      await stale;
-      await flushComponent();
-      expect(view.findAll('MarTable')[0]!.props.data).toEqual([]);
-      const owner = () => view.findAll('MarCascader')[0]!;
-      await trigger(owner(), 'onUpdate:modelValue', 3);
-      const submit = trigger(button(view, 'Grant'), 'onClick');
-      await flushComponent();
-      expect(button(view, 'Grant').props.loading).toBe(true);
-      expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(false);
-      expect(request).toHaveBeenCalledTimes(3);
-      await trigger(button(view, 'Close'), 'onClick');
-      await open('next');
-      await flushComponent();
-      expect(owner().props.modelValue).toBeUndefined();
-      expect(button(view, 'Grant').props.loading).toBe(false);
-      expect(button(view, 'Grant').props.disabled).toBe(false);
-      await trigger(owner(), 'onUpdate:modelValue', 2);
-      write.resolve();
-      await submit;
-      expect(request).toHaveBeenCalledTimes(5);
-      expect(view.findAll('MarTable')[0]!.props.data).toEqual([created]);
-      expect(owner().props.modelValue).toBe(2);
-      expect(button(view, 'Grant').props.disabled).toBe(false);
-      const removing = trigger(button(view, 'Revoke'), 'onClick');
-      await flushComponent();
-      expect(request).toHaveBeenLastCalledWith('/api/resource-grants/created', {
-        method: 'DELETE'
-      });
-      await trigger(button(view, 'Close'), 'onClick');
-      revoke.reject(new Error('Revoke failed'));
-      await removing;
-      expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
-        expect.stringMatching(/next.*Platform.*Revoke failed/)
+      feedback.error.mockClear();
+      feedback.success.mockClear();
+      const request = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ grants: [] })
+        .mockReturnValueOnce(write.promise)
+        .mockResolvedValueOnce({ grants: [] })
+        .mockResolvedValueOnce({ grants: [created] })
+        .mockReturnValueOnce(revoke.promise)
+        .mockResolvedValueOnce({ grants: [created] })
+        .mockResolvedValueOnce({ grants: [] });
+      const exposed = ref<{ open: (row: never) => Promise<void> }>();
+      const view = renderComponent(
+        defineComponent({
+          setup: () => () =>
+            h(ResourceGrantExtension, {
+              ref: exposed,
+              request,
+              writable: true,
+              organizations,
+              users: []
+            })
+        }),
+        {},
+        {},
+        { validate: async () => true }
       );
-    } finally {
-      first.resolve({ grants: [] });
-      write.resolve();
-      view.unmount();
+      const open = (nodeId: string) =>
+        exposed.value!.open({ resourceType: 'NODE', nodeId, label: nodeId } as never);
+      try {
+        const stale = open('first');
+        await flushComponent();
+        expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(true);
+        expect(button(view, 'Grant').props.disabled).toBe(true);
+        await trigger(button(view, 'Close'), 'onClick');
+        await open('next');
+        first.resolve({
+          grants: [{ id: 'old', targetType: 'ORGANIZATION', targetOrganizationId: 3 }]
+        });
+        await stale;
+        await flushComponent();
+        expect(view.findAll('MarTable')[0]!.props.data).toEqual([]);
+        const owner = () => view.findAll('MarCascader')[0]!;
+        await trigger(owner(), 'onUpdate:modelValue', 3);
+        const submit = trigger(button(view, 'Grant'), 'onClick');
+        await flushComponent();
+        expect(button(view, 'Grant').props.loading).toBe(true);
+        expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(false);
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(button(view, 'Close').props.disabled).toBe(true);
+        await open('next');
+        await flushComponent();
+        expect(owner().props.modelValue).toBeUndefined();
+        expect(button(view, 'Grant').props.loading).toBe(false);
+        expect(button(view, 'Grant').props.disabled).toBe(false);
+        await trigger(owner(), 'onUpdate:modelValue', 2);
+        write.resolve();
+        await submit;
+        expect(request).toHaveBeenCalledTimes(5);
+        expect(view.findAll('MarTable')[0]!.props.data).toEqual([created]);
+        expect(owner().props.modelValue).toBe(2);
+        expect(button(view, 'Grant').props.disabled).toBe(false);
+        const removing = trigger(button(view, 'Revoke'), 'onClick');
+        await flushComponent();
+        expect(request).toHaveBeenLastCalledWith('/api/resource-grants/created', {
+          method: 'DELETE'
+        });
+        expect(button(view, 'Close').props.disabled).toBe(true);
+        await open('next');
+        await flushComponent();
+        await trigger(owner(), 'onUpdate:modelValue', 2);
+        feedback.success.mockClear();
+        if (outcome === 'success') revoke.resolve();
+        else revoke.reject(new Error('Revoke failed'));
+        await removing;
+        await flushComponent();
+        expect(owner().props.modelValue).toBe(2);
+        if (outcome === 'success') {
+          expect(feedback.success).toHaveBeenCalledExactlyOnceWith(
+            expect.stringMatching(/next.*Platform/)
+          );
+          expect(view.findAll('MarTable')[0]!.props.data).toEqual([]);
+          expect(request).toHaveBeenCalledTimes(8);
+        } else
+          expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
+            expect.stringMatching(/next.*Platform.*Revoke failed/)
+          );
+      } finally {
+        first.resolve({ grants: [] });
+        write.resolve();
+        view.unmount();
+      }
     }
-  });
+  );
 
   it('opens resource grants, renders organization labels, and submits a scalar organization ID', async () => {
     const grants = [
@@ -666,7 +699,10 @@ describe('Enterprise management components', () => {
       if (init?.method === 'POST' || init?.method === 'DELETE') return {};
       throw new Error(`Unexpected request: ${path}`);
     });
-    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirmed' as never);
+    vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+      await options?.submit?.(new AbortController().signal);
+      return 'confirm' as const;
+    });
     const exposed = ref<{ open: (instance: never) => Promise<void> }>();
     const view = renderComponent(
       defineComponent({
@@ -1018,7 +1054,12 @@ describe('Enterprise management components', () => {
       throw new Error(`Unexpected request: ${path}`);
     });
     const confirm = vi.spyOn(MarMessageBox, 'confirm');
-    confirm.mockRejectedValueOnce('cancel').mockResolvedValue('confirmed' as never);
+    confirm
+      .mockRejectedValueOnce('cancel')
+      .mockImplementation(async (_message, _title, options) => {
+        await options?.submit?.(new AbortController().signal);
+        return 'confirm' as const;
+      });
     const view = renderComponent(OAuthManagementPage, {
       request: request as never,
       writable: true
@@ -1078,7 +1119,10 @@ describe('Enterprise management components', () => {
 
   it('reports a submitted OAuth removal failure even after leaving management', async () => {
     feedback.error.mockClear();
-    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+      await options?.submit?.(new AbortController().signal);
+      return 'confirm' as const;
+    });
     const removal = Promise.withResolvers<void>();
     const request = vi
       .fn()

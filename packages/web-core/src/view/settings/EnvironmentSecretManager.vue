@@ -326,6 +326,16 @@ async function remove(secret: Secret): Promise<void> {
       translate('generated.environmentSecretManager.deleteSecret'),
       {
         signal,
+        submit: async () => {
+          signal.throwIfAborted();
+          operationLoading.value = true;
+          try {
+            await service.remove(secret.id);
+          } finally {
+            operationLoading.value = false;
+          }
+        },
+        submitError: message,
         confirmButtonType: 'danger',
         icon: marIcon('warning'),
         confirmButtonText: translate('generated.environmentSecretManager.deleteSecret2'),
@@ -338,16 +348,7 @@ async function remove(secret: Secret): Promise<void> {
   } finally {
     confirmingDelete = false;
   }
-  if (signal.aborted || loading.value) return;
-  operationLoading.value = true;
-  try {
-    await service.remove(secret.id);
-    await load();
-  } catch (caught) {
-    showMessage(message(caught), 'error', caught);
-  } finally {
-    operationLoading.value = false;
-  }
+  if (!signal.aborted) await load();
 }
 
 function clearForm(): void {
@@ -596,7 +597,7 @@ function message(error: unknown): string {
       v-if="dialogOpen"
       ref="editorDialog"
       v-model="dialogOpen"
-      :close-locked="saving"
+      :doing="saving"
       :title="
         editing === undefined
           ? translate('generated.environmentSecretManager.addSecret2')

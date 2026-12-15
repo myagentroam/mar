@@ -89,9 +89,9 @@ export interface ConversationTemplateService {
     requestId: string
   ): Promise<ConversationTemplatePublishJob>;
   publishStatus(templateId: string, jobId: string): Promise<ConversationTemplatePublishJob>;
-  disable(templateId: string): Promise<void>;
-  archive(templateId: string): Promise<void>;
-  remove(templateId: string): Promise<void>;
+  disable(templateId: string, signal?: AbortSignal): Promise<void>;
+  archive(templateId: string, signal?: AbortSignal): Promise<void>;
+  remove(templateId: string, signal?: AbortSignal): Promise<void>;
 }
 
 const ERROR_MESSAGE_KEYS: Readonly<Record<string, string>> = {
@@ -336,10 +336,12 @@ export function createConversationTemplateService(request: Request): Conversatio
 
   async function mutateWithoutBody(
     templateId: string,
-    action: 'disable' | 'archive'
+    action: 'disable' | 'archive',
+    signal?: AbortSignal
   ): Promise<void> {
     await request(`/api/admin/conversation-templates/${segment(templateId)}/${action}`, {
-      method: 'POST'
+      method: 'POST',
+      ...(signal && { signal })
     });
   }
 
@@ -355,11 +357,12 @@ export function createConversationTemplateService(request: Request): Conversatio
     test,
     publish,
     publishStatus,
-    disable: (templateId) => mutateWithoutBody(templateId, 'disable'),
-    archive: (templateId) => mutateWithoutBody(templateId, 'archive'),
-    remove: async (templateId) => {
+    disable: (templateId, signal) => mutateWithoutBody(templateId, 'disable', signal),
+    archive: (templateId, signal) => mutateWithoutBody(templateId, 'archive', signal),
+    remove: async (templateId, signal) => {
       await request(`/api/admin/conversation-templates/${segment(templateId)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        ...(signal && { signal })
       });
     }
   };

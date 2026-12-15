@@ -297,6 +297,7 @@ export const workbenchShellEnUS = {
     }
   },
   common: {
+    submissionUnknown: 'The result is unknown. Refresh the list and check before trying again.',
     productVersion: 'MyAgentRoam {version}',
     close: 'Close',
     node: 'Node',

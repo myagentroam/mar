@@ -922,6 +922,7 @@ function modelSaveBody(): Record<string, unknown> {
 }
 
 async function remove(model: ModelSummary) {
+  let result: Awaited<ReturnType<typeof managedModels.removeModel>>;
   try {
     await MarMessageBox.confirm(
       translate('marAgentModels.confirmRemove', { name: model.name }),
@@ -929,11 +930,15 @@ async function remove(model: ModelSummary) {
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          result = await managedModels.removeModel(model.id);
+        },
         confirmButtonText: translate('marAgentModels.remove'),
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );
-    const result = await managedModels.removeModel(model.id);
+
     if (result === undefined) return;
     showMessage(translate('marAgentModels.removed'), 'success');
     await finishModelMutationRefresh(result.refresh);
@@ -1227,21 +1232,23 @@ async function removeCredential(credential: CodexCredentialSummary): Promise<voi
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          if (!beginCredentialAction(credential.id, 'REMOVE')) throw 'cancel';
+          try {
+            await credentialService.removeCredential(credential.id);
+          } finally {
+            finishCredentialAction(credential.id, 'REMOVE');
+          }
+        },
         confirmButtonText: translate('marAgentModels.remove'),
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );
-    await credentialAction(
-      credential.id,
-      'REMOVE',
-      async () => {
-        await credentialService.removeCredential(credential.id);
-        credentialDetailOpen.value = false;
-        showMessage(translate('marAgentModels.codexRemoved'), 'success');
-        await loadCredentials(false);
-      },
-      'marAgentModels.codexRemoveFailed'
-    );
+    if (lifetime.signal.aborted) return;
+    credentialDetailOpen.value = false;
+    showMessage(translate('marAgentModels.codexRemoved'), 'success');
+    await loadCredentials(false);
   } catch (error) {
     if (error !== 'cancel') showCodexRequestError(error, 'marAgentModels.codexRemoveFailed');
   }
@@ -1523,7 +1530,9 @@ async function refreshModels() {
 onMounted(() => {
   void (canManageModels.value ? load() : loadPersonalModels());
 });
+const lifetime = new AbortController();
 onBeforeUnmount(() => {
+  lifetime.abort();
   credentialLoadSequence += 1;
   modelDialogSequence += 1;
   modelTransportTest.dispose();
@@ -1918,6 +1927,7 @@ onBeforeUnmount(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="dialog"
       v-model="dialog"
+      :doing="saving"
       :title="
         duplicatingId
           ? translate('marAgentModels.duplicate')
@@ -2179,7 +2189,9 @@ onBeforeUnmount(() => {
         </MarFormItem>
       </MarForm>
       <template #footer>
-        <MarButton @click="dialog = false">{{ translate('marAgentModels.cancel') }}</MarButton>
+        <MarButton :disabled="saving" @click="dialog = false">{{
+          translate('marAgentModels.cancel')
+        }}</MarButton>
         <MarButton type="primary" :loading="saving" :disabled="!writable" @click="save">{{
           translate('marAgentModels.save')
         }}</MarButton>
@@ -2290,6 +2302,7 @@ onBeforeUnmount(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="credentialDialog"
       v-model="credentialDialog"
+      :doing="credentialSaving"
       :title="
         credentialEditId
           ? translate('marAgentModels.codexEditCredentialTitle')
@@ -2302,6 +2315,7 @@ onBeforeUnmount(() => {
     >
       <MarForm
         ref="credentialFormRef"
+        :disabled="credentialSaving"
         scroll-to-error
         :model="{ ...credentialContext, ...credentialDraft }"
         :rules="{ ...credentialOwnershipRules, ...credentialRules }"
@@ -2376,7 +2390,7 @@ onBeforeUnmount(() => {
         </MarFormItem>
       </MarForm>
       <template #footer>
-        <MarButton @click="credentialDialog = false">{{
+        <MarButton :disabled="credentialSaving" @click="credentialDialog = false">{{
           translate('marAgentModels.cancel')
         }}</MarButton>
         <MarButton type="primary" :loading="credentialSaving" @click="submitCredentialLogin">{{
@@ -2760,6 +2774,7 @@ onBeforeUnmount(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="catalogDialog"
       v-model="catalogDialog"
+      :doing="catalogImporting"
       :title="translate('marAgentModels.codexCatalogTitle')"
       width="min(1180px, calc(100vw - 32px))"
     >
@@ -2834,7 +2849,7 @@ onBeforeUnmount(() => {
         <span class="dialog-footer-summary">{{
           translate('marAgentModels.codexCatalogSelected', { count: selectedCatalogCount })
         }}</span>
-        <MarButton @click="catalogDialog = false">{{
+        <MarButton :disabled="catalogImporting" @click="catalogDialog = false">{{
           translate('marAgentModels.cancel')
         }}</MarButton>
         <MarButton

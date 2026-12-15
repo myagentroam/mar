@@ -101,6 +101,7 @@ describe('Quick prompt editor save ownership', () => {
     await view.editor.save();
     expect(view.validate).toHaveBeenCalledOnce();
     expect(view.request).toHaveBeenLastCalledWith('/api/quick-prompts', {
+      signal: expect.any(AbortSignal),
       method: 'POST',
       body: JSON.stringify({ phrase: 'created', prompt: 'Created body' })
     });
@@ -109,6 +110,7 @@ describe('Quick prompt editor save ownership', () => {
     view.editor.draft.prompt = 'Edited body';
     await view.editor.save();
     expect(view.request).toHaveBeenLastCalledWith('/api/quick-prompts/first%2Fid', {
+      signal: expect.any(AbortSignal),
       method: 'PATCH',
       body: JSON.stringify({ phrase: 'first', prompt: 'Edited body' })
     });
@@ -158,26 +160,28 @@ describe('Quick prompt editor save ownership', () => {
       view.request.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise);
       await open(view, first);
       const old = await startSave(view);
-      view.editor.close();
-      await nextTick();
-      await open(view, second);
-      expectSecond(view, false);
-      const current = await startSave(view);
-      expect(view.request).toHaveBeenLastCalledWith('/api/quick-prompts/second', {
+      apps.pop()!.unmount();
+      const next = mount();
+      next.request.mockReturnValueOnce(newRequest.promise);
+      await open(next, second);
+      expectSecond(next, false);
+      const current = await startSave(next);
+      expect(next.request).toHaveBeenLastCalledWith('/api/quick-prompts/second', {
+        signal: expect.any(AbortSignal),
         method: 'PATCH',
         body: JSON.stringify({ phrase: 'second', prompt: 'Second body' })
       });
-      expectSecond(view, true);
+      expectSecond(next, true);
       if (outcome === 'success') oldRequest.resolve({ prompt: first });
       else oldRequest.reject(new Error('Old save failed'));
       await old.saving;
-      expectSecond(view, true);
+      expectSecond(next, true);
       expect(view.refresh).toHaveBeenCalledOnce();
       expect(feedback.success).not.toHaveBeenCalled();
       expect(feedback.error).not.toHaveBeenCalled();
       newRequest.resolve({ prompt: second });
       await current.saving;
-      expect(view.editor.dialogOpen).toBe(false);
+      expect(next.editor.dialogOpen).toBe(false);
       expect(feedback.success).toHaveBeenCalledOnce();
     }
   );
@@ -191,33 +195,59 @@ describe('Quick prompt editor save ownership', () => {
       await open(view, first);
       const old = await startSave(view);
       expect(view.refresh).toHaveBeenCalledTimes(2);
-      view.editor.close();
+      expect(view.editor.dialogOpen).toBe(false);
       await nextTick();
       await open(view, second);
       if (outcome === 'success') refresh.resolve();
       else refresh.reject(new Error('Old refresh failed'));
       await old.saving;
       expectSecond(view, false);
-      expect(feedback.success).not.toHaveBeenCalled();
-      expect(feedback.error).not.toHaveBeenCalled();
+      expect(feedback.success).toHaveBeenCalledOnce();
+      expect(feedback.error).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
       await view.editor.save();
       expect(view.request).toHaveBeenLastCalledWith('/api/quick-prompts/second', expect.anything());
     }
   );
 
-  it('does not submit a new draft when old validation finishes after reopening', async () => {
+  it('locks before validation and discards validation after owner teardown', async () => {
     const view = mount();
     await open(view, first);
     const validation = deferred<boolean>();
     view.validate.mockReturnValueOnce(validation.promise);
     const old = await startSave(view);
     view.editor.close();
-    await nextTick();
-    await open(view, second);
+    await view.editor.save();
+    view.editor.openEdit(second);
+    expect(view.validate).toHaveBeenCalledOnce();
+    expect(view.editor.dialogOpen).toBe(true);
+    expect(view.editor.editing?.id).toBe(first.id);
+    apps.pop()!.unmount();
     validation.resolve(true);
     await old.saving;
     expect(view.request).not.toHaveBeenCalled();
-    expectSecond(view, false);
+  });
+
+  it('releases a timed out editor without replaying a late validation', async () => {
+    const view = mount();
+    await open(view, first);
+    const validation = deferred<boolean>();
+    view.validate.mockReturnValueOnce(validation.promise);
+    vi.useFakeTimers();
+    try {
+      const save = view.editor.save();
+      await vi.advanceTimersByTimeAsync(30000);
+      await save;
+      expect(view.editor.saving).toBe(false);
+      expect(feedback.error).toHaveBeenCalledWith(i18n.global.t('common.submissionUnknown'));
+      view.editor.close();
+      await open(view, second);
+      validation.resolve(true);
+      await nextTick();
+      expect(view.request).not.toHaveBeenCalled();
+      expectSecond(view, false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

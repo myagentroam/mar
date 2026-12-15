@@ -655,7 +655,7 @@ async function disable(row: AdminConversationTemplateSummary): Promise<void> {
     row,
     'conversationTemplates.disable',
     'conversationTemplates.disableConfirmation',
-    () => service.disable(row.id),
+    (deadline) => service.disable(row.id, deadline),
     'conversationTemplates.disabled',
     'conversationTemplates.disableFailed'
   );
@@ -666,7 +666,7 @@ async function archiveTemplate(row: AdminConversationTemplateSummary): Promise<v
     row,
     'conversationTemplates.archive',
     'conversationTemplates.archiveConfirmation',
-    () => service.archive(row.id),
+    (deadline) => service.archive(row.id, deadline),
     'conversationTemplates.archived',
     'conversationTemplates.archiveFailed'
   );
@@ -677,7 +677,7 @@ async function remove(row: AdminConversationTemplateSummary): Promise<void> {
     row,
     'conversationTemplates.remove',
     'conversationTemplates.removeConfirmation',
-    () => service.remove(row.id),
+    (deadline) => service.remove(row.id, deadline),
     'conversationTemplates.removed',
     'conversationTemplates.removeFailed',
     'danger'
@@ -688,7 +688,7 @@ async function confirmedMutation(
   row: AdminConversationTemplateSummary,
   actionKey: string,
   confirmationKey: string,
-  action: () => Promise<void>,
+  action: (deadline: AbortSignal) => Promise<void>,
   successKey: string,
   fallbackKey: string,
   type: 'warning' | 'danger' = 'warning'
@@ -708,19 +708,35 @@ async function confirmedMutation(
     await MarMessageBox.confirm(
       translate(confirmationKey, { name: row.name }),
       translate(actionKey),
-      { ...confirmationOptions(actionKey, type), signal }
+      {
+        ...confirmationOptions(actionKey, type),
+        signal,
+        submit: async (deadline) => {
+          signal.throwIfAborted();
+          mutations.set(row.id, actionKey);
+          try {
+            await action(deadline);
+          } catch (error) {
+            mutations.delete(row.id);
+            throw error;
+          }
+        },
+        submitError: (cause) => templateError(cause, fallbackKey)
+      }
     );
     if (signal.aborted) return;
-    mutations.set(row.id, actionKey);
-    await action();
-    if (disposed) return;
-    showMessage(translate(successKey), 'success');
-    await load();
   } catch (error) {
-    if (!disposed && error !== 'cancel' && error !== 'close')
+    if (!signal.aborted && error !== 'cancel' && error !== 'close')
       showMessage(templateError(error, fallbackKey), 'error', error);
+    return;
   } finally {
     confirming.delete(row.id);
+    if (signal.aborted) mutations.delete(row.id);
+  }
+  showMessage(translate(successKey), 'success');
+  try {
+    await load();
+  } finally {
     mutations.delete(row.id);
   }
 }
@@ -931,7 +947,7 @@ onMounted(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editDialogOpen"
       v-model="editDialogOpen"
-      :close-locked="draftBusy"
+      :doing="draftBusy"
       :title="
         editingTemplateId === undefined
           ? translate('conversationTemplates.add')

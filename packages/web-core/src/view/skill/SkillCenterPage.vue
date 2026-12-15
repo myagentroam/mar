@@ -96,7 +96,9 @@ onMounted(() => {
     targetsLoaded.value = true;
   });
 });
+const lifetime = new AbortController();
 onUnmounted(() => {
+  lifetime.abort();
   service.clearTarget();
   availablePagination.dispose();
 });
@@ -304,11 +306,13 @@ async function install(favorite: (typeof service.favorites.value)[number]): Prom
           {
             icon: marIcon('warning'),
             type: 'warning',
+            signal: lifetime.signal,
+            submit: () => service.install(favorite.id, nodeId, workspaceId, true),
             confirmButtonText: translate('generated.skillCenterPage.overwriteFiles'),
             cancelButtonText: translate('generated.skillCenterPage.cancel2')
           }
         );
-        await service.install(favorite.id, nodeId, workspaceId, true);
+
         showMessage(translate('generated.skillCenterPage.skillInstalled2'), 'success', error);
       } catch (confirmationError) {
         if (!isDialogCancellation(confirmationError))
@@ -372,93 +376,83 @@ function statusLabel(skill: InstalledSkillCard): string {
     : translate('generated.skillCenterPage.updateAvailable');
 }
 
-async function removeInstalled(name: string): Promise<void> {
-  if (targetNodeId.value === '' || targetMutationPending.value) return;
-  try {
-    await MarMessageBox.confirm(
-      translate('generated.skillCenterPage.deleteFromTheCurrentTargetTheSystem', { value0: name }),
-      translate('generated.skillCenterPage.deleteSkill'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('generated.skillCenterPage.deleteDirectory'),
-        cancelButtonText: translate('generated.skillCenterPage.cancel3')
-      }
-    );
-  } catch (error) {
-    if (isDialogCancellation(error)) return;
-    showMessage(
-      skillErrorMessage(
-        error,
-        translate('generated.skillCenterPage.unableToConfirmDeletionTryAgainLater')
-      ),
-      'error',
-      error
-    );
-    return;
-  }
-  await mutateCurrentTarget(
-    () => service.removeInstalled(name, targetNodeId.value, effectiveWorkspaceId.value),
+async function removeInstalled(name: string) {
+  const node = targetNodeId.value;
+  const workspace = effectiveWorkspaceId.value;
+  await confirmTargetChange(
+    translate('generated.skillCenterPage.deleteFromTheCurrentTargetTheSystem', { value0: name }),
+    translate('generated.skillCenterPage.deleteSkill'),
+    translate('generated.skillCenterPage.deleteDirectory'),
+    translate('generated.skillCenterPage.cancel3'),
+    () => service.removeInstalled(name, node, workspace),
     translate('generated.skillCenterPage.skillDeleted')
   );
 }
-
-async function repairGitExclude(): Promise<void> {
-  if (
-    targetNodeId.value === '' ||
-    effectiveWorkspaceId.value === undefined ||
-    targetMutationPending.value
-  )
-    return;
-  try {
-    await MarMessageBox.confirm(
-      translate('generated.skillCenterPage.repairingTheEnvironmentUpdatesTheWorkspaceS'),
-      translate('generated.skillCenterPage.repairSkillEnvironment'),
-      {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('generated.skillCenterPage.repair'),
-        cancelButtonText: translate('generated.skillCenterPage.cancel4')
-      }
-    );
-  } catch (error) {
-    if (isDialogCancellation(error)) return;
-    showMessage(
-      skillErrorMessage(
-        error,
-        translate('generated.skillCenterPage.unableToConfirmRepairTryAgainLater')
-      ),
-      'error',
-      error
-    );
-    return;
-  }
-  await mutateCurrentTarget(
-    () => service.repairGitExclude(targetNodeId.value, effectiveWorkspaceId.value!),
+async function repairGitExclude() {
+  const node = targetNodeId.value;
+  const workspace = effectiveWorkspaceId.value;
+  if (workspace === undefined) return;
+  await confirmTargetChange(
+    translate('generated.skillCenterPage.repairingTheEnvironmentUpdatesTheWorkspaceS'),
+    translate('generated.skillCenterPage.repairSkillEnvironment'),
+    translate('generated.skillCenterPage.repair'),
+    translate('generated.skillCenterPage.cancel4'),
+    () => service.repairGitExclude(node, workspace),
     translate('generated.skillCenterPage.localGitExcludeRulesRepaired')
   );
 }
-
-async function mutateCurrentTarget(operation: () => Promise<void>, success: string): Promise<void> {
-  const targetKey = `${targetNodeId.value}:${effectiveWorkspaceId.value ?? ''}`;
-  targetMutationPending.value = true;
+async function confirmTargetChange(
+  message: string,
+  title: string,
+  confirmButtonText: string,
+  cancelButtonText: string,
+  operation: () => Promise<void>,
+  success: string
+) {
+  const node = targetNodeId.value;
+  const workspace = effectiveWorkspaceId.value;
+  if (!node || targetMutationPending.value) return;
+  const current = () =>
+    !lifetime.signal.aborted &&
+    node === targetNodeId.value &&
+    workspace === effectiveWorkspaceId.value;
   try {
-    await operation();
-    showMessage(success, 'success');
+    await MarMessageBox.confirm(message, title, {
+      signal: lifetime.signal,
+      icon: marIcon('warning'),
+      type: 'warning',
+      confirmButtonText,
+      cancelButtonText,
+      submit: async () => {
+        if (!current() || targetMutationPending.value) throw 'cancel';
+        targetMutationPending.value = true;
+        try {
+          await operation();
+        } finally {
+          targetMutationPending.value = false;
+        }
+      },
+      submitError: (error) =>
+        skillErrorMessage(
+          error,
+          translate('generated.skillCenterPage.theSkillOperationDidNotCompleteTry2')
+        )
+    });
   } catch (error) {
-    showMessage(
-      skillErrorMessage(
-        error,
-        translate('generated.skillCenterPage.theSkillOperationDidNotCompleteTry2')
-      ),
-      'error',
-      error
-    );
-  } finally {
-    targetMutationPending.value = false;
-    if (`${targetNodeId.value}:${effectiveWorkspaceId.value ?? ''}` === targetKey)
-      await run(inspectTarget);
+    if (!isDialogCancellation(error))
+      showMessage(
+        skillErrorMessage(
+          error,
+          translate('generated.skillCenterPage.theSkillOperationDidNotCompleteTry2')
+        ),
+        'error',
+        error
+      );
+    return;
   }
+  if (!current()) return;
+  showMessage(success, 'success');
+  await run(inspectTarget);
 }
 
 function isDialogCancellation(error: unknown): boolean {

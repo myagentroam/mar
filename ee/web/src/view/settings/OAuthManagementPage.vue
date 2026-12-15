@@ -336,6 +336,18 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
         icon: marIcon('warning'),
         type: 'warning',
         signal: lifetime.signal,
+        submit: async () => {
+          if (!props.writable) throw 'cancel';
+          await props.request(
+            `/api/oauth-providers/${encodeURIComponent(provider.providerKey)}/enabled`,
+            { method: 'POST', body: JSON.stringify({ enabled: !provider.enabled }) }
+          );
+        },
+        submitError: (error) =>
+          oauthErrorMessage(
+            error,
+            translate('generated.oAuthManagementPage.unableToUpdateProviderStatus')
+          ),
         confirmButtonText: provider.enabled
           ? translate('generated.oAuthManagementPage.disable')
           : translate('generated.oAuthManagementPage.enable'),
@@ -345,25 +357,7 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
   } catch {
     return;
   }
-  if (!lifetime.signal.aborted && props.writable) await toggle(provider);
-}
-async function toggle(provider: OAuthProvider): Promise<void> {
-  try {
-    await props.request(
-      `/api/oauth-providers/${encodeURIComponent(provider.providerKey)}/enabled`,
-      { method: 'POST', body: JSON.stringify({ enabled: !provider.enabled }) }
-    );
-    await load();
-  } catch (error) {
-    showMessage(
-      oauthErrorMessage(
-        error,
-        translate('generated.oAuthManagementPage.unableToUpdateProviderStatus')
-      ),
-      'error',
-      error
-    );
-  }
+  if (!lifetime.signal.aborted) await load();
 }
 async function remove(provider: OAuthProvider): Promise<void> {
   try {
@@ -374,6 +368,19 @@ async function remove(provider: OAuthProvider): Promise<void> {
         icon: marIcon('warning'),
         type: 'warning',
         signal: lifetime.signal,
+        submit: async () => {
+          if (!props.writable) throw 'cancel';
+          try {
+            await props.request(
+              `/api/oauth-providers/${encodeURIComponent(provider.providerKey)}`,
+              { method: 'DELETE' }
+            );
+          } catch (error) {
+            if (lifetime.signal.aborted) showMessage(removalError(provider, error), 'error', error);
+            throw error;
+          }
+        },
+        submitError: (error) => removalError(provider, error),
         confirmButtonText: translate('generated.oAuthManagementPage.delete'),
         cancelButtonText: translate('generated.oAuthManagementPage.cancel')
       }
@@ -390,28 +397,16 @@ async function remove(provider: OAuthProvider): Promise<void> {
       );
     return;
   }
-  if (lifetime.signal.aborted || !props.writable) return;
-  try {
-    await props.request(`/api/oauth-providers/${encodeURIComponent(provider.providerKey)}`, {
-      method: 'DELETE'
-    });
-  } catch (error) {
-    showMessage(
-      translate('oauthRemoval.failed', {
-        name: provider.name,
-        error: oauthErrorMessage(
-          error,
-          translate('generated.oAuthManagementPage.unableToDeleteOAuthProvider')
-        )
-      }),
-      'error',
-      error
-    );
-    return;
-  }
-  if (lifetime.signal.aborted)
-    showMessage(translate('oauthRemoval.removed', { name: provider.name }), 'success');
-  else await load();
+  if (!lifetime.signal.aborted) await load();
+}
+function removalError(provider: OAuthProvider, error: unknown) {
+  return translate('oauthRemoval.failed', {
+    name: provider.name,
+    error: oauthErrorMessage(
+      error,
+      translate('generated.oAuthManagementPage.unableToDeleteOAuthProvider')
+    )
+  });
 }
 onMounted(() => {
   void load();
@@ -588,6 +583,7 @@ onBeforeUnmount(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="open"
       v-model="open"
+      :doing="saving"
       :title="
         editing
           ? translate('generated.oAuthManagementPage.editOAuthProvider')
@@ -726,7 +722,7 @@ onBeforeUnmount(() => {
           }}</MarCheckbox></MarFormItem
         ></MarForm
       ><template #footer
-        ><MarButton @click="open = false">{{
+        ><MarButton :disabled="saving" @click="open = false">{{
           translate('generated.oAuthManagementPage.cancel2')
         }}</MarButton
         ><MarButton type="primary" :loading="saving" :disabled="!writable" @click="save">{{

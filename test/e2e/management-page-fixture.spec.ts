@@ -98,8 +98,8 @@ test('Environment secret deletion defaults to cancel and locks the row until ret
   await page.keyboard.press('Enter');
   await expect(dialog).toHaveCount(0);
   expect(await calls()).toHaveLength(1);
+  await remove.click();
   for (const attempt of [1, 2]) {
-    await remove.click();
     await dialog.getByRole('button', { name: '删除', exact: true }).click();
     await expect.poll(calls).toHaveLength(attempt + 1);
     expect((await calls())[attempt]).toBe('/api/environment-secrets/fixture-secret');
@@ -111,7 +111,10 @@ test('Environment secret deletion defaults to cancel and locks the row until ret
       (index) => window.managementPageFixture.settle(index, index === 2),
       attempt
     );
-    if (attempt === 1) await expect(remove).toBeEnabled();
+    if (attempt === 1) {
+      await expect(dialog.getByRole('alert')).toBeVisible();
+      await expect(remove).toBeEnabled();
+    }
   }
   await expect.poll(calls).toHaveLength(4);
   expect((await calls())[3]).toBe((await calls())[0]);

@@ -713,7 +713,7 @@ test('Mobile password dialog returns without submitting and reopens without the 
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
 });
 
-test('Personal password dialog ignores a previous opening completing after it is reopened', async ({
+test('Personal password dialog locks dismissal during password submission and clears the next draft', async ({
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
@@ -744,17 +744,19 @@ test('Personal password dialog ignores a previous opening completing after it is
     .fill('updated-password');
   await dialog.getByRole('button', { name: '确认修改' }).click();
   await expect.poll(() => typeof finish).toBe('function');
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  await open.click();
   const current = dialog.getByRole('textbox', { name: '当前密码', exact: true });
+  try {
+    await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeDisabled();
+    await expect(current).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+  } finally {
+    await finish();
+  }
+  await expect(dialog).toHaveCount(0);
+  await open.click();
   await expect(current).toHaveValue('');
   await current.fill('new-draft-password');
-  await finish();
-  await expect(dialog.getByRole('button', { name: '确认修改' })).not.toHaveAttribute(
-    'aria-busy',
-    'true'
-  );
-  await expect(dialog).toBeVisible();
   await expect(current).toHaveValue('new-draft-password');
 });
 

@@ -352,6 +352,7 @@ async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void>
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: () => service.setSourceEnabled(source.id, !source.enabled, false),
           confirmButtonText: source.enabled
             ? translate('generated.skillSourceManagementPage.disable')
             : translate('generated.skillSourceManagementPage.enable'),
@@ -373,7 +374,7 @@ async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void>
     return;
   }
   await run(
-    () => mutateSource(() => service.setSourceEnabled(source.id, !source.enabled)),
+    () => mutateSource(service.loadSources),
     translate('generated.skillSourceManagementPage.skillSourceStatusUpdated')
   );
 }
@@ -434,6 +435,7 @@ async function removeSource(source: SkillSourceCard): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: () => service.removeSource(source.id, false),
           confirmButtonType: 'danger',
           confirmButtonText: translate('generated.skillSourceManagementPage.delete'),
           cancelButtonText: translate('generated.skillSourceManagementPage.cancel')
@@ -454,7 +456,7 @@ async function removeSource(source: SkillSourceCard): Promise<void> {
     return;
   }
   await run(
-    () => mutateSource(() => service.removeSource(source.id)),
+    () => mutateSource(service.loadSources),
     translate('generated.skillSourceManagementPage.skillSourceDeleted')
   );
 }
@@ -470,6 +472,7 @@ async function removeSkill(id: string, name: string): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: () => service.remove(id, false),
           confirmButtonType: 'danger',
           confirmButtonText: translate('generated.skillSourceManagementPage.remove'),
           cancelButtonText: translate('generated.skillSourceManagementPage.cancel2')
@@ -489,10 +492,7 @@ async function removeSkill(id: string, name: string): Promise<void> {
     );
     return;
   }
-  await run(
-    () => service.remove(id),
-    translate('generated.skillSourceManagementPage.skillRemoved')
-  );
+  await run(service.loadCatalog, translate('generated.skillSourceManagementPage.skillRemoved'));
 }
 
 function isDialogCancellation(error: unknown): boolean {
@@ -872,7 +872,7 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="sourceDialog"
       v-model="sourceDialog"
-      :close-locked="saving"
+      :doing="saving"
       :title="translate('generated.skillSourceManagementPage.addSkillSource2')"
       width="min(520px, calc(100vw - 32px))"
     >
@@ -933,7 +933,7 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="catalogDialog"
       v-model="catalogDialog"
-      :close-locked="saving"
+      :doing="saving"
       :title="translate('generated.skillSourceManagementPage.addToCatalog2')"
       width="min(460px, calc(100vw - 32px))"
     >
@@ -995,7 +995,7 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editDialog"
       v-model="editDialog"
-      :close-locked="saving"
+      :doing="saving"
       :title="translate('generated.skillSourceManagementPage.editSkillInformation')"
       width="min(460px, calc(100vw - 32px))"
       destroy-on-close

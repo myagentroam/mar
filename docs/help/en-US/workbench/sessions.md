@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # Create and Manage Sessions
@@ -37,7 +37,7 @@ Aside keeps at most one session tab per Workspace. Opening another session repla
 
 The Aside session header has no session list or split-pane button. On mobile, tap the back button to the left of the Aside tabs, then open the session list from the main conversation header. On desktop, use the main conversation header to collapse or expand Aside.
 
-Agent operations and messages from other sessions appear in the [Agent collaboration](conversation.md) group inside the work process. The group does not provide session shortcuts. To view a target session, send a message, or stop its run, open it from the session list or collaboration network. Normal session permissions still apply.
+When a message from another session starts a new turn, it appears in the main conversation. Agent operations and follow-up messages added to the same turn by other sessions appear in the [Agent collaboration](conversation.md) group inside the work process. The group does not provide session shortcuts. To view a target session, send a message, or stop its run, open it from the session list or collaboration network. Normal session permissions still apply.
 
 When an Agent sends a message or sets a Goal on an ancestor session that has ended or is stopping, the operation returns `AGENT_ANCESTOR_NOT_ACTIVE` without restarting it. Sending works again once the ancestor is running. Users can still resume sessions manually.
 

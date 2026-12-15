@@ -15,7 +15,7 @@ import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
-import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
+import { confirmGrantRevocation } from '../../service/grant-revocation-service.js';
 import type { MarAgentModelSummary as ModelSummary } from '@myagentroam/protocol';
 import {
   organizationCascaderOptions,
@@ -224,9 +224,8 @@ async function removeGrant(dialog: GrantOpening, grant: Grant): Promise<void> {
   const canRevoke = () => canWrite(dialog) && dialog.grants.some((item) => item.id === grantId);
   if (!canRevoke()) return;
   dialog.revokingGrantIds.add(grantId);
-  let submitted = false;
   try {
-    await MarMessageBox.confirm(
+    await confirmGrantRevocation(
       translate('marAgentModels.confirmRevoke'),
       translate('marAgentModels.revoke'),
       {
@@ -234,18 +233,19 @@ async function removeGrant(dialog: GrantOpening, grant: Grant): Promise<void> {
         type: 'warning',
         confirmButtonText: translate('marAgentModels.revoke'),
         signal: dialog.signal,
+        submit: async () => {
+          if (!canRevoke()) throw 'cancel';
+          await props.request(`/api/resource-grants/${encodeURIComponent(grantId)}`, {
+            method: 'DELETE'
+          });
+        },
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );
-    if (!canRevoke()) return;
-    submitted = true;
-    await props.request(`/api/resource-grants/${encodeURIComponent(grantId)}`, {
-      method: 'DELETE'
-    });
     if (await refreshGrantState(dialog))
       showMessage(writeResultMessage(dialog, translate('marAgentModels.grantRemoved')), 'success');
   } catch (error) {
-    if (submitted || (opening.value === dialog && error !== 'cancel' && error !== 'close'))
+    if (error !== 'cancel' && error !== 'close')
       showMessage(
         writeResultMessage(
           dialog,
@@ -277,6 +277,7 @@ defineExpose({ open: openGrants });
 </script>
 <template>
   <MarDialog
+    :doing="opening.saving || opening.revokingGrantIds.size > 0"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="opening"
@@ -387,7 +388,11 @@ defineExpose({ open: openGrants });
       </MarTable>
     </div>
     <template #footer>
-      <MarButton :onClick="opening.close">{{ translate('marAgentModels.close') }}</MarButton>
+      <MarButton
+        :disabled="opening.saving || opening.revokingGrantIds.size > 0"
+        :onClick="opening.close"
+        >{{ translate('marAgentModels.close') }}</MarButton
+      >
       <MarButton
         type="primary"
         :disabled="!writable || opening.loading"

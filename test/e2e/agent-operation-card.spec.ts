@@ -23,6 +23,8 @@ for (const [theme, width] of [
     const initialTask = page
       .locator('.user_message')
       .filter({ hasText: 'Review the implementation.' });
+    await expect(initialTask).toBeVisible();
+    await expect(initialTask).toHaveCSS('justify-self', width === 390 ? 'stretch' : 'end');
     await expect(initialTask.locator('.conversation-item-heading')).toHaveText(
       'From parent session Planning session'
     );
@@ -141,9 +143,14 @@ for (const [theme, width] of [
     await expect(messageBody).toBeVisible();
     const sourceHeading = messageBody.locator('.conversation-item-heading > strong');
     await expect(sourceHeading).toHaveText('From child session Review session');
-    const metaSize = await sourceHeading.evaluate((element) =>
-      getComputedStyle(element).getPropertyValue('--mar-font-size-meta').trim()
-    );
+    const metaSize = await sourceHeading.evaluate((element) => {
+      const probe = document.createElement('span');
+      probe.style.fontSize = 'var(--mar-font-size-meta)';
+      element.append(probe);
+      const size = getComputedStyle(probe).fontSize;
+      probe.remove();
+      return size;
+    });
     await expect(sourceHeading).toHaveCSS('font-size', metaSize);
     await expect(sourceHeading).toHaveCSS('font-weight', '400');
     const bodyText = messageBody.locator('.conversation-message');

@@ -496,3 +496,32 @@ test('Mobile Back rejects an input prompt inside a Dialog without committing its
   await parent.getByRole('button', { name: 'Owner close' }).click();
   await expect(page.getByLabel('Prompt result')).toHaveText('cancel');
 });
+
+test('Async confirmation blocks mobile Back and duplicate submission, then permits exit on an unknown result', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.getByRole('button', { name: 'Update record' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Update record' });
+  const apply = dialog.getByRole('button', { name: 'Apply' });
+  await apply.evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error('Expected an Apply button');
+    button.click();
+    button.click();
+  });
+  await expect(apply).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+        history.back();
+      })
+  );
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('[data-attempts]')).toHaveText('1');
+  await page.evaluate(() => window.dispatchEvent(new Event('fail-write')));
+  await expect(dialog.getByRole('alert')).toContainText(/unknown|未确认/);
+  await expect(apply).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});

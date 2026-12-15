@@ -7,6 +7,7 @@ import type { UserSessionSummary } from '../model/workbench.js';
  */
 import { computed, proxyRefs, ref, type Ref } from 'vue';
 import type { AppLocale } from '../i18n/locale-config.js';
+import { cacheCsrfToken, clearCsrfToken, readCsrfToken } from './csrf-token-storage.js';
 import { ApiError } from '../util/api-error.js';
 
 export interface AuthenticationPresentation {
@@ -48,7 +49,6 @@ export interface AdminAuthStateOptions {
   readonly errorMessage: (error: unknown) => string;
 }
 
-const CSRF_STORAGE_KEY = 'mar.user.csrf-token';
 const MIN_PASSWORD_LENGTH = 8;
 const LOGIN_ACTIVITY_INTERVAL_MS = 60_000;
 const LOGIN_ACTIVITY_FAILURE_INTERVAL_MS = 10_000;
@@ -62,7 +62,8 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
   let nextActivityAt = 0;
   const authenticationUnknown = ref(false);
   const restoring = ref(false);
-  const accountKey = ref('');
+  const signingOut = ref(false);
+  let minimumMask: Promise<void> | undefined;
   const sessionsRefreshing = ref(false);
   const sessionsManualRefresh = ref(false);
   const sessionsReadState = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle');
@@ -137,8 +138,14 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
   }
 
   function returnToLogin(): void {
+    const reload = options.admin.value.authenticated;
     replaceIdentity();
     clearIdentity();
+    if (!reload) return;
+    signingOut.value = true;
+    options.onSignedOut();
+    if (minimumMask) void minimumMask.then(() => window.location.reload());
+    else window.location.reload();
   }
 
   function clearIdentity(): void {
@@ -149,26 +156,19 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     options.loading.value = false;
     options.sessions.value = [];
     options.csrfToken.value = '';
-    try {
-      window.sessionStorage.removeItem(CSRF_STORAGE_KEY);
-    } catch {
-      // Unavailable persistence must not retain the previous account in memory.
-    }
-    options.onSignedOut();
+    clearCsrfToken();
   }
 
   function publishIdentity(next: AdminState): void {
     if (typeof next.userId !== 'number') throw new Error('AUTHENTICATION_RESPONSE_INVALID');
-    if (!options.admin.value.authenticated || options.admin.value.userId !== next.userId) {
-      options.onAccountChanged?.(next.userId);
-      accountKey.value = `${next.userId}:${identityGeneration}`;
-    }
+    if (!options.admin.value.authenticated) options.onAccountChanged?.(next.userId);
     options.admin.value = next;
   }
 
   async function refresh(): Promise<void> {
-    let generation = ++refreshGeneration;
-    let identity = identityGeneration;
+    if (signingOut.value) return;
+    const generation = ++refreshGeneration;
+    const identity = identityGeneration;
     const isCurrent = () => generation === refreshGeneration && identity === identityGeneration;
     restoring.value = true;
     try {
@@ -180,13 +180,10 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
       }
       if (typeof nextAdmin.userId !== 'number') throw new Error('AUTHENTICATION_RESPONSE_INVALID');
       if (options.admin.value.authenticated && nextAdmin.userId !== options.admin.value.userId) {
-        identity = replaceIdentity();
-        generation = refreshGeneration;
-        // End A as soon as the Server confirms B, even if B's CSRF renewal fails.
-        clearIdentity();
-        restoring.value = true;
+        returnToLogin();
+        return;
       }
-      const storedCsrfToken = window.sessionStorage.getItem(CSRF_STORAGE_KEY) ?? '';
+      const storedCsrfToken = readCsrfToken();
       if (storedCsrfToken.length === 0) await options.renewCsrfToken();
       if (!isCurrent()) return;
       if (storedCsrfToken.length > 0) options.csrfToken.value = storedCsrfToken;
@@ -266,13 +263,13 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     if (sessionRevoking.value !== undefined || sessionsRefreshing.value || options.loading.value)
       return;
     const generation = identityGeneration;
+    if (session.current)
+      return signOut(`/api/auth/sessions/${encodeURIComponent(session.id)}`, 'DELETE');
     sessionRevoking.value = session.id;
     try {
       await options.request(`/api/auth/sessions/${encodeURIComponent(session.id)}`, {
         method: 'DELETE'
       });
-      if (generation !== identityGeneration) return;
-      if (session.current) returnToLogin();
     } catch (error) {
       if (generation !== identityGeneration) return;
       options.notice(
@@ -286,7 +283,7 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     } finally {
       if (generation === identityGeneration) sessionRevoking.value = undefined;
     }
-    if (generation === identityGeneration && !session.current) await refreshSessions();
+    if (generation === identityGeneration) await refreshSessions();
   }
 
   async function login(credentials: {
@@ -304,9 +301,9 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
       if (generation !== identityGeneration) return;
       options.invalidateRequests();
       refreshGeneration += 1;
-      if (options.admin.value.authenticated) clearIdentity();
+      if (options.admin.value.authenticated) return returnToLogin();
       options.csrfToken.value = result.csrfToken;
-      window.sessionStorage.setItem(CSRF_STORAGE_KEY, result.csrfToken);
+      cacheCsrfToken(result.csrfToken);
       publishIdentity(result);
       authenticationUnknown.value = false;
       await syncBrowserLocale(result.locale, () => generation === identityGeneration);
@@ -383,11 +380,13 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
       options.invalidateRequests();
       refreshGeneration += 1;
       if (typeof result.userId !== 'number') throw new Error('AUTHENTICATION_RESPONSE_INVALID');
-      if (options.admin.value.authenticated && options.admin.value.userId !== result.userId)
-        clearIdentity();
+      if (options.admin.value.authenticated && options.admin.value.userId !== result.userId) {
+        returnToLogin();
+        return true;
+      }
       publishIdentity(result);
       options.csrfToken.value = result.csrfToken;
-      window.sessionStorage.setItem(CSRF_STORAGE_KEY, result.csrfToken);
+      cacheCsrfToken(result.csrfToken);
       options.password.value = '';
       // Let the initiating dialog close before feedback chooses its visible owner.
       onConfirmed?.();
@@ -413,15 +412,25 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     }
   }
 
-  async function logout(): Promise<void> {
+  const logout = () => signOut('/api/auth/logout', 'POST');
+
+  // Start the request with the mask, not after its minimum display interval.
+  async function signOut(path: string, method: 'POST' | 'DELETE'): Promise<void> {
+    if (signingOut.value) return;
     const generation = identityGeneration;
+    signingOut.value = true;
     options.loading.value = true;
     try {
-      await options.request('/api/auth/logout', { method: 'POST' });
-      if (generation !== identityGeneration) return;
-      returnToLogin();
+      minimumMask = new Promise<void>((resolve) => setTimeout(resolve, 500));
+      await options.request(path, { method });
+      await minimumMask;
+      minimumMask = undefined;
+      if (generation === identityGeneration) returnToLogin();
     } catch (error) {
       if (generation !== identityGeneration) return;
+      minimumMask = undefined;
+      signingOut.value = false;
+      options.loading.value = false;
       options.notice(
         translate('generated.adminAuthService.unableToSignOut', {
           value0: options.errorMessage(error)
@@ -429,14 +438,12 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
         'error',
         error
       );
-    } finally {
-      if (generation === identityGeneration) options.loading.value = false;
     }
   }
 
   return {
     view: proxyRefs({
-      accountKey,
+      signingOut,
       admin: options.admin,
       adminLoaded: options.loaded,
       authenticationUnknown,
@@ -477,7 +484,7 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
 }
 
 export interface WorkbenchIdentityView {
-  accountKey: string;
+  signingOut: boolean;
   admin: {
     readonly userId?: number;
     readonly authenticated: boolean;

@@ -128,6 +128,17 @@ async function changeGrant(grant?: ConversationTemplateGrant): Promise<void> {
           translate('conversationTemplates.revoke'),
           {
             signal: pending.signal,
+            submit: async () => {
+              pending.signal.throwIfAborted();
+              grantAction.value = { kind: 'revoke', id: grant.id };
+              try {
+                await service.removeGrant(grant.id);
+              } catch (error) {
+                if (current()) grantAction.value = undefined;
+                throw error;
+              }
+            },
+            submitError: (error) => templateError(error, 'conversationTemplates.grantRemoveFailed'),
             type: 'warning',
             confirmButtonType: 'danger',
             confirmButtonText: translate('conversationTemplates.revoke'),
@@ -138,8 +149,6 @@ async function changeGrant(grant?: ConversationTemplateGrant): Promise<void> {
         confirmation = undefined;
       }
       if (pending.signal.aborted || !current() || !props.writable) return;
-      grantAction.value = { kind: 'revoke', id: grant.id };
-      await service.removeGrant(grant.id);
     } else {
       if (target === undefined || !grantOrganizations.value.some((org) => org.id === target))
         return;
@@ -258,7 +267,7 @@ onBeforeUnmount(() => {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="grantDialogOpen && selectedTemplate"
     v-model="grantDialogOpen"
-    :close-locked="!!grantAction"
+    :doing="!!grantAction"
     :title="translate('conversationTemplates.accessDialogTitle', { name: selectedTemplate.name })"
     width="min(720px, calc(100vw - 32px))"
   >

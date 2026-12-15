@@ -8,7 +8,7 @@ import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { createUuid } from '../../util/uuid.js';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import WorkspaceFileTree from './WorkspaceFileTree.vue';
@@ -85,6 +85,8 @@ watch(
 const buttonLoading = computed(
   () => filesBusy.value && rootReady.value && !fileTree.refreshError.value
 );
+const lifetime = new AbortController();
+onBeforeUnmount(() => lifetime.abort());
 const readBusy = computed(() => filesBusy.value || props.watchStatus === 'loading');
 const showReadState = computed(
   () =>
@@ -228,12 +230,22 @@ async function onFileTreeAction(
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          if (!current()) throw 'cancel';
+          await filesController.mutate(
+            scope,
+            'DELETE',
+            node.path,
+            undefined,
+            'operation',
+            lifetime.signal
+          );
+        },
         confirmButtonText: translate('generated.workspaceInspector.delete'),
         cancelButtonText: translate('generated.workspaceInspector.cancel2')
       }
     );
-    if (!current()) return;
-    await filesController.mutate(scope, 'DELETE', node.path);
   } catch (error) {
     if (error === 'cancel' || error === 'close') return;
     if (current()) emit('failure', error, translate('generated.workspaceInspector.fileOperation'));

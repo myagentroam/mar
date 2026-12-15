@@ -15,6 +15,9 @@ export interface MarMessageBoxOptions {
   inputErrorMessage?: string;
   inputValidator?: (value: string) => boolean | string | undefined;
   signal?: AbortSignal;
+  /** Confirm stays open until the write resolves. A rejection leaves the action retryable. */
+  submit?: (deadline: AbortSignal) => Promise<void>;
+  submitError?: (cause: unknown) => string;
   /** Keep a child modal inside its overlay owner for outside-dismiss and focus ancestry. */
   mountTarget?: HTMLElement | undefined;
 }

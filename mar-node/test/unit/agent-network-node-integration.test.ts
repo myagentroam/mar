@@ -386,7 +386,9 @@ describe('Node Agent Network owner integration', () => {
         return conversationSegments(turn)[0]!.items.find((item) => item.id === turn.userItemId)!;
       };
       expect(firstInput(c).processGroup).toBeUndefined();
-      expect(firstInput(side).processGroup).toEqual({ id: expect.any(String), isStart: true });
+      const wakeMessage = firstInput(side);
+      expect(wakeMessage.processGroup).toBeUndefined();
+      expect(wakeMessage.payload).toMatchObject({ text: expect.stringContaining('Join the work') });
       const goalSide = await create('orchestration-side-goal');
       await core.agentNetworkService.send(actor(a), {
         agentId: goalSide,

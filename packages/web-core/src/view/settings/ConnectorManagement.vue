@@ -58,7 +58,7 @@ const selectedTemplate = ref<ConnectorTemplate>();
 const customChoice = ':custom';
 const installing = computed(() => draft.kind === customChoice);
 // A ZIP request publishes immediately; dismissal cannot undo a submitted upload.
-const publishing = computed(() => installing.value && saving.value);
+const lifetime = new AbortController();
 const duplicate = computed(
   () =>
     !editing.value &&
@@ -477,10 +477,16 @@ async function remove(instance: ConnectorInstance): Promise<void> {
     await MarMessageBox.confirm(
       translate('marAgentModels.connectorRemoveConfirm'),
       translate('marAgentModels.remove'),
-      { icon: marIcon('warning'), type: 'warning' }
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          if (!props.writable) throw 'cancel';
+          await service.remove(instance.id, instance.revision);
+        }
+      }
     );
-    if (disposed || !props.writable) return;
-    await service.remove(instance.id, instance.revision);
     if (!disposed) await load();
   } catch (error) {
     if (!disposed && error !== 'cancel' && error !== 'close')
@@ -582,6 +588,7 @@ watch(
 );
 onMounted(() => void load());
 onBeforeUnmount(() => {
+  lifetime.abort();
   sequence++;
   listSequence++;
   disposed = true;
@@ -716,7 +723,7 @@ onBeforeUnmount(() => {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="dialog"
     v-model="dialog"
-    :close-locked="publishing"
+    :doing="saving"
     :title="
       translate(
         updatingId
@@ -818,7 +825,7 @@ onBeforeUnmount(() => {
         /> </template
     ></MarForm>
     <template #footer>
-      <MarButton :disabled="publishing" @click="dialog = false">{{
+      <MarButton :disabled="saving" @click="dialog = false">{{
         translate('marAgentModels.cancel')
       }}</MarButton>
       <MarButton

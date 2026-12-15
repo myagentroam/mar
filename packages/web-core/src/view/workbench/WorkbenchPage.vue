@@ -3,6 +3,7 @@
   lang="ts"
   generic="ManagementSection extends string, RegistrationContext, NodeRegistrationContext"
 >
+import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import LoginPage from '../../view/LoginPage.vue';
 import AuthenticationUnavailable from '../../view/AuthenticationUnavailable.vue';
@@ -100,6 +101,7 @@ function closeStandaloneFileWindow(): void {
 <template>
   <main
     ref="shell"
+    :inert="page.identity.signingOut"
     class="console-shell"
     :style="panelStyle"
     :class="{ 'console-shell--gate': gated }"
@@ -137,7 +139,7 @@ function closeStandaloneFileWindow(): void {
       @submit="page.identity.changePassword"
     />
 
-    <template v-else :key="page.identity.accountKey">
+    <template v-else>
       <input
         :ref="
           (element) => (page.uploads.workspaceUploadRecoveryInput = element as HTMLInputElement)
@@ -308,9 +310,23 @@ function closeStandaloneFileWindow(): void {
     />
     <p class="sr-only" data-testid="web-health">{{ t('common.webReady') }}</p>
   </main>
+  <Teleport to="body">
+    <div
+      v-if="page.identity.signingOut"
+      v-mar-loading:page="true"
+      class="sign-out-mask"
+      role="status"
+      :aria-label="t('common.loading')"
+    />
+  </Teleport>
 </template>
 
 <style scoped>
+.sign-out-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
 .console-shell {
   --mar-sidebar-available-width: max(
     220px,

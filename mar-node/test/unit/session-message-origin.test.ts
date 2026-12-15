@@ -148,10 +148,10 @@ it.each(
       await eventually(() => startTurn.mock.calls.length === 2);
       expect(readOrigin(startTurn.mock.calls[1]![1])).toEqual([sendSnapshot]);
       const queuedTurn = node.runtime.conversationTurnForRun(started.run.id)!;
-      expect(conversationSegments(queuedTurn)[0]!.items[0]).toMatchObject({
-        id: queuedTurn.userItemId,
-        processGroup: { isStart: true }
-      });
+      const opener = conversationSegments(queuedTurn)[0]!.items[0]!;
+      expect(opener.id).toBe(queuedTurn.userItemId);
+      expect(opener.processGroup).toBeUndefined();
+      expect(readOrigin((opener.payload as { text: string }).text)).toEqual([sendSnapshot]);
       const steerId = crypto.randomUUID();
       const steered = (await node.executeNodeOperation('session.message', {
         sessionId: started.session.id,

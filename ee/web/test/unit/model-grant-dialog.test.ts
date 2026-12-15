@@ -39,7 +39,15 @@ describe('Model grant dialog', () => {
     vi.stubGlobal('window', {
       matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
     });
-    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue(confirmed);
+    vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+      await Promise.race([
+        options!.submit!(new AbortController().signal),
+        new Promise<never>((_, reject) =>
+          options!.signal!.addEventListener('abort', () => reject('cancel'), { once: true })
+        )
+      ]);
+      return 'confirm' as const;
+    });
     readGrants.mockReset().mockImplementation(async (id) => ({
       grants: id === modelA.id ? [grantA] : [grantB]
     }));
@@ -204,6 +212,49 @@ describe('Model grant dialog', () => {
       expect(button('Grant').props.loading).toBe(false);
     }
   );
+
+  it.each(['retry', 'cancel'] as const)(
+    'does not repeat a dialog error after %s',
+    async (action) => {
+      const failure = new Error('Denied');
+      writeGrant.mockRejectedValueOnce(failure);
+      const inline = vi.fn();
+      vi.mocked(MarMessageBox.confirm).mockImplementationOnce(async (_message, _title, options) => {
+        const submit = () => options!.submit!(new AbortController().signal);
+        await submit().catch(inline);
+        if (action === 'cancel') throw 'cancel';
+        await submit();
+        return confirmed;
+      });
+      await open(modelA);
+      await trigger(button('Revoke'), 'onClick');
+      expect(inline).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(writeGrant).toHaveBeenCalledTimes(action === 'retry' ? 2 : 1);
+      expect(refresh).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0);
+      expect(showMessage).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0);
+      if (action === 'retry')
+        expect(showMessage).toHaveBeenCalledWith('Model access revoked.', 'success');
+    }
+  );
+
+  it('reports a rejected revoke for the original model after changing targets', async () => {
+    const write = Promise.withResolvers<object>();
+    writeGrant.mockReturnValueOnce(write.promise);
+    await open(modelA);
+    const revoking = trigger(button('Revoke'), 'onClick');
+    await flushComponent();
+    expect(button('Close').props.disabled).toBe(true);
+    await open(modelB);
+    const failure = new Error('Rejected revoke');
+    write.reject(failure);
+    await revoking;
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/Assistant A.*Rejected revoke/),
+      'error',
+      failure
+    );
+    expect(refresh).not.toHaveBeenCalled();
+  });
 
   it('does not reopen a closed dialog when its submitted revoke finishes', async () => {
     const write = Promise.withResolvers<object>();

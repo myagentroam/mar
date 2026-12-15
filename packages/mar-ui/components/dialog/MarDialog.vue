@@ -20,6 +20,8 @@ const props = withDefaults(
     showClose?: boolean;
     /** Block user dismissal, including mobile Back. The owner can still close via modelValue. */
     closeLocked?: boolean;
+    /** A local submission, unlike a dismissible read, owns the dialog until settled. */
+    doing?: boolean;
     focusCloseOnOpen?: boolean;
     closeOnClickModal?: boolean;
     closeOnPressEscape?: boolean;
@@ -28,6 +30,7 @@ const props = withDefaults(
   }>(),
   { showClose: true, closeOnClickModal: true, closeOnPressEscape: true }
 );
+const locked = computed(() => props.doing || props.closeLocked);
 const emit = defineEmits<{
   'update:modelValue': [value: boolean];
   close: [];
@@ -114,7 +117,7 @@ async function finish(fromUser: boolean, alreadyClosed = false) {
 }
 
 function handleClose(): void {
-  if (props.closeLocked || !dialog.value?.open || pending || leaving.value) return;
+  if (locked.value || !dialog.value?.open || pending || leaving.value) return;
   if (!props.beforeClose) {
     void finish(true);
     return;
@@ -125,7 +128,7 @@ function handleClose(): void {
     if (request !== generation || disposed) return;
     generation += 1;
     pending = false;
-    if (!cancel && !props.closeLocked) void finish(true);
+    if (!cancel && !locked.value) void finish(true);
   };
   // A synchronous guard may deliberately withhold done. An async guard settles on return,
   // unless it has already called done. Older callbacks never close a newer opening.
@@ -254,6 +257,7 @@ defineExpose({
       :class="{ 'is-align-center': alignCenter && !fullscreen }"
       role="dialog"
       aria-modal="true"
+      :aria-busy="doing || undefined"
       :data-closing="leaving || undefined"
       :aria-label="ariaLabel"
       :aria-labelledby="ariaLabel ? undefined : titleId"
@@ -285,7 +289,7 @@ defineExpose({
             <h2 :id="titleId" class="mar-ui-dialog__title">{{ title }}</h2>
           </slot>
           <MarButton
-            v-if="showClose && !closeLocked"
+            v-if="showClose && !locked"
             ref="closeButton"
             class="mar-ui-dialog__close mar-icon-action"
             text

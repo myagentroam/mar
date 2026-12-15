@@ -83,6 +83,10 @@ export function createConversationRenderWindow(options: {
     return keys;
   }
 
+  function atBottom(element: HTMLElement) {
+    return element.scrollTop + element.clientHeight >= element.scrollHeight - 1;
+  }
+
   function render(top: number, force: boolean, compensate: boolean) {
     if (!index) return;
     const size = viewport?.clientHeight || 600;
@@ -90,8 +94,14 @@ export function createConversationRenderWindow(options: {
     // pointer. Render a small moving slice and measure only its final landing.
     const buffer = dragging ? 0.6 : 2;
     const keep = pins(options.root.value);
-    const first = index.at(top - size * buffer),
-      last = index.at(top + size * (1 + buffer));
+    let first = index.at(top - size * buffer);
+    const last = index.at(top + size * (1 + buffer));
+    // Adjacent previews can shrink together. Reserve a screen of ordinary rows
+    // by count: a pixel buffer alone can be consumed by a single tall preview.
+    if (following && !dragging && last === index.rows.length - 1) {
+      const reserve = Math.ceil(size / estimate);
+      first = Math.min(first, Math.max(0, last - reserve));
+    }
     const range = JSON.stringify([first, last, keep]);
     if (!force && lastRange === range) return;
     lastRange = range;
@@ -179,6 +189,7 @@ export function createConversationRenderWindow(options: {
     const root = options.root.value;
     if (!index || !root || !viewport || !root.clientWidth) return;
     if (dragging) return;
+    const pinned = following && atBottom(viewport);
     let top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
     const resized = width !== root.clientWidth;
     if (resized) measureWidth(root);
@@ -201,19 +212,23 @@ export function createConversationRenderWindow(options: {
       index.layout(heights, blockGap, recordGap, estimate, from);
       top = row.top + offset;
     }
+    // Rebase against the corrected end, not a row picked from stale estimates.
+    if (pinned) top = index.rows.at(-1)!.end - viewport.clientHeight;
     render(top, changed, true);
   }
   function onScroll() {
     const root = options.root.value;
     if (!index || !root || !viewport) return;
-    const top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    const bottom = !dragging && atBottom(viewport);
+    // Native scrollTop can include several screens of growth before the index
+    // does. Keep the tail mounted until the observer measures the growing row.
+    const top =
+      bottom && following
+        ? index.rows.at(-1)!.end - viewport.clientHeight
+        : viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
     // Do not wait another paint when the destination lies outside both overscan screens.
     if (dragging || Math.abs(top - renderedTop) > viewport.clientHeight * 2)
-      render(
-        top,
-        false,
-        !dragging && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1
-      );
+      render(top, false, bottom);
     else schedule();
   }
   function schedule() {

@@ -80,11 +80,7 @@ async function save(): Promise<void> {
     width="min(640px, calc(100vw - 32px))"
     append-to-body
     :close-on-click-modal="false"
-    :before-close="
-      (done: () => void) => {
-        if (!saving) done();
-      }
-    "
+    :doing="saving"
     @closed="emit('close')"
   >
     <p class="session-prompt-description">{{ translate('generated.sessionPrompt.description') }}</p>

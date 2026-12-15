@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # Configure and Use MAR Agent
@@ -166,7 +166,7 @@ If a program works in your own terminal but not for the Agent, check the startup
 
 `run_command` uses the Node service account's login configuration by default (Bash or PowerShell startup files), reloading it for each command. This is not the browser user's configuration; hosted conversations see only configuration available inside their isolated environment.
 
-To skip startup configuration, ask the Agent to use `exec({ command: "…", login: false })`. If a command cannot find a program, check that it is on the Node service account's `PATH`. Environment changes made by one command do not update Node or later commands.
+To skip startup configuration, ask the Agent to use `run_command({ command: "…", login: false })`. If a command cannot find a program, check that it is on the Node service account's `PATH`. Environment changes made by one command do not update Node or later commands.
 
 ### Advanced subagent control
 

@@ -14,7 +14,7 @@ import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
+import { confirmGrantRevocation } from '../../service/grant-revocation-service.js';
 import {
   organizationCascaderOptions,
   organizationDisplayLabel,
@@ -136,11 +136,30 @@ async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>,
       : path(target.targetOrganizationId!);
   const context = { resource: row.label, target: label };
   try {
-    if (grantId !== undefined)
-      await props.request(`/api/resource-grants/${encodeURIComponent(grantId)}`, {
-        method: 'DELETE'
-      });
-    else
+    if (grantId !== undefined) {
+      const signal = opening?.signal;
+      if (!signal) return;
+      await confirmGrantRevocation(
+        translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
+        translate('generated.resourceSharingPage.revokeGrant'),
+        {
+          icon: marIcon('warning'),
+          signal,
+          type: 'warning',
+          confirmButtonText: translate('generated.resourceSharingPage.revoke'),
+          cancelButtonText: translate('generated.resourceSharingPage.cancel3'),
+          submit: async () => {
+            if (!props.writable || !grants.value.some((item) => item.id === grantId))
+              throw 'cancel';
+            await props.request(`/api/resource-grants/${encodeURIComponent(grantId)}`, {
+              method: 'DELETE'
+            });
+          },
+          submitError: (error) =>
+            translate('resourceGrants.revokeFailed', { ...context, error: errorMessage(error) })
+        }
+      );
+    } else
       await props.request('/api/resource-grants', {
         method: 'POST',
         body: JSON.stringify({
@@ -151,6 +170,7 @@ async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>,
         })
       });
   } catch (error) {
+    if (error === 'cancel') return;
     showMessage(
       translate(
         grantId === undefined ? 'resourceGrants.createFailed' : 'resourceGrants.revokeFailed',
@@ -201,23 +221,6 @@ async function removeGrant(grant: Grant): Promise<void> {
   const row = selected.value;
   const signal = opening?.signal;
   if (!row || !signal || busy.value || !props.writable) return;
-  try {
-    await MarMessageBox.confirm(
-      translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
-      translate('generated.resourceSharingPage.revokeGrant'),
-      {
-        icon: marIcon('warning'),
-        signal,
-        type: 'warning',
-        confirmButtonText: translate('generated.resourceSharingPage.revoke'),
-        cancelButtonText: translate('generated.resourceSharingPage.cancel3')
-      }
-    );
-  } catch (error) {
-    if (!signal.aborted && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
-    return;
-  }
-  if (signal.aborted || !props.writable || busy.value || !grants.value.includes(grant)) return;
   revoking.value = grant.id;
   try {
     await writeGrant(row, grant, grant.id);
@@ -229,6 +232,7 @@ defineExpose({ open: openShare });
 </script>
 <template>
   <MarDialog
+    :doing="creating || revoking !== undefined"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="shareOpen"
@@ -330,7 +334,7 @@ defineExpose({ open: openShare });
       ></MarTable
     >
     <template #footer>
-      <MarButton @click="shareOpen = false">{{
+      <MarButton :disabled="creating || revoking !== undefined" @click="shareOpen = false">{{
         translate('generated.resourceSharingPage.close4')
       }}</MarButton>
       <MarButton

@@ -287,16 +287,6 @@ async function createSource(): Promise<void> {
     }, translate('generated.mcpSourceManagementPage.mCPSourceAdded'));
   });
 }
-async function setEnabled(source: Source, enabled: boolean): Promise<void> {
-  await run(async () => {
-    await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    });
-    await loadSources();
-  });
-}
 async function confirmSourceStatusChange(source: Source): Promise<void> {
   try {
     if (
@@ -312,6 +302,13 @@ async function confirmSourceStatusChange(source: Source): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: async () => {
+            await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ enabled: !source.enabled })
+            });
+          },
           confirmButtonText: source.enabled
             ? translate('generated.mcpSourceManagementPage.disable')
             : translate('generated.mcpSourceManagementPage.enable'),
@@ -323,7 +320,7 @@ async function confirmSourceStatusChange(source: Source): Promise<void> {
   } catch {
     return;
   }
-  await setEnabled(source, !source.enabled);
+  await run(loadSources);
 }
 async function removeSource(source: Source): Promise<void> {
   try {
@@ -334,6 +331,11 @@ async function removeSource(source: Source): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: async () => {
+            await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, {
+              method: 'DELETE'
+            });
+          },
           confirmButtonType: 'danger',
           confirmButtonText: translate('generated.mcpSourceManagementPage.delete'),
           cancelButtonText: translate('generated.mcpSourceManagementPage.cancel')
@@ -344,10 +346,7 @@ async function removeSource(source: Source): Promise<void> {
   } catch {
     return;
   }
-  await run(async () => {
-    await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, { method: 'DELETE' });
-    await loadSources();
-  }, translate('generated.mcpSourceManagementPage.mCPSourceDeleted'));
+  await run(loadSources, translate('generated.mcpSourceManagementPage.mCPSourceDeleted'));
 }
 function openCatalog(item: Candidate): void {
   if (!candidates.value.includes(item)) return;
@@ -479,6 +478,11 @@ async function removeCatalog(entry: CatalogEntry): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
+          submit: async () => {
+            await props.request(`/api/mcp-catalog/${encodeURIComponent(entry.id)}`, {
+              method: 'DELETE'
+            });
+          },
           confirmButtonType: 'danger',
           confirmButtonText: translate('generated.mcpSourceManagementPage.remove'),
           cancelButtonText: translate('generated.mcpSourceManagementPage.cancel2')
@@ -489,12 +493,7 @@ async function removeCatalog(entry: CatalogEntry): Promise<void> {
   } catch {
     return;
   }
-  await run(async () => {
-    await props.request(`/api/mcp-catalog/${encodeURIComponent(entry.id)}`, {
-      method: 'DELETE'
-    });
-    await loadCatalog();
-  }, translate('generated.mcpSourceManagementPage.removedFromMCPCenter'));
+  await run(loadCatalog, translate('generated.mcpSourceManagementPage.removedFromMCPCenter'));
 }
 async function run(operation: () => Promise<void>, success?: string): Promise<void> {
   loading.value = true;
@@ -871,7 +870,7 @@ function scopeLabel(scope: string): string {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="sourceDialog"
     v-model="sourceDialog"
-    :close-locked="saving"
+    :doing="saving"
     :title="translate('generated.mcpSourceManagementPage.addMCPSource2')"
     width="min(520px, calc(100vw - 32px))"
     destroy-on-close
@@ -917,7 +916,7 @@ function scopeLabel(scope: string): string {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="catalogDialog"
     v-model="catalogDialog"
-    :close-locked="saving"
+    :doing="saving"
     :title="translate('generated.mcpSourceManagementPage.addToMCPCenter')"
     width="min(520px, calc(100vw - 32px))"
     destroy-on-close
@@ -977,7 +976,7 @@ function scopeLabel(scope: string): string {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="editDialog"
     v-model="editDialog"
-    :close-locked="saving"
+    :doing="saving"
     :title="translate('generated.mcpSourceManagementPage.editMCPInformation')"
     width="min(460px, calc(100vw - 32px))"
     destroy-on-close
