@@ -293,7 +293,6 @@ watch(
 
 <style scoped>
 .notes-desktop {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -304,12 +303,14 @@ watch(
   max-height: min(calc(100dvh - 20px), max(180px, calc(100dvh - 176px)));
 }
 .notes-resize {
+  /* Anchor to the positioned popover, outside its rounded content clip.
+     Extend over the rim without taking more space from the tabs. */
   position: absolute;
-  top: 0;
-  right: 0;
+  top: -4px;
+  right: -4px;
   z-index: 2;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   background: transparent;

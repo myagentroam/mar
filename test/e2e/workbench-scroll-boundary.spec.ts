@@ -11,6 +11,7 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 
 // @test-covers packages/web-core/src/styles.css
 // @test-covers packages/web-core/src/view/LoginPage.vue
+// @test-covers packages/web-core/src/view/workbench/notes/WorkbenchNotes.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
 // @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
@@ -463,6 +464,63 @@ test('login prefers autofill over stale input and clears only the password on fa
   expect(body.username).toBe('admin');
   expect(body.password === ' updated ').toBe(true);
   await expect(username).toBeHidden();
+});
+
+test('Desktop Notes resize across the rounded corner and its adjoining borders', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockConsoleApi(page, 'MANAGED', [], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.route('**/api/workbench/notes', (route) =>
+    json(route, { revision: 1, scratchpad: '', notes: [] })
+  );
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  await page.goto(`${fixture.url}new-session-group.html`);
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Notes', exact: true });
+  const grip = panel.getByRole('button', { name: /Resize notes/ });
+  await grip.hover();
+  const bounds = async () => (await panel.boundingBox())!;
+  async function drag(right: number, top: number, dx: number, dy: number) {
+    const box = await bounds();
+    const x = box.x + box.width - right;
+    const y = box.y + top;
+    await page.mouse.move(x, y);
+    expect(await grip.evaluate((el) => el.matches(':hover'))).toBe(true);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  }
+  await drag(10, 10, 600, -500);
+  await expect.poll(bounds).toMatchObject({ width: 960, height: 720 });
+  for (const [right, top] of [
+    [1, 1],
+    [12, -2],
+    [-2, 12]
+  ] as const) {
+    const box = await bounds();
+    await drag(right, top, -40, 30);
+    await expect.poll(async () => (await bounds()).width).toBe(box.width - 40);
+    await expect.poll(async () => (await bounds()).y).toBeCloseTo(box.y + 30, 0);
+    const resized = await bounds();
+    expect(resized.x).toBe(box.x);
+    expect(resized.height).toBe(box.height - 30);
+  }
+  await panel.getByRole('tab', { name: 'Scratchpad' }).click();
+  await panel.getByRole('textbox').click();
+  await expect(panel.getByRole('textbox')).toBeFocused();
+  const final = await bounds();
+  await page.mouse.click(final.x + final.width + 10, final.y + 5);
+  await expect(panel).toBeHidden();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await expect.poll(bounds).toEqual(final);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Notes' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Resize notes/ })).toHaveCount(0);
 });
 
 test('Desktop login keeps both ends of the form reachable in a short window', async ({ page }) => {
