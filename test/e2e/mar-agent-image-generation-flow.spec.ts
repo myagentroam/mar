@@ -1,3 +1,4 @@
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import {
   PLAYWRIGHT_LICENSE_PRODUCT_UUID,
   createPlaywrightTestLicenseDocument,
@@ -33,7 +34,6 @@ import {
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { ConnectorConfigurationService } from '../../packages/server-core/src/connector-configuration-service.js';
 import { connectorCatalog } from '../../packages/server-core/src/connector-catalog.js';
 import { ModelSettingsStore } from '../../packages/server-core/src/model-settings.js';
@@ -212,7 +212,10 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       const modelBaseUrl = await modelServer.listen();
       const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
       await prepareAdminAuthentication(testDatabase.databaseUrl);
-      const admin = await adminHeaders(app);
+      const admin = await adminHeaders(
+        app,
+        readInitialAdminPassword(join(directory, 'server-data'))
+      );
       const credentialId = `image-credential-${randomUUID()}`;
       await saveCredentialDocument(testDatabase.databaseUrl, credentialId);
       const config = {
@@ -979,11 +982,14 @@ async function prepareAdminAuthentication(databaseUrl: string): Promise<void> {
   }
 }
 
-async function adminHeaders(app: Awaited<ReturnType<typeof createServerApp>>['app']) {
+async function adminHeaders(
+  app: Awaited<ReturnType<typeof createServerApp>>['app'],
+  initialPassword: string
+) {
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: initialPassword }
   });
   expect(login.statusCode, login.body).toBe(200);
   const body = login.json<{ csrfToken: string; mustChangePassword: boolean }>();
@@ -1127,7 +1133,10 @@ test('user API key connector CRUD preserves configuration and distributes compat
     app = server.app;
     const url = await app.listen({ host: '127.0.0.1', port: 0 });
     await prepareAdminAuthentication(db.databaseUrl);
-    const { headers } = await adminHeaders(app);
+    const { headers } = await adminHeaders(
+      app,
+      readInitialAdminPassword(join(directory, 'server'))
+    );
     const keys = '/api/user-api-keys',
       root = '/api/connectors',
       instances = root + '/instances',

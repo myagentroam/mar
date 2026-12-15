@@ -884,12 +884,61 @@ onMounted(() => {
 </style>
 
 <style scoped>
+@media (max-width: 767px), (pointer: coarse) {
+  .composer-queue-input :deep(textarea),
+  .goal-objective-input :deep(textarea) {
+    font-size: var(--mar-font-size-input);
+  }
+}
+
 @media (max-width: 767px) {
   .composer-queue {
     --composer-work-max-height: 120px;
   }
 
+  .queue-item.editing .queue-item-actions {
+    grid-row: 1;
+  }
+
+  .queue-item.editing .queue-item-actions button {
+    min-height: 28px;
+  }
+
+  /* Keep the source in the header so it never consumes a third row of editor space. */
+  .queue-item.editing .queue-item-content {
+    display: contents;
+  }
+
+  .queue-item.editing .queue-item-content > small {
+    grid-area: 1 / 2;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .queue-item.editing .composer-queue-input {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .goal-card ~ .composer-work-list {
+    --queue-goal-space: 29px; /* Goal row and divider */
+  }
+
+  .composer-queue-paused {
+    line-height: 1.5;
+  }
+
+  .composer-queue-toolbar ~ .composer-work-list {
+    --queue-paused-space: calc(1.5 * var(--mar-font-size-meta) + 4px);
+  }
+
   .composer-queue-input :deep(textarea) {
+    /* Reserve the frame (5px), actions (28px) and any pinned content. */
+    max-height: calc(
+      var(--composer-work-max-height) - 5px - 28px - var(--queue-goal-space, 0px) -
+        var(--queue-paused-space, 0px)
+    );
     padding-block: 2px;
   }
 

@@ -11,6 +11,8 @@ import {
 } from './skill-bundle.js';
 
 const execFileAsync = promisify(execFile);
+// Trusted internal Git sources intentionally require neither host-key nor CA provisioning.
+// Operators own network trust and clone resource isolation; this is not a global Git policy.
 const GIT_SSH_COMMAND =
   'ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null';
 

@@ -1,5 +1,6 @@
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { preparedExecutionSchema } from '../../packages/protocol/src/prepared-execution.js';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,7 @@ import {
 } from '../../ee/server/src/license/license-domain.js';
 import { readQuickStartHostFingerprint } from '../../ee/server/src/license/license-service.js';
 import { createTestServerApp } from '../support/create-test-server-app.js';
-import { openServerDatabase } from '../../ee/server/src/database.js';
+import { openServerDatabase, SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { createMysqlPool } from '../../ee/server/src/mysql/connection.js';
 import {
   ENTERPRISE_MYSQL_MIGRATIONS,
@@ -29,7 +30,7 @@ import {
 } from '../../packages/server-core/src/mysql-schema.js';
 import { IntelligentUiPreferenceStore } from '../../packages/server-core/src/intelligent-ui-preference.js';
 import { validateMysqlSchema } from '../../packages/server-core/src/mysql-schema-support.js';
-import { hashPassword, INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
+import { hashPassword } from '../../packages/server-core/src/password.js';
 import {
   createEnvelope,
   nodeEnvelopeSchema,
@@ -167,12 +168,15 @@ test('Internal marctl removes deployment keys during MySQL upgrade and rejects e
       payload: { username: 'admin', password: HISTORICAL_INITIAL_PASSWORD }
     });
     expect(historicalLogin.statusCode).toBe(200);
-    const newDefaultLogin = await app.inject({
+    await expect(stat(join(directory, 'initial-admin-password'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    });
+    const unrelatedLogin = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: 'unrelated-test-password' }
     });
-    expect(newDefaultLogin.statusCode).toBe(401);
+    expect(unrelatedLogin.statusCode).toBe(401);
   } finally {
     await app?.close();
     await pool.end();
@@ -211,12 +215,14 @@ test('Linux Quick Start activates through administrator URLs and retains authori
       return composition;
     };
     const first = await start();
+    const initialPassword = readInitialAdminPassword(directory);
+    const replacementPassword = 'quick-start-test-replacement';
     const nodeRegistration = await first.quickStartNode.issue();
     const login = await app!.inject({
       method: 'POST',
       url: '/api/auth/login',
       headers: { origin: 'http://localhost' },
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: initialPassword }
     });
     expect(login.statusCode).toBe(200);
     const changed = await app!.inject({
@@ -227,7 +233,7 @@ test('Linux Quick Start activates through administrator URLs and retains authori
         cookie: String(login.headers['set-cookie']).split(';')[0]!,
         'x-csrf-token': login.json().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: initialPassword, password: replacementPassword }
     });
     expect(changed.statusCode).toBe(200);
     const headers = {
@@ -277,7 +283,21 @@ test('Linux Quick Start activates through administrator URLs and retains authori
     expect(imported.json()).toMatchObject({ state: 'ENTERPRISE_VALID' });
     await app!.close();
     app = undefined;
+    const passwordFile = join(directory, 'initial-admin-password');
+    await rm(passwordFile);
     const restarted = await start();
+    await expect(stat(passwordFile)).rejects.toMatchObject({ code: 'ENOENT' });
+    const signIn = (password: string) =>
+      app!.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { origin: 'http://localhost' },
+        payload: { username: 'admin', password }
+      });
+    expect((await signIn(initialPassword)).statusCode).toBe(401);
+    const restoredLogin = await signIn(replacementPassword);
+    expect(restoredLogin.statusCode).toBe(200);
+    expect(restoredLogin.json().mustChangePassword).toBe(false);
     expect(await readStatus()).toMatchObject({
       state: 'ENTERPRISE_VALID',
       activationAvailable: true,
@@ -369,6 +389,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
     });
     app = composition.app;
     let baseUrl = await app.listen({ host: '127.0.0.1', port: address.port });
+    const initialPassword = readInitialAdminPassword(join(directory, 'server-data'));
     expect(baseUrl).toBe(localServerUrl);
     expect(new URL(baseUrl).protocol).toBe('http:');
 
@@ -414,7 +435,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
       method: 'POST',
       url: '/api/auth/login',
       headers: { origin: publicOrigin },
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: initialPassword }
     });
     expect(login.statusCode).toBe(200);
     expect(String(login.headers['set-cookie'])).toMatch(/;\s*Secure(?:;|$)/u);
@@ -426,7 +447,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
         cookie: String(login.headers['set-cookie']).split(';')[0]!,
         'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: initialPassword, password: initialPassword }
     });
     expect(changed.statusCode).toBe(200);
     let adminHeaders = {
@@ -687,7 +708,7 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
       method: 'POST',
       url: '/api/auth/login',
       headers: { origin: publicOrigin },
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: initialPassword }
     });
     expect(ordinaryLogin.statusCode).toBe(200);
     adminHeaders = {
@@ -805,6 +826,9 @@ test('The product stack covers authentication, License activation, and enterpris
       })
     ).app;
     await app.ready();
+    const initialPassword = readInitialAdminPassword(directory);
+    if (process.platform !== 'win32')
+      expect((await stat(join(directory, 'initial-admin-password'))).mode & 0o777).toBe(0o600);
     expect((await app.inject({ method: 'GET', url: '/api/license' })).statusCode).toBe(401);
     const retiredLogin = await app.inject({
       method: 'POST',
@@ -815,11 +839,12 @@ test('The product stack covers authentication, License activation, and enterpris
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: initialPassword }
     });
     expect(login.statusCode).toBe(200);
     expect(login.json()).toMatchObject({
       authenticated: true,
+      mustChangePassword: true,
       edition: 'COMMUNITY',
       licenseState: 'COMMUNITY'
     });
@@ -830,7 +855,7 @@ test('The product stack covers authentication, License activation, and enterpris
         cookie: String(login.headers['set-cookie']).split(';')[0]!,
         'x-csrf-token': login.json().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: initialPassword, password: 'changed-isolated-admin-password' }
     });
     expect(changed.statusCode).toBe(200);
     const auditPool = createMysqlPool({ url: target.databaseUrl });
@@ -843,7 +868,7 @@ test('The product stack covers authentication, License activation, and enterpris
         { event_type: 'password_changed', actor_username: 'admin', result: 'SUCCESS' }
       ]);
       expect(rows).toHaveLength(1);
-      expect(JSON.stringify(rows)).not.toContain(INITIAL_ADMIN_PASSWORD);
+      expect(JSON.stringify(rows)).not.toContain(initialPassword);
       expect(JSON.stringify(rows)).not.toContain(login.json().csrfToken);
     } finally {
       await auditPool.end();
@@ -951,10 +976,11 @@ test('Fixed admin profile editing preserves recovery protection and rejects orga
       })
     ).app;
     await app.ready();
+    const initialPassword = readInitialAdminPassword(directory);
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: initialPassword }
     });
     expect(login.statusCode).toBe(200);
     const changed = await app.inject({
@@ -964,7 +990,7 @@ test('Fixed admin profile editing preserves recovery protection and rejects orga
         cookie: String(login.headers['set-cookie']).split(';')[0]!,
         'x-csrf-token': login.json().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: initialPassword, password: initialPassword }
     });
     expect(changed.statusCode).toBe(200);
     const headers = {
@@ -1100,6 +1126,7 @@ test('Web login activity persists a seven-day idle window and never extends past
       await app.ready();
     };
     await test.step('Start the isolated MySQL Server', start);
+    const initialPassword = readInitialAdminPassword(directory);
     function headers(response: {
       headers: Record<string, unknown>;
       json(): { csrfToken: string };
@@ -1115,7 +1142,7 @@ test('Web login activity persists a seven-day idle window and never extends past
         method: 'POST',
         url: '/api/auth/login',
         headers: { origin },
-        payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+        payload: { username: 'admin', password: initialPassword }
       });
     const changed = await test.step('Sign in and finish first password change', async () => {
       const result = await login();
@@ -1124,7 +1151,7 @@ test('Web login activity persists a seven-day idle window and never extends past
         method: 'POST',
         url: '/api/auth/change-password',
         headers: headers(result),
-        payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+        payload: { currentPassword: initialPassword, password: initialPassword }
       });
       expect(response.statusCode).toBe(200);
       return response;
@@ -1182,7 +1209,7 @@ test('Web login activity persists a seven-day idle window and never extends past
   }
 });
 
-test('A new database supports the default login and first password change while invalidating old sessions', async ({
+test('A new database supports the fixture login and first password change while invalidating old sessions', async ({
   request
 }) => {
   await withServer(async (baseUrl, databasePath) => {
@@ -1192,7 +1219,7 @@ test('A new database supports the default login and first password change while 
     });
     expect(retiredLogin.status()).toBe(401);
     const login = await admin.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const loginBody = await login.json();
     expect(login.ok()).toBeTruthy();
@@ -1200,22 +1227,22 @@ test('A new database supports the default login and first password change while 
 
     const changed = await admin.post('/api/auth/change-password', {
       headers: { 'x-csrf-token': loginBody.csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      data: { currentPassword: SQLITE_TEST_PASSWORD, password: SQLITE_TEST_PASSWORD }
     });
     expect(changed.ok()).toBeTruthy();
     expect((await admin.get('/api/auth/me')).status()).toBe(200);
 
     const oldSession = await playwrightRequest.newContext({ baseURL: baseUrl });
     await oldSession.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     const database = openServerDatabase(databasePath);
-    database.resetPassword(INITIAL_ADMIN_PASSWORD, 'e2e-local-command');
+    database.resetPassword(SQLITE_TEST_PASSWORD, 'e2e-local-command');
     database.close();
     expect((await oldSession.get('/api/auth/me')).status()).toBe(401);
 
     const temporaryLogin = await request.post(`${baseUrl}/api/auth/login`, {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: SQLITE_TEST_PASSWORD }
     });
     expect(await temporaryLogin.json()).toMatchObject({ mustChangePassword: true });
     await admin.dispose();
@@ -1236,7 +1263,7 @@ test('At most five active logins are retained, new logins evict the least-recent
       for (const device of devices.slice(0, 5)) {
         logins.push(
           await device.post('/api/auth/login', {
-            data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+            data: { username: 'admin', password: SQLITE_TEST_PASSWORD }
           })
         );
       }
@@ -1246,7 +1273,7 @@ test('At most five active logins are retained, new logins evict the least-recent
       const sixthDevice = devices[5];
       if (sixthDevice === undefined) throw new Error('DEVICE_FIXTURE_INVALID');
       const sixthLogin = await sixthDevice.post('/api/auth/login', {
-        data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+        data: { username: 'admin', password: SQLITE_TEST_PASSWORD }
       });
       expect([...logins, sixthLogin].map((login) => login.status())).toEqual([
         200, 200, 200, 200, 200, 200
@@ -1293,7 +1320,7 @@ test('Login attempts are rate-limited and no second-account registration endpoin
     expect(
       (
         await request.post(`${baseUrl}/api/auth/login`, {
-          data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+          data: { username: 'admin', password: SQLITE_TEST_PASSWORD }
         })
       ).status()
     ).toBe(429);

@@ -514,6 +514,16 @@ export class ExecutionLoop<TScope = unknown> {
       if (sawTool && input.sourceType === 'subagent') this.finalAnswer = '';
       const thoughtCallIds: string[] = [];
       for (const result of toolResults) {
+        // Completed notes survive a later failure of the parent cell.
+        if (result.call.name === 'code_exec' || result.call.name === 'code_exec_wait') {
+          for (const nested of result.calls ?? []) {
+            if (nested.toolName !== THOUGHT_TOOL_NAME || nested.status !== 'completed') continue;
+            const title = (nested.input as { title?: unknown } | undefined)?.title;
+            if (typeof title !== 'string') continue;
+            await input.publish({ type: 'thought.recorded', callId: nested.callId, title });
+            thoughtCallIds.push(nested.callId);
+          }
+        }
         if (result.call.name !== THOUGHT_TOOL_NAME || result.failed) continue;
         const title = (result.call.arguments as { title?: unknown } | undefined)?.title;
         if (typeof title !== 'string') continue;

@@ -1,3 +1,4 @@
+import { deliverInitialAdminPassword } from './initial-admin-password.js';
 import { registerUserApiKeyRoutes } from '@myagentroam/server-core/user-api-key-routes';
 import { UserApiKeyService } from '@myagentroam/server-core/user-api-key-service';
 import { registerConnectorRoutes } from '@myagentroam/server-core/connector-routes';
@@ -554,7 +555,9 @@ export async function composeServerApplication(
     {
       app.addHook('onReady', async () => {
         await prepareMysqlDatabase(mysqlPool);
-        await database.initialize();
+        await database.initialize((password) =>
+          deliverInitialAdminPassword(dataDirectory, password)
+        );
         await automationScheduler.start();
         automationSessionPins.changed();
         database.startLoginSessionExpiration((hash) => nodeControl.invalidateLoginSession(hash));

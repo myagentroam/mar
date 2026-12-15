@@ -2,7 +2,7 @@ import { nextTick, ref } from 'vue';
 import type { ConversationHistoryAnchor, ConversationHistoryPosition } from '../model/workbench.js';
 import { firstHistoryMatch } from './conversation-history-highlight-service.js';
 
-const FOLLOW_THRESHOLD_PX = 28;
+const FOLLOW_RETENTION_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
 
 /** Owns conversation following, explicit navigation, and reading-anchor compensation. */
@@ -84,7 +84,9 @@ export function createConversationScrollService() {
       readingAnchor !== undefined &&
       current.contains(readingAnchor.element) &&
       Math.abs(readingAnchor.element.getBoundingClientRect().top - readingAnchor.top) < 1;
-    const movedUp = !anchored && current.scrollTop < lastScrollTop - 1;
+    // A full pixel is already outside the anchor tolerance. Record that move
+    // before a virtual measurement can restore the pre-gesture position.
+    const movedUp = !anchored && current.scrollTop <= lastScrollTop - 1;
     const movedDown = !anchored && current.scrollTop > lastScrollTop;
     const distanceFromBottom = current.scrollHeight - current.scrollTop - current.clientHeight;
     lastScrollTop = current.scrollTop;
@@ -92,11 +94,14 @@ export function createConversationScrollService() {
       if (readingAnchor === undefined) captureReadingAnchor(current);
       return;
     }
+    // A small gap can be tolerated while already following, but a partial
+    // downward movement must not let the next streaming update reclaim the viewport.
     following.value =
       !historyReading &&
       !movedUp &&
-      (following.value || movedDown) &&
-      distanceFromBottom < FOLLOW_THRESHOLD_PX;
+      (following.value
+        ? distanceFromBottom < FOLLOW_RETENTION_PX
+        : movedDown && distanceFromBottom <= 1);
     if (following.value) readingAnchor = undefined;
     else if (movedUp || movedDown || readingAnchor === undefined) captureReadingAnchor(current);
     if (
@@ -206,10 +211,7 @@ export function createConversationScrollService() {
       target.contains(readingAnchor.element)
         ? readingAnchor
         : undefined;
-    const pageAnchor =
-      wasFollowing || mode === 'progressive'
-        ? undefined
-        : (stableReader ?? visibleReadingAnchor(target));
+    const pageAnchor = wasFollowing ? undefined : (stableReader ?? visibleReadingAnchor(target));
     return () => {
       if (
         element.value !== target ||
@@ -231,7 +233,8 @@ export function createConversationScrollService() {
         }
         return;
       }
-      // A repaired page can also insert below the reader; total growth is not its displacement.
+      // Progressive mounting and page repair can coincide with tail growth. Only
+      // use total growth as a fallback when no reading anchor could be captured.
       const displacement =
         pageAnchor === undefined
           ? mode === 'window'

@@ -19,7 +19,7 @@ import { THOUGHT_TOOL_NAME } from '../runtime/context/thought-contract.js';
 
 type GcRound = {
   readonly request: Pick<PreparedExecutionRound<RoundToolScope>['request'], 'system'>;
-  readonly toolScope: Pick<RoundToolScope, 'tools'>;
+  readonly toolScope: Pick<RoundToolScope, 'tools' | 'listedTools'>;
 };
 type GcUsage = ContextGcRuntimeInput['usage'] | undefined;
 type NaturalTurnGc = { readonly usage: GcUsage };
@@ -260,10 +260,14 @@ export class ExecutionContextCoordinator {
       pending.length > 0 &&
       messages.some(
         (message) =>
-          message.role === 'tool_call' &&
-          message.name === THOUGHT_TOOL_NAME &&
-          message.callId !== undefined &&
-          pending.includes(message.callId)
+          (message.role === 'tool_call' &&
+            message.name === THOUGHT_TOOL_NAME &&
+            message.callId !== undefined &&
+            pending.includes(message.callId)) ||
+          (message.role === 'tool' &&
+            message.calls?.some(
+              (call) => call.toolName === THOUGHT_TOOL_NAME && pending.includes(call.callId)
+            ))
       );
     const hardLimit = media?.reason === 'HARD_LIMIT';
     // A foreground install owns its prefix; don't reproject it during generation for image pressure.
@@ -318,7 +322,7 @@ export class ExecutionContextCoordinator {
         ...(beforePrepare && !mediaOnly ? { beforePrepare: true } : {}),
         mediaView: (messages) => this.ports.resources.historyView(messages),
         system: round.request.system,
-        tools: round.toolScope.tools,
+        tools: round.toolScope.listedTools ?? round.toolScope.tools,
         usage: usage ?? {},
         ...(includeProcesses && !mediaOnly
           ? { getActiveProcessIds: () => this.ports.activeProcesses() }

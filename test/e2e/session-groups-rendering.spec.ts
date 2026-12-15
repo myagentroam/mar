@@ -102,14 +102,14 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 850 });
-    await expect(groups).toHaveCSS('height', '30px');
-    await expect(row).toHaveCSS('height', '32px');
+    await expect(groups).toHaveCSS('height', '36px');
+    await expect(row).toHaveCSS('height', '40px');
     const mobileBounds = (await row.boundingBox())!;
     const nextMobileBounds = (await nextRow.boundingBox())!;
     expect(nextMobileBounds.y - (mobileBounds.y + mobileBounds.height)).toBe(2);
     await row.hover();
-    await expect(row).toHaveCSS('height', '32px');
-    await expect(row.locator('.session-link')).toHaveCSS('height', '32px');
+    await expect(row).toHaveCSS('height', '40px');
+    await expect(row.locator('.session-link')).toHaveCSS('height', '40px');
   } finally {
     await fixture.close();
   }
@@ -127,7 +127,7 @@ test('Mobile session rows remain selectable by touch', async ({ browser }) => {
     const sidebar = page.locator('.conversation-sidebar');
     await sidebar.getByRole('radio', { name: 'Child Sessions', exact: true }).tap();
     const row = sidebar.locator('.session-row').first();
-    await expect(row).toHaveCSS('height', '32px');
+    await expect(row).toHaveCSS('height', '40px');
     await row.locator('.session-link').tap();
     await expect(page.locator('.conversation')).toContainText('child');
   } finally {
@@ -221,9 +221,9 @@ for (const [width, theme, locale] of [
       for (const option of await options.all()) {
         const bounds = (await option.boundingBox())!;
         const text = (await option.locator('span').boundingBox())!;
-        expect(bounds.height).toBeLessThanOrEqual(28);
+        expect(bounds.height).toBeCloseTo(width < 768 ? 32 : 26, 1);
         expect(text.x + text.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
-        await expect(option).toHaveCSS('font-size', '13px');
+        await expect(option).toHaveCSS('font-size', width < 768 ? '14px' : '13px');
         await expect(option).toHaveCSS('font-weight', '400');
       }
       const dots = page.locator('.mar-session-activity.running i');

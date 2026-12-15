@@ -43,9 +43,9 @@ export function normalizeContextGcCodeModeInput(
 }
 
 /** Planning and checkpoint validation preview submitted source, never generated JavaScript. */
-export function contextGcCodePreview(code: string) {
+export function contextGcCodePreview(code: string, legacy = false) {
   if (!hasGenericContextGcPreview(code)) return undefined;
-  const source = previewCodeSource(code);
+  const source = previewCodeSource(code, legacy);
   return source === code ? undefined : { source };
 }
 

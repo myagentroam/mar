@@ -1,4 +1,5 @@
 import type { ClientToolDefinition } from '../contracts.js';
+import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
 import { randomUUID } from 'node:crypto';
 import {
   isToolPermissionFailure,
@@ -10,7 +11,8 @@ import { dirname, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AgentError, describeAgentError } from '../../error.js';
-import type { LocalProcessExecutor } from '../../process/contracts.js';
+import { WorkerPool } from './worker-pool.js';
+import type { LocalProcessExecutor, LocalProcessSpawnRequest } from '../../process/contracts.js';
 
 import { allowsDirectTool, allowsToolCaller } from '../callers.js';
 import { projectProgrammaticTool } from '../../session/code-mode-search-projection.js';
@@ -43,6 +45,8 @@ const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits 
 
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
+  // Source can contain private notes. Publish safe source with the settled cell instead.
+  eventInputFields: [],
   description: `Run JavaScript with programmatic tools.
 - Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 - Avoid control characters as placeholders. Never pass literal NUL to exec.
@@ -78,10 +82,10 @@ Tool calls:
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
-- Direct-only tools cannot be called here. When available, tools.tool_search discovers deferred tools for the next model request; the current cell's tools do not change.
+- Call a known tool by name without searching first. Use tools.tool_search when you need its schema.
 
 Built-in namespaces:
-- observe.result(result) requires an unmodified tool result or caught tool error. It shows the tool's normal output, which may omit fields from data.
+- observe.result(result) shows the original tool output or caught tool error.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
 - state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot from least to most recently used without changing the order. State persists across turns and compaction. At key capacity, new keys replace the least recently used ones.
@@ -243,6 +247,7 @@ const environmentKeys = [
 /** Owns local Code Mode workers and their tool bridge; CodeCells owns retained cell output. */
 export class CodeModeTool {
   readonly #cells = new CodeCells();
+  readonly #pool?: WorkerPool;
   readonly #worker = quickjsWorkerAssets();
   start(value: unknown, context: ToolExecutionContext) {
     return this.#cells.start(value, context, (program, detached, output) =>
@@ -263,8 +268,11 @@ export class CodeModeTool {
     private readonly signalProcessTree: (
       child: import('node:child_process').ChildProcessWithoutNullStreams,
       signal: NodeJS.Signals
-    ) => Promise<void>
-  ) {}
+    ) => Promise<void>,
+    private readonly canPoolWorker?: (request: LocalProcessSpawnRequest) => boolean
+  ) {
+    if (canPoolWorker) this.#pool = new WorkerPool();
+  }
 
   async execute(
     value: unknown,
@@ -315,6 +323,7 @@ export class CodeModeTool {
         new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode resources were released.')
       );
     await Promise.all(active.map(([, entry]) => entry.done));
+    await this.#pool?.dispose(sessionId);
   }
 
   async #run(
@@ -335,7 +344,7 @@ export class CodeModeTool {
     const available = new Set<string>();
     const parameterlessTools: string[] = [];
     for (const tool of context.codeMode!.tools) {
-      if (!allowsToolCaller(tool, 'programmatic')) continue;
+      if (tool.name === 'code_exec') continue;
       available.add(tool.name);
       if (isParameterlessTool(tool)) parameterlessTools.push(tool.name);
     }
@@ -349,7 +358,9 @@ export class CodeModeTool {
           : context.codeMode!.invoke(call, context.signal);
       }
     );
-    const child = await this.executor.spawn({
+    // Snapshot potentially throwing Host getters before taking ownership of a worker.
+    const { state = [], stateRecency, listedTools } = context.codeMode!;
+    const request: LocalProcessSpawnRequest = {
       command: process.execPath,
       args: [
         `--max-old-space-size=${limits.codeHeapMegabytes}`,
@@ -365,7 +376,15 @@ export class CodeModeTool {
       detached: process.platform !== 'win32',
       owner: { sessionId: context.sessionId, executionId: context.executionId },
       signal: context.signal
-    });
+    };
+    const pool = this.canPoolWorker?.(request) ? this.#pool : undefined;
+    const lease = pool ? randomUUID() : undefined;
+    let child = pool?.take(request);
+    if (!child) {
+      this.#pool?.trim(this.#active.size);
+      context.signal.throwIfAborted();
+      child = await this.executor.spawn(request);
+    }
     const text = new BoundedTextOutput(limits.codeMaxOutputBytes);
     const images: NonNullable<ToolExecutionResult['images']>[number][] = [];
     const observations: CodeObservation[] = [];
@@ -421,6 +440,9 @@ export class CodeModeTool {
     let transportBytes = 0;
     let calls = 0;
     let complete = false;
+    let reusable = false;
+    let released = false;
+    const { promise: terminal, resolve: finished } = Promise.withResolvers<void>();
     let stateMutations: CodeModeStateMutation[] = [];
     let stateTouches: string[] = [];
     let failure: unknown;
@@ -429,17 +451,16 @@ export class CodeModeTool {
     const decoder = new StringDecoder('utf8');
     const seen = new Set<number>();
     const pending = new Set<Promise<void>>();
-    let exited!: () => void;
-    const exit = new Promise<void>((resolve) => {
-      exited = resolve;
-    });
+    const { promise: exit, resolve: exited } = Promise.withResolvers<void>();
     const fail = (error: unknown) => {
       if (failure === undefined) failure = error;
       if (!controller.signal.aborted) controller.abort(error);
     };
+    let stopping: Promise<void> | undefined;
+    const stop = () => (stopping ??= this.signalProcessTree(child, 'SIGKILL'));
     const abort = () => {
       if (failure === undefined) failure = context.signal.reason;
-      void this.signalProcessTree(child, 'SIGKILL').catch((error) => {
+      void stop().catch((error) => {
         failure ??= error;
       });
     };
@@ -449,9 +470,9 @@ export class CodeModeTool {
     const streams = new Set<number>();
     let streamBytes = 0;
     let streamFrames = 0;
-    const write = (message: unknown, stream = false) => {
+    const write = (message: object, stream = false) => {
       context.signal.throwIfAborted();
-      const frame = JSON.stringify(message) + '\n';
+      const frame = JSON.stringify(lease ? { ...message, lease } : message) + '\n';
       const bytes = Buffer.byteLength(frame);
       if (stream) {
         streamBytes += bytes;
@@ -483,6 +504,8 @@ export class CodeModeTool {
       }
     };
     const receive = (frame: Record<string, unknown>) => {
+      if (lease && frame.lease !== lease)
+        throw new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Unexpected cell lease.');
       if (complete)
         throw new AgentError(
           'MAR_AGENT_CODE_PROTOCOL_ERROR',
@@ -643,7 +666,12 @@ export class CodeModeTool {
               callId: source.callId,
               ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
             }).finally(() => streams.delete(id));
-            const { resultExtensions, ...output } = rawOutput;
+            const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
+            if (source.toolName === 'code_exec_wait')
+              for (const nested of retainedCalls ?? []) {
+                if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
+                  recordCall(nested);
+              }
             toolResults.set(operationId, { source, outcome: 'completed', result: output });
             recordCall({
               ...source,
@@ -729,7 +757,8 @@ export class CodeModeTool {
         stateMutations = parseCodeModeStateMutations(frame.stateMutations);
         stateTouches = parseCodeModeTouches(frame.stateTouches);
         complete = true;
-        void this.signalProcessTree(child, 'SIGKILL').catch(fail);
+        reusable = !!pool && frame.reusable === true;
+        finished();
       } else if (frame.kind === 'error' && typeof frame.message === 'string') {
         throw new AgentError(
           typeof frame.code === 'string' ? frame.code.slice(0, 128) : 'MAR_AGENT_CODE_FAILED',
@@ -738,7 +767,7 @@ export class CodeModeTool {
       } else
         throw new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Code Mode sent an invalid message.');
     };
-    child.stdout.on('data', (chunk: Buffer) => {
+    const onData = (chunk: Buffer) => {
       if (context.signal.aborted) return;
       try {
         transportBytes += chunk.length;
@@ -771,37 +800,43 @@ export class CodeModeTool {
       } catch (error) {
         fail(error);
       }
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
+    };
+    const onStderr = (chunk: Buffer) => {
       stderr = (stderr + chunk.toString('utf8')).slice(0, 4096);
-    });
-    child.stdin.on('error', (error) => {
+    };
+    const onInputError = (error: Error) => {
       if (!complete) fail(error);
-    });
-    child.once('error', (error) => {
+    };
+    const onError = (error: Error) => {
       fail(error);
       exited();
-    });
-    child.once('exit', (code, signal) => {
+    };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       if (code !== 0 && !complete && failure === undefined)
         failure = new AgentError(
           'MAR_AGENT_CODE_FAILED',
           `Code Mode exited with ${signal ?? code}. ${stderr}`.trim()
         );
       exited();
-    });
-    const initialState = context.codeMode!.state ?? [];
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onStderr);
+    child.stdin.on('error', onInputError);
+    child.once('error', onError);
+    child.once('exit', onExit);
     try {
       if (context.signal.aborted) abort();
       else
         await write({
           ...program,
           tools: [...available],
+          listedTools,
           parameterlessTools,
-          state: initialState,
-          stateRecency: context.codeMode!.stateRecency,
+          state,
+          stateRecency,
           limits: {
             memoryBytes: limits.codeMemoryBytes,
+            idleRssBytes: limits.codeHeapMegabytes * 1024 * 1024,
             stackBytes: limits.codeStackBytes,
             timeoutMs: limits.codeTimeoutMs,
             outputBytes: limits.codeMaxOutputBytes,
@@ -813,7 +848,7 @@ export class CodeModeTool {
             sleepMs: limits.codeSleepMaxMs
           }
         });
-      await exit;
+      await Promise.race([exit, terminal]);
       const permissionStop = context.codeMode?.permissionStop?.();
       if (permissionStop) throw new ToolPermissionStopError(permissionStop);
       if (failure !== undefined) throw failure;
@@ -825,7 +860,7 @@ export class CodeModeTool {
       if (stateMutations.length || stateTouches.length)
         await context.codeMode!.commitState?.(stateMutations, stateTouches);
       const captured = text.snapshot();
-      return {
+      const result = {
         content: observations.length
           ? renderObservations(observations)
           : renderCapturedText(captured, images.length) || '[]',
@@ -838,14 +873,32 @@ export class CodeModeTool {
         truncated: captured.droppedBytes > 0,
         ...(images.length ? { images } : {})
       };
+      if (
+        reusable &&
+        failure === undefined &&
+        !buffered &&
+        !stderr &&
+        !context.signal.aborted &&
+        pool?.release(request, child)
+      ) {
+        // Detach this lease synchronously before any subsequent cell can claim it.
+        child.stdout.off('data', onData);
+        child.stderr.off('data', onStderr);
+        child.stdin.off('error', onInputError);
+        child.off('error', onError).off('exit', onExit);
+        released = true;
+      }
+      return result;
     } finally {
-      controller.abort(new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode cell has ended.'));
-      await this.signalProcessTree(child, 'SIGKILL');
-      await exit;
-      child.stdin.destroy();
-      child.stdout.destroy();
-      child.stderr.destroy();
       context.signal.removeEventListener('abort', abort);
+      controller.abort(new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode cell has ended.'));
+      if (!released) {
+        await stop();
+        await exit;
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }
       await Promise.allSettled(pending);
     }
   }

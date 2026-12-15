@@ -15,6 +15,7 @@ import { sessionPerformanceDetails } from '../../util/session-performance-presen
 const props = defineProps<{
   block: ConversationProcessBlock;
   synchronized: boolean;
+  captureRenderAnchor?: (mode: 'window') => () => void;
   retainKnownActivity?: boolean;
   performance?: RunPerformance | undefined;
   responseSince?: number | undefined;
@@ -51,14 +52,12 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   const element = root.value;
   const scroll = element?.closest<HTMLElement>('.conversation-scroll');
   if (!element || !scroll) return;
-  const following = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 28;
-  const above = element.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().top;
-  const height = scroll.scrollHeight;
-  const top = scroll.scrollTop;
+  // Resize observation owns tail following. Only a process above the reader
+  // needs anchor compensation; total growth may include unrelated live output.
+  if (element.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top) return;
+  const restore = props.captureRenderAnchor?.('window');
   await nextTick();
-  if (!element.isConnected) return;
-  if (following) scroll.scrollTop = scroll.scrollHeight;
-  else if (above) scroll.scrollTop = top + scroll.scrollHeight - height;
+  if (element.isConnected) restore?.();
 });
 </script>
 

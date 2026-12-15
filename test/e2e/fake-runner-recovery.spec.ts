@@ -1,3 +1,4 @@
+import { SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,6 @@ import { NodeConnector } from '../../mar-node/src/connector.js';
 import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
 import { FakeRunner, type FakeRunnerStep } from '../../mar-node/src/fake-runner.js';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 const executeFile = promisify(execFile);
 
@@ -244,7 +244,7 @@ async function adminHeaders(app: ReturnType<typeof createServerApp>) {
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: SQLITE_TEST_PASSWORD }
   });
   const changed = await app.inject({
     method: 'POST',
@@ -253,7 +253,7 @@ async function adminHeaders(app: ReturnType<typeof createServerApp>) {
       cookie: cookie(login.headers['set-cookie']),
       'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
     },
-    payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+    payload: { currentPassword: SQLITE_TEST_PASSWORD, password: SQLITE_TEST_PASSWORD }
   });
   return {
     headers: {

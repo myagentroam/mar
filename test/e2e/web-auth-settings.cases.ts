@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 import { selectAppearanceOption } from './support/web-auth-settings-fixture.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 // Authentication and account/settings scenarios.
 
@@ -567,7 +566,7 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   await expect(page.locator('.account-actions')).toHaveCSS('border-top-width', '1px');
   await updatePassword.click();
   await expect(page.getByRole('dialog', { name: '修改密码' })).toBeVisible();
-  await page.getByRole('textbox', { name: '当前密码' }).fill(INITIAL_ADMIN_PASSWORD);
+  await page.getByRole('textbox', { name: '当前密码' }).fill('fixture-current-password');
   await page.getByRole('textbox', { name: '新密码', exact: true }).fill('short');
   await page.getByRole('textbox', { name: '再次输入新密码' }).fill('short');
   await page.getByRole('button', { name: '确认修改' }).click();

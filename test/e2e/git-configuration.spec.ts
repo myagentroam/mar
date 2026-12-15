@@ -1,7 +1,7 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { expect, test, type Page, type Response } from '@playwright/test';
 import mysql from 'mysql2/promise';
 import { resolvePlaywrightTestDatabase } from './support/playwright-test-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 const HTTPS_SECRET = 'playwright-personal-git-token-only';
 const DUPLICATE_SECRET = 'playwright-personal-git-duplicate-token';
@@ -334,7 +334,7 @@ async function login(page: Page): Promise<void> {
   await page.goto('/console');
   await expect(page.getByRole('heading', { name: '继续你的 Agent 工作。' })).toBeVisible();
   await page.getByRole('textbox', { name: '账户' }).fill('admin');
-  await page.getByRole('textbox', { name: '密码' }).fill(INITIAL_ADMIN_PASSWORD);
+  await page.getByRole('textbox', { name: '密码' }).fill(playwrightAdminPassword());
   await page.getByRole('button', { name: '进入控制台', exact: true }).click();
 
   await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();

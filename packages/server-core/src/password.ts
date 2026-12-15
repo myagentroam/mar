@@ -4,7 +4,9 @@ const ARGON2_MEMORY_KIB = 19_456;
 const ARGON2_PASSES = 2;
 const ARGON2_PARALLELISM = 1;
 const ARGON2_TAG_LENGTH = 32;
-export const INITIAL_ADMIN_PASSWORD = 'EanlRffYBYYo70pigl4y';
+export function generateInitialAdminPassword(): string {
+  return randomBytes(24).toString('base64url');
+}
 
 interface EncodedPassword {
   readonly salt: Buffer;
@@ -17,11 +19,7 @@ export function assertPasswordPolicy(password: string): void {
   }
 }
 
-/** Local reset may restore the documented initial password; all other values use the normal policy. */
-export function assertResetPasswordPolicy(password: string): void {
-  if (password === INITIAL_ADMIN_PASSWORD) return;
-  assertPasswordPolicy(password);
-}
+export const assertResetPasswordPolicy = assertPasswordPolicy;
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16);

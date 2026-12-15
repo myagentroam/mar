@@ -178,6 +178,12 @@ export class LocalAgentHost implements AgentHost {
       return binding?.active ? binding.extensions?.environment : undefined;
     });
     this.#tools = new LocalToolRegistry(this.#workspace, this.#environment, this.#shell.path, {
+      // Environment overlays and external execution policies require a fresh process.
+      ...(input.processExecutor === undefined
+        ? {
+            canPoolWorker: (request) => !this.#sessionEnvironment.hasOverlay(request.owner)
+          }
+        : {}),
       processExecutor: {
         spawn: (request) => {
           const id = request.owner?.executionId;

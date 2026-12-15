@@ -29,6 +29,7 @@ const session: Session = {
   runner: 'mar-agent',
   externalSessionId: 'native-session'
 };
+const queuePaused = new URLSearchParams(location.search).has('queue-paused');
 const queueItemCount = Number(new URLSearchParams(location.search).get('queue-count') ?? 1);
 const composerLayout = new URLSearchParams(location.search).has('composer-layout');
 const mobileViewport = window.matchMedia('(max-width: 767px)').matches;
@@ -254,7 +255,7 @@ const request = async <T,>(): Promise<T> => ({}) as T;
       <template #queue>
         <ComposerQueue
           :items="items"
-          :paused="false"
+          :paused="queuePaused"
           :loading="disabled"
           :editing-queue-item-id="editingQueueItemId"
           :editing-content="editingContent"
@@ -273,7 +274,7 @@ const request = async <T,>(): Promise<T> => ({}) as T;
     <ComposerQueue
       v-else
       :items="items"
-      :paused="false"
+      :paused="queuePaused"
       :loading="disabled"
       :editing-queue-item-id="editingQueueItemId"
       :editing-content="editingContent"

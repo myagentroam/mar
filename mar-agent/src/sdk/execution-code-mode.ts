@@ -1,6 +1,5 @@
 import type { SessionStore } from '../session/store/contracts.js';
 import type { ClientToolDefinition } from '../tools/contracts.js';
-import { allowsToolCaller } from '../tools/callers.js';
 import type { RoundToolScope } from '../tools/execution.js';
 import type { ExecutionResult } from './types.js';
 
@@ -16,6 +15,7 @@ export function createExecutionCodeModeContext(input: {
   readonly writerOwner: object;
   readonly supportsImages: boolean;
   readonly tools: readonly ClientToolDefinition[];
+  readonly listedTools: readonly string[];
   permissionStop(callId: string): ExecutionResult['permissionStop'];
   assertLive(): void;
   pin(): () => void;
@@ -59,7 +59,8 @@ export function createExecutionCodeModeContext(input: {
       },
       supportsImages: input.supportsImages,
       permissionStop: () => input.permissionStop(call.callId),
-      tools: input.tools.filter((tool) => allowsToolCaller(tool, 'programmatic')),
+      tools: input.tools,
+      listedTools: input.listedTools,
       ...(stateSnapshot === undefined
         ? {}
         : {

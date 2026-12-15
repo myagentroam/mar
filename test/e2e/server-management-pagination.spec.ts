@@ -3,7 +3,6 @@ import mysql from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { prepareMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
 import { ResourceManagementDirectory } from '../../ee/server/src/rbac/resource-management-directory.js';
 import { createTestMysqlEnvironmentSecretService } from '../support/mysql-environment-secret-service.js';
@@ -22,13 +21,13 @@ test('production composition registers management and Node registration routes w
   const client = await playwrightRequest.newContext({ baseURL: server.baseURL });
   try {
     const login = await client.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: server.initialPassword }
     });
     expect(login.status()).toBe(200);
     const { csrfToken } = (await login.json()) as { csrfToken: string };
     const changed = await client.post('/api/auth/change-password', {
       headers: { 'x-csrf-token': csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      data: { currentPassword: server.initialPassword, password: server.initialPassword }
     });
     expect(changed.status()).toBe(200);
     const changedCsrf = ((await changed.json()) as { csrfToken: string }).csrfToken;

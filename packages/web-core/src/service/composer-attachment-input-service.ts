@@ -13,17 +13,15 @@ export function createComposerAttachmentInputService(options: {
   function onPaste(event: ClipboardEvent): void {
     if (!options.canAcceptFiles()) return;
     const clipboardItems = [...(event.clipboardData?.items ?? [])];
-    const hasFileItem =
-      clipboardItems.some((item) => item.kind === 'file') ||
-      [...(event.clipboardData?.types ?? [])].includes('Files');
     const itemFiles = clipboardItems
       .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
     const files = itemFiles.length > 0 ? itemFiles : [...(event.clipboardData?.files ?? [])];
-    if (hasFileItem || files.length > 0) {
+    // File metadata alone must not cancel the browser's native text edit and undo.
+    if (files.length > 0) {
       event.preventDefault();
-      if (files.length > 0) options.addFiles(files);
+      options.addFiles(files);
       return;
     }
     const text = event.clipboardData?.getData('text/plain');

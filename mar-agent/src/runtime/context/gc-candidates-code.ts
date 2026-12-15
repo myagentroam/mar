@@ -103,6 +103,7 @@ export function collectCodeModeCandidates(
     const replacements: ContextGcReplacement[] = [];
     const preview =
       group.toolName === 'code_exec' &&
+      !group.hasRecordedThought &&
       code &&
       !existingTargets.has(contextGcTargetKey(callTarget)) &&
       contextGcCodePreview(code.code);
@@ -110,6 +111,7 @@ export function collectCodeModeCandidates(
       replacements.push({
         kind: 'TOOL_CALL_INPUT',
         toolName: 'code_exec',
+        codePreview: 'quickjs-v1',
         callId: group.callId,
         target: callTarget,
         replacementArguments: contextGcCodeModeInputReplacement(

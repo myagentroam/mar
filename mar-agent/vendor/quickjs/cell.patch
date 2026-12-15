@@ -1,0 +1,526 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -22600,7 +22600,35 @@
+     } u;
+ } JSToken;
+ 
++/* MAR Cell syntax is opt-in per compilation, never a realm setting. */
++#define JS_EVAL_FLAG_CELL (1 << 8)
++#define JS_EVAL_FLAG_TRACE (1 << 9)
++
++enum { CELL_STRING = 1, CELL_TEMPLATE, CELL_HEREDOC };
++enum { CELL_SYNTAX = 1, CELL_HEADER, CELL_DELIMITER, CELL_STRING_EOF,
++       CELL_TEMPLATE_EOF, CELL_REGEXP_EOF, CELL_LIMIT };
++
++typedef struct {
++    uint32_t kind, start, end, depth, omit_start, omit_end;
++} CellRange;
++
++/* The caller owns the buffer. No atoms, guest handles or literal values escape. */
++typedef struct {
++    uint32_t error, offset, count, tokens, depth, max_depth, heredocs;
++    uint32_t capacity, token_limit, depth_limit, start, end;
++    CellRange *ranges;
++} CellTrace;
++
++typedef struct {
++    const uint8_t *ptr;
++    size_t len;
++} CellLine;
++
+ typedef struct JSParseState {
++    BOOL cell;
++    CellTrace *trace;
++    CellLine *lines;
++    size_t line_mask;
+     JSContext *ctx;
+     const char *filename;
+     JSToken token;
+@@ -22806,6 +22834,10 @@
+ {
+     JSContext *ctx = s->ctx;
+     int line_num, col_num;
++    if (s->trace && !s->trace->error) {
++        s->trace->error = CELL_SYNTAX;
++        s->trace->offset = ptr - s->buf_start;
++    }
+     line_num = get_line_col(&col_num, s->buf_start, ptr - s->buf_start);
+     JS_ThrowError2(ctx, JS_SYNTAX_ERROR, fmt, ap, FALSE);
+     build_backtrace(ctx, ctx->rt->current_exception, s->filename,
+@@ -22835,6 +22867,240 @@
+     return ret;
+ }
+ 
++static void cell_error(JSParseState *s, int kind, int delta)
++{
++    if (s->trace) {
++        s->trace->error = kind;
++        s->trace->offset = s->token.ptr - s->buf_start + delta;
++    }
++}
++
++/* GC describes omissions, never replacement text. Count code points in the
++   original UTF-8 span and align multiline data only if both data edges fit. */
++static void cell_fold(CellRange *r, const uint8_t *source)
++{
++    const uint8_t *start = source + r->start, *end = source + r->end;
++    const uint8_t *left = start, *right = end, *p, *head = NULL, *tail = NULL;
++    int count = 0;
++    if (end - start <= 256)
++        return;
++    for (p = start; p < end && count <= 256; p++) {
++        if ((*p & 0xc0) != 0x80)
++            count++;
++    }
++    if (count <= 256)
++        return;
++    for (count = 0; count < 64; count++) {
++        do { left++; } while ((*left & 0xc0) == 0x80);
++        do { right--; } while ((*right & 0xc0) == 0x80);
++    }
++    if (left[-1] == '\r' && *left == '\n')
++        left--;
++    if (right[-1] == '\r' && *right == '\n')
++        right++;
++    if (r->kind == CELL_HEREDOC) {
++        for (p = start; p < left; p++) {
++            if (*p == '\n' && memchr(start, '\n', p - start))
++                head = p + 1;
++        }
++        for (p = end; p > right && p > start; p--) {
++            if (p[-1] == '\n' && memchr(p, '\n', end - p))
++                tail = p;
++        }
++        if (head && tail) {
++            left = head;
++            right = tail;
++        }
++    }
++    r->omit_start = left - source;
++    r->omit_end = right - source;
++}
++
++static void cell_range(JSParseState *s, int kind, const uint8_t *start,
++                       const uint8_t *end)
++{
++    CellTrace *t = s->trace;
++    if (!t || t->error || start < s->buf_start + t->start ||
++        end > s->buf_start + t->end)
++        return;
++    if (kind == CELL_HEREDOC)
++        t->heredocs++;
++    if (!t->capacity)
++        return;
++    if (t->count == t->capacity) {
++        cell_error(s, CELL_LIMIT, 0);
++        return;
++    }
++    t->ranges[t->count++] = (CellRange){ kind, start - s->buf_start,
++                                         end - s->buf_start, t->depth, 0, 0 };
++    cell_fold(&t->ranges[t->count - 1], s->buf_start);
++}
++
++/* Count only submitted tokens, not the async function wrapper or lookahead. */
++static int cell_token(JSParseState *s)
++{
++    CellTrace *t = s->trace;
++    int tok = s->token.val;
++    if (!t || s->token.ptr < s->buf_start + t->start ||
++        s->token.ptr >= s->buf_start + t->end)
++        return 0;
++    t->tokens++;
++    if (tok == '(' || tok == '[' || tok == '{' ||
++        (tok == TOK_TEMPLATE && s->token.u.str.sep != '`')) {
++        if (++t->depth > t->max_depth)
++            t->max_depth = t->depth;
++    } else if ((tok == ')' || tok == ']' || tok == '}') && t->depth) {
++        t->depth--;
++    }
++    if (t->tokens > t->token_limit || t->depth > t->depth_limit) {
++        cell_error(s, CELL_LIMIT, 0);
++        return js_parse_error(s, "cell analysis limit");
++    }
++    if (tok == TOK_STRING)
++        cell_range(s, CELL_STRING, s->token.ptr, s->buf_ptr);
++    return 0;
++}
++
++/* Index complete lines lazily for ambiguous inline closes. A later exact
++   delimiter must keep executable-looking raw body lines opaque. */
++static CellLine *cell_line(JSParseState *s, const uint8_t *p, size_t len)
++{
++    uint32_t h = 0, probes = 0;
++    CellLine *slot;
++    size_t i;
++    for (i = 0; i < len; i++)
++        h = h * 263 + p[i];
++    for (;;) {
++        slot = &s->lines[h & s->line_mask];
++        if (!slot->ptr || (slot->len == len && !memcmp(slot->ptr, p, len)))
++            return slot;
++        if (++probes > 256)
++            return NULL;
++        h += probes;
++    }
++}
++
++static int cell_index_lines(JSParseState *s)
++{
++    const uint8_t *p, *lf, *end;
++    CellLine *slot;
++    size_t count = 1, size = 8;
++    for (p = s->buf_start; p < s->buf_end; p++)
++        count += *p == '\n' && p > s->buf_start && p[-1] != '\n';
++    while (size < count * 2)
++        size *= 2;
++    s->lines = js_mallocz(s->ctx, size * sizeof(CellLine));
++    if (!s->lines)
++        return -1;
++    s->line_mask = size - 1;
++    for (p = s->buf_start; p < s->buf_end; p = lf + 1) {
++        lf = memchr(p, '\n', s->buf_end - p);
++        end = lf ? lf : s->buf_end;
++        if (lf && end > p && end[-1] == '\r')
++            end--;
++        if (end > p) {
++            slot = cell_line(s, p, end - p);
++            if (!slot) {
++                js_free(s->ctx, s->lines);
++                s->lines = NULL;
++                cell_error(s, CELL_LIMIT, 0);
++                return js_parse_error(s, "cell line index limit");
++            }
++            *slot = (CellLine){ p, end - p };
++        }
++        if (!lf)
++            break;
++    }
++    return 0;
++}
++
++/* Only test the identifier boundary. The normal grammar owns the suffix,
++   including invalid continuations and automatic semicolon insertion. */
++static BOOL cell_continuation(const uint8_t *p, const uint8_t *end)
++{
++    const uint8_t *next;
++    int c = unicode_from_utf8(p, end - p, &next);
++    if (lre_js_is_ident_next(c))
++        return FALSE;
++    /* Trailing whitespace alone is neither an exact line nor a suffix. */
++    while (lre_is_space(c)) {
++        if (next == end)
++            return FALSE;
++        p = next;
++        c = unicode_from_utf8(p, end - p, &next);
++    }
++    return TRUE;
++}
++
++/* Like a regexp literal, << is reinterpreted only in operand position. */
++static int js_parse_heredoc(JSParseState *s, BOOL lookahead)
++{
++    const uint8_t *p = s->buf_ptr, *tag, *body, *lf, *end, *after, *exact;
++    size_t len;
++    JSValue value;
++    CellLine *slot;
++    if (*p != '\'')
++        goto bad_header;
++    tag = ++p;
++    while (p < s->buf_end && *p != '\'') {
++        if (*p == '\r' || *p == '\n' ||
++            (s->buf_end - p >= 3 && p[0] == 0xe2 && p[1] == 0x80 &&
++             (p[2] == 0xa8 || p[2] == 0xa9)))
++            goto bad_header;
++        p++;
++    }
++    if (p == tag || p == s->buf_end)
++        goto bad_header;
++    len = p++ - tag;
++    while (*p == ' ' || *p == '\t')
++        p++;
++    if (*p == '\r')
++        p++;
++    if (*p != '\n')
++        goto bad_header;
++    body = ++p;
++    for (; p < s->buf_end; p = lf + 1) {
++        lf = memchr(p, '\n', s->buf_end - p);
++        end = lf ? lf : s->buf_end;
++        if (lf && end > p && end[-1] == '\r')
++            end--;
++        if (end - p >= len && !memcmp(p, tag, len)) {
++            after = p + len;
++            if (after != end) {
++                if (!cell_continuation(after, end))
++                    goto next_line;
++                if (!s->lines && cell_index_lines(s))
++                    return -1;
++                slot = cell_line(s, tag, len);
++                if (!slot) {
++                    cell_error(s, CELL_LIMIT, 0);
++                    return js_parse_error(s, "cell line index limit");
++                }
++                exact = slot->ptr;
++                if (exact && exact > p)
++                    goto next_line;
++            }
++            value = lookahead ? JS_UNDEFINED :
++                JS_NewStringLen(s->ctx, (const char *)body, p - body);
++            if (JS_IsException(value))
++                return -1;
++            s->token.val = TOK_STRING;
++            s->token.u.str.str = value;
++            s->buf_ptr = after;
++            cell_range(s, CELL_HEREDOC, s->token.ptr, after);
++            return 0;
++        }
++    next_line:
++        if (!lf)
++            break;
++    }
++    cell_error(s, CELL_DELIMITER, 0);
++    return js_parse_error(s, "missing heredoc delimiter");
++ bad_header:
++    cell_error(s, CELL_HEADER, 0);
++    return js_parse_error(s, "invalid heredoc declaration");
++}
++
+ static int js_parse_expect(JSParseState *s, int tok)
+ {
+     if (s->token.val != tok) {
+@@ -22921,6 +23187,7 @@
+     return 0;
+ 
+  unexpected_eof:
++    cell_error(s, CELL_TEMPLATE_EOF, 1);
+     js_parse_error(s, "unexpected end of string");
+  fail:
+     string_buffer_free(b);
+@@ -23057,8 +23324,10 @@
+         js_parse_error(s, "invalid UTF-8 sequence");
+     goto fail;
+  invalid_char:
+-    if (do_throw)
++    if (do_throw) {
++        cell_error(s, CELL_STRING_EOF, 0);
+         js_parse_error(s, "unexpected end of string");
++    }
+  fail:
+     string_buffer_free(b);
+     return -1;
+@@ -23088,6 +23357,7 @@
+     for(;;) {
+         if (p >= s->buf_end) {
+         eof_error:
++            cell_error(s, CELL_REGEXP_EOF, 1);
+             js_parse_error(s, "unexpected end of regexp");
+             goto fail;
+         }
+@@ -23131,6 +23401,7 @@
+             /* LS or PS are considered as line terminator */
+             if (c == CP_LS || c == CP_PS) {
+             eol_error:
++                cell_error(s, CELL_REGEXP_EOF, 1);
+                 js_parse_error_pos(s, p - 1, "unexpected line terminator in regexp");
+                 goto fail;
+             }
+@@ -23740,7 +24011,8 @@
+         break;
+     }
+     s->buf_ptr = p;
+-
++    if (s->trace && cell_token(s))
++        return -1;
+     //    dump_token(s, &s->token);
+     return 0;
+ 
+@@ -25008,6 +25280,8 @@
+     depth = 0;
+     while (s->token.val == TOK_TEMPLATE) {
+         const uint8_t *p = s->token.ptr + 1;
++        cell_range(s, CELL_TEMPLATE, p,
++                   s->buf_ptr - (s->token.u.str.sep == '`' ? 1 : 2));
+         cooked = s->token;
+         if (call) {
+             if (JS_DefinePropertyValueUint32(ctx, raw_array, depth,
+@@ -25077,6 +25351,8 @@
+         s->got_lf = FALSE;
+         if (js_parse_template_part(s, s->buf_ptr))
+             return -1;
++        if (s->trace && cell_token(s))
++            return -1;
+     }
+     return js_parse_expect(s, TOK_TEMPLATE);
+ 
+@@ -25233,10 +25509,13 @@
+ typedef struct JSParsePos {
+     BOOL got_lf;
+     const uint8_t *ptr;
++    CellTrace trace;
+ } JSParsePos;
+ 
+ static int js_parse_get_pos(JSParseState *s, JSParsePos *sp)
+ {
++    if (s->trace)
++        sp->trace = *s->trace;
+     sp->ptr = s->token.ptr;
+     sp->got_lf = s->got_lf;
+     return 0;
+@@ -25244,9 +25523,16 @@
+ 
+ static __exception int js_parse_seek_token(JSParseState *s, const JSParsePos *sp)
+ {
++    CellTrace *trace = s->trace;
++    int ret;
+     s->buf_ptr = sp->ptr;
++    s->trace = NULL;
++    ret = next_token(s);
++    s->trace = trace;
++    if (trace)
++        *trace = sp->trace;
+     s->got_lf = sp->got_lf;
+-    return next_token(s);
++    return ret;
+ }
+ 
+ /* return TRUE if a regexp literal is allowed after this token */
+@@ -25296,6 +25582,7 @@
+     size_t level = 0;
+     JSParsePos pos;
+     int last_tok, tok = TOK_EOF;
++    BOOL cell_operand = TRUE;
+     int c, tok_len, bits = 0;
+     const uint8_t *last_token_ptr;
+     
+@@ -25303,6 +25590,8 @@
+     state[level++] = 0;
+ 
+     js_parse_get_pos(s, &pos);
++    CellTrace *trace = s->trace;
++    s->trace = NULL;
+     last_tok = 0;
+     for (;;) {
+         switch(s->token.val) {
+@@ -25362,6 +25651,11 @@
+             bits |= SKIP_HAS_ASSIGNMENT;
+             break;
+ 
++        case TOK_SHL:
++            if (s->cell && cell_operand && *s->buf_ptr == '\'' &&
++                js_parse_heredoc(s, TRUE))
++                goto done;
++            break;
+         case TOK_DIV_ASSIGN:
+             tok_len = 2;
+             goto parse_regexp;
+@@ -25377,6 +25671,18 @@
+             }
+             break;
+         }
++        /* A completed template and a property name are values even if the
++           regexp heuristic treats their tokens as expression prefixes. Keep
++           contextual identifiers (such as of) intact before a shift. */
++        if (s->cell) {
++            cell_operand = is_regexp_allowed(s->token.val);
++            if (s->token.val == TOK_TEMPLATE)
++                cell_operand = s->token.u.str.sep != '`';
++            else if (s->token.val == TOK_PRIVATE_NAME ||
++                     ((last_tok == '.' || last_tok == TOK_QUESTION_MARK_DOT) &&
++                      token_is_ident(s->token.val)))
++                cell_operand = FALSE;
++        }
+         /* last_tok is only used to recognize regexps */
+         if (s->token.val == TOK_IDENT &&
+             (token_is_pseudo_keyword(s, JS_ATOM_of) ||
+@@ -25400,6 +25706,7 @@
+         }
+     }
+  done:
++    s->trace = trace;
+     if (pbits) {
+         *pbits = bits;
+     }
+@@ -27386,6 +27693,12 @@
+         if (js_parse_template(s, 0, NULL))
+             return -1;
+         break;
++    case TOK_SHL:
++        if (!s->cell)
++            return js_parse_error(s, "unexpected token in expression");
++        if (js_parse_heredoc(s, FALSE))
++            return -1;
++        /* fall through */
+     case TOK_STRING:
+         if (emit_push_const(s, s->token.u.str.str, 1))
+             return -1;
+@@ -38095,6 +38408,9 @@
+     JSModuleDef *m;
+ 
+     js_parse_init(ctx, s, input, input_len, filename);
++    s->cell = (flags & JS_EVAL_FLAG_CELL) != 0;
++    if (flags & JS_EVAL_FLAG_TRACE)
++        s->trace = JS_GetContextOpaque(ctx);
+     skip_shebang(&s->buf_ptr, s->buf_end);
+ 
+     eval_type = flags & JS_EVAL_TYPE_MASK;
+@@ -38162,6 +38478,7 @@
+     fd->body_scope = fd->scope_level;
+ 
+     err = js_parse_program(s);
++    js_free(ctx, s->lines);
+     if (err) {
+     fail:
+         free_token(s, &s->token);
+@@ -65246,3 +65563,52 @@
+     JS_FreeValue(ctx, obj);
+     return 0;
+ }
++
++/* Dedicated compile-only runtime. No host bindings, bytecode execution or jobs.
++   Output words: error, byte offset, range count, tokens, depth, peak, heredocs,
++   then (kind,start,end,depth,omit_start,omit_end) records. All offsets reference the wrapped input. */
++int MAR_Parse(const char *buf, uint32_t size, uint32_t start, uint32_t end,
++              uint32_t *out, uint32_t capacity, uint32_t tokens, uint32_t depth)
++{
++    JSRuntime *rt;
++    JSContext *ctx;
++    JSValue val;
++    CellTrace trace = { .capacity = capacity, .token_limit = tokens,
++                        .depth_limit = depth, .start = start, .end = end,
++                        .ranges = (CellRange *)(out + 7) };
++    if (start > end || end > size || size > 1048600 || buf[size])
++        return -1;
++    rt = JS_NewRuntime();
++    if (!rt)
++        return -1;
++    JS_SetMemoryLimit(rt, 32 * 1024 * 1024);
++    ctx = JS_NewContextRaw(rt);
++    if (!ctx) {
++        JS_FreeRuntime(rt);
++        return -1;
++    }
++    /* Only the compiler and its error objects are needed. No standard library,
++       host callbacks or module loader are installed in the analysis realm. */
++    JS_AddIntrinsicRegExpCompiler(ctx);
++    JS_SetContextOpaque(ctx, &trace);
++    val = __JS_EvalInternal(ctx, ctx->global_obj, buf, size, "code-mode.js", JS_EVAL_TYPE_GLOBAL |
++                  JS_EVAL_FLAG_CELL | JS_EVAL_FLAG_TRACE | JS_EVAL_FLAG_COMPILE_ONLY, -1);
++    if (JS_IsException(val) && !trace.error)
++        trace.error = CELL_LIMIT;
++    JS_FreeValue(ctx, val);
++    JS_FreeContext(ctx);
++    JS_FreeRuntime(rt);
++    memcpy(out, &trace, 7 * sizeof(uint32_t));
++    return 0;
++}
++
++/* Borrow a NUL-terminated UTF-8 buffer. Return an owned QTS handle. */
++extern JSValue *jsvalue_to_heap(JSValueConst value);
++JSValue *MAR_ParseJSON(JSContext *ctx, const char *buf, size_t size)
++{
++    JSValue value = JS_ParseJSON(ctx, buf, size, "<json>");
++    JSValue *result = jsvalue_to_heap(value);
++    if (!result)
++        JS_FreeValue(ctx, value);
++    return result;
++}

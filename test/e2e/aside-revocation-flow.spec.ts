@@ -10,7 +10,6 @@ import type { RunnerRegistry } from '../../mar-node/src/runner/runner-registry.j
 import type { ConversationHistoryService } from '../../mar-node/src/service/conversation-history-service.js';
 import type { RunEventService } from '../../mar-node/src/service/run-event-service.js';
 import type { WorkspaceWatchService } from '../../mar-node/src/workspace/workspace-watch-service.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
 
@@ -66,7 +65,7 @@ test('Workspace revocation denies both real session Watch positions on one live 
         'x-csrf-token': ((await changed.json()) as { csrfToken: string }).csrfToken
       };
     }
-    const admin = await login('admin', INITIAL_ADMIN_PASSWORD);
+    const admin = await login('admin', server.initialPassword);
     await api(admin, 'POST', '/api/license/import', {
       document: createPlaywrightTestLicenseDocument()
     });

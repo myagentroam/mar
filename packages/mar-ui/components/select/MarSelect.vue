@@ -693,7 +693,7 @@ watch(controlDisabled, (disabled) => {
   gap: 0.375rem;
   min-height: var(--mar-ui-select-height);
   padding-inline: var(--mar-ui-select-padding);
-  font-size: var(--mar-ui-font-size-control);
+  font-size: var(--mar-ui-field-value-size);
   font-weight: 400;
   text-align: start;
 }

@@ -2013,6 +2013,10 @@ for (const mobile of [false, true]) {
       const title = item.locator('strong');
       const message = item.locator('small');
       await expect(message).toContainText('End of notification.');
+      const expand = item.locator('.workbench-notification-expand');
+      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await expand.click();
+      await expect(expand).toHaveAttribute('aria-expanded', 'true');
       for (const text of [title, message]) {
         const metrics = await text.evaluate((element) => {
           const range = document.createRange();
@@ -2036,10 +2040,10 @@ for (const mobile of [false, true]) {
       const font = await message.evaluate((element) => ({
         actual: getComputedStyle(element).fontSize,
         expected: getComputedStyle(document.documentElement)
-          .getPropertyValue('--mar-font-size-meta')
+          .getPropertyValue('--mar-font-size-detail')
           .trim()
       }));
-      expect(font.actual).toBe(font.expected);
+      expect(font.actual).toBe(mobile ? '14px' : font.expected);
       const messageBox = (await message.boundingBox())!;
       const time = item.locator('time');
       const timeBox = (await time.boundingBox())!;

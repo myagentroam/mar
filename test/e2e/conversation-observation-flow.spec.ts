@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +11,6 @@ import type { NodeConversationTurn } from '../../mar-node/src/runtime-model.js';
 import type { RunnerRegistry } from '../../mar-node/src/runner/runner-registry.js';
 import type { ConversationHistoryService } from '../../mar-node/src/service/conversation-history-service.js';
 import type { RunEventService } from '../../mar-node/src/service/run-event-service.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Conversation observation preserves streaming text through real Node relay history handoff and resubscription', async ({
   page,
@@ -76,13 +76,13 @@ test('Conversation observation preserves streaming text through real Node relay 
   });
   try {
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.status()).toBe(200);
     const initial = (await login.json()) as { csrfToken: string };
     const changed = await page.request.post('/api/auth/change-password', {
       headers: { origin: baseURL!, 'x-csrf-token': initial.csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'ConversationObservation123!' }
+      data: { currentPassword: playwrightAdminPassword(), password: 'ConversationObservation123!' }
     });
     expect(changed.status()).toBe(200);
     passwordChanged = true;
@@ -405,7 +405,10 @@ test('Conversation observation preserves streaming text through real Node relay 
     if (passwordChanged && csrfToken !== undefined) {
       const restored = await page.request.post('/api/auth/change-password', {
         headers: { origin: baseURL!, 'x-csrf-token': csrfToken },
-        data: { currentPassword: 'ConversationObservation123!', password: INITIAL_ADMIN_PASSWORD }
+        data: {
+          currentPassword: 'ConversationObservation123!',
+          password: playwrightAdminPassword()
+        }
       });
       expect(restored.status()).toBe(200);
     }

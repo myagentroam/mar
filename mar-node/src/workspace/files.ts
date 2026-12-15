@@ -675,6 +675,8 @@ export function normalizeFilePreviewPath(requestedPath: string): string {
   return normalized;
 }
 
+// Trusted teams need cross-project previews without copying files into the workspace.
+// Only absolute, read-only previews use the OS account boundary instead of allowed roots.
 async function resolveAbsoluteFile(
   requestedPath: string
 ): Promise<{ readonly file: string; readonly metadata: Stats }> {

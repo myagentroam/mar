@@ -106,7 +106,7 @@ export class MysqlServerDatabase {
     });
   }
 
-  async initialize(): Promise<void> {
+  async initialize(deliverInitialPassword?: (password: string) => Promise<void>): Promise<void> {
     const timestamp = this.now();
     await this.raw.execute(
       `INSERT INTO license_state
@@ -114,7 +114,7 @@ export class MysqlServerDatabase {
        VALUES (1,NULL,FALSE,?,?) ON DUPLICATE KEY UPDATE singleton_id=singleton_id`,
       [timestamp, timestamp]
     );
-    await this.authentication.initializeAdmin();
+    await this.authentication.initializeAdmin(deliverInitialPassword);
     await withMysqlTransaction(this.raw, (connection) =>
       initializeRootIdentity(connection, timestamp)
     );

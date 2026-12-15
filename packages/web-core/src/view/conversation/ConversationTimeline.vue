@@ -666,6 +666,7 @@ function processBindings(block: ConversationProcessBlock) {
   const historyHit = block === hitEntry.value?.block;
   return {
     block,
+    captureRenderAnchor: props.captureRenderAnchor,
     manualOpen: disclosure.isOpen(block.id),
     'onUpdate:manualOpen': (open: boolean) => disclosure.toggle(block.id, open),
     onBodyFocus: (inside: boolean) => disclosure.focusBody(block, inside),

@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,6 @@ import { expect, test } from '@playwright/test';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import { recordWebm, silentWave } from './support/file-preview-media.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 const executeFile = promisify(execFile);
 
@@ -35,7 +35,7 @@ test('Media previews play through real Web, Server, and Node while preserving Gi
   });
   try {
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.status()).toBe(200);
     const bootstrapCookie = login.headers()['set-cookie']!.split(';')[0]!;
@@ -45,7 +45,7 @@ test('Media previews play through real Web, Server, and Node while preserving Gi
         cookie: bootstrapCookie,
         'x-csrf-token': ((await login.json()) as { csrfToken: string }).csrfToken
       },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'FileStreamFlow123!' }
+      data: { currentPassword: playwrightAdminPassword(), password: 'FileStreamFlow123!' }
     });
     expect(changed.status()).toBe(200);
     passwordChanged = true;
@@ -193,7 +193,7 @@ test('Media previews play through real Web, Server, and Node while preserving Gi
     if (passwordChanged && csrfToken !== undefined) {
       const restored = await page.request.post('/api/auth/change-password', {
         headers: { origin: baseURL!, 'x-csrf-token': csrfToken },
-        data: { currentPassword: 'FileStreamFlow123!', password: INITIAL_ADMIN_PASSWORD }
+        data: { currentPassword: 'FileStreamFlow123!', password: playwrightAdminPassword() }
       });
       expect(restored.status()).toBe(200);
     }

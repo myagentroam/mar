@@ -1,3 +1,4 @@
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,6 @@ import { loadNodeConfig, nodeDatabasePath } from '../../mar-node/src/config.js';
 import { FakeRunner } from '../../mar-node/src/fake-runner.js';
 import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
 import nodePackage from '../../mar-node/package.json' with { type: 'json' };
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import {
   CORE_MYSQL_MIGRATIONS,
   MYSQL_NOTIFICATION_GROUPS_SCHEMA
@@ -129,16 +129,17 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       now: () => Date.now() + advanceClock
     }));
     const baseURL = await app.listen({ host: '127.0.0.1', port: 0 });
+    const initialPassword = readInitialAdminPassword(join(root, 'server'));
     const request = (requestContext = await playwright.request.newContext({ baseURL }));
     const login = await read<{ csrfToken: string }>(
       await request.post('/api/auth/login', {
-        data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+        data: { username: 'admin', password: initialPassword }
       })
     );
     const changed = await read<{ csrfToken: string }>(
       await request.post('/api/auth/change-password', {
         headers: { 'x-csrf-token': login.csrfToken },
-        data: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'ScheduledExecutionTest123!' }
+        data: { currentPassword: initialPassword, password: 'ScheduledExecutionTest123!' }
       })
     );
     const headers = { 'x-csrf-token': changed.csrfToken };

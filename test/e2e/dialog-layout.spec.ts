@@ -113,7 +113,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     const status = page.getByRole('combobox', { name: 'Status:', exact: true });
     await expect(keyword).toBeVisible();
     const selectSize = await status.evaluate((control) => getComputedStyle(control).fontSize);
-    expect(selectSize).toBe('13px');
+    expect(selectSize).toBe(width < 768 ? '16px' : '13px');
     const typography = await keyword.evaluate((input) => {
       const text = getComputedStyle(input);
       const placeholder = getComputedStyle(input, '::placeholder');
@@ -140,7 +140,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     const sort = nameHeader.getByRole('button');
     const edit = row.getByRole('button', { name: 'Edit', exact: true });
     await expect(row).toBeVisible();
-    await expect(status).toHaveCSS('height', '30px');
+    await expect(status).toHaveCSS('height', width < 768 ? '36px' : '30px');
     // Toolbar filters use the navigation scale; row actions and dialog fields use compact controls.
     const compact = await row.evaluate((el) =>
       parseFloat(getComputedStyle(el).getPropertyValue('--mar-compact-control-size'))
@@ -150,7 +150,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     expect.soft((await row.boundingBox())!.height).toBeLessThanOrEqual(compact + 14);
     expect((await sort.boundingBox())!.height).toBeGreaterThanOrEqual(24);
     expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(compact);
-    const bodySize = width >= 768 ? '13px' : '12px';
+    const bodySize = '13px';
     const failed = table.getByRole('cell', { name: 'Upgrade Failed: NODE_UPGRADE_INSTALL_FAILED' });
     for (const cell of [name, row.getByRole('cell', { name: 'Up to Date' }), failed]) {
       await expect(cell).toHaveCSS('font-size', bodySize);
@@ -172,9 +172,12 @@ test('Node management aligns filter typography and keeps rows compact without sh
       .getByRole('dialog', { name: 'Edit Node' })
       .getByRole('textbox', { name: 'Node Name', exact: true });
     await expect(editor).toHaveValue('Node');
-    const editorSize = await editor.evaluate((el) =>
-      getComputedStyle(el).getPropertyValue('--mar-ui-font-size-control').trim()
-    );
+    const editorSize =
+      width < 768
+        ? '16px'
+        : await editor.evaluate((el) =>
+            getComputedStyle(el).getPropertyValue('--mar-ui-font-size-control').trim()
+          );
     await expect(editor).toHaveCSS('font-size', editorSize);
     expect(
       await editor.evaluate((input) => getComputedStyle(input, '::placeholder').fontSize)
@@ -351,7 +354,7 @@ test('Dialog and MessageBox titles use the panel title size', async ({ page }) =
           .getPropertyValue('--mar-font-size-title')
           .trim()
       }));
-      expect(sizes.actual).toBe(sizes.expected);
+      expect(sizes.actual).toBe(viewport.width < 768 ? '17px' : sizes.expected);
       const actions = page.locator('.mar-ui-dialog:visible > .mar-ui-dialog__footer');
       await expect(actions).toHaveCSS('border-top-width', '1px');
       for (const action of await actions.getByRole('button').all()) {

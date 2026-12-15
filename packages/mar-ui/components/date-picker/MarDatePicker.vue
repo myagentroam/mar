@@ -421,7 +421,7 @@ function onFocusOut(event: FocusEvent) {
   background: transparent;
   color: var(--mar-ui-text-primary);
   font: inherit;
-  font-size: var(--mar-ui-font-size-control);
+  font-size: var(--mar-ui-field-value-size);
 }
 [data-range='true'] .mar-ui-date-picker__input {
   text-align: center;
@@ -498,6 +498,11 @@ function onFocusOut(event: FocusEvent) {
   background: var(--mar-ui-bg-panel);
   color: var(--mar-ui-text-primary);
   font: inherit;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .mar-ui-date-picker__footer > input {
+    font-size: var(--mar-ui-font-size-input);
+  }
 }
 .mar-ui-date-picker__action:disabled,
 input:disabled {

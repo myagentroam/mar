@@ -73,6 +73,9 @@ export class LocalToolRegistry {
     shell?: string,
     options: {
       processExecutor?: LocalProcessExecutor;
+      canPoolWorker?: (
+        request: import('../process/contracts.js').LocalProcessSpawnRequest
+      ) => boolean;
       restrictPaths?: boolean;
       workspaceWritable?: boolean;
       pathMounts?: readonly WorkspacePathMount[];
@@ -107,7 +110,8 @@ export class LocalToolRegistry {
       paths,
       environment,
       options.processExecutor ?? directLocalProcessExecutor,
-      signalProcessTree
+      signalProcessTree,
+      options.canPoolWorker
     );
     this.#handlers = new Map<
       string,

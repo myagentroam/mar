@@ -388,6 +388,18 @@ defineExpose({
   --mar-ui-dialog-top-gap: max(16px, env(safe-area-inset-top, 0px));
   margin-block: auto;
 }
+@media (max-width: 767px) {
+  /* Spend scarce height on the scrollable body, not a desktop top offset. */
+  .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
+    --mar-ui-dialog-top-gap: max(
+      16px,
+      env(safe-area-inset-top, 0px),
+      env(safe-area-inset-bottom, 0px)
+    );
+    --mar-ui-dialog-bottom-gap: var(--mar-ui-dialog-top-gap);
+    margin-block: auto;
+  }
+}
 .mar-ui-dialog.is-fullscreen {
   inline-size: 100%;
   max-block-size: 100dvh;

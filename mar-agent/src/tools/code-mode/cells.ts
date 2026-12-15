@@ -1,3 +1,4 @@
+import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
 import { permissionStopFromError } from '../permissions.js';
 import { RuntimeResourceHandles } from '../runtime-resource-handles.js';
 import { parseCodeInput, type CodeProgram } from './source.js';
@@ -47,6 +48,8 @@ export class CodeCellExecutionError extends AgentError {
 }
 type Status = 'running' | 'completed' | 'failed' | 'cancelled';
 interface Cell {
+  privateSource: boolean;
+  deliveredThoughts: Set<string>;
   source: import('../contracts.js').ExecutionSource;
   cellId: string;
   sessionId: string;
@@ -242,6 +245,10 @@ export class CodeCells {
         .map((tool) => tool.name)
     );
     const cell: Cell = {
+      deliveredThoughts: new Set(),
+      // Until settlement a cell can still invoke Thought through a computed name.
+      privateSource:
+        context.codeMode?.tools.some((tool) => tool.name === THOUGHT_TOOL_NAME) ?? false,
       source: { kind: 'CODE', text: source.slice(0, 10_000), truncated: source.length > 10_000 },
       cellId: this.#handles.create(),
       sessionId: context.sessionId,
@@ -342,6 +349,9 @@ export class CodeCells {
           cell.error = error;
           outcome = 'failed';
         }
+        cell.privateSource = [...cell.calls.values()].some(
+          (call) => call.toolName === THOUGHT_TOOL_NAME
+        );
         cell.status = outcome;
         // Terminal capacity follows completion order, not the original start order.
         this.#cells.delete(cell.cellId);
@@ -383,7 +393,8 @@ export class CodeCells {
         'MAR_AGENT_CODE_CELL_NOT_FOUND',
         'Code Exec cell is unavailable in this Session.'
       );
-    if (context.onExecutionSource) await context.onExecutionSource({ ...cell.source });
+    if (!cell.privateSource && context.onExecutionSource)
+      await context.onExecutionSource({ ...cell.source });
     context.signal.throwIfAborted();
     if (input.action === 'cancel' && cell.status === 'running') {
       cell.controller.abort(
@@ -495,7 +506,7 @@ export class CodeCells {
             status: cell.status,
             cached: true,
             ...wait,
-            executionSource: cell.source
+            ...(cell.privateSource ? {} : { executionSource: cell.source })
           },
           truncated: data.truncated
         };
@@ -512,7 +523,7 @@ export class CodeCells {
       return {
         ...cell.terminal,
         data,
-        eventData: { ...data, executionSource: cell.source },
+        eventData: { ...data, ...(cell.privateSource ? {} : { executionSource: cell.source }) },
         content: JSON.stringify(data),
         truncated: cell.terminal.truncated || bounded.truncated
       };
@@ -566,19 +577,30 @@ export class CodeCells {
         calls: undefined,
         observations: remapped.map(visibleObservation)
       }),
-      calls: [...cell.calls.values()],
+      // The private ledger is cumulative, but each completed note is delivered
+      // once, even if the next wait belongs to another Execution.
+      calls: [...cell.calls.values()].filter((call) => {
+        if (call.toolName !== THOUGHT_TOOL_NAME || call.status !== 'completed') return true;
+        if (cell.deliveredThoughts.has(call.callId)) return false;
+        cell.deliveredThoughts.add(call.callId);
+        return true;
+      }),
       observations: remapped,
       data,
       eventData: {
         ...data,
         ...cell.display,
         status: cell.status,
-        executionSource: cell.source
+        ...(cell.privateSource ? {} : { executionSource: cell.source })
       },
       truncated: cell.truncated || structured.truncated,
       ...(visibleImages.length ? { images: visibleImages } : {})
     };
-    if (cell.status !== 'running') cell.terminal = result;
+    if (cell.status !== 'running')
+      cell.terminal = {
+        ...result,
+        calls: data.calls.filter((call) => call.toolName !== THOUGHT_TOOL_NAME)
+      };
     // Keep synchronous completion compatible; retained waits always include explicit lifecycle metadata.
     if (initial && cell.status !== 'running') {
       if (cell.error !== undefined) throw new CodeCellExecutionError(cell.error, result);

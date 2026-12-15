@@ -2091,8 +2091,11 @@ onBeforeUnmount(() => {
             <MarOption :label="translate('marAgentModels.contextGcAuto')" value="auto" />
           </MarSelect>
         </MarFormItem>
-        <MarFormItem :label="translate('marAgentModels.capabilities')">
-          <div class="model-capabilities">
+        <MarFormItem :label="translate('marAgentModels.inputTypes')">
+          <div class="model-input-types">
+            <MarCheckbox :model-value="true" disabled>{{
+              translate('marAgentModels.text')
+            }}</MarCheckbox>
             <MarCheckbox
               v-for="cap in inputOptions"
               :key="cap"
@@ -2108,6 +2111,10 @@ onBeforeUnmount(() => {
                 )
               }}</MarCheckbox
             >
+          </div>
+        </MarFormItem>
+        <MarFormItem :label="translate('marAgentModels.capabilities')">
+          <div class="model-capabilities">
             <MarCheckbox v-model="draft.conversationModel">{{
               translate('marAgentModels.conversationModel')
             }}</MarCheckbox>
@@ -3033,10 +3040,17 @@ onBeforeUnmount(() => {
   padding-block: 4px;
   border-block: 1px solid var(--mar-border-subtle);
 }
-.model-capabilities {
+.model-input-types {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 1rem;
+  column-gap: clamp(12px, 3vw, 1rem);
+}
+.model-capabilities {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 1rem;
+  overflow-wrap: anywhere;
 }
 .order-handle {
   display: inline-flex;
@@ -3058,6 +3072,10 @@ onBeforeUnmount(() => {
   cursor: grabbing;
 }
 @media (max-width: 700px) {
+  .model-capabilities {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
   .model-grid {
     grid-template-columns: 1fr;
   }
@@ -3070,6 +3088,11 @@ onBeforeUnmount(() => {
   }
   .dialog-footer-summary {
     flex-basis: 100%;
+  }
+}
+@media (max-width: 360px) {
+  .model-capabilities {
+    grid-template-columns: 1fr;
   }
 }
 </style>

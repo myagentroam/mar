@@ -1,10 +1,9 @@
-import { codeStringRanges } from '../tools/code-mode/heredoc.js';
+import { legacyCodeStringRanges } from './context-gc-legacy-ranges.js';
+import { parseCellSource } from '../tools/code-mode/native-parser.js';
 
 // Bound the history scan independently of cell execution. Planning and checkpoint
 // validation must not choose different folds as the host stack and JIT change.
 const SCAN_LIMITS = { maxTokens: 1024, maxDepth: 128 };
-const LITERAL_LIMIT = 256;
-const LITERAL_EDGE = 64;
 const SOURCE_LIMIT = 1280;
 // Reserve room for the entire middle marker, including its line breaks.
 const SOURCE_EDGE = (SOURCE_LIMIT - 32) / 2;
@@ -16,7 +15,7 @@ function omission(text: string): string {
     : `[... ${[...text].length} chars omitted ...]`;
 }
 
-// Slice by Unicode characters but keep Acorn's UTF-16 coordinates. Never split CRLF.
+// Slice by Unicode characters but keep the engine's UTF-16 coordinates. Never split CRLF.
 function edges(text: string, limit: number, size: number) {
   if (text.length <= limit) return;
   const characters = [...text];
@@ -28,21 +27,31 @@ function edges(text: string, limit: number, size: number) {
   return { left, right };
 }
 
-/** Project history only. Keep code around data first, then bound the folded source. */
-export function previewCodeSource(source: string): string {
+function legacySpans(source: string) {
+  return legacyCodeStringRanges(source, SCAN_LIMITS).map(({ start, end }) => {
+    const cut = edges(source.slice(start, end), 256, 64);
+    return { kind: 'legacy', omission: cut && { start: start + cut.left, end: start + cut.right } };
+  });
+}
+
+/** Project history only. Copy unmodified slices; never print an AST or execute a preview. */
+export function previewCodeSource(source: string, legacy = false): string {
   const gaps: { start: number; end: number; from: number; to: number }[] = [];
   let folded = '';
   let cursor = 0;
-  for (const { start, end } of codeStringRanges(source, SCAN_LIMITS)) {
-    const literal = source.slice(start, end);
-    const cut = edges(literal, LITERAL_LIMIT, LITERAL_EDGE);
+  const spans = legacy ? legacySpans(source) : parseCellSource(source, SCAN_LIMITS).ranges;
+  for (const { omission: cut, kind } of spans) {
     if (!cut) continue;
-    const { left, right } = cut;
-    folded += source.slice(cursor, start + left);
+    const { start, end } = cut;
+    folded += source.slice(cursor, start);
     const from = folded.length;
-    folded += omission(literal.slice(left, right));
-    cursor = start + right;
-    gaps.push({ start: start + left, end: cursor, from, to: folded.length });
+    const removed = source.slice(start, end);
+    if (kind === 'heredoc' && source[start - 1] === '\n' && source[end - 1] === '\n') {
+      const count = removed.match(/\r\n|[\r\n\u2028\u2029]/gu)!.length;
+      folded += `[... ${count} lines omitted ...]` + (removed.endsWith('\r\n') ? '\r\n' : '\n');
+    } else folded += omission(removed);
+    cursor = end;
+    gaps.push({ start, end, from, to: folded.length });
   }
   folded += source.slice(cursor);
   const cut = edges(folded, SOURCE_LIMIT, SOURCE_EDGE);

@@ -30,6 +30,91 @@ function record(context: SessionExtensionContext, records: Recorded[]) {
 }
 
 describe('Core tool invocation facts', () => {
+  it('records successful cell thoughts once even when another call fails', async () => {
+    const { session } = await fixture(
+      [],
+      (_request, index) =>
+        !index
+          ? call('code_exec', {
+              code: `await tools.thought({title:'Verified',content:'private note'});await tools.thought({title:'',content:'invalid'});`
+            })
+          : answer(),
+      true
+    );
+    const execution = session.run({ prompt: 'take notes' });
+    const events = [];
+    for await (const event of execution) events.push(event);
+    expect((await execution.result()).status).toBe('completed');
+    const starts = events.filter((e) => e.type === 'tool.started' && e.toolName === 'thought');
+    expect(starts).toHaveLength(2);
+    expect(JSON.stringify(events)).not.toContain('private note');
+    expect(events.filter((e) => e.type === 'thought.recorded')).toEqual([
+      expect.objectContaining({ title: 'Verified', callId: starts[0]!.callId })
+    ]);
+  });
+
+  it('does not replay a Thought on a cached wait in a later execution', async () => {
+    let cellId = '';
+    const { session } = await fixture(
+      [],
+      (_request, index) =>
+        index % 2
+          ? answer()
+          : cellId
+            ? call('code_exec_wait', { cellId })
+            : call('code_exec', {
+                code: "await tools.thought({title:'Once',content:'private note'})"
+              }),
+      true
+    );
+    const events = [];
+    for (const prompt of ['record', 'wait']) {
+      const execution = session.run({ prompt });
+      for await (const event of execution) {
+        events.push(event);
+        if (event.type === 'tool.completed' && event.toolName === 'code_exec')
+          cellId = (event.data as { cellId: string }).cellId;
+      }
+      expect((await execution.result()).status).toBe('completed');
+    }
+    expect(events.some((e) => e.type === 'tool.completed' && e.toolName === 'code_exec_wait')).toBe(
+      true
+    );
+    expect(events.filter((e) => e.type === 'thought.recorded')).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain('private note');
+  });
+
+  it('delivers a background Thought through a nested wait without exposing its ledger', async () => {
+    let cellId = '';
+    const { session } = await fixture(
+      [],
+      (_request, index) =>
+        index % 2
+          ? answer()
+          : call('code_exec', {
+              code: cellId
+                ? `const r=await tools.code_exec_wait({cellId:'${cellId}'});if(r.calls||JSON.stringify(r).includes('private'+' note'))throw Error('leak');`
+                : `// @options: {"yieldMs":0}\nawait cell.sleep(50);await tools.thought({title:'Later',content:'private note'});`
+            }),
+      true
+    );
+    const events = [];
+    for (const prompt of ['start', 'wait']) {
+      const execution = session.run({ prompt });
+      for await (const event of execution) {
+        events.push(event);
+        if (event.type === 'tool.completed' && event.toolName === 'code_exec' && !cellId)
+          cellId = (event.data as { cellId: string }).cellId;
+      }
+      expect((await execution.result()).status).toBe('completed');
+    }
+    expect(events.filter((e) => e.type === 'tool.failed')).toEqual([]);
+    expect(events.filter((e) => e.type === 'thought.recorded')).toEqual([
+      expect.objectContaining({ title: 'Later' })
+    ]);
+    expect(JSON.stringify(events)).not.toContain('private note');
+  });
+
   it('keeps each full leaf outcome separate from a wrapper and the final result', async () => {
     let context!: SessionExtensionContext;
     let effects = 0;
@@ -296,7 +381,7 @@ describe('Core tool invocation facts', () => {
     expect(records.map((r) => r.fact.stage)).toEqual(['leaf', 'wrapper', 'result']);
   });
 
-  it('does not allow a programmatic wrapper to upgrade a direct-only lower source', async () => {
+  it('uses the original leaf and entry regardless of its direct-only listing', async () => {
     let effects = 0;
     const records: Recorded[] = [];
     const { session } = await fixture(
@@ -340,10 +425,13 @@ describe('Core tool invocation facts', () => {
       true
     );
     expect((await session.run({ prompt: 'probe' }).result()).status).toBe('completed');
-    expect(effects).toBe(0);
+    expect(effects).toBe(1);
     expect(
-      records.find((r) => r.key === 'tool.attempt.failed' && r.fact.stage === 'leaf')?.fact
-    ).toMatchObject({ errorCode: 'MAR_AGENT_TOOL_NOT_AVAILABLE' });
+      records.find(
+        (r) =>
+          r.key === 'tool.attempt.completed' && r.fact.stage === 'leaf' && r.fact.name === 'probe'
+      )?.call.entry
+    ).toBe('programmatic');
   });
 
   it.each([false, true])(

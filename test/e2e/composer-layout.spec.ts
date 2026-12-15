@@ -68,6 +68,7 @@ for (const theme of ['daylight', 'dark']) {
         const hostedBox = (await hostedToolbar.boundingBox())!;
         const workspaceBox = (await workspaceToolbar.boundingBox())!;
         expect(hostedBox.height).toBeCloseTo(workspaceBox.height, 1);
+        if (width < 768) expect(hostedBox.height).toBeCloseTo(36 + 2 * 0.18 * 16, 1);
         if (state === 'ready') {
           const model = workspaceToolbar.locator(
             '.composer-model-effort-select .mar-ui-select__field'
@@ -222,7 +223,25 @@ for (const theme of ['daylight', 'dark']) {
         expect(style.background).not.toBe('rgba(0, 0, 0, 0)');
         expect(style.radius).toBe('50%');
         expect(style.width).toBe(style.height);
-        expect(style.width).toBe(width < 768 ? 28 : 24);
+        expect(style.width).toBe(width < 768 ? 36 : 24);
+        if (width < 768) {
+          const edges = await button.evaluate((el) => {
+            const action = el.getBoundingClientRect();
+            const bar = el.closest('.mar-composer-toolbar')!;
+            const toolbar = bar.getBoundingClientRect();
+            const last = bar.querySelectorAll('.mar-composer-action');
+            const end = last[last.length - 1]!.getBoundingClientRect();
+            const inset = parseFloat(getComputedStyle(el).borderWidth);
+            return [
+              action.width - 2 * inset,
+              action.top - toolbar.top + inset,
+              toolbar.bottom - action.bottom + inset,
+              toolbar.right - end.right + inset
+            ];
+          });
+          expect(edges[0]).toBe(28);
+          for (const edge of edges.slice(1)) expect(edge).toBeCloseTo(4 + 0.18 * 16, 1);
+        }
         if (width >= 768) {
           const buttonBox = (await button.boundingBox())!;
           const toolbarBox = (await page.locator('.composer-toolbar').boundingBox())!;

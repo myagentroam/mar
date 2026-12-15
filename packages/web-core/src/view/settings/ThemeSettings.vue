@@ -553,7 +553,7 @@ h3 {
 }
 .json-editor :deep(textarea) {
   font-family: var(--mar-font-mono);
-  font-size: var(--mar-font-size-input);
+  font-size: var(--mar-font-size-body);
   line-height: 1.6;
   tab-size: 2;
 }
@@ -581,7 +581,7 @@ aside {
   gap: 0.4rem;
   margin-block-end: 6px;
   color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-input);
+  font-size: var(--mar-font-size-body);
 }
 @container (min-width: 760px) {
   .editor-layout > :deep(.mar-ui-form) {
@@ -612,6 +612,34 @@ aside {
   .json-editor :deep(textarea) {
     flex: 1;
     resize: none;
+  }
+}
+@media (max-width: 767px) {
+  .theme-choice {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .theme-meta {
+    font-size: var(--mar-font-size-meta);
+  }
+  .mar-settings-page-summary {
+    font-size: var(--mar-font-size-detail);
+    line-height: 1.4;
+    margin-block: 4px 8px;
+  }
+  .theme-settings > .actions,
+  .editor-heading {
+    margin-block: 6px;
+  }
+  .editor-layout .actions {
+    margin-bottom: 6px;
+  }
+  .editor-label {
+    font-size: var(--mar-font-size-control);
+  }
+  .json-editor :deep(textarea) {
+    /* Source text follows the root scale, independently of form controls. */
+    font-size: 0.875rem;
   }
 }
 @container (width < 760px) {

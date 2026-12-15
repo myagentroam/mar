@@ -13,9 +13,6 @@ if (!directory || !productRoot || !databaseUrl) throw new Error('Missing private
 const { createServerApp } = await import(
   pathToFileURL(join(productRoot, 'ee/server/src/app.ts')).href
 );
-const { INITIAL_ADMIN_PASSWORD } = await import(
-  pathToFileURL(join(productRoot, 'packages/server-core/src/password.ts')).href
-);
 const webRoot = process.env.MAR_TEST_WEB_ROOT;
 const trace = (step: string) => {
   if (process.env.MAR_TEST_TRACE === '1') console.error(`PRODUCT_DESKTOP_STEP ${step}`);
@@ -68,11 +65,14 @@ try {
   trace('starting server');
   await app.listen({ host: '127.0.0.1', port: 0 });
   const origin = app.listeningOrigin;
+  const initialPassword = (
+    await readFile(join(directory, 'server', 'initial-admin-password'), 'utf8')
+  ).trim();
   assert(origin);
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: initialPassword }
   });
   assert.equal(login.statusCode, 200, login.body);
   const changed = await app.inject({
@@ -82,7 +82,7 @@ try {
       cookie: cookie(login.headers['set-cookie']),
       'x-csrf-token': login.json().csrfToken
     },
-    payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'isolated-desktop-test-password' }
+    payload: { currentPassword: initialPassword, password: 'isolated-desktop-test-password' }
   });
   assert.equal(changed.statusCode, 200, changed.body);
   const headers = {

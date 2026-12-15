@@ -72,7 +72,11 @@ class ContextGcAdapter implements ModelAdapter {
     readonly configuration = model,
     initialCall = 0,
     readonly filePath = 'large.txt',
-    readonly options: { readonly thought?: boolean; readonly finalCall?: number } = {}
+    readonly options: {
+      readonly nested?: boolean;
+      readonly thought?: boolean;
+      readonly finalCall?: number;
+    } = {}
   ) {
     this.call = initialCall;
   }
@@ -138,8 +142,12 @@ class ContextGcAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: `thought-${lastFixtureToolRollout}`,
-        name: 'thought',
-        arguments: { title: 'File updated', content: 'read-1 superseded by patch-1' }
+        name: this.options.nested ? 'code_exec' : 'thought',
+        arguments: this.options.nested
+          ? {
+              code: `await tools.thought({title:'File updated',content:'read-1 superseded by patch-1'})`
+            }
+          : { title: 'File updated', content: 'read-1 superseded by patch-1' }
       };
     else if (call >= 3 && call < finalCall)
       yield {
@@ -392,17 +400,24 @@ describe('context GC runtime integration', () => {
     }
   });
 
-  it.each([undefined, 'auto', 'off'] as const)(
-    'keeps Thought and its guidance available while honoring GC setting %s',
-    async (setting) => {
+  it.each([
+    [undefined, false],
+    ['auto', false],
+    ['off', false],
+    ['auto', true],
+    ['off', true]
+  ] as const)(
+    'keeps Thought and its guidance available while honoring GC setting %s, nested=%s',
+    async (setting, nested) => {
       const home = await mkdtemp(join(tmpdir(), 'mar-gc-model-setting-'));
       homes.push(home);
       await writeFile(join(home, 'large.txt'), `before\n${'old context '.repeat(2_000)}\n`);
       const configured = {
         ...model,
+        codeMode: nested,
         contextGcMode: setting
       };
-      const adapter = new ContextGcAdapter(configured, 0, 'large.txt', { thought: true });
+      const adapter = new ContextGcAdapter(configured, 0, 'large.txt', { thought: true, nested });
       const gc = vi.spyOn(ContextGcRuntime.prototype, 'run');
       const agent = await createMarAgent(
         {
@@ -442,10 +457,33 @@ describe('context GC runtime integration', () => {
         const thoughtCallId = `thought-${lastFixtureToolRollout}`;
         expect(
           adapter.requests.at(-1)?.messages.filter(({ callId }) => callId === thoughtCallId)
-        ).toEqual([
-          expect.objectContaining({ role: 'tool_call', name: 'thought' }),
-          expect.objectContaining({ role: 'tool', content: '{"status":"recorded"}' })
-        ]);
+        ).toEqual(
+          nested
+            ? [
+                expect.objectContaining({ role: 'tool_call', name: 'code_exec' }),
+                expect.objectContaining({ role: 'tool', name: 'code_exec', isError: false })
+              ]
+            : [
+                expect.objectContaining({ role: 'tool_call', name: 'thought' }),
+                expect.objectContaining({ role: 'tool', content: '{"status":"recorded"}' })
+              ]
+        );
+        if (nested) {
+          const reply = adapter.requests
+            .at(-1)
+            ?.messages.find((m) => m.role === 'tool' && m.callId === thoughtCallId);
+          expect(reply).not.toHaveProperty('calls');
+          expect(records).toContainEqual(
+            expect.objectContaining({
+              type: 'model.context',
+              payload: expect.objectContaining({
+                role: 'tool',
+                callId: thoughtCallId,
+                calls: [expect.objectContaining({ toolName: 'thought', status: 'completed' })]
+              })
+            })
+          );
+        }
         if (setting === 'auto') {
           const contextInputTokens = fixtureInputTokens(lastFixtureToolRollout - 1);
           const priorUsage = records.find(

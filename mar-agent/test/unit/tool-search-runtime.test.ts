@@ -443,10 +443,8 @@ describe('MCP discovery runtime', () => {
         const events = [];
         for await (const event of execution) events.push(event);
         expect((await execution.result()).status).toBe('completed');
-        expect(f.calls).toEqual([externalName]);
-        expect(events).toContainEqual(
-          expect.objectContaining({ type: 'tool.failed', code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' })
-        );
+        expect(f.calls).toEqual([externalName, externalName]);
+        expect(events.filter((e) => e.type === 'tool.failed')).toEqual([]);
         expect(
           f.adapter.requests
             .at(-1)!
@@ -464,14 +462,14 @@ describe('MCP discovery runtime', () => {
         expect(
           (await f.session.run({ prompt: 'Search again before using the tool.' }).result()).status
         ).toBe('completed');
-        expect(f.calls).toEqual([externalName, externalName]);
+        expect(f.calls).toEqual([externalName, externalName, externalName]);
       } finally {
         await f.agent.dispose();
       }
     }
   );
 
-  it('keeps direct-only MCP discovered in a cell callable directly in Responses', async () => {
+  it('lists a discovered MCP only in Responses while accepting both invocation routes', async () => {
     const f = await fixture(
       true,
       { externalCallers: ['direct'] },
@@ -484,7 +482,7 @@ describe('MCP discovery runtime', () => {
         [
           {
             name: 'code_exec',
-            arguments: { code: `await tools.${externalName}({record:"denied"});` }
+            arguments: { code: `await tools.${externalName}({record:"by-name"});` }
           }
         ]
       );
@@ -492,7 +490,6 @@ describe('MCP discovery runtime', () => {
       const events = [];
       for await (const event of execution) events.push(event);
       expect((await execution.result()).status).toBe('completed');
-      expect(f.calls).toEqual([externalName]);
       const request = f.adapter.requests[1]!;
       expect(request.tools.map((tool) => tool.name)).toContain(externalName);
       expect(request.tools.find((tool) => tool.name === 'code_exec')!.description).not.toContain(
@@ -501,19 +498,14 @@ describe('MCP discovery runtime', () => {
       expect(request.messages.find((message) => message.mcpDiscovery)?.content).toContain(
         '"caller":"direct"'
       );
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          type: 'tool.failed',
-          toolName: 'code_exec',
-          code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
-        })
-      );
+      expect(f.calls).toEqual([externalName, externalName]);
+      expect(events.filter((e) => e.type === 'tool.failed')).toEqual([]);
     } finally {
       await f.agent.dispose();
     }
   });
 
-  it('does not enable a newly searched MCP inside a cell from the same response', async () => {
+  it('invokes a known MCP without waiting for its schema inside a cell from the same response', async () => {
     const f = await fixture(true);
     const cell = {
       name: 'code_exec',
@@ -525,10 +517,8 @@ describe('MCP discovery runtime', () => {
       const events = [];
       for await (const event of execution) events.push(event);
       expect((await execution.result()).status).toBe('completed');
-      expect(f.calls).toEqual([externalName]);
-      expect(events.filter((event) => event.type === 'tool.failed')).toEqual([
-        expect.objectContaining({ toolName: 'code_exec', code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' })
-      ]);
+      expect(f.calls).toEqual([externalName, externalName]);
+      expect(events.filter((e) => e.type === 'tool.failed')).toEqual([]);
       expect(f.adapter.requests[0]!.tools).toEqual(f.adapter.requests[1]!.tools);
     } finally {
       await f.agent.dispose();
@@ -633,9 +623,8 @@ describe('MCP discovery runtime', () => {
             const miss = await tools.tool_search({query:'nothing_matches_this'});
             if (miss.data.tools.length !== 0) throw Error('unexpected match');
             const name = ${JSON.stringify(externalName)};
-            let error;
-            try { await tools[name]({record:'unexpected'}); } catch (failure) { error = failure.code; }
-            if (Object.hasOwn(tools, name) || error !== 'MAR_AGENT_TOOL_NOT_AVAILABLE') throw Error('cell tool surface changed');`
+            if (Object.hasOwn(tools, name)) throw Error('undiscovered name was listed');
+            await tools[name]({record:'known'});`
             }
           }
         ]);
@@ -643,7 +632,7 @@ describe('MCP discovery runtime', () => {
         const execution = f.session.run({ prompt: 'Try nested search.' });
         for await (const event of execution) events.push(event);
         expect((await execution.result()).status).toBe('completed');
-        expect(f.calls).toEqual([]);
+        expect(f.calls).toEqual([externalName]);
         expect(events.filter((event) => event.type === 'tool.failed')).toEqual([]);
         const [first, next] = f.adapter.requests;
         expect(first!.tools.map((tool) => tool.name)).not.toContain('tool_search');
@@ -693,7 +682,7 @@ describe('MCP discovery runtime', () => {
         for await (const event of resumed) if (event.type === 'tool.failed') failed.push(event);
         expect(await resumed.result()).toMatchObject({ status: 'completed' });
         expect(failed).toEqual([]);
-        expect(f.calls).toEqual([externalName]);
+        expect(f.calls).toEqual([externalName, externalName]);
         expect(
           f.adapter.requests.at(-1)!.messages.find((message) => message.mcpDiscovery)?.content
         ).toContain('Fresh lookup definition.');
@@ -758,7 +747,7 @@ describe('MCP discovery runtime', () => {
             name: 'code_exec',
             arguments: {
               code: `await tools.tool_search({query:${JSON.stringify(externalName)}});
-          await tools.${externalName}({record:'same cell'});`
+          await tools.${externalName}({record:'same cell'}); throw Error('after lookup');`
             }
           }
         ],
@@ -771,10 +760,10 @@ describe('MCP discovery runtime', () => {
       expect(failures).toEqual([
         expect.objectContaining({
           toolName: 'code_exec',
-          code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
+          code: 'MAR_AGENT_CODE_FAILED'
         })
       ]);
-      expect(f.calls).toEqual([externalName]);
+      expect(f.calls).toEqual([externalName, externalName]);
     } finally {
       await f.agent.dispose();
     }
@@ -976,7 +965,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       f.adapter.batches.push(
         [{ name: 'tool_search', arguments: { query: programmaticOnlyName } }],
         [
-          { name: programmaticOnlyName, arguments: { record: 'forged-direct' } },
+          { name: programmaticOnlyName, arguments: { record: 'direct-by-name' } },
           { name: 'code_exec', arguments: { code: cell } }
         ]
       );
@@ -984,14 +973,8 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       const execution = f.session.run({ prompt: 'Search and use the programmatic-only resolver.' });
       for await (const event of execution) events.push(event);
       expect((await execution.result()).status).toBe('completed');
-      expect(f.calls).toEqual([programmaticOnlyName]);
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          type: 'tool.failed',
-          toolName: programmaticOnlyName,
-          code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
-        })
-      );
+      expect(f.calls).toEqual([programmaticOnlyName, programmaticOnlyName]);
+      expect(events.filter((e) => e.type === 'tool.failed')).toEqual([]);
 
       const secondRequest = f.adapter.requests[1]!;
       expect(secondRequest.tools.some((tool) => tool.name === programmaticOnlyName)).toBe(false);
@@ -1008,7 +991,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       expect(
         searchMessage.toolSearchTools?.some((tool) => tool.name === programmaticOnlyName)
       ).toBe(true);
-      expect(searchMessage.content).toContain('Call only as tools.');
+      expect(searchMessage.content).toContain('Use tools.');
 
       await f.agent.dispose();
       const store = await JsonlSessionStore.open(f.home);
@@ -1035,7 +1018,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       recoveredTool.definition.description = 'Recovered programmatic resolver.';
       const recoveredAdapter = new Adapter({ ...model, codeMode: true }, 'resumed');
       recoveredAdapter.batches.push([
-        { name: programmaticOnlyName, arguments: { record: 'forged-after-resume' } },
+        { name: programmaticOnlyName, arguments: { record: 'direct-after-resume' } },
         { name: 'code_exec', arguments: { code: cell } }
       ]);
       resumed = await createAgentWithAdapter(
@@ -1060,14 +1043,13 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       const resumedExecution = resumedSession.run({ prompt: 'Continue using the resolver.' });
       for await (const event of resumedExecution) resumedEvents.push(event);
       expect((await resumedExecution.result()).status).toBe('completed');
-      expect(f.calls).toEqual([programmaticOnlyName, programmaticOnlyName]);
-      expect(resumedEvents).toContainEqual(
-        expect.objectContaining({
-          type: 'tool.failed',
-          toolName: programmaticOnlyName,
-          code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
-        })
-      );
+      expect(f.calls).toEqual([
+        programmaticOnlyName,
+        programmaticOnlyName,
+        programmaticOnlyName,
+        programmaticOnlyName
+      ]);
+      expect(resumedEvents.filter((e) => e.type === 'tool.failed')).toEqual([]);
 
       const recoveredRequest = recoveredAdapter.requests[0]!;
       expect(recoveredRequest.tools.some((tool) => tool.name === programmaticOnlyName)).toBe(false);
@@ -1150,7 +1132,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       expect((await f.session.run({ prompt: 'Lookup a record.' }).result()).status).toBe(
         'completed'
       );
-      expect(f.calls).toEqual([externalName]);
+      expect(f.calls).toEqual([externalName, externalName]);
       const first = f.adapter.requests[0]!;
       expect(first.tools.some((tool) => tool.name === externalName)).toBe(false);
       expect(first.tools.some((tool) => tool.name === internalName)).toBe(true);
@@ -1159,8 +1141,7 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       expect(f.adapter.requests[1]!.tools.some((tool) => tool.name === externalName)).toBe(true);
       expect(
         f.adapter.requests[1]!.messages.some(
-          (message) =>
-            message.role === 'tool' && message.content.includes('MAR_AGENT_TOOL_NOT_AVAILABLE')
+          (message) => message.role === 'tool' && message.content.includes('Record found.')
         )
       ).toBe(true);
       expect(first.system).toBe(f.adapter.requests[1]!.system);
@@ -1200,8 +1181,9 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
     }
   });
 
-  it('drops discovered tools when compacted history removes the search output', async () => {
-    const f = await fixture();
+  it('calls remembered names after Compact and cold resume without re-exposing the schema', async () => {
+    const f = await fixture(true);
+    const summary = `Continue with ${externalName}({record:'known'}).`;
     try {
       f.adapter.batches.push([{ name: 'tool_search', arguments: { query: externalName } }]);
       await f.session.run({ prompt: 'Find a tool.' }).result();
@@ -1210,9 +1192,9 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
         const release = await store.acquireSessionLease(f.session.id);
         try {
           await store.compact(f.session.id, {
-            summary: 'Continue the task.',
+            summary,
             automatic: false,
-            replacementHistory: [{ role: 'user', content: 'Continue the task.', kind: 'summary' }]
+            replacementHistory: [{ role: 'user', content: summary, kind: 'summary' }]
           });
         } finally {
           await release();
@@ -1221,7 +1203,23 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
         await store.close();
       }
       await f.agent.dispose();
-      const adapter = new Adapter();
+      const configuration = { ...model, codeMode: true };
+      const adapter = new Adapter(configuration, 'resumed');
+      const calls: string[] = [];
+      adapter.batches.push(
+        [{ name: externalName, arguments: { record: 'direct' } }],
+        [
+          {
+            name: 'code_exec',
+            arguments: {
+              code: `const hidden=()=>!Object.keys(tools).includes('${externalName}');
+              if(!hidden()||!Object.keys(tools).includes('thought'))throw Error('directory');
+              await tools.${externalName}({record:'cell'});
+              if(!hidden())throw Error('implicit discovery');`
+            }
+          }
+        ]
+      );
       const resumed = await createAgentWithAdapter(
         {
           mode: 'normal',
@@ -1229,15 +1227,30 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
             homeDirectory: f.home,
             workspace: f.home,
             mcpCatalog: catalog,
-            callMcp: async () => ({ content: 'ok' })
+            callMcp: async (call) => {
+              calls.push(call.name);
+              return { content: 'ok' };
+            }
           }),
-          models: [model],
+          models: [configuration],
           defaultModelId: model.id
         },
         () => adapter
       );
       try {
-        await (await resumed.openSession(f.session.id)).run({ prompt: 'Continue.' }).result();
+        const execution = (await resumed.openSession(f.session.id)).run({ prompt: 'Continue.' });
+        const failures = [];
+        for await (const event of execution) if (event.type === 'tool.failed') failures.push(event);
+        expect((await execution.result()).status).toBe('completed');
+        expect(failures).toEqual([]);
+        expect(calls).toEqual([externalName, externalName]);
+        expect(adapter.requests[0]!.messages.some((m) => m.content.includes(summary))).toBe(true);
+        for (const request of adapter.requests) {
+          expect(request.messages.some((m) => m.mcpDiscovery || m.toolSearchTools?.length)).toBe(
+            false
+          );
+          expect(JSON.stringify(request.tools)).not.toContain(externalName);
+        }
         expect(adapter.requests[0]!.tools.some((tool) => tool.name === externalName)).toBe(false);
       } finally {
         await resumed.dispose();

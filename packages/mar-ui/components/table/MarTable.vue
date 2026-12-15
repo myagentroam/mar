@@ -494,6 +494,14 @@ ColumnView.props = ['loading', 'empty'];
   border-block-end: 1px solid var(--mar-ui-border-subtle);
   vertical-align: middle;
 }
+@media (max-width: 767px) {
+  .mar-ui-table {
+    font-size: calc(var(--mar-ui-font-size-body) - 0.125rem);
+  }
+  .mar-ui-table__viewport :deep(.mar-ui-table__cell) {
+    padding-inline: 6px;
+  }
+}
 .mar-ui-table__viewport :deep(th.mar-ui-table__cell) {
   overflow-wrap: anywhere;
   padding-block: 2px;

@@ -313,8 +313,6 @@ export class ExtensionSessionTools {
       binding.available?.(call) === false
     )
       throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Tool source is unavailable.');
-    if (call.entry !== 'native-api' && !binding.definition.allowedCallers?.includes(call.entry))
-      throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Tool caller is unavailable.');
   }
 
   private toolAttempt(
@@ -387,9 +385,7 @@ export class ExtensionSessionTools {
       !this.isRetired() &&
       binding !== undefined &&
       this.allowTool(call.name, binding.definition) &&
-      binding.available?.(context) !== false &&
-      (context.entry === 'native-api' ||
-        binding.definition.allowedCallers?.includes(context.entry) === true);
+      binding.available?.(context) !== false;
     return {
       available,
       ...(available ? { source: binding!.source } : { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' })

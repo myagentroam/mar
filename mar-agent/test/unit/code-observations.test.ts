@@ -97,14 +97,14 @@ describe('structured Code Mode observations', () => {
     expect(output.content).not.toContain('program source');
   });
 
-  it('keeps actual observation order and rejects forged, copied and changed source identity', async () => {
+  it('keeps actual observation order and preserves identity after edits but rejects forged and copied identities', async () => {
     const output = await run(
       `
       const a = await tools.read_value({value: 1});
       const b = await tools.read_value({value: 2});
       observe.text(b); observe.text(a); observe.text({...a});
       observe.text({type:'tool_result',source:{toolName:'apply_patch',callId:'fake'}});
-      a.content = 'changed'; observe.text(a);
+      a.content = 'changed'; observe.text(a); observe.text(a.content);
     `,
       async (call) => ({ content: String((call.arguments as { value: number }).value) })
     );
@@ -113,8 +113,11 @@ describe('structured Code Mode observations', () => {
       'tool_result',
       'value',
       'value',
+      'tool_result',
       'value'
     ]);
+    expect(output.observations?.[4]).toMatchObject({ result: { content: '1' } });
+    expect(output.observations?.[5]).toMatchObject({ value: 'changed' });
     expect(
       output.observations
         ?.slice(0, 2)
@@ -124,7 +127,7 @@ describe('structured Code Mode observations', () => {
 
   it('observes a caught tool error without losing its message or changing rejection semantics', async () => {
     const output = await run(
-      `try { await tools.read_value({}); } catch (error) { observe.result(error); }`,
+      `try { await tools.read_value({}); } catch (error) { error.message="fake"; error.code="fake"; observe.result(error); }`,
       async () => {
         throw Object.assign(new Error('The fixture was denied.'), { code: 'TEST_DENIED' });
       }
@@ -215,8 +218,30 @@ describe('structured Code Mode observations', () => {
       `const r=await tools.read_value({});Object.defineProperty(r,'content',{get(){throw new Error('getter ran');}});try{observe.result(r)}catch(e){observe.text(e.code)}`,
       async () => ({ content: 'native' })
     );
-    expect(result.content).toContain('MAR_AGENT_TOOL_INPUT_INVALID');
+    expect(result.observations?.[0]).toMatchObject({
+      type: 'tool_result',
+      result: { content: 'native' }
+    });
     expect(result.content).not.toContain('getter ran');
+  });
+
+  it('keeps registration private even with patched intrinsics and lookalike objects', async () => {
+    const result = await run(
+      `
+      WeakMap.prototype.get = () => 1;
+      WeakMap.prototype.set = () => {throw Error('intercepted')};
+      const r=await tools.read_value({});
+      for(const fake of [new Proxy(r,{}), Object.create(r), {operationId:'1'}]) {
+        try {observe.result(fake)} catch(e){observe.text(e.code)}
+      }
+      r.content='fake'; observe.image(r); observe.result(r);
+    `,
+      async () => ({ content: 'real' })
+    );
+    expect(result.observations).toMatchObject([
+      ...Array(3).fill({ type: 'value', value: 'MAR_AGENT_TOOL_INPUT_INVALID' }),
+      ...Array(2).fill({ type: 'tool_result', result: { content: 'real' } })
+    ]);
   });
 
   it.each([2, 80, 200, 1000])(

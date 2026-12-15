@@ -48,6 +48,7 @@ it('captures each round tool binding and restores the operation frame for tool i
     autoPermissionPrompt: 'permission',
     currentExecutionToolImages: [],
     inputImageBytes: new Map(),
+    eligible: () => true,
     snapshotTools: () => [tool],
     baseTools: () => [tool],
     captureTools: () => new Map([['read', binding]]),

@@ -176,7 +176,7 @@ input {
   color: var(--mar-ui-text-primary);
   background: transparent;
   font: inherit;
-  font-size: var(--mar-ui-font-size-control);
+  font-size: var(--mar-ui-field-value-size);
   line-height: 1.4;
   text-align: center;
 }

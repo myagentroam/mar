@@ -16,7 +16,6 @@ import { MarAgentModelService } from '../../ee/server/src/service/mar-agent-mode
 import { RuntimeCredentialService } from '../../packages/server-core/src/runtime-credential-service.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 type AuthenticatedContext = {
   readonly context: APIRequestContext;
@@ -33,7 +32,7 @@ test('Codex credential scope governs management, model grants, visibility, and r
   const contexts: AuthenticatedContext[] = [];
 
   try {
-    const admin = await login(baseURL, 'admin', INITIAL_ADMIN_PASSWORD, 'CredentialScopeAdmin123!');
+    const admin = await login(baseURL, 'admin', server.initialPassword, 'CredentialScopeAdmin123!');
     contexts.push(admin);
     await writeJson(admin, 'POST', '/api/license/import', {
       document: createPlaywrightTestLicenseDocument()

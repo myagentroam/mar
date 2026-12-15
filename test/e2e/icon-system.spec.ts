@@ -144,8 +144,8 @@ test('Git changes append at the repository boundary and refresh in place', async
       const entries = changes.locator('.change-entry');
       const marker = list.locator(':scope > .change-append-state');
       const refresh = changes.getByRole('button', { name: 'Refresh Git changes', exact: true });
-      await expect(refresh).toHaveCSS('width', '30px');
-      await expect(refresh).toHaveCSS('height', '30px');
+      await expect(refresh).toHaveCSS('width', width < 768 ? '36px' : '30px');
+      await expect(refresh).toHaveCSS('height', width < 768 ? '36px' : '30px');
       await expect(entries).toHaveCount(200);
       await expect(marker).not.toBeInViewport();
       const emptyRepository = changes.locator('[data-repository-path="empty"]');
@@ -281,8 +281,8 @@ for (const theme of ['dark', 'light']) {
       await expect(glyph).toHaveCSS('height', '14px');
       const button = (await refresh.boundingBox())!;
       const graphic = (await glyph.boundingBox())!;
-      expect(button.width).toBe(30);
-      expect(button.height).toBe(30);
+      expect(button.width).toBe(width < 768 ? 36 : 30);
+      expect(button.height).toBe(width < 768 ? 36 : 30);
       expect(graphic.x + graphic.width / 2).toBeCloseTo(button.x + button.width / 2, 1);
       expect(graphic.y + graphic.height / 2).toBeCloseTo(button.y + button.height / 2, 1);
       await refresh.focus();
@@ -345,8 +345,8 @@ for (const theme of ['dark', 'light']) {
       await expect(refreshGlyph).toHaveCSS('width', '14px');
       await expect(refreshGlyph).toHaveCSS('height', '14px');
       const refreshBounds = (await refresh.boundingBox())!;
-      expect(refreshBounds.width).toBeCloseTo(30, 2);
-      expect(refreshBounds.height).toBeCloseTo(30, 2);
+      expect(refreshBounds.width).toBeCloseTo(width < 768 ? 36 : 30, 2);
+      expect(refreshBounds.height).toBeCloseTo(width < 768 ? 36 : 30, 2);
       const refreshGlyphBounds = (await refreshGlyph.boundingBox())!;
       expect(refreshGlyphBounds.x + refreshGlyphBounds.width / 2).toBeCloseTo(
         refreshBounds.x + refreshBounds.width / 2,
@@ -757,7 +757,7 @@ for (const theme of ['dark', 'light']) {
         const graphic = action.locator('.mar-icon');
         await expect(graphic).toBeVisible();
         expect((await graphic.boundingBox())!.width).toBeCloseTo(expectedPrimary, 1);
-        expect((await action.boundingBox())!.width).toBe(mobile ? 28 : 24);
+        expect((await action.boundingBox())!.width).toBe(mobile ? 36 : 24);
       }
       const plane = await send.locator('[data-mar-icon="send"]').evaluate((element) => {
         const svg = element as SVGSVGElement;
@@ -800,14 +800,14 @@ for (const theme of ['dark', 'light']) {
         await expect(attachment).toHaveCSS('width', '16px');
         await expect(attachment).toHaveCSS('height', '16px');
         // Message footer glyphs are compact beside the timestamp, with a full-size touch target.
-        await expect(copy).toHaveCSS('width', '13px');
-        await expect(copy).toHaveCSS('height', '13px');
+        await expect(copy).toHaveCSS('width', '15px');
+        await expect(copy).toHaveCSS('height', '15px');
         await expect(copy.locator('..')).toHaveCSS('width', '36px');
         await expect(copy.locator('..')).toHaveCSS('height', '36px');
-        await expect(edit.locator('.mar-icon')).toHaveCSS('width', '12px');
-        await expect(edit.locator('.mar-icon')).toHaveCSS('height', '12px');
-        await expect(edit.locator('.mar-ui-button__icon')).toHaveCSS('width', '12px');
-        await expect(edit).toHaveCSS('font-size', '12px');
+        await expect(edit.locator('.mar-icon')).toHaveCSS('width', '14px');
+        await expect(edit.locator('.mar-icon')).toHaveCSS('height', '14px');
+        await expect(edit.locator('.mar-ui-button__icon')).toHaveCSS('width', '14px');
+        await expect(edit).toHaveCSS('font-size', '14px');
         await expect(page.locator('.composer-access-select .mar-icon')).not.toHaveCSS(
           'width',
           '18px'
@@ -819,7 +819,7 @@ for (const theme of ['dark', 'light']) {
       const attachmentBox = (await attachmentButton.boundingBox())!;
       const attachmentGraphic = (await attachment.boundingBox())!;
       const sendBox = (await send.boundingBox())!;
-      expect(attachmentBox.width).toBeCloseTo(mobile ? 28 : 26, 2);
+      expect(attachmentBox.width).toBeCloseTo(mobile ? 36 : 26, 2);
       expect(attachmentBox.height).toBeCloseTo(attachmentBox.width, 2);
       const modelBox = (await page.locator('.composer-model-slot').boundingBox())!;
       expect(modelBox.width).toBeGreaterThan(0);
@@ -886,7 +886,9 @@ for (const theme of ['dark', 'light']) {
       await expect(pending).toHaveCSS('animation-duration', '1s');
       await expect(send).toHaveCSS('color', pendingColors.foreground);
       await expect(send).toHaveCSS('background-color', pendingColors.background);
-      await expect(send).toHaveCSS('border-top-color', pendingColors.border);
+      if (mobile)
+        await expect(send).toHaveCSS('box-shadow', pendingColors.border + ' 0px 0px 0px 1px inset');
+      else await expect(send).toHaveCSS('border-top-color', pendingColors.border);
       await expect(send).toHaveCSS('cursor', 'progress');
       await expect.poll(extraSendSurface).toBe('none');
       await page.keyboard.press('Enter');
@@ -2121,7 +2123,7 @@ for (const theme of ['dark', 'light'])
       expect(gap).toBeGreaterThanOrEqual(5);
       expect(centerOffset).toBeCloseTo(0, 0);
       await expect(create).toHaveCSS('border-top-width', '1px');
-      await expect(create).toHaveCSS('height', '30px');
+      await expect(create).toHaveCSS('height', mobile ? '36px' : '30px');
       await expect(create).toHaveCSS('justify-content', 'center');
       await expect(create.locator('[data-mar-icon="session-add"]')).toHaveCSS(
         'color',
@@ -2194,7 +2196,7 @@ for (const theme of ['dark', 'light'])
       const menu = page.locator('.workspace-tool-menu:visible');
       await expect(menu.getByRole('menuitem', { name: 'Loaded skills' })).toBeVisible();
       for (const item of await menu.getByRole('menuitem').all()) {
-        await expect(item).toHaveCSS('font-size', '12px');
+        await expect(item).toHaveCSS('font-size', mobile ? '14px' : '12px');
       }
       await expect(menu).toHaveAttribute('data-arrow', '');
       await expect(menu).toHaveCSS('opacity', '1');
@@ -2227,8 +2229,8 @@ for (const theme of ['dark', 'light'])
       await expect(page.locator('.agent-markdown-code-copy [data-mar-icon="copy"]')).toHaveCount(1);
       const codeCopy = page.locator('.agent-markdown-code-copy');
       await codeCopy.hover();
-      await expect(codeCopy).toHaveCSS('width', mobile ? '28px' : '24px');
-      await expect(codeCopy).toHaveCSS('height', mobile ? '28px' : '24px');
+      await expect(codeCopy).toHaveCSS('width', mobile ? '36px' : '24px');
+      await expect(codeCopy).toHaveCSS('height', mobile ? '36px' : '24px');
       await codeCopy.locator('..').screenshot({
         path: testInfo.outputPath(
           `code-action-density-${theme}-${mobile ? 'mobile' : 'desktop'}.png`

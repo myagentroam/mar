@@ -12,7 +12,21 @@ afterEach(async () => {
 });
 
 describe('Workspace HTML preview physical directory boundary', () => {
-  it('loads nested resources and rejects a symlink into a sibling directory', async () => {
+  it('distinguishes names starting with two dots from parent segments', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-html-preview-'));
+    directories.push(root);
+    await mkdir(join(root, '..assets'));
+    await writeFile(join(root, '..assets/style.css'), 'body {}');
+    const service = new WorkspaceFileService(() => undefined);
+    await expect(
+      service.readContent({ path: root } as never, {
+        path: '..assets/style.css',
+        previewDirectory: ''
+      })
+    ).resolves.toMatchObject({ bytes: Buffer.from('body {}') });
+  });
+
+  it('enforces the requested directory for nested resources and symlinks', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-html-preview-'));
     directories.push(root);
     await mkdir(join(root, 'pages/demo/js'), { recursive: true });
@@ -20,6 +34,10 @@ describe('Workspace HTML preview physical directory boundary', () => {
     await writeFile(join(root, 'pages/demo/js/app.js'), 'export default 1');
     await writeFile(join(root, 'private/secret.js'), 'secret');
     await symlink(join(root, 'private/secret.js'), join(root, 'pages/demo/secret.js'));
+    const outside = await mkdtemp(join(tmpdir(), 'mar-html-outside-'));
+    directories.push(outside);
+    await writeFile(join(outside, 'outside.js'), 'outside');
+    await symlink(join(outside, 'outside.js'), join(root, 'pages/demo/outside.js'));
     const service = new WorkspaceFileService(() => undefined);
     const workspace = { path: root } as never;
     await expect(
@@ -37,6 +55,12 @@ describe('Workspace HTML preview physical directory boundary', () => {
         offset: 0,
         limit: 16
       })
+    ).rejects.toThrow('FILE_PATH_ESCAPE');
+    await expect(
+      service.readContent(workspace, { path: 'pages/demo/secret.js', previewDirectory: '' })
+    ).resolves.toMatchObject({ size: 6 });
+    await expect(
+      service.readContent(workspace, { path: 'pages/demo/outside.js', previewDirectory: '' })
     ).rejects.toThrow('FILE_PATH_ESCAPE');
     await expect(
       service.readContent(workspace, {

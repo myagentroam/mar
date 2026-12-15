@@ -25,7 +25,7 @@ const inlineModel = {
   credentialConfigured: true
 };
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture('test/e2e/support/model-proxy.html');
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -76,16 +76,31 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await expect(
         reasoningEfforts.getByRole('checkbox', { name: 'medium', exact: true })
       ).toBeChecked();
+      const inputs = dialog.getByRole('group', {
+        name: locale === 'zh-CN' ? '支持的输入类型' : 'Supported input types',
+        exact: true
+      });
+      const inputNames =
+        locale === 'zh-CN' ? ['文本', '图片', '音频', '视频'] : ['Text', 'Image', 'Audio', 'Video'];
+      const options = inputs.getByRole('checkbox');
+      await expect(options).toHaveCount(4);
+      for (const [index, name] of inputNames.entries()) {
+        await expect(options.nth(index)).toHaveAccessibleName(name);
+        if (index) await expect(options.nth(index)).toBeEnabled();
+      }
+      await expect(options.first()).toBeChecked();
+      await expect(options.first()).toBeDisabled();
+      const rows = await options.evaluateAll((items) =>
+        items.map((item) => Math.round(item.getBoundingClientRect().top))
+      );
+      expect(new Set(rows).size).toBe(1);
       const capabilities = dialog.getByRole('group', {
-        name: locale === 'zh-CN' ? '能力' : 'Capabilities',
+        name: locale === 'zh-CN' ? '模型能力' : 'Model capabilities',
         exact: true
       });
       const capabilityNames =
         locale === 'zh-CN'
           ? [
-              '图片输入',
-              '音频输入',
-              '视频输入',
               '对话模型',
               '支持 Subagent',
               '统一 Compact',
@@ -96,9 +111,6 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
               'Responses 服务端续接'
             ]
           : [
-              'Image input',
-              'Audio input',
-              'Video input',
               'Conversation model',
               'Supports Subagent',
               'Unified Compact',
@@ -121,21 +133,44 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           return Math.abs(current.top - previous.top) < 1 ? [current.left - previous.right] : [];
         });
         return {
+          columns: new Set(boxes.map((box) => Math.round(box.left))).size,
           minGap: Math.min(...sameRowGaps),
           hasNeighbors: sameRowGaps.length > 0,
           wraps: boxes.some((box) => box.top > boxes[0]!.bottom - 1),
           fits: boxes.every((box) => box.left >= bounds.left && box.right <= bounds.right + 1)
         };
       });
+      expect(layout.columns).toBe(mobile ? 2 : 3);
       expect(layout.fits).toBe(true);
       expect(layout.hasNeighbors).toBe(true);
       expect(layout.minGap).toBeGreaterThanOrEqual(12);
       if (mobile) expect(layout.wraps).toBe(true);
-      const imageInputLabel = locale === 'zh-CN' ? '图片输入' : 'Image input';
-      const imageInput = capabilities.getByRole('checkbox', { name: imageInputLabel, exact: true });
+      const imageInputLabel = inputNames[1]!;
+      const imageInput = inputs.getByRole('checkbox', { name: imageInputLabel, exact: true });
       await expect(imageInput).not.toBeChecked();
-      await capabilities.getByText(imageInputLabel, { exact: true }).click();
+      await inputs.getByText(imageInputLabel, { exact: true }).click();
       await expect(imageInput).toBeChecked();
+      if (mobile) {
+        for (const [width, columns] of [
+          [640, 2],
+          [320, 1]
+        ] as const) {
+          await page.setViewportSize({ width, height: 844 });
+          await expect
+            .poll(() =>
+              capabilities
+                .getByRole('checkbox')
+                .evaluateAll(
+                  (items) =>
+                    new Set(items.map((item) => Math.round(item.getBoundingClientRect().left))).size
+                )
+            )
+            .toBe(columns);
+          await expect(options.first()).toBeChecked();
+          await expect(imageInput).toBeChecked();
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+      }
       await capabilities.screenshot({ path: testInfo.outputPath('model-capabilities.png') });
       const identityFields = dialog.locator('.model-grid').filter({
         hasText: locale === 'zh-CN' ? '协议' : 'Protocol'

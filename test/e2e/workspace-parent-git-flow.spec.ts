@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,6 @@ import { promisify } from 'node:util';
 import { expect, request as apiRequest, test } from '@playwright/test';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 const execute = promisify(execFile);
 
@@ -43,13 +43,13 @@ test('Parent Git repositories preserve child Workspace files and support disabli
       await execute('git', args, { cwd: repository });
     await writeFile(join(repository, 'same.txt'), 'parent after\n');
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.status()).toBe(200);
     csrfToken = (await login.json()).csrfToken;
     const changed = await page.request.post('/api/auth/change-password', {
       headers: headers(),
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password }
+      data: { currentPassword: playwrightAdminPassword(), password }
     });
     expect(changed.status()).toBe(200);
     passwordChanged = true;
@@ -213,7 +213,7 @@ test('Parent Git repositories preserve child Workspace files and support disabli
           if (nodeId) await cleanup.delete(`/api/nodes/${nodeId}`, { headers: headers() });
           const restored = await cleanup.post('/api/auth/change-password', {
             headers: headers(),
-            data: { currentPassword: password, password: INITIAL_ADMIN_PASSWORD }
+            data: { currentPassword: password, password: playwrightAdminPassword() }
           });
           expect(restored.status()).toBe(200);
         } finally {

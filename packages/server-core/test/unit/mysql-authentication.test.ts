@@ -1,3 +1,4 @@
+import { verifyPassword } from '../../src/password.js';
 import type { Pool } from 'mysql2/promise';
 import { describe, expect, it, vi } from 'vitest';
 import { MysqlAuthenticationStorage } from '../../src/mysql-authentication.js';
@@ -43,6 +44,32 @@ function fixture() {
 }
 
 describe('shared MySQL authentication storage', () => {
+  it('delivers a fresh credential only on insert and persists only its hash', async () => {
+    const { store, connection } = fixture();
+    connection.execute.mockResolvedValueOnce([[], []]);
+    const deliver = vi.fn(async (password: string) => {
+      expect(connection.commit).not.toHaveBeenCalled();
+      const hash = connection.execute.mock.calls[1]?.[1]?.[0];
+      expect(verifyPassword(password, String(hash))).toBe(true);
+    });
+    await store.initializeAdmin(deliver);
+    await store.initializeAdmin(deliver);
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(connection.execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('rolls back a new administrator if the local password cannot be delivered', async () => {
+    const { store, connection } = fixture();
+    connection.execute.mockResolvedValueOnce([[], []]);
+    await expect(
+      store.initializeAdmin(async () => {
+        throw new Error('EEXIST');
+      })
+    ).rejects.toThrow('EEXIST');
+    expect(connection.rollback).toHaveBeenCalledOnce();
+    expect(connection.commit).not.toHaveBeenCalled();
+  });
+
   it('resolves a recipient nickname with an account-name fallback', async () => {
     const { store, pool, row } = fixture();
     pool.execute.mockResolvedValueOnce([[{ ...row, username: 'owner', nickname: ' 张三 ' }], []]);

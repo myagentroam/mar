@@ -52,15 +52,8 @@ export async function openBrowserWorkspaceHtml(
   if (!workspace || !safePath(path) || !/\.html?$/iu.test(path))
     throw new Error('BROWSER_HTML_UNAVAILABLE');
   const root = await resolveRegisteredWorkspaceRoot(workspace);
-  const directory = posix.dirname(path);
-  const resolveDirectory = async () => {
-    if (directory === '.') return root;
-    const entry = await resolveWorkspaceEntryMetadata(root, directory);
-    if (!entry.metadata.isDirectory()) throw new Error('BROWSER_HTML_UNAVAILABLE');
-    return entry.path;
-  };
-  const base = await resolveDirectory();
-  const name = posix.basename(path);
+  // Keep the document hierarchy in the URL so Chromium resolves parent links inside the Workspace.
+  const documentPath = path.split('/').map(encodeURIComponent).join('/');
   const origin = `https://${randomUUID()}${BROWSER_WORKSPACE_PREVIEW_SUFFIX}`;
   await page.route(
     (url) => url.origin === origin,
@@ -78,9 +71,8 @@ export async function openBrowserWorkspaceHtml(
       let entry;
       try {
         resource = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
-        if (!safePath(resource) || (await resolveDirectory()) !== base)
-          throw new Error('BROWSER_HTML_UNAVAILABLE');
-        entry = await resolveWorkspaceEntryMetadata(base, resource);
+        if (!safePath(resource)) throw new Error('BROWSER_HTML_UNAVAILABLE');
+        entry = await resolveWorkspaceEntryMetadata(root, resource);
         if (!entry.metadata.isFile() || entry.metadata.size > 32 * 1024 * 1024)
           throw new Error('BROWSER_HTML_UNAVAILABLE');
       } catch {
@@ -118,7 +110,7 @@ export async function openBrowserWorkspaceHtml(
       });
     }
   );
-  const response = await page.goto(`${origin}/${encodeURIComponent(name)}`, {
+  const response = await page.goto(`${origin}/${documentPath}`, {
     waitUntil: 'commit'
   });
   if (!response?.ok()) throw new Error('BROWSER_HTML_UNAVAILABLE');

@@ -215,7 +215,7 @@ pre {
   container: management-list / inline-size;
 }
 .mar-management-list > :is(.mar-filter-row, .mar-resource-filters, .mar-table-actions) {
-  --mar-ui-compact-control-size: 30px;
+  --mar-ui-compact-control-size: max(30px, var(--mar-compact-control-size));
   --mar-ui-font-size-control: var(--mar-font-size-navigation);
 }
 .mar-management-list > :is(.mar-filter-row, .mar-resource-filters) {

@@ -1,10 +1,15 @@
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { expect, test } from '@playwright/test';
-import { openMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
+import { ENTERPRISE_MYSQL_MIGRATIONS } from '../../ee/server/src/mysql/enterprise-migrations.js';
+import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
+import { validateMysqlSchema } from '../../packages/server-core/src/mysql-schema-support.js';
+import { MYSQL_WEB_PUSH_SCHEMA } from '../../packages/server-core/src/mysql-web-push-schema.js';
+import { createMysqlPool, openMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { createServerApp } from '../../ee/server/src/app.js';
 import { WebPushClients } from '../../packages/server-core/src/web-push-clients.js';
 import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
@@ -24,7 +29,6 @@ import {
   createPlaywrightTestLicenseDocument,
   getPlaywrightTestLicensePublicKey
 } from './support/playwright-test-license.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
 test('Server notifications persist without browser clients and retain occurrence times after reads', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
@@ -51,11 +55,11 @@ test('Server notifications persist without browser clients and retain occurrence
       () => now
     );
     expect(
-      await notifications.consume('node-1', {
+      await notifications.consumeAutomation('node-1', {
         notificationId: `schedule:${randomUUID()}`,
         userId,
-        kind: 'SCHEDULE_SKIPPED',
-        code: 'SCHEDULE_SESSION_BUSY',
+        kind: 'SCHEDULE_TERMINAL',
+        outcome: 'FAILED',
         workspaceId: 'workspace-1',
         sessionId: 'session-1',
         sessionTitle: 'Scheduled session',
@@ -113,11 +117,12 @@ test('Product Web Push enables with the default transport and retains its VAPID 
     };
     app = (await createServerApp(options)).app;
     await app.ready();
+    const initialPassword = readInitialAdminPassword(directory);
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
       headers: { origin },
-      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      payload: { username: 'admin', password: initialPassword }
     });
     expect(login.statusCode).toBe(200);
     const changed = await app.inject({
@@ -128,7 +133,7 @@ test('Product Web Push enables with the default transport and retains its VAPID 
         cookie: String(login.headers['set-cookie']).split(';')[0]!,
         'x-csrf-token': login.json().csrfToken
       },
-      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      payload: { currentPassword: initialPassword, password: initialPassword }
     });
     expect(changed.statusCode).toBe(200);
     const headers = {
@@ -666,7 +671,14 @@ test('Core v32 clears legacy Push bindings once while preserving notifications a
   await createPlaywrightTestDatabase(database);
   let pool: Awaited<ReturnType<typeof openMysqlDatabase>> | undefined;
   try {
-    pool = await openMysqlDatabase({ url: database.databaseUrl });
+    // Build the real pre-v32 schema. Rewinding just the Core ledger leaves incompatible EE entries.
+    pool = createMysqlPool({ url: database.databaseUrl });
+    await runServerMysqlMigrations(pool, {
+      edition: 'enterprise',
+      core: CORE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 31),
+      enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 9),
+      validate: (connection) => validateMysqlSchema(connection, MYSQL_WEB_PUSH_SCHEMA)
+    });
     const now = Date.now();
     const username = `push-migration-${randomUUID()}`;
     const [userResult] = await pool.execute<ResultSetHeader>(
@@ -714,10 +726,6 @@ test('Core v32 clears legacy Push bindings once while preserving notifications a
 
     const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 32);
     expect(migration).toMatchObject({ name: 'mobile_only_web_push_clients' });
-    await pool.execute('DELETE FROM schema_migrations WHERE namespace=? AND version>=?', [
-      'core',
-      32
-    ]);
     await pool.end();
     pool = undefined;
 

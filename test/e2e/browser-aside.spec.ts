@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { once } from 'node:events';
 import { createSocket } from 'node:dgram';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -15,7 +16,6 @@ import {
 } from '@playwright/test';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { openNodeRelayPath } from '../../packages/protocol/src/node-relay-path.js';
 
 const RelayWebSocket = createRequire(new URL('../../mar-node/package.json', import.meta.url))('ws');
@@ -39,7 +39,7 @@ async function resetAdminPassword(
 ) {
   const reset = await request.post('/api/auth/change-password', {
     headers,
-    data: { currentPassword: password, password: INITIAL_ADMIN_PASSWORD }
+    data: { currentPassword: password, password: playwrightAdminPassword() }
   });
   expect(reset.ok()).toBe(true);
 }
@@ -51,12 +51,12 @@ test('Browser Use defaults to enabled and saves the account preference', async (
   test.skip(browserName !== 'chromium', 'The account preference is browser-independent.');
   const password = 'browser-use-test-password-123';
   const login = await page.request.post('/api/auth/login', {
-    data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    data: { username: 'admin', password: playwrightAdminPassword() }
   });
   expect(login.ok()).toBe(true);
   const changed = await page.request.post('/api/auth/change-password', {
     headers: { 'x-csrf-token': (await login.json()).csrfToken },
-    data: { currentPassword: INITIAL_ADMIN_PASSWORD, password }
+    data: { currentPassword: playwrightAdminPassword(), password }
   });
   expect(changed.ok()).toBe(true);
   const endpoint = '/api/auth/preferences/browser-use';
@@ -368,12 +368,12 @@ async function browserAsideJourney(
     if (!local || typeof local === 'string') throw new Error('FIXTURE_ADDRESS');
     const origin = `http://127.0.0.1:${local.port}`;
     const login = await page.request.post('/api/auth/login', {
-      data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      data: { username: 'admin', password: playwrightAdminPassword() }
     });
     expect(login.ok()).toBe(true);
     const changed = await page.request.post('/api/auth/change-password', {
       headers: { 'x-csrf-token': (await login.json()).csrfToken },
-      data: { currentPassword: INITIAL_ADMIN_PASSWORD, password }
+      data: { currentPassword: playwrightAdminPassword(), password }
     });
     expect(changed.ok()).toBe(true);
     headers = { 'x-csrf-token': (await changed.json()).csrfToken };

@@ -1007,7 +1007,7 @@ for (const english of [false, true]) {
     await expect(contextField.getByRole('spinbutton')).toHaveValue('262144');
     await expect(outputField.getByRole('spinbutton')).toHaveValue('32768');
     await expect(
-      firstCopy.getByRole('checkbox', { name: english ? 'Image input' : '图片输入', exact: true })
+      firstCopy.getByRole('checkbox', { name: english ? 'Image' : '图片', exact: true })
     ).toBeChecked();
     await expect(
       firstCopy
@@ -1121,7 +1121,7 @@ for (const english of [false, true]) {
     await selectModelProtocol(page, dialog, strings, 'OpenAI Responses');
     await expect(urlField).toHaveValue('https://api.openai.com/v1');
 
-    const mediaLabels = english ? ['Audio input', 'Video input'] : ['音频输入', '视频输入'];
+    const mediaLabels = english ? ['Audio', 'Video'] : ['音频', '视频'];
     for (const name of mediaLabels) {
       const control = dialog.getByRole('checkbox', { name, exact: true });
       await expect(control).not.toBeChecked();
@@ -1148,7 +1148,7 @@ for (const english of [false, true]) {
       .filter({ hasText: english ? 'Maximum output tokens' : '最大输出 Token' })
       .getByRole('spinbutton')
       .fill('32768');
-    await dialog.getByText(english ? 'Image input' : '图片输入', { exact: true }).click();
+    await dialog.getByText(english ? 'Image' : '图片', { exact: true }).click();
     await dialog
       .locator('.mar-ui-form-item')
       .filter({ hasText: english ? 'Supported reasoning efforts' : '支持的思考强度' })
@@ -1181,7 +1181,7 @@ for (const english of [false, true]) {
       'switch-model-id'
     );
     await expect(
-      dialog.getByRole('checkbox', { name: english ? 'Image input' : '图片输入', exact: true })
+      dialog.getByRole('checkbox', { name: english ? 'Image' : '图片', exact: true })
     ).toBeChecked();
 
     await dialog.getByRole('button', { name: strings.save, exact: true }).click();

@@ -33,6 +33,7 @@
     button.mar-composer-dropdown-trigger,
     .mar-composer-dropdown-trigger > .mar-ui-select__field
   ) {
+  --mar-ui-field-value-size: var(--mar-ui-font-size-control);
   --mar-ui-select-height: var(--mar-compact-control-size);
   gap: var(--composer-dropdown-trigger-gap);
   border-radius: var(--mar-radius-control);
@@ -123,7 +124,7 @@
   min-height: var(--composer-action-size);
   height: var(--composer-action-size);
   place-items: center;
-  border: 1px solid;
+  border: 1px solid var(--composer-action-edge);
   border-radius: 50%;
   padding: 0;
   cursor: pointer;
@@ -131,14 +132,14 @@
 
 .mar-composer-action:not(.mar-composer-stop-action, :disabled) {
   --composer-send-state-bg: var(--mar-conversation-activity-fill);
-  border-color: var(--composer-send-state-bg);
-  background: var(--composer-send-state-bg);
+  --composer-action-edge: var(--composer-send-state-bg);
+  background-color: var(--composer-send-state-bg);
   color: var(--mar-conversation-activity-on-fill);
 }
 
 .mar-composer-stop-action {
-  border-color: var(--mar-control-color-danger);
-  background: var(--mar-bg-panel);
+  --composer-action-edge: var(--mar-control-color-danger);
+  background-color: var(--mar-bg-panel);
   color: var(--mar-control-color-danger);
 }
 
@@ -152,7 +153,7 @@
   }
 
   .mar-composer-stop-action:not(:disabled):hover {
-    background: var(--mar-color-danger-bg);
+    background-color: var(--mar-color-danger-bg);
   }
 }
 
@@ -166,8 +167,8 @@
 
 .mar-composer-action:disabled {
   cursor: not-allowed;
-  border-color: var(--mar-border-default);
-  background: var(--mar-fill-soft);
+  --composer-action-edge: var(--mar-border-default);
+  background-color: var(--mar-fill-soft);
   color: var(--mar-text-disabled);
 }
 
@@ -186,12 +187,19 @@
 
 @media (max-width: 767px) {
   .mar-composer-toolbar {
-    --composer-action-size: 28px;
+    --composer-action-size: var(--composer-toolbar-row-height);
     --composer-dropdown-trigger-padding: 0.25rem;
     --composer-dropdown-trigger-gap: 0.125rem;
     --composer-toolbar-row-height: 36px;
     --composer-toolbar-padding-block: 0.18rem;
-    padding-right: 0.62rem;
+    padding-right: var(--composer-toolbar-padding-block);
+  }
+
+  /* A 28px painted circle inside a 36px target keeps equal optical insets. */
+  .mar-composer-action {
+    border: 4px solid transparent;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--composer-action-edge);
   }
 
   .mar-composer-attachment {

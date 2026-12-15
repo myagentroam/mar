@@ -1,3 +1,4 @@
+import { playwrightAdminPassword } from '../../support/initial-admin-password.js';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { openSync, closeSync } from 'node:fs';
@@ -8,7 +9,6 @@ import { stripVTControlCharacters } from 'node:util';
 import { expect, request, type APIResponse } from '@playwright/test';
 import { createPlaywrightTestLicenseDocument } from './playwright-test-license.js';
 import { makeWritable, startResponsesServer } from './hosted-conversation-flow-fixture.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../../packages/server-core/src/password.js';
 import { decodeByteFrame } from '../../../packages/protocol/src/byte-frame.js';
 
 /** Terminal frames are binary byte frames: JSON metadata header plus an optional raw payload. */
@@ -89,7 +89,7 @@ export async function createReleaseSmokeFixture(baseURL: string) {
           if (changedPassword)
             await write('/api/auth/change-password', {
               currentPassword: password,
-              password: INITIAL_ADMIN_PASSWORD
+              password: playwrightAdminPassword()
             });
         } finally {
           await api.dispose();
@@ -106,12 +106,12 @@ export async function createReleaseSmokeFixture(baseURL: string) {
     await writeFile(join(workspace, 'AGENTS.template.md'), 'Reply briefly.\n');
     const login = await responseJson<{ csrfToken: string }>(
       await api.post('/api/auth/login', {
-        data: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+        data: { username: 'admin', password: playwrightAdminPassword() }
       })
     );
     csrfToken = login.csrfToken;
     const changed = await write<{ csrfToken: string }>('/api/auth/change-password', {
-      currentPassword: INITIAL_ADMIN_PASSWORD,
+      currentPassword: playwrightAdminPassword(),
       password
     });
     changedPassword = true;

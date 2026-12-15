@@ -1,3 +1,4 @@
+import { readInitialAdminPassword } from '../../support/initial-admin-password.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,7 @@ import {
 
 export interface EnterpriseTestServer {
   readonly baseURL: string;
+  readonly initialPassword: string;
   readonly databaseUrl: string;
   close(): Promise<void>;
 }
@@ -45,6 +47,7 @@ export async function createEnterpriseTestServer(label: string): Promise<Enterpr
     let closePromise: Promise<void> | undefined;
     return {
       baseURL,
+      initialPassword: readInitialAdminPassword(dataDirectory),
       databaseUrl: target.databaseUrl,
       close() {
         closePromise ??= (async () => {

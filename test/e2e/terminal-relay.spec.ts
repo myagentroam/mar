@@ -1,3 +1,4 @@
+import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createSocket } from 'node:dgram';
@@ -17,7 +18,6 @@ import {
   writeTerminalRecord
 } from '../../packages/protocol/src/terminal-stream.js';
 import { createServerApp } from '../../ee/server/src/app.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { randomUUID } from 'node:crypto';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
@@ -85,7 +85,10 @@ test('marctl searches Workspace history and opens a hit through the real Node re
       await app.listen({ host: '127.0.0.1', port });
       return app;
     });
-    const headers = { ...(await adminHeaders(server)), origin };
+    const headers = {
+      ...(await adminHeaders(server, readInitialAdminPassword(join(directory, 'server')))),
+      origin
+    };
     const registration = await server.inject({
       method: 'POST',
       url: '/api/node-registration-tokens',
@@ -319,7 +322,7 @@ test('marctl executes and copies through isolated Server and Node, with real dir
       '/api/marctl/terminals/connect'
     ])
       expect(app.hasRoute({ method: 'GET', url })).toBe(false);
-    const admin = await adminHeaders(app);
+    const admin = await adminHeaders(app, readInitialAdminPassword(join(directory, 'server')));
     const registration = await app.inject({
       method: 'POST',
       url: '/api/node-registration-tokens',
@@ -642,7 +645,7 @@ test('A real Terminal shell and foreground job survive Server restart and reatta
     };
     app = (await createServerApp(serverOptions)).app;
     const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
-    const admin = await adminHeaders(app);
+    const admin = await adminHeaders(app, readInitialAdminPassword(join(directory, 'server')));
     const registration = await app.inject({
       method: 'POST',
       url: '/api/node-registration-tokens',
@@ -887,14 +890,17 @@ test('A real Terminal shell and foreground job survive Server restart and reatta
   }
 });
 
-async function adminHeaders(app: Awaited<ReturnType<typeof createServerApp>>['app']): Promise<{
+async function adminHeaders(
+  app: Awaited<ReturnType<typeof createServerApp>>['app'],
+  initialPassword: string
+): Promise<{
   readonly cookie: string;
   readonly 'x-csrf-token': string;
 }> {
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: initialPassword }
   });
   const changed = await app.inject({
     method: 'POST',
@@ -903,7 +909,7 @@ async function adminHeaders(app: Awaited<ReturnType<typeof createServerApp>>['ap
       cookie: cookieFrom(login.headers['set-cookie']),
       'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
     },
-    payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'terminal-relay-password-123' }
+    payload: { currentPassword: initialPassword, password: 'terminal-relay-password-123' }
   });
   return {
     cookie: cookieFrom(changed.headers['set-cookie']),

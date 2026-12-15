@@ -2,7 +2,7 @@
 
 The SDK ships `runtime/` as one unit. It is a synchronous Node ESM variant, not a separate npm package. The worker still owns the guest context, job queue and resource limits. The SDK build runs `node vendor/quickjs/verify.mjs` locally; neither installation nor the normal build needs the C toolchain.
 
-`quickjs.lock.json` pins the runtime revision, core ABI, source archives, Linux toolchain, local patch and runtime SHA-256 digests. QuickJS `1ec58aa` awaits async iterator `return()` on early loop exit. The patch only guards the declaration and teardown of Atomics waiters when `CONFIG_ATOMICS` is disabled by Emscripten. The `@jitl` archive supplies the JS FFI table, not the old WASM. `runtime/index.mjs` and `runtime/NOTICE` are maintained inputs; the other three runtime files are generated.
+`quickjs.lock.json` pins the runtime revision, core ABI, source archives, Linux toolchain, local patches and runtime SHA-256 digests. QuickJS `1ec58aa` awaits async iterator `return()` on early loop exit. `atomics.patch` only guards the declaration and teardown of Atomics waiters when `CONFIG_ATOMICS` is disabled by Emscripten. `cell.patch` adds opt-in raw string expressions and a compile-only `_MAR_Parse` export. Both use the same parser. `_MAR_ParseJSON` borrows NUL-terminated UTF-8 and returns an owned FFI value, including exceptions. The Node loader uses synchronous WASM initialization and a static `createRequire` import so history projection needs no async boundary. The `@jitl` archive supplies the JS FFI table, not the old WASM. `runtime/index.mjs` and `runtime/NOTICE` are maintained inputs; the other three runtime files are generated.
 
 ## Reproduce from the SDK directory
 
@@ -18,7 +18,7 @@ The first command downloads about 347 MB. Both modes verify all archives before 
 
 ## Change the pin
 
-Review upstream changes, the FFI exports and the Atomics guard together. Update the source pins, patch, runtime revision and notices, keeping the core version aligned with `package.json`. Inspect the generated files and record their new hashes in the lock before replacing the bundle. Rebuild independently and run:
+Review upstream changes, the FFI exports and both patches together. Update the source pins, patch, runtime revision and notices, keeping the core version aligned with `package.json`. Inspect the generated files and record their new hashes in the lock before replacing the bundle. Rebuild independently and run:
 
 ```sh
 pnpm build

@@ -305,7 +305,7 @@ describe('Anthropic native thinking context', () => {
       .flatMap((message) => message.content)
       .find((item) => item.type === 'tool_result');
     expect(block).toMatchObject({ tool_use_id: 'search-1' });
-    expect(JSON.stringify(block)).toContain('Call only as tools.mcp__records__read');
+    expect(JSON.stringify(block)).toContain('Use tools.mcp__records__read');
     expect(JSON.stringify(block)).toContain('inputSchema');
     expect(JSON.stringify(block)).not.toContain('inputMode');
     expect(JSON.stringify(block)).not.toContain('freeform');

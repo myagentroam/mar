@@ -1,3 +1,4 @@
+import { readInitialAdminPassword } from '../../support/initial-admin-password.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
@@ -15,7 +16,6 @@ import {
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from '../support/playwright-test-database.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../../packages/server-core/src/password.js';
 import { ModelSettingsStore } from '../../../packages/server-core/src/model-settings.js';
 
 const executeFile = promisify(execFile);
@@ -55,7 +55,7 @@ test('MAR Agent restores resources through the real Server and NodeConnector and
     const modelBaseUrl = await fakeAnthropic.listen();
     const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
     await prepareAdminAuthentication(databaseUrl);
-    const admin = await adminHeaders(app);
+    const admin = await adminHeaders(app, readInitialAdminPassword(join(directory, 'server-data')));
     const modelId = await provisionModel(databaseUrl, modelBaseUrl);
     fakeAnthropic.modelId = modelId;
     const token = await app.inject({
@@ -248,7 +248,7 @@ test('MAR Agent Goal continues through the real Server and NodeConnector and com
     const modelBaseUrl = await fakeAnthropic.listen();
     const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
     await prepareAdminAuthentication(databaseUrl);
-    const admin = await adminHeaders(app);
+    const admin = await adminHeaders(app, readInitialAdminPassword(join(directory, 'server-data')));
     const modelId = await provisionModel(databaseUrl, modelBaseUrl);
     const token = await app.inject({
       method: 'POST',
@@ -869,11 +869,14 @@ async function prepareGitWorkspace(path: string): Promise<void> {
   await executeFile('git', ['-C', path, 'commit', '-m', 'test']);
 }
 
-async function adminHeaders(app: Awaited<ReturnType<typeof createServerApp>>['app']) {
+async function adminHeaders(
+  app: Awaited<ReturnType<typeof createServerApp>>['app'],
+  initialPassword: string
+) {
   const login = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    payload: { username: 'admin', password: initialPassword }
   });
   expect(login.statusCode, login.body).toBe(200);
   const body = login.json<{ csrfToken: string; mustChangePassword: boolean }>();

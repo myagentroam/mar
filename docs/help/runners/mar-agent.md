@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-15
 ---
 
 # 配置和使用 MAR Agent
@@ -358,13 +358,15 @@ HDOC_TEXT
 observe.text(args.message);
 ```
 
-结束标签（这里是 `HDOC_TEXT`）必须顶格独占一行，不加空格或分号。如果正文已有相同的一行，请换一个标签。标签只结束字符串。把逗号、括号或分号写在下一行。如果下一条语句以 `(` 或 `[` 开头，请在它前面加 `;`，以免 JavaScript 把它当作上一条表达式的延续。
+结束标签（这里是 `HDOC_TEXT`）必须顶格写。建议让它独占一行，不加尾随空格。也可以在标签后直接续写代码，例如 `HDOC_TEXT.trim()` 或 `HDOC_TEXT;`。同一个标签既有独占一行的写法，又有同行续写时，前者优先。为避免歧义，请选一个正文中不会出现的标签。如果下一条语句以 `(` 或 `[` 开头，请在它前面加 `;`，以免 JavaScript 把它当作上一条表达式的延续。
 
 复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。原文块本身不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
 
 cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请把原文块写在函数内；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
+
+把工具返回的对象或捕获的工具错误直接传给 `observe.result()`，模型看到的是原始输出。若只想展示修改后的字段，用 `observe.text(result.content)` 等方式单独传入该字段。
 
 `code_exec`、`code_exec_wait`、`question` 和仅限直接调用的工具不能在 cell 内调用。使用 `tools.tool_search` 查找延迟加载的工具；找到的工具从下一次模型请求起可用。每个 cell 的输入和文本输出各限 1 MiB，最多调用 128 次工具；同步 JavaScript 最多运行 120 秒，异步等待不占用该时限。取消、超时或输出超限可能发生在部分操作已完成之后；失败不会回滚已完成的更改。Code Mode 不会把有写入权限的工具变成只读，也不替代节点和操作系统的权限控制。
 

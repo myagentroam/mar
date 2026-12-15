@@ -57,6 +57,7 @@ export type CandidateSavings = (candidate: ContextCandidate) => number;
 
 export interface ToolGroup {
   evidenceOnly?: boolean;
+  hasRecordedThought?: boolean;
   readonly callId: string;
   toolName: string;
   call?: { message: ModelMessage; record: SessionRecord };

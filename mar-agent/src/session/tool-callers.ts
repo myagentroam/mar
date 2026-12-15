@@ -2,7 +2,7 @@ import type { ClientToolDefinition } from '../tools/contracts.js';
 import type { ToolCaller } from '../tools/contracts.js';
 import { AgentError } from '../error.js';
 
-/** Normalize trusted Host policy independently of discovery, Agent scope and parallel safety. */
+/** Normalize directory placement, not runtime authorization. */
 export function toolCallers(tool: ClientToolDefinition): readonly ToolCaller[] {
   if (tool.codeModeExposure !== undefined && tool.codeModeExposure !== 'both')
     throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Mode exposure is invalid.');
@@ -28,7 +28,7 @@ export function allowsToolCaller(tool: ClientToolDefinition, caller: ToolCaller)
   return toolCallers(tool).includes(caller);
 }
 
-/** Code Mode Only changes model exposure, never the Host's underlying caller permissions. */
+/** Code Mode Only changes model exposure, not invocation eligibility. */
 export function allowsDirectTool(tool: ClientToolDefinition, codeModeEnabled: boolean): boolean {
   return (
     allowsToolCaller(tool, 'direct') &&

@@ -4,7 +4,7 @@ import { AgentError, describeAgentError } from '../../error.js';
 
 import type { AgentEvent } from '../../runtime/events.js';
 import { toolEventSummary } from '../../runtime/event-projection.js';
-import { allowsToolCaller } from '../callers.js';
+import { readThoughtInput, thoughtToolDefinition } from '../agent/thought.js';
 import type {
   McpToolCallContext,
   ToolCall,
@@ -53,7 +53,7 @@ export function createCodeToolDispatch(input: {
   ): Promise<ToolExecutionResult> => {
     input.assertLive();
     const definition = definitions.get(call.name);
-    if (!definition || !allowsToolCaller(definition, 'programmatic'))
+    if (!definition || call.name === 'code_exec')
       throw new AgentError(
         'MAR_AGENT_TOOL_NOT_AVAILABLE',
         'The requested nested tool is unavailable.'
@@ -63,21 +63,21 @@ export function createCodeToolDispatch(input: {
       signal.throwIfAborted();
       const callId = call.callId ?? randomUUID();
       const identity = { toolName: call.name, callId, parentCallId: input.parentCallId };
+      const thought = call.name === thoughtToolDefinition.name;
+      const fields = thought ? thoughtToolDefinition.eventInputFields : definition.eventInputFields;
       await input.emit({
         type: 'tool.started',
         ...identity,
-        input:
-          definition.eventInputFields === undefined
-            ? call.arguments
-            : publicToolEventInput(call.arguments, definition.eventInputFields)
+        input: fields === undefined ? call.arguments : publicToolEventInput(call.arguments, fields)
       });
       try {
         input.assertLive();
         signal.throwIfAborted();
+        if (thought) readThoughtInput(call.arguments);
         const expected = input.expectations.get(call.name);
         const result = await executeRegisteredTool(
           call.name,
-          call.arguments,
+          thought ? structuredClone(call.arguments) : call.arguments,
           callId,
           {
             ...input.context,
@@ -103,7 +103,8 @@ export function createCodeToolDispatch(input: {
           call.name === 'read' ||
           call.name === 'web_search' ||
           call.name === 'exec' ||
-          call.name === 'exec_wait'
+          call.name === 'exec_wait' ||
+          call.name === 'code_exec_wait'
             ? structuredToolEventData(call.name, result.eventData ?? result.data)
             : result.eventData === undefined
               ? structuredToolEventData(call.name, result.data)
@@ -128,6 +129,15 @@ export function createCodeToolDispatch(input: {
           truncated: result.truncated === true || bounded.truncated,
           ...(result.artifacts ? { artifacts: result.artifacts } : {})
         });
+        // A nested wait must not expose the retained cell's private call ledger.
+        if (call.name === 'code_exec_wait')
+          return {
+            content: bounded.content,
+            data,
+            ...(result.images ? { images: result.images } : {}),
+            ...(result.calls ? { calls: result.calls } : {}),
+            truncated: result.truncated === true || bounded.truncated
+          };
         const { eventData: _eventData, eventSummary: _eventSummary, ...guestResult } = result;
         return {
           ...guestResult,

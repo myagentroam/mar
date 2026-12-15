@@ -385,6 +385,9 @@ defineExpose({
   font: inherit;
   line-height: 1.4;
 }
+.mar-ui-input__field:where(:not(.mar-ui-input__field--textarea)) {
+  font-size: var(--mar-ui-field-value-size);
+}
 .mar-ui-input__field--textarea {
   display: block;
   width: 100%;

@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { createAuthFixture } from './support/auth-fixture.js';
+import { createAuthFixture, INITIAL_ADMIN_PASSWORD } from './support/auth-fixture.js';
 import { hashOpaque } from '../../src/session-token.js';
-import { INITIAL_ADMIN_PASSWORD } from '../../src/password.js';
 import { registerIntelligentUiPreferenceRoutes } from '../../src/intelligent-ui-preference.js';
 
 const apps: FastifyInstance[] = [];

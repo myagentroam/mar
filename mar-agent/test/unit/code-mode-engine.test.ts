@@ -5,6 +5,7 @@ import {
   restoreCodeModeSnapshot
 } from '../../src/session/code-state.js';
 import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
+import { parseCellSource } from '../../src/tools/code-mode/native-parser.js';
 import { parseCodeInput } from '../../src/tools/code-mode/source.js';
 import { createQuickJSEngine } from '../../src/tools/code-mode/quickjs-engine.js';
 import type { QuickJSEngine } from '../../src/tools/code-mode/quickjs-contract.js';
@@ -120,6 +121,81 @@ describe('Code Mode string expressions', () => {
     return JSON.parse(output[0]!);
   }
 
+  it('returns ordered UTF-16 spans without executing or rewriting scanned source', () => {
+    const raw = "<<'界'\r\n}) /* ${notCode} 😀\r\n界";
+    const source = [
+      'throw new Error(); // never evaluated',
+      'const 合法 = true;',
+      'const f = (a = ' +
+        raw +
+        '.trim()) => [a, /"not data"/, "🙂", `outer${`inner${"k"}end`}last`];',
+      'const mask = 2 << 1;'
+    ].join('\r\n');
+    const limits = { maxTokens: 1024, maxDepth: 128 };
+    const result = parseCellSource(source, limits);
+    expect(result.error).toBeUndefined();
+    expect(result.ranges.map((r) => [r.kind, source.slice(r.start, r.end)])).toEqual([
+      ['heredoc', raw],
+      ['string', '"🙂"'],
+      ['template', 'outer'],
+      ['template', 'inner'],
+      ['string', '"k"'],
+      ['template', 'end'],
+      ['template', 'last']
+    ]);
+    expect(parseCellSource(source + ' let bad = ;', limits).ranges).toEqual([]);
+    expect(parseCellSource(source, limits)).toEqual(result);
+  });
+
+  it('keeps the bridge bounded with a large hidden tool catalog', async () => {
+    const tools = Array.from({ length: 10000 }, (_, i) => 'tool_' + i);
+    const called: string[] = [];
+    const out = await execute(
+      `const name='tool_9999';const f=tools[name];await f({});observe.text([f===tools[name],Object.keys(tools)]);`,
+      {
+        tools,
+        listedTools: ['tool_0'],
+        onToolCall: async (c) => {
+          called.push(c.name);
+          return { content: 'ok' };
+        }
+      }
+    );
+    expect(called).toEqual(['tool_9999']);
+    expect(JSON.parse(out[0]!)).toEqual([true, ['tool_0']]);
+  });
+
+  it('keeps binary shifts in arrow defaults distinct from raw operands during lookahead', async () => {
+    const code = [
+      'const of = 3;',
+      "const f = (a = `2` << '1', b = of << 1, c = ({return: 4}).return << '1',",
+      "d = `prefix${<<'RAW'",
+      '})] /* raw',
+      'RAW.trim()}`) => [a,b,c,d];',
+      'observe.text(f());'
+    ].join('\n');
+    const parsed = parseCellSource(code, { maxTokens: 1024, maxDepth: 128 });
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.heredocs).toBe(1);
+    expect(await runCell(code)).toEqual([4, 6, 8, 'prefix})] /* raw']);
+  });
+
+  it('compiles the original source, including parenthesis lookahead, without extending dynamic JS', async () => {
+    const code = [
+      "const f = (arg = <<'K'",
+      '})] /* raw',
+      'K.trim()) => arg;',
+      "const g = () => <<'Y'",
+      'source',
+      'Y.trim();',
+      'const bad="return <<\'X\'\\nbody\\nX;";',
+      'const denied = thunk=>{try {thunk();return false;}catch(e){return e instanceof SyntaxError;}};',
+      'observe.text([f(), g.toString().includes("<<\'Y\'"),denied(()=>Function(bad)),denied(()=>eval(bad.slice(7))),denied(()=>(0,eval)(bad.slice(7))),denied(()=>(async()=>{}).constructor(bad))]);'
+    ].join('\n');
+    expect(parseCodeInput(code).program.code).toBe(code);
+    expect(await runCell(code)).toEqual(['})] /* raw', true, true, true, true, true]);
+  });
+
   it('passes literal fields, assignments and defaults through QuickJS to a tool', async () => {
     const body = '`${unsafe}` \\n "\u2028\u2029\r\n';
     const code = [
@@ -147,6 +223,84 @@ describe('Code Mode string expressions', () => {
       y: 'assigned\n',
       input: body
     });
+  });
+
+  it('leaves same-line expression continuations and statement boundaries to JavaScript', async () => {
+    const code = [
+      "const a = <<'A'",
+      ' a ',
+      'A.trim(); // comment',
+      "const b = <<'B'",
+      'b',
+      'B ; const n = 1;',
+      "const c = <<'C'",
+      'c',
+      'C',
+      ';',
+      "const d = <<'D'",
+      'd',
+      'D + n;',
+      "const e = {value: <<'E'",
+      'e',
+      'E};',
+      "const f = [<<'F'",
+      'f',
+      "F, <<'F'",
+      'g',
+      'F];',
+      "observe.text([a,b,c,d,e.value,f,<<'G'",
+      'h',
+      'G?.[0]]);'
+    ].join('\r\n');
+    expect(await runCell(code)).toEqual([
+      'a',
+      'b\r\n',
+      'c\r\n',
+      'd\r\n1',
+      'e\r\n',
+      ['f\r\n', 'g\r\n'],
+      'h'
+    ]);
+  });
+
+  it('resolves consecutive inline tags without confusing later exact delimiters', () => {
+    const inline = "void <<'T'\nx\nT;\n".repeat(3000);
+    const { program } = parseCodeInput(inline + "void <<'U'\nU;\nliteral\nU\n;");
+    expect(program.code).toContain('U;\nliteral\n');
+  });
+
+  it('does not terminate on identifier prefixes, ordinary prose or indentation', async () => {
+    const body = 'TXT_more\nTXTin\nTXT42\nTXT$\nTXT中文\nTXT prose\nTXT ttim\n TXT;\n';
+    expect(await runCell("observe.text([<<'TXT'\n" + body + 'TXT\n]);')).toEqual([body]);
+  });
+
+  it('leaves identifier continuations in the body before an inline delimiter', async () => {
+    const body = 'TXT_more\nTXTin\nTXT42\nTXT$\nTXT中文\nTXT\u0301\n TXT;\n';
+    expect(await runCell("observe.text([<<'TXT'\n" + body + 'TXT]);')).toEqual([body]);
+  });
+
+  it('keeps an exact closing line authoritative over statement-like body text', async () => {
+    const body = "T.trim();\nT; throw Error('not code');\n";
+    expect(await runCell("observe.text([<<'T'\n" + body + 'T\n]);')).toEqual([body]);
+  });
+
+  it('keeps binary keywords, comments and the following line in their JS contexts', async () => {
+    expect(
+      await runCell(
+        [
+          "const key = <<'K'",
+          'key',
+          'K in {"key\\n":true};',
+          "const value = <<'V'",
+          'v',
+          'V /* comment */ instanceof String;',
+          "const word = <<'W'",
+          'word',
+          'W; // ordinary comment',
+          'observe.text([key,value,word]);'
+        ].join('\n')
+      )
+    ).toEqual([true, false, 'word\n']);
   });
 
   it('lets JavaScript decide continuations, precedence and shift operands', async () => {
@@ -268,18 +422,25 @@ describe('restricted Code Mode engine', () => {
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED', message: 'After growth.' });
     });
 
-    it('still rejects copied and modified original results after heap growth', async () => {
-      const result = await execute(
+    it('rejects copies and retains edited result identity after heap growth', async () => {
+      const seen: string[] = [];
+      await executeFull(
         `
-        const result = await tools.echo({ value: 1 });
+        const result = await tools.echo({value:1});
         ${allocate}
         try { observe.result({...result}); } catch (error) { observe.text(error.code); }
         result.data.value = 2;
-        try { observe.result(result); } catch (error) { observe.text(error.code); }
+        observe.result(result); observe.text(result.data.value);
       `,
-        { limits }
+        {
+          limits,
+          onObserve(o) {
+            if (o.type === 'tool_result') seen.push(o.operationId);
+            else if (o.type === 'value') seen.push(o.value);
+          }
+        }
       );
-      expect(result).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', 'MAR_AGENT_TOOL_INPUT_INVALID']);
+      expect(seen).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '1', '2']);
     });
   });
 
@@ -583,6 +744,16 @@ describe('restricted Code Mode engine', () => {
     );
     expect(result).toEqual(['"blocked"']);
   });
+  it('imports UTF-8 JSON as data independently of guest JSON.parse', async () => {
+    const data = { text: '\0😀\u2028\ud800', ['__proto__']: { v: 1 }, values: [null, true, -2.5] };
+    const output = await execute(
+      `JSON.parse=()=>{throw Error('replaced')};
+      const r=await tools.echo({}); observe.text([r.data.text,r.data.__proto__.v,r.data.values]);`,
+      { onToolCall: async () => ({ data }) }
+    );
+    expect(JSON.parse(output[0]!)).toEqual([data.text, 1, data.values]);
+  });
+
   it('bridges concurrent JSON results and rejects tools with stable diagnostics', async () => {
     expect(
       await execute(`

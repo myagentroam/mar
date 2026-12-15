@@ -527,6 +527,7 @@ if (networkOfflineFixture || showSurfaceUnread)
     }
   });
 const offlineSurfacePage = {
+  sessionList: { collaborationEnabled: false },
   application: surfacePage,
   aside: surfacePage,
   browser: { destination: ref(undefined), clearDestination() {} },

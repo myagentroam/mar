@@ -1,36 +1,28 @@
 import { jsonLines } from '../../shared/streams/json-lines.js';
-import { createQuickJSEngine } from './quickjs-engine.js';
+import { loadQuickJS } from './quickjs-engine.js';
 
 // Only QuickJS evaluates model source. Dependency URLs come from the Host at process launch.
 const [, , coreModuleUrl, variantModuleUrl] = process.argv;
-const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
-const pending = new Map();
-const controller = new AbortController();
-let sequence = 0;
-let started = false;
-async function receive(line) {
+let module;
+let active;
+
+// Each lease owns its reply map. A late callback cannot address another cell.
+async function execute(frame) {
+  const { lease } = frame;
+  let sequence = 0;
+  const pending = new Map();
+  const controller = new AbortController();
+  const send = (message) => process.stdout.write(JSON.stringify({ ...message, lease }) + '\n');
   let engine;
+  active = { pending, lease };
   try {
-    const frame = JSON.parse(line);
-    if (started) {
-      const deferred = pending.get(frame.id);
-      if (!deferred) return;
-      if (frame.kind === 'data') {
-        deferred.stream?.push(frame.data);
-        return;
-      }
-      pending.delete(frame.id);
-      if (frame.ok) deferred.resolve(frame.output);
-      else
-        deferred.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code }));
-      return;
-    }
-    started = true;
-    engine = await createQuickJSEngine({ coreModuleUrl, variantModuleUrl });
+    module ??= await loadQuickJS({ coreModuleUrl, variantModuleUrl });
+    engine = module.create();
     const result = await engine.execute({
       code: frame.code,
       hasHeredocs: frame.hasHeredocs,
       tools: frame.tools,
+      listedTools: frame.listedTools,
       parameterlessTools: frame.parameterlessTools,
       state: frame.state,
       stateRecency: frame.stateRecency,
@@ -59,16 +51,18 @@ async function receive(line) {
       });
     await engine.dispose();
     engine = undefined;
-    await new Promise((resolve) =>
-      process.stdout.write(
-        JSON.stringify({
-          kind: 'done',
-          stateMutations: result.stateMutations,
-          stateTouches: result.stateTouches
-        }) + '\n',
-        resolve
-      )
-    );
+    controller.abort();
+    active = undefined;
+    send({
+      kind: 'done',
+      stateMutations: result.stateMutations,
+      stateTouches: result.stateTouches,
+      // WASM pages and Node allocator arenas can stay resident after disposal.
+      reusable:
+        !!lease &&
+        module.heapBytes() <= frame.limits.memoryBytes &&
+        process.memoryUsage.rss() <= frame.limits.idleRssBytes
+    });
   } catch (error) {
     controller.abort(error);
     for (const deferred of pending.values()) deferred.reject(error);
@@ -78,18 +72,28 @@ async function receive(line) {
     } catch {
       // Report the original engine failure even if disposal also fails.
     }
-    await new Promise((resolve) =>
-      process.stdout.write(
-        JSON.stringify({
-          kind: 'error',
-          code: typeof error?.code === 'string' ? error.code : 'MAR_AGENT_CODE_ENGINE_FAILED',
-          message: String(error?.message ?? error).slice(0, 4096)
-        }) + '\n',
-        resolve
-      )
-    );
+    send({
+      kind: 'error',
+      code: typeof error?.code === 'string' ? error.code : 'MAR_AGENT_CODE_ENGINE_FAILED',
+      message: String(error?.message ?? error).slice(0, 4096)
+    });
   }
 }
 
-// The initial frame awaits nested replies from this same stream. Do not serialize them behind it.
-for await (const line of jsonLines(process.stdin)) void receive(line);
+// Nested replies must remain readable while execute awaits a tool.
+for await (const line of jsonLines(process.stdin)) {
+  const frame = JSON.parse(line);
+  if (!active && typeof frame.code === 'string') {
+    void execute(frame);
+    continue;
+  }
+  if (!active || frame.lease !== active.lease) throw Error('Invalid cell lease.');
+  const deferred = active.pending.get(frame.id);
+  if (!deferred) throw Error('Unexpected tool reply.');
+  if (frame.kind === 'data') deferred.stream?.push(frame.data);
+  else {
+    active.pending.delete(frame.id);
+    if (frame.ok) deferred.resolve(frame.output);
+    else deferred.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code }));
+  }
+}

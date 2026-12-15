@@ -8,8 +8,8 @@ export function sourceFacts(input) {
     Buffer.byteLength(source) > HISTORY_INPUT_LIMITS.codeMaxInputBytes
   )
     return;
-  const { blocks, error } = readCodeSource(source);
-  return { blocks: blocks.length, error: error?.kind };
+  const { heredocs, error } = readCodeSource(source);
+  return { blocks: heredocs, error: error?.kind };
 }
 
 export function heredocReport(cells, nested) {
