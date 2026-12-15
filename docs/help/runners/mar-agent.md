@@ -362,7 +362,13 @@ observe.text(args.message);
 
 复用旧示例时，去掉 `// @heredoc` 和 `// @endheredoc`，把 `hdoc.message =` 改成 `const message =`，后续直接引用 `message`。原文块本身不会执行命令；把文本传给 `tools.exec` 后，命令解释器仍会按自己的规则解析它。
 
-cell 成功结束后，同一会话的后续 cell 可复用 `state` 中的小型 JSON 数据和不依赖闭包的 JavaScript 函数。要让保存的函数自带原文，请把原文块写在函数内；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。可用 `state.keys()` 查看已保存的键名。
+同一会话的 cell 可以通过 `state` 共享数据和函数。例如，先写入 `state.n = 2` 和 `state.add = x => x + state.n`。在另一条 cell 中执行 `observe.text(state.add(3))`，会看到 `5`。嵌套对象和数组也能直接修改，例如先执行 `state.debug = { rows: [] }`，再执行 `state.debug.rows.push(1)`。
+
+**停止 cell 不会撤销已完成的修改。** 出错、取消或超时后，可以先检查 `state.debug`，避免重复修改文件或调用外部服务。无论是工作区还是托管对话，同一会话中的其他 cell 都可以在当前 cell 等待工具时查看和修改状态，`await` 后请重新确认所需的值。进程异常退出后只能恢复最近保存的状态。
+
+同名赋值会覆盖旧值，数据和函数之间也可以互相替换。两类各自最多保留 128 项。某一类存满或总大小达到上限时，最久未使用的条目会被自动移除。用 `Object.keys(state)` 查看还保留着哪些条目。要删除示例中的条目，执行 `delete state.n` 和 `delete state.add`。
+
+要让保存的函数自带原文，请把原文块写在函数内；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。
 
 cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
 

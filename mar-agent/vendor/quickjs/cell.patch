@@ -1,6 +1,74 @@
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -22983,7 +22983,35 @@
+@@ -370,6 +370,7 @@
+     void *host_promise_rejection_tracker_opaque;
+ 
+     struct list_head job_list; /* list of JSJobEntry.link */
++    JSContext *mar_job_realm; /* borrowed only while the cell is scheduled */
+ 
+     JSModuleNormalizeFunc *module_normalize_func;
+     BOOL module_loader_has_attr;
+@@ -2452,9 +2453,41 @@
+     return JS_EnqueueJob2(ctx, job_func, argc, argv, FALSE);
+ }
+ 
++/* The embedder selects a realm before pumping jobs. Never run a sibling's
++   continuation against the current cell's interrupt handler or tool budget. */
++static JSJobEntry *mar_next_job(JSRuntime *rt)
++{
++    struct list_head *el;
++    list_for_each(el, &rt->job_list) {
++        JSJobEntry *e = list_entry(el, JSJobEntry, link);
++        if (!rt->mar_job_realm || e->realm == rt->mar_job_realm)
++            return e;
++    }
++    return NULL;
++}
++
++void MAR_CellJobs(JSContext *ctx, int discard)
++{
++    JSRuntime *rt = ctx->rt;
++    struct list_head *el, *next;
++    rt->mar_job_realm = discard ? NULL : ctx;
++    if (!discard)
++        return;
++    list_for_each_safe(el, next, &rt->job_list) {
++        JSJobEntry *e = list_entry(el, JSJobEntry, link);
++        if (e->realm != ctx)
++            continue;
++        list_del(el);
++        for (int i = 0; i < e->argc; i++)
++            JS_FreeValueRT(rt, e->argv[i]);
++        JS_FreeContext(e->realm);
++        js_free_rt(rt, e);
++    }
++}
++
+ BOOL JS_IsJobPending(JSRuntime *rt)
+ {
+-    return !list_empty(&rt->job_list);
++    return mar_next_job(rt) != NULL;
+ }
+ 
+ /* return < 0 if exception, 0 if no job pending, 1 if a job was
+@@ -2469,14 +2502,14 @@
+     JSValue res;
+     int i, ret;
+ 
+-    if (list_empty(&rt->job_list)) {
++    e = mar_next_job(rt);
++    if (!e) {
+         if (pctx)
+             *pctx = NULL;
+         return 0;
+     }
+ 
+     /* get the first pending job and execute it */
+-    e = list_entry(rt->job_list.next, JSJobEntry, link);
+     list_del(&e->link);
+     ctx = e->realm;
+     res = e->job_func(ctx, e->argc, (JSValueConst *)e->argv);
+@@ -22983,7 +23016,35 @@
      } u;
  } JSToken;
  
@@ -36,7 +104,7 @@
      JSContext *ctx;
      const char *filename;
      JSToken token;
-@@ -23189,6 +23217,10 @@
+@@ -23189,6 +23250,10 @@
  {
      JSContext *ctx = s->ctx;
      int line_num, col_num;
@@ -47,7 +115,7 @@
      line_num = get_line_col(&col_num, s->buf_start, ptr - s->buf_start);
      JS_ThrowError2(ctx, JS_SYNTAX_ERROR, fmt, ap, FALSE);
      build_backtrace(ctx, ctx->rt->current_exception, s->filename,
-@@ -23218,6 +23250,252 @@
+@@ -23218,6 +23283,252 @@
      return ret;
  }
  
@@ -300,7 +368,7 @@
  static int js_parse_expect(JSParseState *s, int tok)
  {
      if (s->token.val != tok) {
-@@ -23304,6 +23582,7 @@
+@@ -23304,6 +23615,7 @@
      return 0;
  
   unexpected_eof:
@@ -308,7 +376,7 @@
      js_parse_error(s, "unexpected end of string");
   fail:
      string_buffer_free(b);
-@@ -23440,8 +23719,10 @@
+@@ -23440,8 +23752,10 @@
          js_parse_error(s, "invalid UTF-8 sequence");
      goto fail;
   invalid_char:
@@ -320,7 +388,7 @@
   fail:
      string_buffer_free(b);
      return -1;
-@@ -23471,6 +23752,7 @@
+@@ -23471,6 +23785,7 @@
      for(;;) {
          if (p >= s->buf_end) {
          eof_error:
@@ -328,7 +396,7 @@
              js_parse_error(s, "unexpected end of regexp");
              goto fail;
          }
-@@ -23514,6 +23796,7 @@
+@@ -23514,6 +23829,7 @@
              /* LS or PS are considered as line terminator */
              if (c == CP_LS || c == CP_PS) {
              eol_error:
@@ -336,7 +404,7 @@
                  js_parse_error_pos(s, p - 1, "unexpected line terminator in regexp");
                  goto fail;
              }
-@@ -24123,7 +24406,8 @@
+@@ -24123,7 +24439,8 @@
          break;
      }
      s->buf_ptr = p;
@@ -346,7 +414,7 @@
      //    dump_token(s, &s->token);
      return 0;
  
-@@ -25376,6 +25660,8 @@
+@@ -25376,6 +25693,8 @@
      depth = 0;
      while (s->token.val == TOK_TEMPLATE) {
          const uint8_t *p = s->token.ptr + 1;
@@ -355,7 +423,7 @@
          cooked = s->token;
          if (call) {
              if (JS_DefinePropertyValueUint32(ctx, raw_array, depth,
-@@ -25445,6 +25731,8 @@
+@@ -25445,6 +25764,8 @@
          s->got_lf = FALSE;
          if (js_parse_template_part(s, s->buf_ptr))
              return -1;
@@ -364,7 +432,7 @@
      }
      return js_parse_expect(s, TOK_TEMPLATE);
  
-@@ -25601,10 +25889,13 @@
+@@ -25601,10 +25922,13 @@
  typedef struct JSParsePos {
      BOOL got_lf;
      const uint8_t *ptr;
@@ -378,7 +446,7 @@
      sp->ptr = s->token.ptr;
      sp->got_lf = s->got_lf;
      return 0;
-@@ -25612,9 +25903,16 @@
+@@ -25612,9 +25936,16 @@
  
  static __exception int js_parse_seek_token(JSParseState *s, const JSParsePos *sp)
  {
@@ -396,7 +464,7 @@
  }
  
  /* return TRUE if a regexp literal is allowed after this token */
-@@ -25666,6 +25964,7 @@
+@@ -25666,6 +25997,7 @@
      size_t level = 0;
      JSParsePos pos;
      int last_tok, tok = TOK_EOF;
@@ -404,7 +472,7 @@
      int c, tok_len, bits = 0;
      const uint8_t *last_token_ptr;
      
-@@ -25673,6 +25972,8 @@
+@@ -25673,6 +26005,8 @@
      state[level++] = 0;
  
      js_parse_get_pos(s, &pos);
@@ -413,7 +481,7 @@
      last_tok = 0;
      for (;;) {
          switch(s->token.val) {
-@@ -25733,6 +26034,11 @@
+@@ -25733,6 +26067,11 @@
              bits |= SKIP_HAS_ASSIGNMENT;
              break;
  
@@ -425,7 +493,7 @@
          case TOK_DIV_ASSIGN:
              tok_len = 2;
              goto parse_regexp;
-@@ -25748,6 +26054,18 @@
+@@ -25748,6 +26087,18 @@
              }
              break;
          }
@@ -444,7 +512,7 @@
          /* last_tok is only used to recognize regexps */
          if (s->token.val == TOK_IDENT &&
              (token_is_pseudo_keyword(s, JS_ATOM_of) ||
-@@ -25771,6 +26089,7 @@
+@@ -25771,6 +26122,7 @@
          }
      }
   done:
@@ -452,7 +520,7 @@
      if (pbits) {
          *pbits = bits;
      }
-@@ -27773,6 +28092,12 @@
+@@ -27773,6 +28125,12 @@
          if (js_parse_template(s, 0, NULL))
              return -1;
          break;
@@ -465,7 +533,7 @@
      case TOK_STRING:
          if (emit_push_const(s, s->token.u.str.str, 1))
              return -1;
-@@ -38703,6 +39028,9 @@
+@@ -38703,6 +39061,9 @@
      JSModuleDef *m;
  
      js_parse_init(ctx, s, input, input_len, filename);
@@ -475,7 +543,7 @@
      skip_shebang(&s->buf_ptr, s->buf_end);
  
      eval_type = flags & JS_EVAL_TYPE_MASK;
-@@ -38771,6 +39099,7 @@
+@@ -38771,6 +39132,7 @@
      fd->body_scope = fd->scope_level;
  
      err = js_parse_program(s);
@@ -483,7 +551,7 @@
      if (err) {
      fail:
          free_token(s, &s->token);
-@@ -66228,3 +66557,52 @@
+@@ -66228,3 +66590,52 @@
      JS_FreeValue(ctx, obj);
      return 0;
  }

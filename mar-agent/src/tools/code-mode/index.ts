@@ -8,7 +8,7 @@ import {
 } from '../permissions.js';
 import { createRequire } from 'node:module';
 import { dirname, sep } from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
+import { SessionWorker } from './session-worker.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AgentError, describeAgentError } from '../../error.js';
 import { WorkerPool } from './worker-pool.js';
@@ -26,11 +26,7 @@ import type {
   CodeObservation,
   CodeToolCallRecord
 } from '../../session/code-observation-contract.js';
-import {
-  parseCodeModeStateMutations,
-  parseCodeModeTouches,
-  type CodeModeStateMutation
-} from '../../session/code-state.js';
+import { parseCodeModeStateMutations, parseCodeModeTouches } from '../../session/code-state.js';
 import { BoundedTextOutput, renderCapturedText } from './text-output.js';
 import type { ToolCall, ToolExecutionContext, ToolExecutionResult } from '../contracts.js';
 import { TOOL_EXECUTION_LIMITS as limits } from '../execution-limits.js';
@@ -46,7 +42,7 @@ const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits 
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
-- Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
+- Each cell uses a fresh restricted ECMAScript context with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 - Avoid control characters as placeholders. Never pass literal NUL to exec.
 
 Orchestration:
@@ -86,7 +82,8 @@ Built-in namespaces:
 - observe.result(result) shows the original tool output or caught tool error.
 - observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
-- state.get(key), state.has(key), state.set(key, value), state.delete(key), state.keys() access bounded session state with nonempty string keys and JSON values or self-contained JavaScript functions. Functions are restored from source without preserving closures. get returns a JSON copy, a cell-local function, or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. keys returns a snapshot from least to most recently used without changing the order. State persists across turns and compaction. At key capacity, new keys replace the least recently used ones.
+- state is shared by cells in this Session. Changes survive cell failures. Example: state.n = 2; state.add = x => x + state.n; observe.text(state.add(3));
+  List names with Object.keys(state). Remove entries with delete state.n or delete state.add. Edit nested objects and arrays directly. Functions keep source, not closures.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for code_exec_wait.
@@ -245,8 +242,9 @@ const environmentKeys = [
 /** Owns local Code Mode workers and their tool bridge; CodeCells owns retained cell output. */
 export class CodeModeTool {
   readonly #cells = new CodeCells();
-  readonly #pool?: WorkerPool;
+  readonly #pool = new WorkerPool();
   readonly #worker = quickjsWorkerAssets();
+  readonly #sessions = new Map<string, Promise<SessionWorker>>();
   start(value: unknown, context: ToolExecutionContext) {
     return this.#cells.start(value, context, (program, detached, output) =>
       this.#execute(program, detached, output)
@@ -266,11 +264,8 @@ export class CodeModeTool {
     private readonly signalProcessTree: (
       child: import('node:child_process').ChildProcessWithoutNullStreams,
       signal: NodeJS.Signals
-    ) => Promise<void>,
-    private readonly canPoolWorker?: (request: LocalProcessSpawnRequest) => boolean
-  ) {
-    if (canPoolWorker) this.#pool = new WorkerPool();
-  }
+    ) => Promise<void>
+  ) {}
 
   async execute(
     value: unknown,
@@ -321,7 +316,7 @@ export class CodeModeTool {
         new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode resources were released.')
       );
     await Promise.all(active.map(([, entry]) => entry.done));
-    await this.#pool?.dispose(sessionId);
+    await this.#pool.dispose(sessionId);
   }
 
   async #run(
@@ -357,7 +352,7 @@ export class CodeModeTool {
       }
     );
     // Snapshot potentially throwing Host getters before taking ownership of a worker.
-    const { state = [], stateRecency, listedTools } = context.codeMode!;
+    const { state, stateRecency, listedTools, commitState } = context.codeMode!;
     const request: LocalProcessSpawnRequest = {
       command: process.execPath,
       args: [
@@ -372,17 +367,31 @@ export class CodeModeTool {
       environmentKeys: Object.keys(environment),
       runtimeDirectories: this.#worker.runtimeDirectories,
       detached: process.platform !== 'win32',
-      owner: { sessionId: context.sessionId, executionId: context.executionId },
-      signal: context.signal
+      owner: { sessionId: context.sessionId }
     };
-    const pool = this.canPoolWorker?.(request) ? this.#pool : undefined;
-    const lease = pool ? randomUUID() : undefined;
-    let child = pool?.take(request);
-    if (!child) {
-      this.#pool?.trim(this.#active.size);
-      context.signal.throwIfAborted();
-      child = await this.executor.spawn(request);
+    const lease = randomUUID();
+    // Session owns the runtime. Execution credentials and tool sets stay on
+    // each listener, never in the shared state or worker environment.
+    const open = async () => {
+      const cached = this.#pool.take(request);
+      if (!cached) this.#pool.trim(this.#active.size);
+      const child = cached ?? (await this.executor.spawn(request));
+      return new SessionWorker(child, request, !!commitState, state, stateRecency);
+    };
+    let lane = this.#sessions.get(context.sessionId);
+    if (!lane) {
+      lane = open();
+      this.#sessions.set(context.sessionId, lane);
     }
+    let worker: SessionWorker;
+    try {
+      worker = await lane;
+    } catch (error) {
+      if (this.#sessions.get(context.sessionId) === lane) this.#sessions.delete(context.sessionId);
+      throw error;
+    }
+    worker.users++;
+    const { child } = worker;
     const text = new BoundedTextOutput(limits.codeMaxOutputBytes);
     const images: NonNullable<ToolExecutionResult['images']>[number][] = [];
     const observations: CodeObservation[] = [];
@@ -438,29 +447,30 @@ export class CodeModeTool {
     let transportBytes = 0;
     let calls = 0;
     let complete = false;
-    let reusable = false;
-    let released = false;
+    let checkpoint: Promise<void> | undefined;
     const { promise: terminal, resolve: finished } = Promise.withResolvers<void>();
-    let stateMutations: CodeModeStateMutation[] = [];
-    let stateTouches: string[] = [];
     let failure: unknown;
-    let stderr = '';
-    let buffered = '';
-    const decoder = new StringDecoder('utf8');
     const seen = new Set<number>();
     const pending = new Set<Promise<void>>();
-    const { promise: exit, resolve: exited } = Promise.withResolvers<void>();
-    const fail = (error: unknown) => {
-      if (failure === undefined) failure = error;
-      if (!controller.signal.aborted) controller.abort(error);
-    };
-    let stopping: Promise<void> | undefined;
-    const stop = () => (stopping ??= this.signalProcessTree(child, 'SIGKILL'));
+    let started = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const abort = () => {
-      if (failure === undefined) failure = context.signal.reason;
-      void stop().catch((error) => {
-        failure ??= error;
-      });
+      failure ??= context.signal.reason;
+      if (complete || !started) {
+        finished();
+        return;
+      }
+      child.stdin.write(JSON.stringify({ kind: 'cancel', lease }) + '\n');
+      deadline = setTimeout(() => {
+        if (worker.users > 1) return;
+        worker.reusable = false;
+        void this.signalProcessTree(child, 'SIGKILL').catch(() => finished());
+      }, 5000);
+      deadline.unref();
+    };
+    const fail = (error: unknown) => {
+      failure ??= error;
+      if (!controller.signal.aborted) controller.abort(error);
     };
     context.signal.addEventListener('abort', abort, { once: true });
     // A producer must never wait for guest consumption while holding a scheduler barrier.
@@ -470,7 +480,7 @@ export class CodeModeTool {
     let streamFrames = 0;
     const write = (message: object, stream = false) => {
       context.signal.throwIfAborted();
-      const frame = JSON.stringify(lease ? { ...message, lease } : message) + '\n';
+      const frame = JSON.stringify({ ...message, lease }) + '\n';
       const bytes = Buffer.byteLength(frame);
       if (stream) {
         streamBytes += bytes;
@@ -502,8 +512,6 @@ export class CodeModeTool {
       }
     };
     const receive = (frame: Record<string, unknown>) => {
-      if (lease && frame.lease !== lease)
-        throw new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Unexpected cell lease.');
       if (complete)
         throw new AgentError(
           'MAR_AGENT_CODE_PROTOCOL_ERROR',
@@ -745,93 +753,72 @@ export class CodeModeTool {
         })().catch(fail);
         pending.add(job);
         void job.finally(() => pending.delete(job));
-      } else if (frame.kind === 'done') {
-        // Child completion cannot undo Host tool effects from calls it did not await.
-        if (pending.size)
-          throw new AgentError(
-            'MAR_AGENT_CODE_INCOMPLETE',
-            'Code Mode returned with unawaited tool calls; completed operations are not rolled back.'
-          );
-        stateMutations = parseCodeModeStateMutations(frame.stateMutations);
-        stateTouches = parseCodeModeTouches(frame.stateTouches);
-        complete = true;
-        reusable = !!pool && frame.reusable === true;
-        finished();
-      } else if (frame.kind === 'error' && typeof frame.message === 'string') {
-        throw new AgentError(
-          typeof frame.code === 'string' ? frame.code.slice(0, 128) : 'MAR_AGENT_CODE_FAILED',
-          frame.message.slice(0, 4096)
-        );
       } else
         throw new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Code Mode sent an invalid message.');
     };
-    const onData = (chunk: Buffer) => {
-      if (context.signal.aborted) return;
-      try {
-        transportBytes += chunk.length;
-        if (
-          transportBytes > limits.codeMaxTransportBytes ||
-          Buffer.byteLength(buffered) + chunk.length > limits.codeMaxFrameBytes
-        )
-          throw new AgentError(
-            'MAR_AGENT_TOOL_OUTPUT_LIMIT',
-            'Code Mode exceeded its message transfer limit.'
-          );
-        buffered += decoder.write(chunk);
-        let end: number;
-        while ((end = buffered.indexOf('\n')) >= 0) {
-          const line = buffered.slice(0, end);
-          buffered = buffered.slice(end + 1);
-          let frame: unknown;
-          try {
-            frame = JSON.parse(line);
-          } catch {
-            throw new AgentError('MAR_AGENT_CODE_PROTOCOL_ERROR', 'Code Mode sent invalid JSON.');
-          }
-          if (!frame || typeof frame !== 'object' || Array.isArray(frame))
-            throw new AgentError(
-              'MAR_AGENT_CODE_PROTOCOL_ERROR',
-              'Code Mode sent an invalid message.'
-            );
-          receive(frame as Record<string, unknown>);
-        }
-      } catch (error) {
+    worker.attach(lease, {
+      fail(error) {
+        complete = true;
         fail(error);
+        finished();
+      },
+      receive(frame, bytes) {
+        transportBytes += bytes;
+        const terminalFrame = frame.kind === 'done' || frame.kind === 'error';
+        if (transportBytes > limits.codeMaxTransportBytes) {
+          fail(
+            new AgentError(
+              'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+              'Code Mode exceeded its message transfer limit.'
+            )
+          );
+        }
+        if (!terminalFrame) {
+          if (!context.signal.aborted) {
+            try {
+              receive(frame);
+            } catch (error) {
+              fail(error);
+            }
+          }
+          return;
+        }
+        complete = true;
+        if (frame.reusable !== true) worker.reusable = false;
+        if (frame.stateMutations !== undefined) {
+          checkpoint = worker.commit(
+            context.codeMode!,
+            parseCodeModeStateMutations(frame.stateMutations),
+            parseCodeModeTouches(frame.stateTouches)
+          );
+        }
+        if (frame.kind === 'error')
+          fail(
+            new AgentError(
+              typeof frame.code === 'string' ? frame.code.slice(0, 128) : 'MAR_AGENT_CODE_FAILED',
+              String(frame.message).slice(0, 4096)
+            )
+          );
+        else if (pending.size)
+          fail(
+            new AgentError(
+              'MAR_AGENT_CODE_INCOMPLETE',
+              'Code Mode returned with unawaited tool calls; completed operations are not rolled back.'
+            )
+          );
+        finished();
       }
-    };
-    const onStderr = (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString('utf8')).slice(0, 4096);
-    };
-    const onInputError = (error: Error) => {
-      if (!complete) fail(error);
-    };
-    const onError = (error: Error) => {
-      fail(error);
-      exited();
-    };
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (code !== 0 && !complete && failure === undefined)
-        failure = new AgentError(
-          'MAR_AGENT_CODE_FAILED',
-          `Code Mode exited with ${signal ?? code}. ${stderr}`.trim()
-        );
-      exited();
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onStderr);
-    child.stdin.on('error', onInputError);
-    child.once('error', onError);
-    child.once('exit', onExit);
+    });
     try {
       if (context.signal.aborted) abort();
-      else
-        await write({
+      else {
+        started = true;
+        const sent = write({
           ...program,
           tools: [...available],
           listedTools,
           parameterlessTools,
-          state,
-          stateRecency,
+          ...(worker.initialState ?? { state: [], reload: false }),
           limits: {
             memoryBytes: limits.codeMemoryBytes,
             idleRssBytes: limits.codeHeapMegabytes * 1024 * 1024,
@@ -846,17 +833,14 @@ export class CodeModeTool {
             sleepMs: limits.codeSleepMaxMs
           }
         });
-      await Promise.race([exit, terminal]);
+        delete worker.initialState;
+        await sent;
+      }
+      await terminal;
+      await checkpoint;
       const permissionStop = context.codeMode?.permissionStop?.();
       if (permissionStop) throw new ToolPermissionStopError(permissionStop);
       if (failure !== undefined) throw failure;
-      if (!complete)
-        throw new AgentError(
-          'MAR_AGENT_CODE_INCOMPLETE',
-          'Code Mode exited without a completion message.'
-        );
-      if (stateMutations.length || stateTouches.length)
-        await context.codeMode!.commitState?.(stateMutations, stateTouches);
       const captured = text.snapshot();
       const result = {
         content: observations.length
@@ -871,31 +855,23 @@ export class CodeModeTool {
         truncated: captured.droppedBytes > 0,
         ...(images.length ? { images } : {})
       };
-      if (
-        reusable &&
-        failure === undefined &&
-        !buffered &&
-        !stderr &&
-        !context.signal.aborted &&
-        pool?.release(request, child)
-      ) {
-        // Detach this lease synchronously before any subsequent cell can claim it.
-        child.stdout.off('data', onData);
-        child.stderr.off('data', onStderr);
-        child.stdin.off('error', onInputError);
-        child.off('error', onError).off('exit', onExit);
-        released = true;
-      }
       return result;
     } finally {
+      clearTimeout(deadline);
       context.signal.removeEventListener('abort', abort);
       controller.abort(new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode cell has ended.'));
-      if (!released) {
-        await stop();
-        await exit;
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
+      worker.listeners.delete(lease);
+      if (--worker.users === 0) {
+        if (this.#sessions.get(context.sessionId) === lane)
+          this.#sessions.delete(context.sessionId);
+        if (!worker.detach() || !complete || !this.#pool.release(worker.request, child)) {
+          const closed = worker.waitForExit();
+          await this.signalProcessTree(child, 'SIGKILL');
+          await closed;
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }
       }
       await Promise.allSettled(pending);
     }

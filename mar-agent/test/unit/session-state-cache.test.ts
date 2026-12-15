@@ -563,6 +563,26 @@ describe('Session writer state cache', () => {
     }
   );
 
+  it('preserves all 256 data and function slots and their access order through Compact and reopen', async () => {
+    const { home, store, id, release } = await fixture();
+    const entries = Array.from({ length: 128 }, (_, i) => [
+      { operation: 'set' as const, key: 'k' + i, value: i },
+      { operation: 'set' as const, key: 'f' + i, kind: 'function' as const, value: 'n => n + 1' }
+    ]).flat();
+    await store.commitCodeModeState(id, entries, execution);
+    const touches = ['f127', 'k0'];
+    await store.commitCodeModeState(id, [], { ...execution, touches });
+    await release();
+    await store.compact(id, { summary: 'Keep both types' });
+    await store.close();
+    const reopened = await openStore(home);
+    const snapshot = await reopened.readCodeModeStateSnapshot(id);
+    expect(snapshot.entries).toHaveLength(256);
+    expect(snapshot.recency?.slice(-2)).toEqual(touches);
+    expect(new Set(snapshot.recency).size).toBe(256);
+    expect(snapshot.entries.at(-1)).toEqual({ key: 'f127', kind: 'function', value: 'n => n + 1' });
+  });
+
   it('bounds a long Code Mode recovery window without requiring model Compact', async () => {
     const { home, store, id, release } = await fixture();
     const helper = { key: 'helper', kind: 'function', value: 'x => x + 1' };
@@ -734,7 +754,7 @@ describe('Session writer state cache', () => {
   });
 
   it('does not serve indexed state from a generation with a pending storage transaction', async () => {
-    const { home, store, id, release } = await fixture();
+    const { store, id, release } = await fixture();
     await store.commitCodeModeState(id, set('old'), execution);
     await release();
     resetReads();

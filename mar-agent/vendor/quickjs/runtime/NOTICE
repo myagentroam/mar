@@ -1,9 +1,9 @@
-QuickJS WASM 0.32.0-qjs.1cbb32a.1 for MAR Agent (Node ESM, release-sync)
+QuickJS WASM 0.32.0-qjs.1cbb32a.2 for MAR Agent (Node ESM, release-sync)
 Independent build. Not an official release of either upstream.
 QuickJS: https://github.com/bellard/quickjs/commit/1cbb32a0b5d235b04cfffb55889958b4ea147fed
 Copyright (c) 2017-2025 Fabrice Bellard and Charlie Gordon. dtoa.c copyright (c) 2024 Fabrice Bellard.
 The local atomics.patch guards a disabled subsystem's declaration and teardown with CONFIG_ATOMICS.
-cell.patch adds opt-in cell literals and compile-only source ranges, and a UTF-8 JSON bridge. The Node loader imports createRequire statically.
+cell.patch adds opt-in cell literals and compile-only source ranges, a UTF-8 JSON bridge, and realm-specific job scheduling. The Node loader imports createRequire statically.
 No change to the upstream iterator implementation.
 quickjs-emscripten C interface and loader templates: https://github.com/justjake/quickjs-emscripten/commit/df4efb9ef2cb25c417ecb57986da462d11b244ed
 FFI bindings: @jitl/quickjs-wasmfile-release-sync 0.32.0, excluding source map, with a local entry point.

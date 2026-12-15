@@ -51,13 +51,6 @@ export class LocalSessionEnvironment implements ExtensionEnvironmentBackend {
     this.#sessions.set(call.sessionId, entries);
     return { changed };
   }
-  /** Process reuse must not materialize a second copy of private environment values. */
-  hasOverlay(owner: LocalProcessSpawnRequest['owner']): boolean {
-    return (
-      !!(owner && this.#sessions.has(owner.sessionId)) ||
-      this.executionEnvironment(owner?.executionId) !== undefined
-    );
-  }
   forProcess(
     request: LocalProcessSpawnRequest,
     appendSearchPaths?: readonly string[],

@@ -100,7 +100,7 @@ describe('Core scoped environment', () => {
     }
   );
 
-  it('uses the same overlay for legacy exec and new Code Mode worker starts', async () => {
+  it('applies environment updates to direct and nested exec, not to the Session runtime', async () => {
     const { context, host, starts, session } = await sdkFixture();
     await context.environment!.set({ key: 'CORE_EXTENSION_ENV', value: 'next-worker' });
     const execution = {
@@ -128,8 +128,32 @@ describe('Core scoped environment', () => {
       }
     );
     const worker = starts.findLast((request) => request.runtimeDirectories !== undefined)!;
-    expect(worker.environment.CORE_EXTENSION_ENV).toBe('next-worker');
-    expect(worker.environmentKeys).toContain('CORE_EXTENSION_ENV');
+    expect(worker.environment).not.toHaveProperty('CORE_EXTENSION_ENV');
+    expect(worker.environmentKeys).not.toContain('CORE_EXTENSION_ENV');
+    for (const value of ['changed', 'changed-again']) {
+      await context.environment!.set({ key: 'CORE_EXTENSION_ENV', value });
+      const command =
+        JSON.stringify(process.execPath) +
+        ' -e "process.stdout.write(process.env.CORE_EXTENSION_ENV)"';
+      const nested = await host.executeTool(
+        {
+          name: 'code_exec',
+          arguments:
+            'observe.text((await tools.exec(' +
+            JSON.stringify({ command, yieldMs: 5000 }) +
+            ')).data.stdout);'
+        },
+        {
+          ...execution,
+          codeMode: {
+            tools: [{ name: 'exec', description: 'exec', inputSchema: { type: 'object' } }],
+            invoke: (call) => host.executeTool(call, execution)
+          }
+        }
+      );
+      expect(nested.observations).toMatchObject([{ value }]);
+    }
+    expect(starts.filter((request) => request.runtimeDirectories !== undefined)).toHaveLength(1);
   });
 
   it('merges base, live execution, Session overlay and explicit env in order and retains unset tombstones', async () => {

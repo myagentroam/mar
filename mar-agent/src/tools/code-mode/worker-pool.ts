@@ -1,7 +1,6 @@
 import type { ChildProcessWithoutNullStreams as Child } from 'node:child_process';
 import { Socket } from 'node:net';
 import { TOOL_EXECUTION_LIMITS as limits } from '../execution-limits.js';
-import { isDeepStrictEqual } from 'node:util';
 import type { LocalProcessSpawnRequest as Request } from '../../process/contracts.js';
 
 // Idle pipes must not keep a CLI alive. Restore all references before use or cleanup.
@@ -17,8 +16,8 @@ interface Idle {
   remove: () => void;
 }
 
-// Only successful, quiescent processes from the direct executor can return.
-// Each entry is exclusively leased or idle, never both. Idle entries retain no
+// Only quiescent Session runtimes with acknowledged checkpoints can return.
+// Each entry is exclusively assigned to one Session. Idle entries retain no
 // cancellation signal, invocation callbacks or tool bindings.
 export class WorkerPool {
   readonly #idle = new Set<Idle>();
@@ -47,13 +46,7 @@ export class WorkerPool {
 
   take(request: Request) {
     for (const idle of this.#idle) {
-      if (
-        idle.request.owner?.sessionId !== request.owner?.sessionId ||
-        idle.request.owner?.executionId !== request.owner?.executionId ||
-        idle.request.cwd !== request.cwd ||
-        !isDeepStrictEqual(idle.request.environment, request.environment)
-      )
-        continue;
+      if (idle.request.owner?.sessionId !== request.owner?.sessionId) continue;
       idle.remove();
       const { child } = idle;
       if (child.exitCode === null && child.signalCode === null && !child.killed) return child;

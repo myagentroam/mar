@@ -1,5 +1,5 @@
 {
-  "version": "0.32.0-qjs.1cbb32a.1",
+  "version": "0.32.0-qjs.1cbb32a.2",
   "core": "0.32.0",
   "emscripten": "5.0.1",
   "sources": {
@@ -21,11 +21,11 @@
     }
   },
   "patchSha256": "6cda14529d3d471584992613771b18c1e18abd2cc3075b9b48596e8c850e3eef",
-  "cellPatchSha256": "86a06952806ea3d55e47b5392e64a28a3b20cdee6421eb3d6db66d5624cae48e",
+  "cellPatchSha256": "9625e8f24f580570326d8120285f399bd72ff4d14dc1f423b6e022861263a430",
   "runtime": {
-    "NOTICE": "7f02085413e23a8f85c841b0a0f3c2b788e5ecc2eba0af98d03ebadb2ab167df",
-    "emscripten-module.mjs": "92f75a567c8317e4147e6573ef4d4ab4f901bf32aba3d959c7ea1e0572d9ed7c",
-    "emscripten-module.wasm": "da1e6f9071ed385ddea5c49ea334f3a1cbe03f0b1a20ceedf5f71d6fd65481b7",
+    "NOTICE": "cad4a84940dc9e3a7a1f49d37e5c023efafe2f9c0e41c5ec0f7d5689069eedfb",
+    "emscripten-module.mjs": "0f8c1e40bef24c9d0a2cb13ef9fec58a81086d9ef0528b282a07f5e6d464767b",
+    "emscripten-module.wasm": "30b61897f3face0682a4709ab04bb0607d04fc30418b9997c13326df0831b75a",
     "ffi.mjs": "30010810780f1a7167def5a35b25729985d0f8e30f1f23695c01cd13870d9139",
     "index.mjs": "26c116d24be2336a7767956d7a34f7de7d052ede8ae64f7ce787290c86025fb8"
   }

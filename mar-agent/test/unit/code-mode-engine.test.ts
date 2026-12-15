@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   applyCodeModeStateMutations,
   codeModeSnapshot,
@@ -440,6 +440,41 @@ describe('restricted Code Mode engine', () => {
       for (let i = 0; i < 200000; i++) items.push({ i });
     `;
 
+    it('reads promise handles from the current heap when creation grows WASM', async () => {
+      const { QuickJSWASMModule } = await import('quickjs-emscripten-core');
+      const original = QuickJSWASMModule.prototype.newRuntime;
+      let grew = false;
+      const spy = vi
+        .spyOn(QuickJSWASMModule.prototype, 'newRuntime')
+        .mockImplementationOnce(function (this: InstanceType<typeof QuickJSWASMModule>, options) {
+          const runtime = original.call(this, options);
+          // Force growth between allocating the two out-pointers and consuming them.
+          const { ffi, module } = runtime as unknown as {
+            ffi: { QTS_NewPromiseCapability: (...args: number[]) => number };
+            module: { HEAPU8: Uint8Array; _malloc(n: number): number; _free(p: number): void };
+          };
+          const create = ffi.QTS_NewPromiseCapability;
+          ffi.QTS_NewPromiseCapability = (...args) => {
+            const result = create.apply(ffi, args);
+            ffi.QTS_NewPromiseCapability = create;
+            const before = module.HEAPU8.byteLength;
+            const p = module._malloc(before);
+            grew = module.HEAPU8.byteLength > before;
+            module._free(p);
+            return result;
+          };
+          return runtime;
+        });
+      try {
+        expect(await execute('observe.text((await tools.echo({})).content)', { limits })).toEqual([
+          'echo'
+        ]);
+        expect(grew).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it.each(['result', 'text', 'image'])(
       'retains original results through %s and releases the grown heap',
       async (method) => {
@@ -862,6 +897,64 @@ describe('restricted Code Mode engine', () => {
     ]);
   });
 
+  it('keeps completed nested edits on timeout without executing more jobs', async () => {
+    const saved = vi.fn();
+    await expect(
+      execute('state.task={step:1}; state.task.step++; while(true){}', { onFailureState: saved })
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_TIMEOUT' });
+    expect(saved).toHaveBeenCalledOnce();
+    expect(saved.mock.calls[0]?.[0].stateMutations.at(-1)).toEqual({
+      operation: 'set',
+      key: 'task',
+      value: { step: 2 }
+    });
+  });
+
+  it('does not retry a rejected state encoding as cancellation cleanup', async () => {
+    const saved = vi.fn();
+    await expect(
+      execute(
+        `
+        state.task = {step: 1};
+        let visits = 0;
+        state.task.extra = new Proxy({}, {
+          ownKeys() {
+            if (++visits === 1) throw Error('rejected');
+            return [];
+          }
+        });
+      `,
+        { onFailureState: saved }
+      )
+    ).rejects.toThrow('rejected');
+    expect(saved.mock.calls[0]?.[0].stateMutations).toEqual([
+      { operation: 'set', key: 'task', value: { step: 1 } }
+    ]);
+  });
+
+  it('saves nested edits after an interrupted flush at a suspension point', async () => {
+    const saved = vi.fn();
+    let cancel = false;
+    await expect(
+      execute(
+        'state.task={step:1,inc:x=>x+1}; state.task.step++; cell.yield_control(); await cell.sleep(10)',
+        {
+          onYield: () => {
+            cancel = true;
+          },
+          interrupted: () => cancel,
+          onFailureState: saved
+        }
+      )
+    ).rejects.toThrow();
+    expect(saved).toHaveBeenCalledOnce();
+    expect(saved.mock.calls[0]?.[0].stateMutations.at(-1)).toMatchObject({
+      key: 'task',
+      kind: 'tree',
+      value: [{ step: 2 }, [['inc']]]
+    });
+  });
+
   it('interrupts synchronous loops and busy guest job queues', async () => {
     await expect(execute('while (true) {}')).rejects.toMatchObject({
       code: 'MAR_AGENT_CODE_TIMEOUT'
@@ -1017,7 +1110,7 @@ describe('restricted Code Mode engine', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-  it('exposes only frozen namespace APIs and no legacy output aliases', async () => {
+  it('locks all global bindings while allowing state properties and no legacy output aliases', async () => {
     expect(
       await execute(`
         const names = ["tools", "observe", "state", "cell"];
@@ -1036,7 +1129,7 @@ describe('restricted Code Mode engine', () => {
         before: Object.fromEntries(
           ['tools', 'observe', 'state', 'cell'].map((name) => [
             name,
-            { frozen: true, writable: false, configurable: false }
+            { frozen: name !== 'state', writable: false, configurable: false }
           ])
         ),
         extra: 'undefined',
@@ -1047,6 +1140,76 @@ describe('restricted Code Mode engine', () => {
 
   it('does not emit the JavaScript return value as an observation', async () => {
     expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
+  });
+
+  it('lists state properties without restoring functions or touching keys on inspection', async () => {
+    const result = await executeFull(
+      `
+      state.__proto__ = { n: 2 };
+      state['add-one'] = n => n + 1;
+      state.next = () => state['add-one'](state.__proto__.n);
+      state.__proto__.n = 99;
+      observe.text([state.next(), state.next === state.get('next')]);
+      observe.text([Object.keys(state), 'bad' in state, state.keys()]);
+      delete state.bad;
+      delete state.__proto__;
+      delete state['add-one'];
+      observe.text(Object.keys(state));
+    `,
+      { state: [{ key: 'bad', kind: 'function', value: 'not valid source' }] }
+    );
+    const keys = ['bad', 'add-one', '__proto__', 'next'];
+    expect(result.output).toEqual(['[100,true]', JSON.stringify([keys, true, keys]), '["next"]']);
+  });
+
+  it('allows any stored name to replace data or functions without exposing the bridge', async () => {
+    expect(
+      await execute(`
+      for (const name of ['get','has','set','keys','delete','constructor','__proto__','fn','var']) {
+        state[name] = null;
+        if (state[name] !== null) throw Error(name);
+        state[name] = x => x + 1;
+        if (state[name](1) !== 2) throw Error(name);
+        state[name] = 3;
+        if (state[name] !== 3 || !delete state[name] || name in state) throw Error(name);
+      }
+      for (const write of [() => state.x = undefined, () => state.x = { f: Math.max },
+        () => Object.defineProperty(state, 'x', {value: 3}), () => Object.freeze(state)]) {
+        try { write(); } catch { continue; }
+        throw Error('Expected a rejected write');
+      }
+      observe.text([Object.keys(state), delete state.missing, state.missing === undefined]);
+    `)
+    ).toEqual(['[[],true,true]']);
+  });
+
+  it('keeps 128 values of each type and evicts within the destination type on replacement', async () => {
+    const first = await executeFull(`
+      for (let i=0; i<128; i++) {
+        state['k'+i] = i;
+        state['f'+i] = x => x + 1;
+      }
+    `);
+    const state = restoreCodeModeSnapshot(
+      codeModeSnapshot(applyCodeModeStateMutations([], first.stateMutations))
+    );
+    expect(state).toHaveLength(256);
+    const next = await executeFull(
+      `
+      state.k0++; state.f1(1);
+      state.extra = 10; state.helper = () => 11;
+      observe.text([Object.keys(state).length, 'k1' in state, 'f0' in state, state.k0, state.f1(3)]);
+      state.k2 = () => 13;
+      observe.text([Object.keys(state).length, 'f2' in state, state.k2()]);
+    `,
+      { state }
+    );
+    expect(next.output).toEqual(['[256,false,false,1,4]', '[255,false,13]']);
+    const replay = applyCodeModeStateMutations(state, next.stateMutations);
+    expect(replay.find((e) => e.key === 'k0')).toEqual({ key: 'k0', value: 1 });
+    expect(replay.find((e) => e.key === 'k2')?.kind).toBe('function');
+    expect(replay.some((e) => e.key === 'f2')).toBe(false);
+    expect(replay).toHaveLength(255);
   });
 
   it('lists an independent LRU key snapshot without restoring stored functions', async () => {
@@ -1125,6 +1288,43 @@ describe('restricted Code Mode engine', () => {
     expect(output).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '3']);
   });
 
+  it('keeps nested aliases, mixed arrays and literal metadata distinct through a checkpoint', async () => {
+    const result = await executeFull(`
+      const local={rows:[{n:2,fn:x=>x*3}], meta:{kind:'function',value:'not source'}};
+      state.work=local;
+      const {rows}=state.work;
+      rows.push({name:'new'});
+      rows[1].run=async x=>x+state.work.rows[0].n;
+      delete rows[1].name;
+      local.rows[0].n++;
+      observe.text([state.work===local,rows[0].fn(4),await rows[1].run(2)]);
+    `);
+    expect(result.output).toEqual(['[true,12,5]']);
+    const state = restoreCodeModeSnapshot(
+      codeModeSnapshot(applyCodeModeStateMutations([], result.stateMutations))
+    );
+    expect(
+      await execute(
+        `const {rows,meta}=state.work;observe.text([rows[0].fn(5),await rows[1].run(1),'name' in rows[1],meta.value]);`,
+        { state }
+      )
+    ).toEqual(['[15,4,false,"not source"]']);
+  });
+
+  it('rejects a malformed nested function before it can run in the caller', async () => {
+    expect(
+      await execute(`try{state.work;}catch(e){observe.text(e.code)}`, {
+        state: [
+          {
+            key: 'work',
+            kind: 'tree',
+            value: [{ x: '(observe.text("unexpected"),()=>1)' }, [['x']]]
+          }
+        ]
+      })
+    ).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID']);
+  });
+
   it('keeps source-like data inert and only serializes genuine standalone functions', async () => {
     const result = await executeFull(`
       const source = 'observe.text("unexpected")';
@@ -1135,7 +1335,7 @@ describe('restricted Code Mode engine', () => {
       Function.prototype.toString = () => source;
       state.set('fn', fn);
       observe.text([state.get('str') === source, state.get('obj').value === source, state.get('fn')(3)]);
-      for (const invalid of [Math.max, fn.bind(null), { nested: fn }, class Test { static { observe.text('class'); } },
+      for (const invalid of [Math.max, fn.bind(null), { nested: Math.max }, class Test { static { observe.text('class'); } },
         Function('return 1;' + ' '.repeat(65536))]) {
         try { state.set('fn', invalid); } catch (error) { observe.text(error.code); }
       }
@@ -1153,9 +1353,10 @@ describe('restricted Code Mode engine', () => {
   it('round-trips 128 keys and allows replacement or explicit deletion at capacity', async () => {
     const first = await executeFull(`
       for (let i = 0; i < 128; i++) state.set('k' + i, i);
-      try { state.set('k0', -1); } catch (e) { observe.text(e.message); }
+      state.set('k0', -1); state.set('k0', 0); observe.text(state.get('k0'));
     `);
-    expect(first.output).toEqual([expect.stringMatching(/128 mutations/i)]);
+    expect(first.output).toEqual(['0']);
+    expect(first.stateMutations).toHaveLength(128);
     const state = restoreCodeModeSnapshot(
       codeModeSnapshot(applyCodeModeStateMutations([], first.stateMutations))
     );
@@ -1195,7 +1396,11 @@ describe('restricted Code Mode engine', () => {
   });
 
   it('evicts only after validation and releases the evicted function identity', async () => {
-    const state = Array.from({ length: 128 }, (_, i) => ({ key: 'k' + i, value: i }));
+    const state = Array.from({ length: 128 }, (_, i) => ({
+      key: 'k' + i,
+      kind: 'function' as const,
+      value: '() => 0'
+    }));
     const result = await executeFull(
       `
       state.set('k0',()=>1);
@@ -1203,7 +1408,7 @@ describe('restricted Code Mode engine', () => {
       try { state.set('bad', 'x'.repeat(65537)); } catch(e){ observe.text(e.code); }
       observe.text([state.keys().length,state.has('k1')]);
       for(let i=1;i<128;i++)state.get('k'+i);
-      state.set('new',0);
+      state.set('new',()=>0);
       observe.text([fn(),state.has('k0')]);
       state.set('k0',()=>2);
       observe.text(state.get('k0')());
@@ -1214,7 +1419,7 @@ describe('restricted Code Mode engine', () => {
     expect(result.stateTouches).toHaveLength(128);
   });
 
-  it('rejects an oversized LRU replacement without evicting another key to make room', async () => {
+  it('evicts multiple LRU entries for a byte-limited write and replays the same victims', async () => {
     const state = Array.from({ length: 128 }, (_, i) => ({
       key: 'k' + i,
       value: i > 0 && i <= 16 ? 'x'.repeat(65000) : ''
@@ -1224,24 +1429,25 @@ describe('restricted Code Mode engine', () => {
     );
     const result = await executeFull(
       `
-      try { state.set('xx', 'x'); } catch (e) { observe.text(e.code); }
+      try { state.xx = 'x'.repeat(65537); } catch (e) { observe.text(e.code); }
       observe.text([state.keys().length, state.keys()[0], state.has('xx')]);
-      state.set('xx', '');
-      observe.text([state.keys()[0], state.keys().at(-1)]);
+      state.xx = 'x';
+      observe.text([state.keys().length, state.keys()[0], state.keys().at(-1)]);
     `,
       { state }
     );
     expect(result.output).toEqual([
-      'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+      'MAR_AGENT_TOOL_INPUT_INVALID',
       '[128,"k0",false]',
-      '["k1","xx"]'
+      '[127,"k2","xx"]'
     ]);
-    expect(result.stateMutations).toEqual([
-      { operation: 'set', key: 'xx', value: '', evictedKey: 'k0' }
+    expect(applyCodeModeStateMutations(state, result.stateMutations)).toEqual([
+      ...state.slice(2),
+      { key: 'xx', value: 'x' }
     ]);
   });
 
-  it('charges exact UTF-8 snapshot bytes across replacement, rejection, deletion and re-insertion', async () => {
+  it('charges exact UTF-8 snapshot bytes across replacement, eviction, deletion and re-insertion', async () => {
     const entry = { key: 'α', value: '💡\n' };
     const state = Array.from({ length: 16 }, (_, i) => ({
       key: String(i),
@@ -1256,7 +1462,7 @@ describe('restricted Code Mode engine', () => {
     const result = await executeFull(
       `
       state.set('α', '💡\\n');
-      try { state.set('α', '💡\\n!'); } catch (e) { observe.text(e.code); }
+      observe.text(state.keys().length); state.set('α', '💡\\n!');
       observe.text(state.get('α'));
       state.set('α', '');
       state.set('α', '💡\\n');
@@ -1265,14 +1471,14 @@ describe('restricted Code Mode engine', () => {
     `,
       { state }
     );
-    expect(result.output).toEqual(['MAR_AGENT_TOOL_OUTPUT_LIMIT', entry.value]);
+    expect(result.output).toEqual(['18', entry.value + '!']);
     const final = applyCodeModeStateMutations(state, result.stateMutations);
     expect(Buffer.byteLength(JSON.stringify(final))).toBe(
-      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes
+      TOOL_EXECUTION_LIMITS.codeStateMaxTotalBytes - Buffer.byteLength(JSON.stringify(state[0])) - 1
     );
   });
 
-  it('buffers bounded JSON state mutations and reads copies of the current values', async () => {
+  it('checkpoints changes through native nested references', async () => {
     const result = await executeFull(
       `
         observe.text([state.has("count"), state.get("count")]);
@@ -1291,11 +1497,12 @@ describe('restricted Code Mode engine', () => {
         ]
       }
     );
-    expect(result.output).toEqual(['[true,1]', '[true,2,false]', '[true,true]']);
+    expect(result.output).toEqual(['[true,1]', '[true,2,false]', '[true,false]']);
     expect(result.stateMutations).toEqual([
       { operation: 'set', key: 'count', value: 2 },
       { operation: 'set', key: 'nested', value: { ok: true } },
-      { operation: 'delete', key: 'old' }
+      { operation: 'delete', key: 'old' },
+      { operation: 'set', key: 'nested', value: { ok: false } }
     ]);
   });
 

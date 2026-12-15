@@ -4,7 +4,7 @@ export interface CodeModeStateEntry {
   readonly key: string;
   readonly value: unknown;
   /** Only tagged entries contain guest function source. JSON values never carry this tag themselves. */
-  readonly kind?: 'function';
+  readonly kind?: 'function' | 'tree';
 }
 
 /** Only entries determine conflicts. The checkpoint ID identifies the recovery baseline. */
@@ -31,7 +31,20 @@ const limits = CODE_STATE_LIMITS;
 type StateRecord = { readonly type: string; readonly payload: unknown };
 
 export function parseCodeModeStateMutations(value: unknown): CodeModeStateMutation[] {
-  if (!Array.isArray(value) || value.length > limits.codeStateMaxMutations) throw invalidState();
+  // Long cells emit a bounded delta: remove old slots, then write final values.
+  const capacity = 2 * limits.codeStateMaxEntries;
+  if (!Array.isArray(value) || value.length > 2 * capacity) throw invalidState();
+  if (value.length > limits.codeStateMaxMutations) {
+    const removed = new Set<string>();
+    const written = new Set<string>();
+    for (const item of value) {
+      if (!isObject(item) || !validKey(item.key) || 'evictedKey' in item) throw invalidState();
+      if (item.operation === 'delete' && written.size) throw invalidState();
+      const keys = item.operation === 'set' ? written : removed;
+      if (keys.size === capacity || keys.has(item.key)) throw invalidState();
+      keys.add(item.key);
+    }
+  }
   return value.map((item) => {
     if (!isObject(item) || !validKey(item.key)) throw invalidState();
     if (
@@ -80,7 +93,7 @@ export function parseCodeModeTouches(value: unknown): string[] {
   if (value === undefined) return [];
   if (
     !Array.isArray(value) ||
-    value.length > limits.codeStateMaxEntries ||
+    value.length > 2 * limits.codeStateMaxEntries ||
     !value.every(validKey) ||
     new Set(value).size !== value.length
   )
@@ -160,6 +173,7 @@ export function applyCodeModeStateMutations(
   // Bound every intermediate state, not just the final batch. Charge each entry
   // and its separator without re-serializing the whole snapshot for every set.
   const state = new Map<string, { entry: CodeModeStateEntry; size: number }>();
+  let functions = 0;
   let bytes = 2; // []
   const put = ({ key, value, kind }: CodeModeStateEntry) => {
     const entry = cloneEntry(key, value, kind);
@@ -169,13 +183,15 @@ export function applyCodeModeStateMutations(
     if (!previous && state.size) bytes++;
     if (bytes > limits.codeStateMaxTotalBytes)
       throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
+    functions += Number(kind === 'function') - Number(previous?.entry.kind === 'function');
     state.set(key, { entry, size });
-    if (state.size > limits.codeStateMaxEntries)
+    if (Math.max(functions, state.size - functions) > limits.codeStateMaxEntries)
       throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
   };
   const remove = (key: string) => {
     const previous = state.get(key);
     if (!previous) return false;
+    if (previous.entry.kind === 'function') functions--;
     state.delete(key);
     bytes -= previous.size + (state.size ? 1 : 0);
     return true;
@@ -208,7 +224,11 @@ function validKey(value: unknown): value is string {
 }
 
 function cloneEntry(key: string, value: unknown, kind: unknown): CodeModeStateEntry {
-  if (kind !== undefined && (kind !== 'function' || typeof value !== 'string' || !value.trim()))
+  if (
+    kind !== undefined &&
+    kind !== 'tree' &&
+    (kind !== 'function' || typeof value !== 'string' || !value.trim())
+  )
     throw invalidState();
   let serialized: string | undefined;
   try {
@@ -218,7 +238,32 @@ function cloneEntry(key: string, value: unknown, kind: unknown): CodeModeStateEn
   }
   if (serialized === undefined || Buffer.byteLength(serialized) > limits.codeStateMaxValueBytes)
     throw invalidState();
-  return { key, value: JSON.parse(serialized), ...(kind === 'function' ? { kind } : {}) };
+  const copy = JSON.parse(serialized);
+  // A tree is [JSON, own-property paths to function sources]. No scanning for
+  // markers in arbitrary user data, and no source evaluation in the store.
+  if (kind === 'tree') {
+    if (!Array.isArray(copy) || copy.length !== 2 || !Array.isArray(copy[1]) || !copy[1].length)
+      throw invalidState();
+    const paths = new Set<string>();
+    for (const path of copy[1]) {
+      if (!Array.isArray(path) || !path.length) throw invalidState();
+      let node = copy[0];
+      for (const part of path) {
+        if (
+          typeof part !== 'string' ||
+          !node ||
+          typeof node !== 'object' ||
+          !Object.hasOwn(node, part)
+        )
+          throw invalidState();
+        node = node[part];
+      }
+      const id = JSON.stringify(path);
+      if (typeof node !== 'string' || !node.trim() || paths.has(id)) throw invalidState();
+      paths.add(id);
+    }
+  }
+  return { key, value: copy, ...(kind === 'function' || kind === 'tree' ? { kind } : {}) };
 }
 
 function invalidState() {
