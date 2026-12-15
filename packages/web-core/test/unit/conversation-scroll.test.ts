@@ -134,6 +134,37 @@ describe('Web session scrolling status', () => {
     }
   );
 
+  it('keeps a one-pixel upward gesture through virtual measurement and resumes at the tail', () => {
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+    readingAnchor(element);
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.stopFollowing();
+    element.scrollTop = 799;
+    state.handleScroll(vi.fn());
+    state.captureRenderAnchor('window')();
+    expect(element.scrollTop).toBe(799);
+    expect(state.following.value).toBe(false);
+    element.scrollTop = 800;
+    state.handleScroll(vi.fn());
+    expect(state.following.value).toBe(true);
+  });
+
+  it('does not restart streaming follow on a partial return toward the bottom', () => {
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.stopFollowing();
+    element.scrollTop = 780;
+    state.handleScroll(vi.fn());
+    element.scrollTop = 785;
+    state.handleScroll(vi.fn());
+    Object.assign(element, { scrollHeight: 1100 });
+    state.handleScroll(vi.fn());
+    expect(element.scrollTop).toBe(785);
+    expect(state.following.value).toBe(false);
+  });
+
   it('resumes following when the reader scrolls down to the latest message', () => {
     const element = scrollElement({ scrollHeight: 1000, scrollTop: 700, clientHeight: 200 });
     const state = createConversationScrollService();
@@ -304,6 +335,20 @@ describe('Web session scrolling status', () => {
     anchor.shiftContent(70);
     restore();
     expect(element.scrollTop).toBe(370);
+    expect(state.following.value).toBe(false);
+  });
+
+  it('excludes simultaneous tail growth from progressive history compensation', () => {
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 600, clientHeight: 200 });
+    const anchor = readingAnchor(element);
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.stopFollowing();
+    const restore = state.captureRenderAnchor();
+    anchor.shiftContent(80);
+    Object.assign(element, { scrollHeight: 1200 });
+    restore();
+    expect(element.scrollTop).toBe(680);
     expect(state.following.value).toBe(false);
   });
 

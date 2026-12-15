@@ -106,6 +106,19 @@ if (parameters.has('detail-history')) {
   );
   appendLiveRows();
 } else if (parameters.has('long-process')) {
+  const steps = Array.from({ length: 500 }, (_, i) => ({
+    id: 'step-' + i,
+    kind: 'assistant_message',
+    status: 'COMPLETED',
+    processGroup: { id: 'large', ...(i === 0 ? { isStart: true } : {}) },
+    payload: { text: 'Work step ' + i }
+  }));
+  const replies = Array.from({ length: 150 }, (_, i) => ({
+    id: 'reply-' + i,
+    kind: 'assistant_message',
+    status: 'COMPLETED',
+    payload: { text: 'After work ' + i }
+  }));
   conversation.projection.restoreWindow(
     [
       {
@@ -113,21 +126,7 @@ if (parameters.has('detail-history')) {
         sessionId: selectedSessionId.value!,
         runId: null,
         status: 'SUCCEEDED',
-        items: [
-          ...Array.from({ length: 500 }, (_, i) => ({
-            id: 'step-' + i,
-            kind: 'assistant_message',
-            status: 'COMPLETED',
-            processGroup: { id: 'large', ...(i === 0 ? { isStart: true } : {}) },
-            payload: { text: 'Work step ' + i }
-          })),
-          ...Array.from({ length: 150 }, (_, i) => ({
-            id: 'reply-' + i,
-            kind: 'assistant_message',
-            status: 'COMPLETED',
-            payload: { text: 'After work ' + i }
-          }))
-        ]
+        items: parameters.has('tail-process') ? [...replies, ...steps] : [...steps, ...replies]
       }
     ],
     null

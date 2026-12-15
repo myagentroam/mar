@@ -584,6 +584,85 @@ test('Live history keeps a bounded DOM as one segment grows from 500 to 5000 rep
   expect(Math.max(...samples.map((s) => s.nodes))).toBeLessThan(2 * samples[0]!.nodes);
 });
 
+test('Upward wheel interrupts ongoing growth of a measured virtual row', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const tail = region.getByText('Live message 499', { exact: true });
+  await expect(tail).toBeInViewport();
+  await region.hover();
+  const height = () => region.evaluate((el) => el.scrollHeight);
+  const initial = await height();
+  // Simulate wrapping text in the same mounted row, independent of network timing.
+  await tail.evaluate((el) => {
+    const growth = document.createElement('span');
+    growth.style.display = 'block';
+    el.append(growth);
+    let pixels = 0;
+    function grow() {
+      pixels += 2;
+      growth.style.height = pixels + 'px';
+      if (growth.isConnected && pixels < 2000) requestAnimationFrame(grow);
+    }
+    requestAnimationFrame(grow);
+  });
+  await expect.poll(height).toBeGreaterThan(initial + 20);
+  await expect(page.getByTestId('following')).toHaveText('true');
+  await page.mouse.wheel(0, -120);
+  await expect(page.getByTestId('following')).toHaveText('false');
+  await expect
+    .poll(() => region.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeGreaterThan(100);
+  const readingTop = await region.evaluate((el) => el.scrollTop);
+  const during = await height();
+  await expect.poll(height).toBeGreaterThan(during + 60);
+  expect(await region.evaluate((el) => el.scrollTop)).toBeCloseTo(readingTop, 0);
+  await expect(page.getByTestId('following')).toHaveText('false');
+});
+
+test('Live virtual updates leave a reader just above the tail in place', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const anchor = region.getByText('Live message 499', { exact: true });
+  await expect(anchor).toBeInViewport();
+  await region.hover();
+  const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await page.mouse.wheel(0, -20);
+  await expect.poll(gap).toBeCloseTo(20, 0);
+  await page.mouse.wheel(0, 5);
+  await expect.poll(gap).toBeCloseTo(15, 0);
+  const y = (await anchor.boundingBox())!.y;
+  for (let i = 0; i < 3; i++) {
+    const before = await gap();
+    await page.getByTestId('append-live').click();
+    await expect.poll(gap).toBeGreaterThan(before + 500);
+    await expect(page.getByTestId('following')).toHaveText('false');
+    await expect.poll(async () => (await anchor.boundingBox())?.y).toBeCloseTo(y, 0);
+  }
+});
+
+test('Opening a virtual tail process respects a small upward wheel gesture', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&tail-process&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const heading = region.locator('.process-heading');
+  await expect(heading).toBeInViewport();
+  await region.hover();
+  const bottom = await region.evaluate((el) => el.scrollTop);
+  await page.mouse.wheel(0, -16);
+  await expect.poll(() => region.evaluate((el) => el.scrollTop)).toBeCloseTo(bottom - 16, 0);
+  await expect(page.getByTestId('following')).toHaveText('false');
+  await heading.click();
+  await expect(heading).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(bottom + 2000);
+  await expect(heading).toBeInViewport();
+  await expect(page.getByTestId('following')).toHaveText('false');
+});
+
 test('A windowed process preserves disclosure across eviction and bounds expanded work', async ({
   page
 }) => {
@@ -1036,6 +1115,11 @@ test('An interrupted Jump to latest does not swallow the next manual scroll near
   await region.evaluate((el) =>
     el.scrollTo({ top: el.scrollHeight - el.clientHeight - 15, behavior: 'instant' })
   );
+  await expect
+    .poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeCloseTo(15, 0);
+  await expect(page.getByTestId('following')).toHaveText('false');
+  await region.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
   await expect(page.getByTestId('following')).toHaveText('true');
   await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
 });
