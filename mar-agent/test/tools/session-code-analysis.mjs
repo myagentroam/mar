@@ -1,8 +1,13 @@
-import { CODE_STATE_LIMITS, HISTORY_INPUT_LIMITS, readCodeSource } from './session-code-sdk.mjs';
+import {
+  recordedCodeInput,
+  CODE_STATE_LIMITS,
+  HISTORY_INPUT_LIMITS,
+  readCodeSource
+} from './session-code-sdk.mjs';
 
 // Parse the submitted source once. Never retain the body, tags or parser messages.
 export function sourceFacts(input) {
-  const source = typeof input === 'string' ? input : input?.code;
+  const source = recordedCodeInput(input)?.code;
   if (
     typeof source !== 'string' ||
     Buffer.byteLength(source) > HISTORY_INPUT_LIMITS.codeMaxInputBytes

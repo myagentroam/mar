@@ -757,6 +757,8 @@ describe('context GC planner', () => {
 
   it.each([
     ['freeform', (code: string) => code, 'code_exec'],
+    ['auto command', (code: string) => ({ command: code, permission: null }), 'code_exec'],
+    ['command', (code: string) => ({ command: code }), 'code_exec'],
     ['json', (code: string) => ({ code }), 'code_exec']
   ] as const)(
     'collects successful Code Mode %s input and output after the protection period',
@@ -817,9 +819,12 @@ describe('context GC planner', () => {
         target: expect.objectContaining({ sequence: call.sequence }),
         evidenceSequence: result.sequence
       });
+      if (_inputMode === 'auto command')
+        expect(inputReplacement.replacementArguments).toHaveProperty('permission', null);
       expect(inputReplacement?.replacementArguments).toEqual(
         contextGcCodeModeInputReplacement({
           code,
+          ...(_inputMode === 'auto command' ? { permission: null } : {}),
           inputMode: _inputMode === 'freeform' ? 'freeform' : 'json'
         })
       );

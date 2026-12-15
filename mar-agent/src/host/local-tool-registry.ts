@@ -195,7 +195,8 @@ export class LocalToolRegistry {
     return handler(
       normalizeToolInput(
         call.arguments,
-        definitions.find((tool) => tool.name === call.name)!.inputSchema
+        definitions.find((tool) => tool.name === call.name)!.inputSchema,
+        call.name
       ),
       context
     );
@@ -214,7 +215,8 @@ export class LocalToolRegistry {
     return handler(
       normalizeToolInput(
         call.arguments,
-        definitions.find((tool) => tool.name === call.name)!.inputSchema
+        definitions.find((tool) => tool.name === call.name)!.inputSchema,
+        call.name
       ),
       {
         mode: 'run',
