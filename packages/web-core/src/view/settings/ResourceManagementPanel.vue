@@ -1125,14 +1125,7 @@ onBeforeUnmount(() => {
       v-model="registrationOpen"
       :title="translate('generated.resourceSharingPage.registerNode2')"
       width="min(460px, calc(100vw - 32px))"
-      :show-close="!creatingRegistrationToken"
-      :close-on-click-modal="!creatingRegistrationToken"
-      :close-on-press-escape="!creatingRegistrationToken"
-      :before-close="
-        (done) => {
-          if (!creatingRegistrationToken) done();
-        }
-      "
+      :close-locked="creatingRegistrationToken"
       ><MarForm
         ref="registrationFormRef"
         scroll-to-error

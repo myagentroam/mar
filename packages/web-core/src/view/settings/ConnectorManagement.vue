@@ -59,9 +59,6 @@ const customChoice = ':custom';
 const installing = computed(() => draft.kind === customChoice);
 // A ZIP request publishes immediately; dismissal cannot undo a submitted upload.
 const publishing = computed(() => installing.value && saving.value);
-function requestClose(done: () => void) {
-  if (!publishing.value) done();
-}
 const duplicate = computed(
   () =>
     !editing.value &&
@@ -719,8 +716,7 @@ onBeforeUnmount(() => {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="dialog"
     v-model="dialog"
-    :before-close="requestClose"
-    :show-close="!publishing"
+    :close-locked="publishing"
     :title="
       translate(
         updatingId

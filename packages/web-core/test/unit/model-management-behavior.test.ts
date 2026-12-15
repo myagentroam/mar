@@ -19,9 +19,6 @@ vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: v
 
 const messages = commonMessages['en-US'].marAgentModels;
 const previousLocale = i18n.global.locale.value;
-vi.mock('../../src/view/settings/PromptCompletionSettings.vue?unit-render', () => ({
-  default: { render: () => null }
-}));
 const model: MarAgentModelSummary = {
   id: 'model-1',
   name: 'Fixture model',
@@ -448,7 +445,10 @@ describe('Model management component behavior', () => {
   it('opens the dedicated compact settings from the advanced management tab', async () => {
     const baseRequest = requestFixture();
     const request = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === '/api/admin/mar-agent/compact')
+      if (
+        path === '/api/admin/mar-agent/compact' ||
+        path === '/api/admin/mar-agent/prompt-completion'
+      )
         return { configuration: { enabled: true, modelId: model.id, reasoningEffort: 'high' } };
       return baseRequest(path, init);
     });
@@ -470,6 +470,10 @@ describe('Model management component behavior', () => {
         signal: expect.any(AbortSignal)
       });
       expect(button(view, messages.compactSave)).toBeDefined();
+      expect(textContent(view.root)).toContain(commonMessages['en-US'].promptCompletion.hint);
+      expect(request).toHaveBeenCalledWith('/api/admin/mar-agent/prompt-completion', {
+        signal: expect.any(AbortSignal)
+      });
     } finally {
       view.unmount();
     }

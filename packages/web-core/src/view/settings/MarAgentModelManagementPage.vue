@@ -76,8 +76,7 @@ import {
 } from '../../util/mar-agent-reasoning-effort.js';
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
 import ConnectorManagement from './ConnectorManagement.vue';
-import MarAgentCompactSettings from './MarAgentCompactSettings.vue';
-import PromptCompletionSettings from './PromptCompletionSettings.vue';
+import ModelPreferenceForm from './ModelPreferenceForm.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
 
 type ProtocolChoice = ReturnType<typeof modelProtocolChoice>;
@@ -1830,14 +1829,16 @@ onBeforeUnmount(() => {
       >
         <template v-if="activeTab === 'compact'">
           <h3>{{ translate('promptCompletion.compact') }}</h3>
-          <MarAgentCompactSettings
+          <ModelPreferenceForm
+            kind="compact"
             :request="request"
             :writable="writable"
             :preferred-organization-id="compactPreferredOrganizationId"
           />
           <MarDivider />
           <h3>{{ translate('promptCompletion.title') }}</h3>
-          <PromptCompletionSettings
+          <ModelPreferenceForm
+            kind="prompt"
             :request="request"
             :writable="writable"
             :preferred-organization-id="compactPreferredOrganizationId"

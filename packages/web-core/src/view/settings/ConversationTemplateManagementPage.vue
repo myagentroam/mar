@@ -552,10 +552,6 @@ async function submitDraft(action: 'save' | 'test'): Promise<void> {
   }
 }
 
-function requestEditClose(done: () => void): void {
-  if (!draftBusy.value) done();
-}
-
 async function publish(row: AdminConversationTemplateSummary): Promise<void> {
   if (
     !props.writable ||
@@ -935,8 +931,7 @@ onMounted(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editDialogOpen"
       v-model="editDialogOpen"
-      :before-close="requestEditClose"
-      :show-close="!draftBusy"
+      :close-locked="draftBusy"
       :title="
         editingTemplateId === undefined
           ? translate('conversationTemplates.add')

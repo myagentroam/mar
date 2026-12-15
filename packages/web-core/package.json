@@ -251,6 +251,7 @@
     "./resource-hosting": "./src/service/resource-hosting-service.ts",
     "./HostingNodeDetailsDialogs.vue": "./src/view/settings/HostingNodeDetailsDialogs.vue",
     "./hosting-management-messages": "./src/i18n/hosting-management.ts",
+    "./management-form": "./src/service/management-form-service.ts",
     "./management-page": "./src/service/management-page-service.ts",
     "./MobileDialogReturnService": "./src/service/mobile-dialog-return-service.ts",
     "./MessageBoxService": "./src/service/message-box-service.ts",

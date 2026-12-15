@@ -312,10 +312,6 @@ async function save(): Promise<void> {
   await load();
 }
 
-function requestEditorClose(done: () => void): void {
-  if (!saving.value) done();
-}
-
 async function remove(secret: Secret): Promise<void> {
   if (confirmingDelete || loading.value || props.active === false || props.writable === false)
     return;
@@ -600,10 +596,7 @@ function message(error: unknown): string {
       v-if="dialogOpen"
       ref="editorDialog"
       v-model="dialogOpen"
-      :before-close="requestEditorClose"
-      :show-close="!saving"
-      :close-on-click-modal="!saving"
-      :close-on-press-escape="!saving"
+      :close-locked="saving"
       :title="
         editing === undefined
           ? translate('generated.environmentSecretManager.addSecret2')

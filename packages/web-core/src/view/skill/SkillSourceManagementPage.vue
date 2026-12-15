@@ -16,7 +16,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { createCatalogUpdateService } from '../../service/catalog-update-service.js';
-import { createCatalogDialogService } from '../../service/catalog-dialog-service.js';
+import { createManagementFormService } from '../../service/management-form-service.js';
 import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
@@ -68,7 +68,7 @@ const upgradingSkillId = ref<string>();
 const sourceForm = ref<FormInstance>();
 const catalogForm = ref<FormInstance>();
 const editForm = ref<FormInstance>();
-const { saving, beforeClose, submit, confirm } = createCatalogDialogService(
+const { saving, submit, confirm } = createManagementFormService(
   () => props.writable,
   () => service.loading.value
 );
@@ -872,8 +872,7 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="sourceDialog"
       v-model="sourceDialog"
-      :before-close="beforeClose"
-      :show-close="!saving"
+      :close-locked="saving"
       :title="translate('generated.skillSourceManagementPage.addSkillSource2')"
       width="min(520px, calc(100vw - 32px))"
     >
@@ -934,8 +933,7 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="catalogDialog"
       v-model="catalogDialog"
-      :before-close="beforeClose"
-      :show-close="!saving"
+      :close-locked="saving"
       :title="translate('generated.skillSourceManagementPage.addToCatalog2')"
       width="min(460px, calc(100vw - 32px))"
     >
@@ -997,8 +995,7 @@ function scopeLabel(scope: string): string {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="editDialog"
       v-model="editDialog"
-      :before-close="beforeClose"
-      :show-close="!saving"
+      :close-locked="saving"
       :title="translate('generated.skillSourceManagementPage.editSkillInformation')"
       width="min(460px, calc(100vw - 32px))"
       destroy-on-close

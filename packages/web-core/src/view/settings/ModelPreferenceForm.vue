@@ -7,44 +7,49 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
 import {
   resolveMarAgentDefaultReasoningEffort,
+  type MarAgentCompactConfiguration,
   type PromptCompletionConfiguration,
   type MarAgentModelSummary
 } from '@myagentroam/protocol';
-import { createPromptCompletionSettingsService } from '../../service/prompt-completion-settings-service';
+import { createManagementFormService } from '../../service/management-form-service.js';
+import { createPromptCompletionSettingsService } from '../../service/prompt-completion-settings-service.js';
+import { createMarAgentCompactService } from '../../service/mar-agent-compact-service';
 import { translate } from '../../service/locale-preference-service';
 import { orderMarAgentReasoningEfforts } from '../../util/mar-agent-reasoning-effort.js';
 import { errorMessage } from '../../util/workbench-presentation';
+import type { ApiError } from '../../util/api-error.js';
 
+// Each preference owns its own draft and lifecycle; the two services retain their schemas.
 const props = defineProps<{
+  kind: 'compact' | 'prompt';
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   writable: boolean;
   preferredOrganizationId?: number | undefined;
 }>();
-const service = createPromptCompletionSettingsService(props.request);
+const compact = props.kind === 'compact';
+const service = compact
+  ? createMarAgentCompactService(props.request)
+  : createPromptCompletionSettingsService(props.request);
 const lifetime = new AbortController();
-// Restoring write access does not authorize a validation from the previous session.
-let writeEpoch = 0;
-watch(
-  () => props.writable,
-  () => {
-    writeEpoch += 1;
-  },
-  { flush: 'sync' }
-);
 const form = ref<FormInstance>();
-const busy = ref(false);
+const loading = ref(false);
 const ready = ref(false);
-const refreshing = ref(false);
-const saving = ref(false);
+const invalidConfiguration = shallowRef<ApiError>();
+const { saving, submit } = createManagementFormService(
+  () => props.writable,
+  () => loading.value || !ready.value
+);
+const busy = computed(() => loading.value || saving.value);
 const models = ref<MarAgentModelSummary[]>([]);
-const draft = reactive<PromptCompletionConfiguration>({
-  enabled: true,
+const emptyDraft: MarAgentCompactConfiguration | PromptCompletionConfiguration = {
+  enabled: !compact,
   modelId: null,
   reasoningEffort: null
-});
+};
+const draft = reactive({ ...emptyDraft });
 const candidates = computed(() =>
   [...models.value].sort((left, right) => {
     const preferred = (model: MarAgentModelSummary) =>
@@ -72,7 +77,13 @@ const rules: FormRules = {
       validator: (_rule, _value, done) =>
         !draft.enabled || selected.value?.enabled === true
           ? done()
-          : done(new Error(translate('promptCompletion.modelRequired'))),
+          : done(
+              new Error(
+                translate(
+                  compact ? 'marAgentModels.compactModelRequired' : 'promptCompletion.modelRequired'
+                )
+              )
+            ),
       trigger: 'change'
     }
   ],
@@ -82,7 +93,15 @@ const rules: FormRules = {
         !draft.enabled ||
         (draft.reasoningEffort !== null && efforts.value.includes(draft.reasoningEffort))
           ? done()
-          : done(new Error(translate('promptCompletion.effortRequired'))),
+          : done(
+              new Error(
+                translate(
+                  compact
+                    ? 'marAgentModels.compactEffortRequired'
+                    : 'promptCompletion.effortRequired'
+                )
+              )
+            ),
       trigger: 'change'
     }
   ]
@@ -96,45 +115,39 @@ function modelChanged() {
           selected.value.reasoningEfforts
         );
 }
-async function load(showRefresh = false) {
+async function load() {
   if (busy.value) return;
-  if (showRefresh) refreshing.value = true;
-  busy.value = true;
+  loading.value = true;
   try {
     const result = await service.load(lifetime.signal);
     if (lifetime.signal.aborted) return;
     models.value = result.models;
-    Object.assign(draft, result.configuration);
+    invalidConfiguration.value =
+      'invalidConfiguration' in result ? result.invalidConfiguration : undefined;
+    Object.assign(draft, result.configuration ?? emptyDraft);
+    form.value?.clearValidate();
     ready.value = true;
   } catch (error) {
     if (!lifetime.signal.aborted) showMessage(errorMessage(error), 'error', error);
   } finally {
-    busy.value = false;
-    if (showRefresh) refreshing.value = false;
+    loading.value = false;
   }
 }
 async function save() {
-  if (!props.writable || busy.value || !ready.value || !form.value) return;
-  const epoch = writeEpoch;
-  busy.value = true;
-  try {
-    if (
-      !(await form.value.validate().catch(() => false)) ||
-      lifetime.signal.aborted ||
-      epoch !== writeEpoch
-    )
-      return;
-    saving.value = true;
-    const configuration = await service.save({ ...draft }, lifetime.signal);
-    if (lifetime.signal.aborted) return;
-    Object.assign(draft, configuration);
-    showMessage(translate('promptCompletion.saved'), 'success');
-  } catch (error) {
-    if (!lifetime.signal.aborted) showMessage(errorMessage(error), 'error', error);
-  } finally {
-    busy.value = false;
-    saving.value = false;
-  }
+  await submit(form, undefined, async () => {
+    try {
+      const configuration = await service.save({ ...draft }, lifetime.signal);
+      if (lifetime.signal.aborted) return;
+      Object.assign(draft, configuration);
+      invalidConfiguration.value = undefined;
+      showMessage(
+        translate(compact ? 'marAgentModels.compactSaved' : 'promptCompletion.saved'),
+        'success'
+      );
+    } catch (error) {
+      if (!lifetime.signal.aborted) showMessage(errorMessage(error), 'error', error);
+    }
+  });
 }
 onMounted(() => {
   void load();
@@ -144,19 +157,32 @@ onBeforeUnmount(() => lifetime.abort());
 
 <template>
   <section v-mar-loading:page="busy && !ready" class="compact-settings">
-    <p class="compact-hint">{{ translate('promptCompletion.hint') }}</p>
+    <p class="compact-hint">
+      {{
+        invalidConfiguration
+          ? errorMessage(invalidConfiguration, translate('marAgentModels.compactReplacementHint'))
+          : translate(compact ? 'marAgentModels.compactHint' : 'promptCompletion.hint')
+      }}
+    </p>
     <MarForm
       ref="form"
+      @submit.prevent="save"
       scroll-to-error
       :model="draft"
       :rules="rules"
       label-position="top"
       :disabled="!writable || busy || !ready"
     >
-      <MarFormItem :label="translate('promptCompletion.enabled')" prop="enabled">
+      <MarFormItem
+        :label="translate(compact ? 'marAgentModels.compactEnabled' : 'promptCompletion.enabled')"
+        prop="enabled"
+      >
         <MarSwitch v-model="draft.enabled" />
       </MarFormItem>
-      <MarFormItem :label="translate('promptCompletion.model')" prop="modelId">
+      <MarFormItem
+        :label="translate(compact ? 'marAgentModels.compactModel' : 'promptCompletion.model')"
+        prop="modelId"
+      >
         <MarSelect
           v-model="draft.modelId"
           filterable
@@ -175,7 +201,10 @@ onBeforeUnmount(() => lifetime.abort());
           />
         </MarSelect>
       </MarFormItem>
-      <MarFormItem :label="translate('promptCompletion.effort')" prop="reasoningEffort">
+      <MarFormItem
+        :label="translate(compact ? 'marAgentModels.compactEffort' : 'promptCompletion.effort')"
+        prop="reasoningEffort"
+      >
         <MarSelect
           v-model="draft.reasoningEffort"
           :disabled="selected ? undefined : true"
@@ -192,11 +221,17 @@ onBeforeUnmount(() => lifetime.abort());
       </MarFormItem>
       <div class="compact-actions">
         <MarButton type="primary" :icon="marIcon('check')" :loading="saving" @click="save">{{
-          translate('promptCompletion.save')
+          translate(compact ? 'marAgentModels.compactSave' : 'promptCompletion.save')
         }}</MarButton>
-        <MarButton :icon="marIcon('refresh')" :loading="refreshing && ready" @click="load(true)">{{
-          translate('promptCompletion.refresh')
-        }}</MarButton>
+        <MarButton
+          :icon="marIcon('refresh')"
+          :loading="loading && ready"
+          :disabled="busy"
+          @click="load"
+          >{{
+            translate(compact ? 'marAgentModels.refresh' : 'promptCompletion.refresh')
+          }}</MarButton
+        >
       </div>
     </MarForm>
   </section>
@@ -211,6 +246,8 @@ onBeforeUnmount(() => lifetime.abort());
   font-size: var(--mar-font-size-body);
   line-height: 1.6;
   margin: 0 0 1rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .compact-settings :deep(.mar-ui-select) {
   width: 100%;

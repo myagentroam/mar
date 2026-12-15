@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSSRApp, h } from 'vue';
+import { createSSRApp, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import Page from '../../src/view/settings/SystemConfigurationPage.vue?unit-render';
 import { createSystemConfigurationService } from '../../src/service/system-configuration-service.js';
@@ -15,6 +15,7 @@ import {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
 describe('Public system configuration page', () => {
@@ -132,6 +133,86 @@ describe('Public system configuration page', () => {
       view.unmount();
     }
   });
+  // @test-covers packages/web-core/src/service/management-form-service.ts
+  // @test-covers packages/web-core/src/view/settings/MailTemplateManagement.vue
+  it.each(['mail-smtp', 'html-preview-origin', 'test-email'] as const)(
+    'invalidates pending %s validation when write access is lost and restored',
+    async (target) => {
+      i18n.global.locale.value = 'en-US';
+      const request = vi.fn(async (path: string, _init?: RequestInit) => {
+        if (path === '/api/mail/templates') return [{ kind: 'TEST', id: 'test', name: 'English' }];
+        if (path === '/api/mail/templates/preview')
+          return { subject: 'Test', text: 'Message', html: '' };
+        return {
+          smtpConfiguration: JSON.stringify({
+            host: 'smtp.example.com',
+            from: 'sender@example.com'
+          }),
+          htmlPreviewOrigin: 'https://preview.example.com'
+        };
+      });
+      const pending = Promise.withResolvers<boolean>();
+      const validate = vi.fn(() => pending.promise);
+      const props = reactive({ request, writable: true });
+      const view = renderComponent(Page, props, {}, { validate });
+      const buttons = (label: string) =>
+        view.findAll('MarButton').filter((node) => textContent(node).trim() === label);
+      try {
+        await flushComponent();
+        const rows = view.findAll('MarTable')[0]!.props['data'] as { key: string }[];
+        const key = target === 'test-email' ? 'mail-smtp' : target;
+        await trigger(buttons('Edit')[rows.findIndex((row) => row.key === key)]!, 'onClick');
+        if (target === 'test-email') {
+          await trigger(buttons('View email templates')[0]!, 'onClick');
+          await trigger(buttons('Send test email')[0]!, 'onClick');
+        }
+        const save = buttons(target === 'test-email' ? 'Send test' : 'Save')[0]!;
+        const first = trigger(save, 'onClick');
+        const second = trigger(save, 'onClick');
+        await flushComponent();
+        expect(validate).toHaveBeenCalledOnce();
+        props.writable = false;
+        await flushComponent();
+        props.writable = true;
+        await flushComponent();
+        pending.resolve(true);
+        await Promise.all([first, second]);
+        expect(
+          request.mock.calls.filter(
+            ([path, init]) => init?.method === 'PATCH' || path === '/api/mail/test'
+          )
+        ).toEqual([]);
+        expect(view.findAll('MarForm').at(-1)?.props.disabled).toBe(false);
+      } finally {
+        pending.resolve(false);
+        view.unmount();
+      }
+    }
+  );
+  it.each(['success', 'failure'] as const)(
+    'ignores a late settings write after leaving the page (%s)',
+    async (outcome) => {
+      i18n.global.locale.value = 'en-US';
+      const write = Promise.withResolvers<unknown>();
+      const snapshot = { smtpConfiguration: '{}', useResourceUrl: true };
+      const request = vi.fn().mockResolvedValueOnce(snapshot).mockReturnValueOnce(write.promise);
+      const view = renderComponent(Page, { request, writable: true });
+      const button = (label: string) =>
+        view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
+      await flushComponent();
+      await trigger(button('Edit'), 'onClick');
+      const submission = trigger(button('Save'), 'onClick');
+      await flushComponent();
+      view.unmount();
+      expect(request).toHaveBeenCalledTimes(2);
+      if (outcome === 'success') write.resolve(snapshot);
+      else write.reject(new Error('Late settings failure'));
+      await submission;
+      expect(feedback.success).not.toHaveBeenCalled();
+      expect(feedback.error).not.toHaveBeenCalled();
+    }
+  );
+
   it('cancels without writing and retains failed drafts before applying the authoritative saved snapshot', async () => {
     i18n.global.locale.value = 'en-US';
     const storage = {

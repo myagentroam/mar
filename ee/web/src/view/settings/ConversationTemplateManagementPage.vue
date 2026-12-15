@@ -171,10 +171,6 @@ async function changeGrant(grant?: ConversationTemplateGrant): Promise<void> {
   }
 }
 
-function requestGrantClose(done: () => void) {
-  if (!grantAction.value) done();
-}
-
 watch(
   grantDialogOpen,
   (open) => {
@@ -262,8 +258,7 @@ onBeforeUnmount(() => {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-if="grantDialogOpen && selectedTemplate"
     v-model="grantDialogOpen"
-    :before-close="requestGrantClose"
-    :show-close="!grantAction"
+    :close-locked="!!grantAction"
     :title="translate('conversationTemplates.accessDialogTitle', { name: selectedTemplate.name })"
     width="min(720px, calc(100vw - 32px))"
   >

@@ -177,6 +177,9 @@ for (const english of [false, true]) {
     page
   }) => {
     await setup(page, english);
+    await page.route('**/api/connectors/nodes/node-1/overrides', (route) =>
+      json(route, { overrides: [] })
+    );
     await page.route('**/api/resource-grants**', (route) =>
       json(route, {
         grants: [

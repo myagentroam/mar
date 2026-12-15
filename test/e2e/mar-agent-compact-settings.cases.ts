@@ -220,6 +220,7 @@ async function mockCompactEndpoint(
     requests: () => requests,
     setConfiguration: (next) => {
       configuration = next;
+      readFailure = undefined;
     }
   };
 }
@@ -315,13 +316,11 @@ for (const english of [false, true]) {
       .locator('.compact-settings')
       .nth(1);
     const save = panel.getByRole('button', { name: english ? 'Save' : '保存', exact: true });
-    const dedicatedSwitch = panel
-      .locator('.mar-ui-form-item')
-      .filter({
-        has: page.getByText(strings.compactEnabled, { exact: true })
-      })
-      .getByRole('switch');
-    await expect(dedicatedSwitch).toBeChecked();
+    const predictionSwitch = panel.getByRole('switch', {
+      name: english ? 'Enable prompt prediction' : '启用输入预测',
+      exact: true
+    });
+    await expect(predictionSwitch).toBeChecked();
     await save.click();
     await expect(panel.getByText(strings.compactModelRequired, { exact: true })).toBeVisible();
     expect(writes).toHaveLength(0);
@@ -336,7 +335,7 @@ for (const english of [false, true]) {
     });
     expect(compact.writes()).toHaveLength(0);
     await panel.getByRole('button', { name: english ? 'Refresh' : '刷新', exact: true }).click();
-    await expect(panel.getByRole('combobox').first()).toContainText('luna');
+    await expect(panel.getByRole('combobox').first()).toHaveAttribute('placeholder', 'luna');
   });
 
   test(`Work prompt prediction preference is browser-local in Appearance ${language}`, async ({
@@ -626,6 +625,11 @@ test('MAR Agent Compact settings cannot overwrite configuration on an unrelated 
     panel.getByRole('button', { name: strings.compactSave, exact: true })
   ).toBeDisabled();
   expect(mock.writes()).toEqual([]);
+  mock.setConfiguration(defaultDisabledConfiguration);
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect.poll(() => mock.reads()).toBe(2);
+  await expect(panel.getByRole('button', { name: strings.compactSave, exact: true })).toBeEnabled();
+  expect(mock.writes()).toEqual([]);
 });
 
 test('MAR Agent Compact settings stay read-only under a frozen license en-US', async ({ page }) => {
@@ -652,6 +656,13 @@ test('MAR Agent Compact settings stay read-only under a frozen license en-US', a
   ).toBeDisabled();
   expect(mock.writes()).toHaveLength(0);
   expect(mock.requests()).toBe(1);
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect.poll(() => mock.reads()).toBe(2);
+  await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
+  await expect(
+    panel.getByRole('button', { name: enStrings.compactSave, exact: true })
+  ).toBeDisabled();
+  expect(mock.writes()).toHaveLength(0);
 });
 
 test('MAR Agent Compact settings fit a 320px viewport without horizontal overflow zh-CN', async ({

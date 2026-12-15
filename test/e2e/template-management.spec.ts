@@ -239,11 +239,11 @@ test('Freezing the template page dismisses a pending revoke without removing acc
   await revoke.click();
   const confirm = page.getByRole('dialog', { name: 'Revoke', exact: true });
   await expect(confirm).toBeVisible();
-  await page.evaluate(() => window.managementPageFixture.setTemplateWritable(false));
+  await page.evaluate(() => window.managementPageFixture.setWritable(false));
   await expect(confirm).toHaveCount(0);
   await expect(revoke).toHaveCount(0);
   await expect(dialog).toContainText('Reviewers');
-  await page.evaluate(() => window.managementPageFixture.setTemplateWritable(true));
+  await page.evaluate(() => window.managementPageFixture.setWritable(true));
   await expect(revoke).toBeEnabled();
   expect(writes).toEqual([]);
 });

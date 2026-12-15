@@ -68,12 +68,12 @@ const nodes = Array.from({ length: many ? 85 : 45 }, (_, index) => ({
 }));
 const idleUpgradeEnabled = ref(true);
 const deploymentIdleEnabled = ref(false);
-const templateWritable = ref(true);
+const managementWritable = ref(true);
 
 declare global {
   interface Window {
     managementPageFixture: {
-      setTemplateWritable(value: boolean): void;
+      setWritable(value: boolean): void;
       calls(): string[];
       settle(index: number, success: boolean): Promise<void>;
       settlePath(path: string, success: boolean): Promise<void>;
@@ -82,8 +82,8 @@ declare global {
 }
 
 window.managementPageFixture = {
-  setTemplateWritable(value) {
-    templateWritable.value = value;
+  setWritable(value) {
+    managementWritable.value = value;
   },
   calls: () => pending.map((entry) => entry.path),
   async settlePath(path, success) {
@@ -314,9 +314,9 @@ const IdleNodeFixture = defineComponent({
 });
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (area === 'templates') {
+  if (area === 'templates' || area === 'mail') {
     const response = await fetch(path, init);
-    if (!response.ok) throw new Error(`Template request failed: ${response.status}`);
+    if (!response.ok) throw new Error(`Management request failed: ${response.status}`);
     return (await response.json()) as T;
   }
   const body = typeof init?.body === 'string' ? init.body : undefined;
@@ -379,7 +379,7 @@ function renderPage() {
     case 'templates':
       return h(ConversationTemplateManagementPage, {
         request,
-        writable: templateWritable.value,
+        writable: managementWritable.value,
         edition: 'ENTERPRISE',
         nodes: [
           {
@@ -399,8 +399,9 @@ function renderPage() {
       return h(OrganizationManagementPage, { request, writable: false });
     case 'secrets':
       return h(SecretManagementPage, { request, writable: true });
+    case 'mail':
     case 'idle-upgrade':
-      return h(SystemConfigurationPage, { request, writable: true });
+      return h(SystemConfigurationPage, { request, writable: managementWritable.value });
     case 'idle-node':
       return h(IdleNodeFixture);
     case 'idle-management':
