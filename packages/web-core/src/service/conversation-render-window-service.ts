@@ -43,7 +43,7 @@ export function createConversationRenderWindow(options: {
   let observer: ResizeObserver | undefined;
   let frame: number | undefined;
   let width = 0,
-    blockGap = 12,
+    blockGap = 0,
     recordGap = 4,
     estimate = 64;
   let lastRange = '';
@@ -234,7 +234,9 @@ export function createConversationRenderWindow(options: {
         observer.unobserve(element);
         dirty.delete(element);
       }
-    for (const element of next) if (!observed.has(element)) observer.observe(element);
+    // Leading space changes when older turns arrive. Observe the same box we measure.
+    for (const element of next)
+      if (!observed.has(element)) observer.observe(element, { box: 'border-box' });
     observed = next;
   }
   function disconnect() {

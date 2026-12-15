@@ -512,12 +512,18 @@ test('Window measurement keeps the reading position when a row above grows and s
   const before = await target.evaluate((e) => e.getBoundingClientRect().top);
   const above = region.locator('[data-entry-key="previous-session:live-248"]');
   // Add a whole number of CSS pixels so integer scrollTop can exactly offset it.
-  for (const expand of [true, false]) {
-    await above.evaluate(async (row, grow) => {
-      row.style.height = grow ? row.getBoundingClientRect().height + 3000 + 'px' : '';
+  for (const change of ['grow', 'shrink', 'add-spacing', 'restore-spacing']) {
+    await above.evaluate(async (row, action) => {
+      // Prepending history can change just the former first block's leading space.
+      if (action === 'add-spacing' || action === 'restore-spacing') {
+        row.parentElement!.style.paddingBlockStart = action === 'add-spacing' ? '12px' : '';
+      } else {
+        row.style.height =
+          action === 'grow' ? row.getBoundingClientRect().height + 3000 + 'px' : '';
+      }
       // Allow the resize notification, the window update and scroll feedback to run.
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
-    }, expand);
+    }, change);
     await expect(target).toBeInViewport();
     expect(await target.evaluate((e) => e.getBoundingClientRect().top)).toBeCloseTo(before, 0);
   }
@@ -1998,17 +2004,14 @@ for (const theme of ['daylight', 'dark']) {
       const duration = process.locator('.process-duration');
       await expect(duration).toHaveCSS('font-size', bodyStyle.fontSize);
       await expect(duration).toHaveCSS('color', secondaryColor);
-      const { gap, recordGap } = await process.evaluate((element) => ({
-        gap:
+      const gap = await preview.evaluate(
+        (element) =>
           element.getBoundingClientRect().top -
-          element.previousElementSibling!.getBoundingClientRect().bottom,
-        recordGap: parseFloat(getComputedStyle(element.closest('.conversation-timeline')!).rowGap)
-      }));
-      expect(gap).toBeCloseTo(2 * recordGap, 1);
-      const processGap = await process
-        .locator('.process-content')
-        .evaluate((element) => parseFloat(getComputedStyle(element).rowGap));
-      expect(recordGap).toBeGreaterThan(processGap);
+          element.closest('.conversation-turn')!.previousElementSibling!.getBoundingClientRect()
+            .bottom
+      );
+      expect(gap).toBeCloseTo(8, 1);
+      await expect(process.locator('.process-content')).toHaveCSS('row-gap', '4px');
       const previewBox = (await preview.boundingBox())!;
       const replyBox = (await reply.boundingBox())!;
       expect(previewBox.x).toBeCloseTo(replyBox.x, 1);
@@ -2060,22 +2063,53 @@ for (const theme of ['daylight', 'dark']) {
           const block = element.closest('.conversation-turn')!;
           return {
             before:
-              block.getBoundingClientRect().top -
+              element.closest('article')!.getBoundingClientRect().top -
               block.previousElementSibling!.getBoundingClientRect().bottom,
             after:
-              block.nextElementSibling!.getBoundingClientRect().top -
-              block.getBoundingClientRect().bottom
+              block
+                .nextElementSibling!.querySelector('.process-heading-row')!
+                .getBoundingClientRect().top - block.getBoundingClientRect().bottom
           };
         });
-      const expandedGaps = await replyGaps();
-      expect(expandedGaps.before).toBeCloseTo(recordGap, 1);
-      expect(expandedGaps.after).toBeCloseTo(2 * recordGap, 1);
+      // The appended reply translates briefly before settling into its reading position.
+      await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
       await expect(preview).toHaveCount(0);
-      const collapsedGaps = await replyGaps();
-      expect(collapsedGaps.before).toBeCloseTo(recordGap, 1);
-      expect(collapsedGaps.after).toBeCloseTo(2 * recordGap, 1);
+      await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
+      const spacing = await page.locator('.conversation-run-duration').evaluate((footer) => {
+        const block = footer.parentElement!;
+        const reply = block.previousElementSibling!.querySelector('article')!;
+        const question = reply.parentElement!.previousElementSibling!;
+        const bubble = question.querySelector('article')!.getBoundingClientRect();
+        const actions = reply
+          .querySelector('.conversation-message-actions')!
+          .getBoundingClientRect();
+        const body = reply.querySelector('.agent-markdown')!.getBoundingClientRect();
+        const duration = footer.getBoundingClientRect();
+        return {
+          withoutFooter:
+            bubble.top - question.previousElementSibling!.getBoundingClientRect().bottom,
+          sameTurn: reply.getBoundingClientRect().top - bubble.bottom,
+          actions: actions.top - body.bottom,
+          duration: duration.top - actions.bottom,
+          indent: duration.left - body.left,
+          next:
+            block.nextElementSibling!.querySelector('article')!.getBoundingClientRect().top -
+            duration.bottom
+        };
+      });
+      expect(spacing).toEqual({
+        withoutFooter: 12,
+        sameTurn: 8,
+        actions: 4,
+        duration: 0,
+        indent: 0,
+        next: 12
+      });
+      await page
+        .locator('.conversation-timeline')
+        .evaluate((timeline) => timeline.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.locator('.conversation-timeline').screenshot({
         path: testInfo.outputPath(`reply-spacing-${width}.png`),
         animations: 'disabled'
