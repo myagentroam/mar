@@ -3184,7 +3184,13 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
   });
 }
 
-for (const outcome of ['success', 'running', 'running-mobile', 'navigation-failure'] as const) {
+for (const outcome of [
+  'success',
+  'running',
+  'running-draft',
+  'running-mobile',
+  'navigation-failure'
+] as const) {
   test(`Rewind ${outcome} keeps the committed branch distinct from navigation`, async ({
     page
   }) => {
@@ -3307,8 +3313,27 @@ for (const outcome of ['success', 'running', 'running-mobile', 'navigation-failu
     const composer = page.getByRole('textbox', { name: '输入消息' });
     await composer.fill('Unsent source draft');
     if (outcome === 'running-mobile') await page.setViewportSize({ width: 390, height: 850 });
+    const asideInput = page.locator('.workspace-aside').getByRole('textbox', { name: '输入消息' });
+    if (outcome === 'running-draft') {
+      const row = page.locator('.conversation-sidebar [data-session-id="session-1"]');
+      await row.hover();
+      await row.locator('.session-more-button').click();
+      await page.getByRole('menuitem', { name: '在侧栏打开' }).click();
+      await expect(page.locator('.workspace-aside')).toContainText('Original user text');
+      await asideInput.fill('Keep this Aside draft');
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            writeText: async (text: string) => {
+              document.body.dataset.copied = text;
+            }
+          }
+        });
+      });
+    }
     await page
       .locator('.conversation-item.user_message', { hasText: 'Original user text' })
+      .first()
       .getByRole('button', { name: '从此消息之前创建会话分支' })
       .click();
     const confirmation = page.locator('.mar-message-box');
@@ -3320,7 +3345,19 @@ for (const outcome of ['success', 'running', 'running-mobile', 'navigation-failu
       .locator('.mar-message-box')
       .getByRole('button', { name: '创建分支', exact: true })
       .click();
-    if (outcome === 'success' || running) {
+    if (outcome === 'running-draft') {
+      await expect(page.locator('.workspace-aside')).toContainText('Branch history');
+      await expect(asideInput).toHaveValue('Keep this Aside draft');
+      await expect(page.locator('.mar-message--success')).toContainText('已保留侧栏草稿');
+      await expect(confirmation).toHaveCount(0);
+      const copy = page
+        .locator('.conversation-item.user_message', { hasText: 'Original user text' })
+        .getByRole('button', { name: /^复制.*消息$/u });
+      await copy.click();
+      await expect(page.locator('body')).toHaveAttribute('data-copied', 'Original user text');
+      await expect(asideInput).toHaveValue('Keep this Aside draft');
+      await expect(composer.first()).toHaveValue('Unsent source draft');
+    } else if (outcome === 'success' || running) {
       await expect(page.locator('.mar-message--success [data-mar-icon="success"]')).toBeVisible();
       await expect(
         page.locator('.conversation-item.user_message', { hasText: 'Branch history' })
@@ -3466,6 +3503,8 @@ for (const operation of ['rewind', 'rollback'] as const) {
         hasText: 'Source history'
       });
       await expect(message).toBeVisible();
+      const composer = page.getByRole('textbox', { name: '输入消息' });
+      if (outcome === 'watch-failure') await composer.fill('Keep target draft');
       await message
         .getByRole('button', {
           name:
@@ -3507,8 +3546,13 @@ for (const operation of ['rewind', 'rollback'] as const) {
           page.locator('.conversation-item.user_message', { hasText: 'Target history' })
         ).toBeVisible();
       }
-      const composer = page.getByRole('textbox', { name: '输入消息' });
-      await composer.fill('Keep target draft');
+      if (outcome === 'watch-failure') {
+        await expect(composer).not.toBeEditable();
+        await expect(composer).toHaveValue('Keep target draft');
+      } else {
+        await expect(composer).toBeEditable();
+        await composer.fill('Keep target draft');
+      }
       await targetRow.hover();
       const response = page.waitForResponse((response) =>
         response.url().endsWith(`/session-1/${operation}`)

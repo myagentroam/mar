@@ -22,6 +22,7 @@ import { managementDateTime } from '../../util/time-presentation.js';
 import {
   computed,
   h,
+  inject,
   onMounted,
   onBeforeUnmount,
   ref,
@@ -31,6 +32,10 @@ import {
 } from 'vue';
 import type { NodeSummary } from '../../model/node.js';
 import type { NodeUpgradeProgress } from '../../model/node-upgrade.js';
+import {
+  AuthenticationContextChangedError,
+  WORKBENCH_HTTP_KEY
+} from '../../service/workbench-http-service.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import {
   managementUrlValues,
@@ -91,6 +96,7 @@ const hosting = createResourceHostingService<Row>(props.request, () => ({
   writable: props.writable
 }));
 
+const http = inject(WORKBENCH_HTTP_KEY, undefined);
 const pushingAllUpgrades = ref(false);
 const detailsRefreshing = ref(false);
 let detailsRefreshRequest = 0;
@@ -500,6 +506,8 @@ function requestUpgrade(row: Row): Promise<unknown> {
 }
 async function pushAllUpgrades(): Promise<void> {
   if (pushingAllUpgrades.value || !props.writable) return;
+  // The panel owns confirmation and table updates. The confirming identity owns the batch.
+  const identity = http?.authenticationSignal;
   pushingAllUpgrades.value = true;
   let candidates: readonly Row[];
   try {
@@ -511,7 +519,7 @@ async function pushAllUpgrades(): Promise<void> {
     pushingAllUpgrades.value = false;
     return;
   }
-  if (lifetime.signal.aborted || !candidates.length) {
+  if (identity?.aborted || lifetime.signal.aborted || !candidates.length) {
     pushingAllUpgrades.value = false;
     return;
   }
@@ -539,19 +547,23 @@ async function pushAllUpgrades(): Promise<void> {
   try {
     if (lifetime.signal.aborted || !props.writable) return;
     for (const row of candidates) {
+      if (identity?.aborted) return;
       try {
         const result = (await requestUpgrade(row)) as { status?: string } | undefined;
         if (result?.status === 'PENDING_CONFIRMATION') unconfirmed.push(row.label);
         else succeeded++;
       } catch (error) {
+        if (error instanceof AuthenticationContextChangedError) return;
         failures.push(`${row.label}: ${errorMessage(error)}`);
       }
     }
-    if (lifetime.signal.aborted) return;
-    await load();
-    if (lifetime.signal.aborted) return;
-    if (details.value?.resourceType === 'NODE')
-      details.value = resources.value.find((item) => item.key === details.value?.key);
+    if (identity?.aborted) return;
+    if (!lifetime.signal.aborted) {
+      await load();
+      if (identity?.aborted) return;
+      if (!lifetime.signal.aborted && details.value?.resourceType === 'NODE')
+        details.value = resources.value.find((item) => item.key === details.value?.key);
+    }
     if (failures.length === 0 && unconfirmed.length === 0)
       showMessage(
         translate('generated.resourceSharingPage.pushAllUpgradesSucceeded', {
@@ -574,12 +586,12 @@ async function pushAllUpgrades(): Promise<void> {
         {
           icon: marIcon('warning'),
           type: 'warning',
-          signal: lifetime.signal,
+          ...(identity && { signal: identity }),
           customClass: 'bulk-upgrade-result',
           confirmButtonText: translate('generated.resourceSharingPage.close2')
         }
       ).catch(() => undefined);
-    if (unconfirmed.length > 0)
+    if (!identity?.aborted && unconfirmed.length > 0)
       showMessage(
         translate('generated.resourceSharingPage.pushAllUpgradesUnconfirmed', {
           value0: unconfirmed.join(', ')
@@ -819,21 +831,40 @@ async function removeResource(row: Row): Promise<void> {
         cancelButtonText: translate('generated.resourceSharingPage.cancel2')
       }
     );
-    if (lifetime.signal.aborted || !props.writable) return;
+  } catch (error) {
+    if (!lifetime.signal.aborted && error !== 'cancel')
+      showMessage(errorMessage(error), 'error', error);
+    return;
+  }
+  if (lifetime.signal.aborted || !props.writable) return;
+  try {
     await props.request(
       isNode
         ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
         : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`,
       { method: 'DELETE' }
     );
-    if (lifetime.signal.aborted) return;
-    if (details.value?.key === row.key) closeDetails();
-    await load();
-    if (!lifetime.signal.aborted) emit('changed');
   } catch (error) {
-    if (!lifetime.signal.aborted && error !== 'cancel')
-      showMessage(errorMessage(error), 'error', error);
+    showMessage(
+      translate('generated.resourceSharingPage.removalFailed', {
+        name: row.label,
+        error: errorMessage(error)
+      }),
+      'error',
+      error
+    );
+    return;
   }
+  if (lifetime.signal.aborted) {
+    showMessage(
+      translate('generated.resourceSharingPage.registrationRemoved', { name: row.label }),
+      'success'
+    );
+    return;
+  }
+  if (details.value?.key === row.key) closeDetails();
+  await load();
+  if (!lifetime.signal.aborted) emit('changed');
 }
 async function showUsage(runner: RunnerUsageName): Promise<void> {
   const row = details.value;

@@ -378,11 +378,6 @@ async function remove(provider: OAuthProvider): Promise<void> {
         cancelButtonText: translate('generated.oAuthManagementPage.cancel')
       }
     );
-    if (lifetime.signal.aborted || !props.writable) return;
-    await props.request(`/api/oauth-providers/${encodeURIComponent(provider.providerKey)}`, {
-      method: 'DELETE'
-    });
-    await load();
   } catch (error) {
     if (!lifetime.signal.aborted && error !== 'cancel')
       showMessage(
@@ -393,7 +388,30 @@ async function remove(provider: OAuthProvider): Promise<void> {
         'error',
         error
       );
+    return;
   }
+  if (lifetime.signal.aborted || !props.writable) return;
+  try {
+    await props.request(`/api/oauth-providers/${encodeURIComponent(provider.providerKey)}`, {
+      method: 'DELETE'
+    });
+  } catch (error) {
+    showMessage(
+      translate('oauthRemoval.failed', {
+        name: provider.name,
+        error: oauthErrorMessage(
+          error,
+          translate('generated.oAuthManagementPage.unableToDeleteOAuthProvider')
+        )
+      }),
+      'error',
+      error
+    );
+    return;
+  }
+  if (lifetime.signal.aborted)
+    showMessage(translate('oauthRemoval.removed', { name: provider.name }), 'success');
+  else await load();
 }
 onMounted(() => {
   void load();

@@ -22,6 +22,16 @@ import { generatedEnUS } from './messages.generated.en-US.js';
 import { oauthErrorsEnUS } from './oauth-errors.en-US.js';
 
 export const enUS = {
+  oauthRemoval: {
+    removed: 'Deleted OAuth provider “{name}”.',
+    failed: 'OAuth provider “{name}”: {error}'
+  },
+  resourceGrants: {
+    created: 'Granted {target} access to {resource}.',
+    revoked: 'Revoked access to {resource} for {target}.',
+    createFailed: 'Could not grant access to {resource} for {target}: {error}',
+    revokeFailed: 'Could not revoke access to {resource} for {target}: {error}'
+  },
   goal: composerEnUS.goal,
   generated: generatedEnUS,
   oauthErrors: oauthErrorsEnUS,

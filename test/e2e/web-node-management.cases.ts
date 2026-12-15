@@ -804,9 +804,15 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   );
   const pushed: string[] = [];
   let failNodeB = true;
-  await page.route(/\/api\/nodes\/[^/]+\/upgrade$/, (route) => {
+  const detached = Promise.withResolvers<void>();
+  let leaving = false;
+  await page.route(/\/api\/nodes\/[^/]+\/upgrade$/, async (route) => {
     const id = route.request().url().split('/').at(-2)!;
     pushed.push(id);
+    if (leaving) {
+      await detached.promise;
+      if (id === 'node-a') return json(route, { status: 'PENDING_CONFIRMATION' });
+    }
     if (id === 'node-b' && failNodeB)
       return route.fulfill({
         status: 409,
@@ -860,6 +866,28 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   await expect(confirmation).toContainText('1 台可升级节点');
   await confirmation.getByRole('button', { name: '取消' }).click();
   expect(pushed).toHaveLength(6);
+  leaving = true;
+  pendingNodeA = false;
+  failNodeB = true;
+  await panel.getByRole('button', { name: '推送全部' }).click();
+  try {
+    await confirmation.getByRole('button', { name: '推送全部' }).click();
+    await expect.poll(() => pushed.slice(6)).toEqual(['node-a']);
+    await page.getByRole('button', { name: '工作区管理', exact: true }).click();
+    await expect(panel.getByRole('button', { name: '推送全部' })).toHaveCount(0);
+  } finally {
+    detached.resolve();
+  }
+  await expect(report).toHaveCount(1);
+  await expect(report).toContainText('已推送 0 台，失败 1 台：可升级乙');
+  await expect(report).toContainText('NODE_OFFLINE');
+  await report.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(
+    page
+      .locator('.mar-message--warning')
+      .filter({ hasText: '请求结果待确认，请勿立即重试：可升级甲' })
+  ).toHaveCount(1);
+  expect(pushed.slice(6)).toEqual(['node-a', 'node-b']);
 });
 
 async function mockManagementLicense(page: Page): Promise<void> {

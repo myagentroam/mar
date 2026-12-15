@@ -14,7 +14,11 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+  QUICK_PROMPT_WRITES,
+  createQuickPromptWrites
+} from '../../service/quick-prompt-service.js';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { QuickPrompt } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -29,6 +33,8 @@ const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly refresh: () => Promise<void>;
 }>();
+const writes =
+  inject(QUICK_PROMPT_WRITES, undefined) ?? createQuickPromptWrites(props.request, () => {});
 const form = ref<FormInstance>();
 const editing = ref<QuickPrompt>();
 const dialogOpen = ref(false);
@@ -83,6 +89,7 @@ function openCreate(): void {
   dialogOpen.value = true;
 }
 function openEdit(prompt: QuickPrompt): void {
+  if (writes.pending.has(prompt.id)) return;
   editorGeneration.value += 1;
   saving.value = false;
   editing.value = prompt;
@@ -102,14 +109,7 @@ async function save(): Promise<void> {
   if (!valid || generation !== editorGeneration.value || saving.value) return;
   saving.value = true;
   try {
-    const body = JSON.stringify(draft.value);
-    if (editing.value === undefined)
-      await props.request('/api/quick-prompts', { method: 'POST', body });
-    else
-      await props.request(`/api/quick-prompts/${encodeURIComponent(editing.value.id)}`, {
-        method: 'PATCH',
-        body
-      });
+    await writes.save(editing.value?.id, draft.value);
     if (generation !== editorGeneration.value) return;
     await props.refresh();
     if (generation !== editorGeneration.value) return;
@@ -205,7 +205,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
           <MarButton
             :icon="marIcon('edit')"
             link
-            :disabled="loading || busy"
+            :disabled="loading || busy || writes.pending.has(prompt.id)"
             @click="openEdit(prompt)"
             >{{ translate('quickPrompts.edit') }}</MarButton
           >
@@ -213,7 +213,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
             :icon="marIcon('delete')"
             link
             type="danger"
-            :disabled="loading || busy"
+            :disabled="loading || busy || writes.pending.has(prompt.id)"
             :loading="removingId === prompt.id"
             @click="remove(prompt)"
             >{{ translate('quickPrompts.remove') }}</MarButton
@@ -237,6 +237,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
         <MarFormItem :label="translate('quickPrompts.phrase')" prop="phrase">
           <MarInput
             v-model="draft.phrase"
+            :disabled="saving"
             maxlength="80"
             :placeholder="translate('quickPrompts.phraseHint')"
           >
@@ -246,6 +247,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
         <MarFormItem :label="translate('quickPrompts.prompt')" prop="prompt">
           <MarInput
             v-model="draft.prompt"
+            :disabled="saving"
             maxlength="10000"
             :rows="7"
             resize="vertical"

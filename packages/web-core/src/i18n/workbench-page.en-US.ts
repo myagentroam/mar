@@ -95,6 +95,8 @@ export const workbenchPageEnUS = {
       createSessionBranch: 'Create session branch',
       createBranch: 'Create branch',
       cancel: 'Cancel',
+      branchDraftPreserved:
+        'Branch created. Your side pane draft was kept. You can copy the message from the original session.',
       sessionBranchCreated: 'Session branch created.',
       sessionBranchCreatedButLoadFailed:
         'The session branch was created, but could not be opened: {value0}',

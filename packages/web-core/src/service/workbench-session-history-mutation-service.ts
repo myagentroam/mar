@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { computed, shallowRef } from 'vue';
 import type { ConversationItem, ConversationTurn, Session } from '../model/workbench.js';
 import {
   conversationRewindBoundary,
@@ -8,9 +8,11 @@ import { conversationItemText } from '../util/conversation-presentation.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import type { createWorkbenchSessionSelectionService } from './workbench-session-selection-service.js';
 
+export type BranchAsideResult = 'APPLIED' | 'STALE' | 'DRAFT_PRESERVED';
+
 export type SessionHistoryMutationResult =
   | { readonly status: 'SKIPPED' }
-  | { readonly status: 'APPLIED' | 'STALE'; readonly session: Session }
+  | { readonly status: BranchAsideResult; readonly session: Session }
   | {
       readonly status: 'FAILED';
       readonly phase: 'REQUEST' | 'APPLY';
@@ -35,12 +37,23 @@ export function createWorkbenchSessionHistoryMutationService(options: {
   };
   readonly replaceSession: (previousId: string, session: Session) => void;
   readonly openBranchAside?:
-    ((session: Session, text: string) => Promise<boolean> | undefined) | undefined;
+    ((session: Session, text: string) => Promise<BranchAsideResult> | undefined) | undefined;
   readonly openSession: ReturnType<typeof createWorkbenchSessionSelectionService>['openSession'];
   readonly invalidateDetail: (nodeId: string, session: Session) => void;
   readonly clearHistory: (sessionId: string) => void;
 }) {
-  const pending = ref(false);
+  // Keep the source locked through the POST and the destination through branch navigation.
+  // A user-selected replacement has its own submission gate and must stay editable.
+  const owner = shallowRef<ReturnType<typeof options.current>>();
+  const pending = computed(() => {
+    const selected = options.current();
+    return (
+      owner.value !== undefined &&
+      selected?.nodeId === owner.value.nodeId &&
+      selected.session.workspaceId === owner.value.session.workspaceId &&
+      selected.session.id === owner.value.session.id
+    );
+  });
 
   function isCurrent(nodeId: string, session: Session, revision: number): boolean {
     const selected = options.current();
@@ -58,7 +71,12 @@ export function createWorkbenchSessionHistoryMutationService(options: {
   ): Promise<SessionHistoryMutationResult> {
     const source = options.current();
     const boundary = conversationRewindBoundary(turn, item);
-    if (source === undefined || pending.value || !options.canRewind() || boundary === undefined)
+    if (
+      source === undefined ||
+      owner.value !== undefined ||
+      !options.canRewind() ||
+      boundary === undefined
+    )
       return { status: 'SKIPPED' };
     let revision = options.currentRevision();
     const before = item.kind === 'user_message';
@@ -79,7 +97,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     const previousDraft = options.draft.read();
     const restoredText = before ? conversationItemText(item.kind, item.payload) : '';
     let session: Session | undefined;
-    pending.value = true;
+    owner.value = source;
     try {
       const response = await options.request<{ session: Session }>(
         '/api/agent-sessions/' + options.sessionPathId(source.session.id) + '/rewind',
@@ -92,7 +110,8 @@ export function createWorkbenchSessionHistoryMutationService(options: {
         source.session.activity === 'RUNNING'
           ? options.openBranchAside?.(session, restoredText)
           : undefined;
-      if (aside) return { status: (await aside) ? 'APPLIED' : 'STALE', session };
+      if (aside) return { status: await aside, session };
+      owner.value = { nodeId: source.nodeId, session };
       const opening = options.openSession(session.id);
       revision = options.currentRevision();
       await opening;
@@ -102,6 +121,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     } catch (error) {
       if (session !== undefined && isCurrent(source.nodeId, session, revision)) {
         try {
+          owner.value = source;
           const opening = options.openSession(source.session.id, { skipSaveCurrent: true });
           revision = options.currentRevision();
           await opening;
@@ -118,7 +138,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
         ...(session === undefined ? {} : { session })
       };
     } finally {
-      pending.value = false;
+      owner.value = undefined;
       release();
     }
   }
@@ -131,7 +151,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     const boundary = conversationRollbackBoundary(turn);
     if (
       source === undefined ||
-      pending.value ||
+      owner.value !== undefined ||
       !options.canRollback() ||
       boundary === undefined ||
       item.kind !== 'user_message' ||
@@ -155,7 +175,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     const release = options.beginSubmission('session:' + source.session.id);
     if (release === undefined) return { status: 'SKIPPED' };
     let session: Session | undefined;
-    pending.value = true;
+    owner.value = source;
     try {
       const response = await options.request<{ session: Session }>(
         '/api/agent-sessions/' + options.sessionPathId(source.session.id) + '/rollback',
@@ -184,7 +204,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
         ...(session === undefined ? {} : { session })
       };
     } finally {
-      pending.value = false;
+      owner.value = undefined;
       release();
     }
   }

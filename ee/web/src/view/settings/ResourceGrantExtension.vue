@@ -41,6 +41,7 @@ interface Grant {
 const selected = ref<EnterpriseResourceRow>();
 // Reopening even the same row starts a new draft. Only its own requests may update it.
 let opening: AbortController | undefined;
+let readSequence = 0;
 const loading = ref(false);
 const creating = ref(false);
 const revoking = ref<string>();
@@ -100,6 +101,9 @@ async function openShare(row: EnterpriseResourceRow): Promise<void> {
   await refreshGrants(row, opening.signal);
 }
 async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
+  // A completed write can supersede the initial read of a reopened dialog.
+  const sequence = ++readSequence;
+  const current = () => !signal.aborted && sequence === readSequence;
   loading.value = true;
   const query = new URLSearchParams({ resourceType: row.resourceType, nodeId: row.nodeId });
   if (row.workspaceId) query.set('workspaceId', row.workspaceId);
@@ -108,9 +112,9 @@ async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
       `/api/resource-grants?${query}`,
       { signal }
     );
-    if (!signal.aborted) grants.value = result.grants;
+    if (current()) grants.value = result.grants;
   } catch (error) {
-    if (signal.aborted) return;
+    if (!current()) return;
     closeShare();
     showMessage(
       error instanceof Error
@@ -120,8 +124,56 @@ async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
       error
     );
   } finally {
-    if (!signal.aborted) loading.value = false;
+    if (current()) loading.value = false;
   }
+}
+// The submitted target outlives the form. Only the current opening owns its draft.
+async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>, grantId?: string) {
+  const label =
+    target.targetType === 'USER'
+      ? (props.users.find((user) => user.id === target.targetUserId)?.username ??
+        String(target.targetUserId))
+      : path(target.targetOrganizationId!);
+  const context = { resource: row.label, target: label };
+  try {
+    if (grantId !== undefined)
+      await props.request(`/api/resource-grants/${encodeURIComponent(grantId)}`, {
+        method: 'DELETE'
+      });
+    else
+      await props.request('/api/resource-grants', {
+        method: 'POST',
+        body: JSON.stringify({
+          resourceType: row.resourceType,
+          nodeId: row.nodeId,
+          workspaceId: row.workspaceId ?? undefined,
+          ...target
+        })
+      });
+  } catch (error) {
+    showMessage(
+      translate(
+        grantId === undefined ? 'resourceGrants.createFailed' : 'resourceGrants.revokeFailed',
+        { ...context, error: errorMessage(error) }
+      ),
+      'error',
+      error
+    );
+    return;
+  }
+  showMessage(
+    translate(grantId === undefined ? 'resourceGrants.created' : 'resourceGrants.revoked', context),
+    'success'
+  );
+  const current = selected.value;
+  if (
+    opening &&
+    current &&
+    current.resourceType === row.resourceType &&
+    current.nodeId === row.nodeId &&
+    current.workspaceId === row.workspaceId
+  )
+    await refreshGrants(current, opening.signal);
 }
 async function createGrant(): Promise<void> {
   const row = selected.value;
@@ -135,30 +187,15 @@ async function createGrant(): Promise<void> {
       !props.writable
     )
       return;
-    const body = {
-      resourceType: row.resourceType,
-      nodeId: row.nodeId,
-      workspaceId: row.workspaceId ?? undefined,
-      targetType: targetType.value,
-      targetUserId: targetType.value === 'USER' ? targetUserId.value : undefined,
-      targetOrganizationId:
-        targetType.value === 'ORGANIZATION' ? targetOrganizationId.value : undefined
-    };
-    await props.request('/api/resource-grants', { method: 'POST', body: JSON.stringify(body) });
-  } catch (error) {
-    if (signal.aborted) return;
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.resourceSharingPage.unableToCreateGrant'),
-      'error',
-      error
+    await writeGrant(
+      row,
+      targetType.value === 'USER'
+        ? { targetType: 'USER', targetUserId: targetUserId.value! }
+        : { targetType: 'ORGANIZATION', targetOrganizationId: targetOrganizationId.value! }
     );
-    return;
   } finally {
     if (!signal.aborted) creating.value = false;
   }
-  if (!signal.aborted) await refreshGrants(row, signal);
 }
 async function removeGrant(grant: Grant): Promise<void> {
   const row = selected.value;
@@ -183,16 +220,10 @@ async function removeGrant(grant: Grant): Promise<void> {
   if (signal.aborted || !props.writable || busy.value || !grants.value.includes(grant)) return;
   revoking.value = grant.id;
   try {
-    await props.request(`/api/resource-grants/${encodeURIComponent(grant.id)}`, {
-      method: 'DELETE'
-    });
-  } catch (error) {
-    if (!signal.aborted) showMessage(errorMessage(error), 'error', error);
-    return;
+    await writeGrant(row, grant, grant.id);
   } finally {
     if (!signal.aborted) revoking.value = undefined;
   }
-  if (!signal.aborted) await refreshGrants(row, signal);
 }
 defineExpose({ open: openShare });
 </script>

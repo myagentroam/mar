@@ -22,6 +22,16 @@ import { generatedZhCN } from './messages.generated.zh-CN.js';
 import { oauthErrorsZhCN } from './oauth-errors.zh-CN.js';
 
 export const zhCN = {
+  oauthRemoval: {
+    removed: '已删除 OAuth 来源「{name}」。',
+    failed: 'OAuth 来源「{name}」：{error}'
+  },
+  resourceGrants: {
+    created: '已将「{resource}」授权给「{target}」。',
+    revoked: '已撤销「{target}」对「{resource}」的授权。',
+    createFailed: '将「{resource}」授权给「{target}」失败：{error}',
+    revokeFailed: '撤销「{target}」对「{resource}」的授权失败：{error}'
+  },
   goal: composerZhCN.goal,
   generated: generatedZhCN,
   oauthErrors: oauthErrorsZhCN,

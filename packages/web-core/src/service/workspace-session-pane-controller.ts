@@ -40,6 +40,7 @@ import { isCompletedContextCompaction } from '../util/conversation-compaction.js
 import { createWorkbenchComposerController } from './workbench-composer-controller.js';
 import { createComposerAttachmentInputService } from './composer-attachment-input-service.js';
 import { createConversationImageService } from './conversation-image-service.js';
+import type { BranchAsideResult } from './workbench-session-history-mutation-service.js';
 import { copyConversationMessage } from './workbench-conversation-copy-service.js';
 import { createWorkbenchEventProjectionService } from './workbench-event-projection-service.js';
 import {
@@ -87,7 +88,6 @@ type ComposerSendHistory = ReturnType<
 type PresentationOptions = Parameters<PaneState['createPresentation']>[0];
 type QueueOptions = Parameters<PaneState['createQueueActions']>[0];
 type WatchOptions = Parameters<PaneState['createWatch']>[0];
-type CommandOptions = Parameters<typeof createWorkbenchRunnerCommandService>[0];
 type MessageOptions = Parameters<PaneState['createMessaging']>[0];
 type MessageReceiptOptions = Parameters<typeof createWorkbenchMessageReceiptProjection>[0];
 type HistoryOptions = Parameters<PaneState['createHistoryMutation']>[0];
@@ -308,7 +308,6 @@ export function createWorkspaceSessionPaneController(
   const configurationPending = ref(false);
   const secondaryDraftOpen = ref(false);
   const secondaryProvisionalSession = ref<string>();
-  let opening: ReturnType<typeof createWorkspaceSessionPaneOpening> | undefined;
   // Only a cold pane or a real transaction blocks operations; cached Watch catch-up never does.
   const paneLoading = computed(
     () =>
@@ -662,8 +661,15 @@ export function createWorkspaceSessionPaneController(
   );
   async function rewindConversation(turn: ConversationTurn, item: ConversationItem): Promise<void> {
     const result = await history.rewind(turn, item);
-    if (result.status === 'APPLIED')
-      showMessage(translate('generated.workbenchPageController.sessionBranchCreated'), 'success');
+    if (result.status === 'APPLIED' || result.status === 'DRAFT_PRESERVED')
+      showMessage(
+        translate(
+          result.status === 'APPLIED'
+            ? 'generated.workbenchPageController.sessionBranchCreated'
+            : 'generated.workbenchPageController.branchDraftPreserved'
+        ),
+        'success'
+      );
     else if (result.status === 'FAILED')
       showMessage(
         translate(
@@ -870,7 +876,7 @@ export function createWorkspaceSessionPaneController(
       ports
     });
   }
-  opening = options.opening === undefined ? undefined : createOpening(options.opening);
+  const opening = options.opening === undefined ? undefined : createOpening(options.opening);
   function createSecondary(ports: SecondaryPanePorts) {
     const save = () =>
       state.saveCachedSession(
@@ -928,13 +934,13 @@ export function createWorkspaceSessionPaneController(
       scrollLatest: (isCurrent) => state.scroll.scrollToLatestAfterLayout(isCurrent),
       markRead: ports.markRead
     });
-    async function fillBranchDraft(sessionId: string, text: string): Promise<boolean> {
+    async function fillBranchDraft(sessionId: string, text: string): Promise<BranchAsideResult> {
       // Wait for the ordinary Aside Watch; a later selection owns its own draft and focus.
       await nextTick();
       const opened = await lifecycle.completeOpening();
       const target = ports.target.value;
       if (target?.kind !== 'session' || target.sessionId !== sessionId || !ports.visible.value)
-        return false;
+        return 'STALE';
       if (opened?.id !== sessionId)
         throw (
           state.conversation.initialFailureCause.value ??
@@ -943,11 +949,11 @@ export function createWorkspaceSessionPaneController(
             'The initial session snapshot has not been applied.'
           )
         );
-      if (!state.draft.input.value) {
-        state.draft.input.value = text;
-        options.history.onDraftFilled(text);
-      }
-      return true;
+      // Aside drafts belong to the workspace, not the newly created branch.
+      if (state.draft.input.value) return text ? 'DRAFT_PRESERVED' : 'APPLIED';
+      state.draft.input.value = text;
+      options.history.onDraftFilled(text);
+      return 'APPLIED';
     }
     return { ...lifecycle, save, fillBranchDraft };
   }

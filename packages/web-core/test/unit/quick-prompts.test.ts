@@ -39,6 +39,50 @@ describe('Public Account Quick Tip Read', () => {
     }
   );
 
+  it('publishes a committed write before reopening and rejects an older snapshot', async () => {
+    const stale = Promise.withResolvers<unknown>();
+    const write = Promise.withResolvers<unknown>();
+    const latest = Promise.withResolvers<unknown>();
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(write.promise)
+      .mockReturnValueOnce(latest.promise);
+    const service = createQuickPromptService({ request });
+    const read = service.refresh();
+    const record = { id: 'a', phrase: 'review', prompt: 'New body', updatedAt: 2 };
+    const saving = service.writes.save(record.id, { phrase: record.phrase, prompt: record.prompt });
+    expect(service.writes.pending.has('a')).toBe(true);
+    write.resolve({ prompt: record });
+    await saving;
+    expect(service.writes.pending.has('a')).toBe(false);
+    stale.resolve({ prompts: [{ ...record, prompt: 'Stale' }] });
+    await read;
+    expect(service.prompts.value).toEqual([record]);
+    latest.resolve({ prompts: [record] });
+    await service.refresh();
+    expect(service.prompts.value).toEqual([record]);
+    expect(service.loading.value).toBe(false);
+  });
+
+  it('does not publish an earlier account write or unlock a newer edit after clear', async () => {
+    const old = Promise.withResolvers<unknown>();
+    const current = Promise.withResolvers<unknown>();
+    const request = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    const service = createQuickPromptService({ request });
+    const draft = { phrase: 'review', prompt: 'first' };
+    const saving = service.writes.save('id', draft);
+    service.clear();
+    const next = service.writes.save('id', { ...draft, prompt: 'second' });
+    old.resolve({ prompt: { id: 'id', ...draft, updatedAt: 1 } });
+    await saving;
+    expect(service.prompts.value).toEqual([]);
+    expect(service.writes.pending.has('id')).toBe(true);
+    current.resolve({ prompt: { id: 'id', phrase: 'review', prompt: 'second', updatedAt: 2 } });
+    await next;
+    expect(service.prompts.value[0]?.prompt).toBe('second');
+  });
+
   it('Coalesce concurrent refreshes, keep the old list after failure, and allow a later retry', async () => {
     let reject!: (error: Error) => void;
     const request = vi.fn().mockImplementationOnce(

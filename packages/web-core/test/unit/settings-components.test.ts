@@ -225,7 +225,7 @@ describe('Shared personal settings components', () => {
       expect(html).toContain('#review');
       expect(html).toContain('Review this change');
       expect(html).not.toContain(commonMessages[locale].quickPrompts.empty);
-      expect(html.match(/<button\b[^>]*\bdisabled/gu)).toHaveLength(3);
+      expect(html.match(/<button\b[^>]*\bdisabled/gu)).toHaveLength(4);
     }
   );
 

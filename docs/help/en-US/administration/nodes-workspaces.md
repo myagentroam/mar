@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # Manage Nodes and Workspaces
@@ -20,6 +20,8 @@ Use **Admin → Nodes** to register hosts, review their status, and manage upgra
 
 Admin lists show 20 entries per page. Filtering and sorting cover all resources you manage. The **Work** tree is not limited to that page; its filter only searches loaded names, groups, and paths.
 
+If you manage an organization resource, select **Grant** beside its Node or Workspace to grant or revoke access. Closing the dialog doesn’t cancel a submitted change. Check the resource and recipient in the result message. If the list fails to load or the result is unclear, reopen the same resource’s grant list to verify access before trying again.
+
 ## Organize Workspaces
 
 - Choose **More → Move to Group** beside a Workspace. Choose or type a group name, or leave it blank to remove the grouping. On desktop, drag the Workspace to a group heading to join it or to its Node or an ungrouped Workspace to leave the group. You can't move it to another Node this way.
@@ -29,7 +31,7 @@ Admin lists show 20 entries per page. Filtering and sorting cover all resources 
 
 **Upgrades restart the Node and disconnect terminals.** Save work first. Configure the Node's startup service and Supervisor on the host; the console doesn't install them or elevate privileges. See [upgrade requirements and recovery](../deployment/upgrade.md).
 
-- **Manual:** Check the target version in Node details and confirm **Push upgrade**. **Push all** targets every eligible online Node in your management scope, not just the current filter or page. Review any failures individually. You can cancel while waiting for active tasks to finish, but not once the restart begins.
+- **Manual:** Check the target version in Node details and confirm **Push upgrade**. **Push all** targets every eligible online Node in your management scope, not just the current filter or page. Switching Admin sections after confirmation doesn’t cancel the batch. Signing out or switching accounts stops further requests but doesn’t recall those already sent. Review failures individually. If a result is unconfirmed, check Node details before trying again. You can cancel while waiting for active tasks to finish, but not once the restart begins.
 - **Automatic:** A system administrator enables **Idle auto-upgrade** in **Admin → System Configuration** (off by default). The corresponding setting in the Node's **Overview** must also be on (the default). Eligible personal Nodes are included. Set exceptions before enabling it across the deployment.
 - **Timing:** The Server checks when a Node connects and every 15 minutes thereafter. Busy Nodes wait until a later check. Turning off either switch doesn't recall a request already sent. While the Enterprise license is frozen, the setting is read-only and new automatic upgrades won't start.
 - **Verify:** Check **Overview** for pending requests. After reconnection, confirm the version. Node managers can review **Upgrade History** even offline. Older Supervisors may not report live progress or a complete history, so check the version before trying again.

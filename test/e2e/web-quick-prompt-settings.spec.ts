@@ -213,6 +213,51 @@ test('Quick prompt deletion blocks stale refresh and other writes until the list
   await expect(refresh).toBeEnabled();
 });
 
+test('Quick prompt saves freeze both fields and keep the committed body after closing', async ({
+  page
+}) => {
+  await prepare(page);
+  const pending = gate();
+  const started = gate();
+  const prompt = { id: 'first', phrase: 'first', prompt: 'A', updatedAt: 1 };
+  const writes: unknown[] = [];
+  await page.route('**/api/quick-prompts**', async (route) => {
+    if (route.request().method() === 'GET') return json(route, { prompts: [prompt] });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    started.release();
+    await pending.promise;
+    Object.assign(prompt, body);
+    return json(route, { prompt });
+  });
+  await openSettings(page);
+  const dialog = await edit(page, 'first');
+  const phrase = dialog.getByRole('textbox', { name: /Phrase$/ });
+  const body = dialog.getByRole('textbox', { name: /Prompt$/ });
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  try {
+    await body.fill('New body B');
+    await save.click();
+    await started.promise;
+    await expect(phrase).toBeDisabled();
+    await expect(body).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('.prompt-item').getByRole('button', { name: 'Edit' })).toBeDisabled();
+  } finally {
+    pending.release();
+  }
+  await expect(page.locator('.prompt-item')).toContainText('New body B');
+  await edit(page, 'first');
+  await expect(body).toHaveValue('New body B');
+  await phrase.fill('renamed');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([
+    { phrase: 'first', prompt: 'New body B' },
+    { phrase: 'renamed', prompt: 'New body B' }
+  ]);
+});
+
 test('Quick prompt settings invalidate an in-flight save on close without reopening', async ({
   page
 }) => {
@@ -303,7 +348,14 @@ for (const outcome of ['success', 'failure'] as const) {
           currentStarted.release();
           await current.promise;
         }
-        return json(route, { prompt: prompts[1] });
+        return json(route, {
+          prompt: prompts.find((row) =>
+            route
+              .request()
+              .url()
+              .endsWith('/' + row.id)
+          )
+        });
       });
       try {
         await openSettings(page);

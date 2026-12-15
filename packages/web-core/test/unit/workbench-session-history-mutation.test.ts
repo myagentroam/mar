@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWorkbenchSessionHistoryMutationService } from '../../src/service/workbench-session-history-mutation-service.js';
 import { createWorkbenchSubmissionService } from '../../src/service/workbench-submission-service.js';
@@ -29,14 +30,14 @@ function deferred<T>() {
 }
 
 function fixture() {
-  let selected = { nodeId: 'node', session: source };
+  const selected = shallowRef({ nodeId: 'node', session: source });
   let draft = 'Unsent source draft';
   let enabled = true;
   const submission = createWorkbenchSubmissionService();
   const confirm = vi.fn(async () => true);
   const request = vi.fn(async (_path: string, _init?: RequestInit) => ({ session: branch }));
   const open = vi.fn(async (id: string) => {
-    selected = { ...selected, session: id === branch.id ? branch : source };
+    selected.value = { ...selected.value, session: id === branch.id ? branch : source };
   });
   const replace = vi.fn();
   const invalidate = vi.fn();
@@ -45,7 +46,7 @@ function fixture() {
     draft = text;
   });
   const service = createWorkbenchSessionHistoryMutationService({
-    current: () => selected,
+    current: () => selected.value,
     currentRevision: () => 0,
     canRewind: () => enabled,
     canRollback: () => enabled,
@@ -77,12 +78,12 @@ function fixture() {
     clear,
     fill,
     select: (session: Session, nodeId = 'node') => {
-      selected = { nodeId, session };
+      selected.value = { nodeId, session };
     },
     disable: () => {
       enabled = false;
     },
-    selected: () => selected,
+    selected: () => selected.value,
     draft: () => draft
   };
 }
@@ -184,7 +185,10 @@ describe('Session history mutations', () => {
       f.request.mockReturnValueOnce(post.promise);
       const result = f.service[operation](turn, user);
       await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
+      expect(f.service.pending.value).toBe(true);
       f.select({ ...source, id: 'other' });
+      expect(f.service.pending.value).toBe(false);
+      expect(f.submission.pending.value).toBe(true);
       post.resolve({ session: operation === 'rewind' ? branch : source });
       await expect(result).resolves.toMatchObject({ status: 'STALE' });
       expect(f.open).not.toHaveBeenCalled();

@@ -1,7 +1,7 @@
 import type { MessageSubmissionSource } from '../../src/service/workbench-session-message-service.js';
 import type { SessionHistoryWindow } from '@myagentroam/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, nextTick, ref } from 'vue';
+import { computed, defineComponent, h, nextTick, ref, type Ref } from 'vue';
 import { createWorkbenchPageController } from '../../src/service/workbench-page-controller.js';
 import * as directCoordinator from '../../src/service/workbench-direct-transport-coordinator.js';
 import * as snapshotRefresh from '../../src/service/session-snapshot-refresh-service.js';
@@ -107,9 +107,7 @@ const captured = vi.hoisted(() => ({
         intent: import('../../src/service/standalone-file-window-service.js').StandaloneFileOpenIntent
       ) => Promise<void>)
     | undefined,
-  histories: [] as ReturnType<
-    typeof import('../../src/service/workbench-session-history-mutation-service.js').createWorkbenchSessionHistoryMutationService
-  >[],
+  histories: [] as { pending: Ref<boolean> }[],
   submissionAvailable: [] as ((source: MessageSubmissionSource) => boolean)[]
 }));
 vi.mock('../../src/service/workspace-session-pane-controller.js', async (original) => {
@@ -163,8 +161,9 @@ vi.mock('../../src/service/workbench-session-history-mutation-service.js', async
       ...args: Parameters<typeof module.createWorkbenchSessionHistoryMutationService>
     ) => {
       const history = module.createWorkbenchSessionHistoryMutationService(...args);
-      captured.histories.push(history);
-      return history;
+      const pending = ref(false);
+      captured.histories.push({ pending });
+      return { ...history, pending: computed(() => pending.value || history.pending.value) };
     }
   };
 });

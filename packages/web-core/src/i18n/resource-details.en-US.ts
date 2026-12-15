@@ -57,6 +57,8 @@ export const resourceDetailsEnUS = {
         'Deleting the node registration requires a new token to reconnect it. Host files are not deleted.',
       unregisteringTheWorkspaceRemovesOnlyItsRegistration:
         'Deleting the workspace registration does not delete host directories or files.',
+      registrationRemoved: 'Removed the registration for “{name}”.',
+      removalFailed: 'Could not remove the registration for “{name}”: {error}',
       deleteNode: 'Delete Node',
       unregisterWorkspace: 'Delete Workspace',
       deleteNode2: 'Delete Node',

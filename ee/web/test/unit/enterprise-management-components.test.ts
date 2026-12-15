@@ -514,12 +514,18 @@ describe('Enterprise management components', () => {
   it('isolates resource grant drafts and late replies, even when reopening the same resource', async () => {
     const first = Promise.withResolvers<{ grants: unknown[] }>();
     const write = Promise.withResolvers<void>();
+    const revoke = Promise.withResolvers<void>();
+    const created = { id: 'created', targetType: 'ORGANIZATION', targetOrganizationId: 3 };
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    feedback.error.mockClear();
     const request = vi
       .fn()
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ grants: [] })
       .mockReturnValueOnce(write.promise)
-      .mockResolvedValueOnce({ grants: [] });
+      .mockResolvedValueOnce({ grants: [] })
+      .mockResolvedValueOnce({ grants: [created] })
+      .mockReturnValueOnce(revoke.promise);
     const exposed = ref<{ open: (row: never) => Promise<void> }>();
     const view = renderComponent(
       defineComponent({
@@ -567,9 +573,21 @@ describe('Enterprise management components', () => {
       await trigger(owner(), 'onUpdate:modelValue', 2);
       write.resolve();
       await submit;
-      expect(request).toHaveBeenCalledTimes(4);
+      expect(request).toHaveBeenCalledTimes(5);
+      expect(view.findAll('MarTable')[0]!.props.data).toEqual([created]);
       expect(owner().props.modelValue).toBe(2);
       expect(button(view, 'Grant').props.disabled).toBe(false);
+      const removing = trigger(button(view, 'Revoke'), 'onClick');
+      await flushComponent();
+      expect(request).toHaveBeenLastCalledWith('/api/resource-grants/created', {
+        method: 'DELETE'
+      });
+      await trigger(button(view, 'Close'), 'onClick');
+      revoke.reject(new Error('Revoke failed'));
+      await removing;
+      expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/next.*Platform.*Revoke failed/)
+      );
     } finally {
       first.resolve({ grants: [] });
       write.resolve();
@@ -1057,6 +1075,34 @@ describe('Enterprise management components', () => {
       expect(confirm.mock.calls[0]![2]?.signal?.aborted).toBe(true);
     }
   );
+
+  it('reports a submitted OAuth removal failure even after leaving management', async () => {
+    feedback.error.mockClear();
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    const removal = Promise.withResolvers<void>();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        providers: [
+          { providerKey: 'corp-login', name: 'Corporate login', enabled: true, testedAt: 1 }
+        ]
+      })
+      .mockReturnValueOnce(removal.promise);
+    const view = renderComponent(OAuthManagementPage, { request, writable: true });
+    await flushComponent();
+    const action = trigger(button(view, 'Delete'), 'onClick');
+    await flushComponent();
+    expect(request).toHaveBeenLastCalledWith('/api/oauth-providers/corp-login', {
+      method: 'DELETE'
+    });
+    view.unmount();
+    removal.reject(new Error('Removal refused'));
+    await action;
+    expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('Corporate login')
+    );
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 
   it('does not overwrite a new OAuth draft when a cancelled form finishes saving', async () => {
     const write = Promise.withResolvers<void>();

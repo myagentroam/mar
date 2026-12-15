@@ -158,7 +158,10 @@ describe('Public personal settings ownership', () => {
     });
     try {
       await flushComponent();
-      await trigger(view.findAll('MarButton')[0]!, 'onClick');
+      await trigger(
+        view.findAll('MarButton').find((node) => textContent(node).trim() === 'Add prompt')!,
+        'onClick'
+      );
       const inputs = view.findAll('MarInput');
       await trigger(inputs[0]!, 'onUpdate:modelValue', 'private-prompt');
       await trigger(inputs[1]!, 'onUpdate:modelValue', 'API-only quick prompt body');

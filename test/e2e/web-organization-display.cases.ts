@@ -173,6 +173,52 @@ for (const english of [false, true]) {
     await expect(dialog.locator('.mar-ui-table__row')).toHaveCount(4);
   });
 
+  test(`Reopening grants after a failed refresh does not repeat a revoke ${language}`, async ({
+    page
+  }) => {
+    await setup(page, english);
+    const calls: string[] = [];
+    await page.route('**/api/resource-grants**', (route) => {
+      const method = route.request().method();
+      calls.push(method);
+      if (method === 'DELETE') return json(route, {});
+      if (calls.length === 3)
+        return json(
+          route,
+          { error: { code: 'UNAVAILABLE', message: 'Read failed', requestId: 'grant-read-1' } },
+          503
+        );
+      return json(route, {
+        grants:
+          calls.length === 1
+            ? [{ id: 'grant-7', targetType: 'ORGANIZATION', targetOrganizationId: 7 }]
+            : []
+      });
+    });
+    await page.goto('/console?view=management&management=resource-nodes');
+    const grant = { name: english ? 'Grant' : '授权', exact: true };
+    const row = page.locator('.mar-ui-table__row').filter({ hasText: 'Organization Node' });
+    await row.getByRole('button', grant).click();
+    const dialog = page.getByRole('dialog', {
+      name: english ? 'Resource Grants' : '资源授权',
+      exact: true
+    });
+    const revoke = { name: english ? 'Revoke' : '撤销', exact: true };
+    await dialog.getByRole('button', revoke).click();
+    await page
+      .getByRole('dialog', { name: english ? 'Revoke Grant' : '确认撤销授权' })
+      .getByRole('button', revoke)
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.locator('.mar-message--error').filter({ hasText: 'grant-read-1' })
+    ).toBeVisible();
+    await row.getByRole('button', grant).click();
+    await expect(dialog.getByRole('button', grant)).toBeEnabled();
+    await expect(dialog.getByRole('button', revoke)).toHaveCount(0);
+    expect(calls).toEqual(['GET', 'DELETE', 'GET', 'GET']);
+  });
+
   test(`Organization names appear in resource detail grants and fixed-Workspace registration ${language}`, async ({
     page
   }) => {

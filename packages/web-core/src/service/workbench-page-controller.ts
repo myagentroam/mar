@@ -153,7 +153,7 @@ import type { PwaApplicationService } from './pwa-application-service.js';
 import { createWorkbenchNewSessionController } from './workbench-new-session-controller.js';
 import { installWorkbenchPageLifecycle } from './workbench-page-lifecycle-service.js';
 import { createComposerSkillService } from './composer-skill-service.js';
-import { createQuickPromptService } from './quick-prompt-service.js';
+import { createQuickPromptService, QUICK_PROMPT_WRITES } from './quick-prompt-service.js';
 
 import { createHostedConversationWorkspaceService } from './hosted-conversation-workspace-service.js';
 import { sendFileUploadBody } from './workspace-upload-stream.js';
@@ -817,6 +817,7 @@ export function createWorkbenchPageController<
   const composerSkillService = createComposerSkillService({ workspaceTarget, request });
   const composerSkillTargets = composerSkillService;
   const quickPromptService = createQuickPromptService({ request });
+  provide(QUICK_PROMPT_WRITES, quickPromptService.writes);
   const quickPromptTargets = quickPromptService;
   const completionPreferences = promptCompletionPreferenceService();
   const completionClient = new PromptCompletionClientService({
