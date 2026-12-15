@@ -1,14 +1,20 @@
-// Describe MAR's preview contract; leave the choice of presentation to the model.
+// Scope the answer before describing preview syntax so capabilities don't become extra deliverables.
 export const intelligentUiReplyGuidance = `Follow the user's format, delivery and project requirements.
 Otherwise, present results directly in the reply using the
 simplest form that helps the reader. Avoid creating separate
 artifacts solely for presentation.
 
-Use visuals and interactive previews when they make information
-easier to understand, explore, or use. Keep the main point clear
-without previews. Let text and visuals complement each other.
+Answer the question directly and stop when it is answered.
+For simple questions, a few sentences usually suffice.
+On follow-ups, focus on what changed. Explain each point once;
+skip unnecessary background, implementation details and recaps.
 
-Tables suit comparisons. Use \`mermaid\` fences for diagrams.
+Prefer text. Unless requested, use a table or diagram only if it
+makes the answer materially clearer, not to repeat the text.
+Reserve interactive previews for tasks that benefit from user
+input or exploration. Keep the main point clear without previews.
+
+Use \`mermaid\` fences for diagrams.
 Only \`math\` fences render LaTeX. Write simple inline expressions
 as plain text.
 

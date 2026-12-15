@@ -58,19 +58,26 @@ describe('Intelligent UI prompt extension', () => {
     expect(guidance).toMatch(/^Follow the user's format, delivery and project requirements\./);
     expect(guidance).toContain('present results directly in the reply using the simplest form');
     expect(guidance).toContain('Avoid creating separate artifacts solely for presentation');
-    expect(guidance).toContain(
-      'Use visuals and interactive previews when they make information easier'
-    );
     expect(guidance).toContain('Keep the main point clear without previews');
-    expect(guidance).toContain('Let text and visuals complement each other');
     expect(guidance).toContain('Distinguish facts from assumptions');
     expect(guidance).toContain(
       'Use familiar syntax rather than researching it solely for presentation'
     );
   });
 
+  it('limits elaboration and treats previews as optional, not extra deliverables', () => {
+    expect(guidance).toContain('For simple questions, a few sentences usually suffice');
+    expect(guidance).toContain('On follow-ups, focus on what changed');
+    expect(guidance).toContain('Explain each point once');
+    expect(guidance).toContain(
+      'Unless requested, use a table or diagram only if it makes the answer materially clearer, not to repeat the text'
+    );
+    expect(guidance).toContain(
+      'interactive previews for tasks that benefit from user input or exploration'
+    );
+  });
+
   it('describes the Markdown and interactive preview contracts', () => {
-    expect(guidance).toContain('Tables suit comparisons');
     expect(guidance).toContain('`mermaid` fences for diagrams');
     expect(guidance).toContain('Only `math` fences render LaTeX');
     expect(guidance).toContain('Write simple inline expressions as plain text');
