@@ -1,0 +1,10 @@
+{
+  "imagegen": {
+    "version": "1.0.6",
+    "contentHash": "14311a85f8d7d0321bf01a5b57eb7083db4eb712eb1e33c940d337215e76558e"
+  },
+  "speech-tools": {
+    "version": "1.1.4",
+    "contentHash": "ea2662c95957f62bbd67cd533b540141605b89ab25f4a15e54bbb39136df1470"
+  }
+}
