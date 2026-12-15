@@ -252,10 +252,9 @@ test('Browser confirms removing completed files, supports retry and removes ende
     await expect(ready).toBeVisible();
     await deletion.click();
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(ready.getByRole('alert')).toHaveText('Could not delete this download.');
+    await expect(confirm.getByRole('alert')).toHaveText('Could not delete this download.');
     await expect(ready.getByRole('button', { name: 'Save to device' })).toBeVisible();
     await update(page, { revision: 8, failDelete: false });
-    await deletion.click();
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(ready).toHaveCount(0);
     for (const [file, label] of [

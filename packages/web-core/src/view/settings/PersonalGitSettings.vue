@@ -61,6 +61,7 @@ const emptyDraft = () => ({
   clearPassphrase: false
 });
 const draft = ref(emptyDraft());
+const lifetime = new AbortController();
 let alive = true;
 const draftProtocol = computed(() => remoteTarget()?.protocol ?? draft.value.protocol);
 const credentialRules = computed<FormRules>(() =>
@@ -83,6 +84,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   alive = false;
+  lifetime.abort();
   draft.value = emptyDraft();
 });
 
@@ -216,13 +218,13 @@ function credentialFieldError(field: string): Error | undefined {
 }
 async function saveCredential(): Promise<void> {
   if (saving.value || removingId.value !== undefined) return;
-  if (!(await credentialForm.value?.validate().catch(() => false))) return;
-  const parsed = (
-    editing.value === undefined ? gitCredentialInputSchema : gitCredentialUpdateSchema
-  ).safeParse(credentialInput());
-  if (!parsed.success) return;
   saving.value = true;
   try {
+    if (!(await credentialForm.value?.validate().catch(() => false)) || !alive) return;
+    const parsed = (
+      editing.value === undefined ? gitCredentialInputSchema : gitCredentialUpdateSchema
+    ).safeParse(credentialInput());
+    if (!parsed.success) return;
     const result =
       editing.value === undefined
         ? await service.createCredential(parsed.data)
@@ -243,20 +245,24 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
     await MarMessageBox.confirm(
       t('personalGit.removeConfirm', { name: value.name }),
       t('personalGit.remove'),
-      { icon: marIcon('warning'), type: 'warning' }
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        signal: lifetime.signal,
+        submit: async (deadline) => {
+          removingId.value = value.id;
+          try {
+            const result = await service.removeCredential(value.id);
+            if (alive && !deadline.aborted) apply(result);
+          } finally {
+            removingId.value = undefined;
+          }
+        }
+      }
     );
-  } catch {
-    return;
-  }
-  if (saving.value || removingId.value !== undefined) return;
-  removingId.value = value.id;
-  try {
-    apply(await service.removeCredential(value.id));
-    if (detail.value?.id === value.id) closeCredentialDetail();
+    if (alive && detail.value?.id === value.id) closeCredentialDetail();
   } catch (error) {
-    if (alive) showMessage(errorMessage(error), 'error', error);
-  } finally {
-    if (alive) removingId.value = undefined;
+    if (alive && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
   }
 }
 </script>
@@ -399,9 +405,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
       :title="t(editing ? 'personalGit.editCredential' : 'personalGit.add')"
       width="min(620px, calc(100vw - 32px))"
       append-to-body
-      :close-on-click-modal="!saving"
-      :close-on-press-escape="!saving"
-      :show-close="!saving"
+      :doing="saving"
       @closed="closeCredential"
     >
       <MarForm

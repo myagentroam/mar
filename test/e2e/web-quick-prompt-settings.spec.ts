@@ -202,6 +202,11 @@ test('Quick prompt deletion blocks stale refresh and other writes until the list
   try {
     await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click();
     await sent;
+    const confirm = page.getByRole('dialog');
+    await expect(confirm.getByRole('button', { name: 'OK' })).toHaveAttribute('aria-busy', 'true');
+    await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(confirm).toBeVisible();
     await expect(remove).toHaveAttribute('aria-busy', 'true');
     await expect(refresh).toBeDisabled();
     await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
@@ -241,7 +246,11 @@ test('Quick prompt saves freeze both fields and keep the committed body after cl
     await started.promise;
     await expect(phrase).toBeDisabled();
     await expect(body).toBeDisabled();
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await expect(dialog.locator('.mar-ui-dialog__close')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(2, 2);
+    await expect(dialog).toBeVisible();
     await expect(page.locator('.prompt-item').getByRole('button', { name: 'Edit' })).toBeDisabled();
   } finally {
     pending.release();
@@ -258,66 +267,30 @@ test('Quick prompt saves freeze both fields and keep the committed body after cl
   ]);
 });
 
-test('Quick prompt settings invalidate an in-flight save on close without reopening', async ({
+test('Quick prompt delete keeps failures retryable and reports refresh separately', async ({
   page
 }) => {
   await prepare(page);
-  const pending = gate();
-  const started = gate();
-  const prompts = [
-    { id: 'first', phrase: 'first', prompt: 'First body', updatedAt: 1 },
-    { id: 'second', phrase: 'second', prompt: 'Second body', updatedAt: 2 }
-  ];
-  let reads = 0;
-  await page.route('**/api/quick-prompts**', async (route) => {
-    if (route.request().method() === 'GET') {
-      reads += 1;
-      return json(route, { prompts });
-    }
-    started.release();
-    await pending.promise;
-    return json(route, { prompt: prompts[0] });
+  let attempts = 0;
+  await page.route('**/api/quick-prompts**', (route) => {
+    if (route.request().method() === 'GET' && attempts < 2)
+      return json(route, {
+        prompts: [{ id: 'first', phrase: 'first', prompt: 'Body', updatedAt: 1 }]
+      });
+    if (route.request().method() === 'DELETE' && ++attempts === 2) return json(route, {});
+    return route.fulfill({ status: 503, json: { error: 'Unavailable' } });
   });
-  try {
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await openSettings(page);
-    const initialReads = reads;
-    const pause = await page.addStyleTag({
-      content:
-        'dialog.mar-ui-dialog-overlay[open][data-closing] { animation-play-state: paused !important; }'
-    });
-    const dialog = await edit(page, 'first');
-    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-    await started.promise;
-    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveAttribute(
-      'aria-busy',
-      'true'
-    );
-    await dialog.getByRole('button', { name: 'Close this dialog', exact: true }).click();
-    // The editor must unmount even if a native dialog exit animation cannot finish.
-    const dialogRoot = page.locator('dialog.mar-ui-dialog-overlay');
-    await expect(dialogRoot).toHaveCount(0);
-    const response = page.waitForResponse((value) =>
-      value.url().endsWith('/api/quick-prompts/first')
-    );
-    pending.release();
-    await (await response).finished();
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-        )
-    );
-    await expect(dialogRoot).toHaveCount(0);
-    await expect(page.locator('.mar-ui-message')).toHaveCount(0);
-    expect(reads).toBe(initialReads);
-    await pause.evaluate((style) => (style as HTMLStyleElement).remove());
-    const nextDialog = await edit(page, 'second');
-    await expect(nextDialog.getByRole('textbox', { name: /Prompt$/ })).toHaveValue('Second body');
-    await expect(nextDialog.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
-  } finally {
-    pending.release();
-  }
+  await openSettings(page);
+  await page.locator('.prompt-item').getByRole('button', { name: 'Delete' }).click();
+  const dialog = page.getByRole('dialog');
+  const ok = dialog.getByRole('button', { name: 'OK' });
+  await ok.click();
+  await expect(dialog.getByRole('alert')).toContainText('Unable to delete quick prompt');
+  await ok.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.quick-prompts')).toContainText('Unable to load quick prompts');
+  await expect(page.locator('.prompt-item')).toHaveCount(0);
+  expect(attempts).toBe(2);
 });
 
 for (const outcome of ['success', 'failure'] as const) {
@@ -333,6 +306,11 @@ for (const outcome of ['success', 'failure'] as const) {
         { id: 'first', phrase: 'first', prompt: 'First body', updatedAt: 1 },
         { id: 'second', phrase: 'second', prompt: 'Second body', updatedAt: 2 }
       ];
+      await page.route('**/api/personal-instructions**', (route) =>
+        json(route, {
+          instructions: { common: '', marAgent: '', claudeCode: '', codex: '', openCode: '' }
+        })
+      );
       let reads = 0;
       await page.route('**/api/quick-prompts**', async (route) => {
         if (route.request().method() === 'GET') {
@@ -359,14 +337,18 @@ for (const outcome of ['success', 'failure'] as const) {
       });
       try {
         await openSettings(page);
-        const initialReads = reads;
+
         let dialog = await edit(page, 'first');
         await dialog.getByRole('button', { name: 'Save', exact: true }).click();
         await oldStarted.promise;
-        if (outcome === 'success')
-          await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-        else await page.keyboard.press('Escape');
+        // Force owner teardown independently of user dismissal of the modal.
+        await page
+          .getByRole('button', { name: 'Personal Instructions', exact: true, includeHidden: true })
+          .dispatchEvent('click');
         await expect(dialog).toHaveCount(0);
+        await page.getByRole('button', { name: 'Quick Prompts', exact: true }).click();
+        await expect(page.locator('.quick-prompts')).toHaveAttribute('aria-busy', 'false');
+        const initialReads = reads;
         dialog = await edit(page, 'second');
         const save = dialog.getByRole('button', { name: 'Save', exact: true });
         await expect(save).not.toHaveAttribute('aria-busy', 'true');
@@ -431,11 +413,11 @@ for (const outcome of ['success', 'failure'] as const) {
         holdRefresh = true;
         await dialog.getByRole('button', { name: 'Save', exact: true }).click();
         await refreshStarted.promise;
-        await dialog.locator('.mar-ui-dialog__close').click();
+        await expect(page.locator('.mar-message--success')).toContainText('Quick prompt saved.');
         await expect(dialog).toHaveCount(0);
         refresh.release();
         await expect(page.locator('.quick-prompts')).toHaveAttribute('aria-busy', 'false');
-        await expect(page.locator('.mar-ui-message')).toHaveCount(0);
+        await expect(page.locator('.mar-message--error')).toHaveCount(0);
         if (outcome === 'failure') {
           await expect(page.locator('.quick-prompts')).toContainText(
             'Unable to load quick prompts'

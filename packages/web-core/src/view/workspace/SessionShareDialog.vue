@@ -16,7 +16,7 @@ import {
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import type { SessionShareTarget } from '@myagentroam/protocol';
 import { createSessionShareManagementService } from '../../service/session-share-management-service.js';
@@ -60,10 +60,10 @@ const shareText = computed(() =>
     : ''
 );
 async function create(): Promise<void> {
-  if (!(await form.value?.validate().catch(() => false))) return;
-  if (busy.value || readState.value === 'loading') return;
+  if (creating.value || busy.value || readState.value === 'loading') return;
   creating.value = true;
   try {
+    if (!(await form.value?.validate().catch(() => false)) || !form.value) return;
     await service.create(values.value.expiresAt?.toISOString() ?? null);
   } catch (error) {
     showMessage(errorMessage(error), 'error', error);
@@ -71,25 +71,31 @@ async function create(): Promise<void> {
     creating.value = false;
   }
 }
+const lifetime = new AbortController();
+onBeforeUnmount(() => lifetime.abort());
 async function remove(id: string): Promise<void> {
   try {
     await MarMessageBox.confirm(
       translate('sessionShare.deleteWarning'),
       translate('sessionShare.delete'),
-      { icon: marIcon('warning'), type: 'warning' }
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          removingId.value = id;
+          try {
+            await service.remove(id);
+          } finally {
+            removingId.value = undefined;
+          }
+        }
+      }
     );
-  } catch {
-    return;
-  }
-  if (busy.value || readState.value === 'loading') return;
-  removingId.value = id;
-  try {
-    await service.remove(id);
-    showMessage(translate('sessionShare.deleted'), 'success');
+    if (!lifetime.signal.aborted) showMessage(translate('sessionShare.deleted'), 'success');
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
-  } finally {
-    removingId.value = undefined;
+    if (!lifetime.signal.aborted && error !== 'cancel')
+      showMessage(errorMessage(error), 'error', error);
   }
 }
 async function copy(value: string): Promise<void> {
@@ -144,6 +150,7 @@ async function copyRecord(id: string): Promise<void> {
 
 <template>
   <MarDialog
+    :doing="creating || busy"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
     :model-value="true"
@@ -154,6 +161,7 @@ async function copyRecord(id: string): Promise<void> {
   >
     <MarForm
       ref="form"
+      :disabled="creating || busy"
       :model="values"
       :rules="rules"
       label-position="top"

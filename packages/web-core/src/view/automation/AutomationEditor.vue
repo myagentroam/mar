@@ -555,21 +555,22 @@ async function remove() {
   if (!key || !task || pending.value) return;
   try {
     await MarMessageBox.confirm(msg('deleteConfirm', { name: task.name }), msg('remove'), {
-      type: 'warning'
+      type: 'warning',
+      signal: lifetime.signal,
+      submit: async () => {
+        if (!alive.value || pending.value) throw 'cancel';
+        pending.value = 'delete';
+        error.value = undefined;
+        try {
+          await props.client.remove(key, task.revision);
+        } finally {
+          pending.value = undefined;
+        }
+      }
     });
-  } catch {
-    return;
-  }
-  if (!alive.value || pending.value) return;
-  pending.value = 'delete';
-  error.value = undefined;
-  try {
-    await props.client.remove(key, task.revision);
     if (alive.value) emit('changed');
   } catch (failure) {
-    if (alive.value) error.value = failure;
-  } finally {
-    pending.value = undefined;
+    if (failure !== 'cancel' && alive.value) error.value = failure;
   }
 }
 async function confirmDiscard(): Promise<boolean> {
@@ -584,7 +585,9 @@ async function confirmDiscard(): Promise<boolean> {
 async function beforeClose(done: (cancel?: boolean) => void) {
   if (!pending.value && (await confirmDiscard()) && alive.value) done();
 }
+const lifetime = new AbortController();
 onBeforeUnmount(() => {
+  lifetime.abort();
   alive.value = false;
 });
 function triggerLabel(trigger: ScheduledTrigger): string {
@@ -616,6 +619,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
 
 <template>
   <MarDialog
+    :doing="!!pending"
     v-if="alive"
     ref="dialog"
     :model-value="true"

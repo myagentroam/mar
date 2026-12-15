@@ -1,6 +1,6 @@
 ---
 title: Manage Conversation Templates
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-16
 ---
 
 # Manage Conversation Templates
@@ -35,6 +35,8 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 If validation fails, check the path in the error. The root `AGENTS.template.md` must be a regular file. Fix broken links and links outside the allowed paths, remove unsupported files, and test again. [Check the file layout](template-workspace-maintenance.md#recommended-layout) if a published file is missing.
 
 ## Published versions, template status, and access
+
+After you confirm **Disable version**, **Archive**, or **Delete**, the dialog stays open until the result is known. If the operation fails, you can retry or cancel. If the result is unclear or the list fails to refresh, reload the list and check the template before repeating the action.
 
 - **Details** lists versions newest first. Compare the file count, size, and publication time to confirm the result.
 - **Disable version** prevents new conversations and later automatic upgrades from selecting that version. Existing conversations already bound to it remain available.

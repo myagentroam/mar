@@ -215,6 +215,12 @@ async function save(key: string): Promise<void> {
           {
             icon: marIcon('warning'),
             type: 'warning',
+            submit: async () => {
+              if (!smtpDialogOpen.value || smtpEnabled.value || editingKey.value !== key)
+                throw 'cancel';
+              service.setDraft(key, '{}');
+              if (!(await service.save(key))) throw 'cancel';
+            },
             confirmButtonType: 'danger',
             confirmButtonText: translate('generated.systemConfigurationPage.smtpDisableTitle'),
             cancelButtonText: translate('common.cancel')
@@ -222,6 +228,12 @@ async function save(key: string): Promise<void> {
         ))
       )
         return;
+      smtpDialogOpen.value = false;
+      showMessage(
+        translate('generated.systemConfigurationPage.systemConfigurationSaved'),
+        'success'
+      );
+      return;
     } catch (error) {
       if (error !== 'cancel' && error !== 'close') saveError(error);
       return;
@@ -372,7 +384,7 @@ onMounted(() => {
       v-model="smtpDialogOpen"
       :title="translate('generated.systemConfigurationPage.smtp')"
       width="min(620px, calc(100vw - 32px))"
-      :close-locked="pending"
+      :doing="pending"
       append-to-body
     >
       <div class="smtp-toggle">

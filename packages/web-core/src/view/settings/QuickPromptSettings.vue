@@ -10,6 +10,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
+import { useDialogSubmission, submissionError } from '../../service/dialog-submission.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -38,8 +39,8 @@ const writes =
 const form = ref<FormInstance>();
 const editing = ref<QuickPrompt>();
 const dialogOpen = ref(false);
-const editorGeneration = ref(0);
-const saving = ref(false);
+const owner = new AbortController();
+const { doing: saving, run } = useDialogSubmission();
 const removingId = ref<string>();
 const busy = computed(() => saving.value || removingId.value !== undefined);
 const ready = ref(false);
@@ -63,7 +64,7 @@ const rules: FormRules = {
 };
 
 onMounted(() => void loadInitial());
-onBeforeUnmount(close);
+onBeforeUnmount(() => owner.abort());
 
 async function loadInitial(): Promise<void> {
   await props.refresh();
@@ -82,83 +83,83 @@ async function retry(): Promise<void> {
 }
 
 function openCreate(): void {
-  editorGeneration.value += 1;
-  saving.value = false;
+  if (busy.value) return;
   editing.value = undefined;
   draft.value = { phrase: '', prompt: '' };
   dialogOpen.value = true;
 }
 function openEdit(prompt: QuickPrompt): void {
   if (writes.pending.has(prompt.id)) return;
-  editorGeneration.value += 1;
-  saving.value = false;
+  if (busy.value) return;
   editing.value = prompt;
   draft.value = { phrase: prompt.phrase, prompt: prompt.prompt };
   dialogOpen.value = true;
 }
 function close(): void {
-  editorGeneration.value += 1;
-  saving.value = false;
+  if (busy.value) return;
   dialogOpen.value = false;
   editing.value = undefined;
 }
-async function save(): Promise<void> {
-  if (!dialogOpen.value || saving.value) return;
-  const generation = editorGeneration.value;
-  const valid = await form.value?.validate().catch(() => false);
-  if (!valid || generation !== editorGeneration.value || saving.value) return;
-  saving.value = true;
+async function refreshAfterWrite() {
   try {
-    await writes.save(editing.value?.id, draft.value);
-    if (generation !== editorGeneration.value) return;
-    await props.refresh();
-    if (generation !== editorGeneration.value) return;
-    close();
-    showMessage(translate('quickPrompts.saved'), 'success');
+    await loadInitial();
   } catch (error) {
-    if (generation === editorGeneration.value)
+    if (!owner.signal.aborted) showMessage(translate('quickPrompts.readFailed'), 'error', error);
+  }
+}
+async function save(): Promise<void> {
+  if (!dialogOpen.value || busy.value || owner.signal.aborted) return;
+  let valid = false;
+  try {
+    await run(async (deadline) => {
+      valid = (await form.value?.validate().catch(() => false)) ?? false;
+      if (!valid || owner.signal.aborted || deadline.aborted) return;
+      await writes.save(editing.value?.id, draft.value, deadline);
+    });
+  } catch (error) {
+    if (!owner.signal.aborted)
       showMessage(
-        translate('quickPrompts.saveFailed', { value0: errorMessage(error) }),
+        submissionError(error, (cause) =>
+          translate('quickPrompts.saveFailed', { value0: errorMessage(cause) })
+        ),
         'error',
         error
       );
-  } finally {
-    if (generation === editorGeneration.value) saving.value = false;
+    return;
   }
+  if (!valid || owner.signal.aborted) return;
+  close();
+  showMessage(translate('quickPrompts.saved'), 'success');
+  await refreshAfterWrite();
 }
 async function remove(prompt: QuickPrompt): Promise<void> {
-  if (busy.value || props.loading) return;
-  const generation = editorGeneration.value;
+  if (busy.value || props.loading || writes.pending.has(prompt.id)) return;
   try {
     await MarMessageBox.confirm(
       translate('quickPrompts.removeConfirmation', { value0: `#${prompt.phrase}` }),
       translate('quickPrompts.remove'),
-      { icon: marIcon('warning'), type: 'warning' }
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        signal: owner.signal,
+        submit: async (deadline) => {
+          removingId.value = prompt.id;
+          try {
+            await writes.remove(prompt.id, deadline);
+          } finally {
+            removingId.value = undefined;
+          }
+        },
+        submitError: (cause) =>
+          translate('quickPrompts.removeFailed', { value0: errorMessage(cause) })
+      }
     );
   } catch {
     return;
   }
-  if (generation !== editorGeneration.value || busy.value || props.loading) return;
-  // A manual read during deletion could coalesce with the post-delete refresh and restore stale rows.
-  removingId.value = prompt.id;
-  try {
-    await props.request(`/api/quick-prompts/${encodeURIComponent(prompt.id)}`, {
-      method: 'DELETE'
-    });
-    if (generation !== editorGeneration.value) return;
-    await loadInitial();
-    if (generation === editorGeneration.value)
-      showMessage(translate('quickPrompts.removed'), 'success');
-  } catch (error) {
-    if (generation === editorGeneration.value)
-      showMessage(
-        translate('quickPrompts.removeFailed', { value0: errorMessage(error) }),
-        'error',
-        error
-      );
-  } finally {
-    removingId.value = undefined;
-  }
+  if (owner.signal.aborted) return;
+  showMessage(translate('quickPrompts.removed'), 'success');
+  await refreshAfterWrite();
 }
 </script>
 
@@ -226,7 +227,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="dialogOpen"
-      :key="editorGeneration"
+      :doing="saving"
       :model-value="dialogOpen"
       :title="translate(isNew ? 'quickPrompts.add' : 'quickPrompts.edit')"
       width="min(560px, calc(100vw - 32px))"
@@ -256,7 +257,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
         </MarFormItem>
       </MarForm>
       <template #footer>
-        <MarButton @click="close">{{ translate('common.cancel') }}</MarButton>
+        <MarButton :disabled="saving" @click="close">{{ translate('common.cancel') }}</MarButton>
         <MarButton type="primary" :loading="saving" @click="save">{{
           translate('common.save')
         }}</MarButton>

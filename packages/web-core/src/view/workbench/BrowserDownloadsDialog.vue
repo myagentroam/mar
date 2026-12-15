@@ -116,6 +116,17 @@ async function change(item: BrowserDownloadInfo, action: 'cancel' | 'delete'): P
         t('browser.downloadDelete'),
         {
           signal: lifetime.signal,
+          submit: async () => {
+            if (status.value !== 'ready') throw 'cancel';
+            changing.value = item.id;
+            actionFailure.value = undefined;
+            try {
+              await props.browser.deleteDownload(item.id);
+            } finally {
+              changing.value = undefined;
+            }
+          },
+          submitError: () => t('browser.downloadDeleteFailed'),
           confirmButtonType: 'danger',
           confirmButtonText: t('browser.delete'),
           cancelButtonText: t('browser.cancel')
@@ -124,6 +135,7 @@ async function change(item: BrowserDownloadInfo, action: 'cancel' | 'delete'): P
     } catch {
       return;
     }
+    return;
   }
   if (lifetime.signal.aborted || status.value !== 'ready') return;
   changing.value = item.id;

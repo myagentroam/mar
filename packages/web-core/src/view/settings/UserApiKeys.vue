@@ -56,7 +56,7 @@ const rules: FormRules = {
     }
   ]
 };
-let generation = 0;
+const lifetime = new AbortController();
 let listSequence = 0;
 let disposed = false;
 async function load() {
@@ -78,13 +78,7 @@ async function load() {
     }
   }
 }
-// Issuance cannot be undone and the response is the only copy of the secret. Navigation
-// still unmounts the page and invalidates the request through reset().
-function requestClose(done: () => void) {
-  if (!busy.value) done();
-}
 function reset() {
-  generation++;
   busy.value = false;
   creating.value = false;
   secret.value = '';
@@ -95,12 +89,11 @@ function expired(key: UserApiKey) {
 }
 async function act(action: 'create' | 'rotate' | 'revoke', id?: string) {
   if (busy.value) return;
-  const current = generation;
   busy.value = true;
   try {
     let value = '';
     if (action === 'create') {
-      if (!(await form.value?.validate().catch(() => false)) || current !== generation) return;
+      if (!(await form.value?.validate().catch(() => false)) || disposed) return;
       value = await service.create({
         name: draft.name,
         expiresAt: draft.days ? Date.now() + draft.days * 86400000 : null,
@@ -114,28 +107,33 @@ async function act(action: 'create' | 'rotate' | 'revoke', id?: string) {
             : 'marAgentModels.keyRevokeConfirm'
         ),
         t('marAgentModels.keyTitle'),
-        { type: 'warning', icon: marIcon('warning') }
+        {
+          type: 'warning',
+          icon: marIcon('warning'),
+          signal: lifetime.signal,
+          submit: async () => {
+            if (action === 'rotate') value = await service.rotate(id);
+            else await service.revoke(id);
+          }
+        }
       );
-      if (current !== generation) return;
-      if (action === 'rotate') value = await service.rotate(id);
-      else await service.revoke(id);
     }
     if (disposed) return;
-    if (current === generation) {
-      reset();
-      secret.value = value;
-    }
-    await load();
+    reset();
+    secret.value = value;
   } catch (error) {
-    if (current === generation && error !== 'cancel' && error !== 'close')
+    if (!disposed && error !== 'cancel' && error !== 'close')
       showMessage(errorMessage(error), 'error', error);
+    return;
   } finally {
-    if (current === generation) busy.value = false;
+    if (!disposed) busy.value = false;
   }
+  if (!disposed) await load();
 }
 onMounted(() => void load());
 onBeforeUnmount(() => {
   disposed = true;
+  lifetime.abort();
   listSequence++;
   reset();
 });
@@ -239,8 +237,7 @@ onBeforeUnmount(() => {
   <MarDialog
     v-if="creating || secret"
     :model-value="true"
-    :before-close="requestClose"
-    :show-close="!busy"
+    :doing="busy"
     @update:model-value="reset"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"

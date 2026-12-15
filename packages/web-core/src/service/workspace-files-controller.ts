@@ -91,7 +91,8 @@ export function createWorkspaceFilesController(options: {
     action: 'CREATE_FILE' | 'CREATE_DIRECTORY' | 'MOVE' | 'DELETE',
     path: string,
     destination?: string,
-    context: 'operation' | 'move' = 'operation'
+    context: 'operation' | 'move' = 'operation',
+    confirmationOwner?: AbortSignal
   ): Promise<string | undefined> {
     if (!isCurrentTarget(scope)) return undefined;
     const current = () => isCurrentTarget(scope);
@@ -100,6 +101,7 @@ export function createWorkspaceFilesController(options: {
     try {
       result = await options.mutate(scope.target, action, path, destination, current);
     } catch (error) {
+      if (confirmationOwner && !confirmationOwner.aborted) throw error;
       options.onMutationFailure(error, context, scope.target, path);
       return undefined;
     }

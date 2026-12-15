@@ -425,7 +425,7 @@ test('installation never opens a replacement version for credential entry', asyn
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeEnabled();
 });
 
-test('a late save refreshes the list without cancelling the next masked editor', async ({
+test('saving prevents dismissal and the next masked editor loads independently', async ({
   page
 }) => {
   const saved = Promise.withResolvers<void>();
@@ -475,6 +475,9 @@ test('a late save refreshes the list without cancelling the next masked editor',
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await saving;
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  saved.resolve();
   await expect(dialog).toHaveCount(0);
   const opening = page.waitForRequest('**/second/connection');
   await page
@@ -483,7 +486,6 @@ test('a late save refreshes the list without cancelling the next masked editor',
     .getByRole('button', { name: 'Edit', exact: true })
     .click();
   await opening;
-  saved.resolve();
   await expect(personal.getByRole('cell').nth(-2)).toHaveText('Enabled');
   read.resolve();
   const input = dialog.getByLabel('SOCKS5 proxy', { exact: true });

@@ -39,6 +39,21 @@ function opened() {
   open.value = true;
 }
 
+const attempts = ref(0);
+function submitChange() {
+  void MarMessageBox.confirm('Save these changes?', 'Update record', {
+    confirmButtonText: 'Apply',
+    submit: () => {
+      attempts.value++;
+      return new Promise<void>((resolve, reject) => {
+        window.addEventListener('finish-write', () => resolve(), { once: true });
+        window.addEventListener('fail-write', () => reject(new Error('NETWORK_UNAVAILABLE')), {
+          once: true
+        });
+      });
+    }
+  }).catch(() => {});
+}
 async function prompt() {
   try {
     const result = await MarMessageBox.prompt('Choose a label.', 'Rename record', {
@@ -57,6 +72,8 @@ async function prompt() {
 
 <template>
   <SharedTooltipHost />
+  <button type="button" @click="submitChange">Update record</button>
+  <span data-attempts>{{ attempts }}</span>
   <div id="confirmation-host"></div>
   <button type="button" @click="opened">Open editor</button>
   <button type="button" @click="prompt">Open prompt</button>

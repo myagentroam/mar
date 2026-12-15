@@ -113,13 +113,18 @@ function revoke(id: string) {
       await MarMessageBox.confirm(
         msg(items.value?.length === 1 ? 'webhookRevokeLast' : 'webhookRevokeConfirm'),
         msg('webhookRevoke'),
-        { type: 'warning' }
+        {
+          type: 'warning',
+          signal,
+          submit: async () => {
+            await props.client.revokeSecret(key, id);
+          }
+        }
       );
     } catch {
       return;
     }
-    if (signal.aborted) return;
-    await props.client.revokeSecret(key, id);
+
     if (signal.aborted) return;
     delete plaintext.value[id];
     items.value = items.value?.filter((item) => item.id !== id);

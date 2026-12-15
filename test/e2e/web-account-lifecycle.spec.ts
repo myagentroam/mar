@@ -1,3 +1,4 @@
+import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
@@ -13,7 +14,7 @@ async function openWorkspace(page: Page): Promise<void> {
   await expect(page.getByRole('textbox', { name: '输入消息' })).toBeVisible();
 }
 
-test('same-page account changes discard attachments and uploads while restoring only the current account draft', async ({
+test('account changes reload the document and discard attachments and uploads while restoring only the current account draft', async ({
   page
 }) => {
   const writes: {
@@ -50,31 +51,17 @@ test('same-page account changes discard attachments and uploads while restoring 
   let pendingStarted = false;
   let oldFollowups = 0;
   const attachmentIds = new Map<string, string>();
-  await page.route('**/api/workspaces/workspace-1/uploads', async (route) => {
-    const input = route.request().postDataJSON() as {
-      name: string;
-      size: number;
-      composerAttachmentId: string;
-    };
-    attachmentIds.set(input.name, input.composerAttachmentId);
-    if (input.name === 'pending-private.txt') {
-      pendingStarted = true;
-      await pending;
-      await json(route, {
-        upload: { uploadId: 'old-pending', receivedBytes: 0, size: input.size }
-      }).catch(() => undefined);
-      return;
+  await mockWorkspaceUploadRelay(page, {
+    beforeBody: async (upload) => {
+      attachmentIds.set(upload.fileName, upload.composerAttachment!.id);
+      if (upload.fileName === 'pending-private.txt') {
+        pendingStarted = true;
+        await pending;
+      }
+    },
+    received: (upload) => {
+      if (upload.fileName === 'pending-private.txt') oldFollowups++;
     }
-    return json(route, {
-      upload: { uploadId: `account-${userId}-upload`, receivedBytes: input.size, size: input.size }
-    });
-  });
-  await page.route('**/api/workspaces/workspace-1/uploads/*/complete', (route) =>
-    json(route, { upload: { receivedBytes: 5 } })
-  );
-  await page.route('**/api/workspaces/workspace-1/uploads/old-pending/**', (route) => {
-    oldFollowups += 1;
-    return json(route, { upload: { receivedBytes: 5 } });
   });
   await page.addInitScript(() => {
     sessionStorage.setItem('mar.workbench.draft.node-1.workspace-1', 'unowned legacy text');
@@ -108,10 +95,14 @@ test('same-page account changes discard attachments and uploads while restoring 
 
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '退出登录' }).click();
+    const navigation = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame());
     await page
       .getByRole('dialog', { name: '退出登录' })
       .getByRole('button', { name: '确定', exact: true })
       .click();
+    await expect(page.locator('.sign-out-mask .mar-ui-loading')).toBeVisible();
+    await expect(page.locator('.console-shell')).toHaveAttribute('inert', '');
+    await navigation;
     await expect(page.getByRole('button', { name: '进入控制台' })).toBeVisible();
     expect(
       await page.evaluate(() =>

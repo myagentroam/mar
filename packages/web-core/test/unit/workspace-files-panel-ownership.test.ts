@@ -106,9 +106,10 @@ it.each([
 ] as const)(
   'finishes a confirmed deletion through the Files owner after panel unmount (%s)',
   async (scenario) => {
-    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue(
-      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
-    );
+    vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+      await options!.submit!(new AbortController().signal);
+      return 'confirm' as const;
+    });
     let resolve!: (value: undefined) => void;
     let reject!: (error: Error) => void;
     const mutation = vi.fn(

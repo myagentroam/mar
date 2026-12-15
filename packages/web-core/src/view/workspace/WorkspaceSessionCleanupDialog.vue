@@ -70,20 +70,21 @@ const deletedByRunner = computed(() => {
     .map(([runner, count]) => `${runnerLabel(runner)} ${count}`);
 });
 
-function requestClose(done: () => void): void {
-  if (!loading.value) done();
-}
-
 function close(): void {
   if (loading.value) return;
   emit('update:modelValue', false);
 }
 
 async function submit(): Promise<void> {
-  const valid = await formRef.value?.validate().catch(() => false);
-  if (!valid || loading.value || form.inactiveDays === undefined) return;
+  if (loading.value) return;
   loading.value = true;
   try {
+    if (
+      !(await formRef.value?.validate().catch(() => false)) ||
+      !formRef.value ||
+      form.inactiveDays === undefined
+    )
+      return;
     const nextResult = await props.cleanup(form.inactiveDays);
     if (nextResult !== undefined) result.value = nextResult;
   } catch (error) {
@@ -106,10 +107,7 @@ async function submit(): Promise<void> {
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
     class="workspace-session-cleanup-dialog"
-    :before-close="requestClose"
-    :close-on-click-modal="!loading"
-    :close-on-press-escape="!loading"
-    :show-close="!loading"
+    :doing="loading"
     :model-value="modelValue"
     :title="translate('generated.workspaceSessionCleanupDialog.title')"
     width="min(480px, calc(100vw - 32px))"

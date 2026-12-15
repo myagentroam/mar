@@ -1,6 +1,6 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # Continue on Mobile
@@ -15,7 +15,7 @@ Tap the fixed **Notes** icon on the right of the top bar to open the dialog with
 
 Other top-bar menus, such as Work, Admin, and Settings, have no additional X close button; use the scrim, Escape, or the active top-bar entry to dismiss them. Browser Back, including the browser's edge-swipe back gesture, closes the menu before leaving the current work surface. Switching menu entries replaces the current panel rather than stacking panels; switching to Work or Chat closes existing menus. **Mark all as read** remains available when there are unread notifications. Opening the list alone does not mark all notifications read. Brief previews of new notifications do not automatically open the full panel or mark notifications read.
 
-Browser Back also dismisses the current session, file or terminal tool layer, or the topmost file/image preview or task dialog, keeping the underlying work surface. Editing follows the existing close policy. If a discard confirmation appears, Back cancels that confirmation and preserves the edits. Closing a preview does not download or delete a file, and hiding Terminal does not end its process. Gallery navigation, image zoom and horizontal content scrolling are not back gestures. Native browser or system dialogs retain their own behavior.
+Browser Back also dismisses the current session, file or terminal tool layer, or the topmost file/image preview or task dialog, keeping the underlying work surface. Back does not dismiss a dialog while it is submitting changes. If a discard confirmation appears, Back cancels that confirmation and preserves the edits. Closing a preview does not download or delete a file, and hiding Terminal does not end its process. Gallery navigation, image zoom and horizontal content scrolling are not back gestures. Native browser or system dialogs retain their own behavior.
 
 HTML previews use the same auxiliary work surface. Previewing from source temporarily hides the file window; return to source to continue editing the draft. See [file preview](files.md).
 

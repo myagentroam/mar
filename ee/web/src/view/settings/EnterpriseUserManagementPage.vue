@@ -70,21 +70,19 @@ const editingUser = ref<EnterpriseUser>();
 const userDetail = ref<EnterpriseUser>();
 const userFormRef = ref<FormInstance>();
 const createUserTrigger = ref<InstanceType<typeof MarButton>>();
-const creatingUser = ref(false);
-let userGeneration = 0;
+const savingUser = ref(false);
+const lifetime = new AbortController();
 let disposed = false;
 let returningFromCreation = false;
 watch(
   userOpen,
   (open) => {
     if (open) returningFromCreation = editingUser.value === undefined;
-    userGeneration += 1;
-    creatingUser.value = false;
   },
   { flush: 'sync' }
 );
-function isCurrentUserDialog(generation: number): boolean {
-  return !disposed && userOpen.value && generation === userGeneration;
+function isCurrentUserDialog(): boolean {
+  return !disposed && userOpen.value;
 }
 function restoreCreateFocus(): void {
   if (!returningFromCreation) return;
@@ -249,7 +247,7 @@ function changeSort(input: { readonly prop?: string; readonly order?: string | n
     input.order === 'descending' ? 'desc' : input.order === 'ascending' ? 'asc' : undefined;
   void usersPage.load(true);
 }
-async function createUser(draft: typeof userForm.value, generation: number): Promise<void> {
+async function createUser(draft: typeof userForm.value): Promise<void> {
   try {
     const result = await props.request<{ user: EnterpriseUser; temporaryPassword: string }>(
       '/api/enterprise/users',
@@ -269,10 +267,10 @@ async function createUser(draft: typeof userForm.value, generation: number): Pro
       username: result.user.username,
       password: result.temporaryPassword
     });
-    if (isCurrentUserDialog(generation)) userOpen.value = false;
+    if (isCurrentUserDialog()) userOpen.value = false;
     await load();
   } catch (error) {
-    if (!isCurrentUserDialog(generation)) return;
+    if (!isCurrentUserDialog()) return;
     showMessage(
       error instanceof Error
         ? errorMessage(error)
@@ -299,55 +297,48 @@ function openEditUser(user: EnterpriseUser): void {
   userOpen.value = true;
 }
 async function saveUser(): Promise<void> {
-  if (!userOpen.value || disposed) return;
-  const generation = userGeneration;
-  const target = editingUser.value;
-  if (target === undefined) {
-    if (creatingUser.value) return;
-    const draft = { ...userForm.value };
-    creatingUser.value = true;
-    try {
-      const valid = await userFormRef.value?.validate().catch(() => false);
-      if (valid && isCurrentUserDialog(generation)) await createUser(draft, generation);
-    } finally {
-      if (isCurrentUserDialog(generation)) creatingUser.value = false;
-    }
-    return;
-  }
-  const userId = target.id;
-  const draft = userForm.value;
-  const valid = await userFormRef.value?.validate().catch(() => false);
-  if (!valid || !isCurrentUserDialog(generation)) return;
+  if (!isCurrentUserDialog() || savingUser.value || !props.writable) return;
+  savingUser.value = true;
   try {
-    await props.request(`/api/enterprise/users/${userId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        email: draft.email || null,
-        nickname: draft.nickname || null,
-        role: draft.role,
-        organizationId: draft.organizationId
-      })
-    });
-  } catch (error) {
-    if (!isCurrentUserDialog(generation)) return;
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.organizationUserManagementPage.unableToUpdateUser'),
-      'error',
-      error
-    );
-    return;
+    const target = editingUser.value;
+    const valid = await userFormRef.value?.validate().catch(() => false);
+    if (!valid || !isCurrentUserDialog() || !props.writable) return;
+    const draft = { ...userForm.value };
+    if (!target) return await createUser(draft);
+    const userId = target.id;
+    try {
+      await props.request(`/api/enterprise/users/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          email: draft.email || null,
+          nickname: draft.nickname || null,
+          role: draft.role,
+          organizationId: draft.organizationId
+        })
+      });
+    } catch (error) {
+      if (!isCurrentUserDialog()) return;
+      showMessage(
+        error instanceof Error
+          ? errorMessage(error)
+          : translate('generated.organizationUserManagementPage.unableToUpdateUser'),
+        'error',
+        error
+      );
+      return;
+    }
+    if (isCurrentUserDialog()) {
+      userOpen.value = false;
+      editingUser.value = undefined;
+      showMessage(translate('generated.organizationUserManagementPage.userUpdated'), 'success');
+    }
+  } finally {
+    savingUser.value = false;
   }
-  if (isCurrentUserDialog(generation)) {
-    userOpen.value = false;
-    editingUser.value = undefined;
-    showMessage(translate('generated.organizationUserManagementPage.userUpdated'), 'success');
-  }
-  // A completed write still changes the list, even if its dialog is gone.
   if (!disposed) await load();
 }
 async function resetPassword(user: EnterpriseUser): Promise<void> {
+  let password = '';
   try {
     await MarMessageBox.confirm(
       translate(
@@ -358,18 +349,23 @@ async function resetPassword(user: EnterpriseUser): Promise<void> {
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          if (!props.writable) throw 'cancel';
+          const result = await props.request<{ temporaryPassword: string }>(
+            `/api/management/users/${user.id}/reset-password`,
+            { method: 'POST' }
+          );
+          password = result.temporaryPassword;
+        },
         confirmButtonText: translate('generated.organizationUserManagementPage.resetPassword2'),
         cancelButtonText: translate('generated.organizationUserManagementPage.cancel')
       }
     );
-    const result = await props.request<{ temporaryPassword: string }>(
-      `/api/management/users/${user.id}/reset-password`,
-      { method: 'POST' }
-    );
     credentialResults.value.push({
       titleKey: 'generated.organizationUserManagementPage.passwordReset',
       username: user.username,
-      password: result.temporaryPassword
+      password
     });
   } catch (error) {
     if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
@@ -417,11 +413,15 @@ async function removeUser(user: EnterpriseUser): Promise<void> {
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          if (!props.writable) throw 'cancel';
+          await props.request(`/api/management/users/${user.id}`, { method: 'DELETE' });
+        },
         confirmButtonText: translate('generated.organizationUserManagementPage.deleteUser2'),
         cancelButtonText: translate('generated.organizationUserManagementPage.cancel2')
       }
     );
-    await props.request(`/api/management/users/${user.id}`, { method: 'DELETE' });
     await load();
   } catch (error) {
     if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
@@ -433,8 +433,8 @@ onMounted(() => {
 });
 onUnmounted(() => {
   disposed = true;
+  lifetime.abort();
   loadSequence += 1;
-  userGeneration += 1;
   usersPage.dispose();
 });
 </script>
@@ -609,6 +609,7 @@ onUnmounted(() => {
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="userOpen"
       v-model="userOpen"
+      :doing="savingUser"
       @close="userOpen = false"
       @close-auto-focus="restoreCreateFocus"
       :title="
@@ -629,13 +630,13 @@ onUnmounted(() => {
           ><MarInput
             v-model="userForm.username"
             :placeholder="translate('generated.organizationUserManagementPage.enterAUsername2')"
-            :disabled="creatingUser || editingUser !== undefined" /></MarFormItem
+            :disabled="savingUser || editingUser !== undefined" /></MarFormItem
         ><MarFormItem
           :label="translate('generated.organizationUserManagementPage.email2')"
           prop="email"
           ><MarInput
             v-model="userForm.email"
-            :disabled="creatingUser"
+            :disabled="savingUser"
             :placeholder="
               translate('generated.organizationUserManagementPage.enterAnEmailAddressOptional')
             " /></MarFormItem
@@ -644,7 +645,7 @@ onUnmounted(() => {
           prop="nickname"
           ><MarInput
             v-model="userForm.nickname"
-            :disabled="creatingUser"
+            :disabled="savingUser"
             :placeholder="
               translate('generated.organizationUserManagementPage.enterADisplayNameOptional')
             " /></MarFormItem
@@ -653,7 +654,7 @@ onUnmounted(() => {
           prop="role"
           ><MarSelect
             v-model="userForm.role"
-            :disabled="creatingUser || editingUser?.fixedAdmin"
+            :disabled="savingUser || editingUser?.fixedAdmin"
             :placeholder="translate('generated.organizationUserManagementPage.selectARole3')"
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
@@ -671,7 +672,7 @@ onUnmounted(() => {
             }}</span>
             <MarCascader
               v-model="userForm.organizationId"
-              :disabled="creatingUser || userForm.role === 'ADMIN'"
+              :disabled="savingUser || userForm.role === 'ADMIN'"
               filterable
               :placeholder="
                 translate('generated.organizationUserManagementPage.selectAnOrganization3')
@@ -681,20 +682,14 @@ onUnmounted(() => {
               :clear-icon="marIcon('clear-input')"
             /> </label></MarFormItem></MarForm
       ><template #footer
-        ><MarButton @click="userOpen = false">{{
+        ><MarButton :disabled="savingUser" @click="userOpen = false">{{
           translate('generated.organizationUserManagementPage.cancel5')
         }}</MarButton
-        ><MarButton
-          type="primary"
-          :disabled="!writable"
-          :loading="creatingUser"
-          @click="saveUser"
-          >{{
-            editingUser === undefined
-              ? translate('generated.organizationUserManagementPage.createUser3')
-              : translate('generated.organizationUserManagementPage.save2')
-          }}</MarButton
-        ></template
+        ><MarButton type="primary" :disabled="!writable" :loading="savingUser" @click="saveUser">{{
+          editingUser === undefined
+            ? translate('generated.organizationUserManagementPage.createUser3')
+            : translate('generated.organizationUserManagementPage.save2')
+        }}</MarButton></template
       ></MarDialog
     >
     <MarDialog

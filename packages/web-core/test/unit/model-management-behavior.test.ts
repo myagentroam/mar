@@ -1320,7 +1320,10 @@ describe('Model management component behavior', () => {
     const confirmation = vi
       .spyOn(MarMessageBox, 'confirm')
       .mockRejectedValueOnce('cancel')
-      .mockResolvedValue('confirm' as never);
+      .mockImplementation(async (_message, _title, options) => {
+        await options?.submit?.(new AbortController().signal);
+        return 'confirm' as const;
+      });
     const view = renderComponent(Page, {
       request,
       canManageModels: false,

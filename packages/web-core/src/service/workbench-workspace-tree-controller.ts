@@ -393,6 +393,22 @@ export function createWorkbenchWorkspaceTreeController(
         translate('generated.workbenchWorkspaceTreeController.unregisterWorkspace'),
         {
           icon: marIcon('warning'),
+          submit: async () => {
+            if (!workspace.manageable) throw 'cancel';
+            loading.value = true;
+            try {
+              await options.request(
+                `/api/workspaces/${encodeURIComponent(workspace.id)}?nodeId=${encodeURIComponent(nodeId)}`,
+                { method: 'DELETE' }
+              );
+            } finally {
+              loading.value = false;
+            }
+          },
+          submitError: (error) =>
+            translate('generated.workbenchWorkspaceTreeController.unableToUnregisterTheWorkspace', {
+              value0: options.errorMessage(error)
+            }),
           confirmButtonText: translate('generated.workbenchWorkspaceTreeController.unregister'),
           cancelButtonText: translate('generated.workbenchWorkspaceTreeController.cancel'),
           type: 'warning'
@@ -403,10 +419,6 @@ export function createWorkbenchWorkspaceTreeController(
     }
     loading.value = true;
     try {
-      await options.request(
-        `/api/workspaces/${encodeURIComponent(workspace.id)}?nodeId=${encodeURIComponent(nodeId)}`,
-        { method: 'DELETE' }
-      );
       options.releaseRemovedWorkspaceDrafts(nodeId, workspace.id);
       const remaining = workspacesForNode(nodeId).filter((item) => item.id !== workspace.id);
       cacheNodeWorkspaces(nodeId, remaining);

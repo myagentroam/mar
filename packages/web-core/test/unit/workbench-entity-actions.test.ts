@@ -11,6 +11,14 @@ import { localePreferenceService } from '../../src/service/locale-preference-ser
 import { ApiError } from '../../src/util/api-error.js';
 import type { NodeSummary, Session } from '../../src/model/workbench.js';
 
+async function confirmWrite(
+  _message: unknown,
+  _title: unknown,
+  options: { submit: () => Promise<void> }
+) {
+  await options.submit();
+  return 'confirm';
+}
 const node = { id: 'node', displayName: 'before' } as NodeSummary;
 function state(
   request: ReturnType<typeof vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>>
@@ -211,9 +219,9 @@ describe('Public workbench entity actions', () => {
       const request = vi.fn();
       const current = state(request);
       if (timing === 'before') current.canDeleteSession.mockReturnValue(false);
-      dialogs.confirm.mockImplementation(async () => {
+      dialogs.confirm.mockImplementation(async (message, title, options) => {
         current.canDeleteSession.mockReturnValue(false);
-        return 'confirm';
+        return confirmWrite(message, title, options);
       });
       expect(
         await current.service.deleteSession({ id: 'session', runner: 'mar-agent' } as Session)
@@ -227,7 +235,7 @@ describe('Public workbench entity actions', () => {
 
   it('blocks submissions only for the deleted session and releases its gate after eight seconds', async () => {
     vi.useFakeTimers();
-    dialogs.confirm.mockResolvedValue('confirm');
+    dialogs.confirm.mockImplementation(confirmWrite);
     const response = Promise.withResolvers<void>();
     const request = vi.fn(() => response.promise);
     const current = state(request);
@@ -257,7 +265,7 @@ describe('Public workbench entity actions', () => {
   });
 
   it('does not delete a session while its own submission gate is occupied', async () => {
-    dialogs.confirm.mockResolvedValue('confirm');
+    dialogs.confirm.mockImplementation(confirmWrite);
     const request = vi.fn();
     const current = state(request);
     const finish = current.bindSession('session').begin('session:session')!;
@@ -322,7 +330,7 @@ describe('Public workbench entity actions', () => {
     'explains what session deletion removes and confirms success (%s)',
     async (locale, title, childSessions, irreversible, success) => {
       localePreferenceService().setLocale(locale);
-      dialogs.confirm.mockResolvedValue('confirm');
+      dialogs.confirm.mockImplementation(confirmWrite);
       const request = vi.fn().mockResolvedValue(undefined);
       const current = state(request);
 
@@ -344,7 +352,7 @@ describe('Public workbench entity actions', () => {
   );
 
   it('clears only the parent relationship after confirmation and reports request failures', async () => {
-    dialogs.confirm.mockResolvedValue('confirm');
+    dialogs.confirm.mockImplementation(confirmWrite);
     const child = {
       id: 'session/child',
       workspaceId: 'workspace',
@@ -372,9 +380,10 @@ describe('Public workbench entity actions', () => {
 
   it('ignores a duplicate move while confirmation is pending', async () => {
     let resolveConfirmation!: (value: string) => void;
-    dialogs.confirm.mockImplementation(
-      () => new Promise((resolve) => (resolveConfirmation = resolve))
-    );
+    dialogs.confirm.mockImplementation(async (message, title, options) => {
+      await new Promise<string>((resolve) => (resolveConfirmation = resolve));
+      return confirmWrite(message, title, options);
+    });
     const moved = {
       id: 'child',
       workspaceId: 'workspace',

@@ -106,3 +106,25 @@ test('Browser history selects only the current page and clears selection on filt
     await fixture.close();
   }
 });
+
+test('Browser history reconciles an unknown deletion without offering a duplicate write', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-history.html');
+  try {
+    await page.goto(`${fixture.url}browser-history.html?unknown`);
+    const history = page.getByRole('dialog', { name: 'Browsing history', exact: true });
+    await history.getByRole('button', { name: 'Select all on this page' }).click();
+    await history.getByRole('button', { name: 'Delete selected' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete browsing history' });
+    const remove = confirm.getByRole('button', { name: 'Delete', exact: true });
+    await remove.click();
+    await expect(confirm.getByRole('alert')).toContainText('unknown');
+    await expect(remove).toBeDisabled();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(history.getByRole('checkbox')).toHaveCount(2, { timeout: 2500 });
+    await expect(history.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  } finally {
+    await fixture.close();
+  }
+});

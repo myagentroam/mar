@@ -25,19 +25,52 @@ describe('Public Account Quick Tip Read', () => {
         );
       const service = createQuickPromptService({ request });
       const old = service.refresh();
-      service.clear();
-      const current = service.refresh();
+      service.dispose();
+      const nextService = createQuickPromptService({ request });
+      const current = nextService.refresh();
       if (outcome === 'success') resolveOld({ prompts: [{ id: 'private-old-prompt' }] });
       else rejectOld(new Error('old request failed'));
       await old;
       expect(service.prompts.value).toEqual([]);
-      expect(service.loading.value).toBe(true);
+      expect(nextService.loading.value).toBe(true);
       expect(service.failed.value).toBe(false);
       resolveCurrent({ prompts: [] });
       await current;
-      expect(service.loading.value).toBe(false);
+      expect(nextService.loading.value).toBe(false);
     }
   );
+
+  it('publishes deletion despite owner teardown and ignores stale reads and prior accounts', async () => {
+    const stale = Promise.withResolvers<unknown>();
+    const latest = Promise.withResolvers<unknown>();
+    const removed = Promise.withResolvers<unknown>();
+    const row = { id: 'a', phrase: 'review', prompt: 'old', updatedAt: 1 };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ prompts: [row] })
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({})
+      .mockReturnValueOnce(latest.promise)
+      .mockReturnValueOnce(removed.promise)
+      .mockResolvedValueOnce({ prompts: [row] });
+    const service = createQuickPromptService({ request });
+    await service.refresh();
+    const prior = service.refresh();
+    await service.writes.remove('a');
+    stale.resolve({ prompts: [row] });
+    await prior;
+    expect(service.prompts.value).toEqual([]);
+    latest.resolve({ prompts: [] });
+    await service.refresh();
+    const old = service.writes.remove('a');
+    service.dispose();
+    const nextService = createQuickPromptService({ request });
+    await nextService.refresh();
+    removed.resolve({});
+    await old;
+    expect(service.prompts.value).toEqual([]);
+    expect(nextService.prompts.value).toEqual([row]);
+  });
 
   it('publishes a committed write before reopening and rejects an older snapshot', async () => {
     const stale = Promise.withResolvers<unknown>();
@@ -65,22 +98,23 @@ describe('Public Account Quick Tip Read', () => {
     expect(service.loading.value).toBe(false);
   });
 
-  it('does not publish an earlier account write or unlock a newer edit after clear', async () => {
+  it('does not publish an earlier account write or unlock a newer edit after document disposal', async () => {
     const old = Promise.withResolvers<unknown>();
     const current = Promise.withResolvers<unknown>();
     const request = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
     const service = createQuickPromptService({ request });
     const draft = { phrase: 'review', prompt: 'first' };
     const saving = service.writes.save('id', draft);
-    service.clear();
-    const next = service.writes.save('id', { ...draft, prompt: 'second' });
+    service.dispose();
+    const nextService = createQuickPromptService({ request });
+    const next = nextService.writes.save('id', { ...draft, prompt: 'second' });
     old.resolve({ prompt: { id: 'id', ...draft, updatedAt: 1 } });
     await saving;
     expect(service.prompts.value).toEqual([]);
-    expect(service.writes.pending.has('id')).toBe(true);
+    expect(nextService.writes.pending.has('id')).toBe(true);
     current.resolve({ prompt: { id: 'id', phrase: 'review', prompt: 'second', updatedAt: 2 } });
     await next;
-    expect(service.prompts.value[0]?.prompt).toBe('second');
+    expect(nextService.prompts.value[0]?.prompt).toBe('second');
   });
 
   it('Coalesce concurrent refreshes, keep the old list after failure, and allow a later retry', async () => {

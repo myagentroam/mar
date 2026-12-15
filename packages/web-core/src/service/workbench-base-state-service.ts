@@ -6,8 +6,7 @@ import {
 import { createAdminSessionStateService } from './admin-session-state-service.js';
 import { createWorkbenchHttpService } from './workbench-http-service.js';
 import { createWorkspaceSessionPagingService } from './workspace-session-paging-service.js';
-
-const USER_CSRF_STORAGE_KEY = 'mar.user.csrf-token';
+import { USER_CSRF_STORAGE_KEY } from './csrf-token-storage.js';
 
 /** Creates ordinary tab-local state; product navigation and extensions stay with the host. */
 export function createWorkbenchBaseStateService(options: {

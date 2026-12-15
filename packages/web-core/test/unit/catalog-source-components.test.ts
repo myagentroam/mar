@@ -298,7 +298,10 @@ describe('Public source discovery and catalog management', () => {
       const confirm = vi
         .spyOn(MarMessageBox, 'confirm')
         .mockRejectedValueOnce('cancel')
-        .mockResolvedValue('confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>);
+        .mockImplementation(async (_message, _title, options) => {
+          await options?.submit?.(new AbortController().signal);
+          return 'confirm' as const;
+        });
       const source = {
         id: 'source/id',
         name: 'Complete source',

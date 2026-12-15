@@ -1581,7 +1581,7 @@ export function createWorkbenchPageController<
     workspaceTreeService.clear();
     workspaceTabService.restore([]);
     terminalDocks.clear();
-    quickPromptService.clear();
+    quickPromptService.dispose();
     composerSkillService.clear();
     nodeRegistration.clear();
     closeWorkspaceRegistration();

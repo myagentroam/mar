@@ -6,7 +6,22 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import marEn from '@myagentroam/mar-ui/locale/en';
 import marZhCn from '@myagentroam/mar-ui/locale/zh-cn';
-import { computed, onBeforeUnmount, provide, ref, useId, useTemplateRef, type VNode } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  provide,
+  ref,
+  useId,
+  useTemplateRef,
+  type VNode
+} from 'vue';
+import {
+  submissionError,
+  submissionUnknown,
+  useDialogSubmission
+} from '../../service/dialog-submission.js';
+import { errorMessage } from '../../util/error-presentation.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import { localePreferenceService } from '../../service/locale-preference-service.js';
 import type {
@@ -30,10 +45,12 @@ provide(
   computed(() => locales[locale.value])
 );
 
+const { doing, run } = useDialogSubmission();
 const open = ref(true);
 const closing = ref(false);
 const value = ref(props.options.inputValue ?? '');
 const error = ref('');
+const unknown = ref(false);
 const id = useId();
 const input = useTemplateRef<InstanceType<typeof MarInput>>('input');
 const confirmAction = useTemplateRef<InstanceType<typeof MarButton>>('confirmAction');
@@ -43,7 +60,10 @@ const history = createMobileLayerHistoryService({
   isOpen: () => open.value,
   close: () => dialog.value?.handleClose()
 });
-onBeforeUnmount(() => history.dispose());
+onBeforeUnmount(() => {
+  open.value = false;
+  history.dispose();
+});
 
 function show(options: FocusOptions) {
   history.start();
@@ -54,15 +74,31 @@ function show(options: FocusOptions) {
 }
 
 function settle(action: MarMessageBoxAction) {
-  if (!open.value) return;
+  if (!open.value || doing.value) return;
   open.value = false;
   history.dispose();
   emit('finish', action, value.value);
 }
 
-function submit() {
+async function submit() {
   // A dialog can still receive form submissions while its exit animation runs.
-  if (closing.value) return;
+  if (!open.value || closing.value || doing.value || unknown.value || props.options.signal?.aborted)
+    return;
+  if (props.variant === 'confirm' && props.options.submit) {
+    error.value = '';
+    try {
+      if (!(await run(props.options.submit))) return;
+    } catch (cause) {
+      if (cause === 'cancel') return settle('cancel');
+      if (open.value && !props.options.signal?.aborted) {
+        unknown.value = submissionUnknown(cause);
+        error.value = submissionError(cause, props.options.submitError ?? errorMessage);
+        await nextTick();
+        cancelAction.value?.focus({ preventScroll: true });
+      }
+      return;
+    }
+  }
   if (props.variant === 'prompt') {
     const { inputPattern, inputValidator, inputErrorMessage } = props.options;
     if (inputPattern) inputPattern.lastIndex = 0;
@@ -88,6 +124,7 @@ const MessageBody = () => props.message;
     v-if="open"
     ref="dialog"
     :model-value="open"
+    :doing="doing"
     :title="title"
     :aria-describedby="`${id}-message`"
     :close-on-click-modal="variant !== 'alert'"
@@ -128,12 +165,28 @@ const MessageBody = () => props.message;
         {{ error }}
       </p>
     </form>
+    <p
+      v-if="variant === 'confirm' && error"
+      :id="`${id}-error`"
+      class="mar-message-box__error"
+      role="alert"
+    >
+      {{ error }}
+    </p>
     <template #footer>
-      <MarButton v-if="variant !== 'alert'" ref="cancelAction" @click="settle('cancel')">
+      <MarButton
+        v-if="variant !== 'alert'"
+        ref="cancelAction"
+        :aria-describedby="variant === 'confirm' && error ? `${id}-error` : undefined"
+        :disabled="doing"
+        @click="settle('cancel')"
+      >
         {{ options.cancelButtonText ?? locales[locale].messageBox.cancel }}
       </MarButton>
       <MarButton
         ref="confirmAction"
+        :disabled="unknown"
+        :loading="doing"
         :type="options.confirmButtonType ?? 'primary'"
         :native-type="variant === 'prompt' ? 'submit' : 'button'"
         :form="variant === 'prompt' ? id : undefined"

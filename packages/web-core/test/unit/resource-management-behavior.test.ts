@@ -64,7 +64,10 @@ describe('Public resource operation behavior', () => {
         csrfStorageKey: 'test',
         onUnauthenticated: vi.fn()
       });
-      vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+      vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+        await options?.submit?.(new AbortController().signal);
+        return 'confirm' as const;
+      });
       const alert = vi.spyOn(MarMessageBox, 'alert').mockResolvedValue('confirm');
       const view = renderComponent(
         defineComponent({
@@ -139,7 +142,10 @@ describe('Public resource operation behavior', () => {
   });
 
   it('reports an already submitted removal failure after leaving the panel', async () => {
-    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+      await options?.submit?.(new AbortController().signal);
+      return 'confirm' as const;
+    });
     const removal = Promise.withResolvers<void>();
     const request = vi
       .fn()
@@ -241,7 +247,10 @@ describe('Public resource operation behavior', () => {
       const confirmation = vi
         .spyOn(MarMessageBox, 'confirm')
         .mockRejectedValueOnce('cancel')
-        .mockResolvedValue('confirm' as never);
+        .mockImplementation(async (_message, _title, options) => {
+          await options?.submit?.(new AbortController().signal);
+          return 'confirm' as const;
+        });
       const validate = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
       const changed = vi.fn();
       const view = renderComponent(
@@ -275,11 +284,12 @@ describe('Public resource operation behavior', () => {
         request.mockImplementationOnce(() => pending.promise);
         const save = trigger(button(common.save), 'onClick');
         await flushComponent();
-        await trigger(button(messages.cancel4), 'onClick');
-        await trigger(button(messages.edit), 'onClick');
-        await trigger(name(), 'onUpdate:modelValue', 'Second draft');
+        expect(button(messages.cancel4)?.props.disabled).toBe(true);
+        expect(button(common.save)?.props.loading).toBe(true);
         pending.resolve({});
         await save;
+        await trigger(button(messages.edit), 'onClick');
+        await trigger(name(), 'onUpdate:modelValue', 'Second draft');
         expect(button(common.save)).toBeDefined();
         expect(name().props.modelValue).toBe('Second draft');
         expect(changed).toHaveBeenCalledOnce();
@@ -344,7 +354,10 @@ describe('Public resource operation behavior', () => {
     const confirmation = vi
       .spyOn(MarMessageBox, 'confirm')
       .mockRejectedValueOnce('cancel')
-      .mockResolvedValue('confirm' as never);
+      .mockImplementation(async (_message, _title, options) => {
+        await options?.submit?.(new AbortController().signal);
+        return 'confirm' as const;
+      });
     const view = renderComponent(NodePage, { request, writable: true });
     const button = (label: string) =>
       view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;

@@ -77,16 +77,23 @@ const registrationRules: FormRules<{ path: string }> = {
 const registrationUnavailable = computed(
   () => props.loading || props.loadingDirectory || !props.nodeReady || props.registrationDisabled
 );
+const validating = ref(false);
+const doing = computed(() => validating.value || props.loading);
 async function submitRegistration(): Promise<void> {
   const form = registrationForm.value;
-  if (form === undefined || registrationUnavailable.value) return;
-  if (!(await form.validate().catch(() => false))) return;
-  if (registrationForm.value === form && !registrationUnavailable.value) emit('register');
+  if (form === undefined || registrationUnavailable.value || doing.value) return;
+  validating.value = true;
+  try {
+    if (!(await form.validate().catch(() => false))) return;
+    if (registrationForm.value === form && !registrationUnavailable.value) emit('register');
+  } finally {
+    validating.value = false;
+  }
 }
 
 function closeRegistration(): void {
   // The parent owns visibility and immediately unmounts the picker on close.
-  if (!props.loading) emit('close');
+  if (!doing.value) emit('close');
 }
 
 const directoryForm = ref<FormInstance>();
@@ -188,10 +195,10 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
     :model-value="open"
     :title="translate('generated.workspaceRegistrationPicker.registerWorkspace')"
     width="min(980px, calc(100vw - 32px))"
-    :show-close="!loading"
+    :doing="doing"
     :before-close="closeRegistration"
   >
-    <div class="workspace-picker">
+    <div class="workspace-picker" :inert="doing">
       <slot name="ownership" />
 
       <div v-if="directory !== undefined" class="workspace-picker-toolbar mar-workbench-control">
@@ -423,13 +430,13 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
       </template>
     </MarDialog>
     <template #footer>
-      <MarButton native-type="button" :disabled="loading" @click="closeRegistration">{{
+      <MarButton native-type="button" :disabled="doing" @click="closeRegistration">{{
         translate('generated.workspaceRegistrationPicker.cancel')
       }}</MarButton>
       <MarButton
         :form="registrationFormId"
         :disabled="registrationUnavailable || !selectedPathValid"
-        :loading="loading"
+        :loading="doing"
         native-type="submit"
         type="primary"
       >

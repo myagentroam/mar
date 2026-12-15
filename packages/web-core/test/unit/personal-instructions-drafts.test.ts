@@ -179,7 +179,11 @@ describe('Personal instruction draft ownership', () => {
 
   it('clears only the confirmed scope and retains other drafts while its response is pending', async () => {
     const confirmation = gate<Awaited<ReturnType<typeof MarMessageBox.confirm>>>();
-    vi.spyOn(MarMessageBox, 'confirm').mockReturnValue(confirmation.promise);
+    vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_m, _t, options) => {
+      await confirmation.promise;
+      await options!.submit!(new AbortController().signal);
+      return confirmed;
+    });
     const { view, edit, select, response, request, value, clear } = await setup();
     try {
       await edit('Common clear draft');
@@ -189,6 +193,7 @@ describe('Personal instruction draft ownership', () => {
       confirmation.resolve(confirmed);
       await flushComponent();
       expect(request).toHaveBeenLastCalledWith('/api/personal-instructions/COMMON', {
+        signal: expect.any(AbortSignal),
         method: 'DELETE'
       });
       response.resolve({ instructions: { ...initial, common: '' } });
@@ -204,7 +209,18 @@ describe('Personal instruction draft ownership', () => {
   });
 
   it('retains drafts on clear failure and does not write after canceling confirmation', async () => {
-    const confirm = vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue(confirmed);
+    const reported = vi.fn();
+    const confirm = vi
+      .spyOn(MarMessageBox, 'confirm')
+      .mockImplementation(async (_m, _t, options) => {
+        try {
+          await options!.submit!(new AbortController().signal);
+          return confirmed;
+        } catch (cause) {
+          reported(options!.submitError!(cause));
+          throw 'cancel';
+        }
+      });
     const { view, edit, select, response, request, value, error, clear } = await setup();
     try {
       await edit('Common clear retry');
@@ -214,13 +230,16 @@ describe('Personal instruction draft ownership', () => {
       await edit('MAR retained');
       response.reject(new Error('Clear unavailable'));
       await pending;
-      expect(error()).toHaveLength(1);
+      await flushComponent();
+      expect(reported).toHaveBeenCalledOnce();
+      expect(error()).toHaveLength(0);
       await select(0);
       expect(value()).toBe('Common clear retry');
       confirm.mockRejectedValueOnce('cancel');
       await clear();
       expect(request).toHaveBeenCalledTimes(2);
-      expect(error()).toHaveLength(1);
+      expect(reported).toHaveBeenCalledOnce();
+      expect(error()).toHaveLength(0);
       await select(1);
       expect(value()).toBe('MAR retained');
     } finally {

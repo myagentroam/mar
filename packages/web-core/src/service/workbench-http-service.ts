@@ -1,3 +1,4 @@
+import { cacheCsrfToken } from './csrf-token-storage.js';
 import { readonly, ref, type InjectionKey, type Ref } from 'vue';
 import { ApiError, apiErrorFromResponse } from '../util/api-error.js';
 
@@ -151,7 +152,7 @@ export function createWorkbenchHttpService(
     if (typeof result.csrfToken !== 'string' || result.csrfToken.length === 0)
       throw new Error('CSRF_TOKEN_INVALID');
     options.csrfToken.value = result.csrfToken;
-    window.sessionStorage.setItem(options.csrfStorageKey, result.csrfToken);
+    cacheCsrfToken(result.csrfToken, options.csrfStorageKey);
     return result.csrfToken;
   }
 

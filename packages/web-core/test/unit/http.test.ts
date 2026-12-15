@@ -128,6 +128,26 @@ describe('Web Workbench Request Service', () => {
     });
   });
 
+  it('uses the renewed token even when the tab denies storage access', async () => {
+    vi.stubGlobal('window', {
+      get sessionStorage() {
+        throw new Error('blocked');
+      }
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ csrfToken: 'renewed' })))
+    );
+    const csrfToken = { value: 'expired' };
+    const service = createWorkbenchHttpService({
+      csrfToken: csrfToken as never,
+      csrfStorageKey: 'csrf-key',
+      onUnauthenticated: vi.fn()
+    });
+    await expect(service.renewCsrfToken()).resolves.toBe('renewed');
+    expect(csrfToken.value).toBe('renewed');
+  });
+
   it('Notifies authentication on an unauthenticated response and preserves the error code', async () => {
     const onUnauthenticated = vi.fn();
     vi.stubGlobal(

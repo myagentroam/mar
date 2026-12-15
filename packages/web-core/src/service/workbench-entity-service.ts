@@ -139,40 +139,42 @@ export function createWorkbenchEntityService(options: {
     if (target === undefined || session.sessionGroup !== 'CHILD' || movingSessions.has(session.id))
       return;
     movingSessions.add(session.id);
+    let moved: Session | undefined;
+    const failure = (error: unknown) =>
+      translate('sessionGroups.failed', { reason: options.errorMessage(error) });
     try {
-      try {
-        await MarMessageBox.confirm(
-          translate('sessionGroups.description'),
-          translate('sessionGroups.move'),
-          {
-            confirmButtonText: translate('sessionGroups.confirm'),
-            cancelButtonText: translate('sessionGroups.cancel')
-          }
-        );
-      } catch {
-        return;
-      }
-      if (options.workspaceTarget.value !== target) return;
-      loading.value = true;
-      const result = await options.request<{ session: Session }>(
-        `/api/agent-sessions/${options.sessionPathId(session.id)}/metadata`,
+      await MarMessageBox.confirm(
+        translate('sessionGroups.description'),
+        translate('sessionGroups.move'),
         {
-          method: 'PATCH',
-          body: JSON.stringify({ nodeId: target.nodeId, clearParent: true })
+          confirmButtonText: translate('sessionGroups.confirm'),
+          cancelButtonText: translate('sessionGroups.cancel'),
+          submitError: failure,
+          submit: async () => {
+            if (options.workspaceTarget.value !== target) throw 'cancel';
+            loading.value = true;
+            try {
+              const result = await options.request<{ session: Session }>(
+                `/api/agent-sessions/${options.sessionPathId(session.id)}/metadata`,
+                {
+                  method: 'PATCH',
+                  body: JSON.stringify({ nodeId: target.nodeId, clearParent: true })
+                }
+              );
+              moved = result.session;
+            } finally {
+              loading.value = false;
+            }
+          }
         }
       );
       if (options.workspaceTarget.value !== target) return;
       options.notice(translate('sessionGroups.moved'), 'success');
-      return result.session;
+      return moved;
     } catch (error) {
-      options.notice(
-        translate('sessionGroups.failed', { reason: options.errorMessage(error) }),
-        'error',
-        error
-      );
+      if (error !== 'cancel' && error !== 'close') options.notice(failure(error), 'error', error);
     } finally {
       movingSessions.delete(session.id);
-      loading.value = false;
     }
   }
 
@@ -249,48 +251,45 @@ export function createWorkbenchEntityService(options: {
           type: 'warning',
           confirmButtonText: translate('generated.workbenchEntityService.deleteSession2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel3'),
+          submit: async () => {
+            if (
+              options.workspaceTarget.value?.nodeId !== nodeId ||
+              options.canDeleteSession?.(session) === false
+            )
+              throw 'cancel';
+            // A list action can delete a session that is not selected in either Composer pane.
+            const slot = options.submissions.forTarget({
+              kind: 'session',
+              nodeId,
+              workspaceId: session.workspaceId,
+              sessionId: session.id
+            });
+            const finishSubmission = options.submissions
+              .bind(() => slot)
+              .begin(sessionSubmissionContext(session.id));
+            if (finishSubmission === undefined) throw 'cancel';
+            loading.value = true;
+            try {
+              await options.request(
+                `/api/agent-sessions/${options.sessionPathId(session.id)}?nodeId=${encodeURIComponent(nodeId)}`,
+                { method: 'DELETE' }
+              );
+            } finally {
+              finishSubmission();
+              loading.value = false;
+            }
+          },
+          submitError: (error) =>
+            translate('generated.workbenchEntityService.unableToDeleteTheSession', {
+              value0: options.errorMessage(error)
+            }),
           confirmButtonType: 'danger'
         }
       );
-    } catch {
-      return false;
-    }
-    if (
-      options.workspaceTarget.value?.nodeId !== nodeId ||
-      options.canDeleteSession?.(session) === false
-    )
-      return false;
-    // A list action can delete a session that is not selected in either Composer pane.
-    const slot = options.submissions.forTarget({
-      kind: 'session',
-      nodeId,
-      workspaceId: session.workspaceId,
-      sessionId: session.id
-    });
-    const finishSubmission = options.submissions
-      .bind(() => slot)
-      .begin(sessionSubmissionContext(session.id));
-    if (finishSubmission === undefined) return false;
-    loading.value = true;
-    try {
-      await options.request(
-        `/api/agent-sessions/${options.sessionPathId(session.id)}?nodeId=${encodeURIComponent(nodeId)}`,
-        { method: 'DELETE' }
-      );
       options.notice(translate('generated.workbenchEntityService.sessionDeleted'), 'success');
       return true;
-    } catch (error) {
-      options.notice(
-        translate('generated.workbenchEntityService.unableToDeleteTheSession', {
-          value0: options.errorMessage(error)
-        }),
-        'error',
-        error
-      );
+    } catch {
       return false;
-    } finally {
-      finishSubmission();
-      loading.value = false;
     }
   }
 
@@ -306,39 +305,36 @@ export function createWorkbenchEntityService(options: {
           type: 'warning',
           confirmButtonText: translate('generated.workbenchEntityService.deleteNode2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel4'),
+          submit: async () => {
+            loading.value = true;
+            try {
+              const remove = () =>
+                options.request(`/api/nodes/${encodeURIComponent(node.id)}`, { method: 'DELETE' });
+              try {
+                await remove();
+              } catch (error) {
+                if (errorCode(error) !== 'CSRF_INVALID') throw error;
+                await options.renewCsrfToken();
+                await remove();
+              }
+            } finally {
+              loading.value = false;
+            }
+          },
+          submitError: (error) =>
+            translate('generated.workbenchEntityService.unableToDeleteTheNode', {
+              value0: options.errorMessage(error)
+            }),
           confirmButtonType: 'danger'
         }
       );
-    } catch {
-      return false;
-    }
-    loading.value = true;
-    try {
-      const remove = () =>
-        options.request(`/api/nodes/${encodeURIComponent(node.id)}`, { method: 'DELETE' });
-      try {
-        await remove();
-      } catch (error) {
-        if (errorCode(error) !== 'CSRF_INVALID') throw error;
-        await options.renewCsrfToken();
-        await remove();
-      }
       options.notice(
         translate('generated.workbenchEntityService.nodeDeletedCreateANewRegistrationToken'),
         'success'
       );
       return true;
-    } catch (error) {
-      options.notice(
-        translate('generated.workbenchEntityService.unableToDeleteTheNode', {
-          value0: options.errorMessage(error)
-        }),
-        'error',
-        error
-      );
+    } catch {
       return false;
-    } finally {
-      loading.value = false;
     }
   }
 

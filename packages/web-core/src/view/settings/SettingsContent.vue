@@ -157,15 +157,12 @@ const currentPassword = ref('');
 const password = ref('');
 const confirmation = ref('');
 const passwordSubmitting = ref(false);
-let passwordDialogGeneration = 0;
 watch(
   passwordDialogOpen,
   () => {
-    passwordDialogGeneration += 1;
     currentPassword.value = '';
     password.value = '';
     confirmation.value = '';
-    passwordSubmitting.value = false;
     emit('clearPasswordError');
   },
   { flush: 'sync' }
@@ -192,7 +189,6 @@ async function updateLocale(value: AppLocale): Promise<void> {
 }
 async function submitPasswordChange(): Promise<void> {
   if (props.loading || passwordSubmitting.value) return;
-  const generation = passwordDialogGeneration;
   passwordSubmitting.value = true;
   try {
     await props.changePassword(
@@ -201,12 +197,10 @@ async function submitPasswordChange(): Promise<void> {
         password: password.value,
         confirmation: confirmation.value
       },
-      () => {
-        if (generation === passwordDialogGeneration) closePasswordDialog();
-      }
+      closePasswordDialog
     );
   } finally {
-    if (generation === passwordDialogGeneration) passwordSubmitting.value = false;
+    passwordSubmitting.value = false;
   }
 }
 function closePasswordDialog(): void {
@@ -342,10 +336,15 @@ async function confirmLogout(): Promise<void> {
         @vue:before-unmount="unmountMobileDialogReturn"
         v-if="passwordDialogOpen"
         v-model="passwordDialogOpen"
+        :doing="passwordSubmitting"
         :title="translate('generated.settingsContent.changePassword2')"
         width="min(420px, calc(100vw - 32px))"
       >
-        <MarForm label-position="top" @submit.prevent="submitPasswordChange">
+        <MarForm
+          :disabled="passwordSubmitting"
+          label-position="top"
+          @submit.prevent="submitPasswordChange"
+        >
           <MarFormItem :label="translate('generated.settingsContent.currentPassword')" required
             ><MarInput
               v-model="currentPassword"
@@ -378,7 +377,7 @@ async function confirmLogout(): Promise<void> {
           </p>
         </MarForm>
         <template #footer
-          ><MarButton @click="closePasswordDialog">{{
+          ><MarButton :disabled="passwordSubmitting" @click="closePasswordDialog">{{
             translate('generated.settingsContent.cancel')
           }}</MarButton
           ><MarButton

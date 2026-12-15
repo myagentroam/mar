@@ -41,7 +41,6 @@ const history = ref<BrowserHistoryResult>();
 const index = ref(0);
 const checkedUrls = ref<string[]>([]);
 const removing = ref(false);
-const removalFailure = ref<string>();
 const lifetime = new AbortController();
 onBeforeUnmount(() => lifetime.abort());
 const showDates = ref(false);
@@ -155,7 +154,6 @@ function searchHistory(): void {
   const previous = query.value;
   if (previous.text === text && previous.startTime === startTime && previous.endTime === endTime)
     return;
-  removalFailure.value = undefined;
   query.value = { text, startTime, ...(endTime !== undefined ? { endTime } : {}) };
 }
 watch(search, (_, __, onCleanup) => {
@@ -180,29 +178,31 @@ async function confirmRemoval(urls: string[]): Promise<void> {
       confirmButtonType: 'danger',
       confirmButtonText: t('browser.delete'),
       cancelButtonText: t('browser.cancel'),
-      signal: lifetime.signal
+      signal: lifetime.signal,
+      submit: async () => {
+        if (!props.connected || profile.value !== target) throw 'cancel';
+        removing.value = true;
+        try {
+          await props.browser.profile(props.scope, { action: 'delete', target, input: selected });
+        } catch (error) {
+          if (
+            !lifetime.signal.aborted &&
+            error instanceof Error &&
+            error.message === 'BROWSER_OUTCOME_UNKNOWN'
+          )
+            refresh();
+          throw error;
+        } finally {
+          removing.value = false;
+        }
+      },
+      submitError: (error) =>
+        browserError(error instanceof Error ? error.message : 'BROWSER_FAILED')
     });
   } catch {
     return;
   }
-  if (lifetime.signal.aborted || !props.connected) return;
-  removing.value = true;
-  removalFailure.value = undefined;
-  try {
-    await props.browser.profile(props.scope, {
-      action: 'delete',
-      target,
-      input: selected
-    });
-    if (!lifetime.signal.aborted) refresh();
-  } catch (error) {
-    if (!lifetime.signal.aborted) {
-      if (error instanceof Error && error.message === 'BROWSER_OUTCOME_UNKNOWN') refresh();
-      removalFailure.value = error instanceof Error ? error.message : 'BROWSER_FAILED';
-    }
-  } finally {
-    removing.value = false;
-  }
+  if (!lifetime.signal.aborted) refresh();
 }
 </script>
 
@@ -212,8 +212,7 @@ async function confirmRemoval(urls: string[]): Promise<void> {
     :title="t('browser.history')"
     width="min(720px, calc(100vw - 32px))"
     append-to-body
-    :show-close="!removing"
-    :close-on-press-escape="!removing"
+    :doing="removing"
     :close-on-click-modal="false"
     @update:model-value="(open) => !open && !removing && emit('close')"
   >
@@ -266,7 +265,6 @@ async function confirmRemoval(urls: string[]): Promise<void> {
         </div>
       </form>
       <p v-if="queryInvalid" role="alert">{{ t('browser.invalidDates') }}</p>
-      <p v-if="removalFailure" role="alert">{{ browserError(removalFailure) }}</p>
       <div
         v-if="loading"
         class="browser-history-loading"

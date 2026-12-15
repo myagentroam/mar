@@ -12,6 +12,7 @@ import type { AppLocale } from '../../../src/i18n/locale-config.js';
 export function authFixture(locale: AppLocale = 'zh-CN') {
   const storage = new Map<string, string>();
   vi.stubGlobal('window', {
+    location: { reload: vi.fn() },
     sessionStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),

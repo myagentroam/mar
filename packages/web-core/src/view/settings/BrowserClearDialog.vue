@@ -117,9 +117,8 @@ async function clear(): Promise<void> {
     :title="t('browser.clear')"
     width="min(480px, calc(100vw - 32px))"
     append-to-body
-    :show-close="!busy"
+    :doing="busy"
     :close-on-click-modal="false"
-    :close-on-press-escape="!busy"
     @update:model-value="(open) => !open && !busy && emit('close')"
   >
     <div class="browser-clear-fields">

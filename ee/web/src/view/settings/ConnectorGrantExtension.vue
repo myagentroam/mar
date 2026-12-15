@@ -67,7 +67,9 @@ const form = ref<FormInstance>();
 const organizationOptions = computed(() =>
   organizationCascaderOptions(opening.value?.organizations ?? [])
 );
+const lifetime = new AbortController();
 onBeforeUnmount(() => {
+  lifetime.abort();
   opening.value = undefined;
 });
 const rules: FormRules = {
@@ -188,19 +190,22 @@ async function revoke(grant: Grant): Promise<void> {
       {
         icon: marIcon('warning'),
         type: 'warning',
+        signal: lifetime.signal,
+        submit: async () => {
+          if (
+            opening.value !== state ||
+            !props.writable ||
+            !state.grants.some((item) => item.id === grant.id)
+          )
+            throw 'cancel';
+          await props.request(`/api/resource-grants/${encodeURIComponent(grant.id)}`, {
+            method: 'DELETE'
+          });
+        },
         confirmButtonText: translate('marAgentModels.revoke'),
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );
-    if (
-      opening.value !== state ||
-      !props.writable ||
-      !state.grants.some((item) => item.id === grant.id)
-    )
-      return;
-    await props.request(`/api/resource-grants/${encodeURIComponent(grant.id)}`, {
-      method: 'DELETE'
-    });
     if (opening.value === state) await refresh(state);
   } catch (error) {
     if (opening.value === state && error !== 'cancel' && error !== 'close')
@@ -220,6 +225,7 @@ defineExpose({ open });
 
 <template>
   <MarDialog
+    :doing="opening.saving || opening.revokingGrantIds.size > 0"
     v-if="opening !== undefined"
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
@@ -309,7 +315,11 @@ defineExpose({ open });
       </MarTable>
     </div>
     <template #footer>
-      <MarButton @click="opening.close">{{ translate('marAgentModels.close') }}</MarButton>
+      <MarButton
+        :disabled="opening.saving || opening.revokingGrantIds.size > 0"
+        @click="opening.close"
+        >{{ translate('marAgentModels.close') }}</MarButton
+      >
       <MarButton
         type="primary"
         :loading="opening.saving"

@@ -1,6 +1,6 @@
 ---
 title: Manage Users, Organizations, and Roles
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Manage Users, Organizations, and Roles
@@ -12,6 +12,8 @@ Create the organization tree first, then create users and assign each to one org
 System administrators can click **Edit** for the fixed `admin` account in the user list to change its display name and email without interrupting its existing console or terminal connections. Its username, System Administrator role, and root organization cannot be changed. Recovery protection still prevents deletion, disabling, demotion, or removal of its local password; password reset remains unavailable in user management. To change its password, use that account's account security settings.
 
 Assign Nodes and Workspaces to a person or organization. Only organization resources can be shared. Use resource access management to grant the narrowest required user, organization, or enterprise access.
+
+Wait for the result before closing the user form. If saving fails, correct the entries and try again. If the result is unclear, refresh the user list and look up the username before creating another account.
 
 Creating a user or resetting a regular user's password displays the temporary password only once. Deliver it securely; the user must change it at first sign-in. Resetting also revokes that user's existing sign-in sessions. Before deleting users or organizations, move or remove owned resources and review inherited grants.
 

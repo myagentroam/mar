@@ -44,7 +44,8 @@ const tableLoading = ref(false);
 const dialog = ref(false);
 const loadingConnectionId = ref<string>();
 let connectionRequest: AbortController | undefined;
-let editSequence = 0;
+const validating = ref(false);
+const submitting = computed(() => validating.value || busy.value);
 const detailOpen = ref(false);
 const selectedDetail = ref<ImageGenerationModel>();
 const providerLabelKeys = {
@@ -95,7 +96,6 @@ function clearCredentialInputs() {
   draft.socks5Url = '';
 }
 function discardEdit() {
-  editSequence++;
   connectionRequest?.abort();
   clearCredentialInputs();
   savedProxy = '';
@@ -116,7 +116,11 @@ watch(
   },
   { flush: 'sync' }
 );
-onBeforeUnmount(discardEdit);
+const lifetime = new AbortController();
+onBeforeUnmount(() => {
+  lifetime.abort();
+  discardEdit();
+});
 const rules = computed<FormRules>(() => ({
   name: [
     {
@@ -235,7 +239,7 @@ function authChanged() {
   if (usesOpenAiKey.value) draft.socks5Url = savedProxy;
   form.value?.clearValidate();
 }
-async function persist(next: ImageGenerationModel[]) {
+async function persist(next: ImageGenerationModel[], inConfirm = false) {
   if (!props.writable || busy.value || !ready.value) return false;
   busy.value = true;
   try {
@@ -243,6 +247,7 @@ async function persist(next: ImageGenerationModel[]) {
     showMessage(translate('marAgentModels.imageGenerationSaved'), 'success');
     return true;
   } catch (error) {
+    if (inConfirm) throw error;
     showMessage(errorMessage(error), 'error', error);
     return false;
   } finally {
@@ -250,9 +255,13 @@ async function persist(next: ImageGenerationModel[]) {
   }
 }
 async function save() {
-  const sequence = editSequence;
-  if (!(await form.value?.validate().catch(() => false))) return;
-  if (sequence !== editSequence) return;
+  if (submitting.value || !dialog.value) return;
+  validating.value = true;
+  try {
+    if (!(await form.value?.validate().catch(() => false)) || !form.value || !dialog.value) return;
+  } finally {
+    validating.value = false;
+  }
   const common = { id: draft.id, name: draft.name.trim(), enabled: draft.enabled };
   const apiKey = draft.apiKey.trim();
   const proxy = draft.socks5Url.trim();
@@ -279,19 +288,29 @@ async function save() {
   const next = models.value.some((item) => item.id === model.id)
     ? models.value.map((item) => (item.id === model.id ? model : item))
     : [...models.value, model];
-  if ((await persist(next)) && sequence === editSequence) dialog.value = false;
+  if (await persist(next)) dialog.value = false;
 }
 async function remove(model: ImageGenerationModel) {
   try {
     await MarMessageBox.confirm(
       translate('marAgentModels.imageGenerationRemoveConfirm', { name: model.name }),
       translate('marAgentModels.remove'),
-      {}
+      {
+        signal: lifetime.signal,
+        submit: async () => {
+          if (
+            !(await persist(
+              models.value.filter((item) => item.id !== model.id),
+              true
+            ))
+          )
+            throw 'cancel';
+        }
+      }
     );
   } catch {
     return;
   }
-  await persist(models.value.filter((item) => item.id !== model.id));
 }
 async function saveOrder() {
   if (sorting.value && (await persist(models.value))) finishSorting();
@@ -431,6 +450,7 @@ onMounted(load);
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
       v-if="dialog"
+      :doing="submitting"
       v-model="dialog"
       :title="translate('marAgentModels.imageGenerationEdit')"
       width="min(720px, calc(100vw - 32px))"
@@ -440,7 +460,7 @@ onMounted(load);
         :model="draft"
         :rules="rules"
         label-position="top"
-        :disabled="busy || !writable"
+        :disabled="submitting || !writable"
       >
         <MarFormItem prop="name" :label="translate('marAgentModels.name')"
           ><MarInput v-model="draft.name" maxlength="128"
@@ -502,10 +522,10 @@ onMounted(load);
         /></MarFormItem>
       </MarForm>
       <template #footer
-        ><MarButton :disabled="busy" @click="dialog = false">{{
+        ><MarButton :disabled="submitting" @click="dialog = false">{{
           translate('marAgentModels.cancel')
         }}</MarButton
-        ><MarButton type="primary" :loading="busy" @click="save">{{
+        ><MarButton type="primary" :loading="submitting" @click="save">{{
           translate('marAgentModels.save')
         }}</MarButton></template
       >

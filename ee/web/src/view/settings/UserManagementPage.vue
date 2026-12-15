@@ -68,8 +68,10 @@ function changeSort(input: { readonly prop?: string; readonly order?: string | n
     input.order === 'descending' ? 'desc' : input.order === 'ascending' ? 'asc' : undefined;
   void usersPage.load(true);
 }
+const creating = ref(false);
 async function create(): Promise<void> {
-  if (!canCreate()) return;
+  if (!canCreate() || creating.value) return;
+  creating.value = true;
   try {
     const username = form.value.username.trim();
     const result = await props.request<{ temporaryPassword: string }>('/api/management/users', {
@@ -92,30 +94,13 @@ async function create(): Promise<void> {
       'error',
       error
     );
+  } finally {
+    creating.value = false;
   }
 }
-async function reset(user: ManagedUser): Promise<void> {
-  try {
-    const result = await props.request<{ temporaryPassword: string }>(
-      `/api/management/users/${user.id}/reset-password`,
-      { method: 'POST' }
-    );
-    credentialResult.value = {
-      titleKey: 'generated.userManagementPage.passwordReset',
-      username: user.username,
-      password: result.temporaryPassword
-    };
-  } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.userManagementPage.unableToResetPassword'),
-      'error',
-      error
-    );
-  }
-}
+const lifetime = new AbortController();
 async function confirmReset(user: ManagedUser): Promise<void> {
+  let password = '';
   try {
     await MarMessageBox.confirm(
       translate('generated.userManagementPage.resetThePasswordForTheUserMust', {
@@ -124,28 +109,26 @@ async function confirmReset(user: ManagedUser): Promise<void> {
       translate('generated.userManagementPage.resetPassword'),
       {
         icon: marIcon('warning'),
+        signal: lifetime.signal,
+        submit: async () => {
+          const result = await props.request<{ temporaryPassword: string }>(
+            `/api/management/users/${user.id}/reset-password`,
+            { method: 'POST' }
+          );
+          password = result.temporaryPassword;
+        },
         confirmButtonText: translate('generated.userManagementPage.resetPassword2'),
         cancelButtonText: translate('generated.userManagementPage.cancel'),
         type: 'warning'
       }
     );
-    await reset(user);
+    credentialResult.value = {
+      titleKey: 'generated.userManagementPage.passwordReset',
+      username: user.username,
+      password
+    };
   } catch {
     /* The user cancelled or closed the confirmation dialog. */
-  }
-}
-async function remove(user: ManagedUser): Promise<void> {
-  try {
-    await props.request(`/api/management/users/${user.id}`, { method: 'DELETE' });
-    await load();
-  } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.userManagementPage.unableToDeleteUser'),
-      'error',
-      error
-    );
   }
 }
 async function confirmRemove(user: ManagedUser): Promise<void> {
@@ -157,12 +140,16 @@ async function confirmRemove(user: ManagedUser): Promise<void> {
       translate('generated.userManagementPage.deleteUser'),
       {
         icon: marIcon('warning'),
+        signal: lifetime.signal,
+        submit: async () => {
+          await props.request(`/api/management/users/${user.id}`, { method: 'DELETE' });
+        },
         confirmButtonText: translate('generated.userManagementPage.deleteUser2'),
         cancelButtonText: translate('generated.userManagementPage.cancel2'),
         type: 'warning'
       }
     );
-    await remove(user);
+    if (!lifetime.signal.aborted) await load();
   } catch {
     /* The user cancelled or closed the confirmation dialog. */
   }
@@ -190,7 +177,10 @@ onMounted(() => {
   usersPage.start();
   void load();
 });
-onUnmounted(() => usersPage.dispose());
+onUnmounted(() => {
+  lifetime.abort();
+  usersPage.dispose();
+});
 </script>
 <template>
   <section class="mar-management-page mar-management-list">
@@ -285,10 +275,12 @@ onUnmounted(() => usersPage.dispose());
     <MarDialog
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
+      v-if="createOpen"
       v-model="createOpen"
+      :doing="creating"
       :title="translate('generated.userManagementPage.createUser2')"
       width="420"
-      ><MarForm label-position="top"
+      ><MarForm :disabled="creating" label-position="top"
         ><MarFormItem :label="translate('generated.userManagementPage.username2')" required
           ><MarInput v-model="form.username" /></MarFormItem
         ><MarFormItem :label="translate('generated.userManagementPage.email2')"
@@ -296,10 +288,10 @@ onUnmounted(() => usersPage.dispose());
         ><MarFormItem :label="translate('generated.userManagementPage.nickname2')"
           ><MarInput v-model="form.nickname" /></MarFormItem></MarForm
       ><template #footer
-        ><MarButton @click="createOpen = false">{{
+        ><MarButton :disabled="creating" @click="createOpen = false">{{
           translate('generated.userManagementPage.cancel3')
         }}</MarButton
-        ><MarButton type="primary" :disabled="!canCreate()" @click="create">{{
+        ><MarButton type="primary" :loading="creating" :disabled="!canCreate()" @click="create">{{
           translate('generated.userManagementPage.createUser3')
         }}</MarButton></template
       ></MarDialog

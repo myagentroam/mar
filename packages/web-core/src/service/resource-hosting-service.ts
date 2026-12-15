@@ -23,10 +23,12 @@ export function createResourceHostingService<Row extends ResourceRow>(
   }
 ) {
   const hostingChangingNodeId = ref<string>();
+  const lifetime = new AbortController();
   let active = true;
   if (getCurrentScope())
     onScopeDispose(() => {
       active = false;
+      lifetime.abort();
       hostingChangingNodeId.value = undefined;
     });
   const hostingEnablementService = createConversationHostingEnablementService(request);
@@ -120,6 +122,7 @@ export function createResourceHostingService<Row extends ResourceRow>(
     )
       return;
     hostingChangingNodeId.value = row.nodeId;
+    let capability: Awaited<ReturnType<typeof hostingEnablementService.enable>> | undefined;
     try {
       await MarMessageBox.confirm(
         translate('conversationHostingEnablement.enableConfirm'),
@@ -127,21 +130,20 @@ export function createResourceHostingService<Row extends ResourceRow>(
         {
           icon: marIcon('warning'),
           type: 'warning',
+          signal: lifetime.signal,
+          submit: async () => {
+            if (!describe(row)?.canEnable) throw 'cancel';
+            capability = await hostingEnablementService.enable(row.nodeId);
+          },
+          submitError: (error) =>
+            error instanceof Error
+              ? errorMessage(error)
+              : translate('conversationHostingEnablement.enableFailed'),
           confirmButtonText: translate('conversationHostingEnablement.enable'),
           cancelButtonText: translate('common.cancel')
         }
       );
-    } catch (error) {
-      if (hostingChangingNodeId.value === row.nodeId) hostingChangingNodeId.value = undefined;
-      if (error === 'cancel' || error === 'close') return;
-      throw error;
-    }
-    if (!describe(row)?.canEnable) {
-      hostingChangingNodeId.value = undefined;
-      return;
-    }
-    try {
-      const capability = await hostingEnablementService.enable(row.nodeId);
+      if (!capability) return;
       if (!active) return;
       update((resource) => ({
         ...resource,
@@ -157,14 +159,8 @@ export function createResourceHostingService<Row extends ResourceRow>(
           'warning'
         );
     } catch (error) {
-      if (!active) return;
-      showMessage(
-        error instanceof Error
-          ? errorMessage(error)
-          : translate('conversationHostingEnablement.enableFailed'),
-        'error',
-        error
-      );
+      if (active && error !== 'cancel' && error !== 'close')
+        showMessage(errorMessage(error), 'error', error);
     } finally {
       if (hostingChangingNodeId.value === row.nodeId) hostingChangingNodeId.value = undefined;
     }
@@ -188,6 +184,7 @@ export function createResourceHostingService<Row extends ResourceRow>(
     )
       return;
     hostingChangingNodeId.value = row.nodeId;
+    let capability: Awaited<ReturnType<typeof hostingEnablementService.disable>> | undefined;
     try {
       await MarMessageBox.confirm(
         translate('conversationHostingEnablement.disableConfirm'),
@@ -195,21 +192,22 @@ export function createResourceHostingService<Row extends ResourceRow>(
         {
           icon: marIcon('warning'),
           type: 'warning',
+          signal: lifetime.signal,
+          submit: async () => {
+            if (!describe(row)?.canDisable) throw 'cancel';
+            capability = await hostingEnablementService.disable(row.nodeId);
+          },
+          submitError: (error) =>
+            errorCode(error) === 'CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS'
+              ? translate('conversationHostingEnablement.disableActiveRuns')
+              : error instanceof Error
+                ? errorMessage(error)
+                : translate('conversationHostingEnablement.disableFailed'),
           confirmButtonText: translate('conversationHostingEnablement.disable'),
           cancelButtonText: translate('common.cancel')
         }
       );
-    } catch (error) {
-      if (hostingChangingNodeId.value === row.nodeId) hostingChangingNodeId.value = undefined;
-      if (error === 'cancel' || error === 'close') return;
-      throw error;
-    }
-    if (!describe(row)?.canDisable) {
-      hostingChangingNodeId.value = undefined;
-      return;
-    }
-    try {
-      const capability = await hostingEnablementService.disable(row.nodeId);
+      if (!capability) return;
       if (!active) return;
       update((resource) => ({
         ...resource,
@@ -217,16 +215,8 @@ export function createResourceHostingService<Row extends ResourceRow>(
       }));
       showMessage(translate('conversationHostingEnablement.disabled'), 'success');
     } catch (error) {
-      if (!active) return;
-      showMessage(
-        errorCode(error) === 'CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS'
-          ? translate('conversationHostingEnablement.disableActiveRuns')
-          : error instanceof Error
-            ? errorMessage(error)
-            : translate('conversationHostingEnablement.disableFailed'),
-        'error',
-        error
-      );
+      if (active && error !== 'cancel' && error !== 'close')
+        showMessage(errorMessage(error), 'error', error);
     } finally {
       if (hostingChangingNodeId.value === row.nodeId) hostingChangingNodeId.value = undefined;
     }
