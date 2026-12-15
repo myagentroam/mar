@@ -584,6 +584,164 @@ test('Live history keeps a bounded DOM as one segment grows from 500 to 5000 rep
   expect(Math.max(...samples.map((s) => s.nodes))).toBeLessThan(2 * samples[0]!.nodes);
 });
 
+for (const [action, trigger, target] of [
+  ['submit-message', 'submit-message', 'Submitted message'],
+  ['submit-and-append', 'submit-message', 'Submitted message'],
+  ['append-live', 'append-live', 'Live message 999'],
+  ['batch', 'append-live', 'Live message 514'],
+  ['jump', 'jump', 'Live message 499']
+] as const) {
+  test(`Virtual timeline paints the tail without an empty frame on ${action}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&${action}`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    if (trigger !== 'append-live') {
+      await wheelToTop(page);
+      await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+    }
+    if (action === 'jump') await expect(page.locator('.conversation-latest')).toBeVisible();
+    const visible = await region.evaluate(
+      async (el, { action, trigger }) => {
+        const frame = () => new Promise(requestAnimationFrame);
+        await frame();
+        if (action === 'submit-and-append') {
+          document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+        }
+        const selector = trigger === 'jump' ? '.conversation-latest' : `[data-testid="${trigger}"]`;
+        document.querySelector<HTMLButtonElement>(selector)!.click();
+        const samples = [];
+        for (let i = 0; i < 4; i++) {
+          await new Promise<void>((resolve) => queueMicrotask(resolve));
+          const bounds = el.getBoundingClientRect();
+          samples.push(
+            [...el.querySelectorAll('[data-entry-key]')].some((row) => {
+              const rect = row.getBoundingClientRect();
+              return (
+                rect.top < bounds.bottom &&
+                rect.bottom > bounds.top &&
+                Number(getComputedStyle(row).opacity) > 0
+              );
+            })
+          );
+          await frame();
+        }
+        return samples;
+      },
+      { action, trigger }
+    );
+    expect(visible).toEqual([true, true, true, true]);
+    await expect(region.getByText(target, { exact: true })).toBeInViewport();
+    if (action === 'submit-and-append')
+      await expect(region.getByText('Live message 999', { exact: true })).toBeInViewport();
+  });
+}
+
+test('Upward intent and live growth in one flush keep the reading window mounted', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const last = region.getByText('Live message 499', { exact: true });
+  await expect(last).toBeInViewport();
+  const before = await region.evaluate((el) => el.scrollHeight);
+  const visible = await region.evaluate(async (el) => {
+    await new Promise(requestAnimationFrame);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -24, bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    return !!el.querySelector('[data-entry-key$=":live-499"]');
+  });
+  expect(visible).toBe(true);
+  await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(before + 500);
+  await expect(page.getByTestId('following')).toHaveText('false');
+  await expect(last).toBeInViewport();
+});
+
+test('A distant virtual jump catches up when a large batch arrives mid-flight', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await wheelToTop(page);
+  await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+  await expect(page.locator('.conversation-latest')).toBeVisible();
+  const midFlight = await region.evaluate(async (el) => {
+    document.querySelector<HTMLButtonElement>('.conversation-latest')!.click();
+    const start = el.scrollTop;
+    for (let i = 0; i < 30; i++) {
+      await new Promise(requestAnimationFrame);
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) return false;
+      if (el.scrollTop > start) {
+        document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+        return true;
+      }
+    }
+    return false;
+  });
+  expect(midFlight).toBe(true);
+  await expect(region.getByText('Live message 999', { exact: true })).toBeInViewport();
+  await expect(page.getByTestId('following')).toHaveText('true');
+});
+
+test('Switching from an empty cached pane does not fade in existing messages', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  const restored = await page.getByTestId('switch-cached').evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    return [...document.querySelectorAll('[data-entry-key^="cached:"]')].map(
+      (row) => Number(getComputedStyle(row).opacity) === 1 && row.getAnimations().length === 0
+    );
+  });
+  expect(restored).toEqual(Array(8).fill(true));
+});
+
+test('Direct long cached switches keep the destination tail visible during progressive mounting', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await wheelToTop(page);
+  await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+  for (const session of ['cached', 'previous-session', 'cached']) {
+    const frames = await region.evaluate(async (el, session) => {
+      document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      const visible = [];
+      for (let i = 0; i < 4; i++) {
+        await new Promise(requestAnimationFrame);
+        const row = el.querySelector(`[data-entry-key="${session}:live-499"]`);
+        const rect = row?.getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        visible.push(
+          !!rect &&
+            rect.top < bounds.bottom &&
+            rect.bottom > bounds.top &&
+            !row?.getAnimations().length
+        );
+      }
+      return visible;
+    }, session);
+    expect(frames).toEqual([true, true, true, true]);
+  }
+});
+
 test('Upward wheel interrupts ongoing growth of a measured virtual row', async ({ page }) => {
   await page.goto(
     `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { translate } from '../../service/locale-preference-service.js';
-import { conversationScrollbarKey } from '../../service/conversation-render-window-service.js';
+import { conversationViewportKey } from '../../service/conversation-render-window-service.js';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import {
   computed,
@@ -16,7 +16,6 @@ import {
 } from 'vue';
 
 const dragging = ref(false);
-provide(conversationScrollbarKey, dragging);
 
 const props = defineProps<{
   readonly contextKey?: string | undefined;
@@ -36,6 +35,8 @@ const props = defineProps<{
   readonly following: boolean;
   readonly emptyPrompt?: 'workspace' | 'hosted' | undefined;
 }>();
+
+provide(conversationViewportKey, { dragging, following: () => props.following });
 
 const emit = defineEmits<{
   scrollElement: [element: HTMLElement | undefined];

@@ -183,6 +183,7 @@ const emit = defineEmits<{
 const timelineElement = ref<HTMLElement>();
 let focusedRecord: HTMLElement | undefined;
 let previousEntrySignature = '';
+let previousMotionSession = props.turns[0]?.sessionId;
 let previousMotionVersion = props.initialRenderVersion;
 let previousMotionReady = (props.synchronized ?? props.nodeReady) && !props.initializing;
 let enteringAfter: Set<string> | undefined;
@@ -191,6 +192,10 @@ onBeforeUpdate(() => {
   const signature = entrySignature.value;
   enteringAfter = undefined;
   if (
+    // A cache restore can replace an empty pane in a separate Vue flush.
+    // Those rows are already history, not newly arriving messages.
+    previousMotionSession !== undefined &&
+    previousMotionSession === props.turns[0]?.sessionId &&
     signature !== previousEntrySignature &&
     !props.initializing &&
     !progressiveRenderPending &&
@@ -206,6 +211,7 @@ onBeforeUpdate(() => {
       )
     );
   }
+  previousMotionSession = props.turns[0]?.sessionId;
   previousEntrySignature = signature;
   previousMotionVersion = props.initialRenderVersion;
   previousMotionReady = synchronized.value && !props.initializing && !progressiveRenderPending;
@@ -230,13 +236,11 @@ onUpdated(() => {
     // Only animate appended identities, never prepended history or moved groups.
     if (lastExisting >= 0 || enteringAfter.size === 0) {
       for (const element of entries.slice(lastExisting + 1)) {
-        element.animate(
-          [
-            { opacity: 0, transform: 'translateY(3px)' },
-            { opacity: 1, transform: 'none' }
-          ],
-          { duration: 160, easing: 'ease-out' }
-        );
+        // A batch can fill the viewport. Keep the text readable from frame one.
+        element.animate([{ transform: 'translateY(3px)' }, { transform: 'none' }], {
+          duration: 160,
+          easing: 'ease-out'
+        });
       }
     }
   }

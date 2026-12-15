@@ -9,6 +9,7 @@ import {
   watchEffect,
   type Ref
 } from 'vue';
+import { conversationJumpEvent } from './conversation-scroll-service.js';
 import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
 import {
   WINDOW_THRESHOLD,
@@ -18,8 +19,10 @@ import {
   type MountedBlock
 } from '../util/conversation-render-window.js';
 
-export const conversationScrollbarKey: InjectionKey<Ref<boolean>> =
-  Symbol('conversation-scrollbar');
+export const conversationViewportKey: InjectionKey<{
+  dragging: Ref<boolean>;
+  following: () => boolean;
+}> = Symbol('conversation-viewport');
 
 /** One timeline owns its measurements and mounted range. Only the scroll service
  * moves the reader; grouping, disclosure and data paging stay outside this service. */
@@ -45,8 +48,9 @@ export function createConversationRenderWindow(options: {
     estimate = 64;
   let lastRange = '';
   let renderedTop = 0;
-  const scrollbar = inject(conversationScrollbarKey, undefined);
-  // Pointer state must not become a dependency of the full projection watcher.
+  const scrollState = inject(conversationViewportKey, undefined);
+  // Gestures must not invalidate the entire row projection.
+  let following = scrollState?.following() ?? false;
   let dragging = false;
   let observed = new Set<HTMLElement>();
 
@@ -158,8 +162,10 @@ export function createConversationRenderWindow(options: {
     const saved = options.restoringEntry();
     const restore = saved === undefined ? undefined : next.positions.get(saved);
     const position = key === undefined ? undefined : next.positions.get(key);
+    // While pinned, the post-patch scroll targets the new tail, not the old
+    // first visible row. A large append can separate them by many screens.
     const top =
-      position === undefined
+      (following && !dragging) || position === undefined
         ? next.rows.at(-1)!.end - (viewport?.clientHeight || 600)
         : next.rows[position]!.top + oldTop - (row?.top ?? 0);
     windowed.value = true;
@@ -239,6 +245,7 @@ export function createConversationRenderWindow(options: {
     observed.clear();
     dirty.clear();
     viewport?.removeEventListener('scroll', onScroll);
+    viewport?.removeEventListener(conversationJumpEvent, onScroll);
     viewport?.removeEventListener('focusout', schedule);
     viewport?.ownerDocument.removeEventListener('selectionchange', schedule);
     viewport = undefined;
@@ -257,11 +264,18 @@ export function createConversationRenderWindow(options: {
     observer.observe(root);
     observer.observe(viewport);
     viewport.addEventListener('scroll', onScroll, { passive: true });
+    viewport.addEventListener(conversationJumpEvent, onScroll);
     viewport.addEventListener('focusout', schedule);
   });
   watchEffect(rebuild);
-  if (scrollbar)
-    watch(scrollbar, (active) => {
+  if (scrollState) {
+    // Sending from history moves the native viewport immediately. Its scroll event
+    // may arrive after paint, so mount the destination in the same Vue flush.
+    watch(scrollState.following, (active) => {
+      following = active;
+      if (active && !dragging) onScroll();
+    });
+    watch(scrollState.dragging, (active) => {
       dragging = active;
       const root = options.root.value;
       if (!index || !root || !viewport) return;
@@ -269,6 +283,7 @@ export function createConversationRenderWindow(options: {
       render(top, true, !active);
       if (!active) schedule();
     });
+  }
   onUpdated(observe);
   onBeforeUnmount(disconnect);
   return { mounted, windowed, trackStyle };

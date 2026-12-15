@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref, watch } from 'vue';
 import type { ConversationTurn, Session } from '../../src/model/workbench.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
 import { createConversationStateService } from '../../src/service/conversation-state-service.js';
@@ -49,10 +49,10 @@ function loadTimelineHistory(): void {
   );
 }
 let sequence = 0;
-function appendLiveRows() {
+function appendLiveRows(count = 500) {
   const current = turns.value.at(-1)!;
   const offset = current.items.length;
-  const additions = Array.from({ length: 500 }, (_, i) => ({
+  const additions = Array.from({ length: count }, (_, i) => ({
     id: 'live-' + (offset + i),
     kind: 'assistant_message',
     status: 'COMPLETED',
@@ -63,6 +63,54 @@ function appendLiveRows() {
     ++sequence,
     false
   );
+}
+// Match the workbench post-patch tail positioning for live updates.
+if (parameters.has('live-history')) {
+  watch(
+    turns,
+    () => {
+      if (following.value) scroll.scrollToLatest();
+    },
+    { flush: 'post' }
+  );
+}
+function submitMessage() {
+  scroll.scrollToLatest();
+  requestAnimationFrame(() => {
+    const current = turns.value.at(-1)!;
+    conversation.projection.mergeLiveSegments(
+      [
+        {
+          ...current,
+          items: [
+            ...current.items,
+            {
+              id: 'submitted',
+              kind: 'user_message',
+              status: 'COMPLETED',
+              payload: { text: 'Submitted message' }
+            }
+          ]
+        }
+      ],
+      ++sequence,
+      false
+    );
+  });
+}
+async function switchCachedSession() {
+  const current = turns.value.at(-1)!;
+  const direct = parameters.has('direct-switch');
+  if (!direct) {
+    conversation.projection.restoreWindow([], null);
+    await nextTick();
+  }
+  const sessionId = current.sessionId === 'cached' ? 'previous-session' : 'cached';
+  conversation.projection.restoreWindow(
+    [{ ...current, sessionId, items: direct ? current.items : current.items.slice(-8) }],
+    null
+  );
+  void nextTick(() => scroll.scrollToLatestAfterLayout());
 }
 if (parameters.has('detail-history')) {
   conversation.projection.restoreWindow(
@@ -417,9 +465,17 @@ onMounted(async () => {
       </button>
     </template>
     <button data-testid="restore-cache" @click="restore">Restore cached conversation</button>
-    <button v-if="parameters.has('live-history')" data-testid="append-live" @click="appendLiveRows">
+    <button
+      v-if="parameters.has('live-history')"
+      data-testid="append-live"
+      @click="appendLiveRows(parameters.has('batch') ? 15 : 500)"
+    >
       Append live rows
     </button>
+    <template v-if="parameters.has('live-history')">
+      <button data-testid="submit-message" @click="submitMessage">Submit</button>
+      <button data-testid="switch-cached" @click="switchCachedSession">Switch</button>
+    </template>
     <button data-testid="finish-watch" @click="releaseWatch?.()">Finish Watch</button>
     <button data-testid="grow-content" @click="historyHeight += 240">Append content</button>
     <button data-testid="shrink-content" @click="historyHeight = 800">Collapse content</button>
@@ -469,6 +525,7 @@ onMounted(async () => {
           :user-input-submitted="() => false"
           :plan-continuation="undefined"
           :node-ready="true"
+          :synchronized="true"
           :rewind-enabled="false"
           :rollback-enabled="false"
           :capture-render-anchor="scroll.captureRenderAnchor"
