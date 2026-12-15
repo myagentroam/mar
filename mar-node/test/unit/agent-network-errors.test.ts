@@ -309,7 +309,7 @@ describe('Agent Network wait diagnostics', () => {
               yield {
                 type: 'client_tool.call',
                 callId: 'wait-call',
-                name: nested ? 'code_exec' : 'agent_wait',
+                name: nested ? 'run_code' : 'agent_wait',
                 arguments: nested
                   ? { code: `await tools.agent_wait(${JSON.stringify(input)});` }
                   : input

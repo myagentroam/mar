@@ -675,7 +675,7 @@ describe('context GC planner', () => {
       const largeSource = '\n'.repeat(600_000);
       expect(HISTORY_INPUT_LIMITS.codeMaxInputBytes).toBe(TOOL_EXECUTION_LIMITS.codeMaxInputBytes);
       expect(HISTORY_INPUT_LIMITS.patchMaxBytes).toBe(TOOL_EXECUTION_LIMITS.patchMaxBytes);
-      expect(restoreModelContext(payload('code_exec', largeSource))).toBeDefined();
+      expect(restoreModelContext(payload('run_code', largeSource))).toBeDefined();
       expect(restoreModelContext(payload('apply_patch', largeSource))).toBeDefined();
       expect(restoreModelContext(payload('code_mode', largeSource))).toBeUndefined();
       const short = restoreModelContext(payload('code_mode', 'fixture'));
@@ -684,7 +684,7 @@ describe('context GC planner', () => {
     }
   );
 
-  it('does not collect retired tool names as Code Exec history', () => {
+  it('does not collect retired tool names as Code Mode history', () => {
     const fixture = records();
     fixture.add('execution.header', { modelId: 'coding', contextWindowTokens: 10_000 });
     modelContext(fixture.add, {
@@ -728,7 +728,7 @@ describe('context GC planner', () => {
       role: 'tool_call',
       content: '',
       callId,
-      name: 'code_exec',
+      name: 'run_code',
       arguments: `await tools.thought({title:'note',content:'${'keep '.repeat(4000)}'})`,
       inputMode: 'freeform'
     });
@@ -742,7 +742,7 @@ describe('context GC planner', () => {
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId,
       data: { cellId: 'cell', status: 'completed' },
       summary: '',
@@ -756,10 +756,9 @@ describe('context GC planner', () => {
   });
 
   it.each([
-    ['freeform', (code: string) => code, 'code_exec'],
-    ['auto command', (code: string) => ({ command: code, permission: null }), 'code_exec'],
-    ['command', (code: string) => ({ command: code }), 'code_exec'],
-    ['json', (code: string) => ({ code }), 'code_exec']
+    ['freeform', (code: string) => code, 'run_code'],
+    ['auto code', (code: string) => ({ code, permission: null }), 'run_code'],
+    ['json', (code: string) => ({ code }), 'run_code']
   ] as const)(
     'collects successful Code Mode %s input and output after the protection period',
     (_inputMode, argumentsFor, toolName) => {
@@ -819,12 +818,12 @@ describe('context GC planner', () => {
         target: expect.objectContaining({ sequence: call.sequence }),
         evidenceSequence: result.sequence
       });
-      if (_inputMode === 'auto command')
+      if (_inputMode === 'auto code')
         expect(inputReplacement.replacementArguments).toHaveProperty('permission', null);
       expect(inputReplacement?.replacementArguments).toEqual(
         contextGcCodeModeInputReplacement({
           code,
-          ...(_inputMode === 'auto command' ? { permission: null } : {}),
+          ...(_inputMode === 'auto code' ? { permission: null } : {}),
           inputMode: _inputMode === 'freeform' ? 'freeform' : 'json'
         })
       );
@@ -908,11 +907,11 @@ describe('context GC planner', () => {
       for (const record of retiredRecords) {
         if (record.type === 'model.context') {
           const message = record.payload as ModelMessage;
-          if (message.role === 'tool_call' && message.name === 'code_exec')
+          if (message.role === 'tool_call' && message.name === 'run_code')
             message.name = 'code_mode';
         } else if (record.type === 'tool.completed') {
           const event = record.payload as { toolName: string };
-          if (event.toolName === 'code_exec') event.toolName = 'code_mode';
+          if (event.toolName === 'run_code') event.toolName = 'code_mode';
         }
       }
       const retiredOutputCheckpoint = {
@@ -946,14 +945,14 @@ describe('context GC planner', () => {
       const callId = 'asymmetric-cell';
       modelContext(fixture.add, {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId,
         content: '',
         arguments: { code }
       });
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId,
         truncated: false,
         data: { cellId: 'cell', status: 'completed' }
@@ -983,12 +982,12 @@ describe('context GC planner', () => {
       role: 'tool_call',
       content: '',
       callId: 'exec-1',
-      name: 'exec',
+      name: 'run_command',
       arguments: { action: 'start', command, yieldMs: 10_000 }
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'exec-1',
       summary: 'completed',
       data: {
@@ -1026,7 +1025,7 @@ describe('context GC planner', () => {
       expect.arrayContaining([
         expect.objectContaining({
           kind: 'TOOL_CALL_INPUT',
-          toolName: 'exec',
+          toolName: 'run_command',
           target: expect.objectContaining({ sequence: call.sequence })
         }),
         expect.objectContaining({
@@ -1199,12 +1198,12 @@ describe('context GC planner', () => {
       role: 'tool_call',
       content: '',
       callId: 'exec-after-stage-a',
-      name: 'exec',
+      name: 'run_command',
       arguments: { action: 'start', command: 'run verification' }
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'exec-after-stage-a',
       summary: 'completed',
       truncated: false,
@@ -1254,13 +1253,13 @@ describe('context GC planner', () => {
     modelContext(fixture.add, {
       role: 'tool_call',
       callId: 'cell-mixed',
-      name: 'code_exec',
+      name: 'run_code',
       content: '',
       arguments: 'small'
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'code_exec',
+      toolName: 'run_code',
       callId: 'cell-mixed',
       data: { cellId: 'cell', status: 'running' },
       truncated: false
@@ -1343,7 +1342,7 @@ describe('context GC planner', () => {
     fixture.add('execution.header', { modelId: 'coding', contextWindowTokens: 10000, mode: 'run' });
     modelContext(fixture.add, {
       role: 'tool_call',
-      name: 'exec',
+      name: 'run_command',
       callId: 'early',
       content: '',
       arguments: { command: 'echo early' }
@@ -1351,7 +1350,7 @@ describe('context GC planner', () => {
     const output = 'early output '.repeat(250);
     const terminal = fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'early',
       truncated: false,
       data: {
@@ -1392,7 +1391,7 @@ describe('context GC planner', () => {
         ? {
             ...record,
             type: 'tool.failed',
-            payload: { type: 'tool.failed', toolName: 'exec', callId: 'early' }
+            payload: { type: 'tool.failed', toolName: 'run_command', callId: 'early' }
           }
         : record
     );
@@ -1448,9 +1447,9 @@ describe('context GC planner', () => {
   });
 
   it.each([
-    { startTool: 'exec', waitTool: 'exec' },
-    { startTool: 'exec', waitTool: 'exec_wait' },
-    { startTool: 'exec_wait', waitTool: 'exec_wait' }
+    { startTool: 'run_command', waitTool: 'run_command' },
+    { startTool: 'run_command', waitTool: 'run_command_wait' },
+    { startTool: 'run_command_wait', waitTool: 'run_command_wait' }
   ])(
     'collects a running $startTool after terminal $waitTool evidence',
     ({ startTool, waitTool }) => {
@@ -1463,7 +1462,7 @@ describe('context GC planner', () => {
       const processId = 'process-1';
       const largeOutput = Array.from({ length: 6_000 }, (_, index) => `token-${index}`).join(' ');
       const wait =
-        startTool === 'exec_wait'
+        startTool === 'run_command_wait'
           ? { waitOutcome: 'interrupted', reason: 'superseded' }
           : { waitOutcome: 'timeout' };
       const startCall = modelContext(fixture.add, {
@@ -1472,7 +1471,7 @@ describe('context GC planner', () => {
         callId: 'exec-start',
         name: startTool,
         arguments:
-          startTool === 'exec'
+          startTool === 'run_command'
             ? {
                 action: 'start',
                 command: `long-running-command\n${'body '.repeat(200)}`,
@@ -1517,7 +1516,11 @@ describe('context GC planner', () => {
         content: '',
         callId: 'exec-poll',
         name: waitTool,
-        arguments: { ...(waitTool === 'exec' ? { action: 'poll' } : {}), processId, yieldMs: 10 }
+        arguments: {
+          ...(waitTool === 'run_command' ? { action: 'poll' } : {}),
+          processId,
+          yieldMs: 10
+        }
       });
       fixture.add('tool.completed', {
         type: 'tool.completed',
@@ -1551,14 +1554,14 @@ describe('context GC planner', () => {
       });
       modelContext(fixture.add, {
         role: 'tool_call',
-        name: 'exec_wait',
+        name: 'run_command_wait',
         callId: 'failed-cached-poll',
         content: '',
         arguments: { processId }
       });
       fixture.add('tool.failed', {
         type: 'tool.failed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'failed-cached-poll'
       });
       const failedResult = modelContext(fixture.add, {
@@ -1570,12 +1573,12 @@ describe('context GC planner', () => {
       expect(plan(fixture.values, undefined, new Set([processId]))).toBeUndefined();
       const selected = plan(fixture.values);
       expect(selected?.stage).toBe('UNIFIED');
-      if (waitTool === 'exec_wait') {
-        // The retained input preserves exec_wait's implicit default poll action.
+      if (waitTool === 'run_command_wait') {
+        // The retained input preserves run_command_wait's implicit default poll action.
         expect(selected?.draft.replacements).toContainEqual(
           expect.objectContaining({
             kind: 'TOOL_CALL_INPUT',
-            toolName: 'exec_wait',
+            toolName: 'run_command_wait',
             callId: 'exec-poll',
             replacementArguments: { processId, yieldMs: 10 }
           })
@@ -1620,7 +1623,7 @@ describe('context GC planner', () => {
           };
         }
         if (
-          startTool === 'exec' &&
+          startTool === 'run_command' &&
           item.kind === 'TOOL_CALL_INPUT' &&
           item.target.sequence === startCall.sequence
         ) {
@@ -1633,7 +1636,7 @@ describe('context GC planner', () => {
               action: 'start',
               yieldMs: 10,
               command:
-                '<mar_context_gc kind="terminal_exec_input">\n  <instruction>Historical exec command content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.</instruction>\n</mar_context_gc>'
+                '<mar_context_gc kind="terminal_exec_input">\n  <instruction>Historical run_command command content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.</instruction>\n</mar_context_gc>'
             }
           };
         }
@@ -1654,7 +1657,7 @@ describe('context GC planner', () => {
   );
 
   it.each(['completed', 'cancelled'] as const)(
-    'collects a standalone terminal exec_wait with %s evidence',
+    'collects a standalone terminal run_command_wait with %s evidence',
     (status) => {
       const fixture = records();
       fixture.add('execution.header', {
@@ -1680,13 +1683,13 @@ describe('context GC planner', () => {
       const call = modelContext(fixture.add, {
         role: 'tool_call',
         content: '',
-        name: 'exec_wait',
+        name: 'run_command_wait',
         callId: 'wait-cell-process',
         arguments: { processId }
       });
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'wait-cell-process',
         data: result
       });
@@ -1735,7 +1738,7 @@ describe('context GC planner', () => {
     }
   );
 
-  it.each(['exec', 'exec_wait'])(
+  it.each(['run_command', 'run_command_wait'])(
     'does not collect an incomplete running %s lifecycle',
     (toolName) => {
       const fixture = records();
@@ -1752,7 +1755,7 @@ describe('context GC planner', () => {
         callId: 'exec-start',
         name: toolName,
         arguments:
-          toolName === 'exec'
+          toolName === 'run_command'
             ? { action: 'start', command: 'long-running-command', yieldMs: 10 }
             : { processId, yieldMs: 10 }
       });

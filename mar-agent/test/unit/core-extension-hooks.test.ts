@@ -49,14 +49,14 @@ describe('Extension domain hooks', () => {
       },
       { toolNames }
     );
-    toolNames.push('exec');
+    toolNames.push('run_command');
     scope.activate();
-    const exec = { name: 'exec' };
+    const exec = { name: 'run_command' };
     const send = { name: 'agent_send' };
     const leaf = async (input: { name: string }) => input.name;
     expect(hooks.hasInterceptors('tool.invoke', exec)).toBe(false);
     expect(hooks.hasInterceptors('tool.invoke', send)).toBe(true);
-    expect(await hooks.invoke('tool.invoke', exec, call(), leaf)).toBe('exec');
+    expect(await hooks.invoke('tool.invoke', exec, call(), leaf)).toBe('run_command');
     expect(validate).not.toHaveBeenCalled();
 
     const redirect = hooks.intercept(scope, 'tool.invoke', (_input, _call, next) => next(send));

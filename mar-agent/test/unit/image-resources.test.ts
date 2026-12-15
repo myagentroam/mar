@@ -684,7 +684,7 @@ describe('unified Session image resources', () => {
               yield {
                 type: 'client_tool.call' as const,
                 callId: `view-${requests.length}`,
-                name: codeMode ? 'code_exec' : 'view_image',
+                name: codeMode ? 'run_code' : 'view_image',
                 arguments: codeMode
                   ? {
                       code: `observe.result(await tools.view_image({path:${JSON.stringify(path)}}));`
@@ -775,7 +775,7 @@ describe('unified Session image resources', () => {
                 yield {
                   type: 'client_tool.call' as const,
                   callId: 'view',
-                  name: codeMode ? 'code_exec' : 'view_image',
+                  name: codeMode ? 'run_code' : 'view_image',
                   arguments: codeMode
                     ? {
                         code:

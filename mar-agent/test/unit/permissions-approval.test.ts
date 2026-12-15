@@ -9,7 +9,7 @@ import type { ClientToolDefinition, ToolCall } from '../../src/tools/contracts.j
 import { createToolWaitInterrupt } from '../../src/runtime/wait.js';
 
 const tool: ClientToolDefinition = {
-  name: 'exec',
+  name: 'run_command',
   description: 'Execute a command.',
   inputSchema: {
     type: 'object',
@@ -30,7 +30,7 @@ function deferred<T>() {
 
 function askCall(callId: string, arguments_: unknown): ToolCall {
   return {
-    name: 'exec',
+    name: 'run_command',
     callId,
     arguments: {
       ...(arguments_ as Record<string, unknown>),
@@ -69,7 +69,7 @@ describe('online tool approval', () => {
     const call = prepared(policy, 'call', { command: 'echo original' });
 
     expect(call).toMatchObject({
-      name: 'exec',
+      name: 'run_command',
       callId: 'call',
       arguments: { command: 'echo original' },
       permission: { action: 'ask', reason: 'Confirm call.' }
@@ -79,7 +79,12 @@ describe('online tool approval', () => {
     const { request, signal } = await received.promise;
     expect(request).toMatchObject({
       reason: 'Confirm call.',
-      source: { sessionId: 'session', executionId: 'execution', callId: 'call', toolName: 'exec' },
+      source: {
+        sessionId: 'session',
+        executionId: 'execution',
+        callId: 'call',
+        toolName: 'run_command'
+      },
       input: { command: 'echo original' }
     });
     expect(signal.aborted).toBe(false);
@@ -266,7 +271,7 @@ describe('online tool approval', () => {
     expect(policy.stop).toBeUndefined();
     expect(
       policy.prepare(
-        { name: 'exec', callId: 'next', arguments: { command: 'echo next' } },
+        { name: 'run_command', callId: 'next', arguments: { command: 'echo next' } },
         context,
         tool
       ).arguments
@@ -312,7 +317,7 @@ describe('online tool approval', () => {
       permission: { action: 'ask', reason: 'Confirm captured input.' }
     };
     const call = policy.prepare(
-      { name: 'exec', callId: 'snapshot', arguments: source },
+      { name: 'run_command', callId: 'snapshot', arguments: source },
       context,
       tool
     );

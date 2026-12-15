@@ -402,14 +402,14 @@ it('keeps a source-free control target in the heading without inventing command 
       kind: 'EXECUTION',
       execution: {
         kind: 'CONTROL',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         action: 'poll',
         targetId: 'c_fixture'
       }
     }
   });
   const html = await render(ConversationToolDetail, { item });
-  expect(html).toContain('code_exec_wait · Poll · c_fixture');
+  expect(html).toContain('run_code_wait · Poll · c_fixture');
   for (const missing of ['Command:', 'Code:', 'Output:', 'Exit '])
     expect(html).not.toContain(missing);
 });
@@ -426,11 +426,11 @@ it.each([
     const item = conversationItem('control-action', 'command_execution', {
       toolPresentation: {
         kind: 'EXECUTION',
-        execution: { kind: 'CONTROL', toolName: 'exec_wait', action, targetId: 'p_fixture' }
+        execution: { kind: 'CONTROL', toolName: 'run_command_wait', action, targetId: 'p_fixture' }
       }
     });
     expect(await render(ConversationToolDetail, { item })).toContain(
-      `exec_wait · ${label} · p_fixture`
+      `run_command_wait · ${label} · p_fixture`
     );
   }
 );
@@ -473,7 +473,7 @@ it('marks a truncated wait source independently from a head-truncated output tai
         kind: 'EXECUTION',
         execution: {
           kind: 'CONTROL',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           source: { kind: 'SHELL', text: 'partial command', truncated: true },
           output: [{ channel: 'STDOUT', text: 'output tail' }],
           truncation: { output: 'HEAD' }
@@ -494,7 +494,7 @@ it('marks a truncated wait source independently from a head-truncated output tai
 it.each(['SHELL', 'CODE'] as const)(
   'shows the original Tool first and the %s wait source separately',
   async (kind) => {
-    const toolName = kind === 'SHELL' ? 'exec_wait' : 'code_exec_wait';
+    const toolName = kind === 'SHELL' ? 'run_command_wait' : 'run_code_wait';
     const label = kind === 'SHELL' ? 'Command' : 'Code';
     const item = conversationItem('wait', 'command_execution', {
       command: '',

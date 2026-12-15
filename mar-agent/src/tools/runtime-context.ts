@@ -41,7 +41,7 @@ export type ToolRuntimeEvent =
     }
   | {
       type: 'tool.output';
-      toolName: 'exec' | 'exec_wait' | 'code_exec_wait';
+      toolName: 'run_command' | 'run_command_wait' | 'run_code_wait';
       callId: string;
       parentCallId?: string;
       output: import('./contracts.js').ExecOutputSnapshot;

@@ -226,7 +226,7 @@ export async function restoreMessages(
       messages.push({
         role: 'user',
         contextKind: 'contextual',
-        content: `A previously admitted exec (call ID ${call}; ${location}) may have run, but no tool result was committed. Verify its effects before attempting the operation again.`
+        content: `A previously admitted run_command (call ID ${call}; ${location}) may have run, but no tool result was committed. Verify its effects before attempting the operation again.`
       });
     } else if (record.type === 'model.context') {
       const message = modelProjection.get(record.recordId);
@@ -316,7 +316,7 @@ function unresolvedEarlyDispatches(records: readonly SessionRecord[]) {
       if (record.type !== 'tool.started') continue;
       const payload = record.payload as Record<string, unknown>;
       if (
-        payload.toolName !== 'exec' ||
+        payload.toolName !== 'run_command' ||
         typeof payload.callId !== 'string' ||
         payload.parentCallId !== undefined
       )

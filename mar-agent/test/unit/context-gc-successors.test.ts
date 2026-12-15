@@ -41,7 +41,7 @@ describe('GC successor visibility order', () => {
         if (codeMode)
           await append('model.context', {
             role: 'tool_call',
-            name: 'code_exec',
+            name: 'run_code',
             callId: 'cell',
             arguments: { code: 'observe.result(result);' },
             content: ''
@@ -144,7 +144,7 @@ describe('GC successor visibility order', () => {
             observations.push({ ...observations.at(-1)!, id: 'latest-repeat' });
           await append('tool.completed', {
             type: 'tool.completed',
-            toolName: 'code_exec',
+            toolName: 'run_code',
             callId: 'cell',
             truncated: false,
             data: { cellId: 'cell', status: 'completed' }
@@ -152,7 +152,7 @@ describe('GC successor visibility order', () => {
           const result = await append('model.context', {
             role: 'tool',
             callId: 'cell',
-            name: 'code_exec',
+            name: 'run_code',
             content: renderObservations(observations),
             observations
           });

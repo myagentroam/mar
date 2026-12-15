@@ -72,7 +72,7 @@ it('deduplicates native read evidence and excludes native-only fields from model
   );
   projectChildEvent(
     snapshot,
-    event('tool.completed', { toolName: 'exec', summary: 'Verified.' }),
+    event('tool.completed', { toolName: 'run_command', summary: 'Verified.' }),
     true
   );
   projectChildEvent(

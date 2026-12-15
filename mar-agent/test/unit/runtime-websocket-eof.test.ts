@@ -101,7 +101,7 @@ function toolResponseEvents() {
         type: 'function_call',
         id: 'function-call-1',
         call_id: 'exec-1',
-        name: 'exec',
+        name: 'run_command',
         arguments: JSON.stringify({
           action: 'start',
           command: 'pwd',

@@ -302,7 +302,7 @@ describe('freeform apply_patch parsing', () => {
             yield {
               type: 'client_tool.call',
               callId: `patch-${requests.length}`,
-              name: codeMode ? 'code_exec' : 'apply_patch',
+              name: codeMode ? 'run_code' : 'apply_patch',
               arguments: codeMode ? (protocol === 'ANTHROPIC_MESSAGES' ? { code } : code) : input
             };
             yield { type: 'completed', reason: 'tool_use' };

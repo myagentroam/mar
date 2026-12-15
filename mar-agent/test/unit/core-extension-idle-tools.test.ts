@@ -58,7 +58,7 @@ describe('Idle Core tool sources', () => {
           index
             ? answer()
             : codeMode
-              ? call('code_exec', { code: 'observe.result(await tools.creator({}))' })
+              ? call('run_code', { code: 'observe.result(await tools.creator({}))' })
               : call('creator', {}),
         codeMode
       );
@@ -141,7 +141,7 @@ describe('Idle Core tool sources', () => {
         (_request, index) =>
           !index
             ? codeMode
-              ? call('code_exec', { code: 'observe.result(await tools.host_probe({}))' })
+              ? call('run_code', { code: 'observe.result(await tools.host_probe({}))' })
               : call('host_probe', {})
             : answer(),
         codeMode,
@@ -213,7 +213,7 @@ describe('Idle Core tool sources', () => {
     expect(calls[0]?.executionId).toBeUndefined();
     expect(calls[0]?.operationId).toBeDefined();
     expect(adapter.requests).toHaveLength(1);
-    expect(await context.tools.check({ name: 'code_exec', arguments: {} })).toMatchObject({
+    expect(await context.tools.check({ name: 'run_code', arguments: {} })).toMatchObject({
       available: false
     });
   });
@@ -231,7 +231,7 @@ describe('Idle Core tool sources', () => {
     await session.run({ prompt: 'initialize' }).result();
     await context.environment!.set({ key: 'MAR_IDLE_TOOL', value: 'idle-source' });
     const result = await context.tools.invoke({
-      name: 'exec',
+      name: 'run_command',
       arguments: {
         command: `${JSON.stringify(process.execPath)} -e "process.stdout.write(process.env.MAR_IDLE_TOOL)"`
       }

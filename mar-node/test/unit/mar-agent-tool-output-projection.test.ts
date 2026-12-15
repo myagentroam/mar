@@ -20,7 +20,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'metadata-budget',
         input: { processId: 'p' }
       })
@@ -28,7 +28,7 @@ describe('MAR Agent live tool output projection', () => {
     const [item] = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'metadata-budget',
         summary: '',
         data: { stdout, stderr, exitCode: 0, executionSource: source }
@@ -44,12 +44,12 @@ describe('MAR Agent live tool output projection', () => {
     expect(item?.payload.toolPresentation).not.toHaveProperty('execution.output');
     expectValidConversationItems(item ? [item] : []);
   });
-  it('does not infer output truncation from an unrelated exec_wait event flag', () => {
+  it('does not infer output truncation from an unrelated run_command_wait event flag', () => {
     const normalizer = new MarAgentConversationNormalizer();
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'wait',
         input: { processId: 'p' }
       })
@@ -57,7 +57,7 @@ describe('MAR Agent live tool output projection', () => {
     const [item] = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'wait',
         summary: 'clipped summary',
         truncated: true,
@@ -77,7 +77,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         input: { code: 'run()' }
       })
@@ -85,7 +85,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'child',
         parentCallId: 'code',
         input: { command: 'run' }
@@ -94,7 +94,7 @@ describe('MAR Agent live tool output projection', () => {
     const [item] = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'child',
         parentCallId: 'code',
         output: {
@@ -147,7 +147,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'complete',
         input: { code: 'observe.text()' }
       })
@@ -155,7 +155,7 @@ describe('MAR Agent live tool output projection', () => {
     const result = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'complete',
         summary: 'summary clipped',
         summaryTruncated: true,
@@ -178,7 +178,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         input: { code: 'run()' }
       })
@@ -187,7 +187,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId,
           parentCallId: 'code',
           input: { command: callId }
@@ -197,7 +197,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.output',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId,
           parentCallId: 'code',
           output: {
@@ -220,7 +220,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'one',
         parentCallId: 'code',
         summary: 'A'
@@ -239,7 +239,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'two',
         parentCallId: 'code',
         summary: 'BC'
@@ -248,7 +248,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll',
         parentCallId: 'code',
         input: { processId: 'two' }
@@ -257,7 +257,7 @@ describe('MAR Agent live tool output projection', () => {
     const poll = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll',
         parentCallId: 'code',
         output: {
@@ -274,7 +274,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll',
         parentCallId: 'code',
         summary: 'BCD'
@@ -283,7 +283,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'revisit',
         parentCallId: 'code',
         input: { processId: 'one' }
@@ -292,7 +292,7 @@ describe('MAR Agent live tool output projection', () => {
     const revisited = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'revisit',
         parentCallId: 'code',
         output: {
@@ -313,7 +313,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         input: { code: 'run()' }
       })
@@ -323,7 +323,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId,
           parentCallId: 'code',
           input: { command: callId }
@@ -333,7 +333,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.output',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId,
           parentCallId: 'code',
           output: {
@@ -354,7 +354,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.completed',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId,
           parentCallId: 'code',
           summary: ''
@@ -364,7 +364,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'last',
         parentCallId: 'code',
         input: { command: 'last' }
@@ -373,7 +373,7 @@ describe('MAR Agent live tool output projection', () => {
     const result = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'last',
         parentCallId: 'code',
         output: {
@@ -402,7 +402,7 @@ describe('MAR Agent live tool output projection', () => {
     const old = normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'old',
         executionId: 'old-execution',
         input: { code: 'run()' }
@@ -411,7 +411,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'old',
         executionId: 'old-execution',
         data: { cellId: 'cell', status: 'running' }
@@ -421,7 +421,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         executionId: 'new-execution',
         input: { cellId: 'cell' }
@@ -430,7 +430,7 @@ describe('MAR Agent live tool output projection', () => {
     const items = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'wait',
         executionId: 'new-execution',
         output: {
@@ -464,7 +464,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'direct',
         input: { command: 'run' }
       })
@@ -472,7 +472,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'wait',
         input: { processId: 'p1' }
       })
@@ -480,7 +480,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'code',
         input: { code: 'run()' }
       })
@@ -488,7 +488,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'inner',
         parentCallId: 'code',
         input: { command: 'run' }
@@ -517,9 +517,9 @@ describe('MAR Agent live tool output projection', () => {
         })
       );
     for (const [items, id] of [
-      [delta('direct', 'exec'), 'direct'],
-      [delta('wait', 'exec_wait'), 'wait'],
-      [delta('inner', 'exec', 'code'), 'code']
+      [delta('direct', 'run_command'), 'direct'],
+      [delta('wait', 'run_command_wait'), 'wait'],
+      [delta('inner', 'run_command', 'code'), 'code']
     ] as const) {
       expect(items).toMatchObject([
         {
@@ -639,7 +639,7 @@ describe('MAR Agent live tool output projection', () => {
     (_condition, priorText, terminalText, truncation) => {
       const normalizer = new MarAgentConversationNormalizer();
       const result = (text: string, direction?: 'HEAD' | 'SOURCE') =>
-        structuredToolEventData('code_exec', {
+        structuredToolEventData('run_code', {
           cellId: 'cell',
           status: 'failed',
           ...(direction === undefined ? {} : { truncated: true }),
@@ -660,7 +660,7 @@ describe('MAR Agent live tool output projection', () => {
       const input = { code: 'observe.text("before failure");\nthrow new Error("Cell failed.");' };
       const started = toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'failed-code',
         input,
         ...(priorText === undefined ? {} : { data: result(priorText) })
@@ -668,13 +668,13 @@ describe('MAR Agent live tool output projection', () => {
       const data = terminalText === undefined ? undefined : result(terminalText, truncation);
       const failed = toolEvent({
         type: 'tool.failed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'failed-code',
         code: 'MAR_AGENT_CODE_FAILED',
         message: 'Cell failed.',
         ...(data === undefined
           ? {}
-          : { data, outputTruncation: publicOutputTruncation('code_exec', data) })
+          : { data, outputTruncation: publicOutputTruncation('run_code', data) })
       });
       const startItems = normalizer.normalize(started);
       const items = normalizer.normalize(failed);
@@ -694,7 +694,7 @@ describe('MAR Agent live tool output projection', () => {
           toolPresentation: {
             execution: {
               kind: 'CODE',
-              toolName: 'code_exec',
+              toolName: 'run_code',
               error: { code: 'MAR_AGENT_CODE_FAILED', message: 'Cell failed.' }
             }
           }
@@ -731,7 +731,7 @@ describe('MAR Agent live tool output projection', () => {
     const started = normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'plain-failure',
         input: 'run()'
       })
@@ -739,7 +739,7 @@ describe('MAR Agent live tool output projection', () => {
     const items = normalizer.normalize(
       toolEvent({
         type: 'tool.failed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'plain-failure',
         code,
         message: 'Stopped.'
@@ -758,10 +758,10 @@ describe('MAR Agent live tool output projection', () => {
   });
 
   it.each([
-    ['code_exec', ''],
-    ['code_exec_wait', ''],
-    ['code_exec', 'before failure'],
-    ['code_exec_wait', 'before failure']
+    ['run_code', ''],
+    ['run_code_wait', ''],
+    ['run_code', 'before failure'],
+    ['run_code_wait', 'before failure']
   ] as const)(
     'shows %s result errors without replacing the call status (observation: %s)',
     (toolName, text) => {
@@ -770,7 +770,7 @@ describe('MAR Agent live tool output projection', () => {
         type: 'tool.started',
         toolName,
         callId: 'failed-cell',
-        input: toolName === 'code_exec' ? { code: 'run()' } : { cellId: 'cell' }
+        input: toolName === 'run_code' ? { code: 'run()' } : { cellId: 'cell' }
       });
       const data = structuredToolEventData(toolName, {
         cellId: 'cell',
@@ -801,7 +801,7 @@ describe('MAR Agent live tool output projection', () => {
           }
         }
       });
-      if (toolName === 'code_exec_wait')
+      if (toolName === 'run_code_wait')
         expect(items[0]?.payload.toolPresentation).toMatchObject({
           execution: { kind: 'CONTROL', toolName, action: 'poll', targetId: 'cell' }
         });
@@ -817,7 +817,7 @@ describe('MAR Agent live tool output projection', () => {
       expect(history.flatMap((turn) => turn.items)[0]?.payload).toMatchObject(items[0]!.payload);
     }
   );
-  it.each(['code_exec', 'code_exec_wait'] as const)(
+  it.each(['run_code', 'run_code_wait'] as const)(
     'keeps explicit SDK head truncation for %s terminal output and history',
     (toolName) => {
       const normalizer = new MarAgentConversationNormalizer();
@@ -825,7 +825,7 @@ describe('MAR Agent live tool output projection', () => {
         type: 'tool.started',
         toolName,
         callId: 'head-output',
-        input: toolName === 'code_exec' ? { code: 'run()' } : { cellId: 'cell' }
+        input: toolName === 'run_code' ? { code: 'run()' } : { cellId: 'cell' }
       });
       normalizer.normalize(started);
       const data = structuredToolEventData(toolName, {
@@ -869,7 +869,7 @@ describe('MAR Agent live tool output projection', () => {
       expect(history.flatMap((turn) => turn.items)[0]?.payload).toMatchObject(items[0]!.payload);
     }
   );
-  it.each(['code_exec', 'code_exec_wait'] as const)(
+  it.each(['run_code', 'run_code_wait'] as const)(
     'does not infer a discarded head from generic %s source truncation',
     (toolName) => {
       const normalizer = new MarAgentConversationNormalizer();
@@ -877,7 +877,7 @@ describe('MAR Agent live tool output projection', () => {
         type: 'tool.started',
         toolName,
         callId: 'source-truncation',
-        input: toolName === 'code_exec' ? { code: 'run()' } : { cellId: 'cell' }
+        input: toolName === 'run_code' ? { code: 'run()' } : { cellId: 'cell' }
       });
       normalizer.normalize(started);
       const data = structuredToolEventData(toolName, {
@@ -918,19 +918,19 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'long-code',
         input: { code: 'run()' }
       })
     );
-    const data = structuredToolEventData('code_exec', {
+    const data = structuredToolEventData('run_code', {
       cellId: 'cell',
       status: 'completed',
       observations: [
         {
           type: 'tool_result',
           id: 'one',
-          source: { callId: 'inner', toolName: 'exec', input: {} },
+          source: { callId: 'inner', toolName: 'run_command', input: {} },
           outcome: 'completed',
           result: {
             content: '{"stdout":"wrapped"}',
@@ -943,10 +943,10 @@ describe('MAR Agent live tool output projection', () => {
     const terminal = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'long-code',
         data,
-        outputTruncation: publicOutputTruncation('code_exec', data)
+        outputTruncation: publicOutputTruncation('run_code', data)
       })
     );
     expect(terminal[0]?.payload).toMatchObject({
@@ -967,7 +967,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'outer-live',
         input: { code: 'run()' }
       })
@@ -975,7 +975,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'inner-live',
         parentCallId: 'outer-live',
         input: { command: 'run' }
@@ -990,7 +990,7 @@ describe('MAR Agent live tool output projection', () => {
     const long = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'inner-live',
         parentCallId: 'outer-live',
         output: {
@@ -1019,7 +1019,7 @@ describe('MAR Agent live tool output projection', () => {
     expectValidConversationItems([...json, ...long]);
   });
 
-  it.each(['code_exec', 'code_exec_wait'] as const)(
+  it.each(['run_code', 'run_code_wait'] as const)(
     'keeps stderr-only live %s snapshots separate and replaces them at completion',
     (toolName) => {
       const normalizer = new MarAgentConversationNormalizer();
@@ -1029,7 +1029,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'inner',
           parentCallId: 'outer',
           input: {}
@@ -1038,7 +1038,7 @@ describe('MAR Agent live tool output projection', () => {
       const live = normalizer.normalize(
         toolEvent({
           type: 'tool.output',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'inner',
           parentCallId: 'outer',
           output: {
@@ -1064,12 +1064,12 @@ describe('MAR Agent live tool output projection', () => {
   );
 
   it.each([
-    ['code_exec', 'skill_load', { name: 'demo' }, 'SKILL', '{"success":true}'],
-    ['code_exec_wait', 'skill_load', { name: 'demo' }, 'SKILL', '{"success":true}'],
-    ['code_exec', 'connector_load', { name: 'office' }, 'SKILL', '{"success":true}'],
-    ['code_exec', 'read', { reads: [{ path: 'sample.txt' }] }, 'READ', 'File contents\n'],
-    ['code_exec_wait', 'web_fetch', { url: 'https://example.test/' }, 'WEB_FETCH', 'Page contents'],
-    ['code_exec', 'web_search', { query: 'example' }, 'WEB_SEARCH', 'Search results']
+    ['run_code', 'skill_load', { name: 'demo' }, 'SKILL', '{"success":true}'],
+    ['run_code_wait', 'skill_load', { name: 'demo' }, 'SKILL', '{"success":true}'],
+    ['run_code', 'connector_load', { name: 'office' }, 'SKILL', '{"success":true}'],
+    ['run_code', 'read', { reads: [{ path: 'sample.txt' }] }, 'READ', 'File contents\n'],
+    ['run_code_wait', 'web_fetch', { url: 'https://example.test/' }, 'WEB_FETCH', 'Page contents'],
+    ['run_code', 'web_search', { query: 'example' }, 'WEB_SEARCH', 'Search results']
   ] as const)(
     'keeps %s output unchanged alongside the native %s card',
     (toolName, nestedName, input, kind, content) => {
@@ -1085,12 +1085,12 @@ describe('MAR Agent live tool output projection', () => {
         })
       );
       expect(card).toMatchObject([{ kind: 'tool_call', payload: { toolPresentation: { kind } } }]);
-      const outerCall = { toolName, callId: toolName === 'code_exec' ? 'cell' : 'wait' };
+      const outerCall = { toolName, callId: toolName === 'run_code' ? 'cell' : 'wait' };
       normalizer.normalize(
         toolEvent({
           type: 'tool.started',
           ...outerCall,
-          input: toolName === 'code_exec' ? { code: 'load()' } : { cellId: 'c_cell' }
+          input: toolName === 'run_code' ? { code: 'load()' } : { cellId: 'c_cell' }
         })
       );
       const outer = normalizer.normalize(
@@ -1126,13 +1126,13 @@ describe('MAR Agent live tool output projection', () => {
     }
   );
 
-  it.each(['code_exec', 'code_exec_wait'] as const)(
+  it.each(['run_code', 'run_code_wait'] as const)(
     'renders %s exec observations without the SDK result wrapper',
     (toolName) => {
       const normalizer = new MarAgentConversationNormalizer();
       const input =
-        toolName === 'code_exec'
-          ? { code: 'observe.result(await tools.exec({command: "echo hi"}))' }
+        toolName === 'run_code'
+          ? { code: 'observe.result(await tools.run_command({command: "echo hi"}))' }
           : { cellId: 'cell-1' };
       const started = toolEvent({ type: 'tool.started', toolName, callId: 'outer', input });
       normalizer.normalize(started);
@@ -1141,7 +1141,7 @@ describe('MAR Agent live tool output projection', () => {
           {
             type: 'tool_result',
             id: 'one',
-            source: { callId: 'inner', toolName: 'exec', input: {} },
+            source: { callId: 'inner', toolName: 'run_command', input: {} },
             outcome: 'completed',
             result: {
               content: '{"stdout":"hello","exitCode":0}',
@@ -1151,7 +1151,7 @@ describe('MAR Agent live tool output projection', () => {
           {
             type: 'tool_result',
             id: 'two',
-            source: { callId: 'inner-wait', toolName: 'exec_wait', input: {} },
+            source: { callId: 'inner-wait', toolName: 'run_command_wait', input: {} },
             outcome: 'completed',
             result: {
               content: '{"stdout":"done","status":"completed"}',
@@ -1195,24 +1195,24 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'many',
         input: { code: 'run()' }
       })
     );
-    const data = structuredToolEventData('code_exec', {
+    const data = structuredToolEventData('run_code', {
       cellId: 'cell',
       status: 'completed',
       observations: Array.from({ length: 6 }, (_, index) => ({
         type: 'tool_result',
         id: `result-${index}`,
-        source: { callId: `exec-${index}`, toolName: 'exec', input: {} },
+        source: { callId: `exec-${index}`, toolName: 'run_command', input: {} },
         outcome: 'completed',
         result: { content: '', data: { stdout: `out-${index}`, stderr: `err-${index}` } }
       }))
     });
     const items = normalizer.normalize(
-      toolEvent({ type: 'tool.completed', toolName: 'code_exec', callId: 'many', data })
+      toolEvent({ type: 'tool.completed', toolName: 'run_code', callId: 'many', data })
     );
     expect(items[0]?.payload.output).toMatchObject({
       blocks: [
@@ -1235,7 +1235,7 @@ describe('MAR Agent live tool output projection', () => {
       ...normalizer.normalize(
         toolEvent({
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'start',
           input: { command: 'run' }
         })
@@ -1245,7 +1245,7 @@ describe('MAR Agent live tool output projection', () => {
       ...normalizer.normalize(
         toolEvent({
           type: 'tool.completed',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'start',
           data: {
             status: 'running',
@@ -1267,7 +1267,7 @@ describe('MAR Agent live tool output projection', () => {
         ...normalizer.normalize(
           toolEvent({
             type: 'tool.started',
-            toolName: 'exec_wait',
+            toolName: 'run_command_wait',
             callId: id,
             turnId,
             input: { processId: 'p1' }
@@ -1277,7 +1277,7 @@ describe('MAR Agent live tool output projection', () => {
       const progress = normalizer.normalize(
         toolEvent({
           type: 'tool.output',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId: id,
           turnId,
           output: {
@@ -1303,7 +1303,7 @@ describe('MAR Agent live tool output projection', () => {
         ...normalizer.normalize(
           toolEvent({
             type: 'tool.completed',
-            toolName: 'exec_wait',
+            toolName: 'run_command_wait',
             callId: id,
             turnId,
             data: {
@@ -1333,7 +1333,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'fail',
         input: { processId: 'p1' }
       })
@@ -1341,7 +1341,7 @@ describe('MAR Agent live tool output projection', () => {
     const failed = normalizer.normalize(
       toolEvent({
         type: 'tool.failed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'fail',
         code: 'NOT_FOUND',
         message: 'Wait failed'
@@ -1362,82 +1362,91 @@ describe('MAR Agent live tool output projection', () => {
     ['cancel', 'tool.completed', undefined],
     ['poll', 'tool.failed', 'PROCESS_NOT_FOUND'],
     ['poll', 'tool.failed', 'MAR_AGENT_CANCELLED']
-  ])('projects unlinked exec_wait as a command (%s, %s, %s)', (action, terminalType, code) => {
-    const normalizer = new MarAgentConversationNormalizer();
-    const input = { processId: 'untracked-process', yieldMs: 1000, ...(action ? { action } : {}) };
-    const events = [
-      toolEvent({ type: 'tool.started', toolName: 'exec_wait', callId: 'wait', input }),
-      toolEvent({
-        type: terminalType,
-        toolName: 'exec_wait',
-        callId: 'wait',
-        ...(terminalType === 'tool.completed'
-          ? {
-              summary: 'Command completed.',
-              data: {
-                status: 'completed',
-                processId: input.processId,
-                stdout: 'verified',
-                exitCode: 0
+  ])(
+    'projects unlinked run_command_wait as a command (%s, %s, %s)',
+    (action, terminalType, code) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      const input = {
+        processId: 'untracked-process',
+        yieldMs: 1000,
+        ...(action ? { action } : {})
+      };
+      const events = [
+        toolEvent({ type: 'tool.started', toolName: 'run_command_wait', callId: 'wait', input }),
+        toolEvent({
+          type: terminalType,
+          toolName: 'run_command_wait',
+          callId: 'wait',
+          ...(terminalType === 'tool.completed'
+            ? {
+                summary: 'Command completed.',
+                data: {
+                  status: 'completed',
+                  processId: input.processId,
+                  stdout: 'verified',
+                  exitCode: 0
+                }
               }
+            : { code, message: 'Wait failed.' })
+        })
+      ];
+      const items = events.flatMap((event) => normalizer.normalize(event));
+      const status =
+        terminalType === 'tool.completed'
+          ? 'COMPLETED'
+          : code === 'MAR_AGENT_CANCELLED'
+            ? 'CANCELLED'
+            : 'FAILED';
+      expect(items).toMatchObject([
+        {
+          itemId: 'mar-agent-tool:wait',
+          kind: 'command_execution',
+          status: 'IN_PROGRESS',
+          payload: {
+            command: '',
+            toolPresentation: {
+              kind: 'EXECUTION',
+              execution: { kind: 'CONTROL', toolName: 'run_command_wait' }
             }
-          : { code, message: 'Wait failed.' })
-      })
-    ];
-    const items = events.flatMap((event) => normalizer.normalize(event));
-    const status =
-      terminalType === 'tool.completed'
-        ? 'COMPLETED'
-        : code === 'MAR_AGENT_CANCELLED'
-          ? 'CANCELLED'
-          : 'FAILED';
-    expect(items).toMatchObject([
-      {
-        itemId: 'mar-agent-tool:wait',
-        kind: 'command_execution',
-        status: 'IN_PROGRESS',
-        payload: {
-          command: '',
-          toolPresentation: {
-            kind: 'EXECUTION',
-            execution: { kind: 'CONTROL', toolName: 'exec_wait' }
           }
-        }
-      },
-      { itemId: 'mar-agent-tool:wait', kind: 'command_execution', status }
-    ]);
-    expect(items[1]!.payload.toolPresentation).toMatchObject({ execution: { kind: 'CONTROL' } });
-    expect(items[0]!.payload.toolPresentation).toMatchObject({
-      execution: { action: action ?? 'poll' }
-    });
-    if (terminalType === 'tool.completed') expect(outputText(items[1])).toContain('verified');
-    else
-      expect(items[1]!.payload.toolPresentation).toMatchObject({ execution: { error: { code } } });
-    expectValidConversationItems(items);
+        },
+        { itemId: 'mar-agent-tool:wait', kind: 'command_execution', status }
+      ]);
+      expect(items[1]!.payload.toolPresentation).toMatchObject({ execution: { kind: 'CONTROL' } });
+      expect(items[0]!.payload.toolPresentation).toMatchObject({
+        execution: { action: action ?? 'poll' }
+      });
+      if (terminalType === 'tool.completed') expect(outputText(items[1])).toContain('verified');
+      else
+        expect(items[1]!.payload.toolPresentation).toMatchObject({
+          execution: { error: { code } }
+        });
+      expectValidConversationItems(items);
 
-    const history = projectMarAgentHistory(
-      { id: 'session-1' } as NodeAgentSession,
-      events.map((event) => ({ kind: 'event' as const, sequence: event.sequence, event }))
-    );
-    expect(history.flatMap((turn) => turn.items)).toMatchObject([
-      { id: 'mar-agent-tool:wait', kind: 'command_execution', status, payload: items[1]!.payload }
-    ]);
-    expect(history.flatMap((turn) => turn.items)[0]?.payload).toMatchObject({
-      toolPresentation: { execution: { kind: 'CONTROL' } }
-    });
-  });
+      const history = projectMarAgentHistory(
+        { id: 'session-1' } as NodeAgentSession,
+        events.map((event) => ({ kind: 'event' as const, sequence: event.sequence, event }))
+      );
+      expect(history.flatMap((turn) => turn.items)).toMatchObject([
+        { id: 'mar-agent-tool:wait', kind: 'command_execution', status, payload: items[1]!.payload }
+      ]);
+      expect(history.flatMap((turn) => turn.items)[0]?.payload).toMatchObject({
+        toolPresentation: { execution: { kind: 'CONTROL' } }
+      });
+    }
+  );
 
-  it('updates unlinked exec_wait progress and replaces it with the formal result', () => {
+  it('updates unlinked run_command_wait progress and replaces it with the formal result', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const started = toolEvent({
       type: 'tool.started',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'unlinked-wait',
       input: { processId: 'process-1', action: 'poll' }
     });
     normalizer.normalize(started);
     const output = (text: string, processId = 'process-1') =>
-      toolOutput('unlinked-wait', text, processId, undefined, 'exec_wait');
+      toolOutput('unlinked-wait', text, processId, undefined, 'run_command_wait');
     const first = normalizer.normalize(output('first snapshot'));
     const second = normalizer.normalize(output('latest snapshot'));
     expect(second).toMatchObject([
@@ -1449,7 +1458,7 @@ describe('MAR Agent live tool output projection', () => {
           command: '',
           toolPresentation: {
             kind: 'EXECUTION',
-            execution: { kind: 'CONTROL', toolName: 'exec_wait' }
+            execution: { kind: 'CONTROL', toolName: 'run_command_wait' }
           },
           output: {
             blocks: [
@@ -1468,7 +1477,7 @@ describe('MAR Agent live tool output projection', () => {
     expect(normalizer.normalize({ ...output('wrong turn'), turnId: 'turn-2' })).toEqual([]);
     const completed = toolEvent({
       type: 'tool.completed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'unlinked-wait',
       data: { status: 'completed', processId: 'process-1', stdout: 'formal output', exitCode: 0 }
     });
@@ -1501,7 +1510,7 @@ describe('MAR Agent live tool output projection', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const started = toolEvent({
       type: 'tool.started',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'exec-call',
       input: { command: 'printf progress' }
     });
@@ -1520,7 +1529,7 @@ describe('MAR Agent live tool output projection', () => {
     const completed = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec-call',
         data: {
           status: 'completed',
@@ -1550,7 +1559,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'bounded',
         input: { command: 'fixture' }
       })
@@ -1562,7 +1571,7 @@ describe('MAR Agent live tool output projection', () => {
     const completed = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'bounded',
         data: {
           status: 'completed',
@@ -1584,7 +1593,7 @@ describe('MAR Agent live tool output projection', () => {
     const base = normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec-call',
         input: { command: 'long-running command' }
       })
@@ -1592,7 +1601,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec-call',
         data: { status: 'running', processId: 'process-1', stdout: 'initial output' }
       })
@@ -1601,19 +1610,19 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll-1',
         input: { action: 'poll', processId: 'process-1' }
       })
     );
     const cachedSnapshot = normalizer.normalize(
-      toolOutput('poll-1', 'stale cached snapshot', 'process-1', undefined, 'exec_wait')
+      toolOutput('poll-1', 'stale cached snapshot', 'process-1', undefined, 'run_command_wait')
     );
     expect(outputText(cachedSnapshot[0])).toContain('stale cached snapshot');
     const cachedResult = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll-1',
         data: {
           status: 'running',
@@ -1629,20 +1638,20 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll-2',
         input: { action: 'poll', processId: 'process-1' }
       })
     );
     const nextSnapshot = normalizer.normalize(
-      toolOutput('poll-2', 'second poll progress', 'process-1', undefined, 'exec_wait')
+      toolOutput('poll-2', 'second poll progress', 'process-1', undefined, 'run_command_wait')
     );
     expect(outputText(nextSnapshot[0])).toBe('second poll progress');
     expect(nextSnapshot[0]?.itemId).not.toBe(cachedResult[0]?.itemId);
     const nextResult = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'poll-2',
         data: {
           status: 'running',
@@ -1658,7 +1667,7 @@ describe('MAR Agent live tool output projection', () => {
     expect(outputText(nextResult[0])).not.toContain('second poll progress');
     expect(
       normalizer.normalize(
-        toolOutput('poll-2', 'late poll output', 'process-1', undefined, 'exec_wait')
+        toolOutput('poll-2', 'late poll output', 'process-1', undefined, 'run_command_wait')
       )
     ).toEqual([]);
     expectValidConversationItems([
@@ -1675,7 +1684,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'old-exec',
         input: { command: 'long-running command' }
       })
@@ -1683,7 +1692,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'old-exec',
         data: { status: 'running', processId: 'process-1', stdout: 'old output' }
       })
@@ -1691,7 +1700,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'new-turn-poll',
         input: { action: 'poll', processId: 'process-1' },
         executionId: 'execution-2',
@@ -1703,7 +1712,7 @@ describe('MAR Agent live tool output projection', () => {
     const current = normalizer.normalize(
       toolEvent({
         type: 'tool.output',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'new-turn-poll',
         executionId: 'execution-2',
         turnId: 'turn-2',
@@ -1736,7 +1745,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'failed-exec',
         input: { command: 'long-running command' }
       })
@@ -1746,7 +1755,7 @@ describe('MAR Agent live tool output projection', () => {
     const failed = normalizer.normalize(
       toolEvent({
         type: 'tool.failed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'failed-exec',
         code: 'MAR_AGENT_CANCELLED',
         message: 'Command cancelled.'
@@ -1766,7 +1775,7 @@ describe('MAR Agent live tool output projection', () => {
     const outerStart = normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'outer-call',
         input: { code: 'await Promise.all([first(), second()]);' }
       })
@@ -1775,7 +1784,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId,
           parentCallId: 'outer-call',
           input: { command: callId }
@@ -1807,7 +1816,7 @@ describe('MAR Agent live tool output projection', () => {
     const completed = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'outer-call',
         summary: 'authoritative outer result'
       })
@@ -1830,28 +1839,28 @@ describe('MAR Agent live tool output projection', () => {
     const sourceStart = normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: sourceCallId,
-        input: { code: 'await tools.exec_wait({ processId, yieldMs: 300000 });' }
+        input: { code: 'await tools.run_command_wait({ processId, yieldMs: 300000 });' }
       })
     );
     const childCallId = 'long-cell-exec-wait';
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: childCallId,
         parentCallId: sourceCallId,
         input: { action: 'poll', processId: 'process-long' }
       })
     );
     const sourceProgress = normalizer.normalize(
-      toolOutput(childCallId, 'before yield', 'process-long', sourceCallId, 'exec_wait')
+      toolOutput(childCallId, 'before yield', 'process-long', sourceCallId, 'run_command_wait')
     );
     const yielded = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: sourceCallId,
         summary: 'Cell yielded while still running.',
         data: { cellId: 'cell-long', status: 'running' }
@@ -1865,14 +1874,20 @@ describe('MAR Agent live tool output projection', () => {
     const firstWaitStart = normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'outer-wait-1',
         input: { cellId: 'cell-long', yieldMs: 30_000 },
         turnId: 'turn-2'
       })
     );
     const firstWaitProgress = normalizer.normalize(
-      toolOutput(childCallId, 'first resumed snapshot', 'process-long', sourceCallId, 'exec_wait')
+      toolOutput(
+        childCallId,
+        'first resumed snapshot',
+        'process-long',
+        sourceCallId,
+        'run_command_wait'
+      )
     );
     expect(firstWaitProgress[0]).toMatchObject({
       itemId: 'mar-agent-tool:outer-wait-1',
@@ -1885,7 +1900,7 @@ describe('MAR Agent live tool output projection', () => {
     const firstWaitYield = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'outer-wait-1',
         summary: 'Cell still running.',
         data: { cellId: 'cell-long', status: 'running' },
@@ -1894,14 +1909,14 @@ describe('MAR Agent live tool output projection', () => {
     );
     expect(
       normalizer.normalize(
-        toolOutput(childCallId, 'between waits', 'process-long', sourceCallId, 'exec_wait')
+        toolOutput(childCallId, 'between waits', 'process-long', sourceCallId, 'run_command_wait')
       )
     ).toEqual([]);
 
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: childCallId,
         parentCallId: sourceCallId
       })
@@ -1910,7 +1925,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: nextChildCallId,
         parentCallId: sourceCallId,
         input: { command: 'next command' }
@@ -1919,7 +1934,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'outer-wait-2',
         input: { cellId: 'cell-long', yieldMs: 30_000 },
         turnId: 'turn-3'
@@ -1936,7 +1951,7 @@ describe('MAR Agent live tool output projection', () => {
     const finished = normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'outer-wait-2',
         summary: 'Cell completed.',
         data: { cellId: 'cell-long', status: 'completed' },
@@ -1954,7 +1969,7 @@ describe('MAR Agent live tool output projection', () => {
           'late after terminal cell',
           'process-long',
           sourceCallId,
-          'exec_wait'
+          'run_command_wait'
         )
       )
     ).toEqual([]);
@@ -1976,15 +1991,15 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: sourceCallId,
-        input: { code: 'await tools.exec_wait({ processId, yieldMs: 300000 });' }
+        input: { code: 'await tools.run_command_wait({ processId, yieldMs: 300000 });' }
       })
     );
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'exec_wait',
+        toolName: 'run_command_wait',
         callId: 'previous-execution-child',
         parentCallId: sourceCallId,
         input: { action: 'poll', processId: 'process-long' }
@@ -1993,7 +2008,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: sourceCallId,
         data: { cellId: 'cell-previous', status: 'running' }
       })
@@ -2001,7 +2016,7 @@ describe('MAR Agent live tool output projection', () => {
     normalizer.normalize(
       toolEvent({
         type: 'tool.started',
-        toolName: 'code_exec_wait',
+        toolName: 'run_code_wait',
         callId: 'previous-execution-wait',
         input: { cellId: 'cell-previous', yieldMs: 30_000 },
         turnId: 'turn-2'
@@ -2015,7 +2030,7 @@ describe('MAR Agent live tool output projection', () => {
       normalizer.normalize(
         toolEvent({
           type: 'tool.output',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId: 'previous-execution-child',
           parentCallId: sourceCallId,
           output: {
@@ -2053,20 +2068,22 @@ function outputText(
 
 describe('retained wait source updates', () => {
   it.each([
-    { toolName: 'exec_wait', mode: 'snapshot', cancelled: false },
-    { toolName: 'exec_wait', mode: 'delta', cancelled: true },
-    { toolName: 'code_exec_wait', mode: 'delta', cancelled: false },
-    { toolName: 'code_exec_wait', mode: 'snapshot', cancelled: true }
+    { toolName: 'run_command_wait', mode: 'snapshot', cancelled: false },
+    { toolName: 'run_command_wait', mode: 'delta', cancelled: true },
+    { toolName: 'run_code_wait', mode: 'delta', cancelled: false },
+    { toolName: 'run_code_wait', mode: 'snapshot', cancelled: true }
   ])(
     'keeps $toolName sources through $mode output and terminal events (cancelled=$cancelled)',
     ({ toolName, mode, cancelled }) => {
       const normalizer = new MarAgentConversationNormalizer();
       const source =
-        toolName === 'exec_wait'
+        toolName === 'run_command_wait'
           ? { kind: 'SHELL', text: 'original command', cwd: '/workspace', truncated: false }
           : { kind: 'CODE', text: 'await tools.read({reads:[]});', truncated: false };
       const input =
-        toolName === 'exec_wait' ? { processId: 'p_123456789abc' } : { cellId: 'c_123456789abc' };
+        toolName === 'run_command_wait'
+          ? { processId: 'p_123456789abc' }
+          : { cellId: 'c_123456789abc' };
       const callId = 'retained-wait';
       const events = [
         toolEvent({ type: 'tool.started', toolName, callId, input }),
@@ -2130,7 +2147,7 @@ describe('retained wait source updates', () => {
 
   it('ignores unknown, stale, malformed and late source updates', () => {
     const normalizer = new MarAgentConversationNormalizer();
-    const toolName = 'code_exec_wait';
+    const toolName = 'run_code_wait';
     const callId = 'source-identity';
     const data = { executionSource: { kind: 'CODE', text: 'original code', truncated: false } };
     const update = { type: 'tool.updated', toolName, callId, data };
@@ -2141,7 +2158,7 @@ describe('retained wait source updates', () => {
     for (const changes of [
       { executionId: 'stale' },
       { turnId: 'stale' },
-      { toolName: 'exec_wait' },
+      { toolName: 'run_command_wait' },
       { data: { executionSource: { kind: 'OTHER', text: 'invalid' } } }
     ])
       expect(normalizer.normalize(toolEvent({ ...update, ...changes }))).toEqual([]);
@@ -2169,7 +2186,7 @@ function toolOutput(
   stdout: string,
   processId = 'process-1',
   parentCallId?: string,
-  toolName: 'exec' | 'exec_wait' = 'exec'
+  toolName: 'run_command' | 'run_command_wait' = 'run_command'
 ): AgentEvent {
   return toolEvent({
     type: 'tool.output',

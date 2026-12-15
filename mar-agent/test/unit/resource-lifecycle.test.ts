@@ -81,7 +81,7 @@ class WarmProcessAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: prompt === 'start warm process' ? 'start-process' : 'interrupt-process',
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `"${process.execPath}" -e "process.stdin.once('data', () => process.exit(7))"`,
           login: false,
@@ -116,7 +116,7 @@ class WarmProcessAdapter implements ModelAdapter {
       yield {
         type: 'client_tool.call',
         callId: round === 0 ? 'signal-process' : 'collect-process',
-        name: 'exec_wait',
+        name: 'run_command_wait',
         arguments: round === 0 ? { action: 'write', processId, data: 'finish\n' } : { processId }
       };
       yield { type: 'completed', reason: 'tool_use' };
@@ -942,12 +942,12 @@ describe('resource lifecycle', () => {
       expect.arrayContaining([
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId: 'signal-process'
         }),
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId: 'collect-process',
           data: expect.objectContaining({ status: 'completed', exitCode: 7 })
         })
@@ -1022,12 +1022,12 @@ describe('resource lifecycle', () => {
       expect.arrayContaining([
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId: 'signal-process'
         }),
         expect.objectContaining({
           type: 'tool.completed',
-          toolName: 'exec_wait',
+          toolName: 'run_command_wait',
           callId: 'collect-process',
           data: expect.objectContaining({ status: 'completed', exitCode: 7 })
         })

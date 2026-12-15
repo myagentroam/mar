@@ -355,7 +355,7 @@ describe('OpenAI Responses turn sessions', () => {
         type: 'function_call',
         id: 'exec-item',
         call_id: 'exec-call',
-        name: 'exec',
+        name: 'run_command',
         arguments: '{"command":"echo fixture","login":false}',
         status: 'completed'
       };

@@ -53,14 +53,14 @@ async function run(
 describe('structured Code Mode observations', () => {
   it('projects a real Code Mode exec observation into the public completion data', async () => {
     const output = await run(
-      'observe.result(await tools.exec({}));',
+      'observe.result(await tools.run_command({}));',
       async () => ({
         content: '{"stdout":"hello","exitCode":0}',
         data: { stdout: 'hello', stderr: 'warning', exitCode: 0 }
       }),
-      'exec'
+      'run_command'
     );
-    const event = structuredToolEventData('code_exec', {
+    const event = structuredToolEventData('run_code', {
       cellId: 'fixture',
       status: 'completed',
       observations: output.observations
@@ -69,7 +69,7 @@ describe('structured Code Mode observations', () => {
       observations: [
         {
           type: 'tool_result',
-          source: { toolName: 'exec' },
+          source: { toolName: 'run_command' },
           result: { content: '', data: { stdout: 'hello', stderr: 'warning' } }
         }
       ]

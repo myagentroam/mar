@@ -198,7 +198,7 @@ it('scopes process credentials to the originating execution without exposing the
   const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write('ok')"`;
   const invoke = (executionId: string) =>
     host.executeTool(
-      { name: 'exec', arguments: { command, yieldMs: 1000 } },
+      { name: 'run_command', arguments: { command, yieldMs: 1000 } },
       { ...context, executionId }
     );
   try {
@@ -561,7 +561,7 @@ it.each([
               yield {
                 type: 'client_tool.call',
                 callId: `code-${round}`,
-                name: 'code_exec',
+                name: 'run_code',
                 inputMode: 'freeform',
                 arguments: Array.from(
                   { length: round === 1 ? 2 : 1 },

@@ -44,28 +44,28 @@ it.each(['structured', 'truncated'] as const)(
       await append('execution.header', { modelId: 'coding', contextWindowTokens: 10000 });
       const started = await append('tool.started', {
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId,
         input: { command }
       });
       const admitted = await append('tool.early_admitted', { callId });
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId,
         truncated: mode === 'truncated',
         data
       });
       await append('model.context', {
         role: 'tool_call',
-        name: 'exec',
+        name: 'run_command',
         callId,
         arguments: { command },
         content: ''
       });
       const result = await append('model.context', {
         role: 'tool',
-        name: 'exec',
+        name: 'run_command',
         callId,
         content: mode === 'structured' ? JSON.stringify({ ...data, stdout }) : `${stdout}…`
       });
@@ -147,7 +147,7 @@ it.each(['unrelated observation first', 'target observation first', 'only call l
       await append('execution.header', { modelId: 'coding', contextWindowTokens: 10000 });
       await append('model.context', {
         role: 'tool_call',
-        name: 'exec',
+        name: 'run_command',
         callId: 'start',
         arguments: { command },
         content: ''
@@ -155,20 +155,20 @@ it.each(['unrelated observation first', 'target observation first', 'only call l
       const running = output('target', 'running', 'stdout '.repeat(1000));
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'start',
         truncated: false,
         data: running
       });
       await append('model.context', {
         role: 'tool',
-        name: 'exec',
+        name: 'run_command',
         callId: 'start',
         content: JSON.stringify(running)
       });
       await append('model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         arguments: { code: 'wait for both processes' },
         content: ''
@@ -177,7 +177,7 @@ it.each(['unrelated observation first', 'target observation first', 'only call l
       const observations: CodeObservation[] = [];
       for (const processId of ['unrelated', 'target']) {
         const callId = `${processId}-wait`;
-        const toolName = 'exec_wait';
+        const toolName = 'run_command_wait';
         const input = { processId };
         const data = output(processId, 'completed');
         const result = { content: JSON.stringify(data) };
@@ -209,13 +209,13 @@ it.each(['unrelated observation first', 'target observation first', 'only call l
       if (mode === 'target observation first') observations.reverse();
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         data: { cellId: 'cell', status: 'completed' }
       });
       await append('model.context', {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         content: renderObservations(observations, ''),
         calls,
@@ -292,14 +292,14 @@ it('keeps reused call IDs and their Responses aliases separate across executions
         item: {
           type: 'function_call',
           id: `${executionId}-item`,
-          name: 'exec',
+          name: 'run_command',
           call_id: callId,
           arguments: JSON.stringify(args)
         }
       });
       await write('model.context', {
         role: 'tool_call',
-        name: 'exec',
+        name: 'run_command',
         callId,
         arguments: args,
         content: ''
@@ -312,13 +312,13 @@ it('keeps reused call IDs and their Responses aliases separate across executions
       const completed = await write('tool.completed', {
         type: 'tool.completed',
         callId,
-        toolName: 'exec',
+        toolName: 'run_command',
         truncated: false,
         data
       });
       const result = await write('model.context', {
         role: 'tool',
-        name: 'exec',
+        name: 'run_command',
         callId,
         content: JSON.stringify(data)
       });
@@ -407,7 +407,7 @@ it('reclaims a process after a later execution waits with the same call ID', asy
     const usage = { contextInputTokens: 6000 };
     const recordExec = async (
       executionId: string,
-      name: 'exec' | 'exec_wait',
+      name: 'run_command' | 'run_command_wait',
       args: object,
       status: 'running' | 'completed'
     ) => {
@@ -438,11 +438,11 @@ it('reclaims a process after a later execution waits with the same call ID', asy
     };
     const start = await recordExec(
       'start',
-      'exec',
+      'run_command',
       { command: `echo ${'arg '.repeat(1000)}` },
       'running'
     );
-    const wait = await recordExec('wait', 'exec_wait', { processId }, 'completed');
+    const wait = await recordExec('wait', 'run_command_wait', { processId }, 'completed');
     for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
       await append('wait', 'model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
       await append('wait', 'usage.updated', { type: 'usage.updated', ...usage });
@@ -503,7 +503,7 @@ it('retains only inputs from the Code Mode cell owning a reused parent call ID',
     for (const owner of ['first', 'second']) {
       await append(owner, 'model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: parent,
         content: '',
         arguments: { code: 'fixture' }
@@ -515,13 +515,13 @@ it('retains only inputs from the Code Mode cell owning a reused parent call ID',
         input: { path: `${owner}-fallback` }
       });
       await append(owner, 'tool.completed', {
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: parent,
         data: { cellId: `${owner}-cell`, status: 'running' }
       });
       await append(owner, 'model.context', {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: parent,
         content: ''
       });
@@ -532,13 +532,13 @@ it('retains only inputs from the Code Mode cell owning a reused parent call ID',
       parentCallId: parent
     });
     const poll = await append('poll', 'tool.completed', {
-      toolName: 'code_exec_wait',
+      toolName: 'run_code_wait',
       callId: parent,
       data: { cellId: 'first-cell', status: 'completed' }
     });
     const result = await append('poll', 'model.context', {
       role: 'tool',
-      name: 'code_exec_wait',
+      name: 'run_code_wait',
       callId: parent,
       content: '',
       calls: [

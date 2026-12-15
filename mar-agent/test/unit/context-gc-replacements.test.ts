@@ -87,7 +87,7 @@ describe('context GC structured records and message placeholders', () => {
   });
 
   it('folds raw heredocs like strings and counts original JS line breaks', () => {
-    const head = "await tools.exec({command: <<'SH'\r\n";
+    const head = "await tools.run_command({command: <<'SH'\r\n";
     const first = "<<'SH'\r\n";
     const middle = 'ls\r\n'.repeat(300) + '\u2028\u2029\r';
     const tail = '\r\nSH';
@@ -302,11 +302,11 @@ describe('context GC structured records and message placeholders', () => {
 
   it.each([
     {
-      tool: 'exec',
+      tool: 'run_command',
       input: { command: 'head-<&\r\n' + 'x'.repeat(2_000) + '-tail>', login: false }
     },
     {
-      tool: 'exec_wait',
+      tool: 'run_command_wait',
       input: { processId: 'p_123456789012', action: 'write', data: 'x'.repeat(2_000), yieldMs: 0 }
     }
   ])(
@@ -348,8 +348,10 @@ describe('context GC structured records and message placeholders', () => {
   it('keeps short command and stdin fields intact and never previews long stdin', () => {
     const text = '😀'.repeat(512);
     expect(contextGcExecInputReplacement({ command: text })).toEqual({ command: text });
-    expect(contextGcExecInputReplacement({ data: text }, 'exec_wait')).toEqual({ data: text });
-    expect(contextGcExecInputReplacement({ data: text + 'x' }, 'exec_wait')).toMatchObject({
+    expect(contextGcExecInputReplacement({ data: text }, 'run_command_wait')).toEqual({
+      data: text
+    });
+    expect(contextGcExecInputReplacement({ data: text + 'x' }, 'run_command_wait')).toMatchObject({
       data: expect.stringContaining('type="stdin"')
     });
   });
@@ -363,9 +365,9 @@ describe('context GC structured records and message placeholders', () => {
     }
   });
 
-  it('does not add an action to an exec_wait poll or change malformed input shape', () => {
+  it('does not add an action to an run_command_wait poll or change malformed input shape', () => {
     const input = { processId: 'p_123456789012', yieldMs: 0 };
-    expect(contextGcExecInputReplacement(input, 'exec_wait')).toEqual(input);
+    expect(contextGcExecInputReplacement(input, 'run_command_wait')).toEqual(input);
     for (const malformed of ['opaque input', null, 17, ['command']])
       expect(contextGcExecInputReplacement(malformed)).toEqual(malformed);
   });
@@ -467,7 +469,7 @@ describe('context GC structured records and message placeholders', () => {
   it('uses only recorded wait facts when the truncated model result cannot be parsed', () => {
     const value = normalizeContextGcExecResult('truncated JSON', {
       type: 'tool.completed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       truncated: true,
       data: { ...exec, waitOutcome: 'interrupted', reason: 'steer' }
     });
@@ -480,10 +482,10 @@ describe('context GC structured records and message placeholders', () => {
     });
   });
 
-  it('retains the cached replay marker from a truncated exec_wait result', () => {
+  it('retains the cached replay marker from a truncated run_command_wait result', () => {
     const value = normalizeContextGcExecResult('truncated JSON', {
       type: 'tool.completed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       truncated: true,
       data: { ...exec, cached: true, waitOutcome: 'completion' }
     });

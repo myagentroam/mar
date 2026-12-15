@@ -39,7 +39,7 @@ export function collectCodeModeCandidates(
   let protectedTokens = 0;
   let retryAfterRollouts = Infinity;
   for (const group of [...groups.values()].filter((item) =>
-    ['code_exec', 'code_exec_wait'].includes(item.toolName)
+    ['run_code', 'run_code_wait'].includes(item.toolName)
   )) {
     if (
       !group.call ||
@@ -90,7 +90,7 @@ export function collectCodeModeCandidates(
     const completedPayload = group.completed.payload;
     const completionSequence = codeCellCompletionSequence(input.records, group.completed);
     if (
-      (group.toolName !== 'code_exec_wait' && !code) ||
+      (group.toolName !== 'run_code_wait' && !code) ||
       completionSequence === undefined ||
       !isRecord(completedPayload) ||
       typeof completedPayload.truncated !== 'boolean'
@@ -102,7 +102,7 @@ export function collectCodeModeCandidates(
     const evidenceSequence = group.result.record.sequence;
     const replacements: ContextGcReplacement[] = [];
     const preview =
-      group.toolName === 'code_exec' &&
+      group.toolName === 'run_code' &&
       !group.hasRecordedThought &&
       code &&
       !existingTargets.has(contextGcTargetKey(callTarget)) &&
@@ -110,7 +110,7 @@ export function collectCodeModeCandidates(
     if (preview)
       replacements.push({
         kind: 'TOOL_CALL_INPUT',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         codePreview: 'quickjs-v1',
         callId: group.callId,
         target: callTarget,

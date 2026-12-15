@@ -42,11 +42,11 @@ export type ExecInput =
 type ParsedExecInput =
   Exclude<ExecInput, { action: 'poll' }> | { action: 'poll'; processId: string; yieldMs: number };
 export const execToolDefinition: ClientToolDefinition = {
-  name: 'exec',
+  name: 'run_command',
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Start a platform-native command, script, or program (cwd defaults to the workspace). Returns a stable data.processId (p_ plus 12 lowercase hex characters), status, bounded data.stdout and data.stderr, per-stream cumulative and dropped byte counts, and data.truncated. Check data.exitCode and data.stderr; completed does not imply success. Use exec_wait with processId to wait, write stdin, or cancel. waitOutcome distinguishes completion from a wait timeout. Truncation or cancelling the initial wait does not stop the process. A direct wait interrupted by steer returns waitOutcome=interrupted and reason=steer. In Code Mode, steer interrupts only the outer cell wait; the nested process wait continues.',
+    'Start a platform-native command, script, or program (cwd defaults to the workspace). Returns a stable data.processId (p_ plus 12 lowercase hex characters), status, bounded data.stdout and data.stderr, per-stream cumulative and dropped byte counts, and data.truncated. Check data.exitCode and data.stderr; completed does not imply success. Use run_command_wait with processId to wait, write stdin, or cancel. waitOutcome distinguishes completion from a wait timeout. Truncation or cancelling the initial wait does not stop the process. A direct wait interrupted by steer returns waitOutcome=interrupted and reason=steer. In Code Mode, steer interrupts only the outer cell wait; the nested process wait continues.',
   outputSchema: {
     type: 'object',
     required: ['content', 'data'],
@@ -121,11 +121,11 @@ export const execToolDefinition: ClientToolDefinition = {
 };
 
 export const execWaitToolDefinition: ClientToolDefinition = {
-  name: 'exec_wait',
+  name: 'run_command_wait',
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Wait for or control a Session-owned exec process by processId. Default poll collects output until termination or the wait window ends; new output does not end the wait. exec and exec_wait share the buffer for incremental data.stdout and data.stderr. Only a new poll that starts waiting on the same process takes over the older poll, which returns normally with waitOutcome=interrupted and reason=superseded without consuming pending output or stopping the process. write sends data to stdin; cancel terminates the process or removes its cached result. For up to five minutes after terminal collection, later polls can replay a bounded terminal snapshot (data.cached=true), not new output. Cancelling the wait or interruption with reason=steer does not stop the process. Cannot start a process or extend its timeout. Check data.exitCode and data.stderr; completed does not imply success.',
+    'Wait for or control a Session-owned run_command process by processId. Default poll collects output until termination or the wait window ends; new output does not end the wait. run_command and run_command_wait share the buffer for incremental data.stdout and data.stderr. Only a new poll that starts waiting on the same process takes over the older poll, which returns normally with waitOutcome=interrupted and reason=superseded without consuming pending output or stopping the process. write sends data to stdin; cancel terminates the process or removes its cached result. For up to five minutes after terminal collection, later polls can replay a bounded terminal snapshot (data.cached=true), not new output. Cancelling the wait or interruption with reason=steer does not stop the process. Cannot start a process or extend its timeout. Check data.exitCode and data.stderr; completed does not imply success.',
   outputSchema: execToolDefinition.outputSchema!,
   inputSchema: {
     type: 'object',
@@ -134,7 +134,7 @@ export const execWaitToolDefinition: ClientToolDefinition = {
         type: 'string',
         minLength: 1,
         description:
-          'Copy the complete processId returned by exec (p_ followed by 12 lowercase hex characters). Never use a cellId (c_); use code_exec_wait for cells.'
+          'Copy the complete processId returned by run_command (p_ followed by 12 lowercase hex characters). Never use a cellId (c_); use run_code_wait for cells.'
       },
       action: { enum: ['poll', 'write', 'cancel'], default: 'poll' },
       yieldMs: {
@@ -152,17 +152,20 @@ export const execWaitToolDefinition: ClientToolDefinition = {
 };
 
 /** Validate the public entry points before delegating to the single process manager. */
-export function execToolInput(name: 'exec' | 'exec_wait', value: unknown): ParsedExecInput {
+export function execToolInput(
+  name: 'run_command' | 'run_command_wait',
+  value: unknown
+): ParsedExecInput {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return invalidExecInput('Expected an object containing tool arguments.');
   const input = value as Record<string, unknown>;
   const allowed =
-    name === 'exec'
+    name === 'run_command'
       ? ['command', 'cwd', 'login', 'timeoutMs', 'yieldMs']
       : ['processId', 'action', 'yieldMs', 'data'];
   if (Object.keys(input).some((key) => !allowed.includes(key)))
     return invalidExecInput(`Unexpected fields; expected only: ${allowed.join(', ')}.`);
-  if (name === 'exec') return parseExecInput(input);
+  if (name === 'run_command') return parseExecInput(input);
   const action = input.action ?? 'poll';
   if (typeof action !== 'string' || !['poll', 'write', 'cancel'].includes(action))
     return invalidExecInput("Field 'action' must be one of: poll, write, cancel.");

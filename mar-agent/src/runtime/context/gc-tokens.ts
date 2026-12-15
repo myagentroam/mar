@@ -62,7 +62,7 @@ function serializedEntries(input: TokenContext, messages: readonly ModelMessage[
         }
       : message
   );
-  const codeMode = input.tools.some((tool) => tool.name === 'code_exec');
+  const codeMode = input.tools.some((tool) => tool.name === 'run_code');
   messages = messages.map((message) => projectCodeModeSearchResult(message, codeMode));
   const responses =
     input.modelProtocol === 'OPENAI_RESPONSES' ||

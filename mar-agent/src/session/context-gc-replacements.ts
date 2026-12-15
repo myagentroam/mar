@@ -231,10 +231,10 @@ export function isGenericContextGcTool(toolName: string): boolean {
     ![
       'read',
       'apply_patch',
-      'exec',
-      'exec_wait',
-      'code_exec',
-      'code_exec_wait',
+      'run_command',
+      'run_command_wait',
+      'run_code',
+      'run_code_wait',
       'web_search',
       'web_fetch',
       'skill',
@@ -288,7 +288,7 @@ type ExecInputProjection = 'direct' | 'legacy' | `nested-${ContextGcCodeModeInpu
 
 export function contextGcExecInputReplacement(
   arguments_: unknown,
-  toolName: string = 'exec',
+  toolName: string = 'run_command',
   format: ExecInputProjection = 'direct'
 ): unknown {
   if (!isRecord(arguments_)) return arguments_;
@@ -300,7 +300,7 @@ export function contextGcExecInputReplacement(
     const characters = [...value];
     if (characters.length <= EXEC_INPUT_COMPLETE_CHARACTERS) continue;
     const commandPreview =
-      format !== 'legacy' && toolName === 'exec' && key === 'command'
+      format !== 'legacy' && toolName === 'run_command' && key === 'command'
         ? truncatedHeadTail(characters, EXEC_INPUT_COMPLETE_CHARACTERS)
         : undefined;
     const replacement =
@@ -468,7 +468,8 @@ export function normalizeContextGcExecResult(
     typeof modelContent !== 'string' ||
     !isRecord(completedPayload) ||
     completedPayload.type !== 'tool.completed' ||
-    (completedPayload.toolName !== 'exec' && completedPayload.toolName !== 'exec_wait') ||
+    (completedPayload.toolName !== 'run_command' &&
+      completedPayload.toolName !== 'run_command_wait') ||
     completedPayload.truncated !== true
   )
     return undefined;

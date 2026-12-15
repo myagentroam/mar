@@ -38,20 +38,20 @@ it('distinguishes source truncation from local observation head clipping', () =>
     truncated
   });
   const output = (observations: unknown[]) =>
-    structuredToolEventData('code_exec', {
+    structuredToolEventData('run_code', {
       cellId: 'cell',
       status: 'completed',
       observations
     });
-  expect(publicOutputTruncation('code_exec', output([value('a', 'x'.repeat(10001))]))).toBe('HEAD');
-  expect(publicOutputTruncation('code_exec', output([value('a', 'short', true)]))).toBe('SOURCE');
+  expect(publicOutputTruncation('run_code', output([value('a', 'x'.repeat(10001))]))).toBe('HEAD');
+  expect(publicOutputTruncation('run_code', output([value('a', 'short', true)]))).toBe('SOURCE');
   expect(
     publicOutputTruncation(
-      'code_exec',
+      'run_code',
       output([value('a', 'source', true), value('b', 'x'.repeat(10001))])
     )
   ).toBe('SOURCE');
-  expect(publicOutputTruncation('code_exec', output([value('a', 'complete')]))).toBeUndefined();
+  expect(publicOutputTruncation('run_code', output([value('a', 'complete')]))).toBeUndefined();
 });
 
 it('does not infer collaboration events from tool names or arbitrary result objects', () => {
@@ -145,7 +145,7 @@ describe('public tool metadata', () => {
       sourceCount: 1
     });
   });
-  it.each(['code_exec', 'code_exec_wait'])('keeps bounded %s failure facts public', (toolName) => {
+  it.each(['run_code', 'run_code_wait'])('keeps bounded %s failure facts public', (toolName) => {
     const result = structuredToolEventData(toolName, {
       cellId: 'cell',
       status: 'failed',
@@ -167,7 +167,7 @@ describe('public tool metadata', () => {
       result: { content: 'existing result' }
     });
     const existing = ['apply_patch', 'todo_read', 'todo_write'].map(observation);
-    const result = structuredToolEventData('code_exec', {
+    const result = structuredToolEventData('run_code', {
       cellId: 'cell',
       status: 'completed',
       observations: [...existing, observation('unknown_tool')]
@@ -175,7 +175,7 @@ describe('public tool metadata', () => {
     expect(result).toMatchObject({ observations: existing });
     expect(JSON.stringify(result)).not.toContain('unknown_tool');
   });
-  it.each(['code_exec', 'code_exec_wait'])(
+  it.each(['run_code', 'run_code_wait'])(
     'does not publish non-receipt Skill text or partially display a receipt in %s',
     (name) => {
       const receipt = {
@@ -199,13 +199,13 @@ describe('public tool metadata', () => {
       expect(JSON.stringify(event)).not.toContain('private');
     }
   );
-  it.each(['code_exec', 'code_exec_wait'])(
+  it.each(['run_code', 'run_code_wait'])(
     'publishes bounded explicit %s observations without private result fields',
     (name) => {
       const observation = {
         type: 'tool_result',
         id: 'one',
-        source: { callId: 'child', toolName: 'exec', input: { command: 'secret input' } },
+        source: { callId: 'child', toolName: 'run_command', input: { command: 'secret input' } },
         outcome: 'completed',
         result: {
           content: '{"stdout":"wrapped"}',
@@ -223,7 +223,7 @@ describe('public tool metadata', () => {
       expect(result).toMatchObject({
         observations: [
           {
-            source: { callId: 'child', toolName: 'exec', input: null },
+            source: { callId: 'child', toolName: 'run_command', input: null },
             result: { content: '', data: { stdout: 'hello', stderr: 'warning' } }
           },
           { type: 'value', value: '{"hello":1}' }

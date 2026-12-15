@@ -676,7 +676,7 @@ class ImageToolAnthropicServer {
           return sendTools(response, this.#nextId(), [
             {
               id,
-              name: 'exec',
+              name: 'run_command',
               input: {
                 command: command + ' && echo voice-ok-' + phase,
                 yieldMs: 10000,

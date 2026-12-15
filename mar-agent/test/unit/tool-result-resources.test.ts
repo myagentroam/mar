@@ -171,7 +171,7 @@ describe('immutable tool resource storage', () => {
       await store.append(sessionId, { type: 'tool.completed', payload: event });
       await store.append(sessionId, {
         type: 'tool.completed',
-        payload: { toolName: 'code_exec', data: { calls: [event] } }
+        payload: { toolName: 'run_code', data: { calls: [event] } }
       });
       expect(
         (await store.readToolResultResource(sessionId, { resourceRef: diff.resourceRef })).content

@@ -116,7 +116,7 @@ describe.runIf(enabled)('compaction retention real-model E2E', () => {
           payload: {
             role: 'tool_call',
             callId: 'fixture-evidence',
-            name: 'exec',
+            name: 'run_command',
             arguments: { action: 'start', command: 'pnpm test:parser' }
           }
         });

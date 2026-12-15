@@ -64,7 +64,7 @@ describe('read public events', () => {
             yield {
               type: 'client_tool.call',
               callId: 'call',
-              name: codeMode ? 'code_exec' : 'read',
+              name: codeMode ? 'run_code' : 'read',
               arguments: codeMode
                 ? `const result = await tools.read(${JSON.stringify(reads)}); observe.result(result); observe.text(JSON.stringify(result.data));`
                 : reads

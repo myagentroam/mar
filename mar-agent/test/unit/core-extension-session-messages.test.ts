@@ -35,7 +35,7 @@ async function messagesFixture(codeMode = false) {
     (_request, index) =>
       codeMode && index === 0
         ? call(
-            'code_exec',
+            'run_code',
             'const result = await tools.read({reads:[{path:"input.txt"}]}); observe.result(result);'
           ).map((event) =>
             event.type === 'client_tool.call' ? { ...event, inputMode: 'freeform' as const } : event
@@ -740,7 +740,7 @@ describe('Core Session active message views', () => {
       const page = await f.api.messages({ view: 'conversation' });
       const invocation = page.messages.find((message) => message.role === 'tool_call');
       const output = page.messages.find((message) => message.role === 'tool');
-      expect(invocation).toMatchObject({ name: 'code_exec', inputMode: 'freeform' });
+      expect(invocation).toMatchObject({ name: 'run_code', inputMode: 'freeform' });
       expect(output).toMatchObject({
         calls: [expect.objectContaining({ toolName: 'read', status: 'completed' })],
         observations: [
@@ -927,7 +927,7 @@ describe('Core Session active message views', () => {
                         }
                 },
                 ...call(
-                  codeMode ? 'code_exec' : 'read',
+                  codeMode ? 'run_code' : 'read',
                   codeMode
                     ? 'observe.result(await tools.read({reads:[{path:"input.txt"}]}));'
                     : { reads: [{ path: 'input.txt' }] }

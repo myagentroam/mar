@@ -534,7 +534,7 @@ class FakeAnthropicServer {
         sendTools(response, this.#nextResponseId(), [
           {
             id: 'warm-exec-start',
-            name: 'exec',
+            name: 'run_command',
             input: {
               command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
               yieldMs: 10_000,
@@ -565,7 +565,7 @@ class FakeAnthropicServer {
         sendTools(response, this.#nextResponseId(), [
           {
             id: 'warm-exec-poll',
-            name: 'exec_wait',
+            name: 'run_command_wait',
             input: { action: 'poll', processId: resources.processId, yieldMs: 10_000 }
           },
           {

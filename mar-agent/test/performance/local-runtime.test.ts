@@ -187,7 +187,7 @@ describe('local runtime performance guardrails', () => {
     const tools = new LocalWorkspaceTools(workspace);
     try {
       const startedAt = performance.now();
-      const result = await tools.exec({
+      const result = await tools.run_command({
         action: 'start',
         command: `${process.execPath} -e "process.stdout.write('ok')"`,
         yieldMs: 5_000
@@ -205,7 +205,7 @@ describe('local runtime performance guardrails', () => {
     const tools = new LocalWorkspaceTools(workspace);
     try {
       const startedAt = performance.now();
-      const result = await tools.exec({
+      const result = await tools.run_command({
         action: 'start',
         command: `${process.execPath} -e "for(let i=0;i<50000;i++)process.stdout.write('x')"`,
         yieldMs: 5_000

@@ -4,21 +4,21 @@ import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 
 describe('exec input diagnostics', () => {
   it.each([
-    ['exec', null, 'object'],
-    ['exec_wait', [], 'object'],
-    ['exec', {}, 'command'],
-    ['exec', { command: '   ' }, 'command'],
-    ['exec', { command: 123 }, 'command'],
-    ['exec', { command: 'test', cwd: false }, 'cwd'],
-    ['exec', { command: 'test', login: 'PRIVATE_VALUE' }, 'login'],
-    ['exec', { command: 'test', yieldMs: -1 }, 'yieldMs'],
-    ['exec', { command: 'test', timeoutMs: 0 }, 'timeoutMs'],
-    ['exec_wait', {}, 'processId'],
-    ['exec_wait', { processId: 123 }, 'processId'],
-    ['exec_wait', { processId: 'p', action: 'PRIVATE_VALUE' }, 'action'],
-    ['exec_wait', { processId: 'p', yieldMs: 1.5 }, 'yieldMs'],
-    ['exec_wait', { processId: 'p', action: 'write' }, 'data'],
-    ['exec_wait', { processId: 'p', action: 'write', data: false }, 'data']
+    ['run_command', null, 'object'],
+    ['run_command_wait', [], 'object'],
+    ['run_command', {}, 'command'],
+    ['run_command', { command: '   ' }, 'command'],
+    ['run_command', { command: 123 }, 'command'],
+    ['run_command', { command: 'test', cwd: false }, 'cwd'],
+    ['run_command', { command: 'test', login: 'PRIVATE_VALUE' }, 'login'],
+    ['run_command', { command: 'test', yieldMs: -1 }, 'yieldMs'],
+    ['run_command', { command: 'test', timeoutMs: 0 }, 'timeoutMs'],
+    ['run_command_wait', {}, 'processId'],
+    ['run_command_wait', { processId: 123 }, 'processId'],
+    ['run_command_wait', { processId: 'p', action: 'PRIVATE_VALUE' }, 'action'],
+    ['run_command_wait', { processId: 'p', yieldMs: 1.5 }, 'yieldMs'],
+    ['run_command_wait', { processId: 'p', action: 'write' }, 'data'],
+    ['run_command_wait', { processId: 'p', action: 'write', data: false }, 'data']
   ] as const)('identifies the invalid field for %s %#', (name, input, field) => {
     let error: unknown;
     try {
@@ -37,7 +37,7 @@ describe('exec input diagnostics', () => {
   it('describes allowed fields without echoing unknown names or parameter values', () => {
     let error: unknown;
     try {
-      execToolInput('exec', {
+      execToolInput('run_command', {
         command: 'PRIVATE_COMMAND',
         ['PRIVATE_FIELD'.repeat(1000)]: 'PRIVATE_VALUE'
       });
@@ -56,7 +56,7 @@ describe('exec input diagnostics', () => {
 
   it('retains defaults, nullable option omission, empty stdin and numeric caps', () => {
     expect(
-      execToolInput('exec', {
+      execToolInput('run_command', {
         command: 'test',
         cwd: null,
         login: null,
@@ -64,25 +64,31 @@ describe('exec input diagnostics', () => {
         yieldMs: null
       })
     ).toEqual({ command: 'test' });
-    expect(execToolInput('exec', { command: 'test', timeoutMs: 1e10, yieldMs: 1e10 })).toEqual({
+    expect(
+      execToolInput('run_command', { command: 'test', timeoutMs: 1e10, yieldMs: 1e10 })
+    ).toEqual({
       command: 'test',
       timeoutMs: TOOL_EXECUTION_LIMITS.execMaxTimeoutMs,
       yieldMs: TOOL_EXECUTION_LIMITS.maxYieldMs
     });
-    expect(execToolInput('exec_wait', { processId: 'p', action: null, yieldMs: null })).toEqual({
+    expect(
+      execToolInput('run_command_wait', { processId: 'p', action: null, yieldMs: null })
+    ).toEqual({
       action: 'poll',
       processId: 'p',
       yieldMs: 30_000
     });
-    expect(execToolInput('exec_wait', { processId: 'p', yieldMs: 1e10 })).toMatchObject({
+    expect(execToolInput('run_command_wait', { processId: 'p', yieldMs: 1e10 })).toMatchObject({
       yieldMs: TOOL_EXECUTION_LIMITS.maxYieldMs
     });
-    expect(execToolInput('exec_wait', { processId: 'p', action: 'write', data: '' })).toEqual({
+    expect(
+      execToolInput('run_command_wait', { processId: 'p', action: 'write', data: '' })
+    ).toEqual({
       action: 'write',
       processId: 'p',
       data: ''
     });
-    expect(execToolInput('exec_wait', { processId: 'p', action: 'cancel' })).toEqual({
+    expect(execToolInput('run_command_wait', { processId: 'p', action: 'cancel' })).toEqual({
       action: 'cancel',
       processId: 'p'
     });
@@ -98,10 +104,10 @@ describe('exec input diagnostics', () => {
     [600_000, 600_000],
     [600_001, 600_000]
   ])('normalizes %i ms to %i ms for both process waits', (yieldMs, expected) => {
-    expect(execToolInput('exec', { command: 'test', yieldMs })).toMatchObject({
+    expect(execToolInput('run_command', { command: 'test', yieldMs })).toMatchObject({
       yieldMs: expected
     });
-    expect(execToolInput('exec_wait', { processId: 'p', yieldMs })).toMatchObject({
+    expect(execToolInput('run_command_wait', { processId: 'p', yieldMs })).toMatchObject({
       yieldMs: expected
     });
   });

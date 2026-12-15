@@ -15,11 +15,11 @@ export function findEarlyExecCompletion(
     result.sequence <= call.sequence ||
     !isRecord(call.payload) ||
     call.payload.role !== 'tool_call' ||
-    call.payload.name !== 'exec' ||
+    call.payload.name !== 'run_command' ||
     typeof call.payload.callId !== 'string' ||
     !isRecord(result.payload) ||
     result.payload.role !== 'tool' ||
-    result.payload.name !== 'exec' ||
+    result.payload.name !== 'run_command' ||
     result.payload.callId !== call.payload.callId
   )
     return undefined;
@@ -50,12 +50,12 @@ export function findEarlyExecCompletion(
       admitted = true;
     } else if (payload.parentCallId === undefined) {
       if (record.type === 'tool.started')
-        return payload.type === 'tool.started' && payload.toolName === 'exec' && admitted
+        return payload.type === 'tool.started' && payload.toolName === 'run_command' && admitted
           ? completed
           : undefined;
       if (record.type === 'tool.failed') return undefined;
       if (record.type === 'tool.completed') {
-        if (payload.type !== 'tool.completed' || payload.toolName !== 'exec' || completed)
+        if (payload.type !== 'tool.completed' || payload.toolName !== 'run_command' || completed)
           return undefined;
         completed = record;
       }

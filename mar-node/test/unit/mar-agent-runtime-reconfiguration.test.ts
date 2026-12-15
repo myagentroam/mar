@@ -178,11 +178,11 @@ it.each([
         // This fixture checks warm resource ownership, not the process wait duration.
         const result = await execute(
           call,
-          call.name === 'exec' || call.name === 'exec_wait'
+          call.name === 'run_command' || call.name === 'run_command_wait'
             ? { ...context, waitInterrupt: { pending: () => true, subscribe: () => () => {} } }
             : context
         );
-        if (completedCell && call.name === 'code_exec_wait') cellResults.push(result.content);
+        if (completedCell && call.name === 'run_code_wait') cellResults.push(result.content);
         return result;
       };
       const agent = await createAgentWithAdapter(
@@ -214,10 +214,10 @@ it.each([
               yield {
                 type: 'client_tool.call',
                 callId: 'start',
-                name: 'code_exec',
+                name: 'run_code',
                 inputMode: 'freeform',
                 arguments: `// @options: {"yieldMs":${completedCell ? 0 : 1000}}
-observe.result(await tools.exec({command:${JSON.stringify(`${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`)},timeoutMs:60000}));
+observe.result(await tools.run_command({command:${JSON.stringify(`${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`)},timeoutMs:60000}));
 await cell.sleep(${completedCell ? 25 : 30000});
 observe.text("retained fixture result");`
               };
@@ -246,14 +246,14 @@ observe.text("retained fixture result");`
               yield {
                 type: 'client_tool.call',
                 callId: `poll-process-${phase}`,
-                name: 'code_exec',
+                name: 'run_code',
                 inputMode: 'freeform',
-                arguments: `observe.result(await tools.exec_wait({processId:${JSON.stringify(processId)}}));`
+                arguments: `observe.result(await tools.run_command_wait({processId:${JSON.stringify(processId)}}));`
               };
               yield {
                 type: 'client_tool.call',
                 callId: `poll-cell-${phase}`,
-                name: 'code_exec_wait',
+                name: 'run_code_wait',
                 arguments: { cellId, yieldMs: 0 }
               };
               yield { type: 'completed', reason: 'tool_use' };
@@ -741,10 +741,10 @@ it('denies collaboration from a retained cell without borrowing the successor Ex
     host.executeTool = async (call, context) => {
       if (call.name === 'read') await releaseRead.promise;
       const result = await execute(call, context);
-      if (call.name === 'code_exec' && phase === 'first')
+      if (call.name === 'run_code' && phase === 'first')
         cellId = (result.data as { cellId: string }).cellId;
-      else if (call.name === 'code_exec_wait') retainedResult = JSON.parse(result.content);
-      else if (call.name === 'code_exec') successorResult = JSON.parse(result.content);
+      else if (call.name === 'run_code_wait') retainedResult = JSON.parse(result.content);
+      else if (call.name === 'run_code') successorResult = JSON.parse(result.content);
       return result;
     };
     return createAgentWithAdapter(options, (model) => ({
@@ -764,7 +764,7 @@ catch (error) { observe.text('${name}:' + error.code); }`
           yield {
             type: 'client_tool.call',
             callId: `${phase}-cell`,
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: [
                 ...(phase === 'first'
@@ -783,7 +783,7 @@ catch (error) { observe.text('${name}:' + error.code); }`
           yield {
             type: 'client_tool.call',
             callId: 'poll-retained-cell',
-            name: 'code_exec_wait',
+            name: 'run_code_wait',
             arguments: { cellId, yieldMs: 5000 }
           };
           yield { type: 'completed', reason: 'tool_use' };

@@ -64,7 +64,7 @@ describe('MAR Agent attachment instructions', () => {
 });
 
 function codeModeEvents(
-  toolName: 'code_exec' | 'code_exec_wait',
+  toolName: 'run_code' | 'run_code_wait',
   callId: string,
   status: 'completed' | 'failed',
   observations: readonly unknown[],
@@ -91,8 +91,8 @@ function codeModeEvents(
     callId,
     input:
       options.input ??
-      (toolName === 'code_exec'
-        ? { code: 'await tools.exec({ command: "verify" });' }
+      (toolName === 'run_code'
+        ? { code: 'await tools.run_command({ command: "verify" });' }
         : { cellId: 'code-cell' })
   };
   const terminalBase = {
@@ -171,7 +171,7 @@ describe('MAR Agent Node Runner', () => {
           yield {
             type: 'client_tool.call',
             callId: current === 0 ? 'start-command' : 'poll-command',
-            name: current === 0 ? 'exec' : 'exec_wait',
+            name: current === 0 ? 'run_command' : 'run_command_wait',
             arguments:
               current === 0
                 ? {
@@ -278,7 +278,7 @@ describe('MAR Agent Node Runner', () => {
             kind: 'EXECUTION',
             execution: expect.objectContaining({
               kind: 'CONTROL',
-              toolName: 'exec_wait',
+              toolName: 'run_command_wait',
               source: expect.objectContaining({
                 kind: 'SHELL',
                 text: expect.stringContaining('RETAINED')
@@ -346,14 +346,14 @@ describe('MAR Agent Node Runner', () => {
     normalizer.normalize({
       ...base,
       type: 'tool.started',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'start',
       input: { command: 'verify' }
     });
     const [completed] = normalizer.normalize({
       ...base,
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'start',
       summary: 'finished',
       truncated: false,
@@ -374,7 +374,7 @@ describe('MAR Agent Node Runner', () => {
     const [waiting] = normalizer.normalize({
       ...resumed,
       type: 'tool.started',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'expired-poll',
       input: { action: 'poll', processId: 'finished-process' }
     });
@@ -390,7 +390,7 @@ describe('MAR Agent Node Runner', () => {
     const [failed] = normalizer.normalize({
       ...resumed,
       type: 'tool.failed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'expired-poll',
       code: 'MAR_AGENT_PROCESS_NOT_FOUND',
       message: 'Managed process was not found.'
@@ -415,7 +415,7 @@ describe('MAR Agent Node Runner', () => {
     failedStart.normalize({
       ...base,
       type: 'tool.started',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'failed-start',
       input: { command: 'missing-executable' }
     });
@@ -423,7 +423,7 @@ describe('MAR Agent Node Runner', () => {
       failedStart.normalize({
         ...base,
         type: 'tool.failed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'failed-start',
         code: 'MAR_AGENT_PROCESS_FAILED',
         message: 'Process could not be started.'
@@ -435,11 +435,11 @@ describe('MAR Agent Node Runner', () => {
     });
   });
 
-  it.each(['exec_wait', 'code_exec_wait'] as const)(
+  it.each(['run_command_wait', 'run_code_wait'] as const)(
     'projects %s source without requiring the original execution in memory',
     (toolName) => {
       const normalizer = new MarAgentConversationNormalizer();
-      const kind = toolName === 'exec_wait' ? 'SHELL' : 'CODE';
+      const kind = toolName === 'run_command_wait' ? 'SHELL' : 'CODE';
       const base = {
         eventId: 'wait',
         sequence: 1,
@@ -450,7 +450,8 @@ describe('MAR Agent Node Runner', () => {
         toolName,
         callId: 'wait'
       };
-      const input = toolName === 'exec_wait' ? { processId: 'p_origin' } : { cellId: 'c_origin' };
+      const input =
+        toolName === 'run_command_wait' ? { processId: 'p_origin' } : { cellId: 'c_origin' };
       normalizer.normalize({ ...base, type: 'tool.started', input });
       const [item] = normalizer.normalize({
         ...base,
@@ -558,7 +559,11 @@ describe('MAR Agent Node Runner', () => {
       {
         type: 'tool_result',
         id: 'observation-command',
-        source: { callId: 'source-exec', toolName: 'exec', input: { command: 'echo ignored' } },
+        source: {
+          callId: 'source-exec',
+          toolName: 'run_command',
+          input: { command: 'echo ignored' }
+        },
         outcome: 'completed',
         result: { content: 'ignored', data: { stdout: 'ignored' } }
       },
@@ -583,7 +588,7 @@ describe('MAR Agent Node Runner', () => {
       executionId: 'execution-observations',
       turnId: 'turn-observations'
     };
-    const items = codeModeEvents('code_exec', 'outer-code-exec', 'completed', observations).flatMap(
+    const items = codeModeEvents('run_code', 'outer-code-exec', 'completed', observations).flatMap(
       (event) => normalizer.normalize(event)
     );
     expect(items.find((item) => item.itemId === 'mar-agent-tool:source-patch')).toMatchObject({
@@ -644,7 +649,7 @@ describe('MAR Agent Node Runner', () => {
         totals: { files: 1, addedLines: 1, deletedLines: 0 }
       };
       const result = { content: 'Patch result', data };
-      const [start, end] = codeModeEvents('code_exec', 'cell', status, [], {
+      const [start, end] = codeModeEvents('run_code', 'cell', status, [], {
         calls: [{ ...source, status, result }]
       });
       const identity = {
@@ -693,7 +698,7 @@ describe('MAR Agent Node Runner', () => {
       expect(new MarAgentConversationNormalizer().normalize(terminal)).toEqual(completed);
       const outer = { ...end, sequence: 4 };
       const replay = codeModeEvents(
-        'code_exec_wait',
+        'run_code_wait',
         'wait',
         'completed',
         [{ type: 'tool_result', id: 'observed-patch', source, outcome: status, result }],
@@ -721,7 +726,7 @@ describe('MAR Agent Node Runner', () => {
   it('settles a retained patch from a later wait when its native stream ended after start', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const source = { callId: 'retained-patch', toolName: 'apply_patch', input: { input: 'patch' } };
-    const [start, yielded] = codeModeEvents('code_exec', 'cell', 'completed', []);
+    const [start, yielded] = codeModeEvents('run_code', 'cell', 'completed', []);
     normalizer.normalize(start);
     const patchStart: AgentEvent = {
       ...source,
@@ -757,7 +762,7 @@ describe('MAR Agent Node Runner', () => {
       }
     ];
     const collect = (callId: string, cached: boolean) =>
-      codeModeEvents('code_exec_wait', callId, 'completed', [], { calls, cached })
+      codeModeEvents('run_code_wait', callId, 'completed', [], { calls, cached })
         .flatMap((event) => normalizer.normalize(event))
         .filter((item) => item.kind === 'file_change');
     expect(collect('later-wait', false)).toMatchObject([
@@ -768,7 +773,7 @@ describe('MAR Agent Node Runner', () => {
       }
     ]);
     expect(collect('cached-wait', true)).toEqual([]);
-    const wait = codeModeEvents('code_exec_wait', 'later-wait', 'completed', [], { calls });
+    const wait = codeModeEvents('run_code_wait', 'later-wait', 'completed', [], { calls });
     const history = projectMarAgentHistory(
       { id: 'node-session', runner: 'mar-agent' } as NodeAgentSession,
       [start, patchStart, running, ...wait].map((event, sequence) => ({
@@ -809,7 +814,7 @@ describe('MAR Agent Node Runner', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const results = ['wait', 'replay']
       .flatMap((id) =>
-        codeModeEvents('code_exec_wait', id, 'failed', [], {
+        codeModeEvents('run_code_wait', id, 'failed', [], {
           calls: [call],
           cached: id === 'replay'
         })
@@ -827,16 +832,16 @@ describe('MAR Agent Node Runner', () => {
 
   it('projects Code Exec waits as individual command items with their real invocation details', () => {
     const normalizer = new MarAgentConversationNormalizer();
-    const poll = codeModeEvents('code_exec_wait', 'wait-poll', 'completed', [], {
+    const poll = codeModeEvents('run_code_wait', 'wait-poll', 'completed', [], {
       input: { action: 'poll', cellId: 'cell-1', yieldMs: 0 }
     });
-    const cancel = codeModeEvents('code_exec_wait', 'wait-cancel', 'completed', [], {
+    const cancel = codeModeEvents('run_code_wait', 'wait-cancel', 'completed', [], {
       input: { action: 'cancel', cellId: 'cell-2' }
     });
-    const failed = codeModeEvents('code_exec_wait', 'wait-failed', 'failed', [], {
+    const failed = codeModeEvents('run_code_wait', 'wait-failed', 'failed', [], {
       input: { action: 'poll', cellId: 'cell-3', yieldMs: 100 }
     });
-    const failedCancel = codeModeEvents('code_exec_wait', 'cancel-failed', 'failed', [], {
+    const failedCancel = codeModeEvents('run_code_wait', 'cancel-failed', 'failed', [], {
       input: { action: 'cancel', cellId: 'cell-4' }
     });
     const events = [...poll, ...cancel, ...failed, ...failedCancel];
@@ -903,11 +908,11 @@ describe('MAR Agent Node Runner', () => {
     });
     expect(ordinaryTool).toMatchObject([{ kind: 'tool_call', payload: { toolName: 'skill' } }]);
 
-    const code = codeModeEvents('code_exec', 'code-run', 'completed', [])[0];
+    const code = codeModeEvents('run_code', 'code-run', 'completed', [])[0];
     expect(normalizer.normalize(code!)).toMatchObject([
       {
         kind: 'command_execution',
-        payload: { command: 'await tools.exec({ command: "verify" });' }
+        payload: { command: 'await tools.run_command({ command: "verify" });' }
       }
     ]);
   });
@@ -957,7 +962,7 @@ describe('MAR Agent Node Runner', () => {
       }
     ];
     const malformedItems = codeModeEvents(
-      'code_exec',
+      'run_code',
       'outer-malformed',
       'completed',
       malformed
@@ -977,7 +982,7 @@ describe('MAR Agent Node Runner', () => {
         }
       }
     };
-    const partialItems = codeModeEvents('code_exec', 'outer-failed', 'failed', [partial]).flatMap(
+    const partialItems = codeModeEvents('run_code', 'outer-failed', 'failed', [partial]).flatMap(
       (event) => normalizer.normalize(event)
     );
     expect(
@@ -989,7 +994,7 @@ describe('MAR Agent Node Runner', () => {
     });
 
     const cachedItems = codeModeEvents(
-      'code_exec_wait',
+      'run_code_wait',
       'outer-cached',
       'completed',
       [
@@ -1059,7 +1064,7 @@ describe('MAR Agent Node Runner', () => {
             result: call.result
           };
           return codeModeEvents(
-            index === 1 ? 'code_exec' : 'code_exec_wait',
+            index === 1 ? 'run_code' : 'run_code_wait',
             `outer-${index}`,
             'completed',
             source === 'observations' ? [observation] : [],
@@ -1197,7 +1202,7 @@ describe('MAR Agent Node Runner', () => {
       },
       {
         callId: 'ledger-exec',
-        toolName: 'exec',
+        toolName: 'run_command',
         input: { command: 'echo ignored' },
         status: 'completed',
         result: { content: 'ignored', data: { stdout: 'ignored' } }
@@ -1210,7 +1215,7 @@ describe('MAR Agent Node Runner', () => {
         result: { content: 'ignored', data: { value: 'ignored' } }
       }
     ];
-    const items = codeModeEvents('code_exec', 'outer-ledger', 'completed', [], {
+    const items = codeModeEvents('run_code', 'outer-ledger', 'completed', [], {
       calls,
       omitObservations: true
     }).flatMap((event) => normalizer.normalize(event));
@@ -1256,7 +1261,7 @@ describe('MAR Agent Node Runner', () => {
       }
     };
     const replayItems = codeModeEvents(
-      'code_exec_wait',
+      'run_code_wait',
       'outer-ledger-replay',
       'completed',
       [duplicateObservation],
@@ -1282,7 +1287,7 @@ describe('MAR Agent Node Runner', () => {
       }
     };
     const precedenceItems = codeModeEvents(
-      'code_exec',
+      'run_code',
       'outer-precedence',
       'completed',
       [precedenceObservation],
@@ -1294,7 +1299,7 @@ describe('MAR Agent Node Runner', () => {
 
     const malformedNormalizer = new MarAgentConversationNormalizer();
     const malformedCallsItems = codeModeEvents(
-      'code_exec',
+      'run_code',
       'outer-malformed-calls',
       'completed',
       [precedenceObservation],
@@ -1314,7 +1319,7 @@ describe('MAR Agent Node Runner', () => {
         }
       }
     };
-    const failedItems = codeModeEvents('code_exec', 'outer-ledger-failed', 'failed', [], {
+    const failedItems = codeModeEvents('run_code', 'outer-ledger-failed', 'failed', [], {
       calls: [failedCall],
       omitObservations: true
     }).flatMap((event) => normalizer.normalize(event));
@@ -2693,7 +2698,7 @@ describe('MAR Agent Node Runner', () => {
   });
 
   it('closes unfinished tool rows when a partial branch ends during tool execution', () => {
-    const [start] = codeModeEvents('code_exec', 'pending', 'completed', []);
+    const [start] = codeModeEvents('run_code', 'pending', 'completed', []);
     const cancelled: AgentEvent = {
       type: 'execution.cancelled',
       sessionId: start.sessionId,

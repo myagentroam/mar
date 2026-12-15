@@ -43,7 +43,7 @@ describe('thought', () => {
   it('lists both Thought entries in Code Mode and out of generic GC', () => {
     const tools = projectCodeModeTools([codeModeToolDefinition, thoughtToolDefinition]);
     expect(tools.map(({ name }) => name)).toContain('thought');
-    expect(tools.find(({ name }) => name === 'code_exec')?.description).toContain('"thought"');
+    expect(tools.find(({ name }) => name === 'run_code')?.description).toContain('"thought"');
     expect(isGenericContextGcTool('thought')).toBe(false);
   });
 });

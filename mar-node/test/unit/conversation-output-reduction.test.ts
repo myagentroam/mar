@@ -36,7 +36,7 @@ describe('public tool output reduction', () => {
     }
   );
 
-  it.each(['code_exec', 'code_exec_wait'])(
+  it.each(['run_code', 'run_code_wait'])(
     'does not replace %s output with failure diagnostics',
     (name) => {
       const normalizer = new MarAgentConversationNormalizer();
@@ -54,16 +54,16 @@ describe('public tool output reduction', () => {
       const [started] = normalizer.normalize(
         event({
           type: 'tool.started',
-          input: name === 'code_exec' ? { code: 'run()' } : { cellId: 'cell' }
+          input: name === 'run_code' ? { code: 'run()' } : { cellId: 'cell' }
         })
       );
-      if (name === 'code_exec')
+      if (name === 'run_code')
         normalizer.normalize(
           event({
             type: 'tool.started',
             callId: 'child',
             parentCallId: 'call',
-            toolName: 'exec',
+            toolName: 'run_command',
             input: { command: 'run' }
           })
         );
@@ -71,8 +71,8 @@ describe('public tool output reduction', () => {
         event({
           type: 'tool.output',
           outputTruncation: 'HEAD',
-          ...(name === 'code_exec'
-            ? { callId: 'child', parentCallId: 'call', toolName: 'exec' }
+          ...(name === 'run_code'
+            ? { callId: 'child', parentCallId: 'call', toolName: 'run_command' }
             : {}),
           output: {
             processId: 'p',

@@ -127,7 +127,7 @@ describe('SDK todo runtime', () => {
         const input = inputs[index];
         if (!input) return answer();
         return codeMode
-          ? toolCall('code_exec', `compat-${index}`, {
+          ? toolCall('run_code', `compat-${index}`, {
               code: `observe.result(await tools.todo(${JSON.stringify(input)}));`
             })
           : toolCall('todo', `compat-${index}`, input);
@@ -255,7 +255,7 @@ describe('SDK todo runtime', () => {
     ];
     const code = `await tools.todo(${JSON.stringify({ action: 'write', items })});`;
     const { adapter, agent, home, session } = await createFixture((_request, index) => {
-      if (index === 0) return toolCall('code_exec', 'code-write', { code });
+      if (index === 0) return toolCall('run_code', 'code-write', { code });
       return answer();
     }, true);
 

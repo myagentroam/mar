@@ -884,7 +884,7 @@ export function createSessionExecutionFactory(ports: {
                     messages,
                     modelContext.worldState.entries,
                     mode !== 'compact' && selectedModel.inputCapabilities.includes('IMAGE'),
-                    baseTools().some((tool) => tool.name === 'code_exec'),
+                    baseTools().some((tool) => tool.name === 'run_code'),
                     permissionPolicy.mode === 'auto',
                     projectTools(toolCatalog.tools),
                     mediaEnabled(selectedModel, 'video_read')
@@ -1105,7 +1105,7 @@ export function createSessionExecutionFactory(ports: {
                 history,
                 worldEntries.filter(({ kind }) => kind !== 'provided-context'),
                 selectedModel.inputCapabilities.includes('IMAGE'),
-                tools.some((tool) => tool.name === 'code_exec'),
+                tools.some((tool) => tool.name === 'run_code'),
                 permissionPolicy.mode === 'auto',
                 [],
                 mediaEnabled(selectedModel, 'video_read')

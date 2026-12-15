@@ -72,11 +72,11 @@ export async function startResponsesServer(
       const serialized = JSON.stringify(parsed);
       const requestsTemplateSwitchCheck =
         serialized.includes('验证切换模板') &&
-        serialized.includes('"name":"exec"') &&
+        serialized.includes('"name":"run_command"') &&
         !serialized.includes(`"call_id":"${templateSwitchCallId}"`);
       const requestsSandboxHomeCheck =
         (serialized.includes('第一轮') || serialized.includes('release-smoke-tool')) &&
-        serialized.includes('"name":"exec"') &&
+        serialized.includes('"name":"run_command"') &&
         !serialized.includes(`"call_id":"${sandboxHomeCallId}"`);
       const generatedImagesLogicalPath =
         /\/home\/mar\/\.mar\/agent\/sessions\/[A-Za-z0-9._:-]+\/generated_images/u.exec(
@@ -84,11 +84,11 @@ export async function startResponsesServer(
         )?.[0];
       const requestsGeneratedImageCopy =
         serialized.includes('复制之前生成的图片') &&
-        serialized.includes('"name":"exec"') &&
+        serialized.includes('"name":"run_command"') &&
         !serialized.includes(`"call_id":"${generatedImageCopyCallId}"`);
       const requestsOutputWorkResume =
         serialized.includes('第二轮') &&
-        serialized.includes('"name":"exec"') &&
+        serialized.includes('"name":"run_command"') &&
         !serialized.includes(`"call_id":"${outputWorkResumeCallId}"`);
       // The TTS handle can resolve only its own fixture key. Never echo a handle or response body.
       const checkBinding = shellQuote(
@@ -117,7 +117,7 @@ export async function startResponsesServer(
               id: `function-${requests.length}`,
               type: 'function_call',
               call_id: generatedImageCopyCallId,
-              name: 'exec',
+              name: 'run_command',
               arguments: JSON.stringify({
                 action: 'start',
                 command: generatedImageCopyCommand,
@@ -132,7 +132,7 @@ export async function startResponsesServer(
                 id: `function-${requests.length}`,
                 type: 'function_call',
                 call_id: outputWorkResumeCallId,
-                name: 'exec',
+                name: 'run_command',
                 arguments: JSON.stringify({
                   action: 'start',
                   command: outputWorkResumeCommand,
@@ -147,7 +147,7 @@ export async function startResponsesServer(
                   id: `function-${requests.length}`,
                   type: 'function_call',
                   call_id: sandboxHomeCallId,
-                  name: 'exec',
+                  name: 'run_command',
                   arguments: JSON.stringify({
                     action: 'start',
                     command: serialized.includes('release-smoke-tool')
@@ -184,7 +184,7 @@ export async function startResponsesServer(
                     id: `function-${requests.length}`,
                     type: 'function_call',
                     call_id: templateSwitchCallId,
-                    name: 'exec',
+                    name: 'run_command',
                     arguments: JSON.stringify({
                       action: 'start',
                       command: `test "$(cat ${sourceGuide})" = 'switched template guide' && test -f ${sourceOutput} && printf 'HOSTED_SWITCH_GUIDE=%s\\n' "$(cat ${sourceGuide})"`,

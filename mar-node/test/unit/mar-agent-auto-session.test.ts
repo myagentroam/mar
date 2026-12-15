@@ -174,7 +174,7 @@ describe('MAR Auto session boundaries', () => {
             sessionId: session.id,
             executionId: execution.id,
             callId: 'call',
-            toolName: 'code_exec'
+            toolName: 'run_code'
           }
         }
       },

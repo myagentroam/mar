@@ -524,7 +524,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       try {
         const result = await host.executeTool(
           {
-            name: 'exec',
+            name: 'run_command',
             arguments: {
               command: [
                 'printf \'%s\\n\' "$HOME" "$PWD" "${HOST_SECRET-unset}" "${HTTP_PROXY-unset}" > /workspace/output/environment.txt',
@@ -619,7 +619,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
     try {
       const first = await firstHost.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: {
             command:
               "printf 'progress\\n' > /tmp/progress.txt && printf 'first\\n' > /workspace/output/first.txt"
@@ -640,7 +640,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
     try {
       const resumed = await nextRunHost.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: {
             command:
               'test "$(cat /tmp/progress.txt)" = progress && printf \'resumed\\n\' > /workspace/output/resumed.txt'
@@ -670,7 +670,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       try {
         const result = await host.executeTool(
           {
-            name: 'exec',
+            name: 'run_command',
             arguments: {
               command: [
                 'test -r /etc/fonts/fonts.conf',
@@ -757,11 +757,13 @@ describe('Linux Bubblewrap sandbox executor', () => {
       const run = async (id: string, code: string) => {
         const ctx = executionContext(sessionId, id);
         const result = await host.executeTool(
-          { name: 'code_exec', arguments: code },
+          { name: 'run_code', arguments: code },
           {
             ...ctx,
             codeMode: {
-              tools: [{ name: 'exec', description: 'exec', inputSchema: { type: 'object' } }],
+              tools: [
+                { name: 'run_command', description: 'run_command', inputSchema: { type: 'object' } }
+              ],
               invoke: (call, signal) => host.executeTool(call, { ...ctx, signal })
             }
           }
@@ -787,7 +789,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
           });
           const setup =
             id === 'first'
-              ? 'state.readEnv=async()=> (await tools.exec(' +
+              ? 'state.readEnv=async()=> (await tools.run_command(' +
                 JSON.stringify({ command, yieldMs: 5000 }) +
                 ')).data.stdout;'
               : '';
@@ -820,7 +822,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       try {
         const { data } = await host.executeTool(
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: `
         globalThis.privateName=42;
         state.debug={rows:[1],getValue:()=>typeof privateName};
@@ -834,7 +836,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
         expect(data).toMatchObject({ status: 'running' });
         const inspect = await host.executeTool(
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: `
         observe.text([state.debug.getValue(),typeof process]);state.debug.rows.push(2);
       `
@@ -846,7 +848,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
           observations: [{ value: '["undefined","undefined"]' }]
         });
         const wait = await host.executeTool(
-          { name: 'code_exec_wait', arguments: { cellId: (data as { cellId: string }).cellId } },
+          { name: 'run_code_wait', arguments: { cellId: (data as { cellId: string }).cellId } },
           context('second')
         );
         expect(wait.data).toMatchObject({
@@ -870,7 +872,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       try {
         const result = await host.executeTool(
           {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: `observe.text({ process: typeof process, console: typeof console, require: typeof require });
             try { await import("node:fs"); } catch (error) { observe.text(error.code); }`
           },
@@ -969,7 +971,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       await Promise.all([
         firstHost.executeTool(
           {
-            name: 'exec',
+            name: 'run_command',
             arguments: {
               command:
                 'echo first > "$HOME/value" && cat "$HOME/value" > /workspace/output/home-value'
@@ -979,7 +981,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
         ),
         secondHost.executeTool(
           {
-            name: 'exec',
+            name: 'run_command',
             arguments: {
               command:
                 'echo second > "$HOME/value" && cat "$HOME/value" > /workspace/output/home-value'
@@ -1060,7 +1062,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
     await expect(
       missing.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: { command: `echo fallback > ${quote(marker)}` }
         },
         executionContext('session-missing', 'execution-missing')
@@ -1090,7 +1092,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
     await expect(
       host.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: { command: 'pwd', cwd: outside }
         },
         executionContext('session-outside', 'execution-outside')
@@ -1105,7 +1107,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
     const linkedHost = hostedHost(linked);
     await expect(
       linkedHost.executeTool(
-        { name: 'exec', arguments: { command: 'true' } },
+        { name: 'run_command', arguments: { command: 'true' } },
         executionContext('session-linked', 'execution-linked')
       )
     ).rejects.toMatchObject({ code: 'SANDBOX_POLICY_INVALID' });

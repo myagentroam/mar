@@ -203,7 +203,7 @@ function readCall(callId: string): ModelEvent {
 }
 
 function codeModeCall(callId: string, code: string): ModelEvent {
-  return toolCall(callId, 'code_exec', { code });
+  return toolCall(callId, 'run_code', { code });
 }
 
 async function readRecords(home: string, sessionId: string): Promise<SessionRecord[]> {

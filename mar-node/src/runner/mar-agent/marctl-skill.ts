@@ -20,7 +20,7 @@ export function marctlHostSkill(
   return {
     name: 'marctl',
     description: marctlManagementDescription,
-    requiredTools: ['exec'],
+    requiredTools: ['run_command'],
     load: async () => marctlManagementInstructions
   };
 }

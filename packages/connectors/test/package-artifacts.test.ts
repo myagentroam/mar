@@ -92,7 +92,7 @@ describe('built-in connector artifacts', () => {
         const skill = archive.files.find((f) => f.path === `skills/${name}/SKILL.md`)!;
         expect(skill).toBeDefined();
         if (descriptor.id === 'speech-tools') {
-          expect(requiredTools).toEqual(['exec']);
+          expect(requiredTools).toEqual(['run_command']);
           const body = Buffer.from(skill.content, 'base64').toString('utf8');
           expect(body.split(/\r?\n/u)).toContain(`name: ${name}`);
           if (name === 'audio-processing') {

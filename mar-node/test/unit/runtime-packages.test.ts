@@ -114,7 +114,7 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
       await host.listExecutionExtensions(context);
       const result = await host.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: {
             command:
               'command -v ffmpeg; echo "$PATH"; ffmpeg -version >/dev/null && node-path-test',
@@ -126,7 +126,7 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
       await writeFile(join(home, '.bashrc'), 'ffmpeg() { echo profile; }\n');
       const audio = await host.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: {
             login: false,
             command: 'command -v ffmpeg && ffmpeg -version >/dev/null',
@@ -196,7 +196,7 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
     const paths = async (login: boolean) => {
       const result = await host.executeTool(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: {
             command: 'printf "%s" "${PYTHONPATH-unset}|$PATH"',
             login,

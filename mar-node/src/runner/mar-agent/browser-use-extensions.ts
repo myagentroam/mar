@@ -52,14 +52,14 @@ export function createBrowserUseExtensions(input: {
         name: 'mar-browser-use',
         description:
           'Test and debug webpages with the bundled Playwright CLI. Use the shared MAR browser for the user’s current page, existing sign-in, or interactive authentication, even if they do not mention a browser.',
-        requiredTools: ['exec', name],
+        requiredTools: ['run_command', name],
         load: async () => `# MAR Browser Use
 
 This skill is provided by the MAR Node for this Workspace execution. It does not tell you whether a shared tab is open or what it contains.
 
 ## Test in isolated Chromium (default)
 
-Use \`exec\` with \`login: false\`. Every \`playwright-cli\` example below means the bundled entry point, not a system command. On POSIX use \`"$MAR_PLAYWRIGHT_NODE" "$MAR_PLAYWRIGHT_CLI"\`, on PowerShell use \`& $env:MAR_PLAYWRIGHT_NODE $env:MAR_PLAYWRIGHT_CLI\`, and on Cmd use \`"%MAR_PLAYWRIGHT_NODE%" "%MAR_PLAYWRIGHT_CLI%"\`. Keep the arguments after this prefix. No extra installation is needed. Start the project’s dev or fixture server with an isolated configuration, then use \`playwright-cli open <url>\`. Start with \`snapshot\`, interact using its element refs, and verify the result. Use \`screenshot\`, \`console\`, and \`requests\` to diagnose failures. Run \`playwright-cli --help\` for more commands. Close the session with \`close\` (or \`close-all\` for the current work directory); host-wide \`kill-all\` is unavailable.
+Use \`run_command\` with \`login: false\`. Every \`playwright-cli\` example below means the bundled entry point, not a system command. On POSIX use \`"$MAR_PLAYWRIGHT_NODE" "$MAR_PLAYWRIGHT_CLI"\`, on PowerShell use \`& $env:MAR_PLAYWRIGHT_NODE $env:MAR_PLAYWRIGHT_CLI\`, and on Cmd use \`"%MAR_PLAYWRIGHT_NODE%" "%MAR_PLAYWRIGHT_CLI%"\`. Keep the arguments after this prefix. No extra installation is needed. Start the project’s dev or fixture server with an isolated configuration, then use \`playwright-cli open <url>\`. Start with \`snapshot\`, interact using its element refs, and verify the result. Use \`screenshot\`, \`console\`, and \`requests\` to diagnose failures. Run \`playwright-cli --help\` for more commands. Close the session with \`close\` (or \`close-all\` for the current work directory); host-wide \`kill-all\` is unavailable.
 
 For existing Playwright tests or CI, use the project’s normal test commands. The optional \`playwright-cli\` skill can use the same bundled command for advanced workflows; loading it does not grant access to the shared MAR tab.
 

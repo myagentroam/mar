@@ -63,7 +63,7 @@ it.each([
       ['image', imageModel]
     ]);
     const bindings = new Map(
-      ['read', 'question', 'view_image', 'code_exec', 'disabled'].map((name) => [
+      ['read', 'question', 'view_image', 'run_code', 'disabled'].map((name) => [
         name,
         { definition: { name }, ...(name === 'disabled' ? { available: () => false } : {}) }
       ])
@@ -89,7 +89,7 @@ it.each([
         ? {
             modelId: 'image',
             mode: 'plan',
-            tools: ['read', 'question', 'view_image', ...(codeExecute ? ['code_exec'] : [])]
+            tools: ['read', 'question', 'view_image', ...(codeExecute ? ['run_code'] : [])]
           }
         : { modelId: 'text', mode: 'run', tools: ['read'] }
     );
@@ -98,13 +98,13 @@ it.each([
       {
         modelId: 'image',
         mode: 'run',
-        tools: ['disabled', 'view_image', 'code_exec', 'read', 'missing']
+        tools: ['disabled', 'view_image', 'run_code', 'read', 'missing']
       },
       call
     );
     expect(selected.facts.tools).toEqual([
       'view_image',
-      ...(codeExecute ? ['code_exec'] : []),
+      ...(codeExecute ? ['run_code'] : []),
       'read'
     ]);
     await expect(prompt({ modelId: 'missing' }, call)).rejects.toMatchObject({
@@ -139,7 +139,7 @@ it('rejects a preview without real tool sources', async () => {
 it('filters unavailable tools for the requested model without loading the idle Skill catalog', async () => {
   const root = await mkdtemp(join(tmpdir(), 'session-prompt-'));
   try {
-    const names = ['read', 'question', 'view_image', 'code_exec', 'agent_start'];
+    const names = ['read', 'question', 'view_image', 'run_code', 'agent_start'];
     const bindings = new Map(
       names.map((name) => [
         name,

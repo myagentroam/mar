@@ -340,7 +340,7 @@ describe('Core explicitly bound settings', () => {
         (_request, index) =>
           index === 0
             ? codeMode
-              ? call('code_exec', { code: 'observe.result(await tools.settings_probe({}));' })
+              ? call('run_code', { code: 'observe.result(await tools.settings_probe({}));' })
               : call('settings_probe', {})
             : answer(),
         codeMode

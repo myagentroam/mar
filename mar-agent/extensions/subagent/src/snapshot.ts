@@ -70,7 +70,7 @@ export function projectChildEvent(snapshot: ChildSnapshot, event: AgentEvent, fu
             ? 'completed'
             : 'failed'
     };
-    if (event.type === 'tool.completed' && event.toolName === 'exec') {
+    if (event.type === 'tool.completed' && event.toolName === 'run_command') {
       (snapshot.verification ??= []).push(event.summary);
     } else if (
       event.type === 'tool.completed' &&

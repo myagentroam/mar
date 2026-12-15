@@ -106,7 +106,7 @@ export function createSessionOpener(services: SessionServices) {
               !tool.name.startsWith('mcp__') &&
               allowsDirectTool(
                 tool,
-                availableTools.some((candidate) => candidate.name === 'code_exec')
+                availableTools.some((candidate) => candidate.name === 'run_code')
               )
           )
           .map((tool) => tool.name),

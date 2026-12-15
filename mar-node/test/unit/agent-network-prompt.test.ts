@@ -104,7 +104,7 @@ async function fixture(
           yield {
             type: 'client_tool.call',
             callId: 'operation',
-            name: codeMode ? 'code_exec' : toolCall.name,
+            name: codeMode ? 'run_code' : toolCall.name,
             arguments: codeMode
               ? {
                   code: observeData
@@ -151,7 +151,7 @@ it('dispatches direct exec before the model terminal with orchestration attached
   vi.stubEnv('MAR_AGENT_EARLY_EXEC', undefined);
   try {
     const test = await fixture(false, {
-      name: 'exec',
+      name: 'run_command',
       input: { command: 'echo node-early-exec', login: false },
       expectEarlyExec: true
     });
@@ -160,7 +160,7 @@ it('dispatches direct exec before the model terminal with orchestration attached
       expect.objectContaining({
         role: 'tool',
         callId: 'operation',
-        name: 'exec',
+        name: 'run_command',
         content: expect.stringContaining('node-early-exec')
       })
     );
@@ -314,7 +314,7 @@ it.each([false, true])(
       );
       expect(instructions).toContain('Do not switch to marctl when a native operation fails.');
       expect(instructions).not.toContain('existing authorized Sessions');
-      expect(instructions).not.toContain('never inside code_exec');
+      expect(instructions).not.toContain('never inside run_code');
       const tools = JSON.stringify(request.tools);
       expect(tools).toContain('Delegate a task to a direct subagent by default');
       expect(tools).toContain('Use child for task delegation (the default).');

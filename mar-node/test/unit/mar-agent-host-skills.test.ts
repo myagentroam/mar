@@ -30,7 +30,7 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
     expect(marctlHostSkill(missing)).toBeUndefined();
   }
   const skill = marctlHostSkill(environment)!;
-  expect(skill.requiredTools).toEqual(['exec']);
+  expect(skill.requiredTools).toEqual(['run_command']);
   expect(skill.description).toContain(
     'session settings (model, effort, title, and persistent prompts)'
   );

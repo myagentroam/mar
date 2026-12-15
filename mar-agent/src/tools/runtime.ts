@@ -93,7 +93,7 @@ export async function executeCapturedTool(
     mode: context.mode,
     signal: context.signal,
     waitInterrupt: context.waitInterrupt,
-    ...((name === 'exec' || name === 'exec_wait' || name === 'code_exec_wait') &&
+    ...((name === 'run_command' || name === 'run_command_wait' || name === 'run_code_wait') &&
     callId !== undefined
       ? {
           onExecutionSource: (source: import('./contracts.js').ExecutionSource) =>

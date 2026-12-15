@@ -4,7 +4,7 @@ import type { ClientToolDefinition } from '../../src/tools/contracts.js';
 import { structuredToolEventData } from '../../src/tools/output-projection.js';
 
 const tool: ClientToolDefinition = {
-  name: 'exec',
+  name: 'run_command',
   description: 'Execute a command.',
   inputSchema: {
     type: 'object',
@@ -22,11 +22,11 @@ it('preserves permission stops in both foreground and retained Code Mode event d
       sessionId: 's',
       executionId: 'e',
       callId: 'inner',
-      toolName: 'exec',
+      toolName: 'run_command',
       parentCallId: 'outer'
     }
   };
-  for (const name of ['code_exec', 'code_exec_wait'])
+  for (const name of ['run_code', 'run_code_wait'])
     expect(
       structuredToolEventData(name, {
         cellId: 'cell',
@@ -44,7 +44,7 @@ describe('Auto tool permissions', () => {
     expect(() =>
       policy.prepare(
         {
-          name: 'exec',
+          name: 'run_command',
           callId: 'inner',
           arguments: {
             command: 'blocked',
@@ -66,7 +66,7 @@ describe('Auto tool permissions', () => {
     expect(policy.stop).toBeUndefined();
     expect(() => policy.assertDispatch()).not.toThrow();
     expect(
-      policy.prepare({ name: 'exec', arguments: { command: 'git status' } }, context, tool)
+      policy.prepare({ name: 'run_command', arguments: { command: 'git status' } }, context, tool)
         .arguments
     ).toEqual({ command: 'git status' });
   });
@@ -84,7 +84,7 @@ describe('Auto tool permissions', () => {
       const policy = new ExecutionToolPermissions('auto', context);
       const call = policy.prepare(
         {
-          name: 'exec',
+          name: 'run_command',
           callId: 'call',
           arguments: { command: 'git status', ...(permission === undefined ? {} : { permission }) }
         },
@@ -101,7 +101,7 @@ describe('Auto tool permissions', () => {
     expect(() =>
       policy.prepare(
         {
-          name: 'exec',
+          name: 'run_command',
           callId: 'call',
           arguments: {
             command: 'danger',
@@ -115,11 +115,16 @@ describe('Auto tool permissions', () => {
     expect(policy.stop).toEqual({
       action: 'ask',
       reason: 'Requires a bounded target.',
-      source: { sessionId: 'session', executionId: 'execution', callId: 'call', toolName: 'exec' }
+      source: {
+        sessionId: 'session',
+        executionId: 'execution',
+        callId: 'call',
+        toolName: 'run_command'
+      }
     });
     expect(() =>
       policy.prepare(
-        { name: 'exec', callId: 'next', arguments: { command: 'next' } },
+        { name: 'run_command', callId: 'next', arguments: { command: 'next' } },
         context,
         tool
       )
@@ -131,7 +136,7 @@ describe('Auto tool permissions', () => {
     expect(() =>
       policy.prepare(
         {
-          name: 'exec',
+          name: 'run_command',
           callId: 'call',
           arguments: {
             command: 'danger',
@@ -153,7 +158,7 @@ describe('Auto tool permissions', () => {
     expect(policy.stop).toBeUndefined();
     expect(
       policy.prepare(
-        { name: 'exec', callId: 'next', arguments: { command: 'next' } },
+        { name: 'run_command', callId: 'next', arguments: { command: 'next' } },
         context,
         tool
       ).arguments
@@ -171,7 +176,11 @@ describe('Auto tool permissions', () => {
   ])('rejects invalid metadata instead of allowing: %j', (permission) => {
     const policy = new ExecutionToolPermissions('auto', context);
     expect(() =>
-      policy.prepare({ name: 'exec', arguments: { command: 'cmd', permission } }, context, tool)
+      policy.prepare(
+        { name: 'run_command', arguments: { command: 'cmd', permission } },
+        context,
+        tool
+      )
     ).toThrow();
     expect(policy.stop).toBeUndefined();
   });
@@ -192,14 +201,14 @@ describe('Auto tool permissions', () => {
     const policy = new ExecutionToolPermissions('auto', context);
     expect(
       policy.prepare(
-        { name: 'exec', arguments: { input: { permission: 'reader' }, permission: null } },
+        { name: 'run_command', arguments: { input: { permission: 'reader' }, permission: null } },
         context,
         business
       ).arguments
     ).toEqual({ permission: 'reader' });
     expect(
       policy.prepare(
-        { name: 'exec', arguments: { permission: 'reader' }, permission: null },
+        { name: 'run_command', arguments: { permission: 'reader' }, permission: null },
         { ...context, actor: 'extension' },
         business
       ).arguments
@@ -209,12 +218,13 @@ describe('Auto tool permissions', () => {
   it('keeps business fields in Full access and refuses explicit framework asks', () => {
     const policy = new ExecutionToolPermissions('full-access', context);
     expect(
-      policy.prepare({ name: 'exec', arguments: { permission: 'reader' } }, context, tool).arguments
+      policy.prepare({ name: 'run_command', arguments: { permission: 'reader' } }, context, tool)
+        .arguments
     ).toEqual({ permission: 'reader' });
     expect(() =>
       policy.prepare(
         {
-          name: 'exec',
+          name: 'run_command',
           arguments: { command: 'cmd' },
           permission: { action: 'ask', reason: 'Confirm target.' }
         },

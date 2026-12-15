@@ -56,12 +56,12 @@ async function fixture(processExecutor?: LocalProcessExecutor) {
   hosts.push(host);
   const call = async (name: string, args: unknown, ctx = context()) =>
     (await host.executeTool({ name, arguments: args }, ctx)).data as ExecResult;
-  const startRunning = (command: string) => call('exec', { command }, pendingSteer());
+  const startRunning = (command: string) => call('run_command', { command }, pendingSteer());
   return { call, host, startRunning };
 }
 const command = (script: string) => `"${process.execPath}" -e ${JSON.stringify(script)}`;
 
-describe('exec_wait', () => {
+describe('run_command_wait', () => {
   it('publishes retained sources before waiting without exposing another session or consuming output', async () => {
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(),
@@ -78,7 +78,7 @@ describe('exec_wait', () => {
     const onExecutionSource = vi.fn();
     await expect(
       call(
-        'exec_wait',
+        'run_command_wait',
         { processId, yieldMs: 0 },
         {
           ...context(),
@@ -90,7 +90,7 @@ describe('exec_wait', () => {
     expect(onExecutionSource).not.toHaveBeenCalled();
     const controller = new AbortController();
     const waiting = call(
-      'exec_wait',
+      'run_command_wait',
       { processId, yieldMs: 300000 },
       {
         ...context(),
@@ -113,13 +113,13 @@ describe('exec_wait', () => {
     child.exitCode = 0;
     child.emit('close', 0, null);
     const completed = await host.executeTool(
-      { name: 'exec_wait', arguments: { processId } },
+      { name: 'run_command_wait', arguments: { processId } },
       context()
     );
     expect(completed.data).toMatchObject({ stdout: 'unconsumed' });
     onExecutionSource.mockClear();
     const cached = await call(
-      'exec_wait',
+      'run_command_wait',
       { processId, yieldMs: 0 },
       { ...context(), onExecutionSource }
     );
@@ -142,7 +142,7 @@ describe('exec_wait', () => {
         }
       });
       const { processId } = await startRunning('fixture');
-      const older = call('exec_wait', { processId });
+      const older = call('run_command_wait', { processId });
       const close = () => {
         child.stdout.write('terminal');
         child.exitCode = 0;
@@ -150,7 +150,7 @@ describe('exec_wait', () => {
       };
       if (timing === 'before cache') {
         close();
-        const newer = call('exec_wait', { processId });
+        const newer = call('run_command_wait', { processId });
         const results = await Promise.all([older, newer]);
         for (const result of results)
           expect(result).toMatchObject({
@@ -164,7 +164,7 @@ describe('exec_wait', () => {
       let resume!: () => void;
       const sourceGate = new Promise<void>((resolve) => (resume = resolve));
       const onExecutionSource = vi.fn(() => sourceGate);
-      const newer = call('exec_wait', { processId }, { ...context(), onExecutionSource });
+      const newer = call('run_command_wait', { processId }, { ...context(), onExecutionSource });
       void newer.catch(() => {});
       try {
         await vi.waitFor(() => expect(onExecutionSource).toHaveBeenCalledOnce());
@@ -175,7 +175,7 @@ describe('exec_wait', () => {
           stdout: 'terminal'
         });
         if (timing === 'evicted during publication')
-          await call('exec_wait', { action: 'cancel', processId });
+          await call('run_command_wait', { action: 'cancel', processId });
       } finally {
         resume();
       }
@@ -205,18 +205,18 @@ describe('exec_wait', () => {
       }
     });
     const first = await host.executeTool(
-      { name: 'exec', arguments: { command: 'fixture', yieldMs: 0 } },
+      { name: 'run_command', arguments: { command: 'fixture', yieldMs: 0 } },
       pendingSteer()
     );
     const processId = (first.data as ExecResult).processId;
     child.stdout.write('first');
     const poll1 = await host.executeTool(
-      { name: 'exec_wait', arguments: { processId, yieldMs: 0 } },
+      { name: 'run_command_wait', arguments: { processId, yieldMs: 0 } },
       pendingSteer()
     );
     child.stdout.write(' second');
     const poll2 = await host.executeTool(
-      { name: 'exec_wait', arguments: { processId, yieldMs: 0 } },
+      { name: 'run_command_wait', arguments: { processId, yieldMs: 0 } },
       pendingSteer()
     );
     expect(poll1.eventData).toMatchObject({ displayOutput: { stdout: 'first' } });
@@ -243,7 +243,7 @@ describe('exec_wait', () => {
       }
     });
     const first = await host.executeTool(
-      { name: 'exec', arguments: { command: 'fixture', yieldMs: 0 } },
+      { name: 'run_command', arguments: { command: 'fixture', yieldMs: 0 } },
       pendingSteer()
     );
     child.emit('error', new Error('Unable to start fixture'));
@@ -251,7 +251,7 @@ describe('exec_wait', () => {
     child.emit('close', 1, null);
     const result = await host.executeTool(
       {
-        name: 'exec_wait',
+        name: 'run_command_wait',
         arguments: { processId: (first.data as ExecResult).processId, yieldMs: 1000 }
       },
       context()
@@ -265,7 +265,7 @@ describe('exec_wait', () => {
     const { host } = await fixture();
     const started = await host.executeTool(
       {
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: command("process.stdout.write('中'.repeat(4000) + 'END')"),
           yieldMs: 10000
@@ -285,7 +285,7 @@ describe('exec_wait', () => {
     expect(display.stdoutDroppedBytes).toBeGreaterThan(0);
     const cached = await host.executeTool(
       {
-        name: 'exec_wait',
+        name: 'run_command_wait',
         arguments: { processId: result.processId, yieldMs: 0 }
       },
       context()
@@ -314,7 +314,7 @@ describe('exec_wait', () => {
         child[stream].write('ready');
         const ctx = { ...context(), waitInterrupt: createToolWaitInterrupt(() => true) };
         expect(
-          await call('exec_wait', { processId: started.processId, yieldMs: 300000 }, ctx)
+          await call('run_command_wait', { processId: started.processId, yieldMs: 300000 }, ctx)
         ).toMatchObject({
           status: 'running',
           waitOutcome: 'interrupted',
@@ -322,7 +322,7 @@ describe('exec_wait', () => {
           [stream]: 'ready'
         });
         expect(
-          await call('exec_wait', { processId: started.processId, yieldMs: 300000 }, ctx)
+          await call('run_command_wait', { processId: started.processId, yieldMs: 300000 }, ctx)
         ).toMatchObject({
           status: 'running',
           waitOutcome: 'interrupted',
@@ -336,7 +336,7 @@ describe('exec_wait', () => {
     }
   );
 
-  it.each(['exec', 'exec_wait'])(
+  it.each(['run_command', 'run_command_wait'])(
     'aggregates output throughout the %s wait while publishing live snapshots without consuming it',
     async (name) => {
       const child = Object.assign(new EventEmitter(), {
@@ -350,7 +350,7 @@ describe('exec_wait', () => {
           return child as unknown as ChildProcessWithoutNullStreams;
         }
       });
-      const started = name === 'exec_wait' ? await startRunning('fixture') : undefined;
+      const started = name === 'run_command_wait' ? await startRunning('fixture') : undefined;
       vi.useFakeTimers();
       const snapshots: unknown[] = [];
       const ctx = {
@@ -362,7 +362,7 @@ describe('exec_wait', () => {
       let settled = false;
       const waiting = call(
         name,
-        name === 'exec'
+        name === 'run_command'
           ? { command: 'fixture', yieldMs: 1000 }
           : { processId: started!.processId, yieldMs: 1000 },
         ctx
@@ -421,7 +421,7 @@ describe('exec_wait', () => {
     vi.useFakeTimers();
     const onOutput = vi.fn(async () => {});
     const waiting = call(
-      'exec_wait',
+      'run_command_wait',
       { processId: started.processId, yieldMs: 1000 },
       { ...context(), onOutput }
     );
@@ -454,7 +454,9 @@ describe('exec_wait', () => {
     child.stdout.write('next');
     child.exitCode = 0;
     child.emit('close', 0, null);
-    expect(await call('exec_wait', { processId: started.processId, yieldMs: 0 })).toMatchObject({
+    expect(
+      await call('run_command_wait', { processId: started.processId, yieldMs: 0 })
+    ).toMatchObject({
       stdout: 'next',
       waitOutcome: 'completion'
     });
@@ -479,13 +481,17 @@ describe('exec_wait', () => {
       const interval = TOOL_EXECUTION_LIMITS.execProgressIntervalMs;
       const olderOutput = vi.fn(async () => {});
       const olderResult = vi.fn();
-      const older = call('exec_wait', { processId }, { ...context(), onOutput: olderOutput });
+      const older = call(
+        'run_command_wait',
+        { processId },
+        { ...context(), onOutput: olderOutput }
+      );
       void older.then(olderResult, olderResult);
       await vi.advanceTimersByTimeAsync(0);
       child.stdout.write('before');
       const skippedOutput = vi.fn(async () => {});
       await expect(
-        call('exec_wait', { processId }, { ...pendingSteer(), onOutput: skippedOutput })
+        call('run_command_wait', { processId }, { ...pendingSteer(), onOutput: skippedOutput })
       ).resolves.toMatchObject({
         status: 'running',
         waitOutcome: 'interrupted',
@@ -500,7 +506,7 @@ describe('exec_wait', () => {
       child.stdout.write('-queued');
       const newestOutput = vi.fn(async () => {});
       const newest = call(
-        'exec_wait',
+        'run_command_wait',
         { processId },
         { ...context(), ...(streams ? { onOutput: newestOutput } : {}) }
       );
@@ -559,7 +565,7 @@ describe('exec_wait', () => {
       )
       .mockImplementation(async () => {});
     const waiting = call(
-      'exec_wait',
+      'run_command_wait',
       { processId: started.processId, yieldMs: 5000 },
       { ...context(), onOutput }
     );
@@ -612,7 +618,7 @@ describe('exec_wait', () => {
       let pending = false;
       const waitInterrupt = createToolWaitInterrupt(() => pending);
       const waiting = call(
-        'exec_wait',
+        'run_command_wait',
         { processId: started.processId, yieldMs: 10000 },
         { ...context(), signal: abort.signal, waitInterrupt, onOutput }
       );
@@ -641,7 +647,7 @@ describe('exec_wait', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(onOutput).toHaveBeenCalledTimes(1);
       expect(
-        await call('exec_wait', { processId: started.processId }, pendingSteer())
+        await call('run_command_wait', { processId: started.processId }, pendingSteer())
       ).toMatchObject({
         stdout: reason === 'cancel' ? 'first..........' : '',
         status: 'running'
@@ -676,7 +682,7 @@ describe('exec_wait', () => {
             })
       );
       const waiting = call(
-        'exec_wait',
+        'run_command_wait',
         { processId: started.processId, yieldMs: 1000 },
         { ...context(), onOutput }
       );
@@ -692,7 +698,7 @@ describe('exec_wait', () => {
       child.exitCode = 7;
       child.emit('close', 7, null);
       expect(
-        await call('exec_wait', { processId: started.processId, yieldMs: 1000 })
+        await call('run_command_wait', { processId: started.processId, yieldMs: 1000 })
       ).toMatchObject({
         status: 'completed',
         waitOutcome: 'completion',
@@ -711,7 +717,7 @@ describe('exec_wait', () => {
     const ctx = { ...context(), waitInterrupt };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const starting = call(
-      'exec',
+      'run_command',
       {
         command: command(
           "process.stdin.once('data', () => process.exit(0)); process.stdin.resume();"
@@ -726,7 +732,7 @@ describe('exec_wait', () => {
     expect(initial).toMatchObject({ status: 'running', waitOutcome: 'timeout' });
     const processId = initial.processId;
     const polled = vi.fn();
-    const polling = call('exec_wait', { processId, yieldMs: 0 }, ctx).then(polled);
+    const polling = call('run_command_wait', { processId, yieldMs: 0 }, ctx).then(polled);
     await vi.advanceTimersByTimeAsync(9_999);
     expect(polled).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -739,7 +745,7 @@ describe('exec_wait', () => {
     );
     pending = true;
     waitInterrupt.notify();
-    const interrupted = await call('exec_wait', { processId, yieldMs: 300000 }, ctx);
+    const interrupted = await call('run_command_wait', { processId, yieldMs: 300000 }, ctx);
     expect(interrupted).toMatchObject({
       processId,
       status: 'running',
@@ -747,20 +753,24 @@ describe('exec_wait', () => {
       reason: 'steer'
     });
     expect(ctx.signal.aborted).toBe(false);
-    const written = await call('exec_wait', { processId, action: 'write', data: 'finish' }, ctx);
+    const written = await call(
+      'run_command_wait',
+      { processId, action: 'write', data: 'finish' },
+      ctx
+    );
     expect(written).not.toHaveProperty('waitOutcome');
     pending = false;
     vi.useRealTimers();
-    const final = await call('exec_wait', { processId, yieldMs: 10000 }, ctx);
+    const final = await call('run_command_wait', { processId, yieldMs: 10000 }, ctx);
     expect(final).toMatchObject({ status: 'completed', waitOutcome: 'completion', exitCode: 0 });
     expect(final).not.toHaveProperty('reason');
     pending = true;
-    expect(await call('exec_wait', { processId, yieldMs: 10000 }, ctx)).toMatchObject({
+    expect(await call('run_command_wait', { processId, yieldMs: 10000 }, ctx)).toMatchObject({
       status: 'completed',
       waitOutcome: 'completion',
       cached: true
     });
-    expect(await call('exec_wait', { processId, yieldMs: 0 }, ctx)).toMatchObject({
+    expect(await call('run_command_wait', { processId, yieldMs: 0 }, ctx)).toMatchObject({
       status: 'completed',
       waitOutcome: 'completion',
       cached: true
@@ -837,7 +847,7 @@ describe('exec_wait', () => {
       try {
         let started: ExecResult | undefined;
         const starting = call(
-          'exec',
+          'run_command',
           {
             command: command('process.stdin.resume()'),
             ...(timeoutMs === undefined ? {} : { timeoutMs })
@@ -852,14 +862,14 @@ describe('exec_wait', () => {
         await vi.advanceTimersByTimeAsync(120_001);
         expect(
           await call(
-            'exec_wait',
+            'run_command_wait',
             { processId: started!.processId, yieldMs: 0 },
             { ...pendingSteer(), executionId: 'second' }
           )
         ).toMatchObject({ status: 'running' });
         vi.useRealTimers();
         expect(
-          await call('exec_wait', { processId: started!.processId, action: 'cancel' })
+          await call('run_command_wait', { processId: started!.processId, action: 'cancel' })
         ).toMatchObject({ status: 'cancelled' });
       } finally {
         vi.useRealTimers();
@@ -870,7 +880,7 @@ describe('exec_wait', () => {
   it('terminates only at an explicit process timeout even when the poll window is longer', async () => {
     const { call } = await fixture();
     const started = await call(
-      'exec',
+      'run_command',
       {
         command: command('process.stdin.resume()'),
         yieldMs: 0,
@@ -879,9 +889,14 @@ describe('exec_wait', () => {
       pendingSteer()
     );
     expect(started.status).toBe('running');
-    const result = await call('exec_wait', { processId: started.processId, yieldMs: 10_000 });
+    const result = await call('run_command_wait', {
+      processId: started.processId,
+      yieldMs: 10_000
+    });
     expect(result.status).toBe('cancelled');
-    expect(await call('exec_wait', { processId: started.processId, yieldMs: 0 })).toMatchObject({
+    expect(
+      await call('run_command_wait', { processId: started.processId, yieldMs: 0 })
+    ).toMatchObject({
       status: 'cancelled',
       cached: true
     });
@@ -904,7 +919,7 @@ describe('exec_wait', () => {
     const settled = vi.fn();
     const waiting = Promise.withResolvers<void>();
     const start = call(
-      'exec',
+      'run_command',
       { command: 'fixture', ...options },
       {
         ...context(),
@@ -955,23 +970,23 @@ describe('exec_wait', () => {
         }
       }
     });
-    expect(execToolInput('exec_wait', { processId: 'p' })).toEqual({
+    expect(execToolInput('run_command_wait', { processId: 'p' })).toEqual({
       action: 'poll',
       processId: 'p',
       yieldMs: 30_000
     });
-    expect(execToolInput('exec_wait', { processId: 'p', yieldMs: null })).toEqual({
+    expect(execToolInput('run_command_wait', { processId: 'p', yieldMs: null })).toEqual({
       action: 'poll',
       processId: 'p',
       yieldMs: 30_000
     });
     for (const yieldMs of [10_000, 60_000])
-      expect(execToolInput('exec_wait', { processId: 'p', yieldMs })).toEqual({
+      expect(execToolInput('run_command_wait', { processId: 'p', yieldMs })).toEqual({
         action: 'poll',
         processId: 'p',
         yieldMs
       });
-    expect(execToolInput('exec_wait', { processId: 'p', yieldMs: 600_000 })).toEqual({
+    expect(execToolInput('run_command_wait', { processId: 'p', yieldMs: 600_000 })).toEqual({
       action: 'poll',
       processId: 'p',
       yieldMs: 600_000
@@ -985,23 +1000,23 @@ describe('exec_wait', () => {
     );
     const processId = started.processId;
     expect(started.status).toBe('running');
-    await call('exec_wait', { action: 'write', processId, data: 'hello\n' });
+    await call('run_command_wait', { action: 'write', processId, data: 'hello\n' });
     let result: ExecResult;
     let output = '';
     do {
-      result = await call('exec_wait', { processId });
+      result = await call('run_command_wait', { processId });
       output += result.stdout;
     } while (result.status === 'running');
     expect(output).toBe('hello\n');
     expect(result.exitCode).toBe(0);
     expect(
-      await call('exec_wait', { processId }, { ...context(), executionId: 'second' })
+      await call('run_command_wait', { processId }, { ...context(), executionId: 'second' })
     ).toMatchObject({ cached: true, stdout: 'hello\n' });
     await expect(
-      call('exec_wait', { processId }, { ...context(), sessionId: 'other' })
+      call('run_command_wait', { processId }, { ...context(), sessionId: 'other' })
     ).rejects.toMatchObject({ code: 'MAR_AGENT_PROCESS_NOT_FOUND' });
-    await call('exec_wait', { processId, action: 'cancel' });
-    await expect(call('exec_wait', { processId })).rejects.toMatchObject({
+    await call('run_command_wait', { processId, action: 'cancel' });
+    await expect(call('run_command_wait', { processId })).rejects.toMatchObject({
       code: 'MAR_AGENT_PROCESS_NOT_FOUND'
     });
   });
@@ -1024,15 +1039,15 @@ describe('exec_wait', () => {
     });
     const { processId } = await startRunning('fixture');
     const input = { processId, action: 'write', data: 'fixture input' };
-    await expect(call('exec_wait', input)).rejects.toMatchObject({
+    await expect(call('run_command_wait', input)).rejects.toMatchObject({
       code: 'MAR_AGENT_PROCESS_IO_FAILED',
       details: { reasonCode: 'EPIPE' }
     });
-    await expect(call('exec_wait', input)).rejects.toMatchObject({
+    await expect(call('run_command_wait', input)).rejects.toMatchObject({
       code: 'MAR_AGENT_PROCESS_IO_FAILED'
     });
     child.stdout.write('still running');
-    await expect(call('exec_wait', { processId }, pendingSteer())).resolves.toMatchObject({
+    await expect(call('run_command_wait', { processId }, pendingSteer())).resolves.toMatchObject({
       status: 'running',
       stdout: 'still running'
     });
@@ -1055,7 +1070,7 @@ describe('exec_wait', () => {
     const { processId } = await startRunning('fixture');
     const controller = new AbortController();
     const waiting = call(
-      'exec_wait',
+      'run_command_wait',
       { processId, action: 'write', data: 'fixture input' },
       { ...context(), signal: controller.signal }
     );
@@ -1068,7 +1083,7 @@ describe('exec_wait', () => {
       done(new Error('Late fixture input failure.'));
     }
     expect(write).toHaveBeenCalledTimes(1);
-    await expect(call('exec_wait', { processId }, pendingSteer())).resolves.toMatchObject({
+    await expect(call('run_command_wait', { processId }, pendingSteer())).resolves.toMatchObject({
       status: 'running'
     });
   });
@@ -1077,27 +1092,27 @@ describe('exec_wait', () => {
     const { call, startRunning } = await fixture();
     const { processId } = await startRunning(command('setInterval(() => {}, 1000)'));
     const abort = new AbortController();
-    const waiting = call('exec_wait', { processId }, { ...context(), signal: abort.signal });
+    const waiting = call('run_command_wait', { processId }, { ...context(), signal: abort.signal });
     abort.abort(new Error('stop waiting'));
     await expect(waiting).rejects.toThrow('stop waiting');
-    expect(await call('exec_wait', { processId }, pendingSteer())).toMatchObject({
+    expect(await call('run_command_wait', { processId }, pendingSteer())).toMatchObject({
       status: 'running'
     });
-    expect(await call('exec_wait', { processId, action: 'cancel' })).toMatchObject({
+    expect(await call('run_command_wait', { processId, action: 'cancel' })).toMatchObject({
       status: 'cancelled'
     });
   });
 
   it('ignores an undeclared legacy start action while executing the declared command', async () => {
     const { call } = await fixture();
-    let result = await call('exec', {
+    let result = await call('run_command', {
       action: 'start',
       command: command('process.stdout.write("compatible start")'),
       yieldMs: 0
     });
     let output = result.stdout ?? '';
     while (result.status === 'running') {
-      result = await call('exec_wait', { processId: result.processId });
+      result = await call('run_command_wait', { processId: result.processId });
       output += result.stdout ?? '';
     }
     expect(result).toMatchObject({ status: 'completed', exitCode: 0 });
@@ -1108,17 +1123,19 @@ describe('exec_wait', () => {
     'ignores undeclared wait fields %j without bypassing process lookup',
     async (extra) => {
       const { call } = await fixture();
-      await expect(call('exec_wait', { processId: 'missing', ...extra })).rejects.toMatchObject({
+      await expect(
+        call('run_command_wait', { processId: 'missing', ...extra })
+      ).rejects.toMatchObject({
         code: 'MAR_AGENT_PROCESS_NOT_FOUND'
       });
     }
   );
 
   it.each([
-    ['exec', { action: 'poll', processId: 'missing' }],
-    ['exec_wait', { processId: 'missing', action: 'start' }],
-    ['exec_wait', { processId: 'missing', action: 'write' }],
-    ['exec_wait', {}]
+    ['run_command', { action: 'poll', processId: 'missing' }],
+    ['run_command_wait', { processId: 'missing', action: 'start' }],
+    ['run_command_wait', { processId: 'missing', action: 'write' }],
+    ['run_command_wait', {}]
   ])('rejects invalid %s input %j', async (name, args) => {
     const { call } = await fixture();
     await expect(call(name as string, args)).rejects.toMatchObject({

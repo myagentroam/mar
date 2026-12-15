@@ -407,7 +407,7 @@ export function formatSessionAnalysis(report, { lastExecutions = 10, timelineLim
     `Heredoc: ${h.cellCount}/${h.sourceCellCount} source cells | ${h.blockCount} blocks | ${h.parseFailureCount} parse failures | ${h.syntaxErrorCount} JS preflight errors | in heredoc cells: ${h.multilineExec.withHeredoc}/${h.multilineExec.total} multiline commands, ${h.patch.withHeredoc}/${h.patch.total} patches`,
     `Selected cell outcomes: ${status.completed ?? 0} completed | ${report.failures.failedCellCount} failed | ${status.cancelled ?? 0} cancelled | ${status.unknown ?? 0} unknown`,
     `State: ${state.peakKeys} peak keys | ${state.finalKeys} final | updates: ${state.updateCount} | deletes: ${state.deleteCount} (functions: ${state.functionDeleteCount}) | evictions: ${state.evictionCount} (functions: ${state.functionEvictionCount})`,
-    `Background exec: ${bg.started} returned running | ${bg.waited} followed up | ${bg.terminal} terminal results | ${bg.withoutWait} with no wait observed`,
+    `Background run_command: ${bg.started} returned running | ${bg.waited} followed up | ${bg.terminal} terminal results | ${bg.withoutWait} with no wait observed`,
     `Observations: ${report.codeMode.observations.tool_result ?? 0} tool results | ${report.codeMode.observations.value ?? 0} values | ${report.codeMode.unobservedCompletedCallCount} unobserved completed calls`
   );
   lines.push(

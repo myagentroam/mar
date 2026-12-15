@@ -710,7 +710,7 @@ describe('Core native managed processes', () => {
         (_request, index) =>
           index === 0
             ? codeMode
-              ? call('code_exec', 'observe.result(await tools.process_probe({}));')
+              ? call('run_code', 'observe.result(await tools.process_probe({}));')
               : call('process_probe', {})
             : answer(),
         codeMode,

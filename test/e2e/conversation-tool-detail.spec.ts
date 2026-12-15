@@ -1193,7 +1193,7 @@ for (const [width, theme, locale] of [
       .locator('.conversation-command-detail')
       .filter({ has: page.locator('.conversation-command-preview', { hasText: 'printf test' }) });
     await shell.locator('> summary').click();
-    await expect(shell.locator('.tool-detail-heading')).toHaveText('exec');
+    await expect(shell.locator('.tool-detail-heading')).toHaveText('run_command');
     await expect(shell.locator('.tool-source-text')).toHaveText(
       locale === 'en-US' ? 'Command: printf test' : '命令: printf test'
     );
@@ -1207,7 +1207,7 @@ for (const [width, theme, locale] of [
       })
     });
     await code.locator('> summary').click();
-    await expect(code.locator('.tool-detail-heading')).toHaveText('code_exec');
+    await expect(code.locator('.tool-detail-heading')).toHaveText('run_code');
     await expect(code.locator('.tool-source-text')).toContainText(
       locale === 'en-US' ? 'Code: const result' : '代码: const result'
     );
@@ -1283,12 +1283,12 @@ for (const width of [1280, 390]) {
     if ((await process.getAttribute('aria-expanded')) === 'false') await process.click();
     await page.locator('.command-group > details > summary').click();
     const source = `pnpm test --filter fixture ${'long-argument-'.repeat(24)}`;
-    const code = `await tools.exec({ command: "${source}" });\nawait tools.agent_wait({ agentId: "peer" });`;
+    const code = `await tools.run_command({ command: "${source}" });\nawait tools.agent_wait({ agentId: "peer" });`;
     for (const [targetId, toolName, title] of [
-      ['p_known', 'exec_wait', `wait ${source}`],
-      ['c_known', 'code_exec_wait', `wait ${code}`],
-      ['p_unknown', 'exec_wait', 'wait p_unknown'],
-      ['c_unknown', 'code_exec_wait', 'wait c_unknown']
+      ['p_known', 'run_command_wait', `wait ${source}`],
+      ['c_known', 'run_code_wait', `wait ${code}`],
+      ['p_unknown', 'run_command_wait', 'wait p_unknown'],
+      ['c_unknown', 'run_code_wait', 'wait c_unknown']
     ] as const) {
       const row = page.locator('.conversation-command-detail').filter({
         has: page.locator('.conversation-command-preview', { hasText: title })
@@ -1768,7 +1768,7 @@ for (const width of [1280, 390]) {
       );
       const exec = page.getByTestId('exec');
       await exec.locator('summary').click();
-      await expect(exec.locator('.tool-detail-heading')).toHaveText('exec');
+      await expect(exec.locator('.tool-detail-heading')).toHaveText('run_command');
       await expect(exec.locator('.tool-source-text')).toHaveText('Command: printf test');
       await expect(exec.locator('.execution-detail')).toContainText('Working directory: /fixture');
       const cwd = exec.locator('.tool-cwd-value');
@@ -1815,7 +1815,7 @@ for (const width of [1280, 390]) {
       await page.getByTestId('wait').locator('summary').click();
       await expect(page.getByTestId('wait')).toContainText('Wait failed');
       await expect(page.getByTestId('wait').locator('.tool-detail-heading')).toHaveText(
-        'exec_wait · Poll'
+        'run_command_wait · Poll'
       );
       await expect(page.getByTestId('wait').locator('.tool-source-text')).toHaveText(
         'Command: pnpm test --filter fixture'
@@ -1873,7 +1873,7 @@ for (const width of [1280, 390]) {
         await expect(detail.locator('.execution-output')).toHaveCount(2);
         await expect(detail.locator('strong, dl, dt, dd')).toHaveCount(0);
         await expect(detail.locator('.tool-source-text')).toContainText(
-          'Code: observe.result(await tools.exec('
+          'Code: observe.result(await tools.run_command('
         );
         await expect(detail.locator('.execution-output > .tool-detail-meta')).toHaveText([
           'Output:',

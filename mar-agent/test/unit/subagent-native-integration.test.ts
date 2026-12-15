@@ -18,7 +18,7 @@ it('restores native verification and read evidence from real child tool events w
     index === 1
       ? call('read', { reads: [{ path: 'input.txt' }] })
       : index === 2
-        ? call('exec', { command: 'printf verified' })
+        ? call('run_command', { command: 'printf verified' })
         : answer()
   );
   const client = setup.clients[0]!;

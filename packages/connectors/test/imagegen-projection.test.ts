@@ -101,7 +101,7 @@ describe('OPENAI_API image generation', () => {
             async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
               system = request.system;
               catalog = skillCatalog(request);
-              codeCatalog = request.tools.find((t) => t.name === 'code_exec')?.description ?? '';
+              codeCatalog = request.tools.find((t) => t.name === 'run_code')?.description ?? '';
               toolNames = request.tools.map((t) => t.name);
               yield { type: 'text.completed', itemId: 'answer', text: 'Ready' };
               yield { type: 'completed', reason: 'completed' };

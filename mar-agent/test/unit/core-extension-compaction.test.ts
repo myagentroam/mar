@@ -457,7 +457,7 @@ describe('Core compact generation extension', () => {
             if (launch) {
               launch = false;
               const result = await context.tools.invoke({
-                name: 'code_exec',
+                name: 'run_code',
                 arguments: {
                   code: '// @options: {"yieldMs":0}\nobserve.result(await tools.compact_gate({}));'
                 }
@@ -467,7 +467,7 @@ describe('Core compact generation extension', () => {
             } else if (joinCell) {
               joinCell = false;
               const result = await context.tools.invoke({
-                name: 'code_exec_wait',
+                name: 'run_code_wait',
                 arguments: { cellId, yieldMs: 1000 }
               });
               expect(result.data).toMatchObject({ status: 'completed' });

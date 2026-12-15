@@ -128,10 +128,10 @@ const server = createServer(async (request, response) => {
     // The script keeps running; the assertion below checks that overlap.
     if (step === 2) {
       assert(
-        body.tools?.some((tool) => tool.name === 'exec'),
-        `missing exec: ${JSON.stringify(body.tools?.map((tool) => tool.name))}`
+        body.tools?.some((tool) => tool.name === 'run_command'),
+        `missing run_command: ${JSON.stringify(body.tools?.map((tool) => tool.name))}`
       );
-      return reply(response, 'exec', { command: 'echo 33896' });
+      return reply(response, 'run_command', { command: 'echo 33896' });
     }
     if (step === 3) {
       assert(

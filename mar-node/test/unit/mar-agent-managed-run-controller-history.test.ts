@@ -410,7 +410,7 @@ describe('MAR Agent managed run projection', () => {
           sequence: 4,
           eventId: 'command',
           type: 'tool.started',
-          toolName: 'exec',
+          toolName: 'run_command',
           callId: 'command',
           input: { command: 'pwd' }
         }
@@ -874,7 +874,7 @@ describe('MAR Agent managed run projection', () => {
       {
         ...base,
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'truncated-command',
         input: { command: 'pnpm test' }
       },
@@ -883,7 +883,7 @@ describe('MAR Agent managed run projection', () => {
         eventId: 'completed',
         sequence: 2,
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'truncated-command',
         summary: truncatedSummary,
         truncated: false,

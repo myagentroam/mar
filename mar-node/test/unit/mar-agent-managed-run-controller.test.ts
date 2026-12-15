@@ -1720,19 +1720,19 @@ describe('MAR Agent managed run projection', () => {
     }
   );
 
-  it('keeps exec and exec_wait calls independent with their own process snapshots', () => {
+  it('keeps run_command and run_command_wait calls independent with their own process snapshots', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const started = normalizer.normalize({
       ...base,
       type: 'tool.started',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'start-call',
       input: { command: 'pnpm test', cwd: '/workspace' }
     });
     const running = normalizer.normalize({
       ...base,
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'start-call',
       summary: 'running',
       truncated: false,
@@ -1751,14 +1751,14 @@ describe('MAR Agent managed run projection', () => {
     const pollStarted = normalizer.normalize({
       ...base,
       type: 'tool.started',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'poll-call',
       input: { action: 'poll', processId: 'process-1' }
     });
     const completed = normalizer.normalize({
       ...base,
       type: 'tool.completed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'poll-call',
       summary: 'done',
       truncated: false,
@@ -1803,7 +1803,7 @@ describe('MAR Agent managed run projection', () => {
             kind: 'EXECUTION',
             execution: expect.objectContaining({
               kind: 'CONTROL',
-              toolName: 'exec_wait',
+              toolName: 'run_command_wait',
               action: 'poll',
               targetId: 'process-1'
             })
@@ -1829,7 +1829,7 @@ describe('MAR Agent managed run projection', () => {
           kind: 'EXECUTION',
           execution: {
             kind: 'CONTROL',
-            toolName: 'exec_wait',
+            toolName: 'run_command_wait',
             action: 'poll',
             targetId: 'process-1',
             source: { kind: 'SHELL', text: 'pnpm test', cwd: '/workspace' }
@@ -1840,14 +1840,14 @@ describe('MAR Agent managed run projection', () => {
     const replayStarted = normalizer.normalize({
       ...base,
       type: 'tool.started',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'replay-call',
       input: { action: 'poll', processId: 'process-1' }
     });
     const [replayed] = normalizer.normalize({
       ...base,
       type: 'tool.completed',
-      toolName: 'exec_wait',
+      toolName: 'run_command_wait',
       callId: 'replay-call',
       summary: 'cached',
       truncated: false,
@@ -2208,7 +2208,7 @@ describe('MAR Agent managed run projection', () => {
     const started: AgentEvent = {
       ...base,
       type: 'tool.started',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'command-call',
       input: { action: 'start', command: 'pwd' }
     };
@@ -2228,7 +2228,7 @@ describe('MAR Agent managed run projection', () => {
       eventId: 'completed',
       sequence: 2,
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'command-call',
       summary: JSON.stringify(result),
       truncated: false,

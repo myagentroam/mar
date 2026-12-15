@@ -71,7 +71,7 @@ export function buildToolGroups(
       )
         continue;
       if (record.sequence <= current.call.record.sequence) {
-        if (type !== 'tool.completed' || toolName !== 'exec' || !current.result) continue;
+        if (type !== 'tool.completed' || toolName !== 'run_command' || !current.result) continue;
         if (findEarlyExecCompletion(records, current.call.record, current.result.record) !== record)
           continue;
       }
@@ -84,7 +84,7 @@ export function buildToolGroups(
     const record = sources[index]!;
     for (const entry of message.calls ?? []) {
       if (
-        !['apply_patch', 'exec', 'exec_wait'].includes(entry.toolName) ||
+        !['apply_patch', 'run_command', 'run_command_wait'].includes(entry.toolName) ||
         (entry.status === 'completed' &&
           message.observations.some(
             (value) => value.type === 'tool_result' && value.source.callId === entry.callId

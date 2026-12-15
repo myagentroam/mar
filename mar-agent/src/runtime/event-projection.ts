@@ -29,7 +29,8 @@ export function eventForPersistence(event: AgentEvent): AgentEvent | undefined {
     event.type === 'message.performance'
   )
     return undefined;
-  if (event.type !== 'tool.completed' || event.toolName !== 'exec' || !event.data) return event;
+  if (event.type !== 'tool.completed' || event.toolName !== 'run_command' || !event.data)
+    return event;
   const metadata = Object.fromEntries(
     Object.entries(event.data as ExecResult).filter(([key]) => key !== 'stdout' && key !== 'stderr')
   ) as Omit<ExecResult, 'stdout' | 'stderr'>;

@@ -355,21 +355,21 @@ describe('context GC checkpoint store', () => {
       });
       await append('model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         content: '',
         arguments: { code: 'cell source '.repeat(10000) }
       });
       await append('tool.started', {
         type: 'tool.started',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec',
         parentCallId: 'cell',
         input
       });
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec',
         parentCallId: 'cell',
         truncated: false,
@@ -377,7 +377,7 @@ describe('context GC checkpoint store', () => {
       });
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         truncated: false,
         data: { cellId: 'cell', status: 'completed' }
@@ -387,12 +387,18 @@ describe('context GC checkpoint store', () => {
       ];
       await append('model.context', {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         content: renderObservations(observations),
         observations,
         calls: [
-          { callId: 'exec', toolName: 'exec', input, status: 'completed', result: { content: '' } }
+          {
+            callId: 'exec',
+            toolName: 'run_command',
+            input,
+            status: 'completed',
+            result: { content: '' }
+          }
         ]
       });
       for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++)
@@ -658,7 +664,7 @@ describe('context GC checkpoint store', () => {
         });
         await append('model.context', {
           role: 'tool_call',
-          name: 'code_exec',
+          name: 'run_code',
           callId: 'cell',
           arguments: { code: 'task '.repeat(4000) },
           content: ''
@@ -680,7 +686,7 @@ describe('context GC checkpoint store', () => {
         });
         await append('tool.completed', {
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'cell',
           truncated: false,
           data: { cellId: 'cell', status: 'completed' }
@@ -700,7 +706,7 @@ describe('context GC checkpoint store', () => {
         ];
         await append('model.context', {
           role: 'tool',
-          name: 'code_exec',
+          name: 'run_code',
           callId: 'cell',
           observations,
           content: renderObservations(observations),
@@ -802,7 +808,7 @@ describe('context GC checkpoint store', () => {
                 supersededByRevision: 3
               })
             }),
-            expect.objectContaining({ kind: 'TOOL_CALL_INPUT', toolName: 'code_exec' }),
+            expect.objectContaining({ kind: 'TOOL_CALL_INPUT', toolName: 'run_code' }),
             expect.objectContaining({ kind: 'TOOL_OUTPUT', toolName: readName })
           ])
         );
@@ -856,7 +862,7 @@ describe('context GC checkpoint store', () => {
       });
       await append('model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         arguments: { code: 'observe tools' },
         content: ''
@@ -893,10 +899,10 @@ describe('context GC checkpoint store', () => {
         stdoutDroppedBytes: 0,
         stderrDroppedBytes: 0
       };
-      await nested('exec', 'exec', { command: 'verify' }, execData);
+      await nested('run_command', 'exec', { command: 'verify' }, execData);
       await append('tool.completed', {
         type: 'tool.completed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         truncated: false,
         data: { cellId: 'cell', status: 'completed' }
@@ -920,13 +926,13 @@ describe('context GC checkpoint store', () => {
           type: 'tool_result',
           id: 'exec-result',
           outcome: 'completed',
-          source: { callId: 'exec', toolName: 'exec', input: { command: 'verify' } },
+          source: { callId: 'exec', toolName: 'run_command', input: { command: 'verify' } },
           result: { content: formatExecResult(execData as ExecResult).content }
         }
       ];
       await append('model.context', {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         observations,
         content: renderObservations(observations)
@@ -1013,7 +1019,7 @@ describe('context GC checkpoint store', () => {
       });
       await append('model.context', {
         role: 'tool_call',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         arguments: { code: 'observe.result(await tools.read({reads:[{path:"src/a.ts"}]}));' },
         content: ''
@@ -1054,7 +1060,7 @@ describe('context GC checkpoint store', () => {
       });
       await append('tool.failed', {
         type: 'tool.failed',
-        toolName: 'code_exec',
+        toolName: 'run_code',
         callId: 'cell',
         error: { code: 'TEST_FAILURE' }
       });
@@ -1088,7 +1094,7 @@ describe('context GC checkpoint store', () => {
       ];
       await append('model.context', {
         role: 'tool',
-        name: 'code_exec',
+        name: 'run_code',
         callId: 'cell',
         observations,
         content: renderObservations(observations),
@@ -1225,7 +1231,7 @@ describe('context GC checkpoint store', () => {
         const callId = `code-${status}`;
         await append('model.context', {
           role: 'tool_call',
-          name: 'code_exec',
+          name: 'run_code',
           callId,
           arguments: 'observe.text(value)',
           content: ''
@@ -1233,7 +1239,7 @@ describe('context GC checkpoint store', () => {
         const type = status === 'failed' ? 'tool.failed' : 'tool.completed';
         await append(type, {
           type,
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId,
           truncated: false,
           data: { cellId: `cell-${status}`, status }
@@ -1246,7 +1252,7 @@ describe('context GC checkpoint store', () => {
         };
         await append('model.context', {
           role: 'tool',
-          name: 'code_exec',
+          name: 'run_code',
           callId,
           content: renderObservations([observation]),
           observations: [observation]

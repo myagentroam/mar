@@ -71,7 +71,7 @@ async function fixture() {
           if (last?.role === 'user' && last.content.startsWith('Load background version ')) {
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: last.content,
               arguments: last.content.endsWith(' guide')
                 ? toolSource.replace('tools.skill_load', 'tools.guide')
@@ -82,7 +82,7 @@ async function fixture() {
             await respond?.(request);
             yield {
               type: 'client_tool.call',
-              name: 'code_exec',
+              name: 'run_code',
               callId: 'advance',
               arguments: 'observe.text(1)'
             };

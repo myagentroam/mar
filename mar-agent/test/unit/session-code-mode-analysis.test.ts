@@ -50,23 +50,23 @@ describe('Code Mode session diagnostics', () => {
     const code =
       "const cmd=<<'A'\necho PRIVATE\nA\n;await tools.apply_patch(<<'B'\n*** Begin Patch\n*** End Patch\nB\n)";
     const report = await analyze([
-      ['model.context', { role: 'tool_call', name: 'code_exec', callId: 'a', arguments: code }],
-      started('code_exec', 'a', 'truncated'),
-      started('exec', 'sh', { command: 'echo PRIVATE\necho ok' }, 'a'),
+      ['model.context', { role: 'tool_call', name: 'run_code', callId: 'a', arguments: code }],
+      started('run_code', 'a', 'truncated'),
+      started('run_command', 'sh', { command: 'echo PRIVATE\necho ok' }, 'a'),
       started('apply_patch', 'p', {}, 'a'),
-      started('code_exec', 'b', { code: "const s=`cat <<'TAG'\nPRIVATE\nTAG`; 1 << 2" }),
-      started('exec', 'sh2', { command: 'cat <<EOF\nPRIVATE\nEOF' }, 'b'),
-      started('code_exec', 'c', "const s=<<'PRIVATE'\nunfinished"),
-      started('code_exec', 'd', "const s=<<'T'\nabc\nT\n`"),
-      started('code_exec', 'e', 'const bad=<<TAG\nabc\nTAG'),
-      started('code_exec', 'f', 'await tools.apply_patch(p)'),
-      started('code_exec', 'h', { command: 'observe.text(2)', permission: { action: 'allow' } }),
-      started('code_exec', 'ambiguous', { code: 'observe.text(1)', command: 'observe.text(2)' }),
-      started('code_exec', 'g', { command: 'observe.text(1)' }),
+      started('run_code', 'b', { code: "const s=`cat <<'TAG'\nPRIVATE\nTAG`; 1 << 2" }),
+      started('run_command', 'sh2', { command: 'cat <<EOF\nPRIVATE\nEOF' }, 'b'),
+      started('run_code', 'c', "const s=<<'PRIVATE'\nunfinished"),
+      started('run_code', 'd', "const s=<<'T'\nabc\nT\n`"),
+      started('run_code', 'e', 'const bad=<<TAG\nabc\nTAG'),
+      started('run_code', 'f', 'await tools.apply_patch(p)'),
+      started('run_code', 'h', { code: 'observe.text(2)', permission: { action: 'allow' } }),
+      started('run_code', 'ambiguous', { code: 'observe.text(1)', command: 'observe.text(2)' }),
+      started('run_code', 'g', { command: 'observe.text(1)' }),
       started('apply_patch', 'p2', {}, 'f')
     ]);
     expect(report.codeMode.heredoc).toMatchObject({
-      sourceCellCount: 8,
+      sourceCellCount: 7,
       cellCount: 1,
       blockCount: 2,
       parseFailureCount: 2,
@@ -78,17 +78,17 @@ describe('Code Mode session diagnostics', () => {
   });
   it('prefers model source even after a shortened start and skips oversized input', async () => {
     const report = await analyze([
-      started('code_exec', 'a', "const x=<<'T'\nPRIVATE"),
+      started('run_code', 'a', "const x=<<'T'\nPRIVATE"),
       [
         'model.context',
         {
           role: 'tool_call',
-          name: 'code_exec',
+          name: 'run_code',
           callId: 'a',
           arguments: "const x=<<'T'\nPRIVATE\nT"
         }
       ],
-      started('code_exec', 'b', "const x=<<'T'\n" + 'a'.repeat(1_048_576))
+      started('run_code', 'b', "const x=<<'T'\n" + 'a'.repeat(1_048_576))
     ]);
     expect(report.codeMode.heredoc).toMatchObject({
       sourceCellCount: 1,
@@ -103,20 +103,20 @@ describe('Code Mode session diagnostics', () => {
       error: { code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT', message: 'PRIVATE' }
     };
     const events: Event[] = [
-      started('code_exec', 'a'),
-      done('code_exec', 'a', { cellId: 'c_a', status: 'running' }),
+      started('run_code', 'a'),
+      done('run_code', 'a', { cellId: 'c_a', status: 'running' }),
       cell('a', 'failed'),
-      started('code_exec_wait', 'w', { cellId: 'c_a' }),
-      done('code_exec_wait', 'w', { cellId: 'c_a', status: 'failed' }),
+      started('run_code_wait', 'w', { cellId: 'c_a' }),
+      done('run_code_wait', 'w', { cellId: 'c_a', status: 'failed' }),
       [
         'model.context',
-        { role: 'tool', name: 'code_exec_wait', callId: 'w', content: JSON.stringify(failure) }
+        { role: 'tool', name: 'run_code_wait', callId: 'w', content: JSON.stringify(failure) }
       ],
-      done('code_exec_wait', 'w2', { ...failure, cached: true }),
-      started('code_exec', 'b'),
-      ['tool.failed', { toolName: 'code_exec', callId: 'b', code: 'MAR_AGENT_CANCELLED' }],
+      done('run_code_wait', 'w2', { ...failure, cached: true }),
+      started('run_code', 'b'),
+      ['tool.failed', { toolName: 'run_code', callId: 'b', code: 'MAR_AGENT_CANCELLED' }],
       cell('b', 'completed'),
-      started('code_exec', 'c'),
+      started('run_code', 'c'),
       cell('c', 'cancelled')
     ];
     const report = await analyze(events);
@@ -129,7 +129,7 @@ describe('Code Mode session diagnostics', () => {
           callId: 'a',
           sequence: 3,
           code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT',
-          reportedBy: 'code_exec_wait',
+          reportedBy: 'run_code_wait',
           reportCallId: 'w',
           reportSequence: 6
         }
@@ -146,27 +146,27 @@ describe('Code Mode session diagnostics', () => {
   });
   it('links an outer failure and a structured wait even without model error content', async () => {
     const report = await analyze([
-      started('code_exec', 'a'),
+      started('run_code', 'a'),
       cell('a', 'failed'),
-      ['tool.failed', { toolName: 'code_exec', callId: 'a', code: 'MAR_AGENT_CODE_FAILED' }],
-      started('code_exec', 'b'),
-      done('code_exec', 'b', { cellId: 'c_b', status: 'running' }),
+      ['tool.failed', { toolName: 'run_code', callId: 'a', code: 'MAR_AGENT_CODE_FAILED' }],
+      started('run_code', 'b'),
+      done('run_code', 'b', { cellId: 'c_b', status: 'running' }),
       cell('b', 'failed'),
-      done('code_exec_wait', 'w', { cellId: 'c_b', status: 'failed' })
+      done('run_code_wait', 'w', { cellId: 'c_b', status: 'failed' })
     ]);
     expect(report.failures.cellFailures).toEqual([
       {
         callId: 'a',
         sequence: 2,
         code: 'MAR_AGENT_CODE_FAILED',
-        reportedBy: 'code_exec',
+        reportedBy: 'run_code',
         reportCallId: 'a',
         reportSequence: 3
       },
       {
         callId: 'b',
         sequence: 6,
-        reportedBy: 'code_exec_wait',
+        reportedBy: 'run_code_wait',
         reportCallId: 'w',
         reportSequence: 7
       }
@@ -248,19 +248,22 @@ describe('Code Mode session diagnostics', () => {
   });
   it('pairs background process handles across cells without counting repeats or future waits', async () => {
     const events: Event[] = [
-      started('code_exec', 'a'),
-      ...['p', 'q', 'r'].map((id) => done('exec', id, { processId: id, status: 'running' })),
-      done('exec', 'sync', { processId: 'sync', status: 'completed' }),
-      started('exec_wait', 'w', { processId: 'p' }),
-      done('exec_wait', 'w', { processId: 'p', status: 'running' }),
-      done('exec_wait', 'w2', { processId: 'p', status: 'completed' }),
-      started('exec_wait', 'w3', { processId: 'q' }),
-      done('exec_wait', 'w3', { processId: 'q', status: 'completed' })
+      started('run_code', 'a'),
+      ...['p', 'q', 'r'].map((id) => done('run_command', id, { processId: id, status: 'running' })),
+      done('run_command', 'sync', { processId: 'sync', status: 'completed' }),
+      started('run_command_wait', 'w', { processId: 'p' }),
+      done('run_command_wait', 'w', { processId: 'p', status: 'running' }),
+      done('run_command_wait', 'w2', { processId: 'p', status: 'completed' }),
+      started('run_command_wait', 'w3', { processId: 'q' }),
+      done('run_command_wait', 'w3', { processId: 'q', status: 'completed' })
     ];
     const report = await analyze(events, {
       windowStart: new Date(0).toISOString(),
       windowEnd: new Date(9000).toISOString()
     });
+    expect(formatSessionAnalysis(report)).toContain(
+      'Background run_command: 3 returned running | 2 followed up'
+    );
     expect(report.codeMode.backgroundProcesses).toMatchObject({
       started: 3,
       waited: 2,

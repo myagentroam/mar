@@ -42,7 +42,7 @@ export function collectExecCandidates(
   let protectedTokens = 0;
   let retryAfterRollouts = Infinity;
   const execGroups = [...groups.values()]
-    .filter((group) => group.toolName === 'exec' || group.toolName === 'exec_wait')
+    .filter((group) => group.toolName === 'run_command' || group.toolName === 'run_command_wait')
     .sort(
       (left, right) =>
         (left.call?.record.sequence ?? Number.MAX_SAFE_INTEGER) -
@@ -99,7 +99,7 @@ export function collectExecCandidates(
       if (callTarget && !existingTargets.has(contextGcTargetKey(callTarget))) {
         const replacement: ContextGcReplacement = {
           kind: 'TOOL_CALL_INPUT',
-          toolName: invocation.group.toolName as 'exec' | 'exec_wait',
+          toolName: invocation.group.toolName as 'run_command' | 'run_command_wait',
           callId: invocation.group.callId,
           target: callTarget,
           replacementArguments: contextGcExecInputReplacement(

@@ -44,7 +44,7 @@ async function fixture(files: Record<string, string> = {}) {
   return host;
 }
 
-describe('Code Exec heredocs', () => {
+describe('Code Mode heredocs', () => {
   const command = [
     "python3 - <<'PY'",
     "print('Run `npm install` before ${action}.\\n')",
@@ -58,7 +58,7 @@ describe('Code Exec heredocs', () => {
   it('allows the declared text to be used without exec', async () => {
     const host = await fixture();
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: example![1] + '\nobserve.text(cmd);' },
+      { name: 'run_code', arguments: example![1] + '\nobserve.text(cmd);' },
       context()
     );
     expect(data(result).output).toBe(command);
@@ -70,10 +70,10 @@ describe('Code Exec heredocs', () => {
     const invoke = vi.fn(async () => ({ content: 'ok' }));
     ctx.codeMode = { tools: [execToolDefinition], invoke };
     expect(example).not.toBeNull();
-    await host.executeTool({ name: 'code_exec', arguments: example![0] }, ctx);
+    await host.executeTool({ name: 'run_code', arguments: example![0] }, ctx);
     expect(invoke).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: 'exec',
+        name: 'run_command',
         arguments: { command }
       }),
       expect.any(AbortSignal)
@@ -93,7 +93,7 @@ describe('Code Exec heredocs', () => {
       /^await tools[.]apply_patch[(]<<'HDOC_PATCH'[\s\S]*?^HDOC_PATCH\n[)];/mu
     );
     expect(patch).not.toBeNull();
-    await host.executeTool({ name: 'code_exec', arguments: patch![0] }, ctx);
+    await host.executeTool({ name: 'run_code', arguments: patch![0] }, ctx);
     expect(await readFile(join(roots[0]!, 'workspace', 'example.md'), 'utf8')).toContain(
       'Run `npm test` before ${action}.'
     );
@@ -114,10 +114,10 @@ describe('Code Exec heredocs', () => {
       'EMPTY',
       'observe.text([prefix + script, __proto__, "script" in globalThis, "hdoc" in globalThis, "raw" in globalThis]);'
     ].join('\r\n');
-    const first = await host.executeTool({ name: 'code_exec', arguments: { code } }, context());
+    const first = await host.executeTool({ name: 'run_code', arguments: { code } }, context());
     expect(data(first).status).toBe('running');
     const result = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId } },
       context()
     );
     expect(JSON.parse(data(result).output)).toEqual([pre + script, '', false, false, false]);
@@ -130,12 +130,12 @@ describe('Code Exec heredocs', () => {
     const end = '\nTEXT\nobserve.text(text.length);';
     const body = 'x'.repeat(limits.codeMaxInputBytes - start.length - end.length);
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: start + body + end },
+      { name: 'run_code', arguments: start + body + end },
       context()
     );
     expect(data(result).output).toBe(String(body.length + 1));
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: start + body + 'x' + end }, context())
+      host.executeTool({ name: 'run_code', arguments: start + body + 'x' + end }, context())
     ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
   });
 
@@ -152,7 +152,7 @@ describe('Code Exec heredocs', () => {
       'DONE',
       ';(()=>observe.text([hdoc, re.test(str), 3 << 2, "hdoc" in globalThis, x]))();'
     ].join('\n');
-    const result = await host.executeTool({ name: 'code_exec', arguments: code }, context());
+    const result = await host.executeTool({ name: 'run_code', arguments: code }, context());
     expect(JSON.parse(data(result).output)).toEqual([literal, true, 12, false, 'text\n']);
   });
 
@@ -174,7 +174,7 @@ describe('Code Exec heredocs', () => {
       'E',
       'return x; })()}`; observe.text(out+tail+x);'
     ].join('\n');
-    const result = await host.executeTool({ name: 'code_exec', arguments: code }, context());
+    const result = await host.executeTool({ name: 'run_code', arguments: code }, context());
     expect(data(result).output).toBe('outerzero\none\nend\nouter');
   });
 
@@ -196,11 +196,11 @@ describe('Code Exec heredocs', () => {
       '});',
       'observe.text(JSON.stringify(await state.get("fn")()));'
     ].join('\n');
-    const first = await host.executeTool({ name: 'code_exec', arguments: code }, ctx);
+    const first = await host.executeTool({ name: 'run_code', arguments: code }, ctx);
     expect(JSON.parse(data(first).output)).toBe(literal);
     const second = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments:
           "const local = <<'E'\nwrong\nE\nobserve.text(JSON.stringify(await state.get('fn')()));"
       },
@@ -219,7 +219,7 @@ describe('Code Exec heredocs', () => {
       '\\'.repeat(limits.codeStateMaxValueBytes / 2) +
       '\nX\nreturn x; });';
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: code }, ctx)
+      host.executeTool({ name: 'run_code', arguments: code }, ctx)
     ).rejects.toMatchObject({
       code: 'MAR_AGENT_TOOL_INPUT_INVALID',
       publicMessage: expect.stringContaining('State value is too large')
@@ -241,7 +241,7 @@ describe('Code Exec heredocs', () => {
       "const x = <<'HDOC_X'",
       'HDOC_X'
     ].join('\n');
-    const result = await host.executeTool({ name: 'code_exec', arguments: code }, context());
+    const result = await host.executeTool({ name: 'run_code', arguments: code }, context());
     expect(data(result).output).toBe('loop\n');
   });
 
@@ -259,7 +259,7 @@ describe('Code Exec heredocs', () => {
       "const c = <<'Z'",
       'Z;'
     ].join('\r\n');
-    const result = await host.executeTool({ name: 'code_exec', arguments: code }, context());
+    const result = await host.executeTool({ name: 'run_code', arguments: code }, context());
     expect(data(result).output).toContain('body\r\n');
     expect(data(result).output).toContain('U;\r\nliteral\r\n');
   });
@@ -287,7 +287,7 @@ describe('Code Exec heredocs', () => {
     const run = vi.fn(async () => ({ content: '' }));
     try {
       await expect(
-        cells.start('await tools.exec({});\n' + body, context(), run)
+        cells.start('await tools.run_command({});\n' + body, context(), run)
       ).rejects.toMatchObject({
         code,
         publicMessage: expect.stringMatching(
@@ -305,10 +305,10 @@ describe('Code Exec heredocs', () => {
     const host = await fixture();
     const code = ['// @options: ', '{}', example![1], 'observe.text(cmd);'].join('\r\n');
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: code }, context())
+      host.executeTool({ name: 'run_code', arguments: code }, context())
     ).rejects.toMatchObject({
       code: 'MAR_AGENT_TOOL_INPUT_INVALID',
-      publicMessage: 'Code Exec options must be valid JSON.'
+      publicMessage: 'Code Mode options must be valid JSON.'
     });
   });
 
@@ -321,13 +321,13 @@ describe('Code Exec heredocs', () => {
     const code = "const msg = <<'HDOC_TEXT'\nkept\nHDOC_TEXT\nobserve.text(msg);";
     const broken = '// @options: {"note":"' + separator + 'observe.text(42);//"}\n' + code;
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: broken }, context())
+      host.executeTool({ name: 'run_code', arguments: broken }, context())
     ).rejects.toMatchObject({
       code: 'MAR_AGENT_TOOL_INPUT_INVALID',
-      publicMessage: 'Code Exec options must be valid JSON.'
+      publicMessage: 'Code Mode options must be valid JSON.'
     });
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: '// @options: {}' + separator + code },
+      { name: 'run_code', arguments: '// @options: {}' + separator + code },
       context()
     );
     expect(data(result).output).toBe('kept\n');
@@ -346,7 +346,7 @@ describe('Code Exec heredocs', () => {
       const host = await fixture();
       const code = prefix + '\nconst broken = {offset: 1, 230};';
       await expect(
-        host.executeTool({ name: 'code_exec', arguments: code }, context())
+        host.executeTool({ name: 'run_code', arguments: code }, context())
       ).rejects.toMatchObject({
         code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
         publicMessage: expect.stringContaining(
@@ -370,7 +370,7 @@ describe('Code Exec heredocs', () => {
     const host = await fixture();
     const code = "// const x = <<'TAG'\nconst broken = {offset: 1, 230};\n" + tail;
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: code }, context())
+      host.executeTool({ name: 'run_code', arguments: code }, context())
     ).rejects.toMatchObject({
       publicMessage: expect.stringContaining('2 | const broken = {offset: 1, 230};'),
       result: expect.objectContaining({
@@ -381,14 +381,14 @@ describe('Code Exec heredocs', () => {
 
   it.each([
     "const data = <<'HDOC_TEXT'\nprivate\nHDOC_TEXT",
-    "await tools.exec({command: <<'T'  \r\nprivate\r\nT\r\n});",
+    "await tools.run_command({command: <<'T'  \r\nprivate\r\nT\r\n});",
     `observe.text(<<'T"T'\nprivate\nT"T\n);`,
     'observe.text(<<"TAG"\nprivate\nTAG\n);'
   ])('suppresses excerpts before an unparsed literal header %#', async (tail) => {
     const host = await fixture();
     const code = "// const x = <<'TAG'\nconst broken = {offset: 1, 230};\n" + tail;
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: code }, context())
+      host.executeTool({ name: 'run_code', arguments: code }, context())
     ).rejects.toMatchObject({
       code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
       publicMessage: 'Invalid JavaScript. Line 2, column 31. No tools were executed.'
@@ -410,11 +410,11 @@ describe('Code Exec heredocs', () => {
         "const cmd = <<'END'",
         'private',
         'END',
-        'await tools.exec({command: cmd});',
+        'await tools.run_command({command: cmd});',
         tail
       ].join('\n');
       await expect(
-        host.executeTool({ name: 'code_exec', arguments: code }, ctx)
+        host.executeTool({ name: 'run_code', arguments: code }, ctx)
       ).rejects.toMatchObject({
         code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
         publicMessage: `Invalid JavaScript: ${reason}. Line 5, column ${column}. No tools were executed.`
@@ -427,7 +427,7 @@ describe('Code Exec heredocs', () => {
     const host = await fixture();
     await expect(
       host.executeTool(
-        { name: 'code_exec', arguments: "const value = <<'TAG'\ntext\nTAG.ttim();" },
+        { name: 'run_code', arguments: "const value = <<'TAG'\ntext\nTAG.ttim();" },
         context()
       )
     ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
@@ -437,7 +437,7 @@ describe('Code Exec heredocs', () => {
     const run = vi.fn(async () => ({ content: '' }));
     await expect(
       new CodeCells().start(
-        "await tools.exec({});\nconst x = <<'TAG'\nprivate\nTAG ttim",
+        "await tools.run_command({});\nconst x = <<'TAG'\nprivate\nTAG ttim",
         context(),
         run
       )
@@ -453,7 +453,7 @@ describe('Code Exec heredocs', () => {
     const cells = new CodeCells();
     await expect(
       cells.start(
-        "await tools.exec({});\r\nconst x = <<'TAG'\r\nprivate\r\nTAG.trim(];",
+        "await tools.run_command({});\r\nconst x = <<'TAG'\r\nprivate\r\nTAG.trim(];",
         context(),
         run
       )
@@ -469,7 +469,7 @@ describe('Code Exec heredocs', () => {
     await expect(
       host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: "const x = <<'X'\nsecret\u2028\u2029\nX\nconst broken = {offset: 1, 230};"
         },
         context()
@@ -481,7 +481,7 @@ describe('Code Exec heredocs', () => {
   });
 });
 
-describe('Code Exec retained cells', () => {
+describe('Code Mode retained cells', () => {
   it('silently fills the last slot and evicts the least recently used key across cells', async () => {
     const host = await fixture();
     const ctx = context();
@@ -502,7 +502,7 @@ describe('Code Exec retained cells', () => {
       mode.stateRecency = [...order];
       return mode.state;
     };
-    const run = (code: string) => host.executeTool({ name: 'code_exec', arguments: code }, ctx);
+    const run = (code: string) => host.executeTool({ name: 'run_code', arguments: code }, ctx);
     const result = await run("state.set('last', 1);");
     const visible = ({ content, observations }: ToolExecutionResult) =>
       observationModelText({ content, observations: observations! });
@@ -510,7 +510,7 @@ describe('Code Exec retained cells', () => {
     expect(JSON.parse(visible(result)!)).not.toHaveProperty('warning');
     expect(result.observations).toEqual([]);
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
       ctx
     );
     expect(JSON.parse(visible(replay)!)).toMatchObject({ status: 'completed', cached: true });
@@ -542,14 +542,14 @@ describe('Code Exec retained cells', () => {
     };
     const start = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: `// @options: {"yieldMs":0}\nfor (let i = 0; i < 256; i++) state.set('k' + i, i);`
       },
       ctx
     );
     const cellId = data(start).cellId;
     const wait = (yieldMs: number) =>
-      host.executeTool({ name: 'code_exec_wait', arguments: { cellId, yieldMs } }, ctx);
+      host.executeTool({ name: 'run_code_wait', arguments: { cellId, yieldMs } }, ctx);
     await settling.promise;
     const pending = await wait(0).finally(() => finish.resolve());
     const failed = await wait(10000);
@@ -571,12 +571,12 @@ describe('Code Exec retained cells', () => {
     ctx.codeMode = { tools: [readToolDefinition], invoke: async () => read };
     const result = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: 'observe.result(await tools.read({reads: [{path: "sample.txt"}]}));'
       },
       ctx
     );
-    const event = structuredToolEventData('code_exec', result.eventData);
+    const event = structuredToolEventData('run_code', result.eventData);
     expect(event).toMatchObject({
       observations: [
         { source: { toolName: 'read', input: null }, result: { content: read.content } }
@@ -600,7 +600,7 @@ describe('Code Exec retained cells', () => {
     };
     const result = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: `
 observe.result(await tools.guide({name:'one'}));
 observe.result(await tools.other({name:'two'}));
@@ -608,7 +608,7 @@ observe.result(await tools.guide({name:'body'}));`
       },
       ctx
     );
-    const event = structuredToolEventData('code_exec', result.eventData);
+    const event = structuredToolEventData('run_code', result.eventData);
     expect(event).toMatchObject({
       observations: [
         { source: { toolName: 'guide', input: null }, result: { content: '{"success":true}' } }
@@ -629,7 +629,7 @@ observe.result(await tools.guide({name:'body'}));`
       };
       const started = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `${yieldFirst ? 'await cell.yield_control();\n' : ''}
 const results = await Promise.all(['one', 'two', 'not-observed'].map(name => tools.skill_load({ name })));
 observe.text('before');
@@ -640,7 +640,7 @@ observe.text('after');`
       );
       const poll = () =>
         host.executeTool(
-          { name: 'code_exec_wait', arguments: { cellId: data(started).cellId } },
+          { name: 'run_code_wait', arguments: { cellId: data(started).cellId } },
           ctx
         );
       expect(data(started).status).toBe(yieldFirst ? 'running' : 'completed');
@@ -657,13 +657,13 @@ observe.text('after');`
       expect(data(completed).status).toBe('completed');
       expect(completed.eventData).toMatchObject({ observations });
       const event = structuredToolEventData(
-        yieldFirst ? 'code_exec_wait' : 'code_exec',
+        yieldFirst ? 'run_code_wait' : 'run_code',
         completed.eventData
       );
       expect(event).toMatchObject({ observations });
       expect(JSON.stringify(event)).not.toContain('not public');
       const replay = await poll();
-      expect(structuredToolEventData('code_exec_wait', replay.eventData)).toMatchObject({
+      expect(structuredToolEventData('run_code_wait', replay.eventData)).toMatchObject({
         cached: true,
         observations
       });
@@ -730,7 +730,7 @@ observe.text('after');`
     const host = await fixture();
     const result = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: `observe.text('model head-' + 'x'.repeat(${limits.codeMaxOutputBytes + 32}) + '😀public tail'); observe.text('after budget');`
       },
       context()
@@ -743,16 +743,16 @@ observe.text('after');`
         { value: 'after budget' }
       ]
     };
-    expect(structuredToolEventData('code_exec', result.eventData)).toMatchObject(expected);
+    expect(structuredToolEventData('run_code', result.eventData)).toMatchObject(expected);
     expect(JSON.stringify(result.observations)).toContain('model head-');
     expect(JSON.stringify(result.observations)).not.toContain('public tail');
     expect(JSON.stringify(result.observations)).not.toContain('after budget');
     expect(result.data).not.toHaveProperty('outputHeadTruncated');
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
       { ...context(), executionId: 'later' }
     );
-    expect(structuredToolEventData('code_exec_wait', replay.eventData)).toMatchObject({
+    expect(structuredToolEventData('run_code_wait', replay.eventData)).toMatchObject({
       ...expected,
       cached: true
     });
@@ -779,13 +779,13 @@ observe.text('after');`
     };
     const result = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments:
-          'const r = await tools.exec({ command: "fixture" }); observe.text("eventData" in r); observe.result(r);'
+          'const r = await tools.run_command({ command: "fixture" }); observe.text("eventData" in r); observe.result(r);'
       },
       ctx
     );
-    expect(structuredToolEventData('code_exec', result.eventData)).toMatchObject({
+    expect(structuredToolEventData('run_code', result.eventData)).toMatchObject({
       truncated: true,
       outputHeadTruncated: true,
       observations: [
@@ -808,17 +808,20 @@ observe.text('after');`
       })
     };
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: 'observe.result(await tools.exec({ command: "fixture" }));' },
+      {
+        name: 'run_code',
+        arguments: 'observe.result(await tools.run_command({ command: "fixture" }));'
+      },
       ctx
     );
-    const event = structuredToolEventData('code_exec', result.eventData);
+    const event = structuredToolEventData('run_code', result.eventData);
     expect(event).toMatchObject({ truncated: true });
     expect(event).not.toHaveProperty('outputHeadTruncated');
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
       { ...context(), executionId: 'later' }
     );
-    const cached = structuredToolEventData('code_exec_wait', replay.eventData);
+    const cached = structuredToolEventData('run_code_wait', replay.eventData);
     expect(cached).toMatchObject({ truncated: true, cached: true });
     expect(cached).not.toHaveProperty('outputHeadTruncated');
   });
@@ -826,7 +829,7 @@ observe.text('after');`
     const host = await fixture();
     const source = `//${'x'.repeat(10_020)}\nthrow new Error('fixture failure');`;
     const failure = await host
-      .executeTool({ name: 'code_exec', arguments: source }, context())
+      .executeTool({ name: 'run_code', arguments: source }, context())
       .catch((error: unknown) => error);
     expect(failure).toMatchObject({
       code: 'MAR_AGENT_CODE_FAILED',
@@ -840,7 +843,7 @@ observe.text('after');`
     expect(result.data).not.toHaveProperty('executionSource');
     expect(result.content).not.toContain('executionSource');
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId, action: 'cancel' } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId, action: 'cancel' } },
       { ...context(), executionId: 'later' }
     );
     expect(replay.eventData).toMatchObject({
@@ -853,12 +856,12 @@ observe.text('after');`
     const host = await fixture();
     const ctx = context();
     const cell = await host.executeTool(
-      { name: 'code_exec', arguments: 'observe.text("retained cell");' },
+      { name: 'run_code', arguments: 'observe.text("retained cell");' },
       ctx
     );
     const process = await host.executeTool(
       {
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(globalThis.process.execPath)} -e "process.stdout.write('retained process')"`,
           yieldMs: 10000
@@ -872,40 +875,44 @@ observe.text('after');`
     expect(processId).toMatch(/^p_[0-9a-f]{12}$/u);
     for (const action of ['poll', 'cancel']) {
       await expect(
-        host.executeTool({ name: 'code_exec_wait', arguments: { cellId: processId, action } }, ctx)
+        host.executeTool({ name: 'run_code_wait', arguments: { cellId: processId, action } }, ctx)
       ).rejects.toMatchObject({
         code: 'MAR_AGENT_RESOURCE_HANDLE_TYPE_MISMATCH',
-        publicMessage: expect.stringContaining('exec_wait')
+        publicMessage: expect.stringContaining('run_command_wait')
       });
     }
     for (const action of ['poll', 'write', 'cancel']) {
       await expect(
         host.executeTool(
           {
-            name: 'exec_wait',
+            name: 'run_command_wait',
             arguments: { processId: cellId, action, ...(action === 'write' ? { data: 'no' } : {}) }
           },
           ctx
         )
       ).rejects.toMatchObject({
         code: 'MAR_AGENT_RESOURCE_HANDLE_TYPE_MISMATCH',
-        publicMessage: expect.stringContaining('code_exec_wait')
+        publicMessage: expect.stringContaining('run_code_wait')
       });
     }
     const later = { ...ctx, executionId: 'later' };
-    const replay = await host.executeTool({ name: 'code_exec_wait', arguments: { cellId } }, later);
+    const replay = await host.executeTool({ name: 'run_code_wait', arguments: { cellId } }, later);
     expect(replay.data).toMatchObject({ cellId, status: 'completed', cached: true });
     expect(replay.eventData).toMatchObject({
       executionSource: { kind: 'CODE', text: 'observe.text("retained cell");', truncated: false }
     });
     expect(replay.data).not.toHaveProperty('executionSource');
-    expect(structuredToolEventData('code_exec_wait', replay.eventData)).toMatchObject({
+    expect(structuredToolEventData('run_code_wait', replay.eventData)).toMatchObject({
       executionSource: { kind: 'CODE', text: 'observe.text("retained cell");' }
     });
     expect(replay.observations).toEqual(cell.observations);
     expect(
-      (await host.executeTool({ name: 'exec_wait', arguments: { processId, yieldMs: 0 } }, later))
-        .data
+      (
+        await host.executeTool(
+          { name: 'run_command_wait', arguments: { processId, yieldMs: 0 } },
+          later
+        )
+      ).data
     ).toMatchObject({ processId, stdout: 'retained process', cached: true });
   });
 
@@ -918,11 +925,11 @@ observe.text('after');`
       command: `${JSON.stringify(process.execPath)} -e "process.stdout.write('example')"`,
       yieldMs: 10000
     };
-    const direct = await host.executeTool({ name: 'exec', arguments: args }, input);
+    const direct = await host.executeTool({ name: 'run_command', arguments: args }, input);
     const observed = await host.executeTool(
       {
-        name: 'code_exec',
-        arguments: `const result = await tools.exec(${JSON.stringify(args)});
+        name: 'run_code',
+        arguments: `const result = await tools.run_command(${JSON.stringify(args)});
           if (result.data.stdoutBytes !== 7 || result.data.stderrBytes !== 0 || result.data.truncated !== false)
             throw new Error("Programmatic exec data changed");
           observe.result(result);`
@@ -950,13 +957,13 @@ observe.text('after');`
     expect(observed.content).not.toContain('stdoutBytes');
     expect(observed.content).not.toContain('stderrBytes');
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(observed).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(observed).cellId } },
       input
     );
     expect(replay.observations).toEqual(observed.observations);
     expect(replay.data).toMatchObject({ cached: true });
     const terminal = await host.executeTool(
-      { name: 'exec_wait', arguments: { processId: _directId, yieldMs: 0 } },
+      { name: 'run_command_wait', arguments: { processId: _directId, yieldMs: 0 } },
       input
     );
     expect(JSON.parse(terminal.content)).toEqual({
@@ -971,7 +978,7 @@ observe.text('after');`
     const ctx = context();
     const processResult = await host.executeTool(
       {
-        name: 'exec',
+        name: 'run_command',
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "process.stdin.resume();process.stdin.once('data',()=>{process.stdout.write('finished');process.exit(0)});"`,
           timeoutMs: 500_000,
@@ -997,8 +1004,8 @@ observe.text('after');`
     try {
       const initial = host.executeTool(
         {
-          name: 'code_exec',
-          arguments: `observe.result(await tools.exec_wait({processId:${JSON.stringify(processId)},yieldMs:300000}));`
+          name: 'run_code',
+          arguments: `observe.result(await tools.run_command_wait({processId:${JSON.stringify(processId)},yieldMs:300000}));`
         },
         ctx
       );
@@ -1013,11 +1020,11 @@ observe.text('after');`
       if (!('result' in started)) throw new Error('Cell did not remain running.');
       const cellId = data(started.result).cellId;
       await host.executeTool(
-        { name: 'exec_wait', arguments: { processId, action: 'write', data: 'finish\n' } },
+        { name: 'run_command_wait', arguments: { processId, action: 'write', data: 'finish\n' } },
         ctx
       );
       const final = await host.executeTool(
-        { name: 'code_exec_wait', arguments: { cellId, yieldMs: 300000 } },
+        { name: 'run_code_wait', arguments: { cellId, yieldMs: 300000 } },
         ctx
       );
       expect(final).toMatchObject({ data: { status: 'completed' } });
@@ -1025,13 +1032,13 @@ observe.text('after');`
         expect.objectContaining({
           type: 'tool_result',
           source: expect.objectContaining({
-            toolName: 'exec_wait',
+            toolName: 'run_command_wait',
             input: { processId, yieldMs: 300000 }
           })
         })
       );
       const observation = final.observations?.find(
-        (value) => value.type === 'tool_result' && value.source.toolName === 'exec_wait'
+        (value) => value.type === 'tool_result' && value.source.toolName === 'run_command_wait'
       );
       if (observation?.type !== 'tool_result') throw new Error('Process wait was not observed.');
       expect(JSON.parse(observation.result.content)).toMatchObject({
@@ -1039,7 +1046,7 @@ observe.text('after');`
         stdout: 'finished'
       });
       const terminal = await host.executeTool(
-        { name: 'exec_wait', arguments: { processId, yieldMs: 10000 } },
+        { name: 'run_command_wait', arguments: { processId, yieldMs: 10000 } },
         ctx
       );
       expect(terminal).toMatchObject({ data: { status: 'completed', exitCode: 0 } });
@@ -1067,7 +1074,7 @@ observe.text('after');`
       }
     };
     try {
-      await host.executeTool({ name: 'code_exec', arguments: 'await tools.read_value({});' }, ctx);
+      await host.executeTool({ name: 'run_code', arguments: 'await tools.read_value({});' }, ctx);
       throw new Error('Expected a bridge limit failure.');
     } catch (error) {
       expect(error).toMatchObject({
@@ -1104,7 +1111,7 @@ observe.text('after');`
         cached: true,
         error: { code: 'MAR_AGENT_CODE_FAILED', message }
       });
-      expect(structuredToolEventData('code_exec_wait', replay.data)).toMatchObject({
+      expect(structuredToolEventData('run_code_wait', replay.data)).toMatchObject({
         status: 'failed',
         error: { code: 'MAR_AGENT_CODE_FAILED', message }
       });
@@ -1128,7 +1135,7 @@ observe.text('after');`
     try {
       const started = await host.executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments:
             'observe.text("started"); await cell.yield_control(); await tools.apply_patch("fixture"); observe.text("finished");'
         },
@@ -1139,7 +1146,7 @@ observe.text('after');`
       const later = { ...input, executionId: 'later' };
       for (const action of [{}, { action: null }, { action: 'poll' }]) {
         const result = await host.executeTool(
-          { name: 'code_exec_wait', arguments: { cellId, yieldMs: 0, ...action } },
+          { name: 'run_code_wait', arguments: { cellId, yieldMs: 0, ...action } },
           later
         );
         expect(result.data).toMatchObject({ cellId, status: 'running', waitOutcome: 'snapshot' });
@@ -1150,7 +1157,7 @@ observe.text('after');`
       }
       release.resolve();
       const completed = await host.executeTool(
-        { name: 'code_exec_wait', arguments: { cellId, action: null } },
+        { name: 'run_code_wait', arguments: { cellId, action: null } },
         later
       );
       expect(completed.data).toMatchObject({
@@ -1162,7 +1169,7 @@ observe.text('after');`
       });
       for (const action of [{}, { action: null }, { action: 'poll' }]) {
         const replay = await host.executeTool(
-          { name: 'code_exec_wait', arguments: { cellId, ...action } },
+          { name: 'run_code_wait', arguments: { cellId, ...action } },
           later
         );
         expect(replay.data).toMatchObject({ cellId, status: 'completed', cached: true });
@@ -1290,7 +1297,7 @@ observe.text('after');`
     input.codeMode!.invoke = (call, signal) => host.executeTool(call, { ...input, signal });
     input.codeMode!.commitState = commitState;
     const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write('x'.repeat(1200000));process.stderr.write('y'.repeat(1200000));process.exitCode=7"`;
-    const source = `const result = await tools.exec(${JSON.stringify({ command, yieldMs: 10000 })});
+    const source = `const result = await tools.run_command(${JSON.stringify({ command, yieldMs: 10000 })});
       if (result.content !== undefined || result.data.exitCode !== 7 || !result.data.truncated ||
           result.data.stdout.length !== 1000000 || result.data.stderr.length !== 1000000 ||
           result.data.stdoutBytes !== 1200000 || result.data.stdoutDroppedBytes !== 200000)
@@ -1298,7 +1305,7 @@ observe.text('after');`
       observe.text(result);
       await tools.apply_patch("*** Begin Patch\\n*** Add File: after.txt\\n+completed\\n*** End Patch");
       state.set("done",true);`;
-    const result = await host.executeTool({ name: 'code_exec', arguments: source }, input);
+    const result = await host.executeTool({ name: 'run_code', arguments: source }, input);
     expect(result.truncated).toBe(true);
     expect(result.data).toMatchObject({
       status: 'completed',
@@ -1316,7 +1323,7 @@ observe.text('after');`
       'completed\n'
     );
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
       input
     );
     expect(replay.truncated).toBe(true);
@@ -1334,7 +1341,7 @@ observe.text('after');`
     input.codeMode!.commitState = commitState;
     const first = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments:
           'observe.text("x".repeat(1048570)); await cell.yield_control(); await cell.sleep(30); observe.text("😀".repeat(100)); state.set("uncommitted",true); throw new Error("later failure");'
       },
@@ -1345,7 +1352,7 @@ observe.text('after');`
       .poll(async () => (await host.listSessionResources('session')).codeCells?.[0]?.status)
       .toBe('failed');
     const last = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId } },
       input
     );
     expect(last.truncated).toBe(true);
@@ -1359,7 +1366,7 @@ observe.text('after');`
     expect(data(last).output).not.toContain('\ufffd');
     expect(commitState).toHaveBeenCalledOnce();
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId, maxOutputTokens: 1 } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId, maxOutputTokens: 1 } },
       input
     );
     expect(replay.truncated).toBe(true);
@@ -1371,7 +1378,7 @@ observe.text('after');`
     const input = context();
     const first = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments:
           'observe.text("x".repeat(2000000)); await cell.yield_control(); await cell.sleep(30);'
       },
@@ -1382,13 +1389,13 @@ observe.text('after');`
       .poll(async () => (await host.listSessionResources('session')).codeCells?.[0]?.status)
       .toBe('completed');
     const terminal = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId } },
       input
     );
     expect(terminal.truncated).toBe(true);
     expect(terminal.data).toMatchObject({ status: 'completed', truncated: true, output: '' });
     const cached = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId } },
       input
     );
     expect(cached.truncated).toBe(true);
@@ -1405,7 +1412,7 @@ observe.text('after');`
     const failure = await host
       .executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `state.set("uncommitted", true); observe.text("x".repeat(${limits.codeMaxOutputTokens * 8})); observe.image(${JSON.stringify(image)}); throw new Error("later failure");`
         },
         input
@@ -1422,7 +1429,7 @@ observe.text('after');`
     expect(result.content).toContain('tokens of tool output omitted');
     expect(commitState).toHaveBeenCalledOnce();
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
       input
     );
     expect(data(replay)).toMatchObject({
@@ -1454,7 +1461,7 @@ observe.text('after');`
     const failure = await host
       .executeTool(
         {
-          name: 'code_exec',
+          name: 'run_code',
           arguments: `
           observe.result(await tools.read_value({}));
           const items = [];
@@ -1484,7 +1491,7 @@ observe.text('after');`
     expect(commitState).toHaveBeenCalledOnce();
     const result = (failure as { result: ToolExecutionResult }).result;
     const replay = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
       input
     );
     expect(data(replay)).toMatchObject({ status: 'failed', cached: true });
@@ -1496,7 +1503,7 @@ observe.text('after');`
     const host = await fixture();
     const first = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments:
           'observe.text("first"); cell.yield_control(); await cell.sleep(30); observe.text("background");'
       },
@@ -1508,13 +1515,13 @@ observe.text('after');`
       .poll(async () => (await host.listSessionResources('session')).codeCells?.[0]?.status)
       .toBe('completed');
     const next = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId } },
       { ...context(), executionId: 'second' }
     );
     expect(data(next)).toMatchObject({ status: 'completed', output: 'background', cached: false });
     expect(next.content).not.toContain('first');
     const cached = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(first).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(first).cellId } },
       context()
     );
     expect(data(cached)).toMatchObject({ status: 'completed', output: 'background', cached: true });
@@ -1524,20 +1531,20 @@ observe.text('after');`
     const host = await fixture();
     const started = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: '// @options: {"yieldMs":0}\nawait cell.sleep(200); observe.text("retained");'
       },
       context()
     );
     const controller = new AbortController();
     const waiting = host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(started).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(started).cellId } },
       context(controller.signal)
     );
     controller.abort(new Error('cancel wait'));
     await expect(waiting).rejects.toThrow('cancel wait');
     const result = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(started).cellId } },
+      { name: 'run_code_wait', arguments: { cellId: data(started).cellId } },
       context()
     );
     expect(data(result)).toMatchObject({ status: 'completed', output: 'retained' });
@@ -1550,14 +1557,14 @@ observe.text('after');`
     input.codeMode!.commitState = commitState;
     const started = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments:
           'state.set("never", true); observe.text("ready"); cell.yield_control(); await cell.sleep(30000);'
       },
       input
     );
     const result = await host.executeTool(
-      { name: 'code_exec_wait', arguments: { cellId: data(started).cellId, action: 'cancel' } },
+      { name: 'run_code_wait', arguments: { cellId: data(started).cellId, action: 'cancel' } },
       context()
     );
     expect(data(result).status).toBe('cancelled');
@@ -1566,7 +1573,7 @@ observe.text('after');`
     expect((await host.listSessionResources('session')).codeCells).toEqual([]);
     await expect(
       host.executeTool(
-        { name: 'code_exec_wait', arguments: { cellId: data(started).cellId } },
+        { name: 'run_code_wait', arguments: { cellId: data(started).cellId } },
         context()
       )
     ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_CELL_NOT_FOUND' });
@@ -1576,13 +1583,13 @@ observe.text('after');`
     const host = await fixture();
     const started = await host.executeTool(
       {
-        name: 'code_exec',
+        name: 'run_code',
         arguments: 'cell.yield_control(); await cell.sleep(20); throw new Error("after yield");'
       },
       context()
     );
     const wait = {
-      name: 'code_exec_wait',
+      name: 'run_code_wait',
       arguments: { cellId: data(started).cellId, action: 'poll' }
     };
     await expect(
@@ -1602,16 +1609,13 @@ observe.text('after');`
       { cellId: data(started).cellId, action: 'unknown' }
     ])
       await expect(
-        host.executeTool({ name: 'code_exec_wait', arguments: arguments_ }, context())
+        host.executeTool({ name: 'run_code_wait', arguments: arguments_ }, context())
       ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
     await expect(
-      host.executeTool({ name: 'code_exec', arguments: '// @options: invalid\n1;' }, context())
+      host.executeTool({ name: 'run_code', arguments: '// @options: invalid\n1;' }, context())
     ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
     await expect(
-      host.executeTool(
-        { name: 'code_exec', arguments: 'await tools.code_exec_wait({});' },
-        context()
-      )
+      host.executeTool({ name: 'run_code', arguments: 'await tools.run_code_wait({});' }, context())
     ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' });
   });
 

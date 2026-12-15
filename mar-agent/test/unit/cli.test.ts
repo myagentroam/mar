@@ -42,6 +42,19 @@ afterEach(async () =>
   ])
 );
 
+// Match declarations, not run_command_wait or examples in the run_code description.
+function declaresRunCommand(request: unknown): boolean {
+  const { tools } = request as { tools?: unknown[] };
+  return (
+    tools?.some((entry) => {
+      const tool = entry as { type: string; name: string; tools?: unknown[] };
+      return tool.type === 'namespace'
+        ? declaresRunCommand(tool)
+        : tool.type === 'function' && tool.name === 'run_command';
+    }) ?? false
+  );
+}
+
 async function responsesServer(requests: unknown[], permission?: 'ask' | 'deny') {
   let permissionSent = false;
   const server = createServer((request, response) => {
@@ -52,7 +65,7 @@ async function responsesServer(requests: unknown[], permission?: 'ask' | 'deny')
       const parsed = JSON.parse(body);
       requests.push(parsed);
       response.writeHead(200, { 'content-type': 'text/event-stream' });
-      if (permission && !permissionSent && JSON.stringify(parsed.tools).includes('exec')) {
+      if (permission && !permissionSent && declaresRunCommand(parsed)) {
         permissionSent = true;
         response.end(
           [
@@ -63,7 +76,7 @@ async function responsesServer(requests: unknown[], permission?: 'ask' | 'deny')
                 type: 'function_call',
                 id: 'permission-item',
                 call_id: 'permission-call',
-                name: 'exec',
+                name: 'run_command',
                 namespace: 'tools',
                 arguments: JSON.stringify({
                   command: 'exit 99',
@@ -563,9 +576,7 @@ describe('maragent CLI', () => {
         status: 'completed',
         finalAnswer: action === 'ask' ? '' : 'Completed'
       });
-      const workRequests = requests.filter((request) =>
-        JSON.stringify((request as { tools?: unknown }).tools ?? []).includes('exec')
-      );
+      const workRequests = requests.filter(declaresRunCommand);
       if (action === 'ask') {
         expect(output.permissionStop).toMatchObject({
           action,

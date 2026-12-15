@@ -327,7 +327,7 @@ describe('CLI title control and lifecycle', () => {
             type: 'function_call',
             id: 'item-exec',
             call_id: 'call-exec',
-            name: 'exec',
+            name: 'run_command',
             arguments: JSON.stringify({
               command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
               yieldMs: 1000

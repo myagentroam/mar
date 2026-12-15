@@ -233,7 +233,7 @@ const turns = ref<ConversationTurn[]>([
                   ? {
                       command:
                         index === 0
-                          ? `const command = "${'long-command-with-original-content-'.repeat(10)}";\nobserve.result(await tools.exec({ command }));\n// Full command tail`
+                          ? `const command = "${'long-command-with-original-content-'.repeat(10)}";\nobserve.result(await tools.run_command({ command }));\n// Full command tail`
                           : `echo review-${index}`,
                       ...(index === 0 ? { durationMs: 3_000 } : {}),
                       ...(index === 1 ? {} : { outputPreview: 'Review output' })

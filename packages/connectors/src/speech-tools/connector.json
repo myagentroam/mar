@@ -10,15 +10,15 @@
   "skills": [
     {
       "name": "asr",
-      "requiredTools": ["exec"]
+      "requiredTools": ["run_command"]
     },
     {
       "name": "tts",
-      "requiredTools": ["exec"]
+      "requiredTools": ["run_command"]
     },
     {
       "name": "audio-processing",
-      "requiredTools": ["exec"]
+      "requiredTools": ["run_command"]
     }
   ],
   "scripts": [

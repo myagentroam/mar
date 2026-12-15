@@ -294,7 +294,7 @@ export class LocalAgentHost implements AgentHost {
         revision
       },
       available: (call) =>
-        available(call) && definition.name !== 'code_exec' && definition.name !== 'code_exec_wait',
+        available(call) && definition.name !== 'run_code' && definition.name !== 'run_code_wait',
       execute: async (input, call) => {
         await policy(input, call);
         return this.#tools.executeOperation(input, call);

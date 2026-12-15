@@ -189,7 +189,7 @@ function forwardCellOutput(publish: (output: ExecOutputSnapshot) => Promise<void
 
 function options(value: unknown, wait: boolean) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options must be an object.');
+    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Mode options must be an object.');
   const input = value as Record<string, unknown>;
   const action = wait && input.action === null ? undefined : input.action;
   const yieldMs = input.yieldMs ?? limits.defaultYieldMs;
@@ -200,7 +200,7 @@ function options(value: unknown, wait: boolean) {
     (wait && (typeof input.cellId !== 'string' || !input.cellId)) ||
     (action !== undefined && action !== 'poll' && action !== 'cancel')
   )
-    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Exec options are out of range.');
+    throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Mode options are out of range.');
   return {
     cellId: input.cellId as string,
     yieldMs: yieldMs === 0 ? 0 : Math.max(Number(yieldMs), limits.minYieldMs),
@@ -228,7 +228,7 @@ export class CodeCells {
     const settings = options(input, false);
     context.signal.throwIfAborted();
     if (this.#closed || this.#disposing.has(context.sessionId))
-      throw new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Exec resources are being released.');
+      throw new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode resources are being released.');
     if (
       [...this.#cells.values()].filter((cell) => cell.status === 'running').length >=
       limits.codeMaxConcurrentCells
@@ -384,13 +384,13 @@ export class CodeCells {
     if (!cell || cell.sessionId !== context.sessionId)
       throw new AgentError(
         'MAR_AGENT_CODE_CELL_NOT_FOUND',
-        'Code Exec cell is unavailable in this Session.'
+        'Code Mode cell is unavailable in this Session.'
       );
     await context.onExecutionSource?.({ ...cell.source });
     context.signal.throwIfAborted();
     if (input.action === 'cancel' && cell.status === 'running') {
       cell.controller.abort(
-        new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Exec cell was terminated.')
+        new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode cell was terminated.')
       );
       await new Promise<void>((resolve, reject) => {
         const abort = () => reject(context.signal.reason);
@@ -615,7 +615,7 @@ export class CodeCells {
     );
     for (const cell of cells)
       cell.controller.abort(
-        new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Exec resources were released.')
+        new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode resources were released.')
       );
     await Promise.all(cells.map((cell) => cell.done));
     for (const cell of cells) {

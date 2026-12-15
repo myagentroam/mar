@@ -72,7 +72,7 @@ describe('freeform tool JSON input contracts', () => {
     await host.executeTool(
       codeMode
         ? {
-            name: 'code_exec',
+            name: 'run_code',
             arguments: {
               code: `observe.result(await tools.apply_patch(${JSON.stringify(arguments_)}));`
             }
@@ -96,13 +96,13 @@ describe('freeform tool JSON input contracts', () => {
     expect(await readdir(workspace)).toEqual([]);
   });
 
-  it.each(['cmd', 'input', 'arbitrary_future_field'])(
+  it.each(['command', 'cmd', 'input', 'arbitrary_future_field'])(
     'reports the missing code field when given %s without running its source',
     async (field) => {
       const { host, workspace, context } = await fixture();
       const source = 'await tools.apply_patch({input:"private-value"});';
       await expect(
-        host.executeTool({ name: 'code_exec', arguments: { [field]: source } }, context)
+        host.executeTool({ name: 'run_code', arguments: { [field]: source } }, context)
       ).rejects.toMatchObject({
         code: 'MAR_AGENT_TOOL_INPUT_INVALID',
         publicMessage: 'Missing required string field "code".'
@@ -139,7 +139,7 @@ describe('freeform tool JSON input contracts', () => {
   });
 
   it.each([
-    ['code_exec', 'code'],
+    ['run_code', 'code'],
     ['apply_patch', 'input']
   ])('keeps declared-field type errors actionable through %s', async (name, field) => {
     const { host, workspace, context } = await fixture();
@@ -174,7 +174,7 @@ describe('freeform tool JSON input contracts', () => {
   it('makes normalized input behave like the same plain input without hidden diagnostic provenance', async () => {
     const { host, context } = await fixture();
     const normalized = normalizeToolInput(
-      { cmd: 'private-value' },
+      { command: 'private-value' },
       codeModeToolDefinition.inputSchema
     );
     expect(JSON.stringify(normalized)).toBe('{}');
@@ -184,35 +184,17 @@ describe('freeform tool JSON input contracts', () => {
       normalizeToolInput(normalized, codeModeToolDefinition.inputSchema)
     ])
       await expect(
-        host.executeTool({ name: 'code_exec', arguments: arguments_ }, context)
+        host.executeTool({ name: 'run_code', arguments: arguments_ }, context)
       ).rejects.toMatchObject({
         publicMessage: 'Missing required string field "code".'
       });
-  });
-
-  it('executes a lone command alias but retains the original model arguments', async () => {
-    const args = { command: 'observe.text(6 * 7);' };
-    const { session, adapter } = await coreFixture(
-      [],
-      (_request, index) => (index ? answer() : call('code_exec', args)),
-      true,
-      true
-    );
-    await session.run({ prompt: 'Run the code.' }).result();
-    const messages = adapter.requests[1]!.messages;
-    expect(messages.find((m) => m.role === 'tool_call')?.arguments).toEqual(args);
-    expect(messages.find((m) => m.role === 'tool')?.contentParts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'text', text: expect.stringContaining('42') })
-      ])
-    );
   });
 
   it('returns actionable field diagnostics to the model without echoing the rejected source', async () => {
     const { session, adapter } = await coreFixture(
       [],
       (_request, index) =>
-        index === 0 ? call('code_exec', { cmd: 'observe.text("private-value");' }) : answer(),
+        index === 0 ? call('run_code', { command: 'observe.text("private-value");' }) : answer(),
       true,
       true
     );
@@ -232,7 +214,7 @@ describe('freeform tool JSON input contracts', () => {
   it('executes raw JavaScript passed in the JSON code field', async () => {
     const { host, context } = await fixture();
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: { code: 'observe.text(1);' } },
+      { name: 'run_code', arguments: { code: 'observe.text(1);' } },
       context
     );
     expect(result.data).toMatchObject({ status: 'completed', output: '1' });

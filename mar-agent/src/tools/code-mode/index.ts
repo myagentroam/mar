@@ -40,10 +40,10 @@ import { failedToolResultExtensions } from '../result-extensions.js';
 const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits have a ${limits.minYieldMs} ms floor plus ${limits.codeYieldGraceMs} ms grace, capped at ${limits.maxYieldMs} ms total.`;
 
 export const codeModeToolDefinition: ClientToolDefinition = {
-  name: 'code_exec',
+  name: 'run_code',
   description: `Run JavaScript with programmatic tools.
 - Each cell uses a fresh restricted ECMAScript context with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
-- Avoid control characters as placeholders. Never pass literal NUL to exec.
+- Avoid control characters as placeholders. Never pass literal NUL to run_command.
 
 Orchestration:
 - Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
@@ -58,7 +58,7 @@ print('Run \`npm install\` before \${action}.\\n')
 PY
 HDOC_SH
 
-await tools.exec({command: cmd});
+await tools.run_command({command: cmd});
 // ...
 
 await tools.apply_patch(<<'HDOC_PATCH'
@@ -72,7 +72,7 @@ HDOC_PATCH
 Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
 - For light text processing, use JS split/match, filter/map, Set for deduplication and Map or reduce for grouped totals. Observe only the needed output.
-- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. exec streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
+- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
@@ -86,7 +86,7 @@ Built-in namespaces:
   List names with Object.keys(state). Remove entries with delete state.n or delete state.add. Edit nested objects and arrays directly. Functions keep source, not closures.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
-- Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for code_exec_wait.
+- Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for run_code_wait.
 - waitOutcome separates snapshot, completion, timeout, and yield from the cell status. A foreground steer returns interrupted with reason=steer without stopping the cell or its internal tool waits.
 - Registered cells are Session warm resources: ending or cancelling the model Execution cancels its wait, not the cell. Host cleanup or explicit termination stops the cell.`,
   inputMode: 'freeform',
@@ -103,7 +103,7 @@ Built-in namespaces:
 };
 
 export const codeExecWaitToolDefinition: ClientToolDefinition = {
-  name: 'code_exec_wait',
+  name: 'run_code_wait',
   description:
     'Wait for a retained cell in the current Session. Poll returns only new output or a bounded terminal snapshot marked cached on repeat reads. Ending the wait does not stop the cell; on steer, waitOutcome is interrupted with reason=steer. Cells do not survive Host restart. Call directly.',
   inputSchema: {
@@ -112,7 +112,7 @@ export const codeExecWaitToolDefinition: ClientToolDefinition = {
       cellId: {
         type: 'string',
         description:
-          'Copy the complete cellId returned by code_exec (c_ followed by 12 lowercase hex characters). Never use a processId (p_); use exec_wait for processes.'
+          'Copy the complete cellId returned by run_code (c_ followed by 12 lowercase hex characters). Never use a processId (p_); use run_command_wait for processes.'
       },
       yieldMs: {
         type: 'integer',
@@ -140,7 +140,7 @@ export function projectCodeModeTools(
   residentTools: readonly ClientToolDefinition[] = tools
 ): ClientToolDefinition[] {
   const codeModeEnabled = tools.some(
-    (tool) => tool.name === 'code_exec' && allowsToolCaller(tool, 'direct')
+    (tool) => tool.name === 'run_code' && allowsToolCaller(tool, 'direct')
   );
   const direct = tools
     .filter((tool) => allowsDirectTool(tool, codeModeEnabled))
@@ -149,7 +149,7 @@ export function projectCodeModeTools(
   const programmatic = orderToolDefinitions(
     residentTools.filter((tool) => allowsToolCaller(tool, 'programmatic'))
   );
-  // The resident directory is already scoped by code_exec; keep caller hints on standalone discovery.
+  // The resident directory is already scoped by run_code; keep caller hints on standalone discovery.
   const directory = JSON.stringify(
     programmatic.map((tool) => projectProgrammaticTool(tool, { includeCallerHint: false }))
   );
@@ -159,7 +159,7 @@ export function projectCodeModeTools(
       'Programmatic tool directory is too large.'
     );
   return direct.map((tool) =>
-    tool.name === 'code_exec'
+    tool.name === 'run_code'
       ? {
           ...tool,
           description: `${codeModeToolDefinition.description}\nProgrammatic tools: ${directory}`
@@ -345,7 +345,7 @@ export class CodeModeTool {
     const available = new Set<string>();
     const parameterlessTools: string[] = [];
     for (const tool of context.codeMode!.tools) {
-      if (tool.name === 'code_exec') continue;
+      if (tool.name === 'run_code') continue;
       available.add(tool.name);
       if (isParameterlessTool(tool)) parameterlessTools.push(tool.name);
     }
@@ -575,8 +575,8 @@ export class CodeModeTool {
           };
           const indices = original.result.images?.map(addImage);
           const data = [
-            'exec',
-            'exec_wait',
+            'run_command',
+            'run_command_wait',
             'apply_patch',
             'todo',
             'todo_read',
@@ -602,7 +602,8 @@ export class CodeModeTool {
           };
           const display = original.result.eventData?.displayOutput;
           if (
-            (original.source.toolName === 'exec' || original.source.toolName === 'exec_wait') &&
+            (original.source.toolName === 'run_command' ||
+              original.source.toolName === 'run_command_wait') &&
             display !== null &&
             typeof display === 'object' &&
             'stdout' in display &&
@@ -690,7 +691,7 @@ export class CodeModeTool {
         recordCall({ ...source, status: 'running' });
         const job = (async () => {
           try {
-            if (frame.name === 'code_exec' || !available.has(frame.name as string))
+            if (frame.name === 'run_code' || !available.has(frame.name as string))
               throw new AgentError(
                 'MAR_AGENT_TOOL_NOT_AVAILABLE',
                 'The requested nested tool is unavailable.'
@@ -703,7 +704,7 @@ export class CodeModeTool {
               ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
             }).finally(() => streams.delete(id));
             const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
-            if (source.toolName === 'code_exec_wait')
+            if (source.toolName === 'run_code_wait')
               for (const nested of retainedCalls ?? []) {
                 if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
                   recordCall(nested);

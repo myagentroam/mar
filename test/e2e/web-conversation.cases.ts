@@ -2472,9 +2472,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           executionId: 'execution',
           turnId: 'turn-code',
           type: 'tool.started',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'code-call',
-          input: { code: 'await tools.exec({ command: "verify" });' }
+          input: { code: 'await tools.run_command({ command: "verify" });' }
         },
         {
           eventId: 'code-completed',
@@ -2484,7 +2484,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           executionId: 'execution',
           turnId: 'turn-code',
           type: 'tool.completed',
-          toolName: 'code_exec',
+          toolName: 'run_code',
           callId: 'code-call',
           summary: 'Code cell completed.',
           truncated: false,
@@ -2498,7 +2498,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           executionId: 'execution',
           turnId: 'turn-code',
           type: 'tool.started',
-          toolName: 'code_exec_wait',
+          toolName: 'run_code_wait',
           callId: 'poll-call',
           input: { action: 'poll', cellId: 'cell-poll', yieldMs: 0 }
         },
@@ -2510,7 +2510,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           executionId: 'execution',
           turnId: 'turn-code',
           type: 'tool.completed',
-          toolName: 'code_exec_wait',
+          toolName: 'run_code_wait',
           callId: 'poll-call',
           summary: 'Cell is still running.',
           truncated: false,
@@ -2524,7 +2524,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           executionId: 'execution',
           turnId: 'turn-code',
           type: 'tool.started',
-          toolName: 'code_exec_wait',
+          toolName: 'run_code_wait',
           callId: 'cancel-call',
           input: { action: 'cancel', cellId: 'cell-cancel' }
         },
@@ -2536,7 +2536,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           executionId: 'execution',
           turnId: 'turn-code',
           type: 'tool.completed',
-          toolName: 'code_exec_wait',
+          toolName: 'run_code_wait',
           callId: 'cancel-call',
           summary: 'Cell cancellation completed.',
           truncated: false,
@@ -2636,14 +2636,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         await openDisclosure(commands.locator(':scope > details'));
         const details = commands.locator('.conversation-command-detail');
         await expect(details).toHaveCount(3);
-        await expect(details.filter({ hasText: 'await tools.exec' }).first()).toBeVisible();
-        const waitPoll = details.filter({ hasText: 'code_exec_wait' }).nth(0);
+        await expect(details.filter({ hasText: 'await tools.run_command' }).first()).toBeVisible();
+        const waitPoll = details.filter({ hasText: 'run_code_wait' }).nth(0);
         await expect(waitPoll).toBeVisible();
         await openDisclosure(waitPoll);
         await expect(waitPoll.locator('p')).toContainText('Action: poll');
         await expect(waitPoll.locator('p')).toContainText('cell-poll');
         await expect(waitPoll.locator('p')).toContainText('Cell is still running.');
-        const waitCancel = details.filter({ hasText: 'code_exec_wait' }).nth(1);
+        const waitCancel = details.filter({ hasText: 'run_code_wait' }).nth(1);
         await openDisclosure(waitCancel);
         await expect(waitCancel.locator('p')).toContainText('cell-cancel');
         await expect(waitCancel.locator('p')).toContainText('Cell cancellation completed.');

@@ -162,7 +162,7 @@ await tools.effect({target:'allowed'});
 await tools.wrapped({input:{permission:'reader'}});
 observe.result(await tools.effect({target:'blocked',permission:{action:'deny',reason:'Out of scope.'}}));`
             },
-            'code_exec'
+            'run_code'
           ),
           { type: 'completed', reason: 'tool_use' }
         ],
@@ -176,7 +176,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
         finalAnswer: 'done'
       }
     );
-    const code = f.requests[0]!.tools.find((tool) => tool.name === 'code_exec')!;
+    const code = f.requests[0]!.tools.find((tool) => tool.name === 'run_code')!;
     const directory = JSON.parse(code.description.split('\nProgrammatic tools: ')[1]!);
     expect(
       directory.find((tool: ClientToolDefinition) => tool.name === 'todo').inputSchema.properties
@@ -202,9 +202,10 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     expect(
       f.requests[0]!.tools.find((tool) => tool.name === effect.name)?.inputSchema.properties
     ).toHaveProperty('permission');
-    expect(f.requests[0]!.tools.some((tool) => tool.name === 'exec')).toBe(false);
+    expect(f.requests[0]!.tools.some((tool) => tool.name === 'run_command')).toBe(false);
     expect(
-      directory.find((tool: ClientToolDefinition) => tool.name === 'exec').inputSchema.properties
+      directory.find((tool: ClientToolDefinition) => tool.name === 'run_command').inputSchema
+        .properties
     ).not.toHaveProperty('permission');
     expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
       expect.objectContaining({ content: expect.stringContaining('MAR_AGENT_PERMISSION_DENIED') })
@@ -477,17 +478,17 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
         call(
           'outer-ask',
           { code, permission: { action: 'ask', reason: 'Confirm this Code Mode call.' } },
-          'code_exec'
+          'run_code'
         ),
         { type: 'completed', reason: 'tool_use' }
       ],
-      [call('outer-new', { code }, 'code_exec'), { type: 'completed', reason: 'tool_use' }],
+      [call('outer-new', { code }, 'run_code'), { type: 'completed', reason: 'tool_use' }],
       final
     ]);
     expect(
       await f.session.run({ prompt: 'Update with Code Mode.', permissionMode: 'auto' }).result()
     ).toMatchObject({
-      permissionStop: { action: 'ask', source: { toolName: 'code_exec', callId: 'outer-ask' } }
+      permissionStop: { action: 'ask', source: { toolName: 'run_code', callId: 'outer-ask' } }
     });
     expect(f.effects).toEqual([]);
     expect(await f.session.run({ prompt: 'allow', permissionMode: 'auto' }).result()).toMatchObject(
@@ -495,7 +496,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     );
     expect(f.effects).toEqual([{ target: 'shared' }, { target: 'shared' }]);
     expect(JSON.stringify(f.requests[0]!.messages)).toContain(
-      'prefer ask or deny on the OUTER code_exec'
+      'prefer ask or deny on the OUTER run_code'
     );
     const permissionBlocks = f.requests[0]!.messages.filter(
       (message) => message.contextualBlock?.id === 'core:auto-permission'
@@ -678,7 +679,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const code =
       'const r=await tools.effect({target:"blocked",permission:{action:"ask",reason:"Confirm target."}}); if(r.data.error!=="MAR_AGENT_APPROVAL_REJECTED" || !r.data.message) throw new Error("Missing rejection result"); await tools.effect({target:"later"});';
     const f = await fixture(
-      [[call('cell', { code }, 'code_exec'), { type: 'completed', reason: 'tool_use' }], final],
+      [[call('cell', { code }, 'run_code'), { type: 'completed', reason: 'tool_use' }], final],
       [effect],
       [],
       async () => 'REJECTED'
@@ -778,7 +779,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const f = await fixture(
       [
         [
-          call('cell', { code: 'observe.result(await tools.ping());' }, 'code_exec'),
+          call('cell', { code: 'observe.result(await tools.ping());' }, 'run_code'),
           { type: 'completed', reason: 'tool_use' }
         ],
         final
@@ -904,7 +905,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const code =
       'try { await tools.effect({target:"shared",permission:{action:"ask",reason:"Confirm shared target."}}); } catch {} await tools.effect({target:"later"});';
     const f = await fixture([
-      [call('cell', { code }, 'code_exec'), { type: 'completed', reason: 'tool_use' }]
+      [call('cell', { code }, 'run_code'), { type: 'completed', reason: 'tool_use' }]
     ]);
     const result = await f.session.run({ prompt: 'work', permissionMode: 'auto' }).result();
     expect(result).toMatchObject({
@@ -919,14 +920,14 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const code =
       'const r = await tools.effect({target:"blocked",permission:{action:"deny",reason:"Explicit prohibition."}}); if(r.data.error!=="MAR_AGENT_PERMISSION_DENIED" || !r.data.message) throw new Error("Missing denial result"); observe.result(r); await tools.effect({target:"later"}); state.set("continued",true);';
     const f = await fixture([
-      [call('cell', { code }, 'code_exec'), { type: 'completed', reason: 'tool_use' }],
+      [call('cell', { code }, 'run_code'), { type: 'completed', reason: 'tool_use' }],
       [
         call(
           'verify-state',
           {
             code: 'if(state.get("continued")!==true) throw new Error("State not committed"); await tools.effect({target:"next-cell"});'
           },
-          'code_exec'
+          'run_code'
         ),
         { type: 'completed', reason: 'tool_use' }
       ],
@@ -988,7 +989,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const code =
       'const [denied] = await Promise.all([tools.effect({target:"blocked",permission:{action:"deny",reason:"Explicit prohibition."}}),tools.effect({target:"sibling"})]); if(denied.data.error!=="MAR_AGENT_PERMISSION_DENIED") throw new Error("Missing denial result"); await tools.effect({target:"after"});';
     const f = await fixture([
-      [call('cell', { code }, 'code_exec'), { type: 'completed', reason: 'tool_use' }],
+      [call('cell', { code }, 'run_code'), { type: 'completed', reason: 'tool_use' }],
       final
     ]);
     const result = await f.session.run({ prompt: 'work', permissionMode: 'auto' }).result();
@@ -1039,7 +1040,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const f = await fixture(
       [
         [
-          codeMode ? call('cell', { code }, 'code_exec') : call('native', {}, 'forwarded_effect'),
+          codeMode ? call('cell', { code }, 'run_code') : call('native', {}, 'forwarded_effect'),
           { type: 'completed', reason: 'tool_use' }
         ],
         final
@@ -1114,7 +1115,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
             code: 'await tools.effect({target:"blocked"});',
             permission: { action: 'deny', reason: 'Explicit prohibition.' }
           },
-          'code_exec'
+          'run_code'
         ),
         { type: 'completed', reason: 'tool_use' }
       ],

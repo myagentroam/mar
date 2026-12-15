@@ -23,7 +23,7 @@ export function createExecutionCodeModeContext(input: {
 }): NonNullable<RoundToolScope['codeModeContext']> {
   return async (call) => {
     const stateSnapshot =
-      call.name === 'code_exec'
+      call.name === 'run_code'
         ? await input.store.readCodeModeStateSnapshot(input.sessionId)
         : undefined;
     return {

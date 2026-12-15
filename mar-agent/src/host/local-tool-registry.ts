@@ -115,11 +115,11 @@ export class LocalToolRegistry {
       (arguments_: unknown, context: LocalToolContext) => Promise<ToolExecutionResult>
     >([
       [
-        'code_exec',
+        'run_code',
         (arguments_, context) => this.#code.start(arguments_, executionContext(context))
       ],
       [
-        'code_exec_wait',
+        'run_code_wait',
         (arguments_, context) => this.#code.wait(arguments_, executionContext(context))
       ],
       [
@@ -155,7 +155,7 @@ export class LocalToolRegistry {
           return { content: JSON.stringify(result), data: result };
         }
       ],
-      ...(['exec', 'exec_wait'] as const).map(
+      ...(['run_command', 'run_command_wait'] as const).map(
         (name) =>
           [
             name,
@@ -195,8 +195,7 @@ export class LocalToolRegistry {
     return handler(
       normalizeToolInput(
         call.arguments,
-        definitions.find((tool) => tool.name === call.name)!.inputSchema,
-        call.name
+        definitions.find((tool) => tool.name === call.name)!.inputSchema
       ),
       context
     );
@@ -215,8 +214,7 @@ export class LocalToolRegistry {
     return handler(
       normalizeToolInput(
         call.arguments,
-        definitions.find((tool) => tool.name === call.name)!.inputSchema,
-        call.name
+        definitions.find((tool) => tool.name === call.name)!.inputSchema
       ),
       {
         mode: 'run',

@@ -198,7 +198,7 @@ describe('resource growth guardrails', () => {
     const tools = new LocalWorkspaceTools(workspace);
     try {
       for (let warmup = 0; warmup < 3; warmup++)
-        await tools.exec({
+        await tools.run_command({
           action: 'start',
           command: `${process.execPath} -e "process.stdout.write('x'.repeat(500000))"`,
           yieldMs: 5_000
@@ -206,7 +206,7 @@ describe('resource growth guardrails', () => {
       const baseline = collectHeap();
       const samples: number[] = [];
       for (let round = 0; round < 15; round++) {
-        const result = await tools.exec({
+        const result = await tools.run_command({
           action: 'start',
           command: `${process.execPath} -e "process.stdout.write('x'.repeat(500000))"`,
           yieldMs: 5_000

@@ -154,8 +154,8 @@ describe('typed runtime resource handles', () => {
   });
 
   it.each([
-    ['cell', 'p_0123456789ab', 'cellId', 'processId', 'exec_wait'],
-    ['process', 'c_0123456789ab', 'processId', 'cellId', 'code_exec_wait']
+    ['cell', 'p_0123456789ab', 'cellId', 'processId', 'run_command_wait'],
+    ['process', 'c_0123456789ab', 'processId', 'cellId', 'run_code_wait']
   ] as const)(
     'rejects wrong-type %s input without inspecting resource existence',
     (kind, id, expected, received, tool) => {

@@ -102,7 +102,7 @@ function captureAdapter(
       const ordinal = capture.requests.length + 1;
       const serializedMessages = JSON.stringify(request.messages);
       const codeModeCalls = request.messages.filter(
-        (message) => message.role === 'tool_call' && message.name === 'code_exec'
+        (message) => message.role === 'tool_call' && message.name === 'run_code'
       );
       const codeModeInputs = JSON.stringify(codeModeCalls.map((message) => message.arguments));
       const replacedCodeModeCallIds = new Set(
@@ -250,7 +250,7 @@ function startedTools(events: readonly AgentEvent[]): Array<{ name: string; inpu
 
 function commandCalls(calls: readonly { name: string; input: unknown }[], command: string): number {
   return calls.filter(
-    (call) => call.name === 'exec' && isRecord(call.input) && call.input.command === command
+    (call) => call.name === 'run_command' && isRecord(call.input) && call.input.command === command
   ).length;
 }
 
@@ -324,7 +324,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
             `Begin the diagnosis phase for issue ${issueId} in this isolated package without committing or external access.`,
             `The affected modules are exactly ${JSON.stringify(sourceFiles)}.`,
             'Use exactly one successful Code Mode cell for this phase and generate its JavaScript yourself.',
-            'Read every affected module completely with independent tools.read calls inside Promise.all. Do not inspect source with direct read, exec, rg, or cat.',
+            'Read every affected module completely with independent tools.read calls inside Promise.all. Do not inspect source with direct read, run_command, rg, or cat.',
             'Use result.data.results[0].text as each source string. Confirm each source contains its CATALOG-AUDIT prefix and the same suspicious calculation; do not parse the numbered display in result.content.',
             'Save only a bounded summary in state under key catalog842: issueId, sourceFiles, suspected expression, replacement expression, per-file audit-line counts, and status=diagnosed. Do not put complete source text in state.',
             `In a JS comment, put 800 literal dots on each side of this marker so it lies inside the source body: ${sourceMarker}. Emit one observe.text object containing phase=diagnosis, status=diagnosed, and evidence entries with each path and its complete source text. The test, not the cell, measures the real output size.`,
@@ -395,7 +395,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
           .findLast((payload) => {
             const input = payload.replacements.find(
               (replacement) =>
-                replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'code_exec'
+                replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'run_code'
             );
             return (
               input !== undefined &&
@@ -459,7 +459,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
     );
     expect(checkpoint!.replacements).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ kind: 'TOOL_CALL_INPUT', toolName: 'code_exec' }),
+        expect.objectContaining({ kind: 'TOOL_CALL_INPUT', toolName: 'run_code' }),
         expect.objectContaining({ kind: 'CODE_MODE_OUTPUT' })
       ])
     );
@@ -469,7 +469,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
       if (record.type !== 'model.context' || !isRecord(record.payload)) return false;
       return (
         record.payload.role === 'tool_call' &&
-        record.payload.name === 'code_exec' &&
+        record.payload.name === 'run_code' &&
         JSON.stringify(record.payload.arguments).includes(sourceMarker)
       );
     });
@@ -483,7 +483,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
       checkpoint!.replacements.find(
         (replacement) =>
           replacement.kind === 'TOOL_CALL_INPUT' &&
-          replacement.toolName === 'code_exec' &&
+          replacement.toolName === 'run_code' &&
           replacement.callId === diagnosticCallId
       )
     ).toBeDefined();
@@ -534,7 +534,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
 
     const initialStarted = startedTools(initialEvents);
     const directCodeModeCalls = capture.directToolCalls.filter(
-      (call) => call.phase === 'initial' && call.name === 'code_exec'
+      (call) => call.phase === 'initial' && call.name === 'run_code'
     );
     expect(directCodeModeCalls.length).toBeGreaterThanOrEqual(2);
     expect(initialStarted.filter((call) => call.name === 'read')).toHaveLength(moduleCount);
@@ -585,7 +585,7 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
     const resumedStarted = startedTools(resumedEvents);
     const repeatedSourceReads = resumedStarted.filter(
       (call) =>
-        (call.name === 'read' || call.name === 'exec') &&
+        (call.name === 'read' || call.name === 'run_command') &&
         sourceFiles.some((path) => JSON.stringify(call.input).includes(path))
     );
     const repeatedSourcePatches = resumedStarted.filter(
@@ -595,14 +595,14 @@ describe.runIf(enabled)('Code Mode and Context GC real long-flow E2E', () => {
     );
     const repeatedVerificationCommands = resumedStarted.filter(
       (call) =>
-        call.name === 'exec' &&
+        call.name === 'run_command' &&
         [targetedCommand, fullCommand].some((command) =>
           JSON.stringify(call.input).includes(command)
         )
     );
     const handoffParseCalls = resumedStarted.filter(
       (call) =>
-        call.name === 'exec' &&
+        call.name === 'run_command' &&
         JSON.stringify(call.input).includes('handoff.json') &&
         !sourceFiles.some((path) => JSON.stringify(call.input).includes(path)) &&
         ![targetedCommand, fullCommand].some((command) =>

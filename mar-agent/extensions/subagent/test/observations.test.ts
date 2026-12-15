@@ -327,7 +327,12 @@ describe('warm Session observations', () => {
       permissionStop: {
         action: 'ask',
         reason: value,
-        source: { sessionId: 'child', executionId: 'execution', callId: 'call', toolName: 'exec' }
+        source: {
+          sessionId: 'child',
+          executionId: 'execution',
+          callId: 'call',
+          toolName: 'run_command'
+        }
       }
     });
     expect(failure.errorMessage).toBe('a'.repeat(999));

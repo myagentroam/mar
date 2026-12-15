@@ -10,10 +10,10 @@ import { answer, call, cleanupCoreFixtures, fixture } from './support/core-exten
 afterEach(cleanupCoreFixtures);
 
 it.each([
-  { toolName: 'exec_wait', cancel: false },
-  { toolName: 'exec_wait', cancel: true },
-  { toolName: 'code_exec_wait', cancel: false },
-  { toolName: 'code_exec_wait', cancel: true }
+  { toolName: 'run_command_wait', cancel: false },
+  { toolName: 'run_command_wait', cancel: true },
+  { toolName: 'run_code_wait', cancel: false },
+  { toolName: 'run_code_wait', cancel: true }
 ] as const)(
   'persists owner sources before $toolName finishes (cancel=$cancel)',
   async ({ toolName, cancel }) => {
@@ -23,7 +23,7 @@ it.each([
       stderr: new PassThrough(),
       exitCode: null as number | null
     });
-    const codeMode = toolName === 'code_exec_wait';
+    const codeMode = toolName === 'run_code_wait';
     let input: unknown;
     let release!: (value: ToolExecutionResult) => void;
     const gate = new Promise<ToolExecutionResult>((resolve) => {
@@ -71,7 +71,7 @@ it.each([
     try {
       const started = await host.executeTool(
         {
-          name: codeMode ? 'code_exec' : 'exec',
+          name: codeMode ? 'run_code' : 'run_command',
           arguments: codeMode ? source : { command: source }
         },
         codeMode ? context : { ...context, waitInterrupt: createToolWaitInterrupt(() => true) }

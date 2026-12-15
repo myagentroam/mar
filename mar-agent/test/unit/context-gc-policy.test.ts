@@ -131,7 +131,7 @@ function addTruncatedExec(
     role: 'tool_call',
     content: '',
     callId: 'exec-large',
-    name: 'exec',
+    name: 'run_command',
     arguments: {
       action: 'start',
       command: 'run-large-verification',
@@ -141,7 +141,7 @@ function addTruncatedExec(
   });
   fixture.add('tool.completed', {
     type: 'tool.completed',
-    toolName: 'exec',
+    toolName: 'run_command',
     callId: 'exec-large',
     summary: 'completed',
     truncated: input.toolResultTruncated,
@@ -185,13 +185,13 @@ function addTerminalExec(
   modelContext(fixture.add, {
     role: 'tool_call',
     callId: id,
-    name: 'exec',
+    name: 'run_command',
     arguments: { command },
     content: ''
   });
   fixture.add('tool.completed', {
     type: 'tool.completed',
-    toolName: 'exec',
+    toolName: 'run_command',
     callId: id,
     summary: 'done',
     truncated: false,
@@ -814,9 +814,9 @@ describe('context GC high-water policy', () => {
   });
 
   it.each([
-    ['exec', 400],
-    ['exec_wait', 400],
-    ['exec_wait', 0]
+    ['run_command', 400],
+    ['run_command_wait', 400],
+    ['run_command_wait', 0]
   ] as const)(
     'uses model-truncated %s terminal evidence for the complete lifecycle (%i progress lines)',
     (waitTool, lines) => {
@@ -827,12 +827,12 @@ describe('context GC high-water policy', () => {
         role: 'tool_call',
         content: '',
         callId: 'exec-start',
-        name: 'exec',
+        name: 'run_command',
         arguments: { command: 'long-running-verification', yieldMs: 10 }
       });
       fixture.add('tool.completed', {
         type: 'tool.completed',
-        toolName: 'exec',
+        toolName: 'run_command',
         callId: 'exec-start',
         summary: 'running',
         truncated: false,
@@ -867,7 +867,7 @@ describe('context GC high-water policy', () => {
         callId: 'exec-poll',
         name: waitTool,
         arguments: {
-          ...(waitTool === 'exec' ? { action: 'poll' } : {}),
+          ...(waitTool === 'run_command' ? { action: 'poll' } : {}),
           processId,
           yieldMs: 30_000
         }
@@ -1063,7 +1063,11 @@ describe('context GC high-water policy', () => {
       item.kind === 'TOOL_CALL_INPUT'
         ? {
             ...item,
-            replacementArguments: contextGcExecInputReplacement({ command }, 'exec', 'legacy')
+            replacementArguments: contextGcExecInputReplacement(
+              { command },
+              'run_command',
+              'legacy'
+            )
           }
         : item
     );
@@ -1124,12 +1128,12 @@ describe('context GC high-water policy', () => {
       role: 'tool_call',
       content: '',
       callId: 'exec-dynamic-threshold',
-      name: 'exec',
+      name: 'run_command',
       arguments: { action: 'start', command: 'run medium verification' }
     });
     fixture.add('tool.completed', {
       type: 'tool.completed',
-      toolName: 'exec',
+      toolName: 'run_command',
       callId: 'exec-dynamic-threshold',
       summary: 'completed',
       truncated: false,
