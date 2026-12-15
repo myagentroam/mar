@@ -99,7 +99,7 @@ html.console-ui,
   --mar-control-focus: #174e9e;
   --mar-drop-indicator: #174e9e;
   --mar-control-link-text: #174e9e;
-  --mar-control-link-hover: #123a78;
+  --mar-control-link-hover: #0c274f;
   --mar-link-text: #174e9e;
   --mar-link-hover: #123a78;
   --mar-control-color-success: #00843d;
@@ -244,7 +244,7 @@ html.console-ui[data-theme='dark'],
   --mar-control-focus: #75b7ff;
   --mar-drop-indicator: #75b7ff;
   --mar-control-link-text: #eaeaea;
-  --mar-control-link-hover: #f0f0f0;
+  --mar-control-link-hover: #b0b0b0;
   --mar-link-text: #75b7ff;
   --mar-link-hover: #a2ceff;
   --mar-control-color-success: #35d56e;
