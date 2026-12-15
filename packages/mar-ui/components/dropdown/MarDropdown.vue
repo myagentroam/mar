@@ -14,7 +14,7 @@ import {
   type StyleValue,
   type VNode
 } from 'vue';
-import { restoreSurfaceFocus } from '../popup/surface-focus.js';
+import { isPointerReturn, restoreSurfaceFocus } from '../popup/surface-focus.js';
 import { usePopup, type PopupAnchor, type PopupPlacement } from '../popup/use-popup.js';
 import {
   dropdownContext,
@@ -272,7 +272,7 @@ const Trigger = defineComponent(() => () => {
         if (event.defaultPrevented || (props.trigger !== 'click' && event.detail !== 0)) return;
         const element = event.currentTarget as HTMLElement;
         if (open.value || pendingOpen) dismiss(true);
-        else expand(element, element, { pointer: event.detail > 0 });
+        else expand(element, element, { pointer: event.detail > 0 || isPointerReturn(element) });
       },
       onContextmenu: (event: MouseEvent) => {
         const element = event.currentTarget as HTMLElement;

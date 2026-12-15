@@ -1804,16 +1804,29 @@ test('Escape from pointer-opened performance details returns quietly to its trig
   for (const enterPanel of [false, true]) {
     await trigger.click();
     await expect(panel).toBeVisible();
-    if (enterPanel) await panel.getByRole('button').focus();
+    if (enterPanel) {
+      // Move focus with a real pointer without activating the copy action.
+      await panel.getByRole('button').hover();
+      await page.mouse.down();
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+      await expect(panel.getByRole('button')).toBeFocused();
+    }
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
     await expect(trigger).toBeFocused();
     await expect(trigger).toHaveCSS('outline-style', 'none');
   }
+  await page.keyboard.press('Space');
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(trigger).toHaveCSS('outline-style', 'none');
   await page.keyboard.press('Enter');
   await expect(panel).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(panel.getByRole('button')).toBeFocused();
+  await expect(panel.getByRole('button')).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(trigger).toHaveCSS('outline-style', 'solid');

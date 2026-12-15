@@ -467,7 +467,12 @@ test('Dark Dropdown shows a distinct neutral highlight for pointer and keyboard'
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveCSS('outline-style', 'none');
   await trigger.click();
-  await expect(menu.getByRole('menuitem', { name: 'Copy' })).toHaveCSS('outline-style', 'none');
+  const copy = menu.getByRole('menuitem', { name: 'Copy' });
+  await expect(copy).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+  await expect(copy).toBeFocused();
+  await expect(copy).toHaveCSS('outline-style', 'none');
   await page.keyboard.press('ArrowDown');
   await expect(rename).toBeFocused();
   await expect(rename).toHaveCSS('outline-style', 'solid');

@@ -248,6 +248,23 @@ describe('TooltipService', () => {
     expect(service.active.value?.target).toBe(second);
   });
 
+  it('does not turn a pointer interaction into hint navigation on activation or typing', () => {
+    const { document, service } = createCoordinator();
+    const target = new FakeElement();
+    service.update(target as unknown as Element, 'Details');
+    document.dispatch('pointerdown', { pointerType: 'mouse' });
+    for (const key of ['Enter', ' ', 'a', 'Shift']) {
+      document.dispatch('keydown', { key });
+      document.dispatch('focusin', { target });
+      vi.advanceTimersByTime(tooltipDelays.show);
+      expect(service.active.value).toBeUndefined();
+    }
+    document.dispatch('keydown', { key: 'ArrowDown' });
+    document.dispatch('focusin', { target });
+    vi.advanceTimersByTime(tooltipDelays.show);
+    expect(service.active.value?.target).toBe(target);
+  });
+
   it.each([false, true])(
     'does not reopen a trigger hint on Escape (menu navigation: %s)',
     (navigate) => {

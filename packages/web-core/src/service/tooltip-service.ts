@@ -308,9 +308,14 @@ export class TooltipService {
 
   private onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return;
-    // Dismissal alone does not change the input method.
+    // Activation, text input and dismissal are not requests for a focus hint.
     if (event.key !== 'Escape') {
-      this.input = 'keyboard';
+      if (
+        ['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(
+          event.key
+        )
+      )
+        this.input = 'keyboard';
       return;
     }
     const active = this.active.value;

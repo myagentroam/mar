@@ -265,14 +265,16 @@ for (const [kind, title] of [
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
-    // Switch to keyboard activation without a fresh page or a Tab that resets focus.
+    // Activation is not navigation. A key that does nothing must not light the trigger either.
+    await page.keyboard.press('a');
+    await expect(trigger).toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Enter');
     await expect(initial).toBeFocused();
-    if (kind === 'message') await expect(initial).toHaveCSS('outline-style', 'solid');
+    await expect(initial).toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
-    await expect(trigger).toHaveCSS('outline-style', 'solid');
+    await expect(trigger).toHaveCSS('outline-style', 'none');
 
     await trigger.click();
     await expect(initial).toBeFocused();
