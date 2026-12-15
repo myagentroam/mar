@@ -193,6 +193,11 @@ describe('Node CLI orderly restart with the real SDK', () => {
       let hold = true;
       let goalCompleted = false;
       const http = createServer(async (request, response) => {
+        if (request.method === 'GET' && request.url === '/api/connectors/packages') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ packages: [] }));
+          return;
+        }
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(Buffer.from(chunk));
         const body = JSON.parse(Buffer.concat(chunks).toString());

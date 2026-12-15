@@ -1162,6 +1162,7 @@ describe('Node execution directory admission', () => {
       return '/workspace/validated';
     });
     const starts: Array<Record<string, unknown>> = [];
+    const migrateAssets = vi.fn();
     const coordinator = new ContinuousRunCoordinator({
       executionTerminating: () => undefined,
       keepRunActive: () => false,
@@ -1171,7 +1172,7 @@ describe('Node execution directory admission', () => {
       emitConversation: vi.fn(),
       clearImages: vi.fn(),
       cleanupAttachments: vi.fn(),
-      migrateAssets: vi.fn(),
+      migrateAssets,
       emitRun: vi.fn(),
       control: (operation, payload) => {
         if (operation === 'run.start') starts.push(payload);
@@ -1248,6 +1249,13 @@ describe('Node execution directory admission', () => {
           })
         ]
       });
+      const executionId = runtime.currentExecutionId(resumed.id)!;
+      expect(migrateAssets.mock.calls).toEqual([
+        [item.id, resumed.id],
+        [resumed.id, executionId]
+      ]);
+      coordinator.remove(executionId);
+      expect(preparedLeaseRelease).toHaveBeenCalledOnce();
     } finally {
       coordinator.clear();
     }

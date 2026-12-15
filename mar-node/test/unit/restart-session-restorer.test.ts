@@ -2,6 +2,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  CONNECTOR_EXECUTION_RESOURCES,
+  type ConnectorExecutionResourceCarrier
+} from '../../src/runner/contracts.js';
+import type { ConnectorVersionReference } from '../../src/connectors/store.js';
+import { RUNNER_EXECUTION_CONTEXT } from '../../src/runner/execution-context.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import { CommandStateStore } from '../../src/runner-command-engine.js';
 import { RunnerRegistry } from '../../src/runner/runner-registry.js';
@@ -29,7 +35,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-async function fixture(parentSessionId?: string) {
+async function fixture(parentSessionId?: string, pin?: ConnectorVersionReference) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-restart-inputs-'));
   const runtime = new NodeRuntimeState(
     () => 'node',
@@ -112,6 +118,7 @@ async function fixture(parentSessionId?: string) {
     commands,
     attachments,
     uploads: {} as never,
+    acquireConnectors: async () => (pin ? [pin] : []),
     runners: new RunnerRegistry([runner]),
     resolve: async () => ({ session: runtime.getAgentSession(session.id)! }),
     workspacePath: () => directory,
@@ -139,7 +146,22 @@ async function fixture(parentSessionId?: string) {
       const model = { ...authorizedModels[0]!, id: modelId, modelId: `fresh-${modelId}` };
       const fresh: PreparedRestartExecution = {
         ...checkpoint,
-        executionContext: runner.prepareExecutionContext({ marAgentModels: [model] }),
+        executionContext: runner.prepareExecutionContext({
+          marAgentModels: [model],
+          marAgentConnectors: pin
+            ? [
+                {
+                  packageId: pin.package.id,
+                  version: pin.package.version,
+                  configVersion: 1,
+                  instanceId: 'instance-1',
+                  bindingRevision: 3,
+                  config: {},
+                  scenes: ['RUN']
+                }
+              ]
+            : []
+        }),
         secretEnvironment: {
           FRESH_SECRET: `fresh-secret-${++preparationCount}`,
           GIT_LEASE_MARKER: `fresh-git-lease-${preparationCount}`
@@ -393,6 +415,67 @@ describe('Orderly restart input reconstruction', () => {
     expect(f.runtime.activeSessionRun('parent')).toBeUndefined();
     expect(f.inputState).toHaveBeenCalledTimes(1);
   });
+
+  function connectorPin() {
+    return {
+      package: { id: 'imagegen', version: '1.2.0' },
+      release: vi.fn(async () => undefined)
+    } as unknown as ConnectorVersionReference;
+  }
+
+  it('releases the pin once when Run creation fails after connector acquisition', async () => {
+    const pin = connectorPin();
+    const f = await fixture(undefined, pin);
+    vi.spyOn(f.runtime, 'createMessageRun').mockImplementationOnce(() => {
+      throw new Error('SESSION_NOT_FOUND');
+    });
+    await expect(
+      f.withExecution(f.session, f.execution, async (fresh) =>
+        f.messages.operations()['session.message']!({
+          sessionId: f.session.id,
+          clientMessageId: 'next',
+          content: 'Continue',
+          [RUNNER_EXECUTION_CONTEXT]: fresh.executionContext
+        })
+      )
+    ).rejects.toThrow('SESSION_NOT_FOUND');
+    expect(pin.release).toHaveBeenCalledOnce();
+  });
+
+  it.each(['rejected', 'throw'] as const)(
+    'releases the restored pin once on synchronous run.start failure (%s)',
+    async (outcome) => {
+      const pin = connectorPin();
+      const f = await fixture(undefined, pin);
+      f.control.mockImplementationOnce((_operation, payload) => {
+        if (outcome === 'throw') throw new Error('RUN_START_FAILED');
+        // A Runner can reject its input and publish a terminal event before returning.
+        const resources = (payload as ConnectorExecutionResourceCarrier)[
+          CONNECTOR_EXECUTION_RESOURCES
+        ]!;
+        void resources.references[0]!.release();
+        f.coordinator.remove(payload.runId as string);
+      });
+      await f.restorer.restore(f.entry, 'handoff');
+      await vi.waitFor(() => expect(f.control).toHaveBeenCalledOnce());
+      expect(pin.release).toHaveBeenCalledOnce();
+      f.coordinator.clear();
+      expect(pin.release).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('hands the freshly acquired connector pin to the restart continuation exactly once', async () => {
+    const pin = connectorPin();
+    const f = await fixture(undefined, pin);
+    await f.restorer.restore(f.entry, 'handoff');
+    await vi.waitFor(() => expect(f.control).toHaveBeenCalledOnce());
+    const payload = f.control.mock.calls[0]![1] as ConnectorExecutionResourceCarrier;
+    expect(payload).toMatchObject({ runnerInput: { connectors: [{ packageId: 'imagegen' }] } });
+    expect(payload[CONNECTOR_EXECUTION_RESOURCES]?.references).toEqual([pin]);
+    f.coordinator.clear();
+    expect(pin.release).not.toHaveBeenCalled();
+  });
+
   it('uses a marked continuation with the original context instead of resending an accepted input', async () => {
     const f = await fixture();
     f.entry.current!.suppressNotifications = true;
