@@ -113,7 +113,8 @@ test('Node management aligns filter typography and keeps rows compact without sh
     const status = page.getByRole('combobox', { name: 'Status:', exact: true });
     await expect(keyword).toBeVisible();
     const selectSize = await status.evaluate((control) => getComputedStyle(control).fontSize);
-    expect(selectSize).toBe(width < 768 ? '16px' : '13px');
+    expect(selectSize).toBe('13px');
+    const inputSize = width < 768 ? '15px' : selectSize;
     const typography = await keyword.evaluate((input) => {
       const text = getComputedStyle(input);
       const placeholder = getComputedStyle(input, '::placeholder');
@@ -126,8 +127,8 @@ test('Node management aligns filter typography and keeps rows compact without sh
       };
     });
     expect.soft(typography).toEqual({
-      textSize: selectSize,
-      placeholderSize: selectSize,
+      textSize: inputSize,
+      placeholderSize: inputSize,
       textWeight: '400',
       placeholderWeight: '400',
       differentColors: true
@@ -140,7 +141,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     const sort = nameHeader.getByRole('button');
     const edit = row.getByRole('button', { name: 'Edit', exact: true });
     await expect(row).toBeVisible();
-    await expect(status).toHaveCSS('height', width < 768 ? '36px' : '30px');
+    await expect(status).toHaveCSS('height', width < 768 ? '32px' : '30px');
     // Toolbar filters use the navigation scale; row actions and dialog fields use compact controls.
     const compact = await row.evaluate((el) =>
       parseFloat(getComputedStyle(el).getPropertyValue('--mar-compact-control-size'))
@@ -174,7 +175,7 @@ test('Node management aligns filter typography and keeps rows compact without sh
     await expect(editor).toHaveValue('Node');
     const editorSize =
       width < 768
-        ? '16px'
+        ? '15px'
         : await editor.evaluate((el) =>
             getComputedStyle(el).getPropertyValue('--mar-ui-font-size-control').trim()
           );
@@ -354,7 +355,7 @@ test('Dialog and MessageBox titles use the panel title size', async ({ page }) =
           .getPropertyValue('--mar-font-size-title')
           .trim()
       }));
-      expect(sizes.actual).toBe(viewport.width < 768 ? '17px' : sizes.expected);
+      expect(sizes.actual).toBe(viewport.width < 768 ? '14px' : sizes.expected);
       const actions = page.locator('.mar-ui-dialog:visible > .mar-ui-dialog__footer');
       await expect(actions).toHaveCSS('border-top-width', '1px');
       for (const action of await actions.getByRole('button').all()) {

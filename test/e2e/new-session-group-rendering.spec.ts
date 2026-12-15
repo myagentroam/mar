@@ -232,10 +232,11 @@ test.describe('Mobile workspace welcome', () => {
     await openWorkspace(page, true, true);
     const editor = page.locator('.composer-input');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(editor).toHaveCSS('font-size', '16px');
+    await expect(editor).toHaveCSS('font-size', '15px');
+    await expect(editor).toHaveCSS('min-height', '96px');
     await editor.tap();
     await expect(editor).toBeFocused();
-    await expect(editor).toHaveCSS('font-size', '16px');
+    await expect(editor).toHaveCSS('font-size', '15px');
     const source = await page.context().newPage();
     await source.setContent('<textarea>Draft</textarea>');
     await source.locator('textarea').selectText();
@@ -243,6 +244,9 @@ test.describe('Mobile workspace welcome', () => {
     await source.close();
     await editor.press('ControlOrMeta+v');
     await expect(editor).toHaveValue('Draft');
+    await editor.fill('First\nSecond\nThird');
+    expect(await editor.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
+    await editor.fill('Draft');
     await editor.blur();
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(editor).toHaveCSS('font-size', '17.6px');

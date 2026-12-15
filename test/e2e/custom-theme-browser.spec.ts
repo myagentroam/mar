@@ -115,7 +115,7 @@ test.beforeEach(async ({ page }) => {
 
 for (const width of [1280, 390]) {
   test(`standard single-line controls align at ${width}px`, async ({ page }, testInfo) => {
-    const height = width < 768 ? 36 : 26;
+    const height = width < 768 ? 32 : 26;
     await page.setViewportSize({ width, height: 900 });
     const fields = page.getByRole('region', { name: 'Standard field boundaries' });
     for (const control of [
@@ -2752,10 +2752,7 @@ for (const scheme of ['Light', 'Dark']) {
             'color',
             conversationText
           );
-        await expect(typography.locator('.agent-markdown')).toHaveCSS(
-          'font-size',
-          width < 768 ? '15px' : '14px'
-        );
+        await expect(typography.locator('.agent-markdown')).toHaveCSS('font-size', '14px');
         await expect(typography.locator('.conversation-metadata')).toHaveCSS(
           'color',
           conversationSecondary
@@ -3019,11 +3016,11 @@ for (const scheme of ['Light', 'Dark']) {
         const expected = {
           '--mar-sidebar-header-height': mobile ? '46px' : '44px',
           '--mar-brand-logo-size': mobile ? '32px' : '35px',
-          '--mar-font-size-body': mobile ? '0.9375rem' : '14px',
-          '--mar-font-size-control': mobile ? '0.875rem' : '12px',
-          '--mar-compact-control-size': mobile ? '36px' : '26px',
+          '--mar-font-size-body': mobile ? '0.875rem' : '14px',
+          '--mar-font-size-control': mobile ? '0.8125rem' : '12px',
+          '--mar-compact-control-size': mobile ? '32px' : '26px',
           '--mar-utility-control-size': mobile ? '28px' : '24px',
-          '--mar-session-row-min-height': mobile ? '40px' : '32px',
+          '--mar-session-row-min-height': mobile ? '34px' : '32px',
           '--mar-workbench-sidebar-width': mobile ? '222px' : width <= 860 ? '220px' : '244px'
         };
         const actual = await page.locator('html').evaluate((element, names) => {

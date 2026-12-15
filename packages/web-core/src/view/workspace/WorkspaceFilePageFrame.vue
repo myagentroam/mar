@@ -299,7 +299,6 @@ defineExpose({ root });
   }
 
   .workspace-file-page-frame-header .file-preview-kind {
-    align-self: flex-start;
     font-size: 1rem;
   }
 

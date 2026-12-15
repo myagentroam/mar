@@ -568,10 +568,4 @@ const emit = defineEmits<{
     justify-self: end;
   }
 }
-
-@media (max-width: 767px) {
-  .composer-shell .composer-input {
-    min-height: 76px !important;
-  }
-}
 </style>

@@ -12,16 +12,18 @@ test.afterAll(async () => {
 test.describe('Touch input typography', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test('Single and multiline fields share the focus-safe input size', async ({ page }) => {
+  test('Single and multiline fields share the same size before and after focus', async ({
+    page
+  }) => {
     await page.goto(`${fixture.url}mar-input.html`);
     const action = page.getByRole('button', { name: 'Search', exact: true });
-    await expect(action).toHaveCSS('font-size', '14px');
+    await expect(action).toHaveCSS('font-size', '13px');
     for (const name of ['Query', 'Notes', 'Search terms']) {
       const field = page.getByRole('textbox', { name });
-      await expect(field).toHaveCSS('font-size', '16px');
+      await expect(field).toHaveCSS('font-size', '15px');
       await field.tap();
       await expect(field).toBeFocused();
-      await expect(field).toHaveCSS('font-size', '16px');
+      await expect(field).toHaveCSS('font-size', '15px');
     }
     await page.setViewportSize({ width: 915, height: 412 });
     await expect(action).toHaveCSS('font-size', '12px');

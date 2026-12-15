@@ -894,6 +894,8 @@ onMounted(() => {
 @media (max-width: 767px) {
   .composer-queue {
     --composer-work-max-height: 120px;
+    /* Reserve the same line height for the pause notice and the draft limit. */
+    --queue-paused-line: max(1.125rem, 1.5 * var(--mar-font-size-meta));
   }
 
   .queue-item.editing .queue-item-actions {
@@ -926,11 +928,11 @@ onMounted(() => {
   }
 
   .composer-queue-paused {
-    line-height: 1.5;
+    line-height: var(--queue-paused-line);
   }
 
   .composer-queue-toolbar ~ .composer-work-list {
-    --queue-paused-space: calc(1.5 * var(--mar-font-size-meta) + 4px);
+    --queue-paused-space: calc(var(--queue-paused-line) + 4px);
   }
 
   .composer-queue-input :deep(textarea) {
@@ -963,6 +965,11 @@ onMounted(() => {
   .goal-actions button {
     min-width: 0;
     padding: 0 3px;
+  }
+
+  .editing-goal .goal-card {
+    row-gap: 4px;
+    padding-block-start: 4px;
   }
 
   .goal-editor {

@@ -1307,6 +1307,13 @@ test('The end of a long code file can scroll above the mobile toolbar', async ({
   expect(line.y + line.height).toBeLessThanOrEqual(overlay.y);
   const input = editor.locator('.cm-content');
   await expect(input).toHaveCSS('font-size', '13px');
+  const header = page.locator('.workspace-file-page-frame-header');
+  const title = header.locator('h2');
+  await expect(title).toHaveCSS('font-size', '14px');
+  await expect(header.locator('small')).toHaveCSS('font-size', '12px');
+  const iconBox = (await header.locator('.file-preview-kind').boundingBox())!;
+  const titleBox = (await header.locator('.workspace-file-page-frame-title').boundingBox())!;
+  expect(iconBox.y + iconBox.height / 2).toBeCloseTo(titleBox.y + titleBox.height / 2, 0);
   await input.press('ControlOrMeta+Home');
   await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
   await input.press('ControlOrMeta+End');

@@ -17,7 +17,9 @@
 
 /* Keep field values independent from compact buttons and inline tools. */
 @media (max-width: 767px), (pointer: coarse) {
-  .mar-ui-field-frame {
+  .mar-ui-field-frame:where(
+    :has(.mar-ui-field-frame__control:is(input, textarea):not([readonly]))
+  ) {
     --mar-ui-field-value-size: var(--mar-ui-font-size-input);
   }
 }

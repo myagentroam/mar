@@ -1013,10 +1013,6 @@ defineExpose({ reveal });
   .workspace-file-tree {
     --file-tree-row-size: 24px;
   }
-
-  .tree-name {
-    font-size: var(--mar-font-size-navigation);
-  }
 }
 
 .file-tree-row,
@@ -1117,6 +1113,7 @@ defineExpose({ reveal });
 }
 
 .tree-name {
+  font-size: var(--mar-font-size-navigation);
   padding-right: 2px;
   color: var(--mar-text-primary);
   line-height: 1.5;

@@ -35,7 +35,7 @@ test('Table updates conditional status slots without replacing the data', async 
 
 for (const [width, compact, headerFont, bodyFont] of [
   [1280, 26, '12px', '13px'],
-  [390, 36, '12px', '13px']
+  [390, 32, '11px', '13px']
 ] as const) {
   test(`Table keeps a compact header and readable rows at ${width}px`, async ({
     page
@@ -372,7 +372,7 @@ for (const moveFocus of [false, true]) {
 
 for (const [width, font, height] of [
   [1280, '12px', 52],
-  [390, '12px', 72]
+  [390, '11px', 64]
 ] as const) {
   test(`Table empty text uses compact typography at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 850 });

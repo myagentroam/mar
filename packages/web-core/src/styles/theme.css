@@ -361,22 +361,23 @@ html.console-ui[data-theme='dark'] .mar-runner-brand-icon[data-runner='codex'] {
   :root,
   .mar-theme-preview {
     --mar-sidebar-header-height: 46px;
-    --mar-font-size-title: 1.0625rem;
-    --mar-font-size-body: 0.9375rem;
-    --mar-font-size-control: 0.875rem;
+    --mar-font-size-title: 0.875rem;
+    --mar-font-size-body: 0.875rem;
+    --mar-font-size-control: 0.8125rem;
     --mar-font-size-navigation: var(--mar-font-size-control);
-    --mar-font-size-detail: var(--mar-font-size-control);
-    --mar-font-size-meta: 0.75rem;
-    --mar-font-size-nano: 0.6875rem;
-    --mar-compact-control-size: 36px;
-    --mar-compact-row-size: 34px;
-    --mar-session-row-min-height: 40px;
-    --mar-settings-row-height: 40px;
+    --mar-font-size-detail: 0.75rem;
+    --mar-font-size-meta: 0.6875rem;
+    --mar-font-size-nano: 0.625rem;
+    --mar-compact-control-size: 32px;
+    --mar-compact-row-size: 26px;
+    --mar-session-row-min-height: 34px;
+    --mar-settings-row-height: 36px;
+    --mar-font-size-input: max(15px, 0.9375rem);
   }
 }
 
 /* Size before focus; a touch device can also use the wide layout in landscape. */
-@media (max-width: 767px), (pointer: coarse) {
+@media (min-width: 768px) and (pointer: coarse) {
   :root,
   .mar-theme-preview {
     --mar-font-size-input: max(16px, 1rem);

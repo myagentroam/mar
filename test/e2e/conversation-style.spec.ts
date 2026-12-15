@@ -275,7 +275,7 @@ for (const locale of ['en-US', 'zh-CN']) {
               'Roll back this conversation',
               'Permanently delete this user message and all later conversation history'
             ];
-      const iconSize = width < 768 ? '15px' : '14px';
+      const iconSize = '14px';
       const targetSize = width < 768 ? '36px' : '24px';
       const copiedLabel = locale === 'zh-CN' ? '消息已复制' : 'Message copied';
       for (const theme of ['daylight', 'dark']) {
@@ -286,7 +286,7 @@ for (const locale of ['en-US', 'zh-CN']) {
           const message = page.locator(`.conversation-item.${kind}`);
           const footer = message.locator('.conversation-message-actions');
           const time = footer.locator('time');
-          await expect(time).toHaveCSS('font-size', '12px');
+          await expect(time).toHaveCSS('font-size', width < 768 ? '11px' : '12px');
           const timeBox = (await time.boundingBox())!;
           const actions = footer.locator('.conversation-message-action');
           await expect(actions).toHaveCount(kind === 'user_message' ? 3 : 2);
@@ -2860,7 +2860,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(page.locator('.composer-shell')).toHaveCSS('border-top-width', '1px');
       await expect(page.locator('.composer textarea')).toHaveCSS(
         'font-size',
-        width < 768 ? '16px' : '14px'
+        width < 768 ? '15px' : '14px'
       );
       await expect(page.locator('.composer textarea')).toHaveCSS('color', tokens.primary);
       const placeholder = await page.locator('.composer textarea').evaluate((element) => {
