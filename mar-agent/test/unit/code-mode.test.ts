@@ -85,6 +85,30 @@ function expectCellEnvelope(result: ToolExecutionResult, status: 'completed') {
 }
 
 describe('QuickJS Code Mode', () => {
+  it('accepts command only as a single JavaScript source field', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const run = (args: unknown) =>
+      host.executeTool({ name: 'code_exec', arguments: args }, context());
+    try {
+      const command = 'observe.text(6 * 7)';
+      expect(observedValues(await run({ command }))).toEqual(['42']);
+      for (const args of [
+        { command, code: command },
+        { command, cwd: '.' },
+        { command: 42 },
+        { command: ' ' },
+        { input: command }
+      ])
+        await expect(run(args)).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
+      await expect(run({ command: 'git status' })).rejects.toMatchObject({
+        code: 'MAR_AGENT_CODE_SYNTAX_ERROR'
+      });
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it.each([
     ['line', '\u2028'],
     ['paragraph', '\u2029'],

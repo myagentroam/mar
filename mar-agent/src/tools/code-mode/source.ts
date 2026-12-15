@@ -1,3 +1,4 @@
+import { codeInputSource } from '../shared/code-input.js';
 import { AgentError } from '../../error.js';
 import { TOOL_EXECUTION_LIMITS as limits } from '../execution-limits.js';
 import { textToolInputError } from '../shared/text-input.js';
@@ -10,16 +11,7 @@ export interface CodeProgram {
 
 /** Validate the submitted cell before registration. Keep the original for events and input limits. */
 export function parseCodeInput(value: unknown) {
-  const source =
-    typeof value === 'string'
-      ? value
-      : value &&
-          typeof value === 'object' &&
-          !Array.isArray(value) &&
-          Object.keys(value).length === 1 &&
-          'code' in value
-        ? value.code
-        : undefined;
+  const source = codeInputSource(value);
   if (typeof source !== 'string') throw textToolInputError('code', value);
   if (!source.trim() || Buffer.byteLength(source) > limits.codeMaxInputBytes)
     throw new AgentError(

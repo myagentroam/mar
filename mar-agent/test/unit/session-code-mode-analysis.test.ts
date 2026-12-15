@@ -60,10 +60,13 @@ describe('Code Mode session diagnostics', () => {
       started('code_exec', 'd', "const s=<<'T'\nabc\nT\n`"),
       started('code_exec', 'e', 'const bad=<<TAG\nabc\nTAG'),
       started('code_exec', 'f', 'await tools.apply_patch(p)'),
+      started('code_exec', 'h', { command: 'observe.text(2)', permission: { action: 'allow' } }),
+      started('code_exec', 'ambiguous', { code: 'observe.text(1)', command: 'observe.text(2)' }),
+      started('code_exec', 'g', { command: 'observe.text(1)' }),
       started('apply_patch', 'p2', {}, 'f')
     ]);
     expect(report.codeMode.heredoc).toMatchObject({
-      sourceCellCount: 6,
+      sourceCellCount: 8,
       cellCount: 1,
       blockCount: 2,
       parseFailureCount: 2,

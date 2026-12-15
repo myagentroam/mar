@@ -263,13 +263,18 @@ export class ExtensionSessionTools {
           permissionPolicy?.assertDispatch();
           const normalized = this.toolRuntime.normalizeInput(
             target.arguments,
-            binding.definition.inputSchema
+            binding.definition.inputSchema,
+            target.name
           );
           const explicitlyApproved =
             approved?.name === target.name &&
             isDeepStrictEqual(
               normalized,
-              this.toolRuntime.normalizeInput(approved.arguments, binding.definition.inputSchema)
+              this.toolRuntime.normalizeInput(
+                approved.arguments,
+                binding.definition.inputSchema,
+                target.name
+              )
             );
           if (admitEarlyHandler) {
             // Only the validated terminal binding can leave an irreversible admission record.

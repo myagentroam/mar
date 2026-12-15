@@ -24,7 +24,7 @@ export interface ExtensionToolRuntime {
         ): Promise<ToolCall>;
       }
     | undefined;
-  normalizeInput(input: unknown, schema: unknown): unknown;
+  normalizeInput(input: unknown, schema: unknown, toolName: string): unknown;
   validateResult(result: ToolExecutionResult): ToolExecutionResult;
   independent<T>(run: () => T): T;
   validateCallers(definition: ClientToolDefinition): void;

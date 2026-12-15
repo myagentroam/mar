@@ -1,5 +1,12 @@
+import { codeInputSource } from './shared/code-input.js';
+
 /** Compatibility is not validation: required fields, types and values stay with the tool. */
-export function normalizeToolInput(input: unknown, schema: unknown): unknown {
+export function normalizeToolInput(input: unknown, schema: unknown, toolName?: string): unknown {
+  // Resolve the alias before closed-schema filtering can erase it or hide a conflict.
+  if (toolName === 'code_exec' && record(input) && Object.hasOwn(input, 'command')) {
+    const code = codeInputSource(input);
+    return code === undefined ? {} : { code };
+  }
   const visit = (value: unknown, definition: unknown, depth: number): unknown => {
     if (depth > 64 || value === null || typeof value !== 'object') return value;
     const shape = record(definition) ? definition : {};
