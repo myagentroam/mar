@@ -132,7 +132,7 @@ export const personalSettingsZhCN = {
     stopRun: '消息输入框：停止当前任务',
     openFileReferences: '消息输入框：打开文件与文件夹引用列表',
     openAgentCommands: '消息输入框：打开当前 Agent 的可用命令',
-    saveQueuedMessage: '队列编辑：保存修改',
+    saveQueuedMessage: '队列编辑：桌面端保存，移动端换行',
     runQueuedMessage: '队列编辑：执行修改后的消息',
     closeFileTab: '文件标签：关闭当前标签',
     modelMenuGroup: '模型菜单：切换模型与推理强度分组',

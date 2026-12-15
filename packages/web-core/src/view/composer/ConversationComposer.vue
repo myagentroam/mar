@@ -52,7 +52,7 @@ function replaceRange(start: number, end: number, text: string): boolean {
   return completionEditor.value?.replaceRange(start, end, text) ?? false;
 }
 
-defineExpose({ focusAt, focus, replaceRange });
+defineExpose({ editorElement, focusAt, focus, replaceRange });
 
 const props = withDefaults(
   defineProps<{

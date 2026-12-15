@@ -1,6 +1,6 @@
 ---
 title: Sessions, Runs, and Message Queues
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 # Sessions, Runs, and Message Queues
@@ -13,7 +13,7 @@ In **Work**, stopping a task, closing the browser, and deleting a session have d
 
 Only one run executes in a session at a time. Messages sent during a run are queued in order and start after the current one ends; different sessions can run concurrently. Stopping also pauses that session's queue so messages do not start without confirmation. `Ctrl+Enter` prioritizes a message, but delivery depends on the Agent and run state: MAR Agent may accept additional input at a safe boundary, while other cases may stop the current run first. See [sending and queuing messages](../workbench/composer.md).
 
-While editing a queued message, press `Enter` to save, `Shift+Enter` or `Alt+Enter` to insert a line break, and `Ctrl+Enter` to run it immediately. Clicking **Steer** or pressing `Ctrl+Enter` while editing first saves the current editor content and then runs that message. If saving fails, the message is not run.
+When editing a queued message on mobile, press `Enter` for a new line and tap **Save** to confirm your edits. On desktop, press `Enter` to save or `Shift+Enter` or `Alt+Enter` for a new line. Clicking **Steer** or pressing `Ctrl+Enter` while editing first saves the current editor content and then runs that message. If saving fails, the message is not run.
 
 | Status  | Meaning                        | Suggested action             |
 | ------- | ------------------------------ | ---------------------------- |

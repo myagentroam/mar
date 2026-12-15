@@ -1386,6 +1386,14 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   expect(mobileQueueEditLayout.bottomGap).toBeLessThanOrEqual(5);
   const queueEditor = pendingWork.locator('.composer-queue-input textarea');
   await expect(queueEditor).toHaveCSS('font-size', mobileQueueLayout.contentFontSize!);
+  await queueEditor.fill('第一行');
+  await queueEditor.press('Enter');
+  await expect(queueEditor).toHaveValue('第一行\n');
+  await input.fill('主输入框');
+  await input.press('Enter');
+  await expect(input).toHaveValue('主输入框\n');
+  await expect(queueEditor).toHaveValue('第一行\n');
+  await input.fill('');
   await queueEditor.fill('第一行\n第二行');
   await expect
     .poll(async () => (await queueEditor.boundingBox())?.height)

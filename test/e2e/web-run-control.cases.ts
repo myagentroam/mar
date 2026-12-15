@@ -133,6 +133,19 @@ test('Queued messages remain only in the queue until an authoritative Turn is pr
     return { saveTop: save?.top, executeTop: execute?.top };
   });
   expect(actionPosition.saveTop).toBe(actionPosition.executeTop);
+  const draft = queue.locator('.composer-queue-input textarea');
+  await draft.fill('未保存的排队修改');
+  await input.fill('主输入框独立发送');
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().includes('/messages')
+  );
+  await input.press('Enter');
+  expect((await sent).postDataJSON()).toMatchObject({
+    content: '主输入框独立发送',
+    deliveryIntent: 'SEND'
+  });
+  await expect(input).toHaveValue('');
+  await expect(draft).toHaveValue('未保存的排队修改');
   await expect(
     page.locator('.conversation-message').filter({ hasText: queuedMessage })
   ).toHaveCount(0);
