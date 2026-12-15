@@ -32,6 +32,38 @@ describe('MAR Agent history projection', () => {
     ]);
   });
 
+  it.each([
+    [{}, 'CODE', 'observe.text(42)', true],
+    [{ code: 'submitted()' }, 'CODE', 'submitted()', false],
+    ['submitted()', 'CODE', 'submitted()', false],
+    [{}, 'SHELL', '{}', false]
+  ] as const)(
+    'replays code from the start input or its paired CODE source (%j, %s)',
+    (input, kind, command, truncated) => {
+      const call = { toolName: 'code_exec', callId: 'cell' };
+      const turns = projectMarAgentHistory(session, [
+        entry({ ...eventBase(1, 'code-turn'), ...call, type: 'tool.started', input }),
+        entry({
+          ...eventBase(2, 'code-turn'),
+          ...call,
+          type: 'tool.completed',
+          summary: '42',
+          data: {
+            cellId: 'c_123456789abc',
+            status: 'completed',
+            executionSource: { kind, text: 'observe.text(42)', truncated: true }
+          }
+        })
+      ]);
+      expect(turns[0]?.items).toHaveLength(1);
+      const payload = turns[0]!.items[0]!.payload;
+      expect(payload).toMatchObject({ command });
+      if (truncated)
+        expect(payload).toHaveProperty('toolPresentation.execution.truncation.input', true);
+      else expect(payload).not.toHaveProperty('toolPresentation.execution.truncation.input');
+    }
+  );
+
   it('bounds lookup and copy work as distinct items accumulate in a long Turn', () => {
     const size = 4_000;
     const entries = Array.from({ length: size }, (_, index) =>

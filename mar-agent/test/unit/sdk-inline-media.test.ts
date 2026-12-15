@@ -785,7 +785,13 @@ describe('SDK inline media lifecycle', () => {
           expect(events.filter((event) => event.type === 'thought.recorded')).toEqual([
             expect.objectContaining({ callId: 'thought-1', title })
           ]);
-          expect(JSON.stringify(events)).not.toContain(content);
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'tool.started',
+              toolName: 'thought',
+              input: { title, content }
+            })
+          );
           expect(thought?.payload).toMatchObject({ title });
           expect(JSON.stringify(thought?.payload)).not.toContain(content);
           expect(adapter.requests[2]!.imageHashes).toEqual([imageHash(second)]);

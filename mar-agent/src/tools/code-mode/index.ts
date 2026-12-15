@@ -45,8 +45,6 @@ const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits 
 
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
-  // Source can contain private notes. Publish safe source with the settled cell instead.
-  eventInputFields: [],
   description: `Run JavaScript with programmatic tools.
 - Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 - Avoid control characters as placeholders. Never pass literal NUL to exec.

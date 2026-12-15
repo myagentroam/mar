@@ -48,7 +48,6 @@ export class CodeCellExecutionError extends AgentError {
 }
 type Status = 'running' | 'completed' | 'failed' | 'cancelled';
 interface Cell {
-  privateSource: boolean;
   deliveredThoughts: Set<string>;
   source: import('../contracts.js').ExecutionSource;
   cellId: string;
@@ -246,9 +245,6 @@ export class CodeCells {
     );
     const cell: Cell = {
       deliveredThoughts: new Set(),
-      // Until settlement a cell can still invoke Thought through a computed name.
-      privateSource:
-        context.codeMode?.tools.some((tool) => tool.name === THOUGHT_TOOL_NAME) ?? false,
       source: { kind: 'CODE', text: source.slice(0, 10_000), truncated: source.length > 10_000 },
       cellId: this.#handles.create(),
       sessionId: context.sessionId,
@@ -349,9 +345,6 @@ export class CodeCells {
           cell.error = error;
           outcome = 'failed';
         }
-        cell.privateSource = [...cell.calls.values()].some(
-          (call) => call.toolName === THOUGHT_TOOL_NAME
-        );
         cell.status = outcome;
         // Terminal capacity follows completion order, not the original start order.
         this.#cells.delete(cell.cellId);
@@ -393,8 +386,7 @@ export class CodeCells {
         'MAR_AGENT_CODE_CELL_NOT_FOUND',
         'Code Exec cell is unavailable in this Session.'
       );
-    if (!cell.privateSource && context.onExecutionSource)
-      await context.onExecutionSource({ ...cell.source });
+    await context.onExecutionSource?.({ ...cell.source });
     context.signal.throwIfAborted();
     if (input.action === 'cancel' && cell.status === 'running') {
       cell.controller.abort(
@@ -506,7 +498,7 @@ export class CodeCells {
             status: cell.status,
             cached: true,
             ...wait,
-            ...(cell.privateSource ? {} : { executionSource: cell.source })
+            executionSource: cell.source
           },
           truncated: data.truncated
         };
@@ -523,7 +515,7 @@ export class CodeCells {
       return {
         ...cell.terminal,
         data,
-        eventData: { ...data, ...(cell.privateSource ? {} : { executionSource: cell.source }) },
+        eventData: { ...data, executionSource: cell.source },
         content: JSON.stringify(data),
         truncated: cell.terminal.truncated || bounded.truncated
       };
@@ -577,7 +569,7 @@ export class CodeCells {
         calls: undefined,
         observations: remapped.map(visibleObservation)
       }),
-      // The private ledger is cumulative, but each completed note is delivered
+      // The call ledger is cumulative, but each completed note is delivered
       // once, even if the next wait belongs to another Execution.
       calls: [...cell.calls.values()].filter((call) => {
         if (call.toolName !== THOUGHT_TOOL_NAME || call.status !== 'completed') return true;
@@ -591,7 +583,7 @@ export class CodeCells {
         ...data,
         ...cell.display,
         status: cell.status,
-        ...(cell.privateSource ? {} : { executionSource: cell.source })
+        executionSource: cell.source
       },
       truncated: cell.truncated || structured.truncated,
       ...(visibleImages.length ? { images: visibleImages } : {})
