@@ -457,6 +457,17 @@ describe('Workbench protocol contracts', () => {
     };
     const payload = { clientMessageId: 'input', text: 'first', contexts: [], delivery: 'ACCEPTED' };
     expect(conversationItemSchema.parse({ ...message, payload }).payload).toEqual(payload);
+    const reply = {
+      ...message,
+      kind: 'assistant_message',
+      payload: { text: 'Done', model: null, format: 'markdown', rewindAfter: 'reply:turn:event' }
+    };
+    expect(conversationItemSchema.parse(reply).payload).toEqual(reply.payload);
+    for (const rewindAfter of ['', 'x'.repeat(257), 1])
+      expect(
+        conversationItemSchema.safeParse({ ...reply, payload: { ...reply.payload, rewindAfter } })
+          .success
+      ).toBe(false);
     const anchored = { ...payload, rewindBefore: 'before:native' };
     expect(
       conversationItemSchema.parse({ ...message, payload: { ...anchored, future: true } }).payload

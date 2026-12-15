@@ -284,6 +284,11 @@ export interface SessionStore {
       readonly boundaryTurnId: string | null;
       /** Exclude the named Turn, including any work still in progress. */
       readonly beforeTurn?: boolean;
+      /** Cut within the named Turn at a durable reply or inserted input. */
+      readonly messageBoundary?: {
+        readonly kind: 'afterMessage' | 'beforeInput';
+        readonly id: string;
+      };
       readonly title: string;
     }
   ): Promise<SessionStoreSession>;

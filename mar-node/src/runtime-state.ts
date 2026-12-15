@@ -1386,7 +1386,15 @@ export class NodeRuntimeState {
 
   confirmInitialInput(runId: string, rewindBefore?: string): boolean {
     const turn = this.currentTurnForRun(runId);
-    if (turn?.pendingInitialInput === undefined) return false;
+    if (!turn) return false;
+    // Queued turns are already visible and have no pending HTTP receipt. Publish their
+    // native boundary as an item revision when the SDK confirms the write.
+    if (turn.pendingInitialInput === undefined) {
+      if (!rewindBefore || !turn.userItemId) return false;
+      const input = turn.items.find((item) => item.id === turn.userItemId);
+      if (!input || !isRecord(input.payload) || input.payload.rewindBefore !== undefined)
+        return false;
+    }
     this.updateCurrentTurnForRun(runId, ({ pendingInitialInput: _pending, ...confirmed }) =>
       rewindBefore === undefined
         ? confirmed
@@ -1394,7 +1402,11 @@ export class NodeRuntimeState {
             ...confirmed,
             items: confirmed.items.map((item) =>
               item.id === confirmed.userItemId && isRecord(item.payload)
-                ? { ...item, payload: { ...item.payload, rewindBefore } }
+                ? {
+                    ...item,
+                    revision: item.revision + 1,
+                    payload: { ...item.payload, rewindBefore }
+                  }
                 : item
             )
           }

@@ -5,9 +5,6 @@ export function createSessionState(initial, order, limits) {
   const entries = new Map();
   const recency = new Set(order ?? initial.map((e) => e.key));
   const touches = new Set();
-  const data = new Set(),
-    functions = new Set();
-  const group = (entry) => (entry.kind === 'function' ? functions : data);
   let bytes = 2,
     serial = 0,
     journal = [],
@@ -39,14 +36,13 @@ export function createSessionState(initial, order, limits) {
     bytes += item.size + (entries.size ? 1 : 0);
     entries.set(e.key, item);
   }
-  for (const key of recency) group(entries.get(key).entry).add(key);
   let base = new Map(entries);
   const record = (op) => {
     if (journal?.length === limits.stateMutations) journal = null;
     journal?.push(op);
   };
   const touch = (key) => {
-    for (const set of [recency, group(entries.get(key).entry), touches]) {
+    for (const set of [recency, touches]) {
       set.delete(key);
       set.add(key);
     }
@@ -58,7 +54,6 @@ export function createSessionState(initial, order, limits) {
     entries.delete(key);
     recency.delete(key);
     touches.delete(key);
-    group(old.entry).delete(key);
     bytes -= old.size + (entries.size ? 1 : 0);
     return true;
   }
@@ -68,19 +63,12 @@ export function createSessionState(initial, order, limits) {
     const entry = { key, value: JSON.parse(raw), ...(kind ? { kind } : {}) };
     const old = entries.get(key);
     const item = slot(entry, id ?? ++serial);
-    const set = group(entry);
-    const victim =
-      !set.has(key) && set.size === limits.stateEntries ? set.values().next().value : undefined;
     if (item.size + 2 > limits.stateTotalBytes)
       invalid('State entry exceeds the total byte limit.');
-    if (victim !== undefined) {
-      if (old || entries.size !== limits.stateEntries) journal = null;
-      remove(victim);
-    }
-    if (old) {
-      bytes -= old.size;
-      group(old.entry).delete(key);
-    }
+    const victim =
+      !old && entries.size === limits.stateEntries ? recency.values().next().value : undefined;
+    if (victim !== undefined) remove(victim);
+    if (old) bytes -= old.size;
     bytes += item.size + (!old && entries.size ? 1 : 0);
     entries.set(key, item);
     touch(key);

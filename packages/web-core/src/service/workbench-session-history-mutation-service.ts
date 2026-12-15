@@ -1,7 +1,7 @@
 import { computed, shallowRef } from 'vue';
 import type { ConversationItem, ConversationTurn, Session } from '../model/workbench.js';
 import {
-  conversationRewindBoundary,
+  conversationRewindTarget,
   conversationRollbackBoundary
 } from '../util/conversation-history.js';
 import { conversationItemText } from '../util/conversation-presentation.js';
@@ -25,7 +25,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
   readonly currentRevision: () => number;
   readonly canRewind: () => boolean;
   readonly canRollback: () => boolean;
-  readonly confirmRewind: (before: boolean) => Promise<boolean>;
+  readonly confirmRewind: (position: 'before' | 'afterMessage' | 'afterTurn') => Promise<boolean>;
   readonly confirmRollback: () => Promise<boolean>;
   readonly request: WorkbenchHttpService['request'];
   readonly sessionPathId: (sessionId: string) => string;
@@ -70,24 +70,24 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     item: ConversationItem
   ): Promise<SessionHistoryMutationResult> {
     const source = options.current();
-    const boundary = conversationRewindBoundary(turn, item);
+    const target = conversationRewindTarget(turn, item);
     if (
       source === undefined ||
       owner.value !== undefined ||
       !options.canRewind() ||
-      boundary === undefined
+      target === undefined
     )
       return { status: 'SKIPPED' };
     let revision = options.currentRevision();
-    const before = item.kind === 'user_message';
+    const before = target.position === 'before';
     const body = {
       nodeId: source.nodeId,
       turnId: turn.turnId ?? turn.id,
       position: before ? 'BEFORE' : 'AFTER',
-      boundary
+      boundary: target.boundary
     };
     if (
-      !(await options.confirmRewind(before)) ||
+      !(await options.confirmRewind(target.position)) ||
       !options.canRewind() ||
       !isCurrent(source.nodeId, source.session, revision)
     )

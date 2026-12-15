@@ -91,6 +91,24 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('Session history mutations', () => {
+  it('branches only from a completed live message with its own boundary', async () => {
+    const f = fixture();
+    const active = { ...turn, status: 'RUNNING' };
+    const reply = {
+      ...user,
+      kind: 'assistant_message' as const,
+      payload: { text: 'Done', rewindAfter: 'after:turn:event' }
+    };
+    await expect(f.service.rewind(active, { ...reply, status: 'IN_PROGRESS' })).resolves.toEqual({
+      status: 'SKIPPED'
+    });
+    await expect(f.service.rewind(active, reply)).resolves.toMatchObject({ status: 'APPLIED' });
+    expect(JSON.parse(String(f.request.mock.calls[0]?.[1]?.body))).toMatchObject({
+      position: 'AFTER',
+      boundary: 'after:turn:event'
+    });
+    expect(f.draft()).toBe('');
+  });
   it('uses a live before-only input without allowing a partial assistant turn', async () => {
     const f = fixture();
     const { rewind: _, ...active } = { ...turn, status: 'RUNNING' };

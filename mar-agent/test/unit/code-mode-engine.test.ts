@@ -428,7 +428,7 @@ describe('restricted Code Mode engine', () => {
       stackBytes: 524_288,
       timeoutMs: 5000,
       outputBytes: 4096,
-      stateEntries: 128,
+      stateEntries: TOOL_EXECUTION_LIMITS.codeStateMaxEntries,
       stateMutations: 128,
       stateKeyBytes: 256,
       stateValueBytes: 65_536,
@@ -801,7 +801,7 @@ describe('restricted Code Mode engine', () => {
           stackBytes: 262_144,
           timeoutMs: 5000,
           outputBytes: 4096,
-          stateEntries: 128,
+          stateEntries: TOOL_EXECUTION_LIMITS.codeStateMaxEntries,
           stateMutations: 128,
           stateKeyBytes: 256,
           stateValueBytes: 65_536,
@@ -1044,7 +1044,7 @@ describe('restricted Code Mode engine', () => {
           stackBytes: 262_144,
           timeoutMs: 5000,
           outputBytes: 4096,
-          stateEntries: 128,
+          stateEntries: TOOL_EXECUTION_LIMITS.codeStateMaxEntries,
           stateMutations: 128,
           stateKeyBytes: 256,
           stateValueBytes: 65_536,
@@ -1183,7 +1183,7 @@ describe('restricted Code Mode engine', () => {
     ).toEqual(['[[],true,true]']);
   });
 
-  it('keeps 128 values of each type and evicts within the destination type on replacement', async () => {
+  it('shares 256 LRU slots across functions and data without evicting on type changes', async () => {
     const first = await executeFull(`
       for (let i=0; i<128; i++) {
         state['k'+i] = i;
@@ -1199,17 +1199,21 @@ describe('restricted Code Mode engine', () => {
       state.k0++; state.f1(1);
       state.extra = 10; state.helper = () => 11;
       observe.text([Object.keys(state).length, 'k1' in state, 'f0' in state, state.k0, state.f1(3)]);
-      state.k2 = () => 13;
-      observe.text([Object.keys(state).length, 'f2' in state, state.k2()]);
+      state.k2 = () => 13; state.f3 = 42;
+      observe.text([Object.keys(state).length, state.f2(2), state.k2(), state.f3]);
     `,
       { state }
     );
-    expect(next.output).toEqual(['[256,false,false,1,4]', '[255,false,13]']);
+    expect(next.output).toEqual(['[256,false,false,1,4]', '[256,3,13,42]']);
+    expect(next.stateMutations.filter((m) => m.operation === 'set' && m.evictedKey)).toMatchObject([
+      { key: 'extra', evictedKey: 'f0' },
+      { key: 'helper', evictedKey: 'k1' }
+    ]);
     const replay = applyCodeModeStateMutations(state, next.stateMutations);
     expect(replay.find((e) => e.key === 'k0')).toEqual({ key: 'k0', value: 1 });
     expect(replay.find((e) => e.key === 'k2')?.kind).toBe('function');
-    expect(replay.some((e) => e.key === 'f2')).toBe(false);
-    expect(replay).toHaveLength(255);
+    expect(replay.find((e) => e.key === 'f3')).toEqual({ key: 'f3', value: 42 });
+    expect(replay).toHaveLength(256);
   });
 
   it('lists an independent LRU key snapshot without restoring stored functions', async () => {
@@ -1350,17 +1354,17 @@ describe('restricted Code Mode engine', () => {
     expect(result.stateMutations).toHaveLength(3);
   });
 
-  it('round-trips 128 keys and allows replacement or explicit deletion at capacity', async () => {
+  it('round-trips 256 keys and allows replacement or explicit deletion at capacity', async () => {
     const first = await executeFull(`
-      for (let i = 0; i < 128; i++) state.set('k' + i, i);
+      for (let i = 0; i < 256; i++) state.set('k' + i, i);
       state.set('k0', -1); state.set('k0', 0); observe.text(state.get('k0'));
     `);
     expect(first.output).toEqual(['0']);
-    expect(first.stateMutations).toHaveLength(128);
+    expect(first.stateMutations).toHaveLength(256);
     const state = restoreCodeModeSnapshot(
       codeModeSnapshot(applyCodeModeStateMutations([], first.stateMutations))
     );
-    expect(state).toHaveLength(128);
+    expect(state).toHaveLength(256);
     const next = await executeFull(
       `
       state.get('k0');
@@ -1370,33 +1374,33 @@ describe('restricted Code Mode engine', () => {
       observe.text([keys[0], keys.slice(-2)]);
       state.set('extra', 1);
       observe.text([state.keys().length, state.has('k2'), state.keys().slice(0,3), state.get('k0')]);
-      state.delete('k127');
+      state.delete('k255');
       state.set('last', 2);
     `,
       { state }
     );
-    expect(next.output).toEqual(['["k2",["k0","k1"]]', '[128,false,["k3","k4","k5"],0]']);
+    expect(next.output).toEqual(['["k2",["k0","k1"]]', '[256,false,["k3","k4","k5"],0]']);
     expect(next.stateMutations).toEqual([
       { operation: 'set', key: 'k1', value: 123 },
       { operation: 'set', key: 'extra', value: 1, evictedKey: 'k2' },
-      { operation: 'delete', key: 'k127' },
+      { operation: 'delete', key: 'k255' },
       { operation: 'set', key: 'last', value: 2 }
     ]);
     expect(next.stateTouches).toEqual(['k1', 'extra', 'k0', 'last']);
     const replaced = await executeFull(
       `
-      for(let i=0;i<128;i++) state.set('new'+i, i);
-      observe.text([state.keys().length,state.has('k0'),state.has('new127')]);
+      for(let i=0;i<256;i++) state.set('new'+i, i);
+      observe.text([state.keys().length,state.has('k0'),state.has('new255')]);
     `,
       { state }
     );
-    expect(replaced.stateMutations).toHaveLength(128);
-    expect(replaced.output).toEqual(['[128,false,true]']);
+    expect(replaced.stateMutations).toHaveLength(512);
+    expect(replaced.output).toEqual(['[256,false,true]']);
     expect(applyCodeModeStateMutations(state, replaced.stateMutations)[0]?.key).toBe('new0');
   });
 
   it('evicts only after validation and releases the evicted function identity', async () => {
-    const state = Array.from({ length: 128 }, (_, i) => ({
+    const state = Array.from({ length: 256 }, (_, i) => ({
       key: 'k' + i,
       kind: 'function' as const,
       value: '() => 0'
@@ -1407,7 +1411,7 @@ describe('restricted Code Mode engine', () => {
       const fn=state.get('k0');
       try { state.set('bad', 'x'.repeat(65537)); } catch(e){ observe.text(e.code); }
       observe.text([state.keys().length,state.has('k1')]);
-      for(let i=1;i<128;i++)state.get('k'+i);
+      for(let i=1;i<256;i++)state.get('k'+i);
       state.set('new',()=>0);
       observe.text([fn(),state.has('k0')]);
       state.set('k0',()=>2);
@@ -1415,8 +1419,8 @@ describe('restricted Code Mode engine', () => {
     `,
       { state }
     );
-    expect(result.output).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '[128,true]', '[1,false]', '2']);
-    expect(result.stateTouches).toHaveLength(128);
+    expect(result.output).toEqual(['MAR_AGENT_TOOL_INPUT_INVALID', '[256,true]', '[1,false]', '2']);
+    expect(result.stateTouches).toHaveLength(256);
   });
 
   it('evicts multiple LRU entries for a byte-limited write and replays the same victims', async () => {

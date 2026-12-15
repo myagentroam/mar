@@ -235,6 +235,66 @@ it('shares one runtime across concurrent calls and keeps at most two idle worker
   }
 });
 
+it('reloads external changes after a read-only checkpoint returns a different snapshot', async () => {
+  const { run, spawn, cleanup } = await fixture();
+  const replacement = [{ key: 'n', value: 2 }];
+  const codeMode = {
+    state: [{ key: 'n', value: 1 }],
+    tools: [],
+    invoke: async () => ({ content: '' }),
+    commitState: async () => replacement
+  };
+  try {
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['1']);
+    codeMode.state = replacement;
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['2']);
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['2']);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  } finally {
+    await cleanup();
+  }
+});
+
+it('does not advance the baseline of an overlapping writer after a stale read', async () => {
+  const { run, cleanup } = await fixture();
+  const original = [{ key: 'n', value: 1 }];
+  const replacement = [{ key: 'n', value: 2 }];
+  const ready = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let writerBaseline: readonly CodeModeStateEntry[] | undefined;
+  const codeMode = {
+    state: original,
+    tools: [{ name: 'pause', description: 'fixture', inputSchema: { type: 'object' } }],
+    async invoke() {
+      ready.resolve();
+      await resume.promise;
+      return { content: '' };
+    },
+    async commitState(
+      changes: readonly CodeModeStateMutation[],
+      _touches?: readonly string[],
+      expected?: readonly CodeModeStateEntry[]
+    ) {
+      if (changes.length) {
+        writerBaseline = expected;
+        throw new Error('state conflict');
+      }
+      return replacement;
+    }
+  };
+  try {
+    const writer = run('await tools.pause({}); state.n=3;', { codeMode });
+    await Promise.race([ready.promise, writer]);
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['1']);
+    resume.resolve();
+    await expect(writer).rejects.toThrow();
+    expect(writerBaseline).toEqual(original);
+  } finally {
+    resume.resolve();
+    await cleanup();
+  }
+});
+
 it('discards a worker if the host cannot commit its state', async () => {
   const { run, child, spawn, cleanup } = await fixture();
   try {
@@ -288,8 +348,57 @@ it('reuses the same Session runtime without capturing environment overlays', asy
   }
 });
 
+it.each([false, true])(
+  'cancels an unfinished executor start when the Session closes (during spawn: %s)',
+  async (duringSpawn) => {
+    let disposed: Promise<void> | undefined;
+    const home = await mkdtemp(join(tmpdir(), 'mar-start-'));
+    const ready = Promise.withResolvers<AbortSignal | undefined>();
+    const release = Promise.withResolvers<void>();
+    const host = new LocalAgentHost({
+      homeDirectory: home,
+      workspace: home,
+      processExecutor: {
+        async spawn(request) {
+          ready.resolve(request.signal);
+          request.signal?.addEventListener('abort', () => release.resolve(), { once: true });
+          if (duringSpawn) disposed = host.disposeSessionResources('closing');
+          await release.promise;
+          request.signal?.throwIfAborted();
+          throw Error('executor was not cancelled');
+        }
+      }
+    });
+    const pending = host
+      .executeTool(
+        { name: 'code_exec', arguments: '1' },
+        {
+          sessionId: 'closing',
+          executionId: 'exec',
+          mode: 'run',
+          signal: new AbortController().signal,
+          codeMode: { tools: [], invoke: async () => ({ content: '' }) }
+        }
+      )
+      .catch((error: unknown) => error);
+    try {
+      const signal = await ready.promise;
+      disposed ??= host.disposeSessionResources('closing');
+      expect(signal?.aborted).toBe(true);
+      await disposed;
+      expect((await host.listSessionResources('closing')).codeCells).toEqual([]);
+    } finally {
+      release.resolve();
+      await pending;
+      await host.dispose();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);
+
 it('restores the session for the first dispatched cell when its predecessor is cancelled during spawn', async () => {
   const home = await mkdtemp(join(tmpdir(), 'mar-spawn-'));
+  let starts = 0;
   const spawning = Promise.withResolvers<void>();
   const joined = Promise.withResolvers<void>();
   const tool = new CodeModeTool(
@@ -297,8 +406,10 @@ it('restores the session for the first dispatched cell when its predecessor is c
     undefined,
     {
       async spawn(request) {
+        starts++;
         spawning.resolve();
         await joined.promise;
+        request.signal?.throwIfAborted();
         return directLocalProcessExecutor.spawn(request);
       }
     },
@@ -316,19 +427,23 @@ it('restores the session for the first dispatched cell when its predecessor is c
   try {
     const first = expect(tool.execute('state.saved = 0', ctx)).rejects.toThrow('cancelled');
     await spawning.promise;
-    controller.abort(new Error('cancelled'));
     const second = tool.execute('observe.text(state.saved)', {
       ...ctx,
       signal: new AbortController().signal,
       codeMode: {
         ...ctx.codeMode!,
         get state() {
-          joined.resolve();
+          // Let the second caller join before cancelling the original waiter.
+          queueMicrotask(() => {
+            controller.abort(new Error('cancelled'));
+            joined.resolve();
+          });
           return state;
         }
       }
     });
     const [, result] = await Promise.all([first, second]);
+    expect(starts).toBe(1);
     expect(result.observations).toMatchObject([{ value: '42' }]);
   } finally {
     joined.resolve();

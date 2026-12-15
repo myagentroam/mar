@@ -152,7 +152,8 @@ import {
   readRecordsThroughTurn,
   readUnindexedJsonlTail,
   segmentNumberFromPath,
-  trimForkPrefix
+  trimForkPrefix,
+  trimMessageForkPrefix
 } from './records.js';
 import type {
   RestoredSessionInputImage,
@@ -1012,7 +1013,11 @@ export class JsonlSessionStore implements SessionStore {
         : await this.#readRecords(sourceSessionId, source, {
             throughTurn: input.boundaryTurnId
           });
-    if (input.boundaryTurnId !== null && (live || input.beforeTurn))
+    if (input.messageBoundary) {
+      if (!input.boundaryTurnId || input.beforeTurn)
+        throw new AgentError('MAR_AGENT_REWIND_TARGET_INVALID', 'Invalid message boundary.');
+      trimMessageForkPrefix(prefix, input.boundaryTurnId, input.messageBoundary);
+    } else if (input.boundaryTurnId !== null && (live || input.beforeTurn))
       trimForkPrefix(prefix, input.boundaryTurnId, !!input.beforeTurn);
     let publicationConfirmed = false;
     return await forkSessionOperation(

@@ -68,6 +68,32 @@ describe('Session state facts', () => {
     ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' }));
   });
 
+  it('replays a recorded eviction at the old 128-key limit without accepting it on new writes', () => {
+    const entries = Array.from({ length: 128 }, (_, i) => ({ key: String(i), value: i }));
+    const mutations = [{ operation: 'set' as const, key: 'extra', value: 128, evictedKey: '1' }];
+    expect(
+      restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }], { entries })
+        .entries
+    ).toEqual([entries[0], ...entries.slice(2), { key: 'extra', value: 128 }]);
+    expect(() => applyCodeModeStateMutations(entries, mutations)).toThrow();
+  });
+
+  it('rejects a 257th key across types unless an existing key is evicted', () => {
+    const entries = Array.from({ length: 256 }, (_, i) => ({ key: String(i), value: i }));
+    const add = { operation: 'set' as const, key: 'fn', kind: 'function' as const, value: '()=>2' };
+    expect(() => applyCodeModeStateMutations(entries, [add])).toThrowError(
+      expect.objectContaining({ code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT' })
+    );
+    const mutations = [{ ...add, evictedKey: '0' }];
+    const updated = applyCodeModeStateMutations(entries, mutations);
+    expect(updated).toHaveLength(256);
+    expect(updated.at(-1)).toEqual({ key: 'fn', kind: 'function', value: '()=>2' });
+    expect(
+      restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }], { entries })
+        .entries
+    ).toEqual(updated);
+  });
+
   it('rejects an over-budget eviction even if a later deletion brings the batch under budget', () => {
     const entries = Array.from({ length: 128 }, (_, i) => ({
       key: String(i),

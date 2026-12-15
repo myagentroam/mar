@@ -2692,6 +2692,57 @@ describe('MAR Agent Node Runner', () => {
     }
   });
 
+  it('closes unfinished tool rows when a partial branch ends during tool execution', () => {
+    const [start] = codeModeEvents('code_exec', 'pending', 'completed', []);
+    const cancelled: AgentEvent = {
+      type: 'execution.cancelled',
+      sessionId: start.sessionId,
+      executionId: start.executionId,
+      turnId: start.turnId!,
+      timestamp: '2026-10-02T00:00:01.000Z',
+      sequence: 2,
+      eventId: 'branch-end'
+    };
+    const project = (events: AgentEvent[]) =>
+      projectMarAgentHistory(
+        { id: 'branch' } as NodeAgentSession,
+        events.map((event) => ({ kind: 'event', sequence: event.sequence, event }))
+      )[0]?.items[0];
+    expect(project([start])).toMatchObject({ status: 'IN_PROGRESS', completedAt: null });
+    expect(project([start, cancelled])).toMatchObject({
+      status: 'INTERRUPTED',
+      completedAt: Date.parse(cancelled.timestamp)
+    });
+  });
+
+  it('anchors completed live replies and received inputs to distinct native identities', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const entry = {
+      sequence: 1,
+      sessionId: 'session',
+      executionId: 'execution',
+      turnId: 'turn',
+      timestamp: new Date().toISOString(),
+      text: 'Earlier'
+    };
+    const event = {
+      ...entry,
+      type: 'message.completed',
+      itemId: 'item',
+      eventId: 'event',
+      phase: 'commentary',
+      modelId: 'model',
+      modelName: 'Model'
+    } as const;
+    expect(normalizer.normalize(event, { nodeExecutionId: 'run' })[0]?.payload).toMatchObject({
+      rewindAfter: 'reply:turn:event'
+    });
+    expect(normalizer.normalize(event)[0]?.payload).not.toHaveProperty('rewindAfter');
+    expect(normalizer.input({ ...entry, kind: 'user', recordId: 'record' }).payload).toMatchObject({
+      rewindBefore: 'input:turn:record'
+    });
+  });
+
   it('discovers persisted native sessions after restart', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-agent-runner-home-'));
     try {
@@ -2803,6 +2854,15 @@ describe('MAR Agent Node Runner', () => {
         const empty = await runner.forkNative(sessions[0]!, 'before:turn', 'Live branch');
         expect(await active.read(empty)).toHaveLength(1);
         await active.delete(empty);
+        await expect(
+          runner.forkNative(sessions[0]!, 'reply:turn:unknown', 'Missing')
+        ).rejects.toThrow('MAR_AGENT_REWIND_TARGET_INVALID');
+        const reply = await runner.forkNative(sessions[0]!, 'reply:turn:message', 'At message');
+        expect((await active.read(reply)).slice(-2).map((r) => r.type)).toEqual([
+          'message.completed',
+          'execution.cancelled'
+        ]);
+        await active.delete(reply);
       } finally {
         await finish();
         await active.close();

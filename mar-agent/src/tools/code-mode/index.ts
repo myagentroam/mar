@@ -244,7 +244,15 @@ export class CodeModeTool {
   readonly #cells = new CodeCells();
   readonly #pool = new WorkerPool();
   readonly #worker = quickjsWorkerAssets();
-  readonly #sessions = new Map<string, Promise<SessionWorker>>();
+  readonly #sessions = new Map<
+    string,
+    {
+      worker: Promise<SessionWorker>;
+      startup: AbortController;
+      waiting: number;
+      ready: boolean;
+    }
+  >();
   start(value: unknown, context: ToolExecutionContext) {
     return this.#cells.start(value, context, (program, detached, output) =>
       this.#execute(program, detached, output)
@@ -372,23 +380,45 @@ export class CodeModeTool {
     const lease = randomUUID();
     // Session owns the runtime. Execution credentials and tool sets stay on
     // each listener, never in the shared state or worker environment.
-    const open = async () => {
+    const open = async (signal: AbortSignal) => {
+      signal.throwIfAborted();
       const cached = this.#pool.take(request);
       if (!cached) this.#pool.trim(this.#active.size);
-      const child = cached ?? (await this.executor.spawn(request));
+      const child = cached ?? (await this.executor.spawn({ ...request, signal }));
       return new SessionWorker(child, request, !!commitState, state, stateRecency);
     };
+    context.signal.throwIfAborted();
     let lane = this.#sessions.get(context.sessionId);
     if (!lane) {
-      lane = open();
+      const startup = new AbortController();
+      // Publish the lane and subscribe before calling a possibly reentrant executor.
+      lane = {
+        worker: Promise.resolve().then(() => open(startup.signal)),
+        startup,
+        waiting: 0,
+        ready: false
+      };
       this.#sessions.set(context.sessionId, lane);
     }
+    // Cancellation belongs to the launch, not to the cell that happened to
+    // request it first. A later caller must not join an abandoned launch.
+    const releaseStart = () => {
+      if (--lane.waiting || lane.ready) return;
+      if (this.#sessions.get(context.sessionId) === lane) this.#sessions.delete(context.sessionId);
+      lane.startup.abort(context.signal.reason);
+    };
+    lane.waiting++;
+    context.signal.addEventListener('abort', releaseStart, { once: true });
     let worker: SessionWorker;
     try {
-      worker = await lane;
+      worker = await lane.worker;
+      lane.ready = true;
     } catch (error) {
       if (this.#sessions.get(context.sessionId) === lane) this.#sessions.delete(context.sessionId);
       throw error;
+    } finally {
+      context.signal.removeEventListener('abort', releaseStart);
+      if (!context.signal.aborted) lane.waiting--;
     }
     worker.users++;
     const { child } = worker;

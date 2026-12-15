@@ -262,6 +262,7 @@ export const conversationUiZhCN = {
       rollbackConversation: '回退当前会话',
       copyMessage3: '复制{value0}消息',
       copyMessage4: '复制消息',
+      createSessionBranchAfterMessage: '从此回复之后创建会话分支',
       createSessionBranchAfterTurn: '从此轮结束处创建会话分支',
       orEnterAnotherAnswer: '或输入其他回答',
       enterAnAnswer: '请输入回答',

@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { isAgentEvent } from '../../record-projection.js';
+import { isHistoryUserInput } from '../../user-history.js';
+import type { SessionStore } from '../contracts.js';
 import { open, readFile } from 'node:fs/promises';
 import { AgentError } from '../../../error.js';
 import { admitV1RecordVersion } from './jsonl-admission.js';
@@ -169,6 +173,62 @@ export async function readRecordsThroughTurn(
     return prefix;
   }
   throw new AgentError('MAR_AGENT_REWIND_TARGET_INVALID', 'Session rewind target was not found.');
+}
+
+/** Close only the copied execution. The source may already have advanced or finished. */
+export function trimMessageForkPrefix(
+  records: SessionRecord[],
+  turnId: string,
+  point: NonNullable<Parameters<SessionStore['forkSession']>[1]['messageBoundary']>
+): void {
+  const index = records.findLastIndex((record) => {
+    if (record.turnId !== turnId) return false;
+    if (point.kind === 'beforeInput')
+      return (
+        record.recordId === point.id &&
+        isHistoryUserInput(record) &&
+        record.payload.deferred === true
+      );
+    const event = record.payload;
+    return (
+      point.kind === 'afterMessage' &&
+      record.type === 'message.completed' &&
+      isAgentEvent(event) &&
+      event.type === 'message.completed' &&
+      event.turnId === turnId &&
+      event.eventId === point.id
+    );
+  });
+  const target = records[index];
+  if (!target?.executionId)
+    throw new AgentError(
+      'MAR_AGENT_REWIND_TARGET_INVALID',
+      'Session message boundary was not found.'
+    );
+  records.length = point.kind === 'beforeInput' ? index : index + 1;
+  const previous = records.findLast(
+    (record) => record.executionId === target.executionId && isAgentEvent(record.payload)
+  )?.payload;
+  const { sessionId, executionId, timestamp } = target;
+  const type = 'execution.cancelled';
+  records.push({
+    recordId: randomUUID(),
+    sequence: records.at(-1)!.sequence + 1,
+    sessionId,
+    executionId,
+    turnId,
+    timestamp,
+    type,
+    payload: {
+      type,
+      sessionId,
+      executionId,
+      turnId,
+      timestamp,
+      eventId: randomUUID(),
+      sequence: isAgentEvent(previous) ? previous.sequence + 1 : 1
+    }
+  });
 }
 
 /** Late tool events can carry an older Turn ID past the start of a newer Turn. */

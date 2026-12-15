@@ -50,7 +50,10 @@ const FORBIDDEN_ENVIRONMENT_NAMES = new Set([
   'PYTHONHOME',
   'BASH_ENV',
   'ENV',
-  'SSH_AUTH_SOCK'
+  'SSH_AUTH_SOCK',
+  // Only the trusted process owner supplies these, including after shell startup.
+  'MAR_AGENT_SESSION_ID',
+  'MAR_AGENT_EXECUTION_ID'
 ]);
 
 export async function compileBubblewrapPolicy(

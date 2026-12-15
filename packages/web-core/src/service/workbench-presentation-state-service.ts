@@ -165,14 +165,21 @@ export function createWorkspaceSessionPresentationStateService(
   const composerAttachmentsPending = computed(() =>
     options.attachments.value.some((attachment) => attachment.status !== 'COMPLETED')
   );
-  const displayedConversationTurns = computed(() =>
-    options.turns.value
+  const displayedConversationTurns = computed(() => {
+    // Node closes earlier Segments before the Turn ends. Resolve the owner's status
+    // before filtering: the latest Segment may not have any visible items yet.
+    const turns = options.turns.value;
+    const ownerStatuses = new Map<string, string>();
+    for (const turn of turns)
+      if (turn.turnId !== undefined) ownerStatuses.set(turn.turnId, turn.status);
+    return turns
       .map((turn) => ({
         ...turn,
+        ownerTurnStatus: turn.turnId === undefined ? turn.status : ownerStatuses.get(turn.turnId)!,
         items: turn.items.filter((item) => options.shouldDisplayItem(item, turn.runId))
       }))
-      .filter((turn) => turn.items.length > 0)
-  );
+      .filter((turn) => turn.items.length > 0);
+  });
   const currentSessionQueue = options.currentSessionQueue;
   const composerSessionBusy = computed(
     () =>

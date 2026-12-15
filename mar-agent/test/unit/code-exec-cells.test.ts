@@ -522,7 +522,7 @@ describe('Code Exec retained cells', () => {
     ).rejects.toThrow();
     const overwrite = await run("state.set('extra',3);");
     expect(JSON.parse(visible(overwrite)!)).not.toHaveProperty('warning');
-    expect(mode.state).toHaveLength(128);
+    expect(mode.state).toHaveLength(256);
     expect(mode.state[0]?.key).toBe('k0');
     expect(mode.state[1]?.key).toBe('k1');
     expect(mode.state.slice(-2).map((e) => e.key)).toEqual(['discard', 'extra']);
@@ -543,7 +543,7 @@ describe('Code Exec retained cells', () => {
     const start = await host.executeTool(
       {
         name: 'code_exec',
-        arguments: `// @options: {"yieldMs":0}\nfor (let i = 0; i < 128; i++) state.set('k' + i, i);`
+        arguments: `// @options: {"yieldMs":0}\nfor (let i = 0; i < 256; i++) state.set('k' + i, i);`
       },
       ctx
     );

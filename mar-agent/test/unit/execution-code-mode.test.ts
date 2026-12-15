@@ -49,7 +49,7 @@ describe('execution code mode retention', () => {
           await release();
         }
       };
-      await run("for(let i=0;i<128;i++) state.set('k'+i,i)");
+      await run("for(let i=0;i<256;i++) state.set('k'+i,i)");
       await run("for(let i=0;i<1000;i++) state.get('k0'); state.has('k1'); state.keys()");
       await expect(
         run("state.get('k1'); state.set('discard',1); throw Error('fail')")
@@ -58,7 +58,7 @@ describe('execution code mode retention', () => {
         "if (state.keys()[0] !== 'k3') throw Error('Wrong eviction order'); state.set('new',1)"
       );
       const entries = await store.readCodeModeState(sessionId);
-      expect(entries).toHaveLength(128);
+      expect(entries).toHaveLength(256);
       expect(entries.slice(0, 2).map((e) => e.key)).toEqual(['k0', 'k1']);
       expect(entries.at(-1)?.key).toBe('new');
       const updates = (await store.read(sessionId)).filter((r) => r.type === 'code.state.updated');

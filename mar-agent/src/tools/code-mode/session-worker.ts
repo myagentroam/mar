@@ -130,6 +130,12 @@ export class SessionWorker {
       if (mode.commitState && (changes.length || touches.length)) {
         const next = await mode.commitState(changes, touches, this.#expected);
         if (next) {
+          // A stale read returns the store's current entries, not a snapshot
+          // loaded by this runtime. Keep the old CAS baseline for live writers.
+          if (!changes.length && !isDeepStrictEqual(next, this.#expected)) {
+            this.reusable = false;
+            return;
+          }
           const permutation = codeModeRecency(next, this.#order, touches);
           this.#order = permutation?.map((i) => next[i]!.key);
           this.#expected = next;

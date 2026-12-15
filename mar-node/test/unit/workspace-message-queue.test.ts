@@ -34,6 +34,25 @@ function session(
 }
 
 describe('Node Session message FIFO', () => {
+  it('publishes the committed branch anchor for each queued turn of the same Run', () => {
+    const runtime = preparedRuntime();
+    const sessionId = session(runtime, 'mar-agent').id;
+    const { run } = runtime.createMessageRun({
+      sessionId,
+      clientMessageId: 'one',
+      content: 'First',
+      awaitInitialInputCommit: true
+    });
+    expect(runtime.confirmInitialInput(run.id, 'before:first')).toBe(true);
+    runtime.createQueueItem({ sessionId, clientMessageId: 'two', content: 'Next' });
+    runtime.claimNextQueueItem(sessionId);
+    expect(runtime.confirmInitialInput(run.id, 'before:second')).toBe(true);
+    expect(runtime.conversationTurnForRun(run.id)?.items[0]).toMatchObject({
+      revision: 1,
+      payload: { rewindBefore: 'before:second' }
+    });
+    expect(runtime.confirmInitialInput(run.id, 'before:duplicate')).toBe(false);
+  });
   it.each(['SUCCEEDED', 'FAILED', 'INTERRUPTED'] as const)(
     'retains first, FIFO and native-steer identities after %s resource cleanup',
     (status) => {
