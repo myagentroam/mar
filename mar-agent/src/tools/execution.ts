@@ -8,13 +8,11 @@ import type {
 export type { ClientToolCall, ExecutedToolCall } from '../runtime/tool-round-contract.js';
 import type { EventPayload } from '../runtime/events.js';
 import { toolEventSummary } from '../runtime/event-projection.js';
-import { allowsToolCaller } from './callers.js';
 import { CodeCellExecutionError } from './code-mode/cells.js';
 import { createCodeToolDispatch } from './code-mode/dispatch.js';
 import type {
   ClientToolDefinition,
   McpToolCallContext,
-  ToolCaller,
   ToolExecutionContext
 } from './contracts.js';
 import {
@@ -47,6 +45,7 @@ export interface RoundToolScope {
     'codeMode' | 'expectedMcpTool' | 'searchMcpTools' | 'recentImages'
   >;
   readonly tools: readonly ClientToolDefinition[];
+  readonly listedTools?: readonly ClientToolDefinition[];
   readonly canDispatchEarly?: (call: ClientToolCall) => boolean;
   readonly expectations: ReadonlyMap<string, McpToolCallContext['expectedTool']>;
   readonly extensionToolNames: ReadonlySet<string>;
@@ -151,7 +150,6 @@ function createRoundToolExecutor(scope: RoundToolScope) {
     signal: AbortSignal = scope.context.signal,
     admitEarlyHandler?: NonNullable<ToolRuntimeContext['admitEarlyHandler']>
   ): Promise<ExecutedToolCall> => {
-    const caller: ToolCaller = 'direct';
     const inputFields =
       call.name === THOUGHT_TOOL_NAME
         ? thoughtToolDefinition.eventInputFields
@@ -169,7 +167,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
     try {
       if (call.argumentError)
         throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', call.argumentError);
-      if (!scope.tools.some((tool) => tool.name === call.name && allowsToolCaller(tool, caller)))
+      if (!scope.tools.some((tool) => tool.name === call.name))
         throw new AgentError(
           'MAR_AGENT_TOOL_NOT_AVAILABLE',
           'Tool is unavailable in this execution.'

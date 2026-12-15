@@ -8,7 +8,8 @@ const maxContentBytes = 32 * 1024;
 export const thoughtToolDefinition: ClientToolDefinition = {
   name: THOUGHT_TOOL_NAME,
   autoPermission: 'omit',
-  allowedCallers: ['direct'],
+  allowedCallers: ['direct', 'programmatic'],
+  codeModeExposure: 'both',
   parallelSafety: 'safe',
   eventInputFields: [],
   description: 'Record reusable insights for subsequent reasoning.',

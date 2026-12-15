@@ -789,7 +789,7 @@ HDOC_TEXT
       expect(tool.allowedCallers, tool.name).toEqual(
         controls.has(tool.name) ||
           legacyControls.has(tool.name) ||
-          ['thought', 'audio_read', 'video_read'].includes(tool.name)
+          ['audio_read', 'video_read'].includes(tool.name)
           ? ['direct']
           : ['direct', 'programmatic']
       );
@@ -1446,7 +1446,7 @@ HDOC_TEXT
     );
   });
 
-  it('rejects direct-only and reserved control tools from programmatic cells', async () => {
+  it('calls direct-listed tools by name without permitting recursive cells or unknown tools', async () => {
     const { workspace } = await fixture();
     const runner = new CodeModeTool(
       new WorkspacePathResolver(workspace),
@@ -1477,11 +1477,13 @@ HDOC_TEXT
       }
     };
     try {
-      for (const name of input.codeMode.tools.map((tool) => tool.name))
+      for (const name of ['direct_only', 'question', 'sleep', 'code_exec_wait'])
+        await runner.execute(`await tools.${name}({})`, input);
+      for (const name of ['code_exec', 'unregistered'])
         await expect(runner.execute(`await tools.${name}({})`, input)).rejects.toMatchObject({
           code: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
         });
-      expect(invoked).toEqual([]);
+      expect(invoked).toEqual(['direct_only', 'question', 'sleep', 'code_exec_wait']);
     } finally {
       await runner.dispose();
     }

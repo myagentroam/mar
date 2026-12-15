@@ -149,6 +149,80 @@ describe('Code Mode string expressions', () => {
     });
   });
 
+  it('leaves same-line expression continuations and statement boundaries to JavaScript', async () => {
+    const code = [
+      "const a = <<'A'",
+      ' a ',
+      'A.trim(); // comment',
+      "const b = <<'B'",
+      'b',
+      'B ; const n = 1;',
+      "const c = <<'C'",
+      'c',
+      'C',
+      ';',
+      "const d = <<'D'",
+      'd',
+      'D + n;',
+      "const e = {value: <<'E'",
+      'e',
+      'E};',
+      "const f = [<<'F'",
+      'f',
+      "F, <<'F'",
+      'g',
+      'F];',
+      "observe.text([a,b,c,d,e.value,f,<<'G'",
+      'h',
+      'G?.[0]]);'
+    ].join('\r\n');
+    expect(await runCell(code)).toEqual([
+      'a',
+      'b\r\n',
+      'c\r\n',
+      'd\r\n1',
+      'e\r\n',
+      ['f\r\n', 'g\r\n'],
+      'h'
+    ]);
+  });
+
+  it('resolves consecutive inline tags without confusing later exact delimiters', () => {
+    const inline = "void <<'T'\nx\nT;\n".repeat(3000);
+    const { program } = parseCodeInput(inline + "void <<'U'\nU;\nliteral\nU\n;");
+    expect(program.code.match(/void /gu)).toHaveLength(3001);
+    expect(program.code).toContain('U;\\nliteral\\n');
+  });
+
+  it('does not terminate on identifier prefixes, ordinary prose or indentation', async () => {
+    const body = 'TXT_more\nTXTin\nTXT42\nTXT$\nTXT中文\nTXT prose\nTXT ttim\n TXT;\n';
+    expect(await runCell("observe.text([<<'TXT'\n" + body + 'TXT]);')).toEqual([body]);
+  });
+
+  it('keeps an exact closing line authoritative over statement-like body text', async () => {
+    const body = "T.trim();\nT; throw Error('not code');\n";
+    expect(await runCell("observe.text([<<'T'\n" + body + 'T\n]);')).toEqual([body]);
+  });
+
+  it('keeps binary keywords, comments and the following line in their JS contexts', async () => {
+    expect(
+      await runCell(
+        [
+          "const key = <<'K'",
+          'key',
+          'K in {"key\\n":true};',
+          "const value = <<'V'",
+          'v',
+          'V /* comment */ instanceof String;',
+          "const word = <<'W'",
+          'word',
+          'W; // ordinary comment',
+          'observe.text([key,value,word]);'
+        ].join('\n')
+      )
+    ).toEqual([true, false, 'word\n']);
+  });
+
   it('lets JavaScript decide continuations, precedence and shift operands', async () => {
     const code = [
       "const a = <<'A'\nabc\nA\n[1], n = 2;",

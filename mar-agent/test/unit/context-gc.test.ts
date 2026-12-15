@@ -716,6 +716,45 @@ describe('context GC planner', () => {
     );
   });
 
+  it('retains the source of a successful nested Thought but reclaims unrelated cell output', () => {
+    const fixture = records();
+    fixture.add('execution.header', {
+      modelId: 'coding',
+      contextWindowTokens: 10_000,
+      mode: 'run'
+    });
+    const callId = 'outer';
+    modelContext(fixture.add, {
+      role: 'tool_call',
+      content: '',
+      callId,
+      name: 'code_exec',
+      arguments: `await tools.thought({title:'note',content:'${'keep '.repeat(4000)}'})`,
+      inputMode: 'freeform'
+    });
+    fixture.add('tool.completed', {
+      type: 'tool.completed',
+      toolName: 'thought',
+      callId: 'nested',
+      parentCallId: callId,
+      summary: '',
+      truncated: false
+    });
+    fixture.add('tool.completed', {
+      type: 'tool.completed',
+      toolName: 'code_exec',
+      callId,
+      data: { cellId: 'cell', status: 'completed' },
+      summary: '',
+      truncated: true
+    });
+    modelContext(fixture.add, { role: 'tool', callId, content: 'output '.repeat(4000) });
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add);
+    expect(plan(fixture.values)?.draft.replacements.map((r) => r.kind)).toEqual([
+      'CODE_MODE_OUTPUT'
+    ]);
+  });
+
   it.each([
     ['freeform', (code: string) => code, 'code_exec'],
     ['json', (code: string) => ({ code }), 'code_exec']

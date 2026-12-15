@@ -44,7 +44,10 @@ export function parseCodeInput(value: unknown) {
       const literal = JSON.stringify(body)
         .replaceAll('\u2028', '\\u2028')
         .replaceAll('\u2029', '\\u2029');
-      return literal + source.slice(start, end).replace(/[^\r\n\u2028\u2029]+/gu, ' ');
+      // Keep the physical lines inside the literal. Padding after it would insert
+      // a JS line terminator between the string token and its same-line suffix.
+      const lines = source.slice(start, end).match(/\r\n|[\r\n\u2028\u2029]/gu)!.length;
+      return literal.slice(0, -1) + '\\\n'.repeat(lines) + '"';
     });
   }
   return { source, options, program };

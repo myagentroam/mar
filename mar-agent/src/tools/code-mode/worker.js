@@ -31,6 +31,7 @@ async function receive(line) {
       code: frame.code,
       hasHeredocs: frame.hasHeredocs,
       tools: frame.tools,
+      listedTools: frame.listedTools,
       parameterlessTools: frame.parameterlessTools,
       state: frame.state,
       stateRecency: frame.stateRecency,

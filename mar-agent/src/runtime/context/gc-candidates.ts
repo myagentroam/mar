@@ -13,6 +13,7 @@ import type { SessionRecord } from '../../session/record-contract.js';
 
 import { providerToolCallId, providerToolName } from './projection.js';
 
+import { THOUGHT_TOOL_NAME } from './thought-contract.js';
 import { type ToolGroup } from './gc-contracts.js';
 
 export function buildToolGroups(
@@ -54,6 +55,14 @@ export function buildToolGroups(
     const callId = record.payload.callId;
     const toolName = record.payload.toolName;
     if (typeof callId !== 'string' || typeof toolName !== 'string') continue;
+    // The parent source may be the only model-visible copy of a note. Use the
+    // physical completion even when a retained cell delivered its ledger later.
+    if (
+      type === 'tool.completed' &&
+      toolName === THOUGHT_TOOL_NAME &&
+      typeof record.payload.parentCallId === 'string'
+    )
+      group(record, record.payload.parentCallId).hasRecordedThought = true;
     const current = group(record, callId, toolName);
     if (current.call) {
       if (

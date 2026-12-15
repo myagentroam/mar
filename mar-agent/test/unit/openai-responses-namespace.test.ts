@@ -985,7 +985,7 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
             type: 'function',
             name: 'mcp__records__read',
             description: only
-              ? 'Call only as tools.mcp__records__read inside code_exec, never as a direct model tool.\nRead a record.'
+              ? 'Use tools.mcp__records__read inside code_exec.\nRead a record.'
               : 'Read a record.',
             strict: true
           })

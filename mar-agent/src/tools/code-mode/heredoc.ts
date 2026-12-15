@@ -21,8 +21,13 @@ const wrapper = '(async () => {\n';
 const candidate = /=[ \t]*<<|<<(?:'[^'\r\n]*'|"[^"\r\n]*")[ \t]*\r?\n/u;
 const errors = {
   invalid_declaration: "Expected <<'TAG' followed by a newline.",
-  missing_tag: 'Missing matching tag on a line by itself.'
+  missing_tag: 'Missing matching tag at the start of a line.'
 };
+
+// Only recognize a token boundary. Acorn reads the actual punctuator, comment or
+// binary keyword in the surrounding expression; a longer name or prose is data.
+const continuation =
+  /^(?:[^\S\r\n\u2028\u2029]*[()[\]{}.,;:?+*/%&|^!~=<>`-]|[^\S\r\n\u2028\u2029]+(?:in|instanceof)(?![$\p{ID_Continue}\u200c\u200d]))/u;
 
 class InvalidHeredoc extends Error {
   constructor(
@@ -92,18 +97,44 @@ class CellParser extends ParserBase {
     return super.parseExprAtom(...args);
   }
 
+  // Index the remaining lines only if a suffix needs lookahead. Later literals
+  // share that suffix of the input, even when their tag names differ.
+  private lastExactLine?: Map<string, number>;
+
+  private hasLaterDelimiter(tag: string, from: number): boolean {
+    if (!this.lastExactLine) {
+      this.lastExactLine = new Map();
+      for (let line = from; line < this.source.length;) {
+        const lf = this.source.indexOf('\n', line);
+        const end = lf === -1 ? this.source.length : this.source[lf - 1] === '\r' ? lf - 1 : lf;
+        if (end > line) this.lastExactLine.set(this.source.slice(line, end), line);
+        if (lf === -1) break;
+        line = lf + 1;
+      }
+    }
+    return (this.lastExactLine.get(tag) ?? -1) >= from;
+  }
+
   private readHeredoc(start: number): Heredoc {
     const header = /'([^'\r\n\u2028\u2029]+)'[ \t]*\r?\n/y;
     header.lastIndex = start + 2;
     const match = header.exec(this.source);
     if (!match) throw new InvalidHeredoc('invalid_declaration', start);
     const tag = match[1]!;
+    // A standalone delimiter keeps legacy raw data (including executable-looking
+    // lines) opaque. Otherwise stop immediately before the first JS continuation.
     let line = header.lastIndex;
     while (line < this.source.length) {
       const lf = this.source.indexOf('\n', line);
       const end = lf === -1 ? this.source.length : this.source[lf - 1] === '\r' ? lf - 1 : lf;
-      if (this.source.slice(line, end) === tag) {
-        return { start, end, body: this.source.slice(header.lastIndex, line) };
+      const after = line + tag.length;
+      if (after <= end && this.source.startsWith(tag, line)) {
+        if (after === end) return { start, end, body: this.source.slice(header.lastIndex, line) };
+        if (
+          continuation.test(this.source.slice(after, end)) &&
+          (lf === -1 || !this.hasLaterDelimiter(tag, lf + 1))
+        )
+          return { start, end: after, body: this.source.slice(header.lastIndex, line) };
       }
       if (lf === -1) break;
       line = lf + 1;

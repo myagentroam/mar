@@ -1,4 +1,5 @@
 import type { ClientToolDefinition } from '../contracts.js';
+import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
 import { randomUUID } from 'node:crypto';
 import {
   isToolPermissionFailure,
@@ -43,6 +44,8 @@ const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits 
 
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
+  // Source can contain private notes. Publish safe source with the settled cell instead.
+  eventInputFields: [],
   description: `Run JavaScript with programmatic tools.
 - Each cell uses a fresh restricted ECMAScript runtime with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 - Avoid control characters as placeholders. Never pass literal NUL to exec.
@@ -78,7 +81,7 @@ Tool calls:
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
-- Direct-only tools cannot be called here. When available, tools.tool_search discovers deferred tools for the next model request; the current cell's tools do not change.
+- Call a known tool by name without searching first. Use tools.tool_search when you need its schema.
 
 Built-in namespaces:
 - observe.result(result) requires an unmodified tool result or caught tool error. It shows the tool's normal output, which may omit fields from data.
@@ -335,7 +338,7 @@ export class CodeModeTool {
     const available = new Set<string>();
     const parameterlessTools: string[] = [];
     for (const tool of context.codeMode!.tools) {
-      if (!allowsToolCaller(tool, 'programmatic')) continue;
+      if (tool.name === 'code_exec') continue;
       available.add(tool.name);
       if (isParameterlessTool(tool)) parameterlessTools.push(tool.name);
     }
@@ -643,7 +646,12 @@ export class CodeModeTool {
               callId: source.callId,
               ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
             }).finally(() => streams.delete(id));
-            const { resultExtensions, ...output } = rawOutput;
+            const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
+            if (source.toolName === 'code_exec_wait')
+              for (const nested of retainedCalls ?? []) {
+                if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
+                  recordCall(nested);
+              }
             toolResults.set(operationId, { source, outcome: 'completed', result: output });
             recordCall({
               ...source,
@@ -797,6 +805,7 @@ export class CodeModeTool {
         await write({
           ...program,
           tools: [...available],
+          listedTools: context.codeMode!.listedTools,
           parameterlessTools,
           state: initialState,
           stateRecency: context.codeMode!.stateRecency,

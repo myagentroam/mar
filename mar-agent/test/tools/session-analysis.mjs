@@ -35,6 +35,7 @@ const TIMELINE_TYPES = new Set([
  * @param {string} [options.windowStart]
  * @param {string} [options.windowEnd]
  * @param {number} [options.timelineLimit]
+ * @param {AsyncIterable<{file:string,line:number,record?:object,error?:unknown}>} [options.records] Frozen input supplied by a read-only collector.
  * @param {boolean} [options.validateCheckpoints]
  * @param {(records: Array<{ sequence: number }>, checkpoint: { sequence: number }) => boolean | Promise<boolean>} [options.checkpointValidator]
  */
@@ -46,6 +47,7 @@ export async function analyzeSessionDirectory(
     windowStart,
     windowEnd,
     timelineLimit = 100,
+    records,
     validateCheckpoints = false,
     checkpointValidator
   } = {}
@@ -123,7 +125,7 @@ export async function analyzeSessionDirectory(
   let lastTimestamp;
   let previousSequence;
 
-  for await (const item of readSessionRecords(sessionDirectory)) {
+  for await (const item of records ?? readSessionRecords(sessionDirectory)) {
     if (item.error) {
       diagnostics.malformedLines.push({
         file: item.file,

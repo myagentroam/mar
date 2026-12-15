@@ -1,3 +1,4 @@
+import { allowsToolCaller } from '../tools/callers.js';
 import { createExecutionCodeModeContext } from './execution-code-mode.js';
 import {
   currentExecutionImages,
@@ -70,6 +71,7 @@ export function createExecutionToolScope(input: {
   readonly currentExecutionToolImages: Parameters<typeof currentExecutionImages>[1];
   readonly inputImageBytes: Map<string, ModelImage>;
   snapshotTools(): readonly ClientToolDefinition[];
+  eligible(tool: ClientToolDefinition): boolean;
   captureTools(): ReturnType<ExtensionSession['capture']>;
   promptComposition(
     tools: readonly ClientToolDefinition[],
@@ -111,10 +113,12 @@ export function createExecutionToolScope(input: {
   let prompt: Awaited<ReturnType<ExtensionSession['composeModelSystem']>> | undefined;
   const captureRoundToolScope = (outputsOnly = false) => {
     const roundTools = snapshotTools();
-    const availableBindings = captureTools();
+    // Discovery changes model input only. Freeze every eligible source, including
+    // tools known from a compact summary with no current discovery receipt.
     const roundBindings = new Map(
-      roundTools.map((tool) => [tool.name, availableBindings.get(tool.name)!])
+      [...captureTools()].filter(([, binding]) => input.eligible(binding.definition))
     );
+    const callable = [...roundBindings.values()].map((binding) => binding.definition);
     const defaultComposition = promptComposition(roundTools, mode === 'compact' ? 'run' : mode);
     if (permissionPolicy.mode === 'auto')
       defaultComposition.sections = [
@@ -122,7 +126,7 @@ export function createExecutionToolScope(input: {
         { id: 'core:auto-permission', text: autoPermissionPrompt }
       ];
     const roundMcpExpectations = new Map(
-      roundTools
+      callable
         .filter((tool) => roundBindings.get(tool.name)?.mcp !== undefined)
         .map((tool) => [tool.name, mcpRegistry.expectedTool(tool.name)])
     );
@@ -223,7 +227,8 @@ export function createExecutionToolScope(input: {
     };
     const toolScope: RoundToolScope = {
       context: toolContext,
-      tools: roundTools,
+      tools: callable,
+      listedTools: roundTools,
       canDispatchEarly: (call) => {
         if (
           call.name !== 'exec' ||
@@ -282,7 +287,10 @@ export function createExecutionToolScope(input: {
         turnId,
         writerOwner: sessionWriterOwner,
         supportsImages: selectedModel.inputCapabilities.includes('IMAGE'),
-        tools: roundTools,
+        tools: callable,
+        listedTools: roundTools
+          .filter((t) => allowsToolCaller(t, 'programmatic'))
+          .map((t) => t.name),
         permissionStop: (callId) =>
           permissionPolicy.stop?.source.parentCallId === callId ? permissionPolicy.stop : undefined,
         assertLive: () => coreExtensions.assertLive(),

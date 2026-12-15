@@ -734,11 +734,17 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' }); };
         unavailable.stream = unavailable;
         Object.freeze(unavailable);
-        globalThis.tools = new Proxy(wrappedTools, { get(target, name) {
+        // Only directory entries are enumerable. Known deferred names resolve
+        // through the same immutable wrappers without changing the directory.
+        const listed = ${JSON.stringify(input.listedTools ?? input.tools)};
+        const directory = Object.fromEntries(listed
+          .filter(name => Object.hasOwn(wrappedTools, name))
+          .map(name => [name, wrappedTools[name]]));
+        globalThis.tools = new Proxy(directory, { get(_target, name) {
           if (name === 'then') return undefined;
-          if (!Object.prototype.hasOwnProperty.call(target, name))
+          if (!Object.prototype.hasOwnProperty.call(wrappedTools, name))
             return unavailable;
-          return target[name];
+          return wrappedTools[name];
         }});
         for (const name of ['tools', 'observe', 'state', 'cell']) {
           const value = globalThis[name];

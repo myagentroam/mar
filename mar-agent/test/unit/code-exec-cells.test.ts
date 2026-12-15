@@ -241,6 +241,25 @@ describe('Code Exec heredocs', () => {
     expect(data(result).output).toBe('loop\n');
   });
 
+  it('accepts a semicolon at EOF or CRLF without swallowing it or reinterpreting existing body lines', async () => {
+    const host = await fixture();
+    const code = [
+      "const a = <<'T'",
+      'body',
+      'T; (x=>observe.text(x))(a);',
+      "const b = <<'U'",
+      'U;',
+      'literal',
+      'U',
+      'observe.text(b);',
+      "const c = <<'Z'",
+      'Z;'
+    ].join('\r\n');
+    const result = await host.executeTool({ name: 'code_exec', arguments: code }, context());
+    expect(data(result).output).toContain('body\r\n');
+    expect(data(result).output).toContain('U;\r\nliteral\r\n');
+  });
+
   const syntax = 'MAR_AGENT_CODE_SYNTAX_ERROR';
   const invalid = 'MAR_AGENT_TOOL_INPUT_INVALID';
   it.each([
@@ -256,7 +275,8 @@ describe('Code Exec heredocs', () => {
     ['missing expression tag', "observe.text(<<'X'\nprivate", invalid],
     ['duplicate name', "const x = <<'X'\nX\nconst x = <<'Y'\nY", syntax],
     ['missing tag', "const x = <<'X'\n X\nX ", invalid],
-    ['trailing semicolon', "const x = <<'X'\nX;", invalid],
+    ['invalid continuation', "const x = <<'X'\nX; doMore(]", syntax],
+    ['missing tag after a longer identifier', "const x = <<'X'\nXmore; doMore()", invalid],
     ['empty field tag', "const obj = {value: <<''\n};", invalid]
   ])('rejects %s before registering or executing a cell', async (_, body, code) => {
     const cells = new CodeCells();
@@ -398,6 +418,32 @@ describe('Code Exec heredocs', () => {
       expect(invoke).not.toHaveBeenCalled();
     }
   );
+
+  it('leaves unknown string methods to the JavaScript runtime', async () => {
+    const host = await fixture();
+    await expect(
+      host.executeTool(
+        { name: 'code_exec', arguments: "const value = <<'TAG'\ntext\nTAG.ttim();" },
+        context()
+      )
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
+  });
+
+  it('reports an invalid same-line continuation at the original column without executing earlier tools', async () => {
+    const run = vi.fn(async () => ({ content: '' }));
+    const cells = new CodeCells();
+    await expect(
+      cells.start(
+        "await tools.exec({});\r\nconst x = <<'TAG'\r\nprivate\r\nTAG.trim(];",
+        context(),
+        run
+      )
+    ).rejects.toMatchObject({
+      code: syntax,
+      publicMessage: 'Invalid JavaScript. Line 4, column 10. No tools were executed.'
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
 
   it('reports JavaScript syntax errors against the original line numbers', async () => {
     const host = await fixture();

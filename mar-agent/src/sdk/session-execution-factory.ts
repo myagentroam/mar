@@ -858,6 +858,7 @@ export function createSessionExecutionFactory(ports: {
           currentExecutionToolImages,
           inputImageBytes,
           snapshotTools: () => projectTools(toolCatalog.tools),
+          eligible: (tool) => toolCatalog.eligible(tool),
           captureTools,
           promptComposition,
           modelInputImages: () => modelInputImages,

@@ -9,13 +9,13 @@ export type ToolCaller = 'direct' | 'programmatic';
 export interface ClientToolDefinition extends ModelToolDefinition {
   /** Runtime-only result contract; never forwarded as an upstream tool field. */
   outputSchema?: Record<string, unknown>;
-  /** Runtime-only policy. MCP defaults to both callers; other tools default to direct only. */
+  /** Directory placement only. MCP defaults to both listings, other tools to direct. */
   allowedCallers?: readonly ToolCaller[];
   /** Runtime-only allowlist of scalars and bounded string arrays in public tool.started input. */
   eventInputFields?: readonly string[];
   /** Opt in only to the fixed success receipt, never arbitrary observation text. */
   eventObservation?: 'success';
-  /** Runtime-only exposure override; retains both permitted entry points with Code Mode enabled. */
+  /** Runtime-only exposure override; retains both listings with Code Mode enabled. */
   codeModeExposure?: 'both';
   /** Runtime-only scheduling policy; defaults to safe. Serial calls are exclusive barriers. */
   parallelSafety?: 'safe' | 'serial';
@@ -57,6 +57,8 @@ export interface ToolExecutionContext {
     supportsImages?: boolean;
     permissionStop?(): import('./permission-contract.js').PermissionStop | undefined;
     tools: readonly ClientToolDefinition[];
+    /** Names to list in the guest; the callable set can also contain deferred tools. */
+    listedTools?: readonly string[];
     state?: readonly CodeModeStateEntry[];
     stateRecency?: readonly string[];
     commitState?(
