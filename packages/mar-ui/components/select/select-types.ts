@@ -20,6 +20,11 @@ export interface MarSelectProps<
   clearIcon?: MarIconName | Component;
   clearable?: boolean & Clearable;
   filterable?: boolean;
+  /** The caller supplies the filtered options and owns requests and pagination. */
+  remote?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  retryLabel?: string | undefined;
   multiple?: boolean & Multiple;
   multipleLimit?: number;
   allowCreate?: boolean;

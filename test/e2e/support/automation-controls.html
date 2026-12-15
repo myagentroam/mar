@@ -1,0 +1,90 @@
+<!doctype html>
+<html class="console-ui" lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Automation controls</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { h, shallowRef } from 'vue';
+      import { marUiLocaleKey } from '/packages/mar-ui/locale/index.ts';
+      import en from '/packages/mar-ui/locale/en.ts';
+      import zhCn from '/packages/mar-ui/locale/zh-cn.ts';
+      import '/packages/web-core/src/styles.css';
+      import { createTooltipApp } from '/packages/web-core/test/e2e/tooltip-app.ts';
+      import {
+        i18n,
+        localePreferenceService
+      } from '/packages/web-core/src/service/locale-preference-service.ts';
+      import { themePreferenceService } from '/packages/web-core/src/service/theme-preference-service.ts';
+      import AutomationsPanel from '/packages/web-core/src/view/automation/AutomationsPanel.vue';
+
+      const params = new URLSearchParams(location.search);
+      const locale = params.get('locale') === 'en-US' ? 'en-US' : 'zh-CN';
+      document.documentElement.lang = locale;
+      localePreferenceService().setLocale(locale);
+      themePreferenceService().setTheme(params.get('theme') === 'daylight' ? 'daylight' : 'dark');
+      const key = { nodeId: 'node', workspaceId: 'work', id: 'task' };
+      const request = async (path, init) => {
+        if (path.startsWith('/api/automations?'))
+          return {
+            items,
+            nodes: [{ id: 'node', name: 'linux', connected: true, webhookSupported: true }],
+            total: items.length,
+            page: 1,
+            pageSize: 20,
+            hasMore: false,
+            unavailableNodeIds: []
+          };
+        if (path.startsWith('/api/automations/task?')) return { task, proposals: [], mine: true };
+        if (path.startsWith('/api/workspaces?'))
+          return { workspaces: [{ id: 'work', path: 'MyAgentRoam' }] };
+        if (path.startsWith('/api/agent-sessions?')) {
+          const response = await fetch(path, init);
+          if (!response.ok) throw new Error('Read failed');
+          return response.json();
+        }
+        throw new Error(path);
+      };
+      const task = {
+        ...key,
+        name: '每日检查',
+        sessionId: 'bound',
+        enabled: true,
+        objective: '检查工作区中的未完成任务，汇总今日进展。',
+        triggers: []
+      };
+      const summary = {
+        ...task,
+        sessionTitle: task.name,
+        targetKind: 'existing',
+        nodeName: 'linux',
+        workspaceName: 'MyAgentRoam',
+        ownerName: 'Alex',
+        mine: true,
+        nextRunAt: Date.parse('2026-11-26T10:00:00+08:00'),
+        objectivePreview: task.objective
+      };
+      const items = [
+        summary,
+        {
+          ...summary,
+          id: 'paused',
+          name: 'AI news watch',
+          sessionTitle: 'AI news watch',
+          enabled: false,
+          nextRunAt: null,
+          objectivePreview: 'Track new releases and product changes.'
+        }
+      ];
+      createTooltipApp({
+        render: () => h(AutomationsPanel, { request, section: 'mine', mobile: innerWidth < 768 })
+      })
+        .provide(marUiLocaleKey, shallowRef(locale === 'zh-CN' ? zhCn : en))
+        .use(i18n)
+        .mount('#app');
+    </script>
+  </body>
+</html>

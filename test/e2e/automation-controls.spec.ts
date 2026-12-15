@@ -1,0 +1,170 @@
+import { expect, test } from '@playwright/test';
+import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+
+let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
+test.beforeAll(async () => {
+  fixture = await startCustomThemeFixture(['test/e2e/support/automation-controls.html']);
+});
+test.afterAll(async () => {
+  await fixture?.close();
+});
+
+// @test-covers packages/web-core/src/view/automation/AutomationCard.vue
+test('scheduled and paused cards align schedule details and owner text', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto(`${fixture.url}automation-controls.html?theme=daylight`);
+  const cards = page.locator('.cards');
+  await expect(cards.getByText('Alex')).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready);
+  await cards.screenshot({ path: info.outputPath('cards.png') });
+  const metrics = await cards.locator('.card-schedule').evaluateAll((rows) =>
+    rows.map((row) => {
+      const top = (selector: string) => row.querySelector(selector)!.getBoundingClientRect().top;
+      const baselines = Array.from(row.querySelectorAll('.card-meta > *'), (cell) => {
+        // An empty inline block's bottom edge sits on its line's text baseline.
+        const marker = document.createElement('span');
+        marker.style.display = 'inline-block';
+        cell.append(marker);
+        const baseline = marker.getBoundingClientRect().bottom;
+        marker.remove();
+        return baseline;
+      });
+      return { state: top('.state-tag'), owner: top('.card-meta'), baselines };
+    })
+  );
+  expect(metrics[1]!.owner).toBe(metrics[0]!.owner);
+  expect(metrics[1]!.state).toBe(metrics[0]!.state);
+  for (const { baselines } of metrics) expect(baselines[0]).toBe(baselines[1]);
+});
+
+// @test-covers packages/web-core/src/view/automation/AutomationEditor.vue
+test('a new automation can retry the first session page and cancel an empty search', async ({
+  page
+}) => {
+  let reads = 0;
+  await page.route('**/api/agent-sessions?**', (route) => {
+    if (++reads === 1) return route.fulfill({ status: 503 });
+    const query = new URL(route.request().url()).searchParams.get('query');
+    return route.fulfill({
+      json: {
+        sessions: query ? [] : [{ id: 'qa', runnerTitle: 'Release checks' }],
+        nextCursor: null
+      }
+    });
+  });
+  await page.goto(`${fixture.url}automation-controls.html?locale=en-US&theme=daylight`);
+  await page.getByRole('button', { name: 'New automation' }).click();
+  const dialog = page.getByRole('dialog');
+  for (const [field, option] of [
+    ['Execution node', 'linux'],
+    ['Workspace', 'MyAgentRoam'],
+    ['Run target', 'Existing session']
+  ] as const) {
+    await dialog.getByRole('combobox', { name: field }).click();
+    await page.getByRole('option', { name: option }).click();
+  }
+  const session = dialog.getByRole('combobox', { name: 'Session', exact: true });
+  await session.click();
+  await expect(page.getByRole('option', { name: 'Failed to load. Retry' })).toBeInViewport();
+  await session.press('ArrowDown');
+  await session.press('Enter');
+  await page.getByRole('option', { name: 'Release checks' }).click();
+  await session.fill('no match');
+  await expect(page.getByRole('listbox')).toHaveText('No data');
+  await session.press('Escape');
+  await expect(session).toHaveAttribute('placeholder', 'Release checks');
+  await expect(session).toBeFocused();
+  await expect(page.getByRole('listbox')).toBeHidden();
+});
+
+for (const width of [1280, 390]) {
+  test.describe(`Automation session selector at ${width}px`, () => {
+    test.use({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+    test('searches beyond the current page and loads more inside the menu', async ({
+      page
+    }, info) => {
+      const requests: URLSearchParams[] = [];
+      let failAppend = true;
+      const initial = Array.from({ length: 50 }, (_, i) => ({
+        id: `id-${i}`,
+        runnerTitle: `检查 ${i}`
+      }));
+      await page.route('**/api/agent-sessions?**', (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        requests.push(params);
+        const query = params.get('query');
+        const more = params.has('cursor');
+        if (more && failAppend) {
+          failAppend = false;
+          return route.fulfill({ status: 503, body: 'Unavailable' });
+        }
+        return route.fulfill({
+          json: {
+            sessions: query
+              ? [{ id: 'release', externalSessionId: 'native', customTitle: '发布核对' }]
+              : more
+                ? [{ id: 'other', runnerTitle: '其他任务' }]
+                : initial,
+            nextCursor: query || more ? null : 'second'
+          }
+        });
+      });
+      await page.goto(`${fixture.url}automation-controls.html`);
+      await page.getByRole('button', { name: '每日检查', exact: true }).click();
+      const field = page.getByRole('combobox', { name: '运行会话' });
+      await expect(field).toHaveAttribute('placeholder', '每日检查');
+      await expect(page.getByRole('button', { name: '加载更多会话' })).toHaveCount(0);
+      if (width === 1280) {
+        const target = page.getByRole('combobox', { name: '运行目标' });
+        await expect
+          .poll(async () => (await field.boundingBox())?.y)
+          .toBe((await target.boundingBox())?.y);
+      }
+      const open = () => (width === 390 ? field.tap() : field.click());
+      await open();
+      const menu = page.getByRole('listbox');
+      await expect(menu.getByRole('option')).toHaveCount(51);
+      await field.press('Escape');
+      await expect(menu).toBeHidden();
+      await page.locator('.mar-ui-dialog').screenshot({ path: info.outputPath('editor.png') });
+      await open();
+      await menu.locator('.mar-ui-popup__content').evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      const retry = menu.getByRole('option', { name: '加载失败，点击重试' });
+      await expect(retry).toBeVisible();
+      await expect(menu.getByRole('option', { name: '检查 49' })).toBeVisible();
+      if (width === 390) await retry.tap();
+      else {
+        await field.press('ArrowUp');
+        await expect(field).toHaveAttribute(
+          'aria-activedescendant',
+          (await retry.getAttribute('id'))!
+        );
+        await field.press('Enter');
+      }
+      const appended = menu.getByRole('option', { name: '其他任务' });
+      await expect(appended).toBeInViewport();
+      await expect(field).toBeFocused();
+      if (width === 1280) {
+        await field.press('ArrowDown');
+        await expect(field).toHaveAttribute(
+          'aria-activedescendant',
+          (await appended.getAttribute('id'))!
+        );
+      }
+      expect(requests.map((p) => p.get('cursor'))).toEqual([null, 'second', 'second']);
+      await expect(field).toHaveAttribute('placeholder', '每日检查');
+      await field.fill('发布');
+      await expect(menu.getByRole('option')).toHaveText(['发布核对']);
+      await page.screenshot({ path: info.outputPath('search.png') });
+      expect(requests.at(-1)?.get('query')).toBe('发布');
+      expect(requests.at(-1)?.has('cursor')).toBe(false);
+      await field.press('ArrowDown');
+      await field.press('Enter');
+      await expect(field).toHaveAttribute('placeholder', '发布核对');
+      await open();
+      await expect(menu.getByRole('option', { selected: true })).toHaveText('发布核对');
+    });
+  });
+}
