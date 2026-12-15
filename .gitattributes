@@ -2,7 +2,7 @@ mar-node/vendor/ctags/licenses/COPYING.MinGW-w64-runtime.txt -whitespace
 packages/binaries*/vendor/**/licenses/** -whitespace
 packages/binaries*/vendor/**/patches/*.patch -whitespace
 patches/*.patch -whitespace
-mar-agent/vendor/quickjs/atomics.patch text eol=lf -whitespace
+mar-agent/vendor/quickjs/*.patch text eol=lf -whitespace
 mar-agent/vendor/quickjs/runtime/*.mjs text eol=lf
 mar-agent/vendor/quickjs/runtime/NOTICE text eol=lf -whitespace
 mar-agent/vendor/quickjs/runtime/*.wasm binary

@@ -429,6 +429,21 @@ describe('Code Exec heredocs', () => {
     ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
   });
 
+  it('passes malformed text after a tag boundary to the JS parser', async () => {
+    const run = vi.fn(async () => ({ content: '' }));
+    await expect(
+      new CodeCells().start(
+        "await tools.exec({});\nconst x = <<'TAG'\nprivate\nTAG ttim",
+        context(),
+        run
+      )
+    ).rejects.toMatchObject({
+      code: syntax,
+      publicMessage: 'Invalid JavaScript. Line 4, column 5. No tools were executed.'
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('reports an invalid same-line continuation at the original column without executing earlier tools', async () => {
     const run = vi.fn(async () => ({ content: '' }));
     const cells = new CodeCells();

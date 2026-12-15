@@ -840,6 +840,22 @@ describe('context GC planner', () => {
         generation: 1
       } satisfies ContextGcCheckpointPayload);
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
+      expect(inputReplacement.codePreview).toBe('quickjs-v1');
+      const old = structuredClone(checkpoint);
+      const legacy = (old.payload as ContextGcCheckpointPayload).replacements.find(
+        (r) => r.kind === 'TOOL_CALL_INPUT'
+      );
+      if (legacy?.kind !== 'TOOL_CALL_INPUT') throw Error('Missing legacy input');
+      Reflect.deleteProperty(legacy, 'codePreview');
+      expect(validateContextGcCheckpoint([...fixture.values.slice(0, -1), old], old)).toBeDefined();
+      const altered = structuredClone(checkpoint);
+      const changed = (altered.payload as ContextGcCheckpointPayload).replacements.find(
+        (r) => r.kind === 'TOOL_CALL_INPUT'
+      )!;
+      Object.assign(changed, { replacementArguments: argumentsFor('observe.text("modified");') });
+      expect(
+        validateContextGcCheckpoint([...fixture.values.slice(0, -1), altered], altered)
+      ).toBeUndefined();
       const payload = checkpoint.payload as ContextGcCheckpointPayload;
       expect(
         parseContextGcCheckpoint({

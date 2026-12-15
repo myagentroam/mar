@@ -111,6 +111,7 @@ export function collectCodeModeCandidates(
       replacements.push({
         kind: 'TOOL_CALL_INPUT',
         toolName: 'code_exec',
+        codePreview: 'quickjs-v1',
         callId: group.callId,
         target: callTarget,
         replacementArguments: contextGcCodeModeInputReplacement(

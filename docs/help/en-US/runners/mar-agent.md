@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-15
 ---
 
 # Configure and Use MAR Agent
@@ -362,13 +362,15 @@ HDOC_TEXT
 observe.text(args.message);
 ```
 
-Put the closing tag (here, `HDOC_TEXT`) on its own line with no indentation, trailing spaces, or semicolon. Choose a different tag if the text already contains that exact line. The tag ends only the string. Put any comma, closing bracket, or semicolon on the next line. If the next statement starts with `(` or `[`, put a `;` before it so JavaScript does not treat it as part of the preceding expression.
+Start the closing tag (here, `HDOC_TEXT`) at the beginning of a line. Prefer a line of its own without trailing spaces. You can also continue the expression on the same line, as in `HDOC_TEXT.trim()`, or end the statement with `HDOC_TEXT;`. A standalone tag takes precedence over one followed by code. Choose a tag that does not occur in the text. If the next statement starts with `(` or `[`, put `;` before it so JavaScript does not treat it as part of the previous expression.
 
 To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. A heredoc does not run a command by itself. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
 
 After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
+
+Pass the returned object or caught tool error directly to `observe.result()` to show the original output. To show an edited field instead, pass just that field, for example `observe.text(result.content)`.
 
 `code_exec`, `code_exec_wait`, `question`, and direct-only tools cannot run inside a cell. Use `tools.tool_search` to find deferred tools; discovered tools are available from the next model request. Each cell is limited to 1 MiB of input and text output, 128 tool calls, and 120 seconds of synchronous JavaScript. Asynchronous waits do not use the JavaScript budget. Cancellation, timeout, or output limits may occur after some operations finish; failure does not roll back completed changes. Code Mode does not make writable tools read-only or replace Node and operating-system access controls.
 

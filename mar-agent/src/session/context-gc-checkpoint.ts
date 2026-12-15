@@ -651,7 +651,7 @@ function replacementMatchesRecords(
       evidence.call.sequence !== replacement.target.sequence
     )
       return false;
-    const preview = contextGcCodePreview(input.code);
+    const preview = contextGcCodePreview(input.code, replacement.codePreview === undefined);
     if (!preview) return false;
     // Source may itself contain any JSON line. Only the suffix after the exact
     // recomputed preview can select a summary; the full replacement must match below.
@@ -1564,11 +1564,14 @@ function isContextGcReplacement(value: unknown): value is ContextGcReplacement {
         'toolName',
         'callId',
         'target',
+        'codePreview',
         'replacementArguments',
         'providerAliasTargets',
         'evidenceSequence',
         'terminalCallId'
       ]) &&
+      (value.codePreview === undefined ||
+        (value.toolName === 'code_exec' && value.codePreview === 'quickjs-v1')) &&
       value.target.role === 'tool_call' &&
       (value.toolName === 'apply_patch' ||
         value.toolName === 'exec' ||

@@ -412,7 +412,7 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('not Node.js or a browser');
     expect(description).toContain('Module imports, filesystem and network APIs are unavailable');
     expect(description).not.toContain('restricted QuickJS runtime');
-    expect(description).toContain('may omit fields from data');
+    expect(description).toContain('shows the original tool output or caught tool error');
     expect(description).toContain('registering one does not trigger a new model request');
     expect(description).toContain('JavaScript return values are not emitted as observations');
     expect(description).toContain(

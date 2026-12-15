@@ -75,6 +75,17 @@ describe('context GC structured records and message placeholders', () => {
     }
   );
 
+  it('only omits whole interior data lines when both heredoc edges fit', () => {
+    const head = "/* 😀 */ const csv = <<'CSV'\r\n";
+    const row = '001,user001,92\r\n';
+    const tail = 'CSV.trim(); // keep  two spaces\r\nobserve.text(csv);';
+    const code = head + row.repeat(100) + tail;
+    const result = contextGcCodeModeInputReplacement({ code, inputMode: 'freeform' });
+    expect(result).toBe(
+      head + row.repeat(3) + '[... 94 lines omitted ...]\r\n' + row.repeat(3) + tail
+    );
+  });
+
   it('folds raw heredocs like strings and counts original JS line breaks', () => {
     const head = "await tools.exec({command: <<'SH'\r\n";
     const first = "<<'SH'\r\n";

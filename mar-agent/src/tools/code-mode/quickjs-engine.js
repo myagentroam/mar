@@ -1,12 +1,28 @@
 import { BoundedTextOutput } from './text-output.js';
 import { sourcePreview } from '../input-diagnostics/source-preview.js';
 
+// JS_EVAL_FLAG_CELL is local to a compilation. Setup, eval and Function remain ES.
+const CELL_FLAGS = 1 << 8;
+
 // This trusted module runs only in the Host-managed worker, never in the model's JS context.
 /** @returns {Promise<import('./quickjs-contract.js').QuickJSEngine>} */
-export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
+export async function createQuickJSEngine(options) {
+  return (await loadQuickJS(options)).create();
+}
+
+// Share only the WASM instance. All JS handles, callbacks and budgets belong to
+// a single runtime and must be disposed before another cell can start.
+export async function loadQuickJS({ coreModuleUrl, variantModuleUrl }) {
   const { newQuickJSWASMModuleFromVariant, Scope } = await import(coreModuleUrl);
   const variant = (await import(variantModuleUrl)).default;
   const quickjs = await newQuickJSWASMModuleFromVariant(variant);
+  return {
+    create: () => createCell(quickjs, Scope),
+    heapBytes: () => quickjs.module.HEAPU8.byteLength
+  };
+}
+
+function createCell(quickjs, Scope) {
   let runtime;
   let context;
   let disposed = false;
@@ -73,7 +89,6 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       const stateMutations = [];
       let outputBytes = 0;
       let textCalls = 0;
-      const origins = [];
       const notify = () => {
         wake?.();
         wake = undefined;
@@ -114,7 +129,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
             message === 'unexpected end of string' ? 'Unterminated string literal.' : message;
           const location = compilerSourceLocation(error, input.code);
           message = `${reason.slice(0, 256)}\n${location ? `Line ${location.line}${location.column === undefined ? '' : `, column ${location.column}`}. ` : ''}No tools were executed.`;
-          // Generated literals may contain the entire private body on a single line.
+          // Raw blocks may contain private data. Suppress their source snippets.
           if (!input.hasHeredocs && location?.column !== undefined) {
             const source = input.code.split(/\r\n|[\r\n\u2028\u2029]/u)[location.line - 1];
             const preview = sourcePreview(source, location.column);
@@ -156,7 +171,6 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         for (const name of ['console', 'process', 'require', 'module', 'Buffer', 'fetch',
           'WebSocket', 'WebAssembly', 'SharedArrayBuffer', 'Atomics', 'text', 'image'])
           delete globalThis[name];
-        globalThis.__parseJson = JSON.parse;
         globalThis.__serialize = (value, toolInput = false) => {
           let root = true;
           return JSON.stringify(value, function (_key, item) {
@@ -171,32 +185,17 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           });
         };
         globalThis.__text = ${streamText.toString()};
-        globalThis.__snapshot = (() => {
-          const keys = Reflect.ownKeys, descriptor = Object.getOwnPropertyDescriptor;
-          const create = Object.create, stringify = JSON.stringify;
-          return (value, errorSnapshot) => {
-            const seen = create(null); let depth = 0;
-            function walk(item) {
-              if (item === null || typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') return stringify(item);
-              if (typeof item !== 'object') throw new Error('Not an original JSON object.');
-              for (let i = 0; i < depth; i++) if (seen[i] === item) throw new Error('Cyclic object.');
-              seen[depth++] = item;
-              const names = keys(item); let text = '{';
-              for (let i = 0; i < names.length; i++) {
-                const name = names[i], field = descriptor(item, name);
-                if (errorSnapshot && depth === 1 && name !== 'code' && name !== 'message' && name !== 'name') continue;
-                if (typeof name !== 'string' || !field || !('value' in field)) throw new Error('Accessor object.');
-                text += stringify(name) + ':' + Number(field.enumerable) + Number(field.writable) + Number(field.configurable) + walk(field.value) + ';';
-              }
-              depth--; return text + '}';
-            }
-            try { return walk(value); } catch { return ''; }
-          };
+        // The Host owns the original payload. Only these private bound functions
+        // can associate a guest object with its call, without retaining the object.
+        (() => {
+          const origins = new WeakMap();
+          return [origins.set.bind(origins), origins.get.bind(origins)];
         })();
       `);
       if (setup.error) fail(setup.error);
+      const rememberOrigin = vm.getProp(setup.value, 0);
+      const lookupOrigin = vm.getProp(setup.value, 1);
       setup.value.dispose();
-      const parseJson = vm.getProp(vm.global, '__parseJson');
       // getString reads a NUL-terminated buffer. Quote state keys and function source in
       // QuickJS before crossing the bridge, using intrinsics captured before cell code runs.
       const quoteStateString = vm.unwrapResult(
@@ -210,34 +209,38 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       );
       const serialize = vm.getProp(vm.global, '__serialize');
       const formatText = vm.getProp(vm.global, '__text');
-      const snapshotFunction = vm.getProp(vm.global, '__snapshot');
-      const snapshot = (handle, errorSnapshot = false) => {
-        const value = callGuest(
-          snapshotFunction,
-          vm.undefined,
-          handle,
-          errorSnapshot ? vm.true : vm.false
-        );
-        if (value.error) {
-          value.error.dispose();
-          return '';
-        }
+      const remember = (handle, operationId) => {
+        const id = vm.newNumber(operationId);
         try {
-          return vm.getString(value.value);
+          const result = callGuest(rememberOrigin, vm.undefined, handle, id);
+          if (result.error) fail(result.error);
+          result.value.dispose();
         } finally {
-          value.value.dispose();
+          id.dispose();
         }
       };
-      const parse = (value) => {
-        const handle = vm.newString(JSON.stringify(value));
-        try {
-          const parsed = callGuest(parseJson, vm.undefined, handle);
-          if (parsed.error) fail(parsed.error);
-          return parsed.value;
-        } finally {
-          handle.dispose();
-        }
-      };
+      // The pinned FFI returns an owned QTS handle; resolve exceptions before
+      // publishing it. The UTF-8 buffer never becomes a guest string.
+      const parse = (value) =>
+        runGuest(() => {
+          const { module, ctx, ffi } = vm.memory;
+          const bytes = Buffer.from(JSON.stringify(value) + '\0');
+          const ptr = module._malloc(bytes.length);
+          if (!ptr) throw new Error('Cannot allocate JSON buffer.');
+          try {
+            module.HEAPU8.set(bytes, ptr);
+            const result = module._MAR_ParseJSON(ctx.value, ptr, bytes.length - 1);
+            if (!result) throw new Error('Cannot allocate JSON handle.');
+            const error = ffi.QTS_ResolveException(ctx.value, result);
+            if (error) {
+              ffi.QTS_FreeValuePointer(ctx.value, result);
+              fail(vm.memory.heapValueHandle(error));
+            }
+            return vm.memory.heapValueHandle(result);
+          } finally {
+            module._free(ptr);
+          }
+        });
       const decodeJson = (result) => {
         if (result.error) return { error: result.error };
         try {
@@ -332,92 +335,79 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         });
         return stream;
       };
-      const tools = vm.newObject();
       const parameterlessTools = new Set(input.parameterlessTools);
       let toolCallSequence = 0;
-      for (const name of input.tools) {
-        method(tools, name, (streaming, args = vm.undefined) => {
-          const parsed =
-            vm.typeof(args) === 'undefined' && parameterlessTools.has(name)
-              ? { value: {} }
-              : jsonValue(args, true);
-          if (parsed.error) return parsed;
-          const operation = vm.newObject();
-          const operationId = ++toolCallSequence;
-          unconsumedToolCalls.add(operationId);
-          const deferred = vm.newPromise();
-          const stream = vm.eq(streaming, vm.true) ? createStream(operation, deferred) : undefined;
-          deferreds.add(deferred);
-          void Promise.resolve()
-            .then(() =>
-              input.onToolCall(
-                { name, arguments: parsed.value, callId: String(operationId) },
-                // return() may have detached the iterator before this microtask ran.
-                stream?.ended ? undefined : stream
-              )
+      // One bridge for the entire immutable catalog. Only a numeric slot crosses
+      // the ABI, never an untrusted property name or a schema.
+      method(vm.global, '__dispatch', (slot, streaming, args = vm.undefined) => {
+        const name = input.tools[vm.getNumber(slot)];
+        const parsed =
+          vm.typeof(args) === 'undefined' && parameterlessTools.has(name)
+            ? { value: {} }
+            : jsonValue(args, true);
+        if (parsed.error) return parsed;
+        const operation = vm.newObject();
+        const operationId = ++toolCallSequence;
+        unconsumedToolCalls.add(operationId);
+        const deferred = vm.newPromise();
+        const stream = vm.eq(streaming, vm.true) ? createStream(operation, deferred) : undefined;
+        deferreds.add(deferred);
+        void Promise.resolve()
+          .then(() =>
+            input.onToolCall(
+              { name, arguments: parsed.value, callId: String(operationId) },
+              // return() may have detached the iterator before this microtask ran.
+              stream?.ended ? undefined : stream
             )
-            .then(
-              (output) => {
-                stream?.end();
-                settle(deferred, () =>
-                  runGuest(() => {
-                    const handle = parse(output);
+          )
+          .then(
+            (output) => {
+              stream?.end();
+              settle(deferred, () =>
+                runGuest(() => {
+                  const handle = parse(output);
+                  try {
+                    remember(handle, operationId);
+                    deferred.resolve(handle);
+                  } finally {
+                    handle.dispose();
+                  }
+                })
+              );
+            },
+            (error) => {
+              stream?.end();
+              settle(deferred, () =>
+                runGuest(() => {
+                  const handle = vm.newError({
+                    name: 'Error',
+                    message: String(error?.message ?? error).slice(0, 4096)
+                  });
+                  try {
+                    const code = vm.newString(
+                      String(error?.code ?? 'MAR_AGENT_HOST_OPERATION_FAILED')
+                    );
                     try {
-                      const fingerprint = snapshot(handle);
-                      origins.push({
-                        handle: handle.dup(),
-                        snapshot: fingerprint,
-                        errorSnapshot: false,
-                        operationId: String(operationId)
-                      });
-                      deferred.resolve(handle);
+                      vm.setProp(handle, 'code', code);
                     } finally {
-                      handle.dispose();
+                      code.dispose();
                     }
-                  })
-                );
-              },
-              (error) => {
-                stream?.end();
-                settle(deferred, () =>
-                  runGuest(() => {
-                    const handle = vm.newError({
-                      name: 'Error',
-                      message: String(error?.message ?? error).slice(0, 4096)
-                    });
-                    try {
-                      const code = vm.newString(
-                        String(error?.code ?? 'MAR_AGENT_HOST_OPERATION_FAILED')
-                      );
-                      try {
-                        vm.setProp(handle, 'code', code);
-                      } finally {
-                        code.dispose();
-                      }
-                      const fingerprint = snapshot(handle, true);
-                      origins.push({
-                        handle: handle.dup(),
-                        snapshot: fingerprint,
-                        errorSnapshot: true,
-                        operationId: String(operationId)
-                      });
-                      deferred.reject(handle);
-                    } finally {
-                      handle.dispose();
-                    }
-                  })
-                );
-              }
-            );
-          const id = vm.newNumber(operationId);
-          vm.setProp(operation, 'id', id);
-          vm.setProp(operation, 'promise', deferred.handle);
-          id.dispose();
-          return operation;
-        });
-      }
-      vm.setProp(vm.global, 'tools', tools);
-      tools.dispose();
+                    remember(handle, operationId);
+                    deferred.reject(handle);
+                  } finally {
+                    handle.dispose();
+                  }
+                })
+              );
+            }
+          );
+        const id = vm.newNumber(operationId);
+        vm.setProp(operation, 'id', id);
+        vm.setProp(operation, 'promise', deferred.handle);
+        id.dispose();
+        return operation;
+      });
+
       const consumeToolCall = vm.newFunction('__consumeToolCall', (idHandle) => {
         if (idHandle && vm.typeof(idHandle) === 'number')
           unconsumedToolCalls.delete(vm.getNumber(idHandle));
@@ -427,22 +417,26 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       consumeToolCall.dispose();
 
       const observeValue = (handle, kind) => {
-        for (const origin of origins) {
-          if (
-            handle &&
-            vm.eq(handle, origin.handle) &&
-            origin.snapshot &&
-            snapshot(handle, origin.errorSnapshot) === origin.snapshot
-          ) {
-            input.onObserve({ type: 'tool_result', operationId: origin.operationId });
-            return vm.undefined;
+        if (handle && vm.typeof(handle) === 'object') {
+          const origin = callGuest(lookupOrigin, vm.undefined, handle);
+          if (origin.error) fail(origin.error);
+          try {
+            if (vm.typeof(origin.value) === 'number') {
+              input.onObserve({
+                type: 'tool_result',
+                operationId: String(vm.getNumber(origin.value))
+              });
+              return vm.undefined;
+            }
+          } finally {
+            origin.value.dispose();
           }
         }
         if (kind === 'result')
           return {
             error: guestError(
               'MAR_AGENT_TOOL_INPUT_INVALID',
-              `observe.result requires an unmodified original tool result or error; received ${handle ? vm.typeof(handle) : 'undefined'}. Pass the awaited tools.NAME(...) result; use observe.text(value) for derived values.`
+              `observe.result requires an original tool result or error; received ${handle ? vm.typeof(handle) : 'undefined'}. Pass the awaited tools.NAME(...) result; use observe.text(value) for derived values.`
             )
           };
         // A standalone image is a value, never an original tool-result observation.
@@ -519,7 +513,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           Scope.withScope((scope) => {
             const probe = scope.manage(runtime.newContext());
             const result = scope.manage(
-              probe.evalCode(expression, 'state-function.js', { type: 'global' })
+              probe.evalCode(expression, 'state-function.js', CELL_FLAGS)
             );
             if (result.error || probe.typeof(result.value) !== 'function') return false;
             const cls = scope.manage(probe.callFunction(isClass, probe.undefined, result.value));
@@ -541,7 +535,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
           check.dispose();
         }
         if (!needsProbe || matchesFunctionSource(expression, entry.value)) {
-          const result = evalGuest(expression, 'state-function.js', { type: 'global' });
+          const result = evalGuest(expression, 'state-function.js', CELL_FLAGS);
           if (!result.error && vm.typeof(result.value) === 'function') return result.value;
           result.dispose();
         }
@@ -674,11 +668,16 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       cell.dispose();
 
       const lock = evalGuest(`(() => {
-        const rawTools = globalThis.tools;
+        const dispatch = globalThis.__dispatch;
+        delete globalThis.__dispatch;
         const consumeToolCall = globalThis.__consumeToolCall;
-        const wrappedTools = Object.fromEntries(Object.keys(rawTools).map(name => {
+        const slots = Object.create(null), wrappers = Object.create(null);
+        const names = ${JSON.stringify(input.tools)};
+        for(let i=0;i<names.length;i++) slots[names[i]]=i;
+        const freeze=Object.freeze;
+        const wrap = slot => {
           const invoke = (...args) => {
-            const operation = rawTools[name](false, ...args);
+            const operation = dispatch(slot, false, ...args);
             const consume = () => consumeToolCall(operation.id);
             return Object.freeze({
               then(onFulfilled, onRejected) {
@@ -707,7 +706,7 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
             };
             const step = async () => {
               if (closed) return {done: true};
-              operation ??= rawTools[name](true, ...args);
+              operation ??= dispatch(slot, true, ...args);
               const item = await operation.pull();
               if (closed) return {done: true};
               if (item) return {done: false, value: item};
@@ -728,8 +727,8 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
               }
             };
           };
-          return [name, Object.freeze(invoke)];
-        }));
+          return freeze(invoke);
+        };
         const unavailable = () => { throw Object.assign(new Error('The requested nested tool is unavailable.'),
           { code: 'MAR_AGENT_TOOL_NOT_AVAILABLE' }); };
         unavailable.stream = unavailable;
@@ -737,14 +736,14 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         // Only directory entries are enumerable. Known deferred names resolve
         // through the same immutable wrappers without changing the directory.
         const listed = ${JSON.stringify(input.listedTools ?? input.tools)};
+        const resolve = name => wrappers[name] ??= wrap(slots[name]);
         const directory = Object.fromEntries(listed
-          .filter(name => Object.hasOwn(wrappedTools, name))
-          .map(name => [name, wrappedTools[name]]));
+          .filter(name => slots[name] !== undefined)
+          .map(name => [name, resolve(name)]));
         globalThis.tools = new Proxy(directory, { get(_target, name) {
           if (name === 'then') return undefined;
-          if (!Object.prototype.hasOwnProperty.call(wrappedTools, name))
-            return unavailable;
-          return wrappedTools[name];
+          if (slots[name] === undefined) return unavailable;
+          return resolve(name);
         }});
         for (const name of ['tools', 'observe', 'state', 'cell']) {
           const value = globalThis[name];
@@ -753,10 +752,8 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
             value, writable: false, configurable: false, enumerable: true
           });
         }
-        delete globalThis.__parseJson;
         delete globalThis.__serialize;
         delete globalThis.__text;
-        delete globalThis.__snapshot;
         delete globalThis.__consumeToolCall;
       })()`);
       if (lock.error) fail(lock.error);
@@ -765,7 +762,11 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
       input.signal.addEventListener('abort', notify, { once: true });
       let main;
       try {
-        const evaluated = evalGuest(`(async () => {\n${input.code}\n})()`, 'code-mode.js');
+        const evaluated = evalGuest(
+          `(async () => {\n${input.code}\n})()`,
+          'code-mode.js',
+          CELL_FLAGS
+        );
         if (evaluated.error) fail(evaluated.error, true);
         main = evaluated.value;
         for (;;) {
@@ -801,7 +802,11 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
               );
             return { stateMutations, stateTouches: [...touches] };
           }
-          if (runtime.hasPendingJob()) continue;
+          if (runtime.hasPendingJob()) {
+            // A self-replenishing job queue must not starve stdin replies or timers.
+            if (deferreds.size) await new Promise((resolve) => setImmediate(resolve));
+            continue;
+          }
           if (!deferreds.size)
             throw diagnostic(
               'MAR_AGENT_CODE_INCOMPLETE',
@@ -817,14 +822,13 @@ export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
         for (const timer of sleepTimers) clearTimeout(timer);
         main?.dispose();
         for (const deferred of deferreds) if (deferred.alive) deferred.dispose();
-        parseJson.dispose();
         for (const fn of functions.values()) fn.dispose();
         isClass.dispose();
         quoteStateString.dispose();
         serialize.dispose();
         formatText.dispose();
-        snapshotFunction.dispose();
-        for (const origin of origins) origin.handle.dispose();
+        rememberOrigin.dispose();
+        lookupOrigin.dispose();
       }
     },
     async dispose() {
