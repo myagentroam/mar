@@ -31,21 +31,25 @@ type Mutation =
   | { type: 'failed'; namespace: string; version: number; errorSummary: string };
 
 interface DatabaseFixtureOptions {
+  readonly databaseName?: string | null;
   readonly tables: string[];
   readonly columns?: string[];
   readonly namespaces?: unknown[];
   readonly history?: readonly HistoryInput[];
   readonly lockAcquired?: number;
+  readonly acquireLockError?: Error;
+  readonly lockReleased?: number;
   readonly releaseLockError?: Error;
   readonly ledgerDefinition?: string;
 }
 
 interface DatabaseFixture {
   readonly connection: MysqlMigrationConnection;
-  readonly pool: { getConnection(): Promise<MysqlMigrationConnection> };
+  readonly pool: Parameters<typeof runServerMysqlMigrations>[0];
   readonly events: string[];
   readonly mutations: Mutation[];
   readonly released: ReturnType<typeof vi.fn>;
+  readonly destroyed: ReturnType<typeof vi.fn>;
 }
 
 function checksum(value: string): string {
@@ -85,6 +89,11 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
   });
 
   const query = vi.fn(async (sql: string): Promise<readonly unknown[]> => {
+    if (sql.includes('AS database_name'))
+      return [
+        [{ database_name: options.databaseName === undefined ? 'fixture' : options.databaseName }],
+        []
+      ];
     if (sql === 'START TRANSACTION') {
       events.push('transaction:begin');
       return [[], []];
@@ -134,12 +143,13 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
     async (sql: string, values?: (string | number | null)[]): Promise<readonly unknown[]> => {
       if (sql.includes('GET_LOCK')) {
         events.push('lock:acquire');
+        if (options.acquireLockError) throw options.acquireLockError;
         return [[{ acquired: options.lockAcquired ?? 1 }], []];
       }
       if (sql.includes('RELEASE_LOCK')) {
         events.push('lock:release');
         if (options.releaseLockError) throw options.releaseLockError;
-        return [[{ released: 1 }], []];
+        return [[{ released: options.lockReleased ?? 1 }], []];
       }
       if (sql.includes('INSERT INTO schema_migrations')) {
         const [namespace, version, name, migrationChecksum] = values ?? [];
@@ -178,12 +188,14 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
     }
   );
 
-  const connection: MysqlMigrationConnection = { query, execute, release: released };
+  const destroyed = vi.fn();
+  const connection = { query, execute, release: released, destroy: destroyed };
   return {
     connection,
     pool: { getConnection: vi.fn(async () => connection) },
     events,
     mutations,
+    destroyed,
     released
   };
 }
@@ -297,6 +309,35 @@ function legacyHistory(): HistoryInput[] {
 }
 
 describe('server MySQL migration contract', () => {
+  it('uses one bounded lock per selected database, including long names with a common prefix', async () => {
+    async function migrate(name: string) {
+      const db = createDatabase({ tables: [], databaseName: name });
+      await runServerMysqlMigrations(db.pool, createPlan(db, { edition: 'personal' }));
+      const calls = vi.mocked(db.connection.execute).mock.calls;
+      const key = calls.find(([sql]) => sql.includes('GET_LOCK'))?.[1]?.[0];
+      expect(key).toMatch(/^[a-f0-9]{64}$/u);
+      expect(calls.find(([sql]) => sql.includes('RELEASE_LOCK'))?.[1]).toEqual([key]);
+      return key;
+    }
+    const prefix = 'x'.repeat(63);
+    const first = await migrate(prefix + 'a');
+    expect(await migrate(prefix + 'a')).toBe(first);
+    expect(await migrate(prefix + 'b')).not.toBe(first);
+  });
+
+  it.each([{ databaseName: null }, { lockAcquired: 0 }])(
+    'rejects an unavailable migration lock before identity checks: %o',
+    async (options) => {
+      const db = createDatabase({ tables: [], ...options });
+      await expect(
+        runServerMysqlMigrations(db.pool, createPlan(db, { edition: 'personal' }))
+      ).rejects.toThrow('DATABASE_MIGRATION_LOCK_UNAVAILABLE');
+      expect(db.mutations).toEqual([]);
+      expect(db.events).not.toContain('lock:release');
+      expect(db.released).toHaveBeenCalledOnce();
+    }
+  );
+
   it('accepts the shipped Core catalog at startup', async () => {
     const stopBeforeSql = new Error('stop before SQL');
     const getConnection = vi.fn().mockRejectedValue(stopBeforeSql);
@@ -855,7 +896,7 @@ describe('server MySQL migration contract', () => {
     expect(database.released).toHaveBeenCalledOnce();
   });
 
-  it('releases the connection even when releasing the migration lock fails', async () => {
+  it('discards the session rather than returning a possibly locked connection to the pool', async () => {
     const releaseLockError = new Error('LOCK_RELEASE_FAILED');
     const database = createDatabase({ tables: [], releaseLockError });
 
@@ -867,6 +908,35 @@ describe('server MySQL migration contract', () => {
     ).rejects.toBe(releaseLockError);
 
     expect(database.events).toContain('lock:release');
-    expect(database.released).toHaveBeenCalledOnce();
+    expect(database.destroyed).toHaveBeenCalledOnce();
+    expect(database.released).not.toHaveBeenCalled();
+  });
+
+  it('discards an uncertain acquisition without starting a migration', async () => {
+    const acquireLockError = new Error('LOCK_RESPONSE_LOST');
+    const db = createDatabase({ tables: [], acquireLockError });
+    await expect(
+      runServerMysqlMigrations(db.pool, createPlan(db, { edition: 'personal' }))
+    ).rejects.toBe(acquireLockError);
+    expect(db.mutations).toEqual([]);
+    expect(db.destroyed).toHaveBeenCalledOnce();
+    expect(db.released).not.toHaveBeenCalled();
+  });
+
+  it('preserves the validation error if the session cannot confirm the unlock', async () => {
+    const db = createDatabase({ tables: [], lockReleased: 0 });
+    const failure = new Error('VALIDATION_FAILED');
+    const plan = createPlan(db, {
+      edition: 'personal',
+      validate: async () => {
+        throw failure;
+      }
+    });
+    await expect(runServerMysqlMigrations(db.pool, plan)).rejects.toMatchObject({
+      cause: failure,
+      errors: [failure, expect.objectContaining({ message: 'DATABASE_MIGRATION_UNLOCK_FAILED' })]
+    });
+    expect(db.destroyed).toHaveBeenCalledOnce();
+    expect(db.released).not.toHaveBeenCalled();
   });
 });

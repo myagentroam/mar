@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { validateMysqlSchema } from './mysql-schema-support.js';
 import { assertDatabaseIdentity } from './database-identity.js';
 import type { MysqlMigrationConnection, MysqlMigrationPlan } from './mysql-migration-contracts.js';
@@ -87,18 +88,34 @@ export const SERVER_MIGRATION_LEDGER_SQL = `CREATE TABLE \`schema_migrations\` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`;
 
 export async function runServerMysqlMigrations(
-  pool: { getConnection(): Promise<MysqlMigrationConnection> },
+  pool: { getConnection(): Promise<MysqlMigrationConnection & { destroy(): void }> },
   plan: MysqlMigrationPlan
 ): Promise<void> {
   validateCatalog(plan);
   const connection = await pool.getConnection();
-  let locked = false;
+  const errors: unknown[] = [];
+  let lockName: string | undefined;
+  let reusable = true;
   try {
-    const [lockRows] = await connection.execute(
-      "SELECT GET_LOCK('myagentroam:server:migrations', 30) AS acquired"
+    // GET_LOCK is instance-wide. Key the whole migration plan by the selected schema, not
+    // the URL, account or edition. Hashing keeps even long multibyte names within 64 characters.
+    const [identityRows] = await connection.query(
+      'SELECT IF(@@lower_case_table_names = 0, DATABASE(), LOWER(DATABASE())) AS database_name'
     );
-    locked = Number((lockRows as { acquired: number }[])[0]?.acquired) === 1;
-    if (!locked) throw new Error('DATABASE_MIGRATION_LOCK_UNAVAILABLE');
+    const database = (identityRows as { database_name: unknown }[])[0]?.database_name;
+    if (typeof database !== 'string' || !database)
+      throw new Error('DATABASE_MIGRATION_LOCK_UNAVAILABLE');
+    const key = createHash('sha256')
+      .update('myagentroam:server:migrations:')
+      .update(database)
+      .digest('hex');
+    // If the acquisition response is lost, the session may already own the lock.
+    reusable = false;
+    const [lockRows] = await connection.execute('SELECT GET_LOCK(?, 30) AS acquired', [key]);
+    const acquired = (lockRows as { acquired: number }[])[0]?.acquired;
+    reusable = acquired === 0;
+    if (acquired !== 1) throw new Error('DATABASE_MIGRATION_LOCK_UNAVAILABLE');
+    lockName = key;
     const identity = await assertDatabaseIdentity(connection, {
       edition: plan.edition,
       ledger: 'namespaced',
@@ -169,16 +186,25 @@ export async function runServerMysqlMigrations(
       }
     }
     await plan.validate(connection);
+  } catch (error) {
+    errors.push(error);
   } finally {
     try {
-      if (locked)
-        await connection.execute(
-          "SELECT RELEASE_LOCK('myagentroam:server:migrations') AS released"
-        );
+      if (lockName) {
+        const [rows] = await connection.execute('SELECT RELEASE_LOCK(?) AS released', [lockName]);
+        reusable = (rows as { released: number }[])[0]?.released === 1;
+        if (!reusable) errors.push(new Error('DATABASE_MIGRATION_UNLOCK_FAILED'));
+      }
+    } catch (error) {
+      errors.push(error);
     } finally {
-      connection.release();
+      if (reusable) connection.release();
+      else connection.destroy();
     }
   }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1)
+    throw new AggregateError(errors, 'DATABASE_MIGRATION_FAILED', { cause: errors[0] });
 }
 
 function compactLegacyHistory(rows: unknown, plan: MysqlMigrationPlan): HistoryRow[] | undefined {
