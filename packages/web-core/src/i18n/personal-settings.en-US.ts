@@ -151,6 +151,12 @@ export const personalSettingsEnUS = {
     localeUpdateFailed: 'Unable to save the language preference. Try again.'
   },
   settings: {
+    refresh: 'Refresh',
+    keysEmpty: 'No API keys yet.',
+    keysLoadFailed: 'Unable to load API keys.',
+    keysSortName: 'Sort by Key name',
+    keysAscending: 'Key name, ascending',
+    keysDescending: 'Key name, descending',
     intelligentUi: 'Intelligent UI',
     intelligentUiOff: 'Off',
     intelligentUiOn: 'On',

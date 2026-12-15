@@ -710,6 +710,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await expect(failureNotice).toBeVisible();
     await expect(rows).toHaveCount(0);
     await expect(recordsTable.locator('.mar-ui-table__empty')).toBeVisible();
+    await expect(pager).toHaveCount(0);
     await failureNotice
       .getByRole('button', { name: locale === 'en-US' ? 'Close' : '关闭', exact: true })
       .click();

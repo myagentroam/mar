@@ -21,24 +21,39 @@ const options = computed(() =>
 </script>
 
 <template>
-  <div class="mar-filter-row">
-    <label class="mar-filter-field">
-      <span>{{ $t('generated.automation.workspace') }}</span>
-      <MarSelect
-        :model-value="workspace ? key(workspace) : undefined"
-        :aria-label="$t('generated.automation.workspace')"
-        :placeholder="$t('generated.automation.allWorkspaces')"
-        clearable
-        filterable
-        @update:model-value="workspace = options.find((option) => option.key === $event)?.scope"
-      >
-        <MarOption
-          v-for="option in options"
-          :key="option.key"
-          :label="option.label"
-          :value="option.key"
-        />
-      </MarSelect>
-    </label>
-  </div>
+  <label class="workspace-filter">
+    <span>{{ $t('generated.automation.workspace') }}</span>
+    <MarSelect
+      :model-value="workspace ? key(workspace) : undefined"
+      :aria-label="$t('generated.automation.workspace')"
+      :placeholder="$t('generated.automation.allWorkspaces')"
+      clearable
+      filterable
+      @update:model-value="workspace = options.find((option) => option.key === $event)?.scope"
+    >
+      <MarOption
+        v-for="option in options"
+        :key="option.key"
+        :label="option.label"
+        :value="option.key"
+      />
+    </MarSelect>
+  </label>
 </template>
+
+<style scoped>
+.workspace-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font-size: var(--mar-font-size-body);
+  color: var(--mar-text-secondary);
+  white-space: nowrap;
+}
+.workspace-filter > :last-child {
+  inline-size: 210px;
+  min-inline-size: 0;
+}
+</style>

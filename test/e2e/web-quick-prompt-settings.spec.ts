@@ -80,8 +80,8 @@ for (const viewport of [
       })
     ).toBe(true);
     const geometry = await shortRow.evaluate((row) => {
-      const heading = row.querySelector('.prompt-heading')!.getBoundingClientRect();
-      const actions = row.querySelector('.prompt-actions')!.getBoundingClientRect();
+      const heading = row.querySelector('.mar-settings-list-heading')!.getBoundingClientRect();
+      const actions = row.querySelector('.mar-settings-list-actions')!.getBoundingClientRect();
       const body = row.querySelector('p')!.getBoundingClientRect();
       const style = getComputedStyle(row);
       return {
@@ -174,6 +174,43 @@ test('Quick prompt settings create, edit, and retain failed drafts for retry', a
     path: '/api/quick-prompts/saved',
     body: { phrase: 'created', prompt: 'Retained edit' }
   });
+});
+
+test('Quick prompt deletion blocks stale refresh and other writes until the list is current', async ({
+  page
+}) => {
+  await prepare(page);
+  const pending = gate();
+  let deleted = false;
+  const prompts = [{ id: 'first', phrase: 'first', prompt: 'First body', updatedAt: 1 }];
+  await page.route('**/api/quick-prompts**', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      await pending.promise;
+      deleted = true;
+      return json(route, {});
+    }
+    return json(route, { prompts: deleted ? [] : prompts });
+  });
+  await openSettings(page);
+  const panel = page.locator('.quick-prompts');
+  const refresh = panel.getByRole('button', { name: 'Refresh', exact: true });
+  const remove = panel.getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'DELETE' && request.url().endsWith('/api/quick-prompts/first')
+  );
+  try {
+    await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click();
+    await sent;
+    await expect(remove).toHaveAttribute('aria-busy', 'true');
+    await expect(refresh).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Add prompt', exact: true })).toBeDisabled();
+  } finally {
+    pending.release();
+  }
+  await expect(panel.getByText('No quick prompts yet.')).toBeVisible();
+  await expect(refresh).toBeEnabled();
 });
 
 test('Quick prompt settings invalidate an in-flight save on close without reopening', async ({

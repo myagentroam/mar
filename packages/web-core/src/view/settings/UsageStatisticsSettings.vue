@@ -770,6 +770,8 @@ onUnmounted(() => {
           >
         </MarTable>
         <ManagementPagination
+          surface="user"
+          v-if="pagination.total.value > 0"
           :page="state.page"
           :page-size="20"
           :total="Number(state.total)"

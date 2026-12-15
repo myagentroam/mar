@@ -149,6 +149,12 @@ export const personalSettingsZhCN = {
     localeUpdateFailed: '语言偏好保存失败，请重试。'
   },
   settings: {
+    refresh: '刷新',
+    keysEmpty: '暂无 API Key。',
+    keysLoadFailed: '无法加载 API Key。',
+    keysSortName: '按 Key 名称排序',
+    keysAscending: 'Key 名称升序',
+    keysDescending: 'Key 名称降序',
     intelligentUi: 'Intelligent UI',
     intelligentUiOff: '关闭',
     intelligentUiOn: '开启',

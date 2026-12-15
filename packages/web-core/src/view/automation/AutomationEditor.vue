@@ -849,7 +849,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
                       : msg('incompleteTrigger')
                   }}
                 </span>
-                <div class="mar-row-actions trigger-actions">
+                <div class="trigger-actions">
                   <MarButton
                     link
                     :icon="activeTriggerId === trigger.id ? 'check' : 'edit'"
@@ -1037,28 +1037,36 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           "
         />
       </MarTabPane>
+      <MarTabPane v-if="taskKey" name="history" :label="msg('history')" class="editor-section">
+        <slot v-if="tab === 'history'" name="history" :task="taskKey" />
+      </MarTabPane>
     </MarTabs>
     <p v-if="error" role="alert" class="failure">{{ errorSummary(error, msg('saveFailed')) }}</p>
     <template #footer>
-      <MarButton
-        v-if="saved"
-        type="danger"
-        plain
-        :loading="pending === 'delete'"
-        :disabled="!!pending"
-        @click="remove"
-        >{{ msg('remove') }}</MarButton
-      >
-      <MarButton :disabled="!!pending" @click="dialog?.handleClose()">{{
-        msg('cancel')
+      <MarButton v-if="tab === 'history'" :disabled="!!pending" @click="dialog?.handleClose()">{{
+        msg('close')
       }}</MarButton>
-      <MarButton
-        type="primary"
-        :loading="pending === 'save'"
-        :disabled="!!pending || !canEditTarget"
-        @click="submit()"
-        >{{ msg('save') }}</MarButton
-      >
+      <template v-else>
+        <MarButton
+          v-if="saved"
+          type="danger"
+          plain
+          :loading="pending === 'delete'"
+          :disabled="!!pending"
+          @click="remove"
+          >{{ msg('remove') }}</MarButton
+        >
+        <MarButton :disabled="!!pending" @click="dialog?.handleClose()">{{
+          msg('cancel')
+        }}</MarButton>
+        <MarButton
+          type="primary"
+          :loading="pending === 'save'"
+          :disabled="!!pending || !canEditTarget"
+          @click="submit()"
+          >{{ msg('save') }}</MarButton
+        >
+      </template>
     </template>
   </MarDialog>
 </template>
@@ -1111,6 +1119,16 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
 .trigger-item :deep(.mar-ui-form-item__content) {
   display: block;
   min-inline-size: 0;
+}
+.trigger-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.trigger-actions .mar-ui-button {
+  min-height: var(--mar-compact-control-size);
+  padding-inline: 2px;
+  margin-inline-start: 0;
 }
 .trigger-row {
   display: grid;

@@ -154,7 +154,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
       }}</MarButton>
     </template>
     <template v-else>
-      <div class="mar-table-actions">
+      <div class="webhook-links">
         <MarButton
           v-for="channel in channels"
           :key="channel"
@@ -236,7 +236,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
               <template #default="{ row }">
                 <div class="webhook-secret">
                   <code>{{ plaintext[row.id] ?? '••••••••' }}</code>
-                  <div class="mar-row-actions">
+                  <div class="webhook-secret-tools">
                     <MarButton
                       text
                       :icon="plaintext[row.id] ? 'view-off' : 'view'"
@@ -305,6 +305,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
   width: 15em;
   max-width: 100%;
 }
+.webhook-links,
 .webhook-create {
   display: flex;
   flex-wrap: wrap;
@@ -329,7 +330,16 @@ function copyUrl(channel: AutomationWebhookChannel) {
 .webhook-created {
   white-space: nowrap;
 }
-.webhook-secret .mar-row-actions {
+.webhook-links .mar-ui-button + .mar-ui-button,
+.webhook-secret-tools .mar-ui-button + .mar-ui-button {
+  margin-inline-start: 0;
+}
+.webhook-secret-tools .mar-ui-button {
+  min-height: var(--mar-compact-control-size);
+  padding-inline: 2px;
+}
+.webhook-secret-tools {
+  gap: 10px;
   display: flex;
   flex: none;
 }

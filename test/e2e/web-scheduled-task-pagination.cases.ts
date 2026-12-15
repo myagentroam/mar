@@ -74,3 +74,169 @@ test('Scheduled task cards replace desktop pages and append mobile pages with re
   await expect(retry).toHaveCount(0);
   expect(reads).toEqual([1, 2, 1, 2, 2]);
 });
+
+for (const width of [1440, 390]) {
+  test(
+    'Automation details scope execution records and preserve the draft at ' + width + 'px',
+    async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (theme) => localStorage.setItem('mar.theme', theme),
+        width === 390 ? 'dark' : 'daylight'
+      );
+      await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
+      const scope = {
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        nodeName: 'Linux',
+        workspaceName: 'Project'
+      };
+      const card = {
+        ...scope,
+        id: 'daily',
+        name: '每日构建检查',
+        sessionId: 'session-1',
+        targetKind: 'existing',
+        mine: true,
+        ownerName: 'Alex',
+        enabled: true,
+        nextRunAt: Date.parse('2026-12-16T01:00:00Z')
+      };
+      const meta = {
+        page: 1,
+        pageSize: 20,
+        hasMore: false,
+        unavailableNodeIds: [],
+        workspaces: [scope]
+      };
+      await page.route(/\/api\/automations\?/, (route) =>
+        json(route, {
+          ...meta,
+          items: [card],
+          total: 1,
+          nodes: [{ id: scope.nodeId, name: scope.nodeName, connected: true, supported: true }]
+        })
+      );
+      await page.route('**/api/automations/daily?**', (route) =>
+        json(route, {
+          mine: true,
+          proposals: [],
+          task: {
+            ...card,
+            objective: '检查构建状态',
+            timezone: 'Asia/Shanghai',
+            triggers: [{ kind: 'daily', time: '09:00' }],
+            revision: 1,
+            graceMinutes: 1,
+            notifyOnTerminal: false,
+            newSession: null
+          }
+        })
+      );
+      await page.route('**/api/automations/preview', (route) =>
+        json(route, { timezone: 'Asia/Shanghai', times: [{ dueAt: card.nextRunAt }] })
+      );
+      const queries: URLSearchParams[] = [];
+      const records = Array.from({ length: 21 }, (_, index) => ({
+        ...scope,
+        name: card.name,
+        taskId: card.id,
+        occurrenceId: 'entry-' + index,
+        dueAt: Date.parse('2026-12-15T01:00:00Z') - index * 86400000,
+        state: 'SUCCEEDED',
+        reason: null,
+        run: null,
+        startedAt: null,
+        endedAt: null
+      }));
+      await page.route(/\/api\/automation-runs\?/, (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        queries.push(query);
+        const current = Number(query.get('page'));
+        return json(route, {
+          ...meta,
+          items: records.slice((current - 1) * 20, current * 20),
+          page: current,
+          total: records.length,
+          hasMore: current === 1
+        });
+      });
+      await page.route('**/api/automation-runs/entry-*?**', (route) => {
+        const record = records.find((item) =>
+          new URL(route.request().url()).pathname.endsWith('/' + item.occurrenceId)
+        );
+        return json(route, { ...record, snapshot: { objective: '保存时的检查目标' } });
+      });
+      await page.goto('/console');
+      await page.getByRole('button', { name: '进入控制台' }).click();
+      const nav = page.getByRole('button', { name: '自动化', exact: true });
+      await nav.click();
+      await page.getByRole('button', { name: card.name, exact: true }).click();
+      const editor = page.getByRole('dialog', { name: card.name, exact: true });
+      const name = editor.getByRole('textbox', { name: '任务名称' });
+      await name.fill('未保存的草稿');
+      expect(queries).toHaveLength(0);
+      await editor.getByRole('tab', { name: '执行记录' }).click();
+      const table = editor.getByRole('table', { name: '执行记录列表' });
+      const trigger = table.locator('[data-history-record-trigger]').first();
+      await expect(trigger).toBeVisible();
+      expect(Object.fromEntries(queries[0]!)).toMatchObject({
+        nodeId: scope.nodeId,
+        workspaceId: scope.workspaceId,
+        taskId: card.id,
+        page: '1'
+      });
+      await expect(editor.getByRole('button', { name: '删除任务' })).toHaveCount(0);
+      await expect(editor.getByRole('button', { name: '保存' })).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('task-records.png'), animations: 'disabled' });
+      if (width === 1440) {
+        await editor.getByRole('button', { name: '下一页' }).click();
+        await expect(table.locator('[data-history-record-trigger]')).toHaveCount(1);
+        expect(queries.at(-1)?.get('page')).toBe('2');
+      } else {
+        await editor.locator('.management-pagination').scrollIntoViewIfNeeded();
+        await expect(table.locator('[data-history-record-trigger]')).toHaveCount(21);
+      }
+      await trigger.press('Enter');
+      const record = page.getByRole('dialog', { name: '执行记录详情' });
+      await expect(record).toContainText('保存时的检查目标');
+      await page.keyboard.press('Escape');
+      await expect(record).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      if (width === 390) {
+        await trigger.click();
+        await expect(record).toContainText('保存时的检查目标');
+        await page.goBack();
+        await expect(record).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+      }
+      await editor.getByRole('tab', { name: '基本设置' }).click();
+      await expect(name).toHaveValue('未保存的草稿');
+      await name.fill(card.name);
+      await editor.getByRole('button', { name: '取消', exact: true }).click();
+      await expect(editor).toHaveCount(0);
+      if (width === 390) await nav.click();
+      await page
+        .getByRole('navigation', { name: '自动化', exact: true })
+        .getByRole('button', { name: '执行记录', exact: true })
+        .click();
+      const history = page.getByRole('region', { name: '执行记录', exact: true });
+      const globalTable = history.getByRole('table', { name: '执行记录列表' });
+      await expect(globalTable).toBeVisible();
+      await expect(globalTable.locator('[data-history-record-trigger]').first()).toHaveText(
+        card.name
+      );
+      expect(queries.at(-1)?.has('taskId')).toBe(false);
+      const refresh = history.getByRole('button', { name: '刷新', exact: true });
+      await expect(refresh).toBeVisible();
+      expect((await refresh.boundingBox())!.x).toBeCloseTo(
+        (await history.getByRole('heading').boundingBox())!.x,
+        0
+      );
+      await page.screenshot({
+        path: info.outputPath('global-records.png'),
+        animations: 'disabled'
+      });
+    }
+  );
+}

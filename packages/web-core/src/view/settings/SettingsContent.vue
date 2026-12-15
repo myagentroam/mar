@@ -244,7 +244,10 @@ async function confirmLogout(): Promise<void> {
     :class="{
       'personal-instructions-content': section === 'personal-instructions',
       'page-settings-content':
-        section === 'usage' || section === 'git' || section === 'quick-prompts'
+        section === 'usage' ||
+        section === 'api-keys' ||
+        section === 'git' ||
+        section === 'quick-prompts'
     }"
   >
     <UserApiKeys v-if="section === 'api-keys'" :request="request" />

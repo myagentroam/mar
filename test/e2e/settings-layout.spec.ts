@@ -207,7 +207,7 @@ const sections = [
   { id: 'quick-prompts', selector: '.quick-prompts-content', title: 'h2' },
   { id: 'personal-instructions', selector: '.personal-instructions', title: 'h2' },
   { id: 'browser', selector: '.browser-settings', title: 'h1' },
-  { id: 'git', selector: '.mar-management-page', title: 'h1' },
+  { id: 'git', selector: '.personal-git-settings', title: 'h2' },
   { id: 'registration', selector: '.full', title: 'h2' },
   { id: 'shortcuts', selector: '.full', title: 'h2' },
   { id: 'about', selector: '.about-settings', title: '.system-brand' }
@@ -325,11 +325,61 @@ for (const theme of ['daylight', 'dark']) {
             await expect(panel.getByRole('spinbutton')).toHaveValue('30');
             await expect(panel.getByRole('checkbox')).toHaveAccessibleDescription(/MAR Agent/);
           }
-          if (section.id === 'git') {
-            await expect(panel.locator('header .git-page-hint')).toBeVisible();
-            await expect(
-              panel.getByRole('cell', { name: 'Example Git', exact: true })
-            ).toBeVisible();
+          if (section.id === 'usage') {
+            await expect(panel.locator('.records')).toHaveAttribute('aria-busy', 'false');
+            await expect(panel.locator('.management-pagination')).toHaveCount(0);
+          }
+          if (['quick-prompts', 'api-keys', 'git'].includes(section.id)) {
+            const actions = panel.locator('.mar-settings-list-toolbar');
+            const refresh = actions.getByRole('button', { name: /^(刷新|Refresh)$/u });
+            const add = actions.getByRole('button').nth(1);
+            await expect(refresh).toHaveText(locale === 'zh-CN' ? '刷新' : 'Refresh');
+            await expect(refresh.locator('svg')).toBeVisible();
+            await expect(add).toHaveClass(/mar-ui-button--primary/u);
+            const left = (await refresh.boundingBox())!;
+            const right = (await add.boundingBox())!;
+            expect(left.x).toBeCloseTo((await title.boundingBox())!.x, 0);
+            expect(left.y).toBeCloseTo(right.y, 0);
+            expect(right.x - left.x - left.width).toBeCloseTo(8, 0);
+            await expect(panel.getByRole('listitem').first()).toBeVisible();
+            await expect(panel.getByRole('table')).toHaveCount(0);
+            await expect(panel.locator('.mar-ui-pagination')).toHaveCount(0);
+          }
+          if (section.id === 'git' || section.id === 'api-keys') {
+            const git = section.id === 'git';
+            const row = panel
+              .getByRole('listitem')
+              .filter({ hasText: git ? 'Example Git' : 'Release automation' });
+            await expect(row).toBeVisible();
+            if (git) {
+              await expect(panel.locator('header .mar-settings-page-summary')).toBeVisible();
+              await expect(row).toContainText('git@git.example.test');
+              await expect(row).toContainText('author@example.test');
+              const https = panel.getByRole('listitem').filter({ hasText: 'Infrastructure' });
+              await expect(https).toContainText('platform/infrastructure-deployment-tools.git');
+              await expect(https).toContainText(
+                locale === 'zh-CN' ? '保留原有身份' : 'Keep existing identity'
+              );
+            } else {
+              await expect(row).toContainText(
+                locale === 'zh-CN' ? '连接器管理' : 'Connector management'
+              );
+              const expired = panel.getByRole('listitem').filter({ hasText: 'Archive' });
+              await expect(expired).toContainText(locale === 'zh-CN' ? '已过期' : 'Expired');
+              await expect(expired.getByRole('button')).toHaveCount(0);
+            }
+            const itemName = git
+              ? row.getByRole('button', { name: 'Example Git', exact: true })
+              : row.getByText('Release automation', { exact: true });
+            expect((await itemName.boundingBox())!.x).toBeCloseTo(
+              (await title.boundingBox())!.x,
+              0
+            );
+            const actions = git
+              ? [/^(Edit|编辑)$/u, /^(Delete|删除)$/u]
+              : [/^(Rotate|轮换)$/u, /^(Revoke|撤销)$/u];
+            for (const name of actions)
+              await expect(row.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
           }
           if (section.id === 'custom-themes') {
             const editor = content.locator('.json-editor');
@@ -354,6 +404,22 @@ for (const theme of ['daylight', 'dark']) {
     });
   }
 }
+
+test('personal credential rows retain keyboard access to key ordering and Git details', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto(fixture.url + 'settings-layout.html?section=api-keys&locale=en-US');
+  const first = page.locator('.user-api-keys').getByRole('listitem').first();
+  await expect(first).toContainText('Release automation');
+  await page.getByRole('button', { name: 'Key name' }).press('Enter');
+  await expect(first).toContainText('Archive');
+  await page.getByRole('button', { name: /Key name/u }).press('Enter');
+  await expect(first).toContainText('Release automation');
+  await page.goto(fixture.url + 'settings-layout.html?section=git&locale=en-US');
+  await page.getByRole('button', { name: 'Example Git' }).press('Enter');
+  await expect(page.getByRole('dialog')).toContainText('git@git.example.test');
+});
 
 test('Account actions and instruction actions use one gap, including on narrow phones', async ({
   page

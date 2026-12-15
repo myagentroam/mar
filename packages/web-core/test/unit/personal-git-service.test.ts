@@ -90,7 +90,9 @@ describe('Personal Git settings client', () => {
     try {
       await flushComponent();
       expect(request).toHaveBeenCalledWith('/api/personal-git', { cache: 'no-store' });
-      expect(view.findAll('MarTable')[0]?.props['data']).toEqual(credentials);
+      expect(view.findAll('li').map(textContent)).toEqual(
+        credentials.map(({ name }) => expect.stringContaining(name))
+      );
       for (const credential of credentials)
         expect(textContent(view.root)).toContain(credential.name);
       expect(view.findAll('MarPagination')).toHaveLength(0);

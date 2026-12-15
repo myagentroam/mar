@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -15,7 +15,7 @@ import {
   type AutomationKey,
   type AutomationWorkspaceOption
 } from '../../service/automation-client.js';
-import { errorSummary } from '../../util/error-presentation.js';
+import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 import ManagementPagination from '../settings/ManagementPagination.vue';
 import AutomationWorkspaceFilter from './AutomationWorkspaceFilter.vue';
@@ -39,28 +39,33 @@ const total = ref(0);
 const hasMore = ref(false);
 const unavailable = ref<string[]>([]);
 const failure = shallowRef<{ error: unknown; retryPage: number; incremental: boolean }>();
+watchManagementPageFailure({ failure, mobileViewport: toRef(props, 'mobile') });
 const loading = ref(false);
+const appending = ref(false);
 let request: AbortController | undefined;
 let refresh: ReturnType<typeof setTimeout> | undefined;
 
-async function load(target: number, reset = false, incremental = props.mobile && target > 1) {
-  if (!reset && loading.value) return;
-  const append = props.mobile && target > 1;
-  if (reset) clearTimeout(refresh);
+function clearRows() {
+  rows.value = [];
+  page.value = 1;
+  total.value = 0;
+  hasMore.value = false;
+  unavailable.value = [];
+}
+
+async function load(target: number, mode: 'reset' | 'refresh' | 'page' | 'append' = 'page') {
+  if (mode !== 'reset' && loading.value) return;
+  const incremental = mode === 'append';
+  if (mode === 'reset' || mode === 'refresh') clearTimeout(refresh);
   request?.abort();
   const read = new AbortController();
   request = read;
   loading.value = true;
+  appending.value = incremental;
   if (!incremental) failure.value = undefined;
-  if (reset) {
-    rows.value = [];
-    page.value = 1;
-    total.value = 0;
-    hasMore.value = false;
-    unavailable.value = [];
-  }
+  if (mode === 'reset') clearRows();
   let requestPage = target;
-  let appendPage = append;
+  let appendPage = incremental && target > 1;
   try {
     const filters = props.task
       ? { task: props.task }
@@ -93,6 +98,8 @@ async function load(target: number, reset = false, incremental = props.mobile &&
     failure.value = undefined;
   } catch (error) {
     if (!read.signal.aborted) {
+      // Refresh can show old rows while pending, but only a failed page change keeps them.
+      if (mode === 'refresh') clearRows();
       failure.value = { error, retryPage: requestPage, incremental };
     }
   } finally {
@@ -100,12 +107,12 @@ async function load(target: number, reset = false, incremental = props.mobile &&
   }
 }
 
-const reload = () => load(1, true);
+const reload = () => load(1, 'reset');
 const loadMore = () => {
-  if (hasMore.value && !failure.value) void load(page.value + 1);
+  if (hasMore.value && !failure.value) void load(page.value + 1, 'append');
 };
 const retry = () => {
-  if (failure.value) void load(failure.value.retryPage, false, failure.value.incremental);
+  if (failure.value?.incremental) void load(failure.value.retryPage, 'append');
 };
 const openRecord = (record: AutomationRun) => emit('open', record);
 function openRow(record: AutomationRun, _column: unknown, event: MouseEvent) {
@@ -139,28 +146,17 @@ defineExpose({ reload });
 
 <template>
   <div class="execution-history">
-    <AutomationWorkspaceFilter v-if="!task" v-model="workspace" :workspaces="workspaces" />
-    <div class="mar-table-actions">
-      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="reload()">{{
+    <div class="history-toolbar">
+      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load(1, 'refresh')">{{
         msg('refresh')
       }}</MarButton>
+      <AutomationWorkspaceFilter v-if="!task" v-model="workspace" :workspaces="workspaces" />
     </div>
     <p v-if="unavailable.length" class="notice" role="status">
       {{ msg('partial', { count: unavailable.length }) }}
     </p>
-    <p v-if="failure && !failure.incremental" class="notice" role="alert">
-      {{ errorSummary(failure.error, msg('loadFailed')) }}
-    </p>
-    <div
-      v-if="loading && !rows.length"
-      class="mar-page-loading-state"
-      role="progressbar"
-      :aria-label="$t('common.loading')"
-    >
-      <MarBusyIndicator />
-    </div>
     <MarTable
-      v-else-if="rows.length || (!failure && !unavailable.length)"
+      v-if="rows.length || loading || !unavailable.length"
       class="clickable-rows"
       :data="rows"
       row-key="key"
@@ -194,17 +190,23 @@ defineExpose({ reload });
           ><MarTag>{{ msg(`state.${row.state}`) }}</MarTag></template
         >
       </MarTableColumn>
-      <template #empty>{{ msg('emptyHistory') }}</template>
+      <template v-if="loading && !appending" #loading>
+        <span role="progressbar" :aria-label="$t('common.loading')"
+          ><MarBusyIndicator class="mar-read-loading-indicator"
+        /></span>
+      </template>
+      <template v-if="!failure" #empty>{{ msg('emptyHistory') }}</template>
     </MarTable>
     <ManagementPagination
-      v-if="rows.length || (!loading && !failure && !unavailable.length)"
+      surface="user"
+      v-if="rows.length"
       :page="page"
       :page-size="pageSize"
       :total="total"
       :mobile="mobile"
       :mobile-visible-count="rows.length"
       :loading="loading"
-      :loading-more="mobile && rows.length > 0"
+      :loading-more="appending"
       :failed="failure !== undefined"
       :incremental-failed="failure?.incremental === true"
       :error="failure?.error"
@@ -224,6 +226,12 @@ defineExpose({ reload });
   gap: 0.75rem;
   min-width: 0;
   justify-items: stretch;
+}
+.history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
 }
 .notice {
   margin: 0;
