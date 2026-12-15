@@ -595,13 +595,11 @@ for (const width of [1280, 390]) {
     const preview = page.getByRole('dialog', { name: 'README.md 文件预览' });
     const previewState = await page.evaluate(() => history.state);
     const settingsButton = preview.getByRole('button', {
-      name: width === 390 ? '更多文件操作' : 'Markdown 预览设置'
+      name: '更多文件操作'
     });
     const openSettings = async () => {
       await settingsButton.click();
-      if (width === 390) {
-        await preview.getByRole('menuitem', { name: 'Markdown 预览设置' }).click();
-      }
+      await preview.getByRole('menuitem', { name: 'Markdown 预览设置' }).click();
     };
     const settings = page.getByRole('dialog', { name: 'Markdown 预览设置', exact: true });
     await openSettings();

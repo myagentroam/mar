@@ -8,7 +8,7 @@ import {
 } from '../../service/console-shortcut-keys.js';
 import './file-tooltip-trigger.css';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import './file-preview.css';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { showMessage } from '../../service/message-feedback-service.js';
@@ -597,7 +597,9 @@ onMounted(() => {
       when: (event) =>
         props.active !== false &&
         !contextMenuOpen.value &&
-        !(event.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]'),
+        !(event.target as HTMLElement | null)?.closest(
+          'input, textarea, [contenteditable="true"], [role="menu"]'
+        ),
       execute: () => {
         if (chord.key === 'ArrowLeft' || chord.key === 'ArrowRight') {
           if (props.paths.length > 1 && !props.loading)
@@ -782,109 +784,108 @@ defineExpose({
         class="mar-file-preview-actions diff-preview-toolbar"
         :aria-label="translate('generated.gitDiffViewer.diffToolbar')"
       >
+        <template v-if="paths.length > 1 || changeCount > 1">
+          <span v-if="paths.length > 1" class="diff-toolbar-count">{{
+            translate('gitDiffViewer.mobileFileSummary', {
+              value0: currentFileNumber,
+              value1: paths.length
+            })
+          }}</span>
+          <span v-if="changeCount > 1" class="diff-toolbar-count">{{
+            translate('gitDiffViewer.mobileChangeSummary', {
+              value0: activeDiffNumber,
+              value1: changeCount
+            })
+          }}</span>
+          <span class="diff-toolbar-divider" aria-hidden="true" />
+        </template>
         <MarButton
           class="file-toolbar-control"
-          v-tooltip="translate('filePreviewContext.reload')"
-          circle
+          text
+          icon="refresh"
           :disabled="props.active === false || props.loading"
           :aria-label="translate('filePreviewContext.reload')"
           @click="reloadDiff"
+          >{{ translate('filePreviewDialog.tools.reload') }}</MarButton
         >
-          <MarIcon name="refresh" />
-        </MarButton>
+        <MarButton
+          v-if="findAvailable"
+          class="file-toolbar-control"
+          text
+          icon="search"
+          v-tooltip="shortcutTooltip(translate('inlineFind.label'), fileKeys.find)"
+          :aria-label="translate('inlineFind.label')"
+          @click="openInternalFind"
+          >{{ translate('filePreviewDialog.tools.find') }}</MarButton
+        >
         <MarButton
           class="file-toolbar-control"
+          text
+          icon="source-code"
           v-tooltip="shortcutTooltip(translate('fileEditor.openSource'), fileKeys.toggleEdit)"
-          circle
           :aria-label="translate('fileEditor.openSource')"
           @click="toggleEdit"
-          ><MarIcon name="source-code"
-        /></MarButton>
+          >{{ translate('filePreviewDialog.tools.source') }}</MarButton
+        >
+        <MarDropdown placement="bottom-end">
+          <MarButton
+            class="file-toolbar-control"
+            text
+            icon="more"
+            :aria-label="translate('filePreviewDialog.moreActions')"
+            >{{ translate('filePreviewDialog.tools.more') }}</MarButton
+          >
+          <template #dropdown>
+            <MarDropdownMenu :aria-label="translate('filePreviewDialog.moreActions')">
+              <template v-if="paths.length > 1">
+                <MarDropdownItem
+                  :disabled="loading"
+                  @click="
+                    focus();
+                    emit('moveFile', -1);
+                  "
+                  >{{ translate('generated.gitDiffViewer.previousFile') }}</MarDropdownItem
+                >
+                <MarDropdownItem
+                  :disabled="loading"
+                  @click="
+                    focus();
+                    emit('moveFile', 1);
+                  "
+                  >{{ translate('generated.gitDiffViewer.nextFile') }}</MarDropdownItem
+                >
+              </template>
+              <template v-if="changeCount > 1">
+                <MarDropdownItem
+                  @click="
+                    focus();
+                    moveDiff(-1);
+                  "
+                  >{{ translate('generated.gitDiffViewer.previousChange') }}</MarDropdownItem
+                >
+                <MarDropdownItem
+                  @click="
+                    focus();
+                    moveDiff(1);
+                  "
+                  >{{ translate('generated.gitDiffViewer.nextChange') }}</MarDropdownItem
+                >
+              </template>
+              <MarDropdownItem icon="download" @click="emit('download')">{{
+                translate('generated.gitDiffViewer.downloadDiff')
+              }}</MarDropdownItem>
+            </MarDropdownMenu>
+          </template>
+        </MarDropdown>
         <MarButton
-          class="file-toolbar-control"
-          v-tooltip="
-            shortcutTooltip(
-              translate('generated.gitDiffViewer.previousFile'),
-              paths.length > 1 && !loading ? [diffNavigationKeys[0]] : []
-            )
-          "
-          :disabled="paths.length < 2 || loading"
-          :aria-label="translate('generated.gitDiffViewer.previousFile')"
-          circle
-          @click="emit('moveFile', -1)"
-        >
-          <MarIcon name="chevron-left" />
-        </MarButton>
-        <span
-          v-tooltip="translate('generated.gitDiffViewer.filesAvailable', { value0: paths.length })"
-          class="diff-toolbar-count"
-        >
-          <MarIcon name="document" />
-          {{ currentFileNumber }} / {{ paths.length }}
-        </span>
-        <MarButton
-          class="file-toolbar-control"
-          v-tooltip="
-            shortcutTooltip(
-              translate('generated.gitDiffViewer.nextFile'),
-              paths.length > 1 && !loading ? [diffNavigationKeys[1]] : []
-            )
-          "
-          :disabled="paths.length < 2 || loading"
-          :aria-label="translate('generated.gitDiffViewer.nextFile')"
-          circle
-          @click="emit('moveFile', 1)"
-        >
-          <MarIcon name="chevron-right" />
-        </MarButton>
-        <span class="diff-toolbar-divider" aria-hidden="true" />
-        <MarButton
-          class="file-toolbar-control"
-          v-tooltip="
-            shortcutTooltip(
-              translate('generated.gitDiffViewer.previousChange'),
-              changeCount > 0 ? [diffNavigationKeys[2]] : []
-            )
-          "
-          :disabled="changeCount === 0"
-          :aria-label="translate('generated.gitDiffViewer.previousChange')"
-          circle
-          @click="moveDiff(-1)"
-        >
-          <MarIcon name="chevron-up" />
-        </MarButton>
-        <span
-          v-tooltip="translate('generated.gitDiffViewer.changes', { value0: changeCount })"
-          class="diff-toolbar-count"
-        >
-          <MarIcon name="file-change" />
-          {{ activeDiffNumber }} / {{ changeCount }}
-        </span>
-        <MarButton
-          class="file-toolbar-control"
-          v-tooltip="
-            shortcutTooltip(
-              translate('generated.gitDiffViewer.nextChange'),
-              changeCount > 0 ? [diffNavigationKeys[3]] : []
-            )
-          "
-          :disabled="changeCount === 0"
-          :aria-label="translate('generated.gitDiffViewer.nextChange')"
-          circle
-          @click="moveDiff(1)"
-        >
-          <MarIcon name="chevron-down" />
-        </MarButton>
-        <MarButton
-          class="file-toolbar-control diff-close-button"
-          v-tooltip="translate('generated.gitDiffViewer.closeDiffPreview')"
           v-if="!embedded"
+          class="file-toolbar-control diff-close-button"
+          text
+          icon="close"
           :aria-label="translate('generated.gitDiffViewer.closeDiffPreview')"
-          circle
           @click="emit('close')"
+          >{{ translate('filePreviewDialog.tools.close') }}</MarButton
         >
-          <MarIcon name="close" />
-        </MarButton>
       </div>
     </template>
     <InlineFindBar
@@ -1019,6 +1020,12 @@ defineExpose({
   height: 1.3rem;
   margin: 0 0.1rem;
   background: var(--mar-border-subtle);
+}
+@container file-header (width < 820px) {
+  .diff-toolbar-count,
+  .diff-toolbar-divider {
+    display: none;
+  }
 }
 .diff-mobile-summary {
   display: none;

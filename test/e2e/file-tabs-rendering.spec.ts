@@ -721,7 +721,7 @@ for (const width of [1280, 390]) {
   test(`Git Diff navigation continues after dismissing the context menu at ${width}px`, async ({
     page
   }) => {
-    const fixture = await startCustomThemeFixture();
+    const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
     try {
       await page.setViewportSize({ width, height: 800 });
       const paths = ['src/first.ts', 'src/second.ts', 'src/third.ts'] as const;
@@ -797,7 +797,10 @@ for (const width of [1280, 390]) {
         await page.keyboard.press(key);
         await expect(frame.locator('.unified-history-diff')).toContainText(path);
       }
-      await frame.getByRole('button', { name: 'Next file', exact: true }).click();
+      if (width >= 768) await frame.getByRole('button', { name: 'More file actions' }).click();
+      await frame
+        .getByRole(width >= 768 ? 'menuitem' : 'button', { name: 'Next file', exact: true })
+        .click();
       await expect(frame.locator('.unified-history-diff')).toContainText(paths[1]);
       await page.keyboard.press('ArrowRight');
       await expect(frame.locator('.unified-history-diff')).toContainText(paths[2]);

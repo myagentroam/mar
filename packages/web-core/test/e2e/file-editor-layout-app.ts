@@ -145,7 +145,7 @@ createApp({
           kind: 'text',
           ...(textMode === 'markdown' && {
             markdown: true,
-            renderMarkdown: true,
+            renderMarkdown: !query.has('source'),
             markdownResourceUrl: (path: string) => path
           }),
           tabIdentity: 'draft-tab',
@@ -195,6 +195,15 @@ createApp({
               "+    mode: 'read-only',",
               '   };',
               ' }',
+              ...(query.has('multi-hunk')
+                ? [
+                    '@@ -20,42 +21,42 @@',
+                    ...Array(40).fill(' // context'),
+                    '-old',
+                    '+updated',
+                    ' end'
+                  ]
+                : []),
               ''
             ].join('\n')
           : '--- a/example.txt\n+++ b/example.txt\n@@ -1 +1 @@\n-old\n+new\n';

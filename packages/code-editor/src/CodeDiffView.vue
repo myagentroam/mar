@@ -92,7 +92,7 @@ const minimapStyle = computed(() => ({
   bottom: `max(var(--file-preview-action-clearance, 0px), var(--diff-content-inset) + ${workingTreeScrollbarHeight.value}px)`
 }));
 
-function isActiveDiffRow(row: DiffRow): boolean {
+function isActiveDiffRow(row: Pick<DiffRow, 'diffIndex'>): boolean {
   return row.diffIndex !== undefined && row.diffIndex === props.activeChange;
 }
 
@@ -257,7 +257,7 @@ function selectedLines() {
   const rows = model.hasFullText
     ? model.workingTreeRows.map((row) => ({
         text: row.text,
-        oldLine: row.oldLine,
+        oldLine: row.kind === 'deleted' ? row.oldLine : undefined,
         newLine: row.lineNumber ?? undefined
       }))
     : model.unifiedLines;
@@ -270,7 +270,7 @@ function selectedLines() {
 
 // Scroll requests target the rendered pane, and the observer never outlives that pane.
 function scrollToChange(index: number): void {
-  workingTreePane.value
+  pane.value
     ?.querySelector<HTMLElement>(`[data-diff-index="${index}"]`)
     ?.scrollIntoView({ block: 'center' });
 }
@@ -302,7 +302,10 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 </script>
 
 <template>
-  <main class="unified-diff-content">
+  <main
+    class="unified-diff-content"
+    :style="{ '--diff-number-width': `${(model?.lineDigits ?? 1) + 1.25}ch` }"
+  >
     <section v-if="model?.hasFullText" class="unified-diff-pane">
       <small v-if="model.afterTruncated && truncatedLabel" class="unified-diff-truncation">{{
         truncatedLabel
@@ -317,14 +320,14 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
         @pointermove="previewPinchZoom.pointerMove"
         @pointerup="previewPinchZoom.pointerEnd"
         @pointercancel="previewPinchZoom.pointerEnd"
-      ><code v-if="workingTreeRows.length > 0"><span v-for="(row, index) in workingTreeRows" :key="index" :class="['unified-diff-line', `is-${row.kind}`, { 'is-active': isActiveDiffRow(row) }]" :data-diff-index="row.diffIndex" :data-diff-row="index"><span class="unified-diff-line-number">{{ row.lineNumber ?? '−' }}</span><span class="unified-diff-line-prefix">{{ row.kind === 'deleted' ? '−' : row.kind === 'added' ? '+' : ' ' }}</span><span class="unified-diff-line-content" data-diff-line-content @mousedown="navigateAtEvent" @mousemove="updateNavigationTarget" @mouseleave="clearNavigationTarget"><template v-if="find"><template v-for="(segment, segmentIndex) in find.lines[index]" :key="segmentIndex"><mark v-if="segment.matchIndex !== undefined" :class="{ 'is-current': segment.matchIndex === activeMatch }" :data-inline-find-index="segment.matchIndex">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></template><template v-else-if="navigationTarget?.rowIndex === index"><template v-for="(segment, segmentIndex) in navigationSegments(row, index)" :key="segmentIndex"><span v-if="segmentIndex === 1" class="diff-code-navigation-target">{{ segment }}</span><template v-else>{{ segment }}</template></template></template><template v-else>{{ row.text }}</template></span></span></code><span v-else class="unified-diff-empty">{{ emptyFileLabel }}</span></pre>
+      ><code v-if="workingTreeRows.length > 0"><span v-for="(row, index) in workingTreeRows" :key="index" :class="['unified-diff-line', `is-${row.kind}`, { 'is-active': isActiveDiffRow(row) }]" :data-diff-index="row.diffIndex" :data-diff-row="index" :data-old-line="row.oldLine" :data-new-line="row.lineNumber"><span class="unified-diff-line-prefix">{{ row.kind === 'deleted' ? '−' : row.kind === 'added' ? '+' : ' ' }}</span><span class="unified-diff-line-content" data-diff-line-content @mousedown="navigateAtEvent" @mousemove="updateNavigationTarget" @mouseleave="clearNavigationTarget"><template v-if="find"><template v-for="(segment, segmentIndex) in find.lines[index]" :key="segmentIndex"><mark v-if="segment.matchIndex !== undefined" :class="{ 'is-current': segment.matchIndex === activeMatch }" :data-inline-find-index="segment.matchIndex">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></template><template v-else-if="navigationTarget?.rowIndex === index"><template v-for="(segment, segmentIndex) in navigationSegments(row, index)" :key="segmentIndex"><span v-if="segmentIndex === 1" class="diff-code-navigation-target">{{ segment }}</span><template v-else>{{ segment }}</template></template></template><template v-else>{{ row.text }}</template></span></span></code><span v-else class="unified-diff-empty">{{ emptyFileLabel }}</span></pre>
     </section>
     <template v-else-if="model?.hasUnifiedText">
       <slot name="before-unified" />
       <pre
         ref="historyDiffPane"
         class="unified-history-diff"
-      ><code><span v-for="(line, index) in model.unifiedLines" :key="index" :class="model.unifiedLineKinds[index]"><template v-if="find"><template v-for="(segment, segmentIndex) in find.lines[index]" :key="segmentIndex"><mark v-if="segment.matchIndex !== undefined" :class="{ 'is-current': segment.matchIndex === activeMatch }" :data-inline-find-index="segment.matchIndex">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></template><template v-else>{{ line.text }}</template></span></code></pre>
+      ><code><span v-for="(line, index) in model.unifiedLines" :key="index" :class="[model.unifiedLineKinds[index], { 'is-active': isActiveDiffRow(line) }]" :data-old-line="line.oldLine" :data-new-line="line.newLine" :data-diff-index="line.diffIndex"><template v-if="find"><template v-for="(segment, segmentIndex) in find.lines[index]" :key="segmentIndex"><mark v-if="segment.matchIndex !== undefined" :class="{ 'is-current': segment.matchIndex === activeMatch }" :data-inline-find-index="segment.matchIndex">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></template><template v-else>{{ line.text }}</template></span></code></pre>
     </template>
     <slot v-else />
     <aside
@@ -382,8 +385,8 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   border-radius: 0;
   background: var(--mar-bg-panel);
   font-family: var(--mar-font-mono, monospace);
-  font-size: 0.8125rem;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.45;
   white-space: pre;
   word-break: normal;
 }
@@ -406,7 +409,7 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 }
 .unified-history-diff code > span {
   display: block;
-  padding-inline: 0.75rem;
+  padding-inline: calc(2 * var(--number-width) + 0.75ch) 1ch;
 }
 .unified-history-diff code > .is-added {
   background: var(--mar-color-success-bg);
@@ -532,31 +535,51 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   display: block;
   min-width: max-content;
 }
-.unified-diff-line {
-  display: grid;
-  grid-template-columns: 5.5ch 2.5ch minmax(0, 1fr);
-  min-height: 1.6em;
+/* Generated gutters stay outside native text ranges, search offsets and copied patches. */
+.unified-diff-line,
+.unified-history-diff code > span {
+  --number-width: max(4.5ch, var(--diff-number-width));
+  position: relative;
+  min-height: 1.45em;
   scroll-margin-block: 8rem;
 }
-.unified-diff-line-number,
+.unified-diff-line {
+  display: grid;
+  padding-inline-start: calc(2 * var(--number-width));
+  grid-template-columns: 2.5ch minmax(0, 1fr);
+}
+:is(.unified-diff-line, .unified-history-diff code > span)::before,
+:is(.unified-diff-line, .unified-history-diff code > span)::after {
+  position: absolute;
+  inset-block: 0;
+  width: var(--number-width);
+  box-sizing: border-box;
+  padding-inline-end: 0.75ch;
+  text-align: right;
+  user-select: none;
+  pointer-events: none;
+  color: var(--mar-text-secondary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+:is(.unified-diff-line, .unified-history-diff code > span)::before {
+  content: attr(data-old-line);
+  inset-inline-start: 0;
+}
+:is(.unified-diff-line, .unified-history-diff code > span)::after {
+  content: attr(data-new-line);
+  inset-inline-start: var(--number-width);
+  border-inline-end: 1px solid var(--mar-border-subtle);
+}
 .unified-diff-line-prefix {
   user-select: none;
-  color: var(--mar-text-secondary);
-  text-align: right;
-}
-.unified-diff-line-number {
-  padding-inline-end: 0.5ch;
-  font-variant-numeric: tabular-nums;
-}
-.unified-diff-line-prefix {
   text-align: center;
   color: inherit;
   font-weight: 600;
 }
 .unified-diff-line-content {
   min-width: 0;
-  border-left: 1px solid var(--mar-border-subtle);
-  padding-inline: 1.25ch;
+  padding-inline: 0.5ch 1.25ch;
 }
 
 .diff-code-navigation-target {
@@ -580,15 +603,12 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 .diff-minimap-row > .is-added {
   color: var(--mar-color-diff-add-text);
 }
-.unified-diff-line.is-active {
-  box-shadow: inset 3px 0 var(--mar-text-primary);
+.unified-diff-line.is-active,
+.unified-history-diff code > .is-active {
+  box-shadow: inset 1px 0 var(--mar-control-focus);
 }
 .unified-diff-line:is(.is-added, .is-deleted) .unified-diff-line-prefix {
   background: color-mix(in srgb, currentColor 12%, transparent);
-}
-.unified-diff-line.is-active .unified-diff-line-number {
-  color: var(--mar-text-primary);
-  font-weight: 600;
 }
 .unified-diff-empty {
   display: block;
@@ -602,7 +622,7 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   .unified-diff-content pre.unified-diff-code {
     padding-right: 3rem;
     touch-action: pan-x pan-y;
-    font-size: calc(0.8125rem * var(--mar-preview-zoom, 1));
+    font-size: calc(13px * var(--mar-preview-zoom, 1));
   }
   .unified-diff-content pre:is(.unified-diff-code, .unified-history-diff) {
     padding-block-end: calc(0.55rem + var(--file-preview-action-clearance, 0px));

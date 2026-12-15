@@ -147,6 +147,18 @@ export const filePreviewEnUS = {
     mobileChangeSummary: 'Changes {value0} / {value1}'
   },
   filePreviewDialog: {
+    tools: {
+      reload: 'Reload',
+      find: 'Find',
+      symbols: 'Symbols',
+      edit: 'Edit',
+      readOnly: 'Read only',
+      preview: 'Preview',
+      download: 'Download',
+      source: 'Source',
+      more: 'More',
+      close: 'Close'
+    },
     closeFileWindow: 'Close file window',
     moreActions: 'More file actions',
     collapseToolbar: 'Collapse file toolbar',

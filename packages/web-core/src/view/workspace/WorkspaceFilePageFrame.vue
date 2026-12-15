@@ -51,6 +51,23 @@ async function retryRead(): Promise<void> {
   await nextTick();
   if (!props.loading) retrying.value = false;
 }
+// WebKit can keep reverse Tab on the disclosure after reopening an inert dock.
+// The More trigger immediately precedes it whenever the file dock is expanded.
+function returnToMore(event: KeyboardEvent) {
+  const toggle = event.target;
+  if (
+    event.defaultPrevented ||
+    !(toggle instanceof HTMLElement) ||
+    !toggle.matches('.workspace-floating-actions-toggle[aria-expanded="true"]')
+  )
+    return;
+  const more = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>(
+    '[data-file-more]:enabled'
+  );
+  if (!more) return;
+  event.preventDefault();
+  more.focus({ preventScroll: true });
+}
 const slots = useSlots();
 const focus = createMobileSurfaceFocusService({
   isOpen: () => props.fullscreen === true && !props.contained,
@@ -92,7 +109,13 @@ defineExpose({ root });
         >
         <slot name="status" />
       </div>
-      <div class="mar-file-preview-actions file-preview-desktop-actions">
+      <div
+        class="mar-file-preview-actions file-preview-desktop-actions"
+        role="group"
+        :aria-label="
+          props.mobileActionsLabel ?? translate('generated.filePreviewDialog.filePreviewActions')
+        "
+      >
         <slot name="leading-actions" />
         <slot name="primary-actions" />
         <slot name="secondary-actions" />
@@ -116,6 +139,7 @@ defineExpose({ root });
       v-if="slots['mobile-actions'] || slots['mobile-menu']"
       v-slot="{ expanded }"
       class="workspace-file-mobile-actions"
+      @keydown.shift.tab.exact="returnToMore"
       :label="
         props.mobileActionsLabel ?? translate('generated.filePreviewDialog.filePreviewActions')
       "
@@ -131,6 +155,7 @@ defineExpose({ root });
         popper-class="mar-ui-popup--animated-exit"
       >
         <MarButton
+          data-file-more
           v-tooltip="translate('filePreviewDialog.moreActions')"
           :aria-label="translate('filePreviewDialog.moreActions')"
           icon="more"
@@ -233,10 +258,6 @@ defineExpose({ root });
   flex-direction: column;
 }
 
-.workspace-file-page-frame :deep(.mar-file-preview-actions .mar-ui-button.mar-ui-button--circle) {
-  border-radius: var(--mar-radius-control);
-}
-
 .workspace-file-page-frame > .workspace-file-mobile-actions,
 .file-preview-mobile-header-actions {
   display: none;
@@ -245,6 +266,7 @@ defineExpose({ root });
 @media (min-width: 768px) {
   .workspace-file-page-frame-header {
     box-sizing: border-box;
+    container: file-header / inline-size;
     min-height: var(--mar-workbench-header-height);
     height: var(--mar-workbench-header-height);
     flex-shrink: 0;
@@ -253,16 +275,11 @@ defineExpose({ root });
 
   .file-preview-desktop-actions {
     align-items: center;
-    gap: 6px;
+    gap: 4px;
   }
 
   .file-preview-desktop-actions :deep(.mar-ui-button + .mar-ui-button) {
     margin-left: 0;
-  }
-
-  .file-preview-desktop-actions :deep(.mar-ui-button.mar-ui-button--circle) {
-    width: var(--mar-compact-control-size);
-    height: var(--mar-compact-control-size);
   }
 }
 

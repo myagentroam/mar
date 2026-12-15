@@ -141,6 +141,18 @@ export const filePreviewZhCN = {
     mobileChangeSummary: '差异 {value0} / {value1}'
   },
   filePreviewDialog: {
+    tools: {
+      reload: '刷新',
+      find: '查找',
+      symbols: '符号',
+      edit: '编辑',
+      readOnly: '只读',
+      preview: '预览',
+      download: '下载',
+      source: '源文件',
+      more: '更多',
+      close: '关闭'
+    },
     closeFileWindow: '关闭文件窗口',
     moreActions: '更多文件操作',
     collapseToolbar: '收起文件工具栏',

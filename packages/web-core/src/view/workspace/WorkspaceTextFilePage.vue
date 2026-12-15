@@ -6,7 +6,7 @@ import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import '@myagentroam/mar-ui/code-syntax.css';
 import './file-preview.css';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
@@ -663,6 +663,19 @@ const visibleSymbols = computed(() => {
     : symbols.value.filter((symbol) => symbol.name.toLocaleLowerCase().includes(query));
 });
 const previewPinchZoom = createMobilePreviewPinchZoom();
+const compactMarkdown = ref(false);
+watch(
+  () => props.markdown && !props.renderMarkdown && previewRoot.value?.root,
+  (root, _, cleanup) => {
+    compactMarkdown.value = false;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) compactMarkdown.value = entry.contentRect.width < 940;
+    });
+    observer.observe(root);
+    cleanup(() => observer.disconnect());
+  }
+);
 const settingsOpen = ref(false);
 const form = ref();
 const preferenceService = markdownPreviewPreferenceService();
@@ -1211,34 +1224,34 @@ defineExpose({
       <MarButton
         class="file-toolbar-control"
         v-tooltip="translate('filePreviewContext.reload')"
-        circle
+        text
         :disabled="!reloadCommandEnabled"
         :aria-label="translate('filePreviewContext.reload')"
+        icon="refresh"
         @click="reloadContent"
+        >{{ translate('filePreviewDialog.tools.reload') }}</MarButton
       >
-        <MarIcon name="refresh" />
-      </MarButton>
       <MarButton
         class="file-toolbar-control"
         v-tooltip="shortcutTooltip(translate('inlineFind.label'), contained ? [] : fileKeys.find)"
         v-if="props.kind === 'text'"
-        circle
+        text
         :aria-label="translate('inlineFind.label')"
+        icon="search"
         @click="openFind"
+        >{{ translate('filePreviewDialog.tools.find') }}</MarButton
       >
-        <MarIcon name="search" />
-      </MarButton>
       <template v-if="codeEditorEnabled">
         <MarButton
           class="file-toolbar-control"
           v-tooltip="shortcutTooltip(translate('fileEditor.symbols'), fileKeys.symbols)"
           data-file-symbol-toggle
-          circle
+          text
           :aria-label="translate('fileEditor.symbols')"
+          icon="queue"
           @click="symbolsOpen ? closeSymbols() : openSymbols()"
+          >{{ translate('filePreviewDialog.tools.symbols') }}</MarButton
         >
-          <MarIcon name="queue" />
-        </MarButton>
         <MarButton
           class="file-toolbar-control"
           v-tooltip="
@@ -1248,26 +1261,28 @@ defineExpose({
             )
           "
           v-if="canWrite"
-          circle
+          text
           :aria-label="editing ? translate('fileEditor.readOnly') : translate('fileEditor.edit')"
+          :icon="editing ? 'lock' : 'edit'"
           @click="editing = !editing"
+          >{{
+            translate(editing ? 'filePreviewDialog.tools.readOnly' : 'filePreviewDialog.tools.edit')
+          }}</MarButton
         >
-          <MarIcon name="lock" v-if="editing" />
-          <MarIcon name="edit" v-else />
-        </MarButton>
         <MarButton
           class="file-toolbar-control"
           v-tooltip="
             shortcutTooltip(translate('common.save'), dirty && !saving ? fileKeys.save : [])
           "
           v-if="editing"
-          circle
+          text
           :disabled="!dirty"
           :loading="saving"
           :icon="marIcon('document-save')"
           :aria-label="translate('common.save')"
           @click="save"
-        />
+          >{{ translate('common.save') }}</MarButton
+        >
       </template>
       <template v-if="html">
         <MarButton
@@ -1280,41 +1295,61 @@ defineExpose({
               .filter(Boolean)
               .join('\n')
           "
-          circle
+          text
           :aria-label="translate('htmlPreview.open')"
+          icon="view"
           @click="emit('open-html-preview')"
-          ><MarIcon name="view"
-        /></MarButton>
+          >{{ translate('filePreviewDialog.tools.preview') }}</MarButton
+        >
       </template>
       <template v-if="markdown && !renderMarkdown">
         <MarButton
           class="file-toolbar-control"
           v-tooltip="shortcutTooltip(translate('markdownPreview.open'), workspaceKeys.preview)"
-          circle
+          text
           :aria-label="translate('markdownPreview.open')"
+          icon="view"
           @click="emit('open-markdown-preview')"
-          ><MarIcon name="view"
-        /></MarButton>
-        <MarButton
-          class="file-toolbar-control"
-          v-tooltip="translate('markdownPreview.settings')"
-          circle
-          :aria-label="translate('markdownPreview.settings')"
-          @click="openSettings"
-          ><MarIcon name="settings"
-        /></MarButton>
+          >{{ translate('filePreviewDialog.tools.preview') }}</MarButton
+        >
       </template>
     </template>
     <template #secondary-actions>
       <MarButton
         class="file-toolbar-control"
+        v-if="!compactMarkdown"
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"
         :loading="downloading"
         :icon="marIcon('download')"
         :aria-label="translate('generated.filePreviewDialog.downloadFile')"
-        circle
+        text
         @click="emit('download')"
-      />
+        >{{ translate('filePreviewDialog.tools.download') }}</MarButton
+      >
+      <MarDropdown v-if="markdown && !renderMarkdown" placement="bottom-end">
+        <MarButton
+          class="file-toolbar-control"
+          text
+          icon="more"
+          :aria-label="translate('filePreviewDialog.moreActions')"
+          >{{ translate('filePreviewDialog.tools.more') }}</MarButton
+        >
+        <template #dropdown
+          ><MarDropdownMenu :aria-label="translate('filePreviewDialog.moreActions')">
+            <MarDropdownItem
+              v-if="compactMarkdown"
+              :icon="downloading ? 'loading-action' : 'download'"
+              :disabled="downloading"
+              :aria-busy="downloading || undefined"
+              @click="emit('download')"
+              >{{ translate('generated.filePreviewDialog.downloadFile') }}</MarDropdownItem
+            >
+            <MarDropdownItem icon="settings" @click="openSettings">{{
+              translate('markdownPreview.settings')
+            }}</MarDropdownItem>
+          </MarDropdownMenu></template
+        >
+      </MarDropdown>
       <MarButton
         class="file-toolbar-control"
         v-tooltip="
@@ -1325,11 +1360,11 @@ defineExpose({
         "
         v-if="fullscreen"
         :aria-label="translate('generated.filePreviewDialog.closePreview')"
-        circle
+        text
+        icon="close"
         @click="requestClose"
+        >{{ translate('filePreviewDialog.tools.close') }}</MarButton
       >
-        <MarIcon name="close" />
-      </MarButton>
     </template>
     <template #mobile-actions>
       <MarButton
@@ -1897,6 +1932,11 @@ defineExpose({
   word-break: break-word;
 }
 
+@container file-header (width < 940px) {
+  .file-preview-size {
+    display: none;
+  }
+}
 @media (max-width: 767px) {
   .file-preview-content-fallback > .mar-empty {
     /* Keep the truncation notice outside both the scroll area and the overlay. */

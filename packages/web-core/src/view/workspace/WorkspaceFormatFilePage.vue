@@ -4,7 +4,6 @@ import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { FilePreviewView, type PreviewKind, type PreviewStatus } from '@myagentroam/file-preview';
 import './file-preview.css';
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
@@ -138,6 +137,7 @@ defineExpose({
     <template v-if="imageControls" #leading-actions>
       <ImagePreviewControls
         class="file-image-controls"
+        labeled
         :controls="imageControls"
         :locale="currentLocale()"
         placement="bottom"
@@ -150,9 +150,10 @@ defineExpose({
         :loading="downloading"
         :icon="marIcon('download')"
         :aria-label="translate('generated.filePreviewDialog.downloadFile')"
-        circle
+        text
         @click="emit('download')"
-      />
+        >{{ translate('filePreviewDialog.tools.download') }}</MarButton
+      >
       <MarButton
         class="file-toolbar-control"
         v-tooltip="
@@ -163,11 +164,11 @@ defineExpose({
         "
         v-if="fullscreen"
         :aria-label="translate('generated.filePreviewDialog.closePreview')"
-        circle
+        text
+        icon="close"
         @click="emit('close')"
+        >{{ translate('filePreviewDialog.tools.close') }}</MarButton
       >
-        <MarIcon name="close" />
-      </MarButton>
     </template>
     <template #mobile-actions>
       <ImagePreviewControls

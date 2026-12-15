@@ -1,6 +1,3 @@
-/* Shared button surfaces for file previews and workspace view tools. */
-.workspace-file-page-frame .file-toolbar-control.mar-ui-button,
-.workspace-file-page-frame .file-preview-desktop-actions .image-preview-control.mar-ui-button,
 .mar-view-toolbar-control.mar-ui-button {
   --mar-ui-button-bg: var(--mar-bg-panel);
   --mar-ui-button-border: var(--mar-border-default);
@@ -13,4 +10,24 @@
   --mar-ui-button-active-fg: var(--mar-text-primary);
   --mar-ui-button-disabled-bg: var(--mar-bg-panel);
   --mar-ui-button-disabled-border: var(--mar-border-subtle);
+}
+
+/* Only the desktop file header gets labeled tools. Keep floating and canvas actions independent. */
+.file-preview-desktop-actions :is(.file-toolbar-control, .image-preview-control).mar-ui-button {
+  --mar-ui-button-icon-size: 16px;
+  --mar-ui-button-hover-bg: var(--mar-action-hover-overlay);
+  --mar-ui-button-active-bg: var(--mar-action-hover-overlay);
+  --mar-ui-button-hover-fg: var(--mar-text-primary);
+  --mar-ui-button-active-fg: var(--mar-text-primary);
+  border-width: 0;
+  min-block-size: max(30px, var(--mar-compact-control-size));
+  font-size: max(13px, var(--mar-font-size-control));
+  padding-inline: 8px;
+  gap: 4px;
+  white-space: nowrap;
+}
+@container file-header (width < 940px) {
+  .file-preview-desktop-actions :is(.file-toolbar-control, .image-preview-control).mar-ui-button {
+    padding-inline: 4px;
+  }
 }
