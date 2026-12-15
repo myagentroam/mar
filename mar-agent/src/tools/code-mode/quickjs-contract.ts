@@ -13,6 +13,11 @@ export interface QuickJSEngine {
     state: readonly CodeModeStateEntry[];
     stateRecency?: readonly string[];
     signal: AbortSignal;
+    interrupted?(): boolean;
+    onFailureState?(checkpoint: {
+      stateMutations: readonly CodeModeStateMutation[];
+      stateTouches: readonly string[];
+    }): void;
     limits: {
       memoryBytes: number;
       stackBytes: number;

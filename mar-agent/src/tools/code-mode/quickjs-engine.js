@@ -1,3 +1,4 @@
+import { createSessionState, bindCellState } from './session-state.js';
 import { BoundedTextOutput } from './text-output.js';
 import { sourcePreview } from '../input-diagnostics/source-preview.js';
 
@@ -10,40 +11,70 @@ export async function createQuickJSEngine(options) {
   return (await loadQuickJS(options)).create();
 }
 
-// Share only the WASM instance. All JS handles, callbacks and budgets belong to
-// a single runtime and must be disposed before another cell can start.
+// A worker leases a runtime to one Session. The private state realm outlives
+// individual cells; no per-cell context, job or callback may survive disposal.
 export async function loadQuickJS({ coreModuleUrl, variantModuleUrl }) {
   const { newQuickJSWASMModuleFromVariant, Scope } = await import(coreModuleUrl);
   const variant = (await import(variantModuleUrl)).default;
   const quickjs = await newQuickJSWASMModuleFromVariant(variant);
   return {
-    create: () => createCell(quickjs, Scope),
+    create: () => createCell(quickjs, Scope, {}),
+    session: () => {
+      const shared = {};
+      return {
+        create: () => createCell(quickjs, Scope, shared, true),
+        dispose: () => disposeSession(shared)
+      };
+    },
     heapBytes: () => quickjs.module.HEAPU8.byteLength
   };
 }
 
-function createCell(quickjs, Scope) {
+function disposeSession(shared) {
+  shared.take?.dispose();
+  shared.store?.dispose();
+  shared.owner?.dispose();
+  if (shared.runtime?.alive) shared.runtime.dispose();
+}
+
+// QuickJS 0.32.0 caches out-pointer views across WASM growth (upstream #240).
+// Jobs use runtime memory, but promise capabilities use the cell's own memory.
+// Keep the original allocation and disposal; refresh only the view on access.
+function refreshPointerViews(memory, module) {
+  const allocate = memory.newMutablePointerArray.bind(memory);
+  memory.newMutablePointerArray = (length) => {
+    const pointer = allocate(length);
+    Object.defineProperty(pointer.value, 'typedArray', {
+      get: () => new Int32Array(module.HEAP8.buffer, pointer.value.ptr, length)
+    });
+    return pointer;
+  };
+}
+
+function createCell(quickjs, Scope, shared, retained = false) {
   let runtime;
   let context;
   let disposed = false;
   return {
     async execute(input) {
       if (disposed || runtime) throw diagnostic('MAR_AGENT_CODE_FAILED', 'Engine is not reusable.');
-      runtime = quickjs.newRuntime();
-      // QuickJS 0.32.0 caches the job's context-pointer view across WASM memory growth
-      // (upstream #240). A detached view creates an unowned Context and breaks disposal.
-      // Keep this dependency-specific correction inside the worker engine; preserve its
-      // pointer allocation/free lifecycle and always read from the current heap.
-      const newMutablePointerArray = runtime.memory.newMutablePointerArray.bind(runtime.memory);
-      runtime.memory.newMutablePointerArray = (length) => {
-        const pointer = newMutablePointerArray(length);
-        Object.defineProperty(pointer.value, 'typedArray', {
-          get: () => new Int32Array(runtime.module.HEAP8.buffer, pointer.value.ptr, length)
-        });
-        return pointer;
-      };
-      runtime.setMemoryLimit(input.limits.memoryBytes);
-      runtime.setMaxStackSize(input.limits.stackBytes);
+      runtime = shared.runtime ??= quickjs.newRuntime();
+      if (!shared.owner) {
+        refreshPointerViews(runtime.memory, runtime.module);
+        runtime.setMemoryLimit(input.limits.memoryBytes);
+        runtime.setMaxStackSize(input.limits.stackBytes);
+        shared.owner = runtime.newContext();
+        const owner = shared.owner;
+        const initial = JSON.stringify([input.state, input.stateRecency, input.limits]);
+        shared.store = owner.unwrapResult(
+          owner.evalCode(
+            `(${createSessionState.toString()})(...JSON.parse(${JSON.stringify(initial)}))`
+          )
+        );
+        shared.take = owner.getProp(shared.store, 'take');
+        runtime.setInterruptHandler(() => shared.interrupt?.() ?? false);
+      }
+      let checkpointOnly = false;
       let executionMs = 0;
       let executionStarted;
       const budgetExceeded = () =>
@@ -53,6 +84,7 @@ function createCell(quickjs, Scope) {
         diagnostic('MAR_AGENT_CODE_TIMEOUT', 'JavaScript execution exceeded its execution budget.');
       // Charge only synchronous guest work, including reentrant bridge calls, not async waiting.
       const runGuest = (run) => {
+        if (checkpointOnly) return run();
         input.signal.throwIfAborted();
         if (budgetExceeded()) throw executionTimeout();
         const outermost = executionStarted === undefined;
@@ -66,8 +98,19 @@ function createCell(quickjs, Scope) {
           }
         }
       };
-      runtime.setInterruptHandler(() => input.signal.aborted || budgetExceeded());
+      let interrupted = false;
+      const interrupt = () => {
+        if (!input.signal.aborted && !input.interrupted?.() && !budgetExceeded()) return false;
+        interrupted = true;
+        return true;
+      };
+      const select = () => {
+        shared.error = guestError;
+        shared.interrupt = interrupt;
+        runtime.module._MAR_CellJobs(context.ctx.value, 0);
+      };
       context = runtime.newContext();
+      refreshPointerViews(context.memory, runtime.module);
       const vm = context;
       let wake;
       let bridgeFailure;
@@ -75,18 +118,6 @@ function createCell(quickjs, Scope) {
       const unconsumedToolCalls = new Set();
       const closingStreams = new Set();
       const sleepTimers = new Set();
-      const state = new Map(input.state.map((entry) => [entry.key, entry]));
-      // Enumeration and eviction share one LRU order. Only the final touch of each live key
-      // crosses the worker boundary, even for a cell that reads in a tight loop.
-      const recency = new Set(input.stateRecency ?? state.keys());
-      const touches = new Set();
-      const touch = (key) => {
-        recency.delete(key);
-        recency.add(key);
-        touches.delete(key);
-        touches.add(key);
-      };
-      const stateMutations = [];
       let outputBytes = 0;
       let textCalls = 0;
       const notify = () => {
@@ -98,6 +129,7 @@ function createCell(quickjs, Scope) {
       const settle = (deferred, deliver) => {
         if (disposed || input.signal.aborted) return;
         try {
+          select();
           deliver();
         } catch (error) {
           bridgeFailure =
@@ -164,8 +196,9 @@ function createCell(quickjs, Scope) {
       };
       const evalGuest = (...args) => runGuest(() => vm.evalCode(...args));
       const callGuest = (...args) => runGuest(() => vm.callFunction(...args));
+      select();
       runtime.setModuleLoader(() => ({
-        error: guestError('MAR_AGENT_CODE_IMPORT_DENIED', 'Module imports are unavailable.')
+        error: shared.error('MAR_AGENT_CODE_IMPORT_DENIED', 'Module imports are unavailable.')
       }));
       const setup = evalGuest(`
         for (const name of ['console', 'process', 'require', 'module', 'Buffer', 'fetch',
@@ -257,30 +290,6 @@ function createCell(quickjs, Scope) {
         vm.setProp(object, name, handle);
         handle.dispose();
       };
-      const key = (handle) => {
-        if (!handle || vm.typeof(handle) !== 'string')
-          return {
-            error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State key must be a string.')
-          };
-        const parsed = stateString(handle);
-        if (parsed.error) return parsed;
-        const { value } = parsed;
-        if (!value || Buffer.byteLength(value) > input.limits.stateKeyBytes)
-          return {
-            error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State key is invalid or too large.')
-          };
-        return { value };
-      };
-      const mutationLimit = () =>
-        guestError(
-          'MAR_AGENT_TOOL_OUTPUT_LIMIT',
-          `Code Mode allows ${input.limits.stateMutations} mutations per cell. Split the writes across cells.`
-        );
-      // Match the persisted JSON array exactly. Count the initial snapshot only on the first
-      // write, then charge just the changed entry and its separating comma.
-      const encodedBytes = (value) => Buffer.byteLength(JSON.stringify(value));
-      let stateBytes;
-
       // Buffer bounded Host frames outside the VM and materialize only the requested item.
       // Final results/errors still use the original Promise and provenance checks.
       const createStream = (operation, deferred) => {
@@ -340,6 +349,7 @@ function createCell(quickjs, Scope) {
       // One bridge for the entire immutable catalog. Only a numeric slot crosses
       // the ABI, never an untrusted property name or a schema.
       method(vm.global, '__dispatch', (slot, streaming, args = vm.undefined) => {
+        if (checkpointOnly) return vm.undefined;
         const name = input.tools[vm.getNumber(slot)];
         const parsed =
           vm.typeof(args) === 'undefined' && parameterlessTools.has(name)
@@ -417,6 +427,7 @@ function createCell(quickjs, Scope) {
       consumeToolCall.dispose();
 
       const observeValue = (handle, kind) => {
+        if (checkpointOnly) return vm.undefined;
         if (handle && vm.typeof(handle) === 'object') {
           const origin = callGuest(lookupOrigin, vm.undefined, handle);
           if (origin.error) fail(origin.error);
@@ -500,12 +511,6 @@ function createCell(quickjs, Scope) {
       vm.setProp(vm.global, 'observe', observe);
       observe.dispose();
 
-      // Handles belong to this cell only. Each state write replaces the cached identity.
-      const functions = new Map();
-      const forgetFunction = (key) => {
-        functions.get(key)?.dispose();
-        functions.delete(key);
-      };
       // Check persisted expressions in a realm without cell bindings. QuickJS, not a source
       // parser in the bridge, determines whether they round-trip as standalone functions.
       const matchesFunctionSource = (expression, source) =>
@@ -546,106 +551,57 @@ function createCell(quickjs, Scope) {
           )
         };
       };
-      const removeEntry = (key) => {
-        forgetFunction(key);
-        state.delete(key);
-        recency.delete(key);
-        touches.delete(key);
-      };
-      const stateObject = vm.newObject();
-      method(stateObject, 'keys', () => parse([...recency]));
-      method(stateObject, 'get', (keyHandle) => {
-        const parsed = key(keyHandle);
+      // Only function compilation needs the cell flag and the isolated source
+      // probe. Property operations and nested edits stay entirely inside QuickJS.
+      const compile = vm.newFunction('restoreStateFunction', (handle) => {
+        const parsed = stateString(handle);
         if (parsed.error) return parsed;
-        const entry = state.get(parsed.value);
-        if (!entry) return vm.undefined;
-        if (entry.kind !== 'function') {
-          const value = parse(entry.value);
-          touch(entry.key);
-          return value;
-        }
-        let fn = functions.get(entry.key);
-        if (!fn) {
-          fn = restoreFunction(entry);
-          if (fn.error) return fn;
-          functions.set(entry.key, fn);
-        }
-        touch(entry.key);
-        return fn.dup();
-      });
-      method(stateObject, 'has', (keyHandle) => {
-        const parsed = key(keyHandle);
-        if (parsed.error) return parsed;
-        return state.has(parsed.value) ? vm.true : vm.false;
-      });
-      method(stateObject, 'set', (keyHandle, valueHandle = vm.undefined) => {
-        const parsedKey = key(keyHandle);
-        if (parsedKey.error) return parsedKey;
-        let entry;
-        if (vm.typeof(valueHandle) === 'function') {
-          const source = stateString(valueHandle);
-          if (source.error) return source;
-          entry = { key: parsedKey.value, kind: 'function', value: source.value };
-        } else {
-          const parsedValue = jsonValue(valueHandle);
-          if (parsedValue.error) return parsedValue;
-          entry = { key: parsedKey.value, value: parsedValue.value };
-        }
-        if (encodedBytes(entry.value) > input.limits.stateValueBytes)
+        if (
+          typeof parsed.value !== 'string' ||
+          Buffer.byteLength(JSON.stringify(parsed.value)) > input.limits.stateValueBytes
+        )
           return { error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'State value is too large.') };
-        if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
-        const previous = state.get(entry.key);
-        // Plan the eviction first: a rejected value must not displace anything.
-        const victim =
-          !previous && state.size === input.limits.stateEntries
-            ? state.get(recency.values().next().value)
-            : undefined;
-        stateBytes ??= encodedBytes([...state.values()]);
-        let nextBytes = stateBytes + encodedBytes(entry);
-        if (previous) nextBytes -= encodedBytes(previous);
-        else if (victim) nextBytes -= encodedBytes(victim);
-        else if (state.size) nextBytes++;
-        if (nextBytes > input.limits.stateTotalBytes)
-          return {
-            error: guestError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.')
-          };
-        const restored =
-          entry.kind === 'function' ? restoreFunction(entry, valueHandle) : undefined;
-        if (restored?.error) return restored;
-        if (victim) removeEntry(victim.key);
-        state.set(entry.key, entry);
-        touch(entry.key);
-        stateBytes = nextBytes;
-        forgetFunction(entry.key);
-        if (restored) functions.set(entry.key, restored);
-        stateMutations.push({
-          operation: 'set',
-          ...entry,
-          ...(victim ? { evictedKey: victim.key } : {})
-        });
-        return vm.undefined;
+        return restoreFunction(parsed, vm.typeof(handle) === 'function' ? handle : undefined);
       });
-      method(stateObject, 'delete', (keyHandle) => {
-        const parsed = key(keyHandle);
-        if (parsed.error) return parsed;
-        const previous = state.get(parsed.value);
-        if (!previous) return vm.false;
-        if (stateMutations.length >= input.limits.stateMutations) return { error: mutationLimit() };
-        if (stateBytes !== undefined)
-          stateBytes -= encodedBytes(previous) + (state.size > 1 ? 1 : 0);
-        removeEntry(parsed.value);
-        stateMutations.push({ operation: 'delete', key: parsed.value });
-        return vm.true;
-      });
-      vm.setProp(vm.global, 'state', stateObject);
-      stateObject.dispose();
-
+      const bind = vm.unwrapResult(evalGuest(`(${bindCellState.toString()})`));
+      const sync = vm.unwrapResult(callGuest(bind, vm.undefined, shared.store, compile));
+      bind.dispose();
+      compile.dispose();
+      let active = true;
+      const synchronize = (flush) => {
+        // Retry an interrupted flush, not a rejected encoding: a second walk
+        // could run proxy traps again and commit a previously invalid value.
+        interrupted = false;
+        const result = callGuest(sync, vm.undefined, flush ? vm.true : vm.false);
+        if (result.error) {
+          active = flush && interrupted;
+          fail(result.error);
+        }
+        result.value.dispose();
+        active = !flush;
+      };
+      const suspend = async (wait) => {
+        synchronize(true);
+        await wait;
+        select();
+        synchronize(false);
+      };
+      const checkpoint = () => {
+        const owner = shared.owner;
+        const value = owner.unwrapResult(owner.callFunction(shared.take, shared.store));
+        try {
+          return JSON.parse(owner.getString(value));
+        } finally {
+          value.dispose();
+        }
+      };
       const cell = vm.newObject();
       method(cell, 'yield_control', () => {
-        input.onYield();
+        if (!checkpointOnly) input.onYield();
         return vm.undefined;
       });
       method(cell, 'sleep', (durationHandle) => {
+        if (checkpointOnly) return vm.undefined;
         if (!durationHandle || vm.typeof(durationHandle) !== 'number')
           return {
             error: guestError('MAR_AGENT_TOOL_INPUT_INVALID', 'Sleep duration must be an integer.')
@@ -747,7 +703,7 @@ function createCell(quickjs, Scope) {
         }});
         for (const name of ['tools', 'observe', 'state', 'cell']) {
           const value = globalThis[name];
-          Object.freeze(value);
+          if (name !== 'state') Object.freeze(value);
           Object.defineProperty(globalThis, name, {
             value, writable: false, configurable: false, enumerable: true
           });
@@ -772,6 +728,7 @@ function createCell(quickjs, Scope) {
         for (;;) {
           input.signal.throwIfAborted();
           if (bridgeFailure) throw bridgeFailure;
+          select();
           const jobs = runGuest(() => runtime.executePendingJobs(100));
           if (jobs.error) fail(jobs.error);
           jobs.dispose();
@@ -785,9 +742,11 @@ function createCell(quickjs, Scope) {
               closingStreams.size === deferreds.size &&
               !unconsumedToolCalls.size
             ) {
-              await new Promise((resolve) => {
-                wake = resolve;
-              });
+              await suspend(
+                new Promise((resolve) => {
+                  wake = resolve;
+                })
+              );
               continue;
             }
             if (deferreds.size)
@@ -800,11 +759,12 @@ function createCell(quickjs, Scope) {
                 'MAR_AGENT_CODE_INCOMPLETE',
                 'Tool calls must be awaited; completed tool operations are not rolled back.'
               );
-            return { stateMutations, stateTouches: [...touches] };
+            synchronize(true);
+            return checkpoint();
           }
           if (runtime.hasPendingJob()) {
             // A self-replenishing job queue must not starve stdin replies or timers.
-            if (deferreds.size) await new Promise((resolve) => setImmediate(resolve));
+            await suspend(new Promise((resolve) => setImmediate(resolve)));
             continue;
           }
           if (!deferreds.size)
@@ -812,17 +772,38 @@ function createCell(quickjs, Scope) {
               'MAR_AGENT_CODE_INCOMPLETE',
               'JavaScript returned an unresolved promise without active operations.'
             );
-          await new Promise((resolve) => {
-            wake = resolve;
-          });
+          await suspend(
+            new Promise((resolve) => {
+              wake = resolve;
+            })
+          );
         }
+      } catch (error) {
+        // An interrupted script may have edited a native object without ever
+        // yielding. Allow only a bounded final encoding pass, never resume jobs
+        // or let a proxy trap start a tool, sleep or emit output during cleanup.
+        if (active) {
+          checkpointOnly = true;
+          const deadline = performance.now() + 100;
+          shared.interrupt = () => performance.now() >= deadline;
+          try {
+            synchronize(true);
+          } catch {
+            /* Preserve the original diagnostic. */
+          }
+        }
+        shared.interrupt = undefined;
+        if (input.onFailureState) input.onFailureState(checkpoint());
+        throw error;
       } finally {
+        shared.interrupt = undefined;
+        shared.error = undefined;
         input.signal.removeEventListener('abort', notify);
         disposed = true;
         for (const timer of sleepTimers) clearTimeout(timer);
         main?.dispose();
         for (const deferred of deferreds) if (deferred.alive) deferred.dispose();
-        for (const fn of functions.values()) fn.dispose();
+        sync.dispose();
         isClass.dispose();
         quoteStateString.dispose();
         serialize.dispose();
@@ -833,8 +814,11 @@ function createCell(quickjs, Scope) {
     },
     async dispose() {
       disposed = true;
-      if (context?.alive) context.dispose();
-      if (runtime?.alive) runtime.dispose();
+      if (context?.alive) {
+        runtime.module._MAR_CellJobs(context.ctx.value, 1);
+        context.dispose();
+      }
+      if (!retained) disposeSession(shared);
     }
   };
 }

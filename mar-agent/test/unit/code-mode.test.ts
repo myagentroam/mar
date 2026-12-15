@@ -408,17 +408,20 @@ describe('QuickJS Code Mode', () => {
     for (const method of ['observe.result', 'observe.text', 'observe.image'])
       expect(description).toContain(method);
     expect(description).not.toContain('String.raw');
-    expect(description).toContain('restricted ECMAScript runtime');
+    expect(description).toContain('restricted ECMAScript context');
     expect(description).toContain('not Node.js or a browser');
     expect(description).toContain('Module imports, filesystem and network APIs are unavailable');
     expect(description).not.toContain('restricted QuickJS runtime');
     expect(description).toContain('shows the original tool output or caught tool error');
     expect(description).toContain('registering one does not trigger a new model request');
     expect(description).toContain('JavaScript return values are not emitted as observations');
-    expect(description).toContain(
-      'get returns a JSON copy, a cell-local function, or undefined if the key is missing'
-    );
-    expect(description).toContain('restored from source without preserving closures');
+    expect(description).toContain('state.n = 2');
+    expect(description).toContain('state.add = x => x + state.n');
+    expect(description).toContain('state.add(3)');
+    expect(description).toContain('delete state.n');
+    expect(description).toContain('delete state.add');
+    expect(description).toContain('Edit nested objects and arrays directly');
+    expect(description).toContain('Functions keep source, not closures');
     expect(description).toContain('cell.yield_control(): void');
     expect(description).not.toContain('await cell.yield_control()');
     expect(description).toContain('Tool execution errors reject');
@@ -625,14 +628,34 @@ HDOC_TEXT
         observe.text([state.get('scope')(), await state.get('read')(1)]);
       `)
       ).toBe('["undefined","item1"]');
+      await run('state.n = 2; state.add = x => x + state.n;');
+      expect(
+        await run(`
+        state.n = state.n + 2;
+        observe.text([state.n, state.n += 2, state.n++, state.n]);
+      `)
+      ).toBe('[4,6,6,7]');
       await store.compact(session.id, { summary: 'Keep the helpers' });
       await store.compact(session.id, { summary: 'Keep them again', automatic: true });
+      await expect(
+        run(
+          'state.debug = {items: [{n: 1, add: x => state.n + x}]}; state.debug.items[0].n++; throw Error("stop");'
+        )
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
+      await store.compact(session.id, { summary: 'Inspect the stopped cell' });
+      expect(
+        await run(
+          'const {items}=state.debug; observe.text([items[0].n, items[0].add(4)]); delete state.debug;'
+        )
+      ).toBe('[2,11]');
+      expect(await run('observe.text(state.add(2)); delete state.n; delete state.add;')).toBe('9');
       expect(await run('observe.text(state.keys());')).toBe('["scope","read"]');
       await expect(
-        run(`state.set('read', () => 0); throw new Error('discard');`)
+        run(`state.temporary = () => 0; throw new Error('stop');`)
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
       expect(
         await run(`
+        if(state.temporary()!==0)throw Error('Missing checkpoint');
         const read = state.get('read');
         observe.text(await Promise.all([2, 3].map(read)));
         state.set('read', '() => 0');
@@ -645,7 +668,7 @@ HDOC_TEXT
     }
   });
 
-  it('commits state only after a successful cell and surfaces commit failures', async () => {
+  it('keeps state on failure and surfaces commit failures', async () => {
     const { workspace } = await fixture();
     const runner = new CodeModeTool(
       new WorkspacePathResolver(workspace),
@@ -674,7 +697,7 @@ HDOC_TEXT
       await expect(
         runner.execute('state.set("count", 3); throw new Error("discard");', input)
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
-      expect(commits).toHaveLength(1);
+      expect(commits[1]).toEqual([{ operation: 'set', key: 'count', value: 3 }]);
 
       input.codeMode!.commitState = async () => {
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Commit failed.');
@@ -1303,7 +1326,7 @@ HDOC_TEXT
     }
   });
 
-  it('runs QuickJS in a managed worker owned by the invoking execution', async () => {
+  it('runs QuickJS in a managed worker owned by the Session', async () => {
     const { home, workspace } = await fixture();
     const pids: number[] = [];
     const host = new LocalAgentHost({
@@ -1312,7 +1335,7 @@ HDOC_TEXT
       processExecutor: {
         spawn: async (request) => {
           expect(request.shell).toBe(false);
-          expect(request.owner).toEqual({ sessionId: 'session', executionId: 'execution' });
+          expect(request.owner).toEqual({ sessionId: 'session' });
           const child = await directLocalProcessExecutor.spawn(request);
           pids.push(child.pid!);
           return child;
@@ -1327,6 +1350,8 @@ HDOC_TEXT
       expect(observedText(result)).toBe('undefined');
       expect(result.data).toMatchObject({ toolCalls: 0, status: 'completed' });
       expect(pids).toHaveLength(1);
+      expect(() => process.kill(pids[0]!, 0)).not.toThrow();
+      await host.disposeSessionResources('session');
       expect(() => process.kill(pids[0]!, 0)).toThrow();
     } finally {
       await host.dispose();

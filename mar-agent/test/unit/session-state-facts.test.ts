@@ -98,6 +98,23 @@ describe('Session state facts', () => {
       );
   });
 
+  it('accepts only explicit, unique own-property function paths in nested state', () => {
+    for (const value of [
+      {},
+      [null, []],
+      [{}, [['toString']]],
+      [{ f: false }, [['f']]],
+      [{ f: 'x=>x' }, [['f'], ['f']]],
+      [{ f: 'x=>x' }, [[]]],
+      [{ f: 'x=>x' }, [[1]]]
+    ]) {
+      const mutations = [{ operation: 'set', kind: 'tree', key: 'x', value }];
+      expect(() =>
+        restoreCodeModeState([{ type: 'code.state.updated', payload: { mutations } }])
+      ).toThrowError(expect.objectContaining({ code: 'MAR_AGENT_SESSION_CORRUPT' }));
+    }
+  });
+
   it('rejects malformed function markers in code-state history', () => {
     for (const entry of [
       { kind: 'function', value: {} },

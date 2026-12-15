@@ -734,6 +734,57 @@ describe('Linux Bubblewrap sandbox executor', () => {
   );
 
   itRealSandbox(
+    'shares live nested state across hosted cells without sharing globals',
+    async () => {
+      const fixture = await sandboxFixture('live-state');
+      const host = hostedHost(fixture, {});
+      const context = (id: string) => ({
+        ...executionContext('live-session', id),
+        codeMode: { tools: [], invoke: async () => ({ content: 'unused' }) }
+      });
+      try {
+        const { data } = await host.executeTool(
+          {
+            name: 'code_exec',
+            arguments: `
+        globalThis.privateName=42;
+        state.debug={rows:[1],getValue:()=>typeof privateName};
+        await cell.yield_control();
+        while(state.debug.rows.length===1)await cell.sleep(20);
+        observe.text(state.debug.rows);
+      `
+          },
+          context('first')
+        );
+        expect(data).toMatchObject({ status: 'running' });
+        const inspect = await host.executeTool(
+          {
+            name: 'code_exec',
+            arguments: `
+        observe.text([state.debug.getValue(),typeof process]);state.debug.rows.push(2);
+      `
+          },
+          context('second')
+        );
+        expect(inspect.data).toMatchObject({
+          status: 'completed',
+          observations: [{ value: '["undefined","undefined"]' }]
+        });
+        const wait = await host.executeTool(
+          { name: 'code_exec_wait', arguments: { cellId: (data as { cellId: string }).cellId } },
+          context('second')
+        );
+        expect(wait.data).toMatchObject({
+          status: 'completed',
+          observations: [{ value: '[1,2]' }]
+        });
+      } finally {
+        await host.dispose();
+      }
+    }
+  );
+
+  itRealSandbox(
     'loads the restricted engine under Bubblewrap without guest Host APIs',
     async () => {
       const fixture = await sandboxFixture('code-mode');

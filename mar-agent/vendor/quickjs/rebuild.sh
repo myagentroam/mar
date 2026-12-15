@@ -53,7 +53,7 @@ const source = fs.readFileSync('runtime/ffi.mjs', 'utf8');
 const symbols = Array.from(source.matchAll(/\.cwrap\("(QTS_\w+)"/g), m => '_' + m[1]);
 if (new Set(symbols).size !== 68) throw Error('Unexpected QuickJS ABI');
 process.chdir(process.argv[2]);
-fs.writeFileSync('symbols.json', JSON.stringify([...symbols, '_malloc', '_free', '_MAR_Parse', '_MAR_ParseJSON']));
+fs.writeFileSync('symbols.json', JSON.stringify([...symbols, '_malloc', '_free', '_MAR_Parse', '_MAR_ParseJSON', '_MAR_CellJobs']));
 for (const file of ['asyncify-remove', 'asyncify-imports']) fs.writeFileSync(file + '.json', '[]');
 JS
 make -C "$variant" -j2 EMCC="$cc" CFLAGS_ESM='-s EXPORT_ES6=1 -s ENVIRONMENT=node -s WASM_ASYNC_COMPILATION=0' MJS

@@ -366,7 +366,13 @@ Start the closing tag (here, `HDOC_TEXT`) at the beginning of a line. Prefer a l
 
 To reuse an older example, remove `// @heredoc` and `// @endheredoc`, change `hdoc.message =` to `const message =`, and refer to `message` directly. A heredoc does not run a command by itself. If you pass the text to `tools.exec`, the shell still interprets it according to its own rules.
 
-After a cell succeeds, later cells in the same session can reuse small JSON values and self-contained JavaScript functions saved in `state`. Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions. Use `state.keys()` to list saved keys.
+Use `state` to share data and functions between cells in a session. For example, set `state.n = 2` and `state.add = x => x + state.n`. In another cell, `observe.text(state.add(3))` displays `5`. You can edit nested objects and arrays directly, for example `state.debug = { rows: [] }` followed by `state.debug.rows.push(1)`.
+
+**Stopping a cell does not undo completed edits.** After an error, cancellation or timeout, inspect `state.debug` before retrying a step that might have already changed files or called a service. In both workspaces and hosted conversations, another cell in the same session can inspect or change state while the first waits for a tool. Recheck values after `await`. After an unexpected process exit, only the last saved state is available.
+
+Assigning to the same name replaces its value, even when switching between data and functions. You can keep up to 128 entries of each type. When a type fills up or the shared size limit is reached, the least recently used entries are removed automatically. Use `Object.keys(state)` to check what remains. To remove the example entries, use `delete state.n` and `delete state.add`.
+
+Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
 

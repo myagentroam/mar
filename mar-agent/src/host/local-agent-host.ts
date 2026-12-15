@@ -178,12 +178,10 @@ export class LocalAgentHost implements AgentHost {
       return binding?.active ? binding.extensions?.environment : undefined;
     });
     this.#tools = new LocalToolRegistry(this.#workspace, this.#environment, this.#shell.path, {
-      // Environment overlays and external execution policies require a fresh process.
-      ...(input.processExecutor === undefined
-        ? {
-            canPoolWorker: (request) => !this.#sessionEnvironment.hasOverlay(request.owner)
-          }
-        : {}),
+      // The state runtime belongs to the Session, not to any one credential
+      // binding. Keep the configured executor (including hosted sandboxing),
+      // but resolve dynamic environment only when a tool starts its process.
+      codeWorkerExecutor: processExecutor,
       processExecutor: {
         spawn: (request) => {
           const id = request.owner?.executionId;

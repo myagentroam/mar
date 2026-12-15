@@ -209,7 +209,7 @@ describe('Code Exec heredocs', () => {
     expect(JSON.parse(data(second).output)).toBe(literal);
   });
 
-  it('charges encoded function source to the state limit and commits nothing on overflow', async () => {
+  it('charges encoded function source to the state limit and keeps prior writes on overflow', async () => {
     const host = await fixture();
     const ctx = context();
     const commit = vi.fn(async () => []);
@@ -224,7 +224,11 @@ describe('Code Exec heredocs', () => {
       code: 'MAR_AGENT_TOOL_INPUT_INVALID',
       publicMessage: expect.stringContaining('State value is too large')
     });
-    expect(commit).not.toHaveBeenCalled();
+    expect(commit.mock.calls[0]).toMatchObject([
+      [{ operation: 'set', key: 'before', value: 1 }],
+      ['before'],
+      []
+    ]);
   });
 
   it('uses a standard for separator and accepts an exact final tag at EOF', async () => {
@@ -488,7 +492,9 @@ describe('Code Exec retained cells', () => {
     }));
     mode.commitState = async (changes, touches) => {
       mode.state = applyCodeModeStateMutations(mode.state!, changes);
-      const order = new Set(mode.state.map((e) => e.key));
+      const existing = new Set(mode.state.map((e) => e.key));
+      const order = new Set((mode.stateRecency ?? []).filter((key) => existing.has(key)));
+      for (const key of existing) order.add(key);
       for (const key of touches ?? []) {
         order.delete(key);
         order.add(key);
@@ -518,7 +524,8 @@ describe('Code Exec retained cells', () => {
     expect(JSON.parse(visible(overwrite)!)).not.toHaveProperty('warning');
     expect(mode.state).toHaveLength(128);
     expect(mode.state[0]?.key).toBe('k0');
-    expect(mode.state[1]?.key).toBe('k2');
+    expect(mode.state[1]?.key).toBe('k1');
+    expect(mode.state.slice(-2).map((e) => e.key)).toEqual(['discard', 'extra']);
     expect(mode.state.at(-1)?.key).toBe('extra');
   });
 
@@ -1350,7 +1357,7 @@ observe.text('after');`
     });
     expect(data(last).output).toContain('text bytes omitted');
     expect(data(last).output).not.toContain('\ufffd');
-    expect(commitState).not.toHaveBeenCalled();
+    expect(commitState).toHaveBeenCalledOnce();
     const replay = await host.executeTool(
       { name: 'code_exec_wait', arguments: { cellId: data(first).cellId, maxOutputTokens: 1 } },
       input
@@ -1388,7 +1395,7 @@ observe.text('after');`
     expect(cached.data).toMatchObject({ cached: true, truncated: true });
   });
 
-  it('preserves bounded output and images on initial failure without committing state', async () => {
+  it('preserves bounded output and images on initial failure while saving state', async () => {
     const host = await fixture();
     const input = context();
     const commitState = vi.fn();
@@ -1413,7 +1420,7 @@ observe.text('after');`
     });
     const result = (failure as { result: ToolExecutionResult }).result;
     expect(result.content).toContain('tokens of tool output omitted');
-    expect(commitState).not.toHaveBeenCalled();
+    expect(commitState).toHaveBeenCalledOnce();
     const replay = await host.executeTool(
       { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
       input
@@ -1474,7 +1481,7 @@ observe.text('after');`
         }
       }
     });
-    expect(commitState).not.toHaveBeenCalled();
+    expect(commitState).toHaveBeenCalledOnce();
     const result = (failure as { result: ToolExecutionResult }).result;
     const replay = await host.executeTool(
       { name: 'code_exec_wait', arguments: { cellId: data(result).cellId } },
@@ -1536,7 +1543,7 @@ observe.text('after');`
     expect(data(result)).toMatchObject({ status: 'completed', output: 'retained' });
   });
 
-  it('explicit termination discards state and clears workers; Session cleanup invalidates ids', async () => {
+  it('explicit termination saves state and clears the cell; Session cleanup invalidates ids', async () => {
     const host = await fixture();
     const commitState = vi.fn();
     const input = context();
@@ -1554,7 +1561,7 @@ observe.text('after');`
       context()
     );
     expect(data(result).status).toBe('cancelled');
-    expect(commitState).not.toHaveBeenCalled();
+    expect(commitState).toHaveBeenCalledOnce();
     await host.disposeSessionResources('session');
     expect((await host.listSessionResources('session')).codeCells).toEqual([]);
     await expect(

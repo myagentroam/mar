@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createExecutionCodeModeContext } from '../../src/sdk/execution-code-mode.js';
 
 describe('execution code mode retention', () => {
-  it('uses successful reads across turns without writing extra state records', async () => {
+  it('retains reads and failed writes across turns without writing read-only records', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-cell-recency-'));
     const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
     const store = await JsonlSessionStore.open(home);
@@ -55,16 +55,19 @@ describe('execution code mode retention', () => {
         run("state.get('k1'); state.set('discard',1); throw Error('fail')")
       ).rejects.toThrow();
       await run(
-        "if (state.keys()[0] !== 'k1') throw Error('Wrong eviction order'); state.set('new',1)"
+        "if (state.keys()[0] !== 'k3') throw Error('Wrong eviction order'); state.set('new',1)"
       );
       const entries = await store.readCodeModeState(sessionId);
       expect(entries).toHaveLength(128);
-      expect(entries.slice(0, 2).map((e) => e.key)).toEqual(['k0', 'k2']);
+      expect(entries.slice(0, 2).map((e) => e.key)).toEqual(['k0', 'k1']);
       expect(entries.at(-1)?.key).toBe('new');
       const updates = (await store.read(sessionId)).filter((r) => r.type === 'code.state.updated');
-      expect(updates).toHaveLength(2);
+      expect(updates).toHaveLength(3);
       expect(updates[1]?.payload).toMatchObject({
-        mutations: [{ operation: 'set', key: 'new', evictedKey: 'k1' }]
+        mutations: [{ operation: 'set', key: 'discard', evictedKey: 'k2' }]
+      });
+      expect(updates[2]?.payload).toMatchObject({
+        mutations: [{ operation: 'set', key: 'new', evictedKey: 'k3' }]
       });
     } finally {
       await host.dispose();

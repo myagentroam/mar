@@ -63,7 +63,8 @@ export interface ToolExecutionContext {
     stateRecency?: readonly string[];
     commitState?(
       mutations: readonly CodeModeStateMutation[],
-      touches?: readonly string[]
+      touches?: readonly string[],
+      expected?: readonly CodeModeStateEntry[]
     ): Promise<readonly CodeModeStateEntry[]>;
     invoke(
       call: ToolCall,
