@@ -119,7 +119,7 @@
         --mar-control-focus: #174e9e;
         --mar-drop-indicator: #174e9e;
         --mar-control-link-text: #174e9e;
-        --mar-control-link-hover: #123a78;
+        --mar-control-link-hover: #0c274f;
         --mar-link-text: #174e9e;
         --mar-link-hover: #123a78;
         --mar-control-color-success: #00843d;
@@ -264,7 +264,7 @@
         --mar-control-focus: #75b7ff;
         --mar-drop-indicator: #75b7ff;
         --mar-control-link-text: #eaeaea;
-        --mar-control-link-hover: #f0f0f0;
+        --mar-control-link-hover: #b0b0b0;
         --mar-link-text: #75b7ff;
         --mar-link-hover: #a2ceff;
         --mar-control-color-success: #35d56e;
@@ -378,21 +378,28 @@
       }
 
       @media (max-width: 767px) {
-        :root {
+        :root,
+        .mar-theme-preview {
           --mar-sidebar-header-height: 46px;
-          --mar-font-size-body: 13px;
-          --mar-font-size-meta: 11px;
-          --mar-font-size-nano: 9px;
-          --mar-font-size-title: 14px;
-          --mar-font-size-input: 0.875rem;
-          --mar-utility-control-size: 28px;
-          --mar-compact-row-size: 24px;
-          --mar-session-row-min-height: 32px;
-          --mar-session-row-padding-block: 0.3rem;
-          --mar-brand-logo-size: 32px;
-          --mar-rail-item-height: 46px;
-          --mar-settings-row-height: 34px;
-          --mar-terminal-font-size: 12;
+          --mar-font-size-title: 1.0625rem;
+          --mar-font-size-body: 0.9375rem;
+          --mar-font-size-control: 0.875rem;
+          --mar-font-size-navigation: var(--mar-font-size-control);
+          --mar-font-size-detail: var(--mar-font-size-control);
+          --mar-font-size-meta: 0.75rem;
+          --mar-font-size-nano: 0.6875rem;
+          --mar-compact-control-size: 36px;
+          --mar-compact-row-size: 34px;
+          --mar-session-row-min-height: 40px;
+          --mar-settings-row-height: 40px;
+        }
+      }
+
+      /* Size before focus; a touch device can also use the wide layout in landscape. */
+      @media (max-width: 767px), (pointer: coarse) {
+        :root,
+        .mar-theme-preview {
+          --mar-font-size-input: max(16px, 1rem);
         }
       }
       * {

@@ -312,7 +312,7 @@ input {
   background: transparent;
   color: var(--mar-ui-text-primary);
   font: inherit;
-  font-size: var(--mar-ui-font-size-control);
+  font-size: var(--mar-ui-field-value-size);
   text-overflow: ellipsis;
 }
 input::placeholder {

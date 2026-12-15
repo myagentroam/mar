@@ -14,7 +14,7 @@
   justify-content: end;
   gap: 4px;
   color: var(--mar-ui-text-secondary);
-  font-size: var(--mar-ui-font-size-input);
+  font-size: var(--mar-ui-font-size-body);
 }
 
 .mar-ui-form--left .mar-ui-form-item__label {
@@ -41,6 +41,16 @@
   align-items: center;
   min-inline-size: 0;
   min-block-size: 32px;
+}
+
+@media (max-width: 767px) {
+  .mar-ui-form-item__label {
+    font-size: var(--mar-ui-font-size-control);
+  }
+  .mar-ui-form--top .mar-ui-form-item {
+    gap: 5px;
+    margin-block-end: 14px;
+  }
 }
 
 /* Pair labels and controls across columns without centering a short field next to an error. */

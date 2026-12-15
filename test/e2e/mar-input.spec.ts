@@ -9,6 +9,27 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test.describe('Touch input typography', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('Single and multiline fields share the focus-safe input size', async ({ page }) => {
+    await page.goto(`${fixture.url}mar-input.html`);
+    const action = page.getByRole('button', { name: 'Search', exact: true });
+    await expect(action).toHaveCSS('font-size', '14px');
+    for (const name of ['Query', 'Notes', 'Search terms']) {
+      const field = page.getByRole('textbox', { name });
+      await expect(field).toHaveCSS('font-size', '16px');
+      await field.tap();
+      await expect(field).toBeFocused();
+      await expect(field).toHaveCSS('font-size', '16px');
+    }
+    await page.setViewportSize({ width: 915, height: 412 });
+    await expect(action).toHaveCSS('font-size', '12px');
+    await expect(page.getByRole('textbox', { name: 'Query' })).toHaveCSS('font-size', '17.6px');
+    await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveCSS('font-size', '17.6px');
+  });
+});
+
 test('MAR input preserves composition through a parent render and emits a single committed value', async ({
   page
 }) => {
@@ -19,6 +40,8 @@ test('MAR input preserves composition through a parent render and emits a single
   await expect(events).toHaveText('model:Search|input:Search');
   await field.press('Tab');
   await expect(events).toHaveText('model:Search|input:Search|change:Search');
+  // Tab may leave the field group entirely; Clear is only visible on focus or hover.
+  await field.focus();
   await page.getByRole('button', { name: 'Clear' }).focus();
   await page.keyboard.press('Space');
   await expect(field).toBeFocused();
@@ -57,7 +80,15 @@ test('MAR textarea grows and shrinks within autosize bounds and counts native ma
     .toBeGreaterThan(initialHeight);
   await field.fill('One\nTwo\nThree\nFour');
   await expect(field).toHaveCSS('overflow-y', 'auto');
-  const cappedHeight = await field.evaluate((element) => element.clientHeight);
+  const cappedHeight = await field.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return Math.ceil(
+      3 * parseFloat(style.lineHeight) +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom)
+    );
+  });
+  await expect.poll(() => field.evaluate((element) => element.clientHeight)).toBe(cappedHeight);
   await field.fill('One\nTwo\nThree\nFour\nFive');
   await expect(field).toHaveValue('One\nTwo\nThree\nFour\nFive');
   await expect.poll(() => field.evaluate((element) => element.clientHeight)).toBe(cappedHeight);
@@ -88,7 +119,8 @@ test('MAR input and appended action have a shared frame and independent hover an
     const action = element.querySelector('button')!.getBoundingClientRect();
     return { top: action.top - frame.top, right: frame.right - action.right };
   });
-  expect(bounds).toEqual({ top: 1, right: 1 });
+  expect(bounds.top).toBeCloseTo(1, 3);
+  expect(bounds.right).toBeCloseTo(1, 3);
   await group.screenshot({ path: testInfo.outputPath('append-hover.png') });
   await field.focus();
   await page.mouse.move(0, 0);

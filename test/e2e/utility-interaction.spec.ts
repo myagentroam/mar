@@ -429,6 +429,68 @@ for (const theme of ['light', 'dark', 'custom']) {
   });
 }
 
+test('Long mobile queue drafts keep Save visible below pinned content', async ({
+  browser,
+  browserName
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 568 },
+    isMobile: browserName !== 'firefox',
+    hasTouch: true
+  });
+  try {
+    for (const paused of [false, true]) {
+      await page.goto(
+        fixture.url +
+          'visual-alignment.html?utility-interaction&work-item-editing' +
+          (paused ? '&queue-paused' : '')
+      );
+      const queue = page.locator('.composer-queue');
+      await expect(queue.locator('.composer-queue-paused')).toHaveCount(paused ? 1 : 0);
+      const row = queue.locator('.queue-item');
+      if (paused) {
+        const source = serializeComposerTag('mar_session_origin', {
+          sessionId: 'source-session',
+          name: 'Reviewer',
+          relation: 'other'
+        });
+        await page.evaluate((tag) => {
+          const data = (window as unknown as { utilityQueue: UtilityQueue }).utilityQueue;
+          data.replace([{ ...data.items()[0]!, content: 'Draft\n' + tag }]);
+        }, source);
+        await expect(row.locator('small')).toContainText('Reviewer');
+      }
+      await row.getByRole('button', { name: 'Edit', exact: true }).tap();
+      const input = row.getByRole('textbox');
+      const text = 'Long draft '.repeat(30).trim();
+      await input.fill(text);
+      await input.tap();
+      await expect(input).toHaveCSS('overflow-y', 'auto');
+      await expect(input).toBeInViewport({ ratio: 1 });
+      if (paused) await expect(row.locator('small')).toBeInViewport({ ratio: 1 });
+      const actions = row.locator('.queue-item-actions');
+      await expect(actions).toBeInViewport({ ratio: 1 });
+      const editor = (await input.boundingBox())!;
+      const buttons = (await actions.boundingBox())!;
+      expect(buttons.height).toBeGreaterThanOrEqual(28);
+      expect(buttons.x + buttons.width).toBeCloseTo(editor.x + editor.width, 1);
+      expect(editor.y).toBeGreaterThanOrEqual(buttons.y + buttons.height);
+      expect(editor.width).toBeGreaterThan((await row.boundingBox())!.width * 0.9);
+      expect((await queue.boundingBox())!.height).toBeLessThanOrEqual(120);
+      await row.getByRole('button', { name: 'Save', exact: true }).tap();
+      await expect(row.locator('.work-item-content')).toHaveText(text);
+      if (paused) {
+        await page.setViewportSize({ width: 915, height: 412 });
+        await row.getByRole('button', { name: 'Edit', exact: true }).tap();
+        await expect(input).toHaveCSS('font-size', '17.6px');
+        await expect(input).toHaveValue(text);
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 for (const width of [1280, 390]) {
   test(`Queue keeps a quoted message compact and edits only its body at ${width}px`, async ({
     page
@@ -703,7 +765,7 @@ for (const width of [1280, 390]) {
           });
           await expect(queue.locator('.composer-queue-heading')).toHaveCount(0);
           await expect(queue.locator('ol')).toHaveCSS('border-top-width', '0px');
-          expect(layout.bodyFont).toBe(width < 768 ? '11px' : '12px');
+          expect(layout.bodyFont).toBe('12px');
           const maximumHeight = width < 768 ? 120 : 148;
           const precision = 1 / 64;
           expect(layout.minRowHeight).toBe(28);
@@ -873,6 +935,16 @@ for (const width of [1280, 390]) {
       const goalInput = queue.locator('.goal-objective-input textarea');
       await queueEdit.click();
       await goalEdit.click();
+      if (width < 768) {
+        for (const input of [queueInput, goalInput]) {
+          await input.blur();
+          await expect(input).toHaveCSS('font-size', '16px');
+          await input.tap();
+          await expect(input).toBeFocused();
+          await expect(input).toHaveCSS('font-size', '16px');
+          await expect(input).toBeInViewport();
+        }
+      }
       await queueInput.fill('Unsaved queue draft');
       await goalInput.fill('Unsaved goal draft');
       for (const input of [queueInput, goalInput]) {
@@ -952,7 +1024,7 @@ for (const width of [1280, 390]) {
 }
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Queue and Goal inline edits keep their display typography in ${theme}`, async ({
+  test(`Queue and Goal use input sizing on mobile and display typography on desktop in ${theme}`, async ({
     browser
   }, testInfo) => {
     for (const width of [1280, 390]) {
@@ -999,7 +1071,10 @@ for (const theme of ['daylight', 'dark']) {
             const input = queue.locator(
               kind === 'queue' ? '.composer-queue-input textarea' : '.goal-objective-input textarea'
             );
-            await expect(input).toHaveCSS('font-size', typography.size);
+            await expect(input).toHaveCSS(
+              'font-size',
+              width < 768 ? (custom ? '18px' : '16px') : typography.size
+            );
             await expect(input).toHaveCSS('font-family', typography.family);
             await expect(input).toHaveCSS('font-weight', typography.weight);
             if (kind === 'queue') {
@@ -1324,7 +1399,7 @@ for (const theme of ['daylight', 'dark']) {
             };
           });
           expect(layout.height).toBeGreaterThanOrEqual(26);
-          expect(layout.height).toBeLessThanOrEqual(30);
+          expect(layout.height).toBeLessThanOrEqual(width < 768 ? 36 : 30);
           expect(layout.divider).toBe('0px');
           expect(layout.nameFits).toBe(true);
           expect(layout.centerSpread).toBeLessThanOrEqual(1);

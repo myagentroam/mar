@@ -35,7 +35,7 @@ test('Table updates conditional status slots without replacing the data', async 
 
 for (const [width, compact, headerFont, bodyFont] of [
   [1280, 26, '12px', '13px'],
-  [390, 26, '11px', '12px']
+  [390, 36, '12px', '13px']
 ] as const) {
   test(`Table keeps a compact header and readable rows at ${width}px`, async ({
     page
@@ -56,7 +56,7 @@ for (const [width, compact, headerFont, bodyFont] of [
     const organization = page.getByRole('table', { name: 'Organizations' });
     const value = organization.getByRole('cell', { name: 'Child', exact: true });
     await expect(value).toHaveCSS('font-size', bodyFont);
-    await expect(value).toHaveCSS('padding-inline-start', '10px');
+    await expect(value).toHaveCSS('padding-inline-start', width < 768 ? '6px' : '10px');
     expect((await value.boundingBox())!.height).toBeCloseTo(compact + 7, 1);
     const act = records.getByRole('button', { name: 'Act 0' });
     expect((await act.boundingBox())!.height).toBeGreaterThanOrEqual(compact);
@@ -372,7 +372,7 @@ for (const moveFocus of [false, true]) {
 
 for (const [width, font, height] of [
   [1280, '12px', 52],
-  [390, '11px', 52]
+  [390, '12px', 72]
 ] as const) {
   test(`Table empty text uses compact typography at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 850 });

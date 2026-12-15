@@ -452,6 +452,7 @@ test('Both built-in themes leave room for the JSON editor on a short phone', asy
     await expect(item.locator('.theme-apply')).toBeInViewport();
     expect(await item.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   }
+  await expect(page.locator('.json-editor textarea')).toHaveCSS('font-size', '14px');
   await expect(page.locator('.json-editor textarea')).toBeInViewport({ ratio: 0.12 });
 });
 

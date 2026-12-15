@@ -1,4 +1,5 @@
 .mar-ui-field-frame {
+  --mar-ui-field-value-size: var(--mar-ui-font-size-control);
   --mar-ui-field-frame-edge: var(--mar-ui-input-border);
   border-radius: var(--mar-ui-radius-control);
   background: var(--mar-ui-bg-panel);
@@ -12,6 +13,13 @@
 
 .mar-ui-field-frame:where(.mar-ui-field-frame--inset) {
   box-shadow: 0 0 0 1px var(--mar-ui-field-frame-edge) inset;
+}
+
+/* Keep field values independent from compact buttons and inline tools. */
+@media (max-width: 767px), (pointer: coarse) {
+  .mar-ui-field-frame {
+    --mar-ui-field-value-size: var(--mar-ui-font-size-input);
+  }
 }
 
 /* Only the editing control delegates its focus indicator to the frame. */

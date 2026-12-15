@@ -726,9 +726,13 @@ onBeforeUnmount(() => {
   }
   .remote-desktop-input-actions {
     gap: 0.25rem;
+    flex-wrap: nowrap;
   }
   .remote-desktop-input-actions :deep(.mar-ui-button) {
     padding-inline: 0.25rem;
+    white-space: normal;
+    line-height: 1.2;
+    min-width: 0;
   }
   .remote-desktop-actions {
     flex-basis: 100%;

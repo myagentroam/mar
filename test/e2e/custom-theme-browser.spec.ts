@@ -115,7 +115,7 @@ test.beforeEach(async ({ page }) => {
 
 for (const width of [1280, 390]) {
   test(`standard single-line controls align at ${width}px`, async ({ page }, testInfo) => {
-    const height = 26;
+    const height = width < 768 ? 36 : 26;
     await page.setViewportSize({ width, height: 900 });
     const fields = page.getByRole('region', { name: 'Standard field boundaries' });
     for (const control of [
@@ -2077,6 +2077,7 @@ for (const [scheme, width] of [
         'xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," mar-ui-input ") or contains(@class,"mar-ui-select__field") or contains(@class,"mar-ui-input-number") or contains(@class,"mar-ui-cascader__field") or contains(@class,"mar-ui-date-picker__field") or contains(@class,"mar-ui-time-picker__field")][1]'
       );
     const check = async () => {
+      await page.mouse.move(-1, -1);
       const shadow = await tokenShadow('--mar-border-default');
       const border = await fields.evaluate((element) => {
         const probe = document.createElement('span');
@@ -2753,7 +2754,7 @@ for (const scheme of ['Light', 'Dark']) {
           );
         await expect(typography.locator('.agent-markdown')).toHaveCSS(
           'font-size',
-          width < 768 ? '13px' : '14px'
+          width < 768 ? '15px' : '14px'
         );
         await expect(typography.locator('.conversation-metadata')).toHaveCSS(
           'color',
@@ -3018,11 +3019,11 @@ for (const scheme of ['Light', 'Dark']) {
         const expected = {
           '--mar-sidebar-header-height': mobile ? '46px' : '44px',
           '--mar-brand-logo-size': mobile ? '32px' : '35px',
-          '--mar-font-size-body': mobile ? '13px' : '14px',
-          '--mar-font-size-control': '12px',
-          '--mar-compact-control-size': '26px',
+          '--mar-font-size-body': mobile ? '0.9375rem' : '14px',
+          '--mar-font-size-control': mobile ? '0.875rem' : '12px',
+          '--mar-compact-control-size': mobile ? '36px' : '26px',
           '--mar-utility-control-size': mobile ? '28px' : '24px',
-          '--mar-session-row-min-height': '32px',
+          '--mar-session-row-min-height': mobile ? '40px' : '32px',
           '--mar-workbench-sidebar-width': mobile ? '222px' : width <= 860 ? '220px' : '244px'
         };
         const actual = await page.locator('html').evaluate((element, names) => {

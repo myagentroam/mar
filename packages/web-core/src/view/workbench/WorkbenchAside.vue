@@ -383,11 +383,12 @@ onBeforeUnmount(() => {
   border-bottom-color: var(--mar-workbench-divider);
 }
 .workbench-aside-tabs :deep(.mar-tab-strip) {
+  align-items: flex-end;
   overscroll-behavior: contain;
 }
-@media (max-width: 360px) {
+@media (max-width: 767px) {
   .workbench-aside-tabs :deep(.mar-tab-strip-tab:only-child) {
-    padding-inline: 6px;
+    padding-inline: 4px;
   }
 }
 .workbench-aside-back {

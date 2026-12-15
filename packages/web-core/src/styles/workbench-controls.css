@@ -1,5 +1,5 @@
 :root {
-  --mar-workbench-control-size: 30px;
+  --mar-workbench-control-size: max(30px, var(--mar-compact-control-size));
   --mar-workbench-control-radius: 8px;
 }
 

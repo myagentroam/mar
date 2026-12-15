@@ -1272,6 +1272,7 @@ test('Long Diff and text previews scroll above the toolbar without moving the he
     }));
     expect(overflow).toEqual({ x: 0, y: 0 });
     if (mode === 'text=fallback') {
+      await expect(scroller).toHaveCSS('font-size', '13px');
       const notice = page.locator('.mar-file-preview-content > .mar-empty');
       await expect(notice).toBeInViewport();
       const toolbar = (await page.locator('.workspace-file-mobile-actions').boundingBox())!;
@@ -1305,6 +1306,7 @@ test('The end of a long code file can scroll above the mobile toolbar', async ({
   const overlay = (await toolbar.boundingBox())!;
   expect(line.y + line.height).toBeLessThanOrEqual(overlay.y);
   const input = editor.locator('.cm-content');
+  await expect(input).toHaveCSS('font-size', '13px');
   await input.press('ControlOrMeta+Home');
   await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
   await input.press('ControlOrMeta+End');
