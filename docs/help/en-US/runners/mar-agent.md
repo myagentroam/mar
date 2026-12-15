@@ -370,7 +370,7 @@ Use `state` to share data and functions between cells in a session. For example,
 
 **Stopping a cell does not undo completed edits.** After an error, cancellation or timeout, inspect `state.debug` before retrying a step that might have already changed files or called a service. In both workspaces and hosted conversations, another cell in the same session can inspect or change state while the first waits for a tool. Recheck values after `await`. After an unexpected process exit, only the last saved state is available.
 
-Assigning to the same name replaces its value, even when switching between data and functions. You can keep up to 128 entries of each type. When a type fills up or the shared size limit is reached, the least recently used entries are removed automatically. Use `Object.keys(state)` to check what remains. To remove the example entries, use `delete state.n` and `delete state.add`.
+Assigning to the same name replaces its value, even when switching between data and functions. Data and functions share a limit of 256 entries. If a write exceeds the entry count or total size limit, the least recently used entries are removed, regardless of type. Use `Object.keys(state)` to check what remains. To remove the example entries, use `delete state.n` and `delete state.add`.
 
 Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions.
 

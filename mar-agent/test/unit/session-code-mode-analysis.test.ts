@@ -169,6 +169,22 @@ describe('Code Mode session diagnostics', () => {
       }
     ]);
   });
+  it('counts a full mixed state and tracks the last function', async () => {
+    const entries = Array.from({ length: 128 }, (_, i) => [
+      { operation: 'set', key: 'PRIVATE' + i, value: i },
+      { operation: 'set', key: 'PRIVATEf' + i, kind: 'function', value: '()=>1' }
+    ]).flat();
+    const report = await analyze([
+      update(...entries),
+      update({ operation: 'delete', key: 'PRIVATEf127' })
+    ]);
+    expect(report.codeMode.state).toMatchObject({
+      peakKeys: 256,
+      finalKeys: 255,
+      functionDeleteCount: 1
+    });
+  });
+
   it('counts committed changes once using prefix, checkpoint, snapshot and in-batch victim kinds', async () => {
     const entries = Array.from({ length: 128 }, (_, i) => ({
       operation: 'set',

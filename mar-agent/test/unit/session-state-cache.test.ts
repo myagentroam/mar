@@ -249,7 +249,7 @@ describe('Session writer state cache', () => {
 
   it('coalesces read-only touches in memory across turns and checkpoints them on write or Compact', async () => {
     const { home, store, id, release, owner } = await fixture();
-    const entries = Array.from({ length: 128 }, (_, i) => ({
+    const entries = Array.from({ length: 256 }, (_, i) => ({
       operation: 'set',
       key: 'k' + i,
       value: i
@@ -272,7 +272,7 @@ describe('Session writer state cache', () => {
     expect(recent.entries).toEqual(before.entries);
     await store.commitCodeModeState(
       id,
-      [{ operation: 'set', key: 'extra', value: 128, evictedKey: 'k2' }],
+      [{ operation: 'set', key: 'extra', value: 256, evictedKey: 'k2' }],
       { ...execution, expectedSnapshot: before }
     );
     const after = await store.readCodeModeStateSnapshot(id);

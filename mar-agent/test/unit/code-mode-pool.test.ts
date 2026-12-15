@@ -235,6 +235,66 @@ it('shares one runtime across concurrent calls and keeps at most two idle worker
   }
 });
 
+it('reloads external changes after a read-only checkpoint returns a different snapshot', async () => {
+  const { run, spawn, cleanup } = await fixture();
+  const replacement = [{ key: 'n', value: 2 }];
+  const codeMode = {
+    state: [{ key: 'n', value: 1 }],
+    tools: [],
+    invoke: async () => ({ content: '' }),
+    commitState: async () => replacement
+  };
+  try {
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['1']);
+    codeMode.state = replacement;
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['2']);
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['2']);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  } finally {
+    await cleanup();
+  }
+});
+
+it('does not advance the baseline of an overlapping writer after a stale read', async () => {
+  const { run, cleanup } = await fixture();
+  const original = [{ key: 'n', value: 1 }];
+  const replacement = [{ key: 'n', value: 2 }];
+  const ready = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let writerBaseline: readonly CodeModeStateEntry[] | undefined;
+  const codeMode = {
+    state: original,
+    tools: [{ name: 'pause', description: 'fixture', inputSchema: { type: 'object' } }],
+    async invoke() {
+      ready.resolve();
+      await resume.promise;
+      return { content: '' };
+    },
+    async commitState(
+      changes: readonly CodeModeStateMutation[],
+      _touches?: readonly string[],
+      expected?: readonly CodeModeStateEntry[]
+    ) {
+      if (changes.length) {
+        writerBaseline = expected;
+        throw new Error('state conflict');
+      }
+      return replacement;
+    }
+  };
+  try {
+    const writer = run('await tools.pause({}); state.n=3;', { codeMode });
+    await Promise.race([ready.promise, writer]);
+    expect(await run('observe.text(state.n)', { codeMode })).toEqual(['1']);
+    resume.resolve();
+    await expect(writer).rejects.toThrow();
+    expect(writerBaseline).toEqual(original);
+  } finally {
+    resume.resolve();
+    await cleanup();
+  }
+});
+
 it('discards a worker if the host cannot commit its state', async () => {
   const { run, child, spawn, cleanup } = await fixture();
   try {

@@ -20,7 +20,7 @@ export type CodeModeStateMutation =
   | { readonly operation: 'delete'; readonly key: string };
 
 export const CODE_STATE_LIMITS = Object.freeze({
-  codeStateMaxEntries: 128,
+  codeStateMaxEntries: 256,
   codeStateMaxMutations: 128,
   codeStateMaxKeyBytes: 256,
   codeStateMaxValueBytes: 65_536,
@@ -32,7 +32,7 @@ type StateRecord = { readonly type: string; readonly payload: unknown };
 
 export function parseCodeModeStateMutations(value: unknown): CodeModeStateMutation[] {
   // Long cells emit a bounded delta: remove old slots, then write final values.
-  const capacity = 2 * limits.codeStateMaxEntries;
+  const capacity = limits.codeStateMaxEntries;
   if (!Array.isArray(value) || value.length > 2 * capacity) throw invalidState();
   if (value.length > limits.codeStateMaxMutations) {
     const removed = new Set<string>();
@@ -93,7 +93,7 @@ export function parseCodeModeTouches(value: unknown): string[] {
   if (value === undefined) return [];
   if (
     !Array.isArray(value) ||
-    value.length > 2 * limits.codeStateMaxEntries ||
+    value.length > limits.codeStateMaxEntries ||
     !value.every(validKey) ||
     new Set(value).size !== value.length
   )
@@ -151,7 +151,7 @@ export function restoreCodeModeState(
       const mutations = parseCodeModeStateMutations(record.payload.mutations);
       const entries =
         record.payload.snapshot === undefined
-          ? applyCodeModeStateMutations(state.entries, mutations)
+          ? applyMutations(state.entries, mutations, true)
           : restoreCodeModeSnapshot(record.payload.snapshot);
       state = orderedSnapshot(entries, record.payload.recency);
     } catch (error) {
@@ -170,10 +170,17 @@ export function applyCodeModeStateMutations(
   entries: readonly CodeModeStateEntry[],
   mutations: readonly CodeModeStateMutation[]
 ): CodeModeStateEntry[] {
+  return applyMutations(entries, mutations, false);
+}
+
+function applyMutations(
+  entries: readonly CodeModeStateEntry[],
+  mutations: readonly CodeModeStateMutation[],
+  replay: boolean
+): CodeModeStateEntry[] {
   // Bound every intermediate state, not just the final batch. Charge each entry
   // and its separator without re-serializing the whole snapshot for every set.
   const state = new Map<string, { entry: CodeModeStateEntry; size: number }>();
-  let functions = 0;
   let bytes = 2; // []
   const put = ({ key, value, kind }: CodeModeStateEntry) => {
     const entry = cloneEntry(key, value, kind);
@@ -183,15 +190,13 @@ export function applyCodeModeStateMutations(
     if (!previous && state.size) bytes++;
     if (bytes > limits.codeStateMaxTotalBytes)
       throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state is too large.');
-    functions += Number(kind === 'function') - Number(previous?.entry.kind === 'function');
     state.set(key, { entry, size });
-    if (Math.max(functions, state.size - functions) > limits.codeStateMaxEntries)
+    if (state.size > limits.codeStateMaxEntries)
       throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Code Mode state has too many entries.');
   };
   const remove = (key: string) => {
     const previous = state.get(key);
     if (!previous) return false;
-    if (previous.entry.kind === 'function') functions--;
     state.delete(key);
     bytes -= previous.size + (state.size ? 1 : 0);
     return true;
@@ -202,8 +207,10 @@ export function applyCodeModeStateMutations(
     else {
       // Replay the exact victim observed in the cell, never choose one during recovery.
       if (mutation.evictedKey !== undefined) {
+        // Older journals recorded a victim at the former 128-key limit.
+        const legacy = replay && state.size === 128;
         if (
-          state.size !== limits.codeStateMaxEntries ||
+          (!legacy && state.size !== limits.codeStateMaxEntries) ||
           state.has(mutation.key) ||
           !remove(mutation.evictedKey)
         )
