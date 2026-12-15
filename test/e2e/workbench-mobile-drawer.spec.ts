@@ -111,27 +111,27 @@ test('Mobile brand menu dismisses over the resource drawer and omits unavailable
   await work.click();
   await expect(drawer).toBeVisible();
   const historyLength = await page.evaluate(() => history.length);
-  const hitArea = await brand.boundingBox();
-  await brand.hover();
+  const hitArea = (await brand.boundingBox())!;
+  const workArea = (await work.boundingBox())!;
+  expect(hitArea.width).toBe(36);
+  expect(hitArea.height).toBe(workArea.height);
+  expect(hitArea.y).toBeCloseTo(workArea.y, 0);
+  await expect(brand).toHaveCSS(
+    'border-radius',
+    await work.evaluate((el) => getComputedStyle(el).borderRadius)
+  );
   await expect(brand).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const highlight = await brand.evaluate((button) => {
-    const style = getComputedStyle(button, '::before');
-    return { background: style.backgroundColor, height: parseFloat(style.height) };
-  });
-  expect(highlight.background).not.toBe('rgba(0, 0, 0, 0)');
-  expect(highlight.height).toBeGreaterThan(0);
-  expect(highlight.height).toBeLessThan(hitArea!.height);
+  await brand.hover({ position: { x: 4, y: 4 } });
+  const highlight = await brand.evaluate((button) => getComputedStyle(button).backgroundColor);
+  expect(highlight).not.toBe('rgba(0, 0, 0, 0)');
   expect(await brand.boundingBox()).toEqual(hitArea);
-  // The transparent gutter still belongs to the button, not just the painted mark.
   await brand.click({ position: { x: 2, y: 2 } });
   await page.mouse.move(0, 0);
   await expect(menu.getByRole('menuitem')).toHaveText(['version v0.10.1', 'Web performance']);
   await expect(
     menu.getByRole('menuitem', { name: 'version v0.10.1, reload current page' })
   ).toBeVisible();
-  await expect
-    .poll(() => brand.evaluate((button) => getComputedStyle(button, '::before').backgroundColor))
-    .toBe(highlight.background);
+  await expect(brand).toHaveCSS('background-color', highlight);
   await expect(menu).toBeInViewport();
   expect(await page.evaluate(() => history.length)).toBe(historyLength);
   await page.keyboard.press('Escape');

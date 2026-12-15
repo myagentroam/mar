@@ -625,27 +625,6 @@ function runBlankMenuCommand(command: string): void {
   border-radius: 5px;
 }
 
-.brand-menu-trigger {
-  --mar-action-hover-bg: transparent;
-  position: relative;
-  display: block;
-  padding: 0;
-}
-
-.brand-menu-trigger:is(:hover, :active, :focus-visible, [aria-expanded='true'])::before {
-  /* Match the artwork inside the square PNG without changing the button or menu anchor. */
-  position: absolute;
-  inset: 20% 3% 26% 5%;
-  border-radius: inherit;
-  background: var(--mar-ui-action-hover-overlay);
-  content: '';
-  pointer-events: none;
-}
-
-.brand-menu-trigger img {
-  position: relative;
-}
-
 .workbench-brand img {
   display: block;
   width: var(--mar-brand-logo-size);
@@ -904,6 +883,20 @@ function runBlankMenuCommand(command: string): void {
 }
 
 @media (max-width: 767px) {
+  .workbench-brand,
+  .activity-rail {
+    --mobile-nav-button-size: 36px;
+  }
+
+  .brand-menu-trigger {
+    display: grid;
+    width: var(--mobile-nav-button-size);
+    height: var(--mobile-nav-button-size);
+    place-items: center;
+    border-radius: var(--mar-radius-selection);
+    padding: 0;
+  }
+
   .workbench-brand {
     position: static;
     width: 100%;
@@ -924,7 +917,7 @@ function runBlankMenuCommand(command: string): void {
     top: var(--mar-shell-top, 0px);
     right: 8px;
     bottom: auto;
-    left: calc(12px + var(--mar-brand-logo-size) + 8px);
+    left: calc(12px + var(--mobile-nav-button-size) + 8px);
     width: auto;
     height: var(--mar-mobile-header-height);
     flex-direction: row;
@@ -966,8 +959,8 @@ function runBlankMenuCommand(command: string): void {
     flex: 0 0 auto;
     min-height: 0;
     min-width: 0;
-    width: 36px;
-    height: 36px;
+    width: var(--mobile-nav-button-size);
+    height: var(--mobile-nav-button-size);
     place-items: center;
     border: 0;
     border-radius: var(--mar-radius-selection);
@@ -987,12 +980,12 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .activity-rail-notes {
-    width: 36px;
+    width: var(--mobile-nav-button-size);
   }
 
   .activity-rail-notes :deep(button.nav-menu-button) {
-    width: 36px;
-    height: 36px;
+    width: var(--mobile-nav-button-size);
+    height: var(--mobile-nav-button-size);
     min-height: 0;
     margin: 0;
     padding: 2px 6px;
