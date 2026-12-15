@@ -1,5 +1,6 @@
 export const workbenchNotesZhCN = {
   title: '便签',
+  resize: '调整便签大小，可拖动或使用方向键',
   scratchpad: '备忘',
   untitled: '未命名',
   add: '新建便签',

@@ -1,5 +1,6 @@
 export const workbenchNotesEnUS = {
   title: 'Notes',
+  resize: 'Resize notes by dragging or using the arrow keys',
   scratchpad: 'Scratchpad',
   untitled: 'Untitled',
   add: 'New note',

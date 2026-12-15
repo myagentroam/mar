@@ -411,8 +411,21 @@ async function saveCopy(): Promise<void> {
   min-width: 0;
 }
 .notes-editor:not(.notes-editor--mobile) {
-  max-height: min(65dvh, 30rem);
+  min-height: 0;
   overflow-y: auto;
+}
+.notes-editor:not(.notes-editor--mobile) .notes-sheet {
+  /* The textarea's intrinsic row count must not force a second scrollbar. */
+  flex: 1 0 0;
+  min-height: calc(6rem + 32px);
+}
+.notes-editor:not(.notes-editor--mobile) .notes-toolbar {
+  padding-inline-end: 8px;
+}
+.notes-editor:not(.notes-editor--mobile) [role='tabpanel']:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 6rem;
 }
 .notes-sheet {
   display: flex;
@@ -488,7 +501,7 @@ async function saveCopy(): Promise<void> {
 }
 .notes-text :deep(textarea) {
   min-height: 6rem;
-  height: clamp(6rem, 31dvh, 13rem);
+  height: 100%;
 }
 .notes-editor--mobile .notes-text :deep(textarea) {
   height: clamp(5rem, calc(var(--notes-viewport-height, 100dvh) * 0.37), 20rem);
