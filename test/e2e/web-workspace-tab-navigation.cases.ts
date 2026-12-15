@@ -129,7 +129,42 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             latestVisibleAt: 1,
             nextCursor: null,
             snapshotSequence: 1,
-            segments: []
+            segments: id.startsWith('outside-')
+              ? [
+                  {
+                    id: id + ':segment:0',
+                    sessionId: id,
+                    turnId: id,
+                    runId: null,
+                    index: 0,
+                    status: 'SUCCEEDED',
+                    startedAt: 1,
+                    completedAt: 1,
+                    items: Array.from({ length: 300 }, (_, i) => ({
+                      id: id + '-' + i,
+                      sessionId: id,
+                      turnId: id,
+                      runId: null,
+                      parentItemId: null,
+                      sourceSequence: null,
+                      revision: 1,
+                      kind: 'assistant_message',
+                      status: 'COMPLETED',
+                      startedAt: 1,
+                      completedAt: 1,
+                      payload: {
+                        text:
+                          (i === 299 && id === 'outside-2' ? 'Long reply.\n\n'.repeat(250) : '') +
+                          id +
+                          ' message ' +
+                          i,
+                        format: 'markdown',
+                        model: null
+                      }
+                    }))
+                  }
+                ]
+              : []
           }
         });
       });
@@ -257,6 +292,17 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       const listsBeforeSwitching = notificationLists;
       await first.getByRole('tab').click();
       await expect(header).toContainText('Priority outside-1');
+      await expect(page.getByText('outside-1 message 299', { exact: true })).toBeInViewport();
+      const lateReply = page.locator('[data-entry-key="outside-1:outside-1-298"]');
+      await expect(lateReply).toBeInViewport();
+      await page.addStyleTag({
+        content: '[data-entry-key="outside-1:outside-1-298"] { height: 4000px }'
+      });
+      await page.evaluate(async () => {
+        for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+      });
+      await expect(lateReply).toBeInViewport();
+      await expect(page.getByText('outside-1 message 299', { exact: true })).toBeInViewport();
       await expect.poll(() => notifications[0]?.read).toBe(true);
       expect(reads).toEqual(['outside-1']);
       expect(notifications[1]?.read).toBe(true);
@@ -265,6 +311,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await expect(first.locator('.workspace-tab-unread')).toBeVisible();
       await first.getByRole('tab').click();
       await expect(header).toContainText('Priority outside-2');
+      await expect(page.getByText('outside-2 message 299', { exact: true })).toBeInViewport();
       await expect.poll(() => notifications[2]?.read).toBe(true);
       await first.getByRole('tab').click();
       await expect(header).toContainText('Priority session-1');
