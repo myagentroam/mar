@@ -912,7 +912,8 @@ function runBlankMenuCommand(command: string): void {
     border-top: 0;
     border-bottom: 1px solid var(--mar-border-default);
     border-right: 0;
-    padding: 0 12px;
+    box-sizing: border-box;
+    padding: var(--mar-shell-top, 0px) 12px 0;
   }
 }
 
@@ -920,12 +921,12 @@ function runBlankMenuCommand(command: string): void {
   .activity-rail {
     position: absolute;
     z-index: 12;
-    top: 0;
+    top: var(--mar-shell-top, 0px);
     right: 8px;
     bottom: auto;
     left: calc(12px + var(--mar-brand-logo-size) + 8px);
     width: auto;
-    height: var(--mar-sidebar-header-height);
+    height: var(--mar-mobile-header-height);
     flex-direction: row;
     border: 0;
     background: transparent;

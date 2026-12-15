@@ -598,7 +598,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     );
   });
 
-  it('keeps the Thought body out of a host approval for an unsolicited ask', async () => {
+  it('includes the Thought input in host approval like other tools', async () => {
     const title = 'Verified the routing rule';
     const content = 'AX:q2(E/E)>q1(O/E); q1 rejected';
     const approval = vi.fn<ToolApprovalHandler>(async () => 'APPROVED');
@@ -631,7 +631,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     expect(approval).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         source: expect.objectContaining({ toolName: 'thought' }),
-        input: {}
+        input: { title, content }
       }),
       expect.any(AbortSignal)
     );

@@ -560,7 +560,7 @@ for (const [theme, locale, width, titles] of [
       const size = await title.evaluate((element) =>
         getComputedStyle(element).getPropertyValue('--mar-font-size-title').trim()
       );
-      await expect(title).toHaveCSS('font-size', width < 768 ? '17px' : size);
+      await expect(title).toHaveCSS('font-size', width < 768 ? '14px' : size);
       await expect(title).toHaveCSS('font-weight', '600');
       const header = title.locator('..');
       const summary = header.locator('p');
@@ -721,12 +721,12 @@ for (const { theme, width } of [
       sidebar.locator('.session-search-button'),
       sidebar.locator('.workspace-more-button')
     ]) {
-      await expect(control).toHaveCSS('height', width < 768 ? '36px' : '30px');
+      await expect(control).toHaveCSS('height', width < 768 ? '32px' : '30px');
       await expect(control).toHaveCSS('border-radius', '8px');
     }
-    await expect(search.getByRole('textbox')).toHaveCSS('font-size', width < 768 ? '16px' : '13px');
-    await expect(create).toHaveCSS('font-size', width < 768 ? '14px' : '13px');
-    await expect(groups).toHaveCSS('font-size', width < 768 ? '14px' : '13px');
+    await expect(search.getByRole('textbox')).toHaveCSS('font-size', '13px');
+    await expect(create).toHaveCSS('font-size', '13px');
+    await expect(groups).toHaveCSS('font-size', '13px');
     const field = (await search.boundingBox())!;
     const action = (await create.boundingBox())!;
     expect(action.x).toBeCloseTo(field.x, 1);
@@ -735,7 +735,7 @@ for (const { theme, width } of [
     const options = groups.getByRole('radio');
     await expect(options).toHaveCount(2);
     for (const option of await options.all()) {
-      await expect(option).toHaveCSS('height', width < 768 ? '32px' : '26px');
+      await expect(option).toHaveCSS('height', width < 768 ? '28px' : '26px');
     }
     const list = sidebar.locator('.session-list');
     await expect(list.locator('strong')).toHaveText([
@@ -963,15 +963,15 @@ for (const [theme, width] of [
     const historyFilter = page.locator('.history-search-row .mar-ui-input');
     await historyFilter.screenshot({ path: testInfo.outputPath('hosted-history-filter.png') });
     const textbox = historyFilter.getByRole('textbox');
-    const font = width < 768 ? '16px' : '13px';
-    await expect(historyFilter).toHaveCSS('height', width < 768 ? '36px' : '30px');
+    const font = '13px';
+    await expect(historyFilter).toHaveCSS('height', width < 768 ? '32px' : '30px');
     await expect(page.locator('.history-refresh-button')).toHaveCSS(
       'height',
-      width < 768 ? '36px' : '30px'
+      width < 768 ? '32px' : '30px'
     );
     await expect(page.locator('.history-create-button')).toHaveCSS(
       'height',
-      width < 768 ? '36px' : '30px'
+      width < 768 ? '32px' : '30px'
     );
     await expect(textbox).toHaveCSS('font-size', font);
     expect(await textbox.evaluate((el) => getComputedStyle(el, '::placeholder').fontSize)).toBe(
@@ -1135,8 +1135,8 @@ for (const theme of ['daylight', 'dark']) {
         });
       await page.mouse.move(0, 0);
       const normal = await appearance(standard);
-      expect(normal.font).toBe(width < 768 ? '16px' : '13px');
-      expect(normal.height).toBe(width < 768 ? '36px' : '30px');
+      expect(normal.font).toBe('13px');
+      expect(normal.height).toBe(width < 768 ? '32px' : '30px');
       expect(normal.radius).toBe('8px');
       expect(normal.shadow).toBe('rgba(0, 0, 0, 0) 0px 0px 0px 1px inset');
       expect(normal.placeholderFont).toBe(normal.font);
@@ -1217,14 +1217,11 @@ for (const width of [1280, 390]) {
     await files.click();
     const selected = inspector.getByRole('treeitem', { name: /file-450\.ts/ });
     await expect(selected).toHaveAttribute('aria-selected', 'true');
-    await expect(selected.locator('.tree-name')).toHaveCSS(
-      'font-size',
-      width < 768 ? '15px' : '13px'
-    );
-    await expect(selected.locator('..')).toHaveCSS('height', width < 768 ? '34px' : '24px');
+    await expect(selected.locator('.tree-name')).toHaveCSS('font-size', '13px');
+    await expect(selected.locator('..')).toHaveCSS('height', width < 768 ? '26px' : '24px');
     await expect(inspector.getByRole('tree')).toHaveCSS(
       'height',
-      `${501 * (width < 768 ? 34 : 24)}px`
+      `${501 * (width < 768 ? 26 : 24)}px`
     );
     await expect
       .poll(() =>
@@ -2140,7 +2137,7 @@ for (const theme of ['daylight', 'dark']) {
         expect(inkClearance.top).toBeGreaterThanOrEqual(0);
         expect(inkClearance.bottom).toBeGreaterThanOrEqual(0);
       }
-      const compactSize = width < 768 ? 36 : 30;
+      const compactSize = width < 768 ? 32 : 30;
       for (const row of await titleRows.all()) {
         expect((await row.boundingBox())!.height).toBeCloseTo(compactSize, 1);
       }
@@ -2160,15 +2157,12 @@ for (const theme of ['daylight', 'dark']) {
       expect(refreshBounds.width).toBeCloseTo(compactSize, 1);
       expect(toggleBounds.width).toBeCloseTo(compactSize, 1);
       await expect(root.locator('.repository-title-row strong')).toHaveCSS('font-weight', '500');
-      await expect(root.locator('.repository-title-row strong')).toHaveCSS(
-        'font-size',
-        width >= 768 ? '14px' : '15px'
-      );
+      await expect(root.locator('.repository-title-row strong')).toHaveCSS('font-size', '14px');
       for (const tag of await inspector.locator('.repository-tags-row .mar-ui-tag').all()) {
         // MarTag's minimum block size takes precedence over the repository row's em height.
         await expect(tag).toHaveCSS('height', '20px');
         await expect(tag).toHaveCSS('font-weight', '400');
-        await expect(tag).toHaveCSS('font-size', '12px');
+        await expect(tag).toHaveCSS('font-size', width < 768 ? '11px' : '12px');
       }
       const colors = await root.evaluate((element, scheme) => {
         const probe = document.createElement('span');
@@ -2231,7 +2225,10 @@ for (const theme of ['daylight', 'dark']) {
       await expect(root.locator('.mar-ui-tag[data-type="warning"]')).toBeVisible();
       await expect(headings.nth(1).locator('.mar-ui-tag[data-type="success"]')).toBeVisible();
       await expect(headings.nth(2).locator('.mar-ui-tag[data-type="warning"]')).toBeVisible();
-      await expect(inspector.locator('.change-file-name')).toHaveCSS('font-size', '12px');
+      await expect(inspector.locator('.change-file-name')).toHaveCSS(
+        'font-size',
+        width < 768 ? '11px' : '12px'
+      );
       const changeEntry = inspector.locator('.change-entry').filter({ hasText: 'main.ts' });
       const changePath = changeEntry.locator('.change-path');
       await expect(
@@ -2438,11 +2435,11 @@ for (const theme of ['daylight', 'dark']) {
         probe.remove();
         return resolved;
       });
-      await expect(fileName).toHaveCSS('font-size', width < 768 ? '12px' : style.meta);
+      await expect(fileName).toHaveCSS('font-size', width < 768 ? '11px' : style.meta);
       await expect(fileName).toHaveCSS('font-weight', '400');
-      await expect(preview).toHaveCSS('font-size', width < 768 ? '12px' : style.meta);
-      await expect(folder).toHaveCSS('font-size', width < 768 ? '11px' : style.nano);
-      await expect(line).toHaveCSS('font-size', width < 768 ? '11px' : style.nano);
+      await expect(preview).toHaveCSS('font-size', width < 768 ? '11px' : style.meta);
+      await expect(folder).toHaveCSS('font-size', width < 768 ? '10px' : style.nano);
+      await expect(line).toHaveCSS('font-size', width < 768 ? '10px' : style.nano);
       expect((await preview.boundingBox())!.x).toBeCloseTo((await fileName.boundingBox())!.x);
       const longResult = inspector.getByRole('button', { name: longPath, exact: true });
       const longResultFolder = longResult.getByText(directory, { exact: true });
@@ -2476,7 +2473,7 @@ for (const theme of ['daylight', 'dark']) {
         const tabs = strip.getByRole('tab');
         await expect(tabs).toHaveCount(4);
         // Aside uses the shared compact Tab token, including its mobile size.
-        await expect(tabs.first()).toHaveCSS('font-size', viewportWidth < 768 ? '14px' : '12px');
+        await expect(tabs.first()).toHaveCSS('font-size', viewportWidth < 768 ? '13px' : '12px');
         for (const width of viewportWidth >= 768 ? [341, 275] : [366, 320]) {
           await inspector.evaluate((element, width) => {
             (element as HTMLElement).style.width = `${width}px`;
@@ -2830,7 +2827,7 @@ for (const theme of ['daylight', 'dark']) {
       for (const button of await picker.locator('.workspace-picker-toolbar-actions button').all()) {
         const bounds = (await button.boundingBox())!;
         expect(bounds.width).toBeGreaterThanOrEqual(28);
-        expect(bounds.height).toBeCloseTo(width < 768 ? 36 : 30, 2);
+        expect(bounds.height).toBeCloseTo(width < 768 ? 32 : 30, 2);
         await expect(button.locator('svg')).toHaveCount(1);
       }
       const rowColors = await picker.evaluate((element) => {

@@ -756,24 +756,24 @@ for (const mode of ['workspace'] as const) {
               .trim()
           )
         )
-        .toBe('max(16px, 1rem)');
+        .toBe('max(15px, 0.9375rem)');
       const editor = page.locator('textarea.composer-input');
       const placeholderSize = () =>
         editor.evaluate((element) => getComputedStyle(element, '::placeholder').fontSize);
       await setDraft(editor, '', 0);
-      await expect(editor).toHaveCSS('font-size', '16px');
-      await expect.poll(placeholderSize).toBe('16px');
+      await expect(editor).toHaveCSS('font-size', '15px');
+      await expect.poll(placeholderSize).toBe('15px');
       await editor.press('Tab');
       await editor.press('Tab');
       await expect.poll(() => requestCount(page)).toBe(1);
       await resolveRequest(page, 0, 'Next step');
       await expect(editor).toHaveAttribute('placeholder', 'Next step');
-      await expect.poll(placeholderSize).toBe('16px');
+      await expect.poll(placeholderSize).toBe('15px');
       await editor.press('Tab');
       await expect(editor).toHaveValue('Next step');
-      await expect(editor).toHaveCSS('font-size', '16px');
+      await expect(editor).toHaveCSS('font-size', '15px');
       await expect(editor).toHaveAttribute('placeholder', 'Fixture message placeholder');
-      await expect.poll(placeholderSize).toBe('16px');
+      await expect.poll(placeholderSize).toBe('15px');
     });
 
     test('Escape cancels a pending request without reaching Composer stop handling', async ({

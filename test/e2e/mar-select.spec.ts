@@ -87,8 +87,8 @@ test('the open tag menu stays anchored when the selected tags wrap', async ({ pa
   const tags = page.getByRole('combobox', { name: 'Catalog tags' });
   const select = page.locator('.mar-ui-select').filter({ has: tags });
   const field = select.locator('.mar-ui-select__field');
-  await expect(tags).toHaveCSS('font-size', '16px');
-  await expect(field.locator('.mar-ui-select__tag').first()).toHaveCSS('font-size', '14px');
+  await expect(tags).toHaveCSS('font-size', '13px');
+  await expect(field.locator('.mar-ui-select__tag').first()).toHaveCSS('font-size', '13px');
   await select.evaluate((element) => element.style.setProperty('width', '200px'));
   const list = page.getByRole('listbox', { name: 'Catalog tags' });
   await tags.click();

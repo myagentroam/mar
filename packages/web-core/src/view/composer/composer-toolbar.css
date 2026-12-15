@@ -33,7 +33,6 @@
     button.mar-composer-dropdown-trigger,
     .mar-composer-dropdown-trigger > .mar-ui-select__field
   ) {
-  --mar-ui-field-value-size: var(--mar-ui-font-size-control);
   --mar-ui-select-height: var(--mar-compact-control-size);
   gap: var(--composer-dropdown-trigger-gap);
   border-radius: var(--mar-radius-control);

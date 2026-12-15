@@ -64,7 +64,7 @@ export function createCodeToolDispatch(input: {
       const callId = call.callId ?? randomUUID();
       const identity = { toolName: call.name, callId, parentCallId: input.parentCallId };
       const thought = call.name === thoughtToolDefinition.name;
-      const fields = thought ? thoughtToolDefinition.eventInputFields : definition.eventInputFields;
+      const fields = definition.eventInputFields;
       await input.emit({
         type: 'tool.started',
         ...identity,
@@ -129,7 +129,7 @@ export function createCodeToolDispatch(input: {
           truncated: result.truncated === true || bounded.truncated,
           ...(result.artifacts ? { artifacts: result.artifacts } : {})
         });
-        // A nested wait must not expose the retained cell's private call ledger.
+        // The outer cell consumes retained calls for once-only Thought delivery.
         if (call.name === 'code_exec_wait')
           return {
             content: bounded.content,

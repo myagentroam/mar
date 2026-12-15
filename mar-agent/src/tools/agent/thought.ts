@@ -11,7 +11,6 @@ export const thoughtToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   codeModeExposure: 'both',
   parallelSafety: 'safe',
-  eventInputFields: [],
   description: 'Record reusable insights for subsequent reasoning.',
   inputSchema: {
     type: 'object',

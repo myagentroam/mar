@@ -458,11 +458,13 @@ describe('Web session scrolling status', () => {
     const state = createConversationScrollService();
     const element = scrollElement({ scrollHeight: 100000, scrollTop: 20, clientHeight: 500 });
     const scrollTo = vi.fn();
-    Object.assign(element, { scrollTo, querySelector: () => ({}) });
+    const dispatchEvent = vi.fn();
+    Object.assign(element, { scrollTo, dispatchEvent, querySelector: () => ({}) });
     state.setElement(element);
     state.stopFollowing();
     state.jumpToLatest();
     expect(element.scrollTop).toBe(98500);
+    expect(dispatchEvent).toHaveBeenCalledBefore(scrollTo);
     expect(scrollTo).toHaveBeenCalledWith({ top: 99500, behavior: 'smooth' });
     element.scrollTop = 99500;
     state.handleScroll(vi.fn());

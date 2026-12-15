@@ -885,7 +885,6 @@ onMounted(() => {
 
 <style scoped>
 @media (max-width: 767px), (pointer: coarse) {
-  .composer-queue-input :deep(textarea),
   .goal-objective-input :deep(textarea) {
     font-size: var(--mar-font-size-input);
   }
@@ -894,31 +893,31 @@ onMounted(() => {
 @media (max-width: 767px) {
   .composer-queue {
     --composer-work-max-height: 120px;
+    /* Reserve the same line height for the pause notice and the draft limit. */
+    --queue-paused-line: max(1.125rem, 1.5 * var(--mar-font-size-meta));
   }
 
-  .queue-item.editing .queue-item-actions {
-    grid-row: 1;
-  }
-
+  .queue-item.editing .composer-queue-input,
   .queue-item.editing .queue-item-actions button {
     min-height: 28px;
   }
 
-  /* Keep the source in the header so it never consumes a third row of editor space. */
   .queue-item.editing .queue-item-content {
-    display: contents;
+    overflow: visible;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .queue-item.editing .queue-item-content:has(> small) {
+    --queue-source-space: 1rem;
   }
 
   .queue-item.editing .queue-item-content > small {
-    grid-area: 1 / 2;
+    display: block;
+    line-height: var(--queue-source-space);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-
-  .queue-item.editing .composer-queue-input {
-    grid-column: 1 / -1;
-    grid-row: 2;
   }
 
   .goal-card ~ .composer-work-list {
@@ -926,18 +925,18 @@ onMounted(() => {
   }
 
   .composer-queue-paused {
-    line-height: 1.5;
+    line-height: var(--queue-paused-line);
   }
 
   .composer-queue-toolbar ~ .composer-work-list {
-    --queue-paused-space: calc(1.5 * var(--mar-font-size-meta) + 4px);
+    --queue-paused-space: calc(var(--queue-paused-line) + 4px);
   }
 
   .composer-queue-input :deep(textarea) {
-    /* Reserve the frame (5px), actions (28px) and any pinned content. */
+    /* The actions share the editor row; only the source and pinned content take extra height. */
     max-height: calc(
-      var(--composer-work-max-height) - 5px - 28px - var(--queue-goal-space, 0px) -
-        var(--queue-paused-space, 0px)
+      var(--composer-work-max-height) - 6px - var(--queue-source-space, 0px) -
+        var(--queue-goal-space, 0px) - var(--queue-paused-space, 0px)
     );
     padding-block: 2px;
   }
@@ -963,6 +962,11 @@ onMounted(() => {
   .goal-actions button {
     min-width: 0;
     padding: 0 3px;
+  }
+
+  .editing-goal .goal-card {
+    row-gap: 4px;
+    padding-block-start: 4px;
   }
 
   .goal-editor {

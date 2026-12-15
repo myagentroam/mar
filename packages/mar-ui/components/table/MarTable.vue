@@ -495,9 +495,6 @@ ColumnView.props = ['loading', 'empty'];
   vertical-align: middle;
 }
 @media (max-width: 767px) {
-  .mar-ui-table {
-    font-size: calc(var(--mar-ui-font-size-body) - 0.125rem);
-  }
   .mar-ui-table__viewport :deep(.mar-ui-table__cell) {
     padding-inline: 6px;
   }

@@ -275,7 +275,7 @@ for (const locale of ['en-US', 'zh-CN']) {
               'Roll back this conversation',
               'Permanently delete this user message and all later conversation history'
             ];
-      const iconSize = width < 768 ? '15px' : '14px';
+      const iconSize = '14px';
       const targetSize = width < 768 ? '36px' : '24px';
       const copiedLabel = locale === 'zh-CN' ? '消息已复制' : 'Message copied';
       for (const theme of ['daylight', 'dark']) {
@@ -286,7 +286,7 @@ for (const locale of ['en-US', 'zh-CN']) {
           const message = page.locator(`.conversation-item.${kind}`);
           const footer = message.locator('.conversation-message-actions');
           const time = footer.locator('time');
-          await expect(time).toHaveCSS('font-size', '12px');
+          await expect(time).toHaveCSS('font-size', width < 768 ? '11px' : '12px');
           const timeBox = (await time.boundingBox())!;
           const actions = footer.locator('.conversation-message-action');
           await expect(actions).toHaveCount(kind === 'user_message' ? 3 : 2);
@@ -512,12 +512,18 @@ test('Window measurement keeps the reading position when a row above grows and s
   const before = await target.evaluate((e) => e.getBoundingClientRect().top);
   const above = region.locator('[data-entry-key="previous-session:live-248"]');
   // Add a whole number of CSS pixels so integer scrollTop can exactly offset it.
-  for (const expand of [true, false]) {
-    await above.evaluate(async (row, grow) => {
-      row.style.height = grow ? row.getBoundingClientRect().height + 3000 + 'px' : '';
+  for (const change of ['grow', 'shrink', 'add-spacing', 'restore-spacing']) {
+    await above.evaluate(async (row, action) => {
+      // Prepending history can change just the former first block's leading space.
+      if (action === 'add-spacing' || action === 'restore-spacing') {
+        row.parentElement!.style.paddingBlockStart = action === 'add-spacing' ? '12px' : '';
+      } else {
+        row.style.height =
+          action === 'grow' ? row.getBoundingClientRect().height + 3000 + 'px' : '';
+      }
       // Allow the resize notification, the window update and scroll feedback to run.
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
-    }, expand);
+    }, change);
     await expect(target).toBeInViewport();
     expect(await target.evaluate((e) => e.getBoundingClientRect().top)).toBeCloseTo(before, 0);
   }
@@ -582,6 +588,164 @@ test('Live history keeps a bounded DOM as one segment grows from 500 to 5000 rep
   }
   expect(Math.max(...samples.map((s) => s.rows))).toBeLessThan(80);
   expect(Math.max(...samples.map((s) => s.nodes))).toBeLessThan(2 * samples[0]!.nodes);
+});
+
+for (const [action, trigger, target] of [
+  ['submit-message', 'submit-message', 'Submitted message'],
+  ['submit-and-append', 'submit-message', 'Submitted message'],
+  ['append-live', 'append-live', 'Live message 999'],
+  ['batch', 'append-live', 'Live message 514'],
+  ['jump', 'jump', 'Live message 499']
+] as const) {
+  test(`Virtual timeline paints the tail without an empty frame on ${action}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&${action}`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    if (trigger !== 'append-live') {
+      await wheelToTop(page);
+      await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+    }
+    if (action === 'jump') await expect(page.locator('.conversation-latest')).toBeVisible();
+    const visible = await region.evaluate(
+      async (el, { action, trigger }) => {
+        const frame = () => new Promise(requestAnimationFrame);
+        await frame();
+        if (action === 'submit-and-append') {
+          document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+        }
+        const selector = trigger === 'jump' ? '.conversation-latest' : `[data-testid="${trigger}"]`;
+        document.querySelector<HTMLButtonElement>(selector)!.click();
+        const samples = [];
+        for (let i = 0; i < 4; i++) {
+          await new Promise<void>((resolve) => queueMicrotask(resolve));
+          const bounds = el.getBoundingClientRect();
+          samples.push(
+            [...el.querySelectorAll('[data-entry-key]')].some((row) => {
+              const rect = row.getBoundingClientRect();
+              return (
+                rect.top < bounds.bottom &&
+                rect.bottom > bounds.top &&
+                Number(getComputedStyle(row).opacity) > 0
+              );
+            })
+          );
+          await frame();
+        }
+        return samples;
+      },
+      { action, trigger }
+    );
+    expect(visible).toEqual([true, true, true, true]);
+    await expect(region.getByText(target, { exact: true })).toBeInViewport();
+    if (action === 'submit-and-append')
+      await expect(region.getByText('Live message 999', { exact: true })).toBeInViewport();
+  });
+}
+
+test('Upward intent and live growth in one flush keep the reading window mounted', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const last = region.getByText('Live message 499', { exact: true });
+  await expect(last).toBeInViewport();
+  const before = await region.evaluate((el) => el.scrollHeight);
+  const visible = await region.evaluate(async (el) => {
+    await new Promise(requestAnimationFrame);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -24, bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    return !!el.querySelector('[data-entry-key$=":live-499"]');
+  });
+  expect(visible).toBe(true);
+  await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(before + 500);
+  await expect(page.getByTestId('following')).toHaveText('false');
+  await expect(last).toBeInViewport();
+});
+
+test('A distant virtual jump catches up when a large batch arrives mid-flight', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await wheelToTop(page);
+  await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+  await expect(page.locator('.conversation-latest')).toBeVisible();
+  const midFlight = await region.evaluate(async (el) => {
+    document.querySelector<HTMLButtonElement>('.conversation-latest')!.click();
+    const start = el.scrollTop;
+    for (let i = 0; i < 30; i++) {
+      await new Promise(requestAnimationFrame);
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) return false;
+      if (el.scrollTop > start) {
+        document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+        return true;
+      }
+    }
+    return false;
+  });
+  expect(midFlight).toBe(true);
+  await expect(region.getByText('Live message 999', { exact: true })).toBeInViewport();
+  await expect(page.getByTestId('following')).toHaveText('true');
+});
+
+test('Switching from an empty cached pane does not fade in existing messages', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  const restored = await page.getByTestId('switch-cached').evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    return [...document.querySelectorAll('[data-entry-key^="cached:"]')].map(
+      (row) => Number(getComputedStyle(row).opacity) === 1 && row.getAnimations().length === 0
+    );
+  });
+  expect(restored).toEqual(Array(8).fill(true));
+});
+
+test('Direct long cached switches keep the destination tail visible during progressive mounting', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await wheelToTop(page);
+  await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+  for (const session of ['cached', 'previous-session', 'cached']) {
+    const frames = await region.evaluate(async (el, session) => {
+      document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      const visible = [];
+      for (let i = 0; i < 4; i++) {
+        await new Promise(requestAnimationFrame);
+        const row = el.querySelector(`[data-entry-key="${session}:live-499"]`);
+        const rect = row?.getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        visible.push(
+          !!rect &&
+            rect.top < bounds.bottom &&
+            rect.bottom > bounds.top &&
+            !row?.getAnimations().length
+        );
+      }
+      return visible;
+    }, session);
+    expect(frames).toEqual([true, true, true, true]);
+  }
 });
 
 test('Upward wheel interrupts ongoing growth of a measured virtual row', async ({ page }) => {
@@ -1840,17 +2004,14 @@ for (const theme of ['daylight', 'dark']) {
       const duration = process.locator('.process-duration');
       await expect(duration).toHaveCSS('font-size', bodyStyle.fontSize);
       await expect(duration).toHaveCSS('color', secondaryColor);
-      const { gap, recordGap } = await process.evaluate((element) => ({
-        gap:
+      const gap = await preview.evaluate(
+        (element) =>
           element.getBoundingClientRect().top -
-          element.previousElementSibling!.getBoundingClientRect().bottom,
-        recordGap: parseFloat(getComputedStyle(element.closest('.conversation-timeline')!).rowGap)
-      }));
-      expect(gap).toBeCloseTo(2 * recordGap, 1);
-      const processGap = await process
-        .locator('.process-content')
-        .evaluate((element) => parseFloat(getComputedStyle(element).rowGap));
-      expect(recordGap).toBeGreaterThan(processGap);
+          element.closest('.conversation-turn')!.previousElementSibling!.getBoundingClientRect()
+            .bottom
+      );
+      expect(gap).toBeCloseTo(8, 1);
+      await expect(process.locator('.process-content')).toHaveCSS('row-gap', '4px');
       const previewBox = (await preview.boundingBox())!;
       const replyBox = (await reply.boundingBox())!;
       expect(previewBox.x).toBeCloseTo(replyBox.x, 1);
@@ -1902,22 +2063,53 @@ for (const theme of ['daylight', 'dark']) {
           const block = element.closest('.conversation-turn')!;
           return {
             before:
-              block.getBoundingClientRect().top -
+              element.closest('article')!.getBoundingClientRect().top -
               block.previousElementSibling!.getBoundingClientRect().bottom,
             after:
-              block.nextElementSibling!.getBoundingClientRect().top -
-              block.getBoundingClientRect().bottom
+              block
+                .nextElementSibling!.querySelector('.process-heading-row')!
+                .getBoundingClientRect().top - block.getBoundingClientRect().bottom
           };
         });
-      const expandedGaps = await replyGaps();
-      expect(expandedGaps.before).toBeCloseTo(recordGap, 1);
-      expect(expandedGaps.after).toBeCloseTo(2 * recordGap, 1);
+      // The appended reply translates briefly before settling into its reading position.
+      await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
       await expect(preview).toHaveCount(0);
-      const collapsedGaps = await replyGaps();
-      expect(collapsedGaps.before).toBeCloseTo(recordGap, 1);
-      expect(collapsedGaps.after).toBeCloseTo(2 * recordGap, 1);
+      await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
+      const spacing = await page.locator('.conversation-run-duration').evaluate((footer) => {
+        const block = footer.parentElement!;
+        const reply = block.previousElementSibling!.querySelector('article')!;
+        const question = reply.parentElement!.previousElementSibling!;
+        const bubble = question.querySelector('article')!.getBoundingClientRect();
+        const actions = reply
+          .querySelector('.conversation-message-actions')!
+          .getBoundingClientRect();
+        const body = reply.querySelector('.agent-markdown')!.getBoundingClientRect();
+        const duration = footer.getBoundingClientRect();
+        return {
+          withoutFooter:
+            bubble.top - question.previousElementSibling!.getBoundingClientRect().bottom,
+          sameTurn: reply.getBoundingClientRect().top - bubble.bottom,
+          actions: actions.top - body.bottom,
+          duration: duration.top - actions.bottom,
+          indent: duration.left - body.left,
+          next:
+            block.nextElementSibling!.querySelector('article')!.getBoundingClientRect().top -
+            duration.bottom
+        };
+      });
+      expect(spacing).toEqual({
+        withoutFooter: 12,
+        sameTurn: 8,
+        actions: 4,
+        duration: 0,
+        indent: 0,
+        next: 12
+      });
+      await page
+        .locator('.conversation-timeline')
+        .evaluate((timeline) => timeline.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.locator('.conversation-timeline').screenshot({
         path: testInfo.outputPath(`reply-spacing-${width}.png`),
         animations: 'disabled'
@@ -2702,7 +2894,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(page.locator('.composer-shell')).toHaveCSS('border-top-width', '1px');
       await expect(page.locator('.composer textarea')).toHaveCSS(
         'font-size',
-        width < 768 ? '16px' : '14px'
+        width < 768 ? '15px' : '14px'
       );
       await expect(page.locator('.composer textarea')).toHaveCSS('color', tokens.primary);
       const placeholder = await page.locator('.composer textarea').evaluate((element) => {

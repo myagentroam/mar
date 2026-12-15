@@ -2,6 +2,8 @@ import { nextTick, ref } from 'vue';
 import type { ConversationHistoryAnchor, ConversationHistoryPosition } from '../model/workbench.js';
 import { firstHistoryMatch } from './conversation-history-highlight-service.js';
 
+export const conversationJumpEvent = 'conversation-jump';
+
 const FOLLOW_RETENTION_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
 
@@ -183,6 +185,9 @@ export function createConversationScrollService() {
       current.querySelector('[data-windowed]')
     ) {
       current.scrollTop = bottom - current.clientHeight * 2;
+      // The smooth leg starts before following resumes. Mount its starting
+      // viewport now rather than waiting for the next native scroll event.
+      current.dispatchEvent(new Event(conversationJumpEvent));
     }
     lastScrollTop = current.scrollTop;
     latestScrollTarget = bottom;

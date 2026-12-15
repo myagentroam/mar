@@ -183,6 +183,7 @@ const emit = defineEmits<{
 const timelineElement = ref<HTMLElement>();
 let focusedRecord: HTMLElement | undefined;
 let previousEntrySignature = '';
+let previousMotionSession = props.turns[0]?.sessionId;
 let previousMotionVersion = props.initialRenderVersion;
 let previousMotionReady = (props.synchronized ?? props.nodeReady) && !props.initializing;
 let enteringAfter: Set<string> | undefined;
@@ -191,6 +192,10 @@ onBeforeUpdate(() => {
   const signature = entrySignature.value;
   enteringAfter = undefined;
   if (
+    // A cache restore can replace an empty pane in a separate Vue flush.
+    // Those rows are already history, not newly arriving messages.
+    previousMotionSession !== undefined &&
+    previousMotionSession === props.turns[0]?.sessionId &&
     signature !== previousEntrySignature &&
     !props.initializing &&
     !progressiveRenderPending &&
@@ -206,6 +211,7 @@ onBeforeUpdate(() => {
       )
     );
   }
+  previousMotionSession = props.turns[0]?.sessionId;
   previousEntrySignature = signature;
   previousMotionVersion = props.initialRenderVersion;
   previousMotionReady = synchronized.value && !props.initializing && !progressiveRenderPending;
@@ -230,13 +236,11 @@ onUpdated(() => {
     // Only animate appended identities, never prepended history or moved groups.
     if (lastExisting >= 0 || enteringAfter.size === 0) {
       for (const element of entries.slice(lastExisting + 1)) {
-        element.animate(
-          [
-            { opacity: 0, transform: 'translateY(3px)' },
-            { opacity: 1, transform: 'none' }
-          ],
-          { duration: 160, easing: 'ease-out' }
-        );
+        // A batch can fill the viewport. Keep the text readable from frame one.
+        element.animate([{ transform: 'translateY(3px)' }, { transform: 'none' }], {
+          duration: 160,
+          easing: 'ease-out'
+        });
       }
     }
   }
@@ -614,6 +618,23 @@ const processBlocks = computed(() => {
       : conversationWorkProcessVisibleBlocks(renderedTurns.value, processMetadata.value, footers);
   return conversationFileChangeResultBlocks(props.turns, blocks, props.runs);
 });
+// Use the full projection: pinned rows can be adjacent in the DOM but far apart in history.
+const turnStarts = computed(() => {
+  const starts = new Set<string>();
+  let previous: ConversationTurn | undefined;
+  for (const block of processBlocks.value) {
+    const turn = block.entries[0]?.turn;
+    if (
+      turn &&
+      (!previous ||
+        turn.sessionId !== previous.sessionId ||
+        (turn.turnId ?? turn.id) !== (previous.turnId ?? previous.id))
+    )
+      starts.add(block.id);
+    previous = block.entries.at(-1)?.turn;
+  }
+  return starts;
+});
 const synchronized = computed(() => props.synchronized ?? (props.nodeReady && !props.initializing));
 // Live observations have one presentation target, never every historical segment of a Run.
 const performanceBlockId = computed(
@@ -715,6 +736,10 @@ function stepDuration(item: ConversationItem): string | undefined {
         :key="block.id"
         v-bind="processBindings(block)"
         class="conversation-turn"
+        :class="{
+          'starts-turn': turnStarts.has(block.id),
+          'is-flush': block.footerTurnId || block.id === processBlocks[0]?.id
+        }"
       >
         <article
           v-for="{ turn, displayItem, style: entryStyle } in entries"
@@ -1827,8 +1852,8 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 .conversation-timeline {
-  /* Separate reading blocks without adding space between the steps of a process. */
-  --conversation-block-gap: 12px;
+  --conversation-block-gap: 8px;
+  --conversation-turn-gap: 12px;
   --conversation-record-gap: 4px;
   --conversation-item-inset: 12px;
   display: grid;
@@ -1838,7 +1863,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   max-inline-size: 900px;
   margin-inline: auto;
   min-width: 0;
-  gap: var(--conversation-block-gap);
+  gap: 0;
 }
 
 /* Keep normal rows in the timeline grid. During native thumb tracking, the
@@ -1853,7 +1878,7 @@ function stepDuration(item: ConversationItem): string | undefined {
 .conversation-timeline[data-seeking] .conversation-window {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--conversation-block-gap);
+  gap: 0;
   position: sticky;
   top: var(--window-edge);
   bottom: var(--window-edge);
@@ -1873,12 +1898,22 @@ function stepDuration(item: ConversationItem): string | undefined {
   min-width: 0;
 }
 
+/* Keep the grid gap at zero for virtual spacers. Separation belongs to
+   the measured block, never to a margin that a window offset would replace. */
 .conversation-turn:not(.is-group) {
   gap: var(--conversation-block-gap);
 }
 
-.conversation-turn:not(.is-group):has(.assistant_message:last-child) + .conversation-turn.is-group {
-  margin-block-start: var(--conversation-block-gap);
+.conversation-turn:not(.is-flush) {
+  padding-block-start: var(--conversation-block-gap);
+}
+
+.conversation-turn.starts-turn:not(.is-flush) {
+  padding-block-start: var(--conversation-turn-gap);
+}
+
+.conversation-run-duration {
+  margin: 0 var(--conversation-item-inset);
 }
 
 .conversation-item {
@@ -1904,7 +1939,7 @@ function stepDuration(item: ConversationItem): string | undefined {
 .conversation-item.assistant_message {
   border: 0;
   background: transparent;
-  padding: 4px var(--conversation-item-inset);
+  padding: 0 var(--conversation-item-inset);
 }
 
 .conversation-item:where(:not(.user_message):not(.assistant_message)) {
@@ -2412,7 +2447,7 @@ details.conversation-record-group[open] > details:last-child {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  margin-top: 4px;
+  margin-top: var(--conversation-record-gap);
 }
 
 :deep(.conversation-message-time) {
@@ -2580,7 +2615,6 @@ details.conversation-record-group[open] > details:last-child {
 
 @media (max-width: 767px) {
   .conversation-timeline {
-    --conversation-block-gap: 8px;
     --conversation-item-inset: 8px;
   }
 

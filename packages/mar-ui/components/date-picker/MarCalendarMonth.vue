@@ -141,11 +141,6 @@ strong {
   font-size: var(--mar-ui-font-size-body);
   font-weight: 400;
 }
-@media (max-width: 767px) {
-  .mar-ui-calendar-month__days {
-    font-size: var(--mar-ui-font-size-control);
-  }
-}
 .mar-ui-calendar-month__weekday {
   color: var(--mar-ui-text-secondary);
   overflow: hidden;

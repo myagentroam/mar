@@ -1,9 +1,11 @@
+import { installIosFocusZoomGuard } from '../../src/service/ios-focus-zoom.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarSelect } from '@myagentroam/mar-ui/select';
 import { createApp, h, ref } from 'vue';
 import '../../src/styles.css';
 
+installIosFocusZoomGuard();
 createApp({
   setup() {
     const query = ref('Initial');

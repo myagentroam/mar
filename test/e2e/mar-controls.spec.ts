@@ -115,11 +115,11 @@ for (const [theme, width] of [
     await page.goto(`${fixture.url}mar-controls.html?theme=${theme}&inputs`);
     await page.evaluate(() => document.documentElement.classList.add('console-ui'));
     const input = page.getByRole('textbox', { name: 'Name', exact: true });
-    const inputSize = width < 768 ? '16px' : '12px';
+    const inputSize = width < 768 ? '13px' : '12px';
     await expect(input).toHaveCSS('font-size', inputSize);
     await expect(page.locator('.mar-ui-input').filter({ has: input })).toHaveCSS(
       'height',
-      width < 768 ? '36px' : '26px'
+      width < 768 ? '32px' : '26px'
     );
     expect(await input.evaluate((field) => getComputedStyle(field, '::placeholder').fontSize)).toBe(
       inputSize
@@ -134,7 +134,7 @@ for (const [theme, width] of [
       return size;
     });
     await expect(notes).toHaveCSS('font-size', notesSize);
-    await expect(page.getByText('0 / 80')).toHaveCSS('font-size', '12px');
+    await expect(page.getByText('0 / 80')).toHaveCSS('font-size', width < 768 ? '11px' : '12px');
   });
 
   test(`MAR controls render and keep interactive state at ${width}px in ${theme}`, async ({
@@ -165,7 +165,7 @@ for (const [theme, width] of [
     for (const item of [first, unruled.first()]) {
       await expect(item).toHaveCSS('padding-block-start', '4px');
       await expect(item).toHaveCSS('padding-block-end', '4px');
-      await expect(item.locator('dd')).toHaveCSS('font-size', width >= 768 ? '14px' : '15px');
+      await expect(item.locator('dd')).toHaveCSS('font-size', '14px');
     }
     if (width === 390) {
       expect(secondBox.x).toBeCloseTo(firstBox.x, 1);
@@ -214,7 +214,7 @@ for (const [theme, width] of [
     await expect(scope.getByRole('radio', { name: 'Current session' })).toBeChecked();
     await expect(sessionLabel).toHaveCSS('font-weight', '400');
     const requests = page.getByText('Requests', { exact: true });
-    await expect(requests).toHaveCSS('font-size', width < 768 ? '14px' : '12px');
+    await expect(requests).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
     await expect(requests).toHaveCSS('font-weight', '400');
     const restingBackground = await requests.evaluate((el) => getComputedStyle(el).backgroundColor);
     await page.getByRole('radio', { name: 'Requests' }).check();
@@ -223,8 +223,8 @@ for (const [theme, width] of [
     await expect(requests).not.toHaveCSS('background-color', restingBackground);
     const quantity = page.getByRole('spinbutton', { name: 'Quantity' });
     const expiration = page.getByRole('textbox', { name: 'Expires at' });
-    await expect(quantity).toHaveCSS('font-size', width < 768 ? '16px' : '12px');
-    await expect(expiration).toHaveCSS('font-size', width < 768 ? '16px' : '12px');
+    await expect(quantity).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
+    await expect(expiration).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
     // A bold field label must not set the weight of the editable value or placeholder.
     const emphasis = await page.addStyleTag({ content: 'section { font-weight: 600; }' });
     for (const field of [
@@ -253,8 +253,8 @@ for (const [theme, width] of [
     const period = page.getByRole('radiogroup', { name: 'Period' });
     const day = period.getByRole('radio', { name: 'Day' });
     const week = period.getByRole('radio', { name: 'Week' });
-    await expect(period).toHaveCSS('height', width < 768 ? '36px' : '26px');
-    await expect(period).toHaveCSS('font-size', width < 768 ? '14px' : '12px');
+    await expect(period).toHaveCSS('height', width < 768 ? '32px' : '26px');
+    await expect(period).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
     await expect(day).toBeChecked();
     await expect(period.locator('.mar-segmented-indicator')).toBeVisible();
     await day.press('ArrowRight');
@@ -399,7 +399,7 @@ test('Dropdown grows toward the free space when a label expands near the right e
   await page.getByRole('button', { name: 'Commands' }).click();
   const menu = page.getByRole('menu', { name: 'Commands' });
   const rename = menu.getByRole('menuitem').last();
-  await expect(rename).toHaveCSS('font-size', '14px');
+  await expect(rename).toHaveCSS('font-size', '13px');
   const initial = (await menu.boundingBox())!;
   const rowHeight = (await rename.boundingBox())!.height;
   const compact = await rename.evaluate((item) => {
@@ -559,9 +559,9 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await expect(days.nth(3)).toHaveCSS('font-size', '14px');
   const startTime = calendar.getByLabel('Start time', { exact: true });
   const confirm = calendar.getByRole('button', { name: 'Confirm', exact: true });
-  await expect(startTime).toHaveCSS('font-size', '16px');
+  await expect(startTime).toHaveCSS('font-size', '13px');
   await expect(startTime).toHaveCSS('border-top-style', 'solid');
-  await expect(confirm).toHaveCSS('font-size', '14px');
+  await expect(confirm).toHaveCSS('font-size', '13px');
   await expect(confirm).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   await expect(confirm).toBeDisabled();
   await days.nth(3).click();
@@ -584,14 +584,14 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await expect(page.getByLabel('Range value')).toBeEmpty();
   await expect(page.getByLabel('Range changes')).toHaveText('2');
   const timeInput = page.getByRole('textbox', { name: 'Time', exact: true });
-  await expect(timeInput).toHaveCSS('font-size', '16px');
+  await expect(timeInput).toHaveCSS('font-size', '13px');
   await timeInput.click();
   const timePanel = page.getByRole('dialog', { name: 'Time' });
-  await expect(timePanel.getByRole('button', { name: 'Cancel' })).toHaveCSS('font-size', '14px');
+  await expect(timePanel.getByRole('button', { name: 'Cancel' })).toHaveCSS('font-size', '13px');
   const ten = timePanel
     .getByRole('group', { name: 'Hours' })
     .getByRole('button', { name: '10', exact: true });
-  await expect(ten).toHaveCSS('font-size', '14px');
+  await expect(ten).toHaveCSS('font-size', '13px');
   await ten.click();
   await timePanel
     .getByRole('group', { name: 'Minutes' })
@@ -619,7 +619,7 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await expect(page.getByLabel('Time changes')).toHaveText('2');
   await page.getByRole('combobox', { name: 'Minutes' }).click();
   const minute = page.getByRole('option', { name: '00:15' });
-  await expect(minute).toHaveCSS('font-size', '14px');
+  await expect(minute).toHaveCSS('font-size', '13px');
   await minute.click();
   await expect(page.getByLabel('Minute value')).toHaveText('00:15');
   await page.locator('.mar-ui-time-select').getByRole('button', { name: 'Clear' }).click();
@@ -931,7 +931,7 @@ test('MAR number reports edits immediately but change only on commit', async ({ 
 
 for (const [width, theme, font, control] of [
   [1280, 'light', '12px', '26px'],
-  [390, 'dark', '14px', '36px']
+  [390, 'dark', '13px', '32px']
 ] as const) {
   test(`Remote select uses a compact status row at ${width}px`, async ({ page }, testInfo) => {
     const response = Promise.withResolvers<void>();
@@ -943,7 +943,7 @@ for (const [width, theme, font, control] of [
     try {
       await page.goto(`${fixture.url}mar-controls.html?remote-select&theme=${theme}`);
       const search = page.getByRole('combobox', { name: 'Remote options' });
-      await expect(search).toHaveCSS('font-size', width < 768 ? '16px' : font);
+      await expect(search).toHaveCSS('font-size', font);
       await search.click();
       const list = page.getByRole('listbox');
       const status = list.locator('.mar-ui-select__empty');
@@ -968,10 +968,12 @@ for (const [width, theme, font, control] of [
     await page.setViewportSize({ width, height: 850 });
     await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
     const owner = page.getByRole('combobox', { name: 'Owner' });
-    await expect(owner).toHaveCSS('font-size', width < 768 ? '16px' : font);
+    await expect(owner).toHaveCSS('font-size', font);
     const field = page.locator('.mar-ui-form-item__content').filter({ has: owner });
     const controlWidth = (await field.locator('.mar-ui-cascader__field').boundingBox())!.width;
     expect(controlWidth).toBeCloseTo((await field.boundingBox())!.width, 0);
+    await owner.scrollIntoViewIfNeeded();
+    await expect(owner).toBeInViewport();
     await owner.fill('Unmatched organization');
     const popup = page.getByRole('dialog', { name: 'Select' });
     const empty = popup.getByText('No data', { exact: true });

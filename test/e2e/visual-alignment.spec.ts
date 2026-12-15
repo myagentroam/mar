@@ -2043,7 +2043,7 @@ for (const mobile of [false, true]) {
           .getPropertyValue('--mar-font-size-detail')
           .trim()
       }));
-      expect(font.actual).toBe(mobile ? '14px' : font.expected);
+      expect(font.actual).toBe(mobile ? '12px' : font.expected);
       const messageBox = (await message.boundingBox())!;
       const time = item.locator('time');
       const timeBox = (await time.boundingBox())!;

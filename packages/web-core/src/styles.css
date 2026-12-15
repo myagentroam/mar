@@ -363,4 +363,13 @@ pre {
     overflow: hidden;
     overscroll-behavior: none;
   }
+
+  /* Hidden overflow still permits focus-driven scrolling. Only the active
+     workbench owns these frames; the login gate scrolls independently. */
+  html.console-ui > body:has(> #app > .console-shell:not(.console-shell--gate)),
+  html.console-ui #app:has(> .console-shell:not(.console-shell--gate)) {
+    min-height: 0;
+    height: 100dvh;
+    overflow: clip;
+  }
 }

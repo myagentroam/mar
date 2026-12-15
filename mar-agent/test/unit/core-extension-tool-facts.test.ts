@@ -30,13 +30,29 @@ function record(context: SessionExtensionContext, records: Recorded[]) {
 }
 
 describe('Core tool invocation facts', () => {
+  it('publishes the submitted code at startup even when Thought is available', async () => {
+    const code = 'observe.text([1,2,3]);';
+    const { session } = await fixture(
+      [],
+      (_request, index) => (index ? answer() : call('code_exec', { code })),
+      true
+    );
+    const execution = session.run({ prompt: 'show the list' });
+    const events = [];
+    for await (const event of execution) events.push(event);
+    expect((await execution.result()).status).toBe('completed');
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'tool.started', toolName: 'code_exec', input: { code } })
+    );
+  });
+
   it('records successful cell thoughts once even when another call fails', async () => {
     const { session } = await fixture(
       [],
       (_request, index) =>
         !index
           ? call('code_exec', {
-              code: `await tools.thought({title:'Verified',content:'private note'});await tools.thought({title:'',content:'invalid'});`
+              code: `await tools.thought({title:'Verified',content:'reuse note'});await tools.thought({title:'',content:'invalid'});`
             })
           : answer(),
       true
@@ -47,7 +63,14 @@ describe('Core tool invocation facts', () => {
     expect((await execution.result()).status).toBe('completed');
     const starts = events.filter((e) => e.type === 'tool.started' && e.toolName === 'thought');
     expect(starts).toHaveLength(2);
-    expect(JSON.stringify(events)).not.toContain('private note');
+    expect(starts[0]).toMatchObject({ input: { title: 'Verified', content: 'reuse note' } });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.started',
+        toolName: 'code_exec',
+        input: { code: expect.stringContaining('reuse note') }
+      })
+    );
     expect(events.filter((e) => e.type === 'thought.recorded')).toEqual([
       expect.objectContaining({ title: 'Verified', callId: starts[0]!.callId })
     ]);
@@ -63,7 +86,7 @@ describe('Core tool invocation facts', () => {
           : cellId
             ? call('code_exec_wait', { cellId })
             : call('code_exec', {
-                code: "await tools.thought({title:'Once',content:'private note'})"
+                code: "await tools.thought({title:'Once',content:'reuse note'})"
               }),
       true
     );
@@ -81,10 +104,18 @@ describe('Core tool invocation facts', () => {
       true
     );
     expect(events.filter((e) => e.type === 'thought.recorded')).toHaveLength(1);
-    expect(JSON.stringify(events)).not.toContain('private note');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.completed',
+        toolName: 'code_exec_wait',
+        data: expect.objectContaining({
+          executionSource: expect.objectContaining({ text: expect.stringContaining('reuse note') })
+        })
+      })
+    );
   });
 
-  it('delivers a background Thought through a nested wait without exposing its ledger', async () => {
+  it('returns background source through a nested wait and delivers a Thought only once', async () => {
     let cellId = '';
     const { session } = await fixture(
       [],
@@ -93,8 +124,8 @@ describe('Core tool invocation facts', () => {
           ? answer()
           : call('code_exec', {
               code: cellId
-                ? `const r=await tools.code_exec_wait({cellId:'${cellId}'});if(r.calls||JSON.stringify(r).includes('private'+' note'))throw Error('leak');`
-                : `// @options: {"yieldMs":0}\nawait cell.sleep(50);await tools.thought({title:'Later',content:'private note'});`
+                ? `const r=await tools.code_exec_wait({cellId:'${cellId}'});if(r.calls||!r.data.executionSource.text.includes('reuse note'))throw Error('unexpected wait result');`
+                : `// @options: {"yieldMs":0}\nawait cell.sleep(50);await tools.thought({title:'Later',content:'reuse note'});`
             }),
       true
     );
@@ -112,7 +143,16 @@ describe('Core tool invocation facts', () => {
     expect(events.filter((e) => e.type === 'thought.recorded')).toEqual([
       expect.objectContaining({ title: 'Later' })
     ]);
-    expect(JSON.stringify(events)).not.toContain('private note');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.completed',
+        toolName: 'code_exec',
+        data: expect.objectContaining({
+          status: 'running',
+          executionSource: expect.objectContaining({ text: expect.stringContaining('reuse note') })
+        })
+      })
+    );
   });
 
   it('keeps each full leaf outcome separate from a wrapper and the final result', async () => {

@@ -1589,9 +1589,18 @@ function genericToolItem(
 ): MarAgentNormalizedItem {
   if (toolName === 'code_exec') {
     const code = typeof input === 'string' ? input : record(input)?.code;
-    const source =
-      typeof code === 'string' ? code : compactRunnerValue(input, 10_000).text || toolName;
     const resultData = record(output);
+    // Older starts may contain only {}. Use only this call's SDK-provided code.
+    const fallback =
+      typeof code === 'string' ? undefined : executionSource(resultData?.executionSource).source;
+    const source =
+      typeof code === 'string'
+        ? code
+        : fallback?.kind === 'CODE'
+          ? fallback.text
+          : compactRunnerValue(input, 10_000).text || toolName;
+    const codeTruncated =
+      inputTruncated || source.length > 10_000 || (fallback?.kind === 'CODE' && fallback.truncated);
     const codeOutput = codeObservationOutput(resultData, null);
     const resultError = codeExecutionError(resultData);
     const preview =
@@ -1605,16 +1614,16 @@ function genericToolItem(
         cwd: null,
         outputPreview: '',
         exitCode: null,
-        truncated: truncated || source.length > 10_000 || preview.length > 10_000
+        truncated: truncated || codeTruncated || preview.length > 10_000
       },
       status,
       'Code execution',
       {
         kind: 'CODE',
-        ...(source.length > 10_000 || inputTruncated || outputTruncation !== undefined
+        ...(codeTruncated || outputTruncation !== undefined
           ? {
               truncation: {
-                ...(source.length > 10_000 || inputTruncated ? { input: true } : {}),
+                ...(codeTruncated ? { input: true } : {}),
                 ...(outputTruncation === undefined ? {} : { output: outputTruncation })
               }
             }

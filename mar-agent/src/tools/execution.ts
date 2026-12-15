@@ -36,7 +36,7 @@ import {
   type createSessionToolScheduler
 } from './scheduler.js';
 import type { ToolCall } from './contracts.js';
-import { readThoughtInput, thoughtToolDefinition } from './agent/thought.js';
+import { readThoughtInput } from './agent/thought.js';
 
 /** One immutable model round's catalog; execution resources remain owned by the SDK/Host. */
 export interface RoundToolScope {
@@ -150,10 +150,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
     signal: AbortSignal = scope.context.signal,
     admitEarlyHandler?: NonNullable<ToolRuntimeContext['admitEarlyHandler']>
   ): Promise<ExecutedToolCall> => {
-    const inputFields =
-      call.name === THOUGHT_TOOL_NAME
-        ? thoughtToolDefinition.eventInputFields
-        : scope.tools.find((tool) => tool.name === call.name)?.eventInputFields;
+    const inputFields = scope.tools.find((tool) => tool.name === call.name)?.eventInputFields;
     const publicInput =
       inputFields === undefined
         ? call.arguments

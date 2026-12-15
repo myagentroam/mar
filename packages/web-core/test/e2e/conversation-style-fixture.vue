@@ -945,6 +945,48 @@ function finishPreview() {
       ...nextStep
     ]
   }));
+  if (replySpacingFixture) {
+    const startedAt = Date.now() - 2000;
+    turns.value.push(
+      {
+        id: 'finished',
+        sessionId: 'session',
+        runId: null,
+        status: 'SUCCEEDED',
+        completedAt: startedAt + 1000,
+        items: [
+          {
+            id: 'ask',
+            kind: 'user_message',
+            status: 'COMPLETED',
+            startedAt,
+            payload: { text: 'Check again.' }
+          },
+          {
+            id: 'answer',
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            startedAt,
+            payload: { text: 'Checked again.' }
+          }
+        ]
+      },
+      {
+        id: 'next',
+        sessionId: 'session',
+        runId: null,
+        status: 'RUNNING',
+        items: [
+          {
+            id: 'next-ask',
+            kind: 'user_message',
+            status: 'COMPLETED',
+            payload: { text: 'Continue.' }
+          }
+        ]
+      }
+    );
+  }
 }
 
 function announceFixtureUpdate() {

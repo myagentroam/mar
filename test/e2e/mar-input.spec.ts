@@ -12,20 +12,112 @@ test.afterAll(async () => {
 test.describe('Touch input typography', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test('Single and multiline fields share the focus-safe input size', async ({ page }) => {
-    await page.goto(`${fixture.url}mar-input.html`);
-    const action = page.getByRole('button', { name: 'Search', exact: true });
-    await expect(action).toHaveCSS('font-size', '14px');
-    for (const name of ['Query', 'Notes', 'Search terms']) {
-      const field = page.getByRole('textbox', { name });
-      await expect(field).toHaveCSS('font-size', '16px');
+  for (const standalone of [false, true]) {
+    test(`iOS sets the focus zoom policy before editing and preserves gesture events (standalone=${standalone})`, async ({
+      page
+    }) => {
+      await page.addInitScript((installed) => {
+        Object.defineProperty(navigator, 'standalone', { value: installed });
+        Object.defineProperty(navigator, 'userAgent', {
+          value: installed
+            ? 'iPhone AppleWebKit Mobile'
+            : 'iPhone AppleWebKit Version/18.0 Mobile Safari/604.1'
+        });
+      }, standalone);
+      await page.goto(`${fixture.url}mar-input.html`);
+      const viewport = page.locator('meta[name=viewport]');
+      const initial = 'width=device-width, initial-scale=1';
+      const guarded = `${initial}, maximum-scale=1`;
+      const field = page.getByRole('textbox', { name: 'Query' });
+      const resting = standalone ? initial : guarded;
+      await expect(viewport).toHaveAttribute('content', resting);
       await field.tap();
       await expect(field).toBeFocused();
-      await expect(field).toHaveCSS('font-size', '16px');
+      await expect(field).toHaveCSS('font-size', '13px');
+      await expect(viewport).toHaveAttribute('content', guarded);
+      if (standalone) await expect(viewport).toHaveAttribute('content', initial);
+      await expect(field).toBeFocused();
+      await field.blur();
+      await field.focus();
+      await expect(viewport).toHaveAttribute('content', guarded);
+      await field.blur();
+      await expect(viewport).toHaveAttribute('content', resting);
+      await field.focus();
+      await expect(viewport).toHaveAttribute('content', guarded);
+      const gesture = await page.evaluate(() => {
+        const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!;
+        function touches(type: string, count: number) {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperty(event, 'touches', { value: Array.from({ length: count }) });
+          if (!document.dispatchEvent(event)) throw new Error('Pinch was cancelled');
+        }
+        touches('touchstart', 2);
+        const atStart = viewport.content;
+        // A focus transfer before the first scale change must not re-arm the limit.
+        document.querySelector('textarea')!.focus();
+        const afterFocus = viewport.content;
+        touches('touchend', 1);
+        document.querySelector<HTMLInputElement>('#query')!.focus();
+        const oneRemaining = viewport.content;
+        touches('touchcancel', 0);
+        return { atStart, afterFocus, oneRemaining };
+      });
+      expect(gesture).toEqual({ atStart: resting, afterFocus: resting, oneRemaining: resting });
+      await field.blur();
+      await field.focus();
+      await expect(viewport).toHaveAttribute('content', guarded);
+      await field.blur();
+      await page.evaluate(() =>
+        Object.defineProperty(window.visualViewport!, 'scale', { value: 1.5 })
+      );
+      await field.focus();
+      await expect(viewport).toHaveAttribute('content', resting);
+    });
+  }
+
+  test('Safari leaves an explicit viewport limit unchanged', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: false });
+      Object.defineProperty(navigator, 'userAgent', {
+        value: 'iPhone AppleWebKit Version/18.0 Mobile Safari/604.1'
+      });
+    });
+    await page.route('**/mar-input.html', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: (await response.text()).replace('initial-scale=1', 'initial-scale=1, maximum-scale=4')
+      });
+    });
+    await page.goto(`${fixture.url}mar-input.html`);
+    await page.getByRole('textbox', { name: 'Query' }).tap();
+    await expect(page.locator('meta[name=viewport]')).toHaveAttribute(
+      'content',
+      'width=device-width, initial-scale=1, maximum-scale=4'
+    );
+  });
+
+  test('Single and multiline fields retain their respective sizes across focus', async ({
+    page
+  }) => {
+    await page.goto(`${fixture.url}mar-input.html`);
+    const action = page.getByRole('button', { name: 'Search', exact: true });
+    await expect(action).toHaveCSS('font-size', '13px');
+    for (const name of ['Query', 'Notes', 'Search terms']) {
+      const field = page.getByRole('textbox', { name });
+      const size = name === 'Notes' ? '15px' : '13px';
+      await expect(field).toHaveCSS('font-size', size);
+      await field.tap();
+      await expect(field).toBeFocused();
+      await expect(page.locator('meta[name=viewport]')).toHaveAttribute(
+        'content',
+        'width=device-width, initial-scale=1'
+      );
+      await expect(field).toHaveCSS('font-size', size);
     }
     await page.setViewportSize({ width: 915, height: 412 });
     await expect(action).toHaveCSS('font-size', '12px');
-    await expect(page.getByRole('textbox', { name: 'Query' })).toHaveCSS('font-size', '17.6px');
+    await expect(page.getByRole('textbox', { name: 'Query' })).toHaveCSS('font-size', '12px');
     await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveCSS('font-size', '17.6px');
   });
 });

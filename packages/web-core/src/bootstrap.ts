@@ -1,3 +1,4 @@
+import { installIosFocusZoomGuard } from './service/ios-focus-zoom.js';
 import { createApp, type Component } from 'vue';
 import App from './App.vue';
 import { tooltipPlugin } from './directive/tooltip.js';
@@ -31,6 +32,7 @@ export function bootstrapConsole(composition: ConsoleComposition) {
   app.provide(PWA_APPLICATION_SERVICE_KEY, pwa);
   app.use(i18n);
   app.use(tooltipPlugin);
+  const releaseFocusZoom = installIosFocusZoomGuard();
   app.mount('#app');
 
   const startPwa = () => void pwa.start();
@@ -38,6 +40,7 @@ export function bootstrapConsole(composition: ConsoleComposition) {
   else window.addEventListener('load', startPwa, { once: true });
   app.onUnmount(() => {
     window.removeEventListener('load', startPwa);
+    releaseFocusZoom();
     pwa.dispose();
   });
   return app;

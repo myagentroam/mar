@@ -175,7 +175,7 @@ for (const [theme, mobile] of [
       );
       const groups = page.locator('.session-group-tabs').getByRole('radiogroup');
       const indicator = groups.locator('.mar-segmented-indicator');
-      await expect(groups).toHaveCSS('height', mobile ? '36px' : '30px');
+      await expect(groups).toHaveCSS('height', mobile ? '32px' : '30px');
 
       for (const selection of ['MAIN', 'CHILD']) {
         const radio = groups.locator(`input[value="${selection}"]`);

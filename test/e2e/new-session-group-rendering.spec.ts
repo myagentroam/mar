@@ -7,6 +7,7 @@ import {
   mockConsoleApi
 } from './support/web-console-api.js';
 
+// @test-covers packages/web-core/src/service/workbench-viewport.ts
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 let pageErrors: string[];
 test.beforeAll(async () => {
@@ -225,6 +226,97 @@ test.describe('Mobile workspace welcome', () => {
     deviceScaleFactor: 3
   });
 
+  for (const standalone of [false, true]) {
+    test(`Keyboard dismissal restores the workbench top in ${standalone ? 'standalone' : 'browser'} mode`, async ({
+      page
+    }) => {
+      await page.addInitScript((standalone) => {
+        Object.defineProperty(navigator, 'standalone', { value: standalone });
+      }, standalone);
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await openWorkspace(page, true, true);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const shell = page.locator('.console-shell');
+      const rail = shell.locator('.activity-rail');
+      const editor = shell.locator('.composer-input');
+      await expect(rail).toHaveCSS('position', 'absolute');
+      const safeTop = standalone ? 47 : 0;
+      await shell.evaluate(
+        (node, top) => node.style.setProperty('--mar-safe-top', `${top}px`),
+        safeTop
+      );
+      const top = () => rail.evaluate((node) => node.getBoundingClientRect().top);
+      await expect.poll(top).toBe(safeTop);
+      await expect(page.locator('body')).toHaveCSS('min-height', '0px');
+      // Simulate the geometry exposed by WebKit, not the native keyboard itself.
+      const viewport = (height: number, offsetTop: number, scale = 1) =>
+        page.evaluate(
+          async (values) => {
+            const visual = window.visualViewport!;
+            for (const [key, value] of Object.entries(values)) {
+              Object.defineProperty(visual, key, { value, configurable: true });
+            }
+            visual.dispatchEvent(new Event('resize'));
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+          },
+          { height, offsetTop, scale }
+        );
+      const draft = 'Keep this draft\n'.repeat(20);
+      await editor.fill(draft);
+      await expect(page.locator('#app')).toHaveCSS('overflow', 'clip');
+      // Leave room for a real document scroll, as with the extra scroll range on iOS.
+      await page.evaluate(() => {
+        document.body.style.height = 'calc(100dvh + 80px)';
+      });
+      // Browser chrome alone must not trigger a keyboard recovery.
+      await viewport(820, 24);
+      expect(await top()).toBe(safeTop);
+      await viewport(430, 310);
+      await expect(editor).toBeFocused();
+      expect(await top()).toBe(safeTop);
+      if (!standalone) await editor.blur();
+      const innerScroll = await editor.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        window.scrollTo(0, 24);
+        return el.scrollTop;
+      });
+      expect(innerScroll).toBeGreaterThan(0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(24);
+      await viewport(820, 24);
+      await expect.poll(top).toBe(safeTop + 24);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await editor.evaluate((el) => el.scrollTop)).toBe(innerScroll);
+      await expect(rail).toHaveCSS('height', '46px');
+      await expect(shell.locator('.workbench-brand')).toHaveCSS('height', `${safeTop + 70}px`);
+      await viewport(844, 0);
+      await expect.poll(top).toBe(safeTop);
+      await editor.focus();
+      await viewport(425, 280);
+      await viewport(500, 80, 1.5);
+      expect(await top()).toBe(safeTop);
+      // Returning from pinch zoom must not finish a stale keyboard cycle.
+      await page.evaluate(() => window.scrollTo(0, 32));
+      await viewport(844, 0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(32);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(editor).toHaveValue(draft);
+      await viewport(400, 300);
+      await viewport(844, 0);
+      await page.evaluate(() => {
+        const visual = window.visualViewport!;
+        Object.defineProperty(visual, 'offsetTop', { value: 16, configurable: true });
+        visual.dispatchEvent(new Event('scroll'));
+      });
+      await expect.poll(top).toBe(safeTop + 16);
+      await page.setViewportSize({ width: 915, height: 412 });
+      await expect
+        .poll(() => shell.evaluate((node) => node.style.getPropertyValue('--mar-viewport-offset')))
+        .toBe('');
+    });
+  }
+
   test('touch Composer keeps readable text and accepts one paste from another page', async ({
     page
   }) => {
@@ -232,10 +324,11 @@ test.describe('Mobile workspace welcome', () => {
     await openWorkspace(page, true, true);
     const editor = page.locator('.composer-input');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(editor).toHaveCSS('font-size', '16px');
+    await expect(editor).toHaveCSS('font-size', '15px');
+    await expect(editor).toHaveCSS('min-height', '96px');
     await editor.tap();
     await expect(editor).toBeFocused();
-    await expect(editor).toHaveCSS('font-size', '16px');
+    await expect(editor).toHaveCSS('font-size', '15px');
     const source = await page.context().newPage();
     await source.setContent('<textarea>Draft</textarea>');
     await source.locator('textarea').selectText();
@@ -243,6 +336,9 @@ test.describe('Mobile workspace welcome', () => {
     await source.close();
     await editor.press('ControlOrMeta+v');
     await expect(editor).toHaveValue('Draft');
+    await editor.fill('First\nSecond\nThird');
+    expect(await editor.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
+    await editor.fill('Draft');
     await editor.blur();
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(editor).toHaveCSS('font-size', '17.6px');

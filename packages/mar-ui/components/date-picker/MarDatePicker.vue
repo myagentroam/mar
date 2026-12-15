@@ -498,11 +498,7 @@ function onFocusOut(event: FocusEvent) {
   background: var(--mar-ui-bg-panel);
   color: var(--mar-ui-text-primary);
   font: inherit;
-}
-@media (max-width: 767px), (pointer: coarse) {
-  .mar-ui-date-picker__footer > input {
-    font-size: var(--mar-ui-font-size-input);
-  }
+  font-size: var(--mar-ui-font-size-control);
 }
 .mar-ui-date-picker__action:disabled,
 input:disabled {
