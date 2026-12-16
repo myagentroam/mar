@@ -1279,10 +1279,10 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
         )
       )
         throw new Error('CONVERSATION_FILE_CONFLICT');
-      await props.workspace.deleteFile(file.id);
+      await props.workspace.deleteFile(file);
       if (!current()) return;
       deleted++;
-      if (filePreview.file.value?.id === file.id) filePreview.close();
+      if (matchesFileRevision(file, filePreview.file.value)) filePreview.close();
     }
     showMessage(
       folder

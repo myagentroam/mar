@@ -3330,22 +3330,21 @@ export const conversationManifestSchema = conversationBaseObjectSchema
   });
 export type ConversationManifest = z.infer<typeof conversationManifestSchema>;
 
-export const conversationFileProjectionSchema = z
-  .object({
-    id: protocolIdSchema,
-    conversationId: protocolIdSchema,
-    category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
-    relativePath: conversationRelativePathSchema,
-    displayName: z.string().trim().min(1).max(512),
-    mimeType: z.string().trim().min(1).max(255),
-    size: z.number().int().nonnegative(),
-    source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
-    turnId: protocolIdSchema.optional(),
-    itemId: protocolIdSchema.optional(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
-  })
-  .strict();
+export const conversationFileProjectionSchema = z.object({
+  deleteRevision: protocolIdSchema.optional(),
+  id: protocolIdSchema,
+  conversationId: protocolIdSchema,
+  category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
+  relativePath: conversationRelativePathSchema,
+  displayName: z.string().trim().min(1).max(512),
+  mimeType: z.string().trim().min(1).max(255),
+  size: z.number().int().nonnegative(),
+  source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
+  turnId: protocolIdSchema.optional(),
+  itemId: protocolIdSchema.optional(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative()
+});
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
 function makeConversationSnapshot<
@@ -3824,7 +3823,9 @@ export const conversationFileStreamInputSchema = conversationFileTargetInputSche
   .strict();
 export type ConversationFileStreamInput = z.infer<typeof conversationFileStreamInputSchema>;
 
-export const conversationFileDeleteInputSchema = conversationFileTargetInputSchema;
+export const conversationFileDeleteInputSchema = conversationFileTargetInputSchema.extend({
+  expectedRevision: protocolIdSchema
+});
 export type ConversationFileDeleteInput = z.infer<typeof conversationFileDeleteInputSchema>;
 
 export const conversationFileDeleteResultSchema = z

@@ -1,3 +1,4 @@
+import { readMemoryPage } from '../../src/runner/mar-agent/memory-tools.js';
 import {
   mkdir,
   mkdtemp,
@@ -819,6 +820,49 @@ describe('Node hosted conversation store', () => {
     });
   });
 
+  it('learns all surviving inputs after rollback removed the pending batch start', async () => {
+    const fixture = await storeFixture();
+    seedVersion(fixture.database);
+    const { conversation } = await createActiveConversation(
+      fixture,
+      'conversation-rollback-memory'
+    );
+    const conversationId = conversation.id;
+    const entries = ['old', 'removed', 'first', 'second'].map((text, sequence) => {
+      const clientMessageId = `c${sequence + 1}`;
+      fixture.store.createMessage({
+        conversationId,
+        clientMessageId,
+        runId: `run-${sequence}`,
+        userTextPresent: true,
+        status: 'SUCCEEDED',
+        createdAt: 1000,
+        updatedAt: 1000
+      });
+      return {
+        kind: 'user' as const,
+        sessionId: 's',
+        turnId: 'turn',
+        executionId: 'e',
+        sequence,
+        historyRecordId: `rec:${sequence}`,
+        clientMessageId,
+        timestamp: new Date(0).toISOString(),
+        text
+      };
+    });
+    const page = await readMemoryPage(
+      async (cursor) =>
+        cursor
+          ? { entries: [entries[0]!, entries[2]!] }
+          : { entries: [entries[3]!], nextCursor: 'older' },
+      { kind: 'learn', conversationId, position: '#start:c2', upper: 'c4' },
+      (id, start) => fixture.store.messageFollows(conversationId, id, start)
+    );
+    expect(page.messages.map((m) => m.text)).toEqual(['first', 'second']);
+    expect(page.position).toBe('c4');
+  });
+
   it('serializes file deletion with runtime updates so stale manifests cannot replace model state', async () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);
@@ -853,7 +897,13 @@ describe('Node hosted conversation store', () => {
       }
     );
 
-    const deletion = fixture.store.deleteFile(42, conversation.id, file.id, 3_000);
+    const deletion = fixture.store.deleteFile(
+      42,
+      conversation.id,
+      file.id,
+      file.deleteRevision!,
+      3_000
+    );
     await scanStarted;
     const metadataWrite = fixture.store.updateConversation(conversation.id, (latest) => ({
       ...latest,

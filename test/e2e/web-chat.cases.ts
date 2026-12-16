@@ -278,6 +278,7 @@ const snapshot = {
   files: [
     {
       id: 'file-1',
+      deleteRevision: 'rev-1',
       conversationId: 'conversation-1',
       category: 'FILE',
       relativePath: 'result.txt',
@@ -1288,7 +1289,7 @@ test('Hosted file deletion preserves files published by Watch before the HTTP re
     '**/api/nodes/node-1/conversations/conversation-1/files/file-1',
     async (route) => {
       expect(route.request().method()).toBe('DELETE');
-      expect(route.request().postData()).toBe('{}');
+      expect(route.request().postDataJSON()).toEqual({ expectedRevision: 'rev-1' });
       deleting = true;
       await gate;
       await json(route, { deletedFileId: target.id, files: [existing] });
@@ -2382,7 +2383,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       (request) =>
         request.method === 'DELETE' && new URL(request.url).pathname.endsWith('/files/file-1')
     )?.body
-  ).toBe('{}');
+  ).toBe(JSON.stringify({ expectedRevision: 'rev-1' }));
   await expect
     .poll(() =>
       conversationScroll.evaluate(

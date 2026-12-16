@@ -255,7 +255,8 @@ export class ConversationNodeService {
             homeDirectory: this.options.store.pathsForConversation(payload.userId, conversation.id)
               .homeDirectory
           },
-          input
+          input,
+          (id, start) => this.options.store.messageFollows(conversation.id, id, start)
         );
       },
       'conversation.runtime.history': (raw) => this.history(raw),
@@ -1277,6 +1278,7 @@ export class ConversationNodeService {
         payload.userId,
         input.conversationId,
         input.fileId,
+        input.expectedRevision,
         this.now()
       );
       const result = conversationFileDeleteResultSchema.parse({

@@ -7,10 +7,13 @@ import {
   type NodeEnvelope
 } from '@myagentroam/protocol';
 
+export type MessageFollows = (clientMessageId: string, start: string) => boolean;
+
 /** Read the SDK catalog, never the Web projection or the model's contextual input. */
 export async function readMemoryPage(
   read: (cursor?: string) => Promise<{ entries: AgentSessionHistoryEntry[]; nextCursor?: string }>,
-  input: MemoryRead
+  input: MemoryRead,
+  messageFollows?: MessageFollows
 ): Promise<MemoryPage> {
   const messages: MemoryPage['messages'] = [];
   let cursor: string | undefined;
@@ -32,7 +35,7 @@ export async function readMemoryPage(
       : '';
   let reached = false,
     accepted = false;
-  let latest: MemoryPage['messages'] | undefined;
+  let fallback: MemoryPage['messages'] | undefined;
   let earliest: MemoryPage['messages'] | undefined;
   // Pages arrive newest first. Keep only the earliest bounded slice after the anchor.
   let size = 0;
@@ -61,7 +64,17 @@ export async function readMemoryPage(
         continue;
       }
       const atBoundary = !recall && (partial ? id === boundary : client === boundary);
-      if (atBoundary && !start && !partial) {
+      // A rollback can remove the inclusive start. Keep surviving inputs after
+      // it, but discard the preceding turn's answer along with its user message.
+      const beforeStart =
+        start &&
+        accepted &&
+        client &&
+        client !== input.upper &&
+        !atBoundary &&
+        messageFollows &&
+        !messageFollows(client, boundary);
+      if (beforeStart || (atBoundary && !start && !partial)) {
         // The previous turn's answer was included when that turn settled.
         messages.splice(0, messages.length, ...(earliest ?? []));
         reached = true;
@@ -111,7 +124,9 @@ export async function readMemoryPage(
       }
       if (client && accepted) {
         earliest = messages.slice();
-        latest ??= earliest;
+        // Only a verified inclusive range can retain more than the latest input
+        // when history ends without the original anchor.
+        if (!fallback || (start && messageFollows)) fallback = earliest;
       }
       if (atBoundary) {
         reached = true;
@@ -121,8 +136,8 @@ export async function readMemoryPage(
   } while (cursor && (!reached || !accepted) && (!recall || recall.size));
   if (input.kind === 'recall') return { messages: messages.reverse(), position: '' };
   // A rollback may have removed the previous anchor. Never replay older history.
-  if (!reached && latest && input.kind === 'learn' && input.position !== input.upper) {
-    messages.splice(0, messages.length, ...latest);
+  if (!reached && fallback && input.kind === 'learn' && input.position !== input.upper) {
+    messages.splice(0, messages.length, ...fallback);
     offset = 0;
     reached = true;
   }

@@ -1377,6 +1377,38 @@ describe('Node hosted conversation watch', () => {
     ).resolves.toMatchObject({ conversation: { modelId: 'model-2' } });
   });
 
+  it('keeps the selected model on a scheduled first run after publication', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    await seedUpgradeVersion(f.database, f.store, {
+      allowedModels: [
+        { modelId: 'model-1', name: 'Model One' },
+        { modelId: 'model-2', name: 'Model Two' }
+      ],
+      defaultModelId: 'model-2'
+    });
+    const id = randomUUID();
+    await f.service.operations()['conversation.runtime.message']!({
+      conversationId,
+      clientMessageId: id,
+      prompt: 'News',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [model, modelTwo],
+      __automation: { executionId: id, notifyOnTerminal: false }
+    });
+    expect(f.runtime.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: 'model-1' })
+    );
+    expect(f.store.requireConversation(7, conversationId)).toMatchObject({
+      activeVersionId: 'version-2',
+      modelId: 'model-1'
+    });
+    f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalledOnce());
+    await f.service.dispose();
+  });
+
   it('falls back when the upgraded template default is no longer a conversation model', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -2215,6 +2247,7 @@ describe('Node hosted conversation watch', () => {
       fixture.service.operations()['conversation.runtime.file.delete']!({
         conversationId,
         fileId: file!.id,
+        expectedRevision: file!.deleteRevision,
         __requestUserId: 7
       })
     ).resolves.toEqual({

@@ -485,7 +485,7 @@ describe('Server hosted conversation routes', () => {
       method: 'DELETE',
       url: '/api/nodes/node-1/conversations/conversation-1/files/file-output',
       headers,
-      payload: {}
+      payload: { expectedRevision: 'rev-1' }
     });
 
     expect(response.statusCode).toBe(200);
@@ -499,7 +499,8 @@ describe('Server hosted conversation routes', () => {
       'conversation.runtime.file.delete',
       {
         conversationId: 'conversation-1',
-        fileId: 'file-output'
+        fileId: 'file-output',
+        expectedRevision: 'rev-1'
       },
       expect.objectContaining({ userId: 7 }),
       undefined
@@ -510,7 +511,7 @@ describe('Server hosted conversation routes', () => {
       method: 'DELETE',
       url: '/api/nodes/node-1/conversations/conversation-1/files/file-output',
       headers,
-      payload: { relativePath: '../../outside.txt' }
+      payload: { expectedRevision: 'rev-1', relativePath: '../../outside.txt' }
     });
     expect(invalid.statusCode).toBe(400);
     expect(fixture.nodeControl.requestConversationNode).not.toHaveBeenCalled();

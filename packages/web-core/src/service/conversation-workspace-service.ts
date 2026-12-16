@@ -31,6 +31,7 @@ import { isTerminalRunStatus, runStatusRank } from '../util/run-state.js';
 import { errorCode } from '../util/api-error.js';
 import { listAvailableConversationTemplates } from './conversation-template-client.js';
 import { createConversationProjectionState } from './conversation-projection-service.js';
+import { matchesFileRevision } from './conversation-file-tree-service.js';
 import { createConversationFileService } from './conversation-file-service.js';
 import { createConversationWatchService } from './conversation-watch-service.js';
 import { createWorkbenchSubmissionService } from './workbench-submission-service.js';
@@ -940,12 +941,12 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     downloads: options.downloads,
     requireContext: requireSelectedContext,
     templateChanging: () => templateChanging.value,
-    removeFile: (context, fileId) => {
-      if (sameSelectedContext(context) && snapshot.value !== undefined)
-        replaceSnapshot({
-          ...snapshot.value,
-          files: snapshot.value.files.filter((file) => file.id !== fileId)
-        });
+    removeFile: (context, deleted) => {
+      const current = snapshot.value;
+      if (!current || !sameSelectedContext(context)) return;
+      // A Watch or refresh may already have published a replacement under the same ID.
+      const files = current.files.filter((file) => !matchesFileRevision(deleted, file));
+      if (files.length !== current.files.length) replaceSnapshot({ ...current, files });
     },
     acceptFile: (context, file) => {
       if (sameSelectedContext(context) && snapshot.value !== undefined) {

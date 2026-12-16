@@ -268,7 +268,8 @@ export function allowedModels(
 export function selectModel(
   version: TemplateVersionSnapshot,
   models: readonly MarAgentRuntimeModelConfiguration[],
-  requestedModelId?: string
+  requestedModelId?: string,
+  previousModelId?: string
 ): MarAgentRuntimeModelConfiguration {
   const available = allowedModels(version, models).filter(
     (model) => model.conversationModel !== false
@@ -283,6 +284,11 @@ export function selectModel(
       )
     )
       throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
+  }
+  // On publication, keep an implicit selection only if the new policy still permits it.
+  if (requestedModelId === undefined && previousModelId !== undefined) {
+    const previous = available.find((candidate) => candidate.id === previousModelId);
+    if (previous) return previous;
   }
   const defaultModel = available.find(
     (candidate) => candidate.id === version.modelPolicy.defaultId

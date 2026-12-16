@@ -1317,6 +1317,7 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
               status: 'COMPLETED',
               file: {
                 id: `file-${uploadId}`,
+                deleteRevision: `rev-${uploadId}`,
                 conversationId: 'conversation-1',
                 category: 'UPLOAD',
                 relativePath: name,

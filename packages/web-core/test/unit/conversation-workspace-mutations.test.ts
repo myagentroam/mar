@@ -862,6 +862,7 @@ describe('Web Conversation Workspace Service', () => {
   it('deletes only the stable target file ID from the current snapshot', async () => {
     const requests: Array<{ path: string; init?: RequestInit }> = [];
     const deletedFile = {
+      deleteRevision: 'rev-1',
       id: 'file-output',
       conversationId: 'conversation-1',
       category: 'OUTPUT',
@@ -893,7 +894,7 @@ describe('Web Conversation Workspace Service', () => {
       files: [deletedFile, remainingFile]
     } as never);
 
-    await expect(workspace.deleteFile(deletedFile.id)).resolves.toEqual({
+    await expect(workspace.deleteFile(deletedFile)).resolves.toEqual({
       deletedFileId: deletedFile.id,
       files: [remainingFile]
     });
@@ -901,7 +902,7 @@ describe('Web Conversation Workspace Service', () => {
     expect(requests).toEqual([
       {
         path: '/api/nodes/node-1/conversations/conversation-1/files/file-output',
-        init: { method: 'DELETE', body: '{}' }
+        init: { method: 'DELETE', body: JSON.stringify({ expectedRevision: 'rev-1' }) }
       }
     ]);
   });
@@ -909,6 +910,7 @@ describe('Web Conversation Workspace Service', () => {
   describe('file deletion response ordering', () => {
     const target = {
       id: 'file-target',
+      deleteRevision: 'rev-2',
       conversationId: conversation.id,
       category: 'OUTPUT',
       relativePath: 'target.txt',
@@ -919,6 +921,17 @@ describe('Web Conversation Workspace Service', () => {
       createdAt: 2,
       updatedAt: 2
     } as const;
+    it('never submits an unversioned delete for an older projection', async () => {
+      const request = vi.fn();
+      const workspace = service(request);
+      const { deleteRevision, ...legacy } = target;
+      workspace.selectConversation('node-1', conversation.id, {
+        ...snapshot,
+        files: [legacy]
+      } as never);
+      await expect(workspace.deleteFile(legacy)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+      expect(request).not.toHaveBeenCalled();
+    });
     const existing = { ...target, id: 'file-existing', relativePath: 'existing.txt' };
     const added = { ...target, id: 'file-added', relativePath: 'added.txt' };
     const initial = { ...snapshot, files: [target, existing] };
@@ -962,6 +975,27 @@ describe('Web Conversation Workspace Service', () => {
       expect(workspace.snapshot.value?.files).toEqual([added]);
     });
 
+    it('keeps a replacement at the same path when deletion finishes after a refresh', async () => {
+      const response = deferred<unknown>();
+      const replacement = { ...target, deleteRevision: 'rev-3' };
+      const workspace = service(
+        vi
+          .fn()
+          .mockReturnValueOnce(response.promise)
+          .mockResolvedValueOnce({ files: [replacement, existing] })
+      );
+      workspace.selectConversation(
+        'node-1',
+        conversation.id,
+        conversationSnapshotSchema.parse(initial)
+      );
+      const deleting = workspace.deleteFile(target);
+      await workspace.refreshFiles();
+      response.resolve({ deletedFileId: target.id, files: [existing] });
+      await deleting;
+      expect(workspace.snapshot.value?.files).toEqual([replacement, existing]);
+    });
+
     it('preserves newer files Watch additions and metadata when an older deletion response arrives', async () => {
       const response = deferred<unknown>();
       let watchId = '';
@@ -997,7 +1031,7 @@ describe('Web Conversation Workspace Service', () => {
           })
         ).toBe(true);
         await watching;
-        const deleting = workspace.deleteFile(target.id);
+        const deleting = workspace.deleteFile(target);
         const updated = { ...existing, size: 42, updatedAt: 3 };
         const error = { code: 'FILE_SCAN_PARTIAL', message: 'A file could not be scanned.' };
         expect(
@@ -1042,7 +1076,7 @@ describe('Web Conversation Workspace Service', () => {
         });
         workspace.selectConversation('node-1', conversation.id, initial as never);
         const before = workspace.snapshot.value;
-        await expect(workspace.deleteFile(target.id)).rejects.toThrow(
+        await expect(workspace.deleteFile(target)).rejects.toThrow(
           failure === 'request failure' ? error : 'CONVERSATION_RESPONSE_INVALID'
         );
         expect(workspace.snapshot.value).toBe(before);
@@ -1053,7 +1087,7 @@ describe('Web Conversation Workspace Service', () => {
       const response = deferred<unknown>();
       const workspace = service(async () => response.promise as never);
       workspace.selectConversation('node-1', conversation.id, initial as never);
-      const deleting = workspace.deleteFile(target.id);
+      const deleting = workspace.deleteFile(target);
       workspace.selectConversation('node-2', 'conversation-2', {
         ...snapshot,
         conversation: { ...conversation, id: 'conversation-2', nodeId: 'node-2' },

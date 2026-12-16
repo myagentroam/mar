@@ -505,6 +505,11 @@ export async function mockConsoleApi(
   });
   await routing.route('**/api/auth/csrf', (route) => json(route, { csrfToken: 'csrf-1' }));
   await routing.route('**/api/auth/activity', (route) => route.fulfill({ status: 204 }));
+  await routing.route('**/api/personal-agent', (route) =>
+    route.request().method() === 'GET'
+      ? json(route, { revision: 0, bound: false, item: null })
+      : route.fallback()
+  );
   await routing.route('**/api/auth/sessions', (route) => json(route, { sessions: [] }));
   await routing.route(/\/api\/conversation-projects(?:\?.*)?$/, (route) =>
     route.request().method() === 'GET'

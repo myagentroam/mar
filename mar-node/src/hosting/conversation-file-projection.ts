@@ -1,6 +1,6 @@
 /** Projects the persistent file tree. The store owns authorization and commits. */
 import { regularFileMetadata, withPinnedDirectory } from './conversation-file-identity.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import {
@@ -16,7 +16,8 @@ export function fileProjection(
   input: ConversationFileProjection,
   ctimeMs: number
 ): ConversationFileProjection {
-  const file = conversationFileProjectionSchema.parse(input);
+  // Unchanged scans reuse this projection; a replacement must invalidate outstanding confirmations.
+  const file = conversationFileProjectionSchema.parse({ ...input, deleteRevision: randomUUID() });
   changeTimes.set(file, ctimeMs);
   return file;
 }

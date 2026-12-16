@@ -512,6 +512,7 @@ for (const theme of ['daylight', 'dark']) {
 
     const projection = filePaths.map((relativePath, index) => ({
       id: 'file-' + (index + 1),
+      deleteRevision: 'rev-' + (index + 1),
       conversationId: chats[0]!.id,
       category: 'OUTPUT',
       relativePath,
@@ -556,6 +557,9 @@ for (const theme of ['daylight', 'dark']) {
         path.startsWith('/api/nodes/node-1/conversations/chat-0/files/')
       ) {
         const id = path.split('/').at(-1)!;
+        expect(route.request().postDataJSON()).toEqual({
+          expectedRevision: id.replace('file-', 'rev-')
+        });
         deleted.push(id);
         await beforeDeleteResponse?.();
         if (failSecond && id === 'file-2')

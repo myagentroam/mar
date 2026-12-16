@@ -1,7 +1,7 @@
 import { ConversationApprovals } from './conversation-approvals.js';
 import { conversationAutomationTools } from './conversation-automation-tools.js';
 import { personalAgentTools } from './personal-agent-tools.js';
-import { memoryTools, readMemoryPage } from './memory-tools.js';
+import { memoryTools, readMemoryPage, type MessageFollows } from './memory-tools.js';
 import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../util/records.js';
@@ -249,13 +249,15 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
 
   async memoryPage(
     input: ConversationRuntimeHistoryInput,
-    read: import('@myagentroam/protocol').MemoryRead
+    read: import('@myagentroam/protocol').MemoryRead,
+    messageFollows: MessageFollows
   ) {
     const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
     try {
       return await readMemoryPage(
         (cursor) => catalog.history(input.sessionId, { limit: 500, ...(cursor ? { cursor } : {}) }),
-        read
+        read,
+        messageFollows
       );
     } finally {
       await catalog.close();

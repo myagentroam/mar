@@ -822,8 +822,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     const actor = writableActor(database, request, reply, publicOrigin);
     if (actor === undefined) return;
     try {
-      parsePublic(EMPTY_BODY_SCHEMA, request.body ?? {});
-      const data = conversationFileDeleteInputSchema.parse({
+      const data = parseBodyWithPath(conversationFileDeleteInputSchema, request.body, {
         conversationId: request.params.conversationId,
         fileId: request.params.fileId
       });

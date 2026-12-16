@@ -277,7 +277,7 @@ export class ConversationRuns {
           targetVersionId,
           conversation.templateId
         );
-        selected = selectModel(version, models, input.modelId);
+        selected = selectModel(version, models, input.modelId, conversation.modelId);
         this.options.templates.pathMounts(paths, version, scratch);
         this.options.templates.processExecutor(paths, version, scratch);
         upgrade = { previousVersionId, targetVersionId };

@@ -134,7 +134,8 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
 export interface ConversationRuntime {
   memoryPage?(
     input: ConversationRuntimeHistoryInput,
-    read: import('@myagentroam/protocol').MemoryRead
+    read: import('@myagentroam/protocol').MemoryRead,
+    messageFollows: import('../runner/mar-agent/memory-tools.js').MessageFollows
   ): Promise<import('@myagentroam/protocol').MemoryPage>;
   invalidateWebStorage?(homeDirectory: string): void;
   readToolResultResource?(
