@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
 import { encodeUploadOffset } from '../../packages/protocol/src/file-upload-stream.js';
@@ -470,14 +471,14 @@ for (const lateOutcome of ['snapshot', 'failure'] as const) {
   });
 }
 
-test('Touch conversation content preserves browser menus while desktop content disables them', async ({
+test('Conversation menus require a text selection on desktop and touch devices', async ({
   browser,
   browserName,
   page
 }) => {
   test.skip(browserName !== 'chromium', 'Mobile pointer emulation requires Chromium');
 
-  async function verifyConversationMenus(target: Page, nativeMenu: boolean): Promise<void> {
+  async function verifyConversationMenus(target: Page, mobileLayout: boolean): Promise<void> {
     await mockConsoleApi(target, 'MANAGED', ['history.read', 'turn.start'], []);
     await target.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
       json(route, makeConversationDirectoryPage([conversation]))
@@ -490,69 +491,53 @@ test('Touch conversation content preserves browser menus while desktop content d
     );
     await target.goto('/console');
     await target.getByRole('button', { name: '进入控制台' }).click();
-    const workButton = target.getByRole('button', { name: '工作', exact: true });
-    await workButton.click();
+    if (mobileLayout) await selectMobileMode(target, '工作');
+    else await target.getByRole('button', { name: '工作', exact: true }).click();
     await target
       .locator('.workspace-tree')
       .getByRole('button', { name: /node-1/ })
       .click();
-    if (nativeMenu) await workButton.click();
+    if (mobileLayout) await expect(target.locator('.workspace-tree')).toBeVisible();
     await target.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
-    if (nativeMenu) await target.getByRole('button', { name: '打开会话列表' }).click();
+    if (mobileLayout) await target.getByRole('button', { name: '打开会话列表' }).click();
     await target.locator('.session-list .session-link').first().click();
 
-    const contextMenuPrevented = async (selector: string): Promise<boolean> => {
-      const message = target.locator(selector).first();
+    const verifyMessage = async (surface: string) => {
+      const message = target
+        .locator(surface + ' .conversation-item.assistant_message .agent-markdown')
+        .first();
       await expect(message).toBeVisible();
-      return message.evaluate((element) => {
-        const event = new MouseEvent('contextmenu', {
-          bubbles: true,
-          cancelable: true,
-          button: 2
-        });
-        element.dispatchEvent(event);
-        return event.defaultPrevented;
+      const prevented = await message.evaluate((element) => {
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        const dispatch = (pointerType: string) => {
+          const event = new PointerEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            pointerType
+          });
+          element.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        const unselected = [dispatch('mouse'), dispatch('touch')];
+        selection.selectAllChildren(element);
+        return { unselected, selected: [dispatch('mouse'), dispatch('touch')] };
       });
+      expect(prevented).toEqual({ unselected: [false, false], selected: [true, true] });
+      await target.keyboard.press('Escape');
     };
-    expect(
-      await contextMenuPrevented(
-        '.conversation-panel .conversation-item.assistant_message .agent-markdown'
-      )
-    ).toBe(!nativeMenu);
-    await target.getByRole('button', { name: '对话', exact: true }).click();
-    expect(
-      await contextMenuPrevented(
-        '.conversation-workspace .conversation-item.assistant_message .agent-markdown'
-      )
-    ).toBe(!nativeMenu);
+    await verifyMessage('.conversation-panel');
+    if (mobileLayout) await selectMobileMode(target, '对话');
+    else await target.getByRole('button', { name: '对话', exact: true }).click();
+    await verifyMessage('.conversation-workspace');
+    if (!mobileLayout) {
+      await target.setViewportSize({ width: 390, height: 844 });
+      await verifyMessage('.conversation-workspace');
+    }
   }
 
   await verifyConversationMenus(page, false);
-  const desktopMessage = page
-    .locator('.conversation-workspace .conversation-item.assistant_message .agent-markdown')
-    .first();
-  const pointerMenus = await desktopMessage.evaluate((element) => {
-    const prevented = (pointerType: string) => {
-      const event = new PointerEvent('contextmenu', {
-        bubbles: true,
-        cancelable: true,
-        button: 2,
-        pointerType
-      });
-      element.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
-    return { mouse: prevented('mouse'), touch: prevented('touch') };
-  });
-  expect(pointerMenus).toEqual({ mouse: true, touch: false });
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await desktopMessage.evaluate((element) => {
-      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
-      element.dispatchEvent(event);
-      return event.defaultPrevented;
-    })
-  ).toBe(true);
   const mobile = await browser.newContext({
     baseURL: new URL(page.url()).origin,
     locale: 'zh-CN',
@@ -902,6 +887,12 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
     json(route, makeConversationDirectoryPage([conversation]))
   );
+  await page.route('**/api/conversations/node-1/conversation-1', (route) =>
+    json(route, {
+      conversation: makeConversationDirectoryPage([conversation]).items[0],
+      project: null
+    })
+  );
   await page.route('**/api/conversation-templates', (route) =>
     json(route, { templates: [snapshot.template] })
   );
@@ -936,7 +927,7 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await expect(messageCopy).toHaveAttribute('aria-label', /复制.*消息/u, { timeout: 2000 });
   await page.setViewportSize({ width: 390, height: 844 });
   await verifyConversationThemes(page, testInfo, 'hosted-mobile');
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await selectMobileMode(page, '对话');
   await expect(newChat).toBeVisible();
   await expect(newChat).toHaveCSS(
     'height',
@@ -945,7 +936,7 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'en-US'));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
-  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible();
+  await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveText('Chat');
   await verifyConversationThemes(page, testInfo, 'hosted-mobile-en');
 });
 
@@ -2431,7 +2422,10 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   const hostedMobileHeaderHeight = mobileHeaderBox?.height;
   await expect(page.locator('textarea.composer-input')).toHaveCSS('font-size', '15px');
   const hostedMobileBreadcrumbInset = (mobileBreadcrumbBox?.x ?? 0) - (mobileHeaderBox?.x ?? 0);
-  await expect(workbenchHeader.locator('.workbench-tree-toggle')).toHaveCount(0);
+  await expect(workbenchHeader.locator('.workbench-tree-toggle')).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.locator('.workspace-tree')).toBeVisible();
   const settingsMobileHeader = await workbenchHeader.boundingBox();
@@ -2441,19 +2435,17 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     (settingsMobileBreadcrumb?.x ?? 0) - (settingsMobileHeader?.x ?? 0),
     0
   );
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await selectMobileMode(page, '对话');
   await expect(history).toBeHidden();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await selectMobileMode(page, '对话');
   await expect(history).toBeVisible();
   await expect(page.locator('.history-refresh-button')).toBeEnabled();
   await expect(history).toBeVisible();
-  const workNavigation = page.getByRole('button', { name: '工作', exact: true });
-  const conversationNavigation = page.getByRole('button', { name: '对话', exact: true });
-  await workNavigation.click();
+  await selectMobileMode(page, '工作');
   const standardDrawer = page.locator('.workspace-tree');
   const standardScrim = page.locator('.sidebar-scrim');
   await expect(standardDrawer).toBeHidden();
-  await workNavigation.click();
+  await selectMobileMode(page, '工作');
   await expect(standardDrawer).toBeVisible();
   await standardDrawer.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
@@ -2484,9 +2476,9 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       backgroundColor: style.backgroundColor
     };
   });
-  await conversationNavigation.click();
+  await selectMobileMode(page, '对话');
   await expect(history).toBeHidden();
-  await conversationNavigation.click();
+  await selectMobileMode(page, '对话');
   await expect(history).toBeVisible();
   const chatDrawer = page.locator('#conversation-pane-history');
   await chatDrawer.evaluate(async (element) => {
@@ -2594,7 +2586,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   expect(closedMobileHistoryLayout.drawerTransitionDuration).toContain('0.16s');
   await page.mouse.move(389, 843);
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await selectMobileMode(page, '对话');
   await expect(history).toBeVisible();
   await expect
     .poll(() => chatDrawer.evaluate((element) => Math.abs(element.getBoundingClientRect().left)))
@@ -2610,7 +2602,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(0);
   await expect(page.locator('.conversation-main')).toHaveCSS('width', '390px');
 
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await selectMobileMode(page, '对话');
   await expect(history).toBeVisible();
   await historyRows[0].click();
   await expect(history).toBeHidden();
@@ -2703,15 +2695,15 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await page.mouse.move(389, 843);
   await expect(page.getByRole('alert')).toHaveCount(0);
   for (const menu of ['工作', '管理', '设置']) {
-    await page.getByRole('button', { name: menu, exact: true }).click();
     if (menu === '工作') {
+      await selectMobileMode(page, menu);
       await expect(page.locator('.workspace-tree')).toBeHidden();
-      await page.getByRole('button', { name: menu, exact: true }).click();
-    }
+      await selectMobileMode(page, menu);
+    } else await page.getByRole('button', { name: menu, exact: true }).click();
     await expect(page.locator('.workspace-tree')).toBeVisible();
-    await page.getByRole('button', { name: '对话', exact: true }).click();
+    await selectMobileMode(page, '对话');
     await expect(history).toBeHidden();
-    await page.getByRole('button', { name: '对话', exact: true }).click();
+    await selectMobileMode(page, '对话');
     await expect(history.getByText('暂无项目', { exact: true })).toBeVisible();
     await expect(history.getByText('暂无对话', { exact: true })).toBeVisible();
     await expect(history).toBeVisible();

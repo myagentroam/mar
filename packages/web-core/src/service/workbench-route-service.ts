@@ -7,6 +7,8 @@ import {
   type WorkbenchSelectionPersistenceOptions
 } from './workbench-selection-persistence-service.js';
 
+const MODE_KEY = 'mar.workbench.mode.v1';
+
 interface WorkbenchRouteServiceOptions extends Omit<
   WorkbenchSelectionPersistenceOptions,
   'isWorkbenchActive'
@@ -18,14 +20,51 @@ interface WorkbenchRouteServiceOptions extends Omit<
 }
 
 export function createWorkbenchRouteService(options: WorkbenchRouteServiceOptions) {
-  const { restore, restoreSession, persist, bindStorage } =
-    createWorkbenchSelectionPersistenceService({
-      ...options,
-      isWorkbenchActive: () => options.view.value === 'nodes'
-    });
-  const conversationRoute = parseWorkbenchRoute(window.location).conversation;
+  const {
+    restore,
+    restoreSession,
+    persist,
+    bindStorage: bindSelectionStorage
+  } = createWorkbenchSelectionPersistenceService({
+    ...options,
+    isWorkbenchActive: () => options.view.value === 'nodes'
+  });
+  const initialRoute = parseWorkbenchRoute(window.location);
+  const conversationRoute = initialRoute.conversation;
+  let storage = options.storage;
+  let previousView = options.view.value;
+
+  function rememberMode(view: WorkbenchView): void {
+    if (view !== 'nodes' && view !== 'conversations') return;
+    try {
+      storage?.setItem(MODE_KEY, view);
+    } catch {
+      // Navigation remains available when browser storage is blocked.
+    }
+  }
+
+  function bindStorage(next: Storage): void {
+    bindSelectionStorage(next);
+    storage = next;
+    if (initialRoute.view !== undefined) {
+      rememberMode(options.view.value);
+    } else {
+      try {
+        const saved = next.getItem(MODE_KEY);
+        if (saved === 'nodes' || saved === 'conversations') options.view.value = saved;
+      } catch {
+        // Keep the default view when preferences are unavailable.
+      }
+    }
+    previousView = options.view.value;
+  }
 
   function sync(): void {
+    // Background selection changes must not overwrite a newer choice in another tab.
+    if (options.view.value !== previousView) {
+      previousView = options.view.value;
+      rememberMode(previousView);
+    }
     persist();
     const url = new URL(window.location.href);
     if (options.view.value === 'nodes') {

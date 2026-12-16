@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
@@ -25,8 +26,12 @@ for (const theme of ['dark', 'daylight']) {
       await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=${theme}`);
 
       const rail = page.locator('.activity-rail');
-      const work = rail.getByRole('button', { name: 'Work', exact: true });
-      const chat = rail.getByRole('button', { name: 'Chat', exact: true });
+      if (width < 768) await rail.getByRole('button', { name: 'Settings', exact: true }).click();
+      const work = rail.getByRole('button', {
+        name: width < 768 ? 'Settings' : 'Work',
+        exact: true
+      });
+      const chat = rail.getByRole('button', { name: width < 768 ? 'Admin' : 'Chat', exact: true });
       const colors = (button: Locator) =>
         button.evaluate((element) => {
           const { backgroundColor, color } = getComputedStyle(element);
@@ -261,7 +266,7 @@ for (const layout of ['desktop', 'mobile']) {
     const plainTab = page.getByRole('tab', { name: 'Plain', exact: true });
     const plainWorkspace = sidebar.getByRole('button', { name: '/plain', exact: true });
     await plainTab.click();
-    if (mobile) await work.click();
+    if (mobile) await selectMobileMode(page, 'Work');
     await expect(plainWorkspace).toBeInViewport();
     await expect(sidebar.getByRole('button', { name: '/folder-34', exact: true })).toBeVisible();
     const workOffset = await scrollToBottom();
@@ -276,7 +281,8 @@ for (const layout of ['desktop', 'mobile']) {
     const settingsOffset = await scrollTop();
     expect(settingsOffset).not.toBe(workOffset);
 
-    await work.click();
+    if (mobile) await selectMobileMode(page, 'Work');
+    else await work.click();
     await expect.poll(scrollTop).toBe(workOffset);
     if (!mobile) {
       await expect(plainWorkspace).not.toBeInViewport();

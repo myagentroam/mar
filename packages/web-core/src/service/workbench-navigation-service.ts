@@ -218,8 +218,8 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     }[]
   >(() => [
     { id: 'nodes', label: translate('navigation.nodes'), icon: '◫' },
-    { id: 'automations', label: translate('generated.automation.panelTitle'), icon: '▣' },
     { id: 'conversations', label: translate('navigation.conversations'), icon: '◉' },
+    { id: 'automations', label: translate('generated.automation.panelTitle'), icon: '▣' },
     { id: 'management' as const, label: translate('navigation.management'), icon: '☷' },
     { id: 'settings', label: translate('navigation.settings'), icon: '⚙' }
   ]);

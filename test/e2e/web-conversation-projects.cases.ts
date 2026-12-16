@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Page } from '@playwright/test';
 import { conversationSnapshotSchema } from '../../packages/protocol/src/index.js';
 import { fulfillMockConversationWatch, json, mockConsoleApi } from './support/web-console-api.js';
@@ -388,8 +389,7 @@ test.describe('Conversation project directory', () => {
     ).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    if (!(await history.isVisible()))
-      await page.getByRole('button', { name: '对话', exact: true }).click();
+    if (!(await history.isVisible())) await selectMobileMode(page, '对话');
     await expect(history).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('conversation-history-mobile.png') });
   });
@@ -560,8 +560,7 @@ test.describe('Conversation project directory', () => {
       history.getByRole('button', { name: 'project-02 conversation 1', exact: true })
     ).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
-    if (!(await history.isVisible()))
-      await page.getByRole('button', { name: '对话', exact: true }).click();
+    if (!(await history.isVisible())) await selectMobileMode(page, '对话');
     await expect(history).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath('conversation-history-mobile-waterfall.png')

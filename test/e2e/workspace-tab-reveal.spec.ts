@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -392,7 +393,7 @@ test('Mobile Workspace Tabs keep the resource drawer closed and reveal the targe
   await expect(drawer).toBeHidden();
   await targetTab.click();
   await expect(drawer).toBeHidden();
-  await page.getByRole('button', { name: 'Work', exact: true }).click();
+  await selectMobileMode(page, 'Work');
   await expect(target).toBeInViewport();
   const bounds = (await drawer.boundingBox())!;
   const row = (await target.boundingBox())!;

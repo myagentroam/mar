@@ -1,3 +1,5 @@
+import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -74,7 +76,8 @@ test.describe('Aside terminal touch interaction', () => {
     });
     await page.goto('/console');
     await page.getByRole('button', { name: '进入控制台' }).tap();
-    await page.getByRole('button', { name: '工作', exact: true }).tap();
+    await page.getByTestId('workbench-brand').getByRole('button').tap();
+    await page.getByRole('menuitemradio', { name: '工作' }).tap();
     await page
       .locator('.workspace-tree')
       .getByRole('button', { name: /node-1/ })
@@ -314,8 +317,7 @@ test('Mobile conversation tools stay aligned to the right of the title bar', asy
   expect(badgePosition.leftInset).toBeGreaterThanOrEqual(0);
   expect(badgePosition.topInset).toBeGreaterThanOrEqual(0);
   expect(badgePosition.verticalOverlap).toBeGreaterThanOrEqual(6);
-  const nodesButton = page.getByRole('button', { name: '工作', exact: true });
-  await nodesButton.click();
+  await selectMobileMode(page, '工作');
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
@@ -376,13 +378,12 @@ test('Mobile file upload confirmation remains fully visible with accessible acti
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const nodesButton = page.getByRole('button', { name: '工作', exact: true });
-  await nodesButton.click();
+  await selectMobileMode(page, '工作');
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
     .click();
-  await nodesButton.click();
+  await expect(page.locator('.workspace-tree')).toBeVisible();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await page.getByRole('button', { name: '打开辅助工作面' }).click();
   await expect(page.locator('.workbench-aside')).toBeVisible();
@@ -439,8 +440,7 @@ test('Mobile Composer anchors to the visual viewport bottom with matching conver
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await expect(page.getByRole('button', { name: 'Web 性能诊断' })).toHaveCount(0);
-  const nodesButton = page.getByRole('button', { name: '工作', exact: true });
-  await nodesButton.click();
+  await selectMobileMode(page, '工作');
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
@@ -670,9 +670,8 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const nodesButton = page.getByRole('button', { name: '工作', exact: true });
-  await expect(nodesButton).toBeVisible();
-  await nodesButton.click();
+  await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveText('工作');
+  await selectMobileMode(page, '工作');
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
@@ -713,7 +712,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   ).toBe('0.875rem');
   const logo = brand.getByRole('button', { name: 'MyAgentRoam 菜单' });
   await expect(logo.locator('img')).toBeVisible();
-  await expect(logo.locator('svg')).toHaveCount(0);
+  await expect(logo.locator('[data-mar-icon=chevron-down]')).toBeVisible();
   await expect(brand.getByText('MyAgentRoam')).not.toBeVisible();
   await expect(brand.locator('.brand-version')).not.toBeVisible();
   await expect(page.getByRole('link', { name: '帮助', exact: true })).toHaveCount(0);
@@ -735,14 +734,14 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   const notificationsButton = page.getByRole('button', { name: '会话与通知' });
   await expect(notificationsButton.locator('.workbench-notification-trigger-label')).toHaveCount(0);
   const [nodesGeometry, notificationGeometry, brandGeometryBox] = await Promise.all([
-    nodesButton.boundingBox(),
+    logo.boundingBox(),
     notificationsButton.boundingBox(),
     brand.boundingBox()
   ]);
   expect(notificationGeometry?.y).toBe(nodesGeometry?.y);
   expect(notificationGeometry?.height).toBe(nodesGeometry?.height);
-  await expect(nodesButton.locator('svg')).toHaveCSS('width', '22px');
-  await expect(nodesButton.locator('svg')).toHaveCSS('height', '22px');
+  await expect(notificationsButton.locator('svg')).toHaveCSS('width', '22px');
+  await expect(notificationsButton.locator('svg')).toHaveCSS('height', '22px');
   expect(
     (notificationGeometry?.y ?? Infinity) + (notificationGeometry?.height ?? 0)
   ).toBeLessThanOrEqual((brandGeometryBox?.y ?? 0) + (brandGeometryBox?.height ?? 0));
@@ -780,7 +779,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
     .getByRole('button')
     .first()
     .click();
-  await expect(page.getByRole('button', { name: '工作', exact: true })).toHaveClass(/active/);
+  await expect(logo).toHaveText('工作');
   await expect(page.getByRole('button', { name: '打开会话列表' })).toBeVisible();
   await expect(page.getByRole('button', { name: '打开辅助工作面' })).toBeVisible();
   await expect(page.getByRole('button', { name: '打开文件', exact: true })).toHaveCount(0);
@@ -1152,11 +1151,10 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const work = page.getByRole('button', { name: '工作', exact: true });
   const tree = page.locator('.workspace-tree');
-  await work.click();
+  await selectMobileMode(page, '工作');
   await tree.getByRole('button', { name: /node-1/ }).click();
-  await expect(work).toHaveAttribute('aria-expanded', 'true');
+  await expect(tree).toBeVisible();
   await tree.getByRole('button', { name: 'project' }).click();
   await page.getByRole('button', { name: '打开会话列表' }).click();
   await page.locator('.session-list button').first().click();
@@ -1482,6 +1480,53 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   }
 });
 
+test('Mobile category drawers reopen from the current header', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.route('**/api/resources*', (route) =>
+    json(route, {
+      nodes: [],
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false
+    })
+  );
+  await page.goto('/console');
+  const drawer = page.locator('.workspace-tree');
+  const header = page.locator('.workbench-header');
+  const toggle = header.locator('.workbench-tree-toggle');
+  for (const [name, key] of [
+    ['管理', 'admin'],
+    ['设置', 'settings']
+  ] as const) {
+    await page.locator('.activity-rail').getByRole('button', { name, exact: true }).click();
+    await expect(drawer).toBeVisible();
+    await expect(header).toContainText(name);
+    await drawer
+      .getByRole('button', { name: key === 'admin' ? '节点管理' : '账户安全', exact: true })
+      .click();
+    await expect(drawer).toBeHidden();
+    await expect(header).toContainText(name);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    await page.screenshot({
+      path: testInfo.outputPath('mobile-' + key + '.png'),
+      animations: 'disabled',
+      clip: { x: 0, y: 0, width: 320, height: 164 }
+    });
+    await toggle.click();
+    await expect(drawer).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+  }
+});
+
 for (const labels of [
   {
     locale: 'zh-CN',
@@ -1514,9 +1559,9 @@ for (const labels of [
     await page.goto('/console');
     await page.getByRole('button', { name: labels.enter }).click();
     const help = page.getByRole('link', { name: labels.help, exact: true });
-    const work = page.getByRole('button', { name: labels.work, exact: true });
+    const work = page.getByTestId('workbench-brand').getByRole('button');
     const notification = page.getByRole('button', { name: labels.activity, exact: true });
-    await work.click();
+    await selectMobileMode(page, labels.work);
     for (const width of [320, 390, 767, 768, 1600]) {
       await page.setViewportSize({ width, height: 844 });
       const logo = page.getByRole('button', { name: labels.brand });
@@ -1576,14 +1621,18 @@ for (const labels of [
       await expect(notification).toHaveCSS('outline-offset', '-2px');
       await notification.click();
       await expect(notification).toHaveAttribute('aria-expanded', 'true');
-      const activeStyle = await work.evaluate(async (element) => {
-        await Promise.all(element.getAnimations().map((animation) => animation.finished));
-        const style = getComputedStyle(element);
-        return { color: style.color, background: style.backgroundColor };
-      });
       await page.mouse.move(0, 100);
-      await expect(notification).toHaveCSS('color', activeStyle.color);
-      await expect(notification).toHaveCSS('background-color', activeStyle.background);
+      const activeStyle = await notification.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          color: style.color,
+          background: style.backgroundColor,
+          primary: style.getPropertyValue('--mar-text-primary').trim(),
+          selection: style.getPropertyValue('--mar-fill-selection').trim()
+        };
+      });
+      expect(resolvedColorToHex(activeStyle.color)).toBe(activeStyle.primary);
+      expect(resolvedColorToHex(activeStyle.background)).toBe(activeStyle.selection);
       if (width === 390)
         await page.screenshot({ path: testInfo.outputPath('mobile-notification-open.png') });
       await notification.click();
@@ -1593,9 +1642,12 @@ for (const labels of [
       await expect(menu).toBeInViewport();
       await expect(
         menu.getByRole('menuitem', { name: labels.help, exact: true }).locator('svg')
-      ).toHaveAttribute('data-mar-icon', 'document');
+      ).toHaveAttribute('data-mar-icon', 'help');
       if (width === 390)
-        await page.screenshot({ path: testInfo.outputPath('mobile-brand-menu.png') });
+        await page.screenshot({
+          path: testInfo.outputPath('mobile-brand-menu.png'),
+          animations: 'disabled'
+        });
       await page.keyboard.press('Escape');
       await expect(menu).toBeHidden();
     }

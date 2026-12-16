@@ -7,7 +7,9 @@ lastUpdated: 2026-12-16
 
 To work on a project, open **Work**, expand a Node in the left sidebar, and select a registered Workspace you can access. Selecting a Node name only expands or collapses the group. It doesn't switch Workspaces. To start with a preset environment, use [Chat](hosted-conversations.md).
 
-**Choose an entry by task:** select a Workspace from the Work resource tree; open a session in that Workspace to continue work; use **Sessions & notifications** for recent sessions and notifications; or open the calendar icon beside **Work** for schedules and execution records. In **My automations**, **Task scope** switches between **Only mine** and **All visible** (limited to tasks you can access). When creating an automation, choose its run target explicitly; the active Workspace is not assumed.
+When you reopen the workbench in the same browser with the same account, it returns to the last mode you used: **Work** or **Chat**. Visiting **Admin**, **Settings**, or **Automations** does not change that preference. Links to specific pages take priority.
+
+**Choose an entry by task:** select a Workspace from the Work resource tree; open a session in that Workspace to continue work; use **Sessions & notifications** for recent sessions and notifications; or select the **Automations** calendar icon in the main navigation for schedules and execution records. In **My automations**, **Task scope** switches between **Only mine** and **All visible** (limited to tasks you can access). When creating an automation, choose its run target explicitly; the active Workspace is not assumed.
 
 On mobile, tap the automations icon once to enter **My automations**, then tap it again to open the secondary menu. Switching between Work, Chat, and Automations does not automatically open a drawer. Refreshing the Automations page returns to **My automations**. Selecting a session from **Sessions & notifications** switches to Work or Chat; a notification linked to a scheduled execution still opens that record. Browser Back first closes an open secondary menu without also leaving Automations. See [Automations](sessions.md#automations).
 

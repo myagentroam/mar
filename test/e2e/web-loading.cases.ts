@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fulfillMockConversationWatch, json, mockConsoleApi } from './support/web-console-api.js';
 import { makeConversationDirectoryPage } from './support/conversation-directory-fixture.js';
@@ -339,10 +340,9 @@ test('Unified loading: a hidden mobile list waits, then fills only the visible d
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const work = page.getByRole('button', { name: '工作', exact: true });
-  await work.click();
+  await selectMobileMode(page, '工作');
   await page.locator('.workspace-tree .tree-node').first().click();
-  if (!(await page.locator('.workspace-tree').isVisible())) await work.click();
+  if (!(await page.locator('.workspace-tree').isVisible())) await selectMobileMode(page, '工作');
   await page.locator('.workspace-branch-button').first().click();
   await expect(page.locator('.conversation-sidebar')).toBeHidden();
   expect(cursors).toEqual([]);

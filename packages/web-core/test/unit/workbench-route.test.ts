@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { ref, type Ref } from 'vue';
 import { parseWorkbenchRoute, type WorkbenchView } from '../../src/util/workbench-route.js';
+import { unboundAccountStorage } from '../../src/service/account-storage-service.js';
 import { createWorkbenchRouteService } from '../../src/service/workbench-route-service.js';
 
 describe('Shared workbench routes', () => {
@@ -30,6 +31,90 @@ describe('Shared workbench routes', () => {
 
   it('opens the Automations page from an existing schedule bookmark', () => {
     expect(parseWorkbenchRoute({ search: '?view=schedules' })).toEqual({ view: 'automations' });
+  });
+
+  function modeService(view: Ref<WorkbenchView>) {
+    return createWorkbenchRouteService({
+      storage: unboundAccountStorage,
+      view,
+      nodes: ref([]),
+      sessions: ref([]),
+      workspaceTarget: ref(),
+      selectedSessionId: ref(),
+      draftInput: ref(''),
+      managementSection: ref('users'),
+      activateWorkspace: vi.fn(),
+      openSession: vi.fn(),
+      lookupSession: vi.fn(),
+      openDraft: vi.fn(),
+      notice: vi.fn()
+    });
+  }
+
+  it('records a mode re-entered after another tab changed the preference, not background syncs', () => {
+    const location = new URL('https://example.test/console');
+    vi.stubGlobal('window', { location, history: { replaceState: vi.fn() } });
+    const view = ref<WorkbenchView>('nodes');
+    const service = modeService(view);
+    let saved = 'conversations';
+    const storage = {
+      ...unboundAccountStorage,
+      getItem: () => saved,
+      setItem: (_key: string, value: string) => {
+        saved = value;
+      }
+    };
+    service.bindStorage(storage);
+    saved = 'nodes';
+    service.sync();
+    expect(saved).toBe('nodes');
+    view.value = 'settings';
+    service.sync();
+    expect(saved).toBe('nodes');
+    view.value = 'conversations';
+    service.sync();
+    expect(saved).toBe('conversations');
+  });
+
+  it('does not let a delayed default Work sync overwrite a newer choice in another tab', () => {
+    vi.stubGlobal('window', {
+      location: new URL('https://example.test/console'),
+      history: { replaceState: vi.fn() }
+    });
+    const service = modeService(ref<WorkbenchView>('nodes'));
+    const setItem = vi.fn();
+    service.bindStorage({ ...unboundAccountStorage, setItem });
+    service.sync();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['', 'invalid', 'nodes'],
+    ['', 'blocked', 'nodes'],
+    ['', 'conversations', 'conversations'],
+    ['?view=nodes', 'conversations', 'nodes'],
+    ['?view=conversations&node=n&conversation=c', 'nodes', 'conversations'],
+    ['?view=settings', 'conversations', 'settings'],
+    ['?view=automations', 'nodes', 'automations'],
+    ['?view=management', 'conversations', 'management']
+  ])('resolves %s before saved mode %s', (search, saved, expected) => {
+    const location = new URL('https://example.test/console' + search);
+    vi.stubGlobal('window', { location, history: { replaceState: vi.fn() } });
+    const view = ref<WorkbenchView>(parseWorkbenchRoute(location).view ?? 'nodes');
+    const storage = {
+      ...unboundAccountStorage,
+      getItem: () => {
+        if (saved === 'blocked') throw new Error('blocked');
+        return saved;
+      },
+      setItem: vi.fn()
+    };
+    const service = modeService(view);
+    service.bindStorage(storage);
+    expect(view.value).toBe(expected);
+    if (search && (expected === 'nodes' || expected === 'conversations')) {
+      expect(storage.setItem).toHaveBeenCalledWith('mar.workbench.mode.v1', expected);
+    } else expect(storage.setItem).not.toHaveBeenCalled();
   });
 
   it('synchronizes all primary views without losing unrelated URL or history fields', () => {
@@ -65,6 +150,13 @@ describe('Shared workbench routes', () => {
       openDraft: vi.fn(),
       notice: vi.fn()
     });
+    const blocked = {
+      ...unboundAccountStorage,
+      setItem: () => {
+        throw new Error('blocked');
+      }
+    };
+    service.bindStorage(blocked);
     expect(service.conversationRoute).toEqual({ nodeId: 'n', conversationId: 'c' });
     service.sync();
     expect(url.searchParams.get('node')).toBe('node / one');

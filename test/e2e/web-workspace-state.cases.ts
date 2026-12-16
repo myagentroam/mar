@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
@@ -3061,7 +3062,7 @@ test('Work resource trees support local filtering and desktop and mobile sidebar
   await expect(tree.getByRole('button', { name: '运维节点', exact: true })).toBeVisible();
   expect(workspaceRequests).toBe(2);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await selectMobileMode(page, '工作');
   await expect(tree).toBeVisible();
   const mobileGroupToggle = productGroup.locator('.workspace-group-toggle');
   if ((await mobileGroupToggle.getAttribute('aria-expanded')) === 'false')

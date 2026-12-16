@@ -5,11 +5,13 @@ lastUpdated: 2026-12-16
 
 # Continue on Mobile
 
-On mobile, **Work** keeps your current Agent conversation in view. Selecting **Work** or **Chat** when that mode is not active switches modes and restores the existing content without opening a resource or history menu. If nothing is selected, the existing empty state is shown. Selecting the active **Work** entry toggles the Node → Workspace resource tree; selecting the active **Chat** entry toggles its history drawer. Admin and Settings retain their existing category-menu behavior.
+Tap the logo in the upper left and choose **Work** or **Chat**. Switching modes restores your previous content without opening a drawer. To browse Nodes and Workspaces, tap **Expand sidebar** to the left of the Workspace tabs. If no Workspace is selected, the button is next to the **Work** heading. The same button next to the page title opens chat history in **Chat** or the category menu in **Automations**, **Admin**, and **Settings**.
+
+To the right of the logo are **Sessions & notifications**, **Automations**, **Admin**, and **Settings**. Swipe these icons sideways if space is tight. **Notes** stays on the far right.
 
 In a work conversation, the title is on the left. The menu (which opens the session list), current session search, collaboration network, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 
-The **Sessions & notifications** icon is the first control after the logo. Swipe the main navigation sideways if space is tight. The icon opens one custom panel with separate **Recent Sessions** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates a main Workspace session or a chat that is running or stopping. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
+**Sessions & notifications** opens one custom panel with separate **Recent Sessions** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates a main Workspace session or a chat that is running or stopping. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
 
 Tap the fixed **Notes** icon on the right of the top bar to open the dialog without bringing up the keyboard. Use the close button or browser Back to return to your work. See [Personal notes](navigation.md#personal-notes).
 

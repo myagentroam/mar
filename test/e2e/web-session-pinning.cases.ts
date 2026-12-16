@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
@@ -1019,7 +1020,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
   await expect(scheduleMenu).toBeHidden();
   await page.screenshot({ path: info.outputPath('automations-mobile.png') });
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await selectMobileMode(page, '工作');
   await expect(panel.or(globalHistory)).toBeHidden();
 
   await page.setViewportSize(desktopViewport);
