@@ -1,6 +1,6 @@
 import { ConversationApprovals } from './conversation-approvals.js';
 import { conversationAutomationTools } from './conversation-automation-tools.js';
-import { personalAgentTools } from './personal-agent-tools.js';
+import { readFile } from 'node:fs/promises';
 import { memoryTools, readMemoryPage, type MessageFollows } from './memory-tools.js';
 import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
@@ -389,6 +389,26 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       input.signal?.throwIfAborted();
       metadata = await agent.getSession(input.sessionId).catch(() => undefined);
       input.signal?.throwIfAborted();
+      let prompt = input.prompt;
+      if (input.workWake?.kind === 'approval') {
+        const { messageId } = input.workWake;
+        let cursor: string | undefined;
+        do {
+          const page = await agent.sessionHistory(input.sessionId, {
+            limit: 100,
+            ...(cursor ? { cursor } : {})
+          });
+          const intent = page.entries.find(
+            (item) => item.kind === 'user' && item.clientMessageId === messageId
+          );
+          if (intent?.kind === 'user') {
+            prompt += '\nOriginal user request: ' + JSON.stringify(intent.text);
+            break;
+          }
+          cursor = page.nextCursor ?? undefined;
+          if (!cursor) throw new Error('WORK_INTENT_UNAVAILABLE');
+        } while (cursor);
+      }
       session = await agent.openSession(input.sessionId);
       input.signal?.throwIfAborted();
       // A fence can still win while the SDK opens the session. Never yield after reservation.
@@ -396,7 +416,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       input.reserveExecution?.();
       execution = session.run({
         prompt: input.userPrompt,
-        ...(input.prompt === input.userPrompt ? {} : { modelText: input.prompt }),
+        ...(prompt === input.userPrompt ? {} : { modelText: prompt }),
+        ...(input.workWake?.kind === 'review' ? { toolsDisabled: true } : {}),
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
@@ -666,7 +687,22 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
-        ...(runInput?.marpa ? [personalAgentTools(runInput.sessionId, runInput.marpa)] : []),
+        ...(runInput?.marpa
+          ? [
+              {
+                skills: [
+                  {
+                    name: 'marpa',
+                    description:
+                      'Use the Personal Agent CLI to query and dispatch work, manage goals, follow results, handle approvals, run commands and transfer files. Run marpa --help via run_command.',
+                    requiredTools: ['run_command'],
+                    load: () =>
+                      readFile(new URL('../../../marpa/SKILL.md', import.meta.url), 'utf8')
+                  }
+                ]
+              }
+            ]
+          : []),
         ...(runInput
           ? [
               conversationAutomationTools(

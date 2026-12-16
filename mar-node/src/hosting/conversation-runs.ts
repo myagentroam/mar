@@ -1,3 +1,4 @@
+import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import { openRegularFile } from './conversation-file-identity.js';
@@ -13,7 +14,10 @@ import { hostedPackages } from '../runner/mar-agent/runtime-packages.js';
 import { mkdir } from 'node:fs/promises';
 import { readConversationPreferences } from './conversation-preferences.js';
 import { AgentError } from '@myagentroam/agent';
-import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
+import {
+  personalAgentReadOnly,
+  type MarAgentRuntimeModelConfiguration
+} from '@myagentroam/protocol';
 import {
   marAgentGeneratedImagesDirectory,
   conversationGeneratedImagesDisplayDirectory
@@ -80,6 +84,7 @@ export type HostedProcessResources = Pick<
 >;
 
 interface HostedRunAdmission {
+  readonly workWake?: import('@myagentroam/protocol').WorkWake;
   readonly personalAgentRevision: number | undefined;
   readonly automation?: ConversationAutomation;
   readonly consumedMemoryVersion?: number;
@@ -100,8 +105,7 @@ export type ConversationScheduling = Pick<
 interface ConversationRunsOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
-  readonly personalAgentTool?:
-    import('../runner/mar-agent/personal-agent-tools.js').PersonalAgentRelay | undefined;
+  readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
   readonly automationTool?:
     | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
     | undefined;
@@ -194,7 +198,7 @@ export class ConversationRuns {
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle, input.personalAgentRevision);
+    this.accept(conversation.id, handle, input.personalAgentRevision, input.workWake);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -258,6 +262,7 @@ export class ConversationRuns {
   async startMessage(
     payload: {
       readonly automation?: ConversationAutomation;
+      readonly workWake?: import('@myagentroam/protocol').WorkWake;
       readonly personalAgentRevision?: number;
       readonly consumedMemoryVersion?: number;
       readonly userId: number;
@@ -372,6 +377,7 @@ export class ConversationRuns {
       generatedImagesLogicalPath
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
+    let marpa: Awaited<ReturnType<typeof acquireSandboxMarpa>> | undefined;
     let handle: ConversationRuntimeHandle;
     let restoreQuota: (() => Promise<void>) | undefined;
     const startup: StartingRun = { controller: new AbortController() };
@@ -385,32 +391,40 @@ export class ConversationRuns {
             environment,
             paths.temporaryRootDirectory
           );
+    const releaseResources = async () => {
+      await Promise.all([git?.close(), marpa?.close()]);
+    };
     try {
+      const { personalAgentRevision: revision } = payload;
+      const { personalAgentTool, automationTool, notify, scheduling } = this.options;
+      if (revision && personalAgentTool && payload.workWake?.kind !== 'review') {
+        marpa = await acquireSandboxMarpa(paths.temporaryRootDirectory, (command, signal) => {
+          if (payload.automation && !personalAgentReadOnly(command))
+            throw new AgentError(
+              'RESOURCE_ACCESS_DENIED',
+              'Scheduled runs can only read work data.'
+            );
+          return personalAgentTool(
+            {
+              userId: payload.userId,
+              conversationId: conversation.id,
+              source: payload.workWake ? 'APPROVAL' : payload.automation ? 'SCHEDULED' : 'MANUAL',
+              messageId: input.clientMessageId,
+              ...(payload.workWake ? { wake: payload.workWake } : {}),
+              revision,
+              command
+            },
+            signal
+          );
+        });
+      }
       // Preparation can yield to deletion; check once after all resources are ready.
       if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
       assertRuntimeAdmission();
-      const { personalAgentRevision: revision } = payload;
-      const { personalAgentTool, automationTool, notify, scheduling } = this.options;
       const runInput: ConversationRuntimeRunInput = {
-        ...(revision && personalAgentTool
-          ? {
-              marpa: (command, signal) => {
-                if (payload.automation && command.action.startsWith('approval.'))
-                  throw new Error('RESOURCE_ACCESS_DENIED');
-                return personalAgentTool(
-                  {
-                    userId: payload.userId,
-                    conversationId: conversation.id,
-                    source: payload.automation ? 'SCHEDULED' : 'MANUAL',
-                    revision,
-                    command
-                  },
-                  signal
-                );
-              }
-            }
-          : {}),
-        ...(notify && scheduling?.supportsNotification()
+        ...(marpa ? { marpa: true } : {}),
+        ...(payload.workWake ? { workWake: payload.workWake } : {}),
+        ...(!payload.workWake && notify && scheduling?.supportsNotification()
           ? {
               notify: (request) =>
                 notify({
@@ -422,7 +436,10 @@ export class ConversationRuns {
                 })
             }
           : {}),
-        ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
+        ...(!payload.workWake &&
+        !payload.automation &&
+        scheduling?.supportsAutomation() &&
+        automationTool
           ? {
               automationTool: (command, signal) =>
                 automationTool(
@@ -480,7 +497,7 @@ export class ConversationRuns {
           generatedImagesLogicalPath,
           connectorMounts,
           packageRuntime,
-          git?.profile
+          [git, marpa].flatMap((lease) => (lease ? [lease.profile] : []))
         ),
         webAccess: version.draft.networkMode !== 'NONE',
         onApproval: (runId, id) =>
@@ -523,7 +540,7 @@ export class ConversationRuns {
       );
       startup.handle = handle;
     } catch (error) {
-      await git?.close();
+      await releaseResources();
       if (this.startingRuns.delete(conversation.id))
         this.publishActivity(payload.userId, conversation, 'IDLE', this.options.now());
       await restoreQuota?.();
@@ -547,7 +564,7 @@ export class ConversationRuns {
         status: 'FAILED' as const,
         completedAt: this.options.now()
       }))
-      .finally(git?.close);
+      .finally(releaseResources);
     let accepted: {
       readonly conversation: ConversationManifest;
     };
@@ -643,6 +660,7 @@ export class ConversationRuns {
       );
     this.adopt({
       personalAgentRevision: payload.personalAgentRevision,
+      ...(payload.workWake ? { workWake: payload.workWake } : {}),
       ...(payload.automation ? { automation: payload.automation } : {}),
       ...(payload.consumedMemoryVersion !== undefined
         ? { consumedMemoryVersion: payload.consumedMemoryVersion }
@@ -707,7 +725,7 @@ export class ConversationRuns {
   private readonly startingRuns = new Map<string, StartingRun>();
   private readonly activeRuns = new Map<
     string,
-    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision'>
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'workWake'>
   >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
@@ -751,6 +769,7 @@ export class ConversationRuns {
 
   async replaceMessage(
     payload: {
+      readonly workWake?: import('@myagentroam/protocol').WorkWake;
       readonly personalAgentRevision?: number;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly userId: number;
@@ -774,7 +793,11 @@ export class ConversationRuns {
     }
     // A native steer inherits the original tool snapshot and shares its transcript.
     // A role switch must neither append to that Run nor silently cancel it.
-    if (active.personalAgentRevision !== payload.personalAgentRevision)
+    if (
+      active.workWake ||
+      payload.workWake ||
+      active.personalAgentRevision !== payload.personalAgentRevision
+    )
       throw new Error('CONVERSATION_RUN_ACTIVE');
     const { handle } = active;
     const steerPrompt = steerComposerMessage(input.prompt);
@@ -925,9 +948,14 @@ export class ConversationRuns {
   accept(
     conversationId: string,
     handle: ConversationRuntimeHandle,
-    personalAgentRevision?: number
+    personalAgentRevision?: number,
+    workWake?: import('@myagentroam/protocol').WorkWake
   ): void {
-    this.activeRuns.set(conversationId, { handle, personalAgentRevision });
+    this.activeRuns.set(conversationId, {
+      handle,
+      personalAgentRevision,
+      ...(workWake ? { workWake } : {})
+    });
   }
 
   trackSettlement(conversationId: string, settlement: Promise<void>): void {

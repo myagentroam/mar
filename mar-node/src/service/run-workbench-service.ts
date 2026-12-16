@@ -204,6 +204,8 @@ export class RunWorkbenchService {
     const run = this.requireOwnedRun(input.runId, input.__requestUserId);
     if (input.workspaceId !== undefined && run.workspaceId !== input.workspaceId)
       throw new Error('RUN_NOT_FOUND');
+    if (input.sessionId !== undefined && run.sessionId !== input.sessionId)
+      throw new Error('RUN_NOT_FOUND');
     const next = this.options.runtime.transitionRun(run.id, 'CANCELLING');
     const executionId = this.options.runtime.currentExecutionId(run.id);
     const turn = this.options.runtime.conversationTurnForRun(run.id);

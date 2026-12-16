@@ -65,6 +65,7 @@ function advancesVisibleResponse(
 }
 
 export interface RunEventServiceOptions {
+  readonly workSignals?: import('../service/work-signals.js').WorkSignals;
   readonly runtime: NodeRuntimeState;
   readonly metrics: NodeMetrics;
   readonly isBootstrapSession: (sessionId: string) => boolean;
@@ -331,13 +332,48 @@ export class RunEventService {
         ...(observedTerminalStatus === undefined ? {} : { terminalStatus: observedTerminalStatus }),
         ...(finalStatus === undefined ? {} : { runTerminal: true })
       });
-    const notificationPayload = this.notificationPayload(
-      runId,
-      eventType,
-      payload,
-      finalStatus,
-      manuallyInterrupted || !targetsCurrentTurn
-    );
+    let delegated = false;
+    if (
+      recorded &&
+      this.options.workSignals &&
+      (terminalExecution || eventType === 'approval.request')
+    ) {
+      const turn = targetTurn ?? currentTurn;
+      const item = turn?.items.find((entry) => entry.id === turn.userItemId);
+      if (item && isPlainRecord(item.payload) && typeof item.payload.clientMessageId === 'string') {
+        const target = {
+          workspaceId: run.workspaceId,
+          sessionId: run.sessionId,
+          clientMessageId: item.payload.clientMessageId
+        };
+        if (terminalExecution)
+          delegated = this.options.workSignals.observe(
+            target,
+            'terminal',
+            typeof item.payload.text === 'string' ? item.payload.text : undefined
+          );
+        else if (isPlainRecord(payload)) {
+          const approval = this.options.runtime
+            .listApprovals(runId)
+            .find((entry) => entry.id === payload.approvalId && entry.status === 'PENDING');
+          if (approval)
+            delegated = this.options.workSignals.observe(
+              target,
+              { runId, approvalId: approval.id, expiresAt: approval.expiresAt },
+              typeof item.payload.text === 'string' ? item.payload.text : undefined
+            );
+        }
+      }
+    }
+    const notificationPayload = delegated
+      ? undefined
+      : this.notificationPayload(
+          runId,
+          eventType,
+          payload,
+          finalStatus,
+          manuallyInterrupted || !targetsCurrentTurn
+        );
     if (publicStatus !== undefined) {
       this.options.emitWorkbench('run', { run: currentRun });
       const session =

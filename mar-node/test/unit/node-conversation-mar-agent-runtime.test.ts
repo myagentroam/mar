@@ -1,5 +1,7 @@
+import { acquireSandboxMarpa } from '../../src/service/sandbox-marpa.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { directLocalProcessExecutor } from '../../../mar-agent/dist/host/local-process-executor.js';
 import { createAgentWithAdapter } from '../../../mar-agent/dist/sdk/agent.js';
 import type { ModelEvent } from '../../../mar-agent/dist/model/contracts.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -1302,9 +1304,89 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(delta.itemId).toBe(item.item.itemId);
   });
 
-  it.each(['APPROVED', 'REJECTED', 'INTERRUPTED', 'DIRECT'] as const)(
-    'gates the exact Personal Agent decision through hosted Auto: %s',
-    async (decision) => {
+  it('removes every tool for a review, restores tools and reads original intent for approval', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-review-'));
+    const rounds: { tools: string[]; messages: string }[] = [];
+    const runtime = new MarAgentConversationRuntime({
+      generateTitle: async () => undefined,
+      createAgent: (options) =>
+        createAgentWithAdapter(options, (configuration) => ({
+          configuration,
+          async *start(request): AsyncIterable<ModelEvent> {
+            rounds.push({
+              tools: request.tools.map((t) => t.name),
+              messages: JSON.stringify(request.messages)
+            });
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        }))
+    });
+    try {
+      const workspaceDirectory = join(root, 'workspace');
+      await mkdir(workspaceDirectory);
+      const base = {
+        conversationId: 'chat',
+        workspaceDirectory,
+        homeDirectory: join(root, 'home'),
+        systemInstruction: 'Hosted.',
+        models: [{ ...model, codeMode: true }],
+        pathMounts: [],
+        processExecutor: directLocalProcessExecutor
+      };
+      const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+      const send = async (
+        clientMessageId: string,
+        prompt: string,
+        workWake?: import('@myagentroam/protocol').WorkWake
+      ) => {
+        const handle = await runtime.startRun({
+          ...base,
+          sessionId,
+          clientMessageId,
+          prompt,
+          userPrompt: prompt,
+          attachmentIds: [],
+          access: 'auto',
+          modelId: model.id,
+          temporaryDirectory: root,
+          webAccess: false,
+          ...(workWake ? { workWake } : {})
+        });
+        await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+      };
+      await send('original', 'Audit files');
+      await send('review', 'Report failure', { kind: 'review' });
+      await send('approval', 'Inspect', {
+        kind: 'approval',
+        messageId: 'original',
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        runId: 'r',
+        approvalId: 'a'
+      });
+      await send('next', 'Next');
+      expect(rounds[1]?.tools).toEqual([]);
+      expect(rounds[2]?.messages).toContain('Original user request:');
+      expect(rounds[3]?.tools.length).toBeGreaterThan(0);
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it.each([
+    ['direct', 'APPROVED'],
+    ['direct', 'REJECTED'],
+    ['direct', 'INTERRUPTED'],
+    ['direct', 'ALLOW'],
+    ['code', 'APPROVED'],
+    ['code', 'REJECTED'],
+    ['code', 'ALLOW'],
+    ['mixed', 'APPROVED']
+  ] as const)(
+    'gates the exact Personal Agent decision through hosted Auto: %s %s',
+    async (caller, decision) => {
       const root = await mkdtemp(join(tmpdir(), 'mar-hosted-pa-'));
       const workspaceDirectory = join(root, 'workspace');
       const target = {
@@ -1328,29 +1410,56 @@ describe('MAR Agent hosted conversation runtime', () => {
       ];
       const marpa = vi.fn(async () => ({ details: { command: 'pwd' } }));
       const onApproval = vi.fn();
-      let round = 0;
+      const cli = await acquireSandboxMarpa(root, marpa);
+      let round = caller === 'direct' && decision === 'APPROVED' ? -1 : 0;
       const runtime = new MarAgentConversationRuntime({
         generateTitle: async () => undefined,
         createAgent: (options) =>
           createAgentWithAdapter(options, (configuration) => ({
             configuration,
-            async *start(): AsyncIterable<ModelEvent> {
+            async *start(request): AsyncIterable<ModelEvent> {
               const i = round++;
+              expect(request.tools.map((t) => t.name)).not.toContain('marpa');
+              if (i === -1) {
+                yield {
+                  type: 'client_tool.call',
+                  callId: 'guide',
+                  name: 'skill_load',
+                  arguments: { name: 'marpa' }
+                };
+                yield { type: 'completed', reason: 'tool_use' };
+                return;
+              }
+              if (i === 0 && caller === 'direct' && decision === 'APPROVED')
+                expect(JSON.stringify(request.messages)).toContain('marpa agents list');
               if (i < 2) {
+                const command = [
+                  'marpa',
+                  'agents',
+                  'approval',
+                  i === 0 ? 'show' : 'decide',
+                  ...args,
+                  ...(i === 0 ? [] : ['--decision', 'approve'])
+                ].join(' ');
+                const input = {
+                  command,
+                  login: false,
+                  permission:
+                    i === 0 || decision === 'ALLOW'
+                      ? null
+                      : { action: 'ask', reason: 'Confirm the requested operation.' }
+                };
+                const useCode = caller === 'code' || (caller === 'mixed' && i === 1);
                 yield {
                   type: 'client_tool.call',
                   callId: 'call-' + i,
-                  name: 'marpa',
-                  arguments:
-                    i === 0
-                      ? { argv: ['agents', 'approval', 'show', ...args] }
-                      : {
-                          argv: ['agents', 'approval', 'decide', ...args, '--decision', 'approve'],
-                          permission:
-                            decision === 'DIRECT'
-                              ? null
-                              : { action: 'ask', reason: 'Confirm the requested operation.' }
-                        }
+                  name: useCode ? 'run_code' : 'run_command',
+                  arguments: useCode
+                    ? {
+                        code: `observe.result(await tools.run_command(${JSON.stringify(caller === 'mixed' ? { command, login: false } : input)}));`,
+                        permission: caller === 'mixed' ? input.permission : null
+                      }
+                    : input
                 };
                 yield { type: 'completed', reason: 'tool_use' };
               } else {
@@ -1367,9 +1476,19 @@ describe('MAR Agent hosted conversation runtime', () => {
           workspaceDirectory,
           homeDirectory: join(root, 'home'),
           systemInstruction: 'Hosted.',
-          models: [{ ...model, codeMode: decision === 'DIRECT' }],
+          models: [{ ...model, codeMode: caller !== 'direct' || decision === 'ALLOW' }],
           pathMounts: [],
-          processExecutor: { spawn: vi.fn() }
+          processExecutor: {
+            spawn: (request: import('@myagentroam/agent/host').LocalProcessSpawnRequest) =>
+              directLocalProcessExecutor.spawn({
+                ...request,
+                environment: {
+                  ...request.environment,
+                  MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock'),
+                  PATH: cli.profile.mount.source + ':' + process.env.PATH
+                }
+              })
+          }
         };
         const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
         const handle = await runtime.startRun({
@@ -1383,10 +1502,10 @@ describe('MAR Agent hosted conversation runtime', () => {
           modelId: model.id,
           temporaryDirectory: root,
           webAccess: false,
-          marpa,
+          marpa: true,
           onApproval
         });
-        if (decision === 'DIRECT') {
+        if (decision === 'ALLOW') {
           await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
           expect(onApproval).not.toHaveBeenCalled();
           expect(marpa).toHaveBeenCalledTimes(2);
@@ -1423,6 +1542,7 @@ describe('MAR Agent hosted conversation runtime', () => {
           );
       } finally {
         await runtime.dispose();
+        await cli.close();
         await rm(root, { recursive: true, force: true });
       }
     }

@@ -46,7 +46,8 @@ export function conversationSandboxProfile(
       access: 'READ_ONLY'
     });
 
-  if (input.git) mounts.push(input.git.mount);
+  const mountedCommands = input.mountedCommands ?? [];
+  for (const { mount } of mountedCommands) mounts.push(mount);
   for (const mount of input.connectorMounts ?? [])
     mounts.push({
       source: mount.physicalPath,
@@ -78,7 +79,7 @@ export function conversationSandboxProfile(
   return {
     commands: [
       ...bundledCommands().map(({ name, source }) => ({ name, source })),
-      ...(input.git ? [input.git.command] : [])
+      ...mountedCommands.map(({ command }) => command)
     ],
     policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
     networkMode: input.networkMode,

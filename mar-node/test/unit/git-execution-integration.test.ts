@@ -87,7 +87,7 @@ describe('GitExecutionService real Git integration', () => {
               workDirectory,
               temporaryDirectory: temporaryDirectoryPath,
               networkMode,
-              git: git.profile
+              mountedCommands: [git.profile]
             })
           });
           const child = await executor.spawn({

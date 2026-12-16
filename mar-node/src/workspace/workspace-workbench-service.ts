@@ -1,3 +1,5 @@
+import { personalAgentRemoteSchema } from '@myagentroam/protocol';
+import { workspaceTransfer } from './workspace-transfer.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
@@ -112,6 +114,16 @@ export class WorkspaceWorkbenchService {
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
       ...this.watchController.operations(),
+      'workspace.files.transfer': (data) => {
+        const command = personalAgentRemoteSchema.parse(data);
+        if (command.action === 'exec') throw new Error('UPLOAD_INVALID');
+        return workspaceTransfer(
+          this.options.requireWorkspace(command.workspaceId),
+          this.options.uploads,
+          command,
+          (data as { __requestAbortSignal?: AbortSignal }).__requestAbortSignal
+        );
+      },
       'workspace.files.list': (data) => this.listFiles(record(data)),
       'workspace.file.read': (data) => this.readFile(record(data)),
       'workspace.file.write': (data) => this.writeFile(record(data)),

@@ -58,6 +58,27 @@ describe('execution resource control', () => {
     });
     control.close();
   });
+  it('reports a lost remote command receipt as uncertain rather than a message submission failure', async () => {
+    const sent: NodeEnvelope[] = [];
+    const control = new RunAuthorizationControl((e) => sent.push(e));
+    control.connected();
+    const pending = control.invokePersonalAgent(
+      {
+        source: 'MANUAL',
+        userId: 1,
+        conversationId: 'chat',
+        revision: 1,
+        command: { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' }
+      },
+      new AbortController().signal
+    );
+    control.disconnected();
+    await expect(pending).rejects.toMatchObject({
+      code: 'REMOTE_OPERATION_OUTCOME_UNKNOWN',
+      details: { requestId: sent[0]!.id }
+    });
+    control.close();
+  });
   it.each(['disconnect', 'timeout', 'invalid', 'mixed', 'wrong', 'success'])(
     'requires a single matching receipt for an approval decision: %s',
     async (mode) => {

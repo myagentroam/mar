@@ -11,6 +11,7 @@
   "type": "module",
   "files": [
     "dist/**/*.js",
+    "marpa/",
     "dist/terminal-pty-host.mjs",
     "dist/terminal-pty-tree.mjs",
     "dist/marctl/**/*.mjs",

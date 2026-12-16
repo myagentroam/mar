@@ -90,6 +90,7 @@ export class ExecutionToolCatalog {
       registry: DeferredMcpRegistry;
       messages: SessionModelMessage[];
       model: ResolvedModelConfiguration;
+      toolsDisabled?: boolean;
       child: boolean;
       mode: ExecutionMode;
       codeExecute: boolean;
@@ -100,6 +101,7 @@ export class ExecutionToolCatalog {
     }
   ) {}
   eligible(tool: ClientToolDefinition): boolean {
+    if (this.input.toolsDisabled) return false;
     toolCallers(tool);
     if (this.input.child && (tool.agentScope === 'ROOT_ONLY' || tool.name === 'question'))
       return false;

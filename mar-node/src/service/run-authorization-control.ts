@@ -4,6 +4,8 @@ import {
   createEnvelope,
   executionPrepareResponseSchema,
   executionPrepareRequestSchema,
+  publicErrorMessage,
+  personalAgentReadOnly,
   personalAgentResponseSchema,
   automationPrepareSchema,
   automationBeginSchema,
@@ -80,6 +82,8 @@ export class RunAuthorizationControl {
     if (
       envelope.type !== 'automation.execution.prepare.response' &&
       envelope.type !== 'automation.execution.begin.response' &&
+      envelope.type !== 'work.signal.response' &&
+      envelope.type !== 'work.approval.register.response' &&
       envelope.type !== 'personal-agent.call.response' &&
       envelope.type !== 'automation.tool.call.response' &&
       envelope.type !== 'automation.conversation.cleanup.response' &&
@@ -151,12 +155,39 @@ export class RunAuthorizationControl {
     );
   }
 
+  workSignal: import('./work-signals.js').WorkTransport = (type, data) =>
+    this.exchange(type, data, 'WORK_SIGNAL', (payload) => {
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !('accepted' in payload) ||
+        payload.accepted !== true
+      )
+        throw new Error('NODE_RESPONSE_INVALID');
+      return payload;
+    });
+
   invokePersonalAgent(
     input: import('@myagentroam/protocol').PersonalAgentRequest,
     signal: AbortSignal
   ) {
     const { command } = input;
     const writing = command.action === 'approval.decide';
+    const remoteWrite = command.action === 'exec' || command.action === 'upload';
+    const missing = writing
+      ? unconfirmedDecision
+      : personalAgentReadOnly(command) ||
+          command.action === 'approval.show' ||
+          command.action === 'download'
+        ? undefined
+        : (requestId: string) =>
+            new AgentError(
+              remoteWrite ? 'REMOTE_OPERATION_OUTCOME_UNKNOWN' : 'MESSAGE_INPUT_NOT_CONFIRMED',
+              remoteWrite
+                ? publicErrorMessage('REMOTE_OPERATION_OUTCOME_UNKNOWN')
+                : 'The operation could not be confirmed. Check the target before retrying.',
+              { details: { requestId } }
+            );
     return this.exchange(
       'personal-agent.call',
       input,
@@ -164,7 +195,7 @@ export class RunAuthorizationControl {
       (payload, requestId) => {
         const parsed = personalAgentResponseSchema.safeParse(payload);
         if (!parsed.success) {
-          if (writing) throw unconfirmedDecision(requestId);
+          if (missing) throw missing(requestId);
           throw new AgentError('NODE_RESPONSE_INVALID', 'Invalid Personal Agent response.', {
             details: { requestId }
           });
@@ -187,7 +218,7 @@ export class RunAuthorizationControl {
         return { sessionId, runId, approvalId, decision };
       },
       signal,
-      writing ? unconfirmedDecision : undefined
+      missing
     );
   }
 

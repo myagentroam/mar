@@ -32,6 +32,8 @@ const BROWSER_WORKSPACE_SAVE_TIMEOUT_MS = 120_000;
 
 // Fixed server-side operations still pass their own resource authorization below.
 const FIXED_SERVER_NODE_OPERATIONS = new Set<string>([
+  'terminal.command.run',
+  'workspace.files.transfer',
   'terminal.copy.open',
   'computer.use.open',
   'computer.use.attach',
@@ -104,6 +106,8 @@ const AUDITED_MANAGEMENT_RELAY_OPERATIONS = new Set<string>([
   'workspace.files.upload.complete',
   'workspace.files.upload.cancel',
   'terminal.open',
+  'terminal.command.run',
+  'workspace.files.transfer',
   'terminal.command.open',
   'terminal.copy.open',
   'node.skills.install',
@@ -138,6 +142,7 @@ export class NodeRequestBroker {
     private readonly socketFor: (nodeId: string) => WebSocket | undefined,
     private readonly connectionPolicy: {
       readonly allows: (socket: WebSocket, operation: string) => boolean;
+      readonly supportsWorkSignals?: (nodeId: string) => boolean;
       readonly supportsDurableExecutionInput?: (nodeId: string) => boolean;
     },
     private readonly services: {
@@ -452,6 +457,13 @@ export class NodeRequestBroker {
       connection !== undefined &&
       (workInput || operation === 'conversation.runtime.message') &&
       this.connectionPolicy.supportsDurableExecutionInput?.(nodeId) !== true
+    )
+      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
+    const hints = user.preparedExecution?.dispatchHints;
+    if (
+      connection &&
+      (hints?.workWake || hints?.delegatedWork || operation === 'session.work.subscribe') &&
+      !this.connectionPolicy.supportsWorkSignals?.(nodeId)
     )
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
     const goalCommand =

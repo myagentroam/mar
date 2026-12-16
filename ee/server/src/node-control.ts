@@ -19,6 +19,7 @@ import type { WebSocket } from 'ws';
 import {
   MODEL_USAGE_BATCH_BYTES,
   personalAgentRequestSchema,
+  workApprovalRegistrationSchema,
   automationBeginSchema,
   automationRunFactSchema,
   automationNotificationSchema,
@@ -154,6 +155,11 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
   readonly automationDispatch?: Pick<AutomationDispatchBridge, 'prepare' | 'begin'>;
+  readonly workSignal?: (nodeId: string, id: string) => Promise<void>;
+  readonly workApproval?: (
+    nodeId: string,
+    data: import('@myagentroam/protocol').WorkApprovalRegistration
+  ) => Promise<{ notifyId?: string }>;
   readonly personalAgentTool?: (
     nodeId: string,
     input: import('@myagentroam/protocol').PersonalAgentRequest
@@ -1266,6 +1272,27 @@ export class NodeControl extends NodeIdentityControl {
         if (socket === this.automationConnection(nodeId))
           this.send(socket, 'automation.session.removed.ack', { receiptId: parsed.data.receiptId });
       }
+      return true;
+    }
+    if (envelope.type === 'work.signal' || envelope.type === 'work.approval.register') {
+      if (socket !== this.sockets.get(nodeId) || !this.allowsNodeBusiness(socket)) return true;
+      let response: object = { accepted: false };
+      try {
+        if (envelope.type === 'work.signal') {
+          const id = (envelope.payload as { notifyId?: unknown })?.notifyId;
+          if (typeof id === 'string' && this.consumers.workSignal) {
+            await this.consumers.workSignal(nodeId, id);
+            response = { accepted: true };
+          }
+        } else if (this.consumers.workApproval) {
+          const data = workApprovalRegistrationSchema.parse(envelope.payload);
+          response = { accepted: true, ...(await this.consumers.workApproval(nodeId, data)) };
+        }
+      } catch {
+        /* The producer retains unacknowledged signals. */
+      }
+      if (socket === this.sockets.get(nodeId))
+        this.send(socket, envelope.type + '.response', response, envelope.id);
       return true;
     }
     if (envelope.type === 'personal-agent.call') {

@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { createTestSessionWatch } from './support/conversation-watch.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -60,11 +62,19 @@ describe('Node hosted conversation watch', () => {
           undefined
         );
         await send({ ...data, __requestUserId: 7 });
-        const tool = f.runtime.startRun.mock.calls[0]![0].marpa;
-        if (mode === 'ordinary') expect(tool).toBeUndefined();
+        const profile = f.processExecutorFactory.mock.calls
+          .at(-1)![0]
+          .mountedCommands?.find(({ command }) => command.name === 'marpa');
+        if (mode === 'ordinary') expect(profile).toBeUndefined();
         else {
-          const signal = new AbortController().signal;
-          expect(await tool!({ action: 'nodes' }, signal)).toEqual({
+          const call = (args: string[]) =>
+            promisify(execFile)(profile!.command.source, args, {
+              cwd: profile!.mount.source,
+              env: { ...process.env, MARPA_SOCKET: 'relay.sock' }
+            });
+          const { stdout } = await call(['nodes']);
+          expect(JSON.parse(stdout)).toEqual({
+            messageId: id,
             userId: 7,
             conversationId,
             revision: 3,
@@ -72,22 +82,26 @@ describe('Node hosted conversation watch', () => {
             command: { action: 'nodes' }
           });
           if (mode === 'scheduled')
-            expect(() =>
-              tool!(
-                {
-                  action: 'approval.show',
-                  nodeId: 'n',
-                  workspaceId: 'w',
-                  sessionId: 's',
-                  runId: 'r',
-                  approvalId: 'a'
-                },
-                signal
-              )
-            ).toThrow('RESOURCE_ACCESS_DENIED');
+            await expect(
+              call([
+                'agents',
+                'approval',
+                'show',
+                '--node',
+                'n',
+                '--workspace',
+                'w',
+                '--session',
+                's',
+                '--run',
+                'r',
+                '--approval',
+                'a'
+              ])
+            ).rejects.toMatchObject({ stderr: expect.stringContaining('RESOURCE_ACCESS_DENIED') });
         }
-        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
       } finally {
+        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
         await f.service.dispose();
       }
     }
@@ -2764,6 +2778,11 @@ async function watchFixture(
     observeConversation: vi.fn(),
     wake: vi.fn()
   };
+  const processExecutorFactory = vi.fn(
+    (
+      _input: import('../../src/hosting/conversation-templates.js').ConversationProcessExecutorInput
+    ) => ({ spawn: vi.fn() }) as never
+  );
   const service = new ConversationNodeService({
     scheduling,
     personalAgentTool: async (request) => request,
@@ -2778,12 +2797,13 @@ async function watchFixture(
     emitWatchEvent: (frame) => frames.push(frame as Record<string, unknown>),
     nextWorkbenchEvent: (payload) => workbench.next('conversation', payload),
     emitWorkbenchEvent: (event) => workbench.publish(event),
-    processExecutorFactory: vi.fn(() => ({ spawn: vi.fn() }) as never),
+    processExecutorFactory,
     id: () => `conversation-${++id}`,
     ...(now === undefined ? {} : { now }),
     readImage: vi.fn(async () => undefined)
   });
   return {
+    processExecutorFactory,
     database,
     store,
     runtime,

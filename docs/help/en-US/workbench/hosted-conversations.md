@@ -73,6 +73,12 @@ Switching doesn't move your conversation or change the environment preference fo
 2. Ask, for example, “Which sessions in the development workspace are waiting for approval?” If the assistant asks you to confirm, review the operation first. If the outcome is unclear, check the work session before asking again. Scheduled runs can query work but cannot decide approvals.
 3. Select **… → Remove Personal Agent** to return to a regular chat, even if the assistant is listed as **Unavailable**. This does not undo completed actions. After a role change, wait for the current reply to finish before sending another message.
 
+**Set the scope before delegating.** Your assistant can start or reuse a session in an authorized workspace, change its goal, stop the current task and decide approvals for delegated work based on your original request. It may approve an operation without asking you first. You can take over in the work session. Stopping a task does not undo changes. Scheduled runs can only query work.
+
+For example, ask “Start a session in the development workspace to review recent changes and tell me when it finishes.” Messages to existing sessions queue by default. Say explicitly if you want to steer an active task. Acceptance does not mean completion. You can also ask to follow a running task once or cancel the follow-up without stopping the task. Follow-ups expire after 24 hours at most. Even with the page closed, the assistant reviews the result when the original chat is idle and uses its notification settings. Reviews consume model usage. If you switch assistants, lose access or the follow-up expires, check the work session for the result.
+
+**Remote commands and file transfers require permission to use the target Node.** Specify the Node, workspace, transfer direction and relative path. Uploads copy files from the chat environment to the workspace; downloads do the reverse. Explicitly authorize any overwrite. Commands start in the workspace directory but can affect resources outside it. If the connection drops or the outcome is unclear, check the work session and destination files before trying again.
+
 The assistant can read existing personal memory according to your settings. Messages sent while it is your assistant do not contribute to personal memory. Removing the role resumes learning from new messages only.
 
 ## Review and update personal memory

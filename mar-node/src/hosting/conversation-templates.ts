@@ -27,7 +27,14 @@ export interface ConversationProcessExecutorInput {
   readonly workDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
-  readonly git?: import('../service/sandbox-git.js').SandboxGitMount;
+  readonly mountedCommands?: readonly {
+    readonly command: { readonly name: string; readonly source: string };
+    readonly mount: {
+      readonly source: string;
+      readonly destination: string;
+      readonly access: 'READ_ONLY';
+    };
+  }[];
   readonly packageRuntime?: LinuxSandboxRuntime;
   readonly connectorMounts?: readonly WorkspacePathMount[];
   readonly temporaryDirectory: string;
@@ -129,10 +136,10 @@ export class ConversationTemplates {
     generatedImagesLogicalPath?: string,
     connectorMounts: readonly WorkspacePathMount[] = [],
     packageRuntime?: LinuxSandboxRuntime,
-    git?: ConversationProcessExecutorInput['git']
+    mountedCommands: ConversationProcessExecutorInput['mountedCommands'] = []
   ): LocalProcessExecutor {
     return this.processExecutorFactory({
-      ...(git ? { git } : {}),
+      mountedCommands,
       workspaceDirectory: version.templateDirectory,
       sourceWorkspacePath: version.sourceWorkspacePath,
       filesDirectory: paths.filesDirectory,

@@ -1,3 +1,4 @@
+import { delegatedWorkSchema, workWakeSchema } from './personal-agent.js';
 import { preparedMemorySchema } from './memory.js';
 import { preparedConnectorsSchema } from './connectors.js';
 import { z } from 'zod';
@@ -26,6 +27,8 @@ export const preparedExecutionSchema = z.object({
     .object({
       searchBackendAvailable: z.boolean().optional(),
       browserUseEnabled: z.boolean().optional(),
+      delegatedWork: delegatedWorkSchema.optional(),
+      workWake: workWakeSchema.optional(),
       personalAgentRevision: z.number().int().positive().optional(),
       consumedMemoryVersion: z.number().int().nonnegative().optional(),
       conversationOwnerProbe: z.boolean().optional(),

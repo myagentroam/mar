@@ -1,0 +1,99 @@
+import { it, expect } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm, readFile, writeFile, rename, utimes } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { acquireSandboxMarpa } from '../../src/service/sandbox-marpa.js';
+import { TerminalManager } from '../../src/terminal.js';
+import { runTerminalCommand } from '../../src/service/terminal-command.js';
+import { workspaceTransfer } from '../../src/workspace/workspace-transfer.js';
+import { WorkspaceUploadService } from '../../src/workspace/workspace-upload-service.js';
+
+it.runIf(process.platform === 'linux')(
+  'preserves binary data over multiple chunks, refuses overwrite and separates exit codes',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pa-remote-'));
+    const manager = new TerminalManager();
+    const uploads = new WorkspaceUploadService(
+      () => {},
+      () => root
+    );
+    const workspace = { path: root, id: 'w' } as never;
+    const cli = await acquireSandboxMarpa(root, async (command, signal) => {
+      if (command.action === 'exec')
+        return runTerminalCommand(manager, workspace, command.content, signal);
+      if (command.action === 'upload' || command.action === 'download')
+        return workspaceTransfer(workspace, uploads, command, signal);
+      throw new Error('unexpected command');
+    });
+    const run = (args: string, input?: Buffer) => {
+      const request = promisify(execFile)(
+        '/bin/bash',
+        ['-c', `marpa ${args} --node n --workspace w`],
+        {
+          cwd: root,
+          env: {
+            TMPDIR: root,
+            PATH: cli.profile.mount.source + ':' + process.env.PATH,
+            MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock')
+          },
+          encoding: 'buffer'
+        }
+      );
+      request.child.stdin!.end(input);
+      return request;
+    };
+    try {
+      const bytes = randomBytes(320000);
+      await run('upload --path payload', bytes);
+      expect((await readFile(join(root, 'payload'))).equals(bytes)).toBe(true);
+      await expect(run('upload --path payload', Buffer.from('wrong'))).rejects.toThrow();
+      expect((await run('download --path payload')).stdout.equals(bytes)).toBe(true);
+      await expect(run('download --path ../missing')).rejects.toThrow();
+      const download = {
+        action: 'download' as const,
+        nodeId: 'n',
+        workspaceId: 'w',
+        path: 'payload'
+      };
+      const first = await workspaceTransfer(workspace, uploads, {
+        ...download,
+        part: { offset: 0 }
+      });
+      if (!('bytes' in first) || !first.next) throw new Error('Expected another chunk');
+      const replacement = join(root, 'new-payload');
+      await writeFile(replacement, Buffer.alloc(bytes.length));
+      await utimes(replacement, 1000, 1000);
+      await rename(replacement, join(root, 'payload'));
+      await expect(
+        workspaceTransfer(workspace, uploads, {
+          ...download,
+          part: { offset: first.next, revision: first.revision }
+        })
+      ).rejects.toThrow('FILE_CHANGED');
+      await run('upload --path payload --overwrite', Buffer.from('replacement'));
+      expect((await run('download --path payload')).stdout.toString()).toBe('replacement');
+      const controller = new AbortController();
+      const pending = runTerminalCommand(manager, workspace, 'sleep 20', controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toThrow('REQUEST_CANCELLED');
+      expect(manager.hasActiveTerminals()).toBe(false);
+      const result = await run(
+        'exec --stdin',
+        Buffer.from('printf hello; printf problem >&2; exit 7')
+      );
+      expect(JSON.parse(result.stdout.toString())).toMatchObject({
+        exitCode: 7,
+        stdout: 'hello',
+        stderr: 'problem'
+      });
+    } finally {
+      await cli.close();
+      await manager.shutdown();
+      await uploads.shutdown();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);

@@ -96,6 +96,12 @@ for (const [width, theme, createColor] of [
       await row.hover();
       await row.locator('.history-more-button').click();
       await page.getByText(label, { exact: true }).click();
+      await expect(
+        page.getByText(
+          label.startsWith('Set') ? 'run commands and transfer files' : 'delegated work continues',
+          { exact: false }
+        )
+      ).toBeVisible();
       await page.getByRole('button', { name: label, exact: true }).click();
       await expect(history.locator('.personal-agent-row')).toHaveCount(
         label.startsWith('Set') ? 1 : 0

@@ -434,7 +434,8 @@ export async function readWorkspaceFileContentRange(
   workspaceRoot: string,
   requestedPath: string,
   offset = 0,
-  limit = FILE_READ_LIMIT
+  limit = FILE_READ_LIMIT,
+  revisionMode?: 'transfer'
 ): Promise<{
   readonly path: string;
   readonly size: number;
@@ -456,7 +457,7 @@ export async function readWorkspaceFileContentRange(
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
   return {
     path: relative(root, file).split(sep).join('/'),
-    ...(await readOpenedFileRange(file, offset, limit))
+    ...(await readOpenedFileRange(file, offset, limit, revisionMode))
   };
 }
 
@@ -552,7 +553,12 @@ export async function readAbsoluteFileContentRange(
   return { path: file, ...(await readOpenedFileRange(file, offset, limit)) };
 }
 
-async function readOpenedFileRange(file: string, offset: number, limit: number) {
+async function readOpenedFileRange(
+  file: string,
+  offset: number,
+  limit: number,
+  revisionMode?: 'transfer'
+) {
   const handle = await open(file, 'r');
   try {
     // Response metadata must describe the handle supplying the bytes, not an earlier path lookup.
@@ -570,8 +576,13 @@ async function readOpenedFileRange(file: string, offset: number, limit: number) 
     const end = offset + bytesRead;
     return {
       size: metadata.size,
-      // Older Servers require this field when reading the native HTTP response.
-      sourceRevision: WORKSPACE_DOWNLOAD_REVISION,
+      // Only resumable range calls compare the opened handle's metadata. HTTP keeps its placeholder.
+      sourceRevision:
+        revisionMode === 'transfer'
+          ? createHash('sha256')
+              .update(JSON.stringify([metadata.size, metadata.mtimeMs, metadata.ctimeMs]))
+              .digest('hex')
+          : WORKSPACE_DOWNLOAD_REVISION,
       offset,
       bytes: source.subarray(0, bytesRead),
       nextOffset: end < metadata.size ? end : null

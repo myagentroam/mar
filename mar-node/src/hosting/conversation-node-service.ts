@@ -100,7 +100,7 @@ const RECENT_HISTORY_TURN_LIMIT = 6;
 interface ConversationNodeServiceOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
-  readonly personalAgentTool?: import('../runner/mar-agent/personal-agent-tools.js').PersonalAgentRelay;
+  readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay;
   readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
   readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
@@ -1389,6 +1389,7 @@ interface SnapshotContext {
 
 interface ConversationRequestPayload extends SnapshotContext {
   readonly automation?: ConversationAutomation;
+  readonly workWake?: import('@myagentroam/protocol').WorkWake;
   readonly personalAgentRevision?: number;
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
@@ -1423,6 +1424,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentConnectors,
     __searchBackendAvailable,
     __memory,
+    __workWake,
     __personalAgentRevision,
     __consumedMemoryVersion,
     __hostedProcess,
@@ -1460,6 +1462,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     throw new Error('CONVERSATION_NOT_AUTHORIZED');
   return {
     data,
+    ...(__workWake ? { workWake: __workWake as import('@myagentroam/protocol').WorkWake } : {}),
     ...(__automation === undefined
       ? {}
       : { automation: conversationAutomationSchema.parse(__automation) }),

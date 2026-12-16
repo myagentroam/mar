@@ -2,12 +2,109 @@ import { z } from 'zod';
 
 const id = z.string().min(1).max(160);
 const query = z.string().trim().min(1).max(256);
+const content = z
+  .string()
+  .min(1)
+  .max(100_000)
+  .refine((text) => text.trim().length > 0);
+export const workSignalBindingSchema = z.object({
+  notifyId: z.string().uuid(),
+  expiresAt: z.number().int().positive()
+});
+export const workOriginSchema = z.object({
+  sourceNode: id,
+  conversationId: id,
+  revision: z.number().int().positive(),
+  messageId: id,
+  userId: z.number().int().positive()
+});
+export const delegatedWorkSchema = z.object({
+  origin: workOriginSchema,
+  binding: workSignalBindingSchema.optional()
+});
+export const workApprovalRegistrationSchema = z.object({
+  origin: workOriginSchema,
+  workspaceId: id,
+  sessionId: id,
+  clientMessageId: id,
+  runId: id,
+  approvalId: id,
+  expiresAt: z.number().int().positive()
+});
+export const workWakeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('review') }),
+  z.object({
+    kind: z.literal('approval'),
+    messageId: id,
+    nodeId: id,
+    workspaceId: id,
+    sessionId: id,
+    runId: id,
+    approvalId: id
+  })
+]);
+export type WorkWake = z.infer<typeof workWakeSchema>;
+export type WorkOrigin = z.infer<typeof workOriginSchema>;
+export type WorkApprovalRegistration = z.infer<typeof workApprovalRegistrationSchema>;
+export type DelegatedWork = z.infer<typeof delegatedWorkSchema>;
+const dispatch = {
+  clientMessageId: id,
+  content,
+  wake: z.literal(true).optional(),
+  reason: z.string().trim().min(1).max(512).optional()
+};
 const workspace = { nodeId: id, workspaceId: id };
+const relativePath = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (path) =>
+      !path.startsWith('/') &&
+      !/[\\:]/u.test(path) &&
+      !path.includes('\0') &&
+      path.split('/').every((part) => part && part !== '.' && part !== '..')
+  );
+const uploadId = z.string().uuid();
+const offset = z.number().int().nonnegative().safe();
+const uploadPart = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('create'), size: offset, overwrite: z.boolean() }),
+  z.object({
+    kind: z.literal('write'),
+    uploadId,
+    offset,
+    bytes: z.string().min(1).max(180000).base64()
+  }),
+  z.object({ kind: z.literal('complete'), uploadId }),
+  z.object({ kind: z.literal('cancel'), uploadId })
+]);
+export const personalAgentRemoteSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('exec'), ...workspace, content }),
+  z.object({ action: z.literal('upload'), ...workspace, path: relativePath, part: uploadPart }),
+  z.object({
+    action: z.literal('download'),
+    ...workspace,
+    path: relativePath,
+    part: z.object({ offset, revision: z.string().min(1).max(256).optional() })
+  })
+]);
+export type PersonalAgentRemote = z.infer<typeof personalAgentRemoteSchema>;
 const session = { ...workspace, sessionId: id };
 /** The host translates argv to a closed set of operations. No shell, credentials or raw RPC. */
 export const personalAgentCommandSchema = z
   .discriminatedUnion('action', [
+    personalAgentRemoteSchema.options[0].strict(),
+    personalAgentRemoteSchema.options[1].strict(),
+    personalAgentRemoteSchema.options[2].strict(),
     z.strictObject({ action: z.literal('nodes') }),
+    z.strictObject({
+      action: z.literal('subscribe'),
+      ...session,
+      turnId: id,
+      reason: dispatch.reason
+    }),
+    z.strictObject({ action: z.literal('subscriptions') }),
+    z.strictObject({ action: z.literal('unsubscribe'), subscriptionId: z.string().uuid() }),
     z.strictObject({
       action: z.literal('workspaces'),
       nodeId: id.optional(),
@@ -19,6 +116,31 @@ export const personalAgentCommandSchema = z
       query: query.optional(),
       cursor: z.string().max(2048).optional()
     }),
+    z.strictObject({
+      action: z.literal('start'),
+      ...workspace,
+      ...dispatch,
+      runner: z.enum(['mar-agent', 'codex', 'claude-code', 'opencode'])
+    }),
+    z.strictObject({
+      action: z.literal('send'),
+      ...session,
+      ...dispatch,
+      deliveryIntent: z.enum(['SEND', 'QUEUE'])
+    }),
+    z.strictObject({ action: z.literal('stop'), ...session, runId: id }),
+    z.strictObject({ action: z.literal('goal.get'), ...session }),
+    z.strictObject({
+      action: z.literal('goal.set'),
+      ...session,
+      content: z
+        .string()
+        .trim()
+        .min(1)
+        .max(19994)
+        .refine((s) => s !== '--clear')
+    }),
+    z.strictObject({ action: z.literal('goal.clear'), ...session }),
     z.strictObject({ action: z.literal('view'), ...session }),
     z.strictObject({ action: z.literal('approval.show'), ...session, runId: id, approvalId: id }),
     z.strictObject({
@@ -32,15 +154,23 @@ export const personalAgentCommandSchema = z
     z.strictObject({
       action: z.literal('history'),
       ...session,
+      page: z.literal(true).optional(),
+      cursor: z.string().min(1).max(4096).optional(),
       messageRef: z.string().min(1).max(2048).optional(),
       turnId: id.optional(),
       clientMessageId: id.optional()
     })
   ])
   .refine(
+    (value) => !(value.action !== 'subscribe' && 'reason' in value && value.reason && !value.wake)
+  )
+  .refine(
     (value) =>
       value.action !== 'history' ||
-      [value.messageRef, value.turnId, value.clientMessageId].filter(Boolean).length === 1
+      (value.page
+        ? !value.messageRef && !value.turnId && !value.clientMessageId
+        : value.cursor === undefined &&
+          [value.messageRef, value.turnId, value.clientMessageId].filter(Boolean).length === 1)
   );
 // Shared wire projections for registered work. Only explicitly public fields reach the
 // hosted model. Raw session records and Runner payloads are never part of this contract.
@@ -110,6 +240,25 @@ export const personalAgentApprovalSchema = z.object({
   expiresAt: z.number(),
   details: personalAgentApprovalDetailsSchema
 });
+export const personalAgentHistoryPageSchema = z.object({
+  view: z.literal('history'),
+  workspaceId: id,
+  sessionId: id,
+  messages: z
+    .array(
+      z.object({
+        turnId: id,
+        kind: z.enum(['user_message', 'assistant_message']),
+        text: z.string().max(4000),
+        truncated: z.boolean()
+      })
+    )
+    .max(20),
+  nextCursor: z.string().max(4096).nullable(),
+  truncated: z.boolean(),
+  pruned: z.literal(true).optional(),
+  deferredOlderHistory: z.boolean().optional()
+});
 const turnAddress = { view: z.literal('turn'), workspaceId: id, sessionId: id };
 export const personalAgentTurnSchema = z.union([
   z.object({
@@ -132,6 +281,7 @@ export const personalAgentTurnSchema = z.union([
     ]),
     turnId: id,
     clientMessageId: id.optional(),
+    edited: z.literal(true).optional(),
     text: z.string().max(8192),
     truncated: z.boolean()
   })
@@ -139,9 +289,23 @@ export const personalAgentTurnSchema = z.union([
 export const personalAgentRequestSchema = z.object({
   userId: z.number().int().positive(),
   conversationId: id,
-  source: z.enum(['MANUAL', 'SCHEDULED']),
+  source: z.enum(['MANUAL', 'SCHEDULED', 'APPROVAL']),
+  messageId: id.optional(),
+  wake: workWakeSchema.optional(),
   revision: z.number().int().positive(),
   command: personalAgentCommandSchema
 });
 export type PersonalAgentCommand = z.infer<typeof personalAgentCommandSchema>;
+export function personalAgentReadOnly(command: PersonalAgentCommand) {
+  return [
+    'nodes',
+    'workspaces',
+    'list',
+    'view',
+    'history',
+    'search',
+    'goal.get',
+    'subscriptions'
+  ].includes(command.action);
+}
 export type PersonalAgentRequest = z.infer<typeof personalAgentRequestSchema>;

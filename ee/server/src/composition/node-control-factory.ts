@@ -42,6 +42,7 @@ export function createNodeControl(
           transport.socketFor,
           {
             allows: transport.allows,
+            supportsWorkSignals: (nodeId) => transport.capabilities(nodeId)?.workSignals === 1,
             supportsDurableExecutionInput: (nodeId) =>
               transport.capabilities(nodeId)?.durableExecutionInput === true
           },

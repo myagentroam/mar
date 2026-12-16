@@ -55,8 +55,6 @@ async function projectKnownHosts(
   await writeFile(destination, records.join(''), { mode: 0o600, flag: 'wx' });
 }
 
-export type SandboxGitMount = Awaited<ReturnType<typeof acquireSandboxGit>>['profile'];
-
 /** A private broker and read-only mount per Run. The socket also works without IP networking. */
 export async function acquireSandboxGit(
   userId: number,

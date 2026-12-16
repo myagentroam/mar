@@ -534,3 +534,67 @@ it('evicts old terminal summaries at the existing bound and migrates their nativ
     summaries.every((run) => run.sessionId === 'native-terminal' && run.status === 'SUCCEEDED')
   ).toBe(true);
 });
+
+it('pages registered Personal Agent history using only searchable message text', async () => {
+  const { queries, sessions, segments } = await fixture();
+  const session = sessions[0]!;
+  const items = [
+    { kind: 'tool_call', payload: { input: 'secret' } },
+    { kind: 'user_message', payload: { text: 'pending', delivery: 'PENDING' } },
+    { id: 'a', kind: 'assistant_message', payload: { text: 'x'.repeat(4001), raw: 'secret' } }
+  ];
+  segments.mockResolvedValue({
+    segments: [{ sessionId: session.id, turnId: 'turn', items }],
+    nextCursor: 'older'
+  });
+  const page = await queries.operations()['session.turns.list']!({
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    view: 'marctl',
+    registeredOnly: true,
+    unit: 'SEGMENT',
+    __personalAgentRevision: 1,
+    cursor: 'before',
+    limit: 10
+  });
+  expect(segments).toHaveBeenCalledWith(session, { cursor: 'before', limit: 10 });
+  expect(page).toEqual({
+    view: 'history',
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    nextCursor: 'older',
+    truncated: false,
+    messages: [
+      { turnId: 'turn', kind: 'assistant_message', text: 'x'.repeat(4000), truncated: true }
+    ]
+  });
+});
+
+it('retains the newest public messages in chronological order when a page overflows', async () => {
+  const { queries, sessions, segments } = await fixture();
+  const session = sessions[0]!;
+  const items = Array.from({ length: 21 }, (_, i) => ({
+    kind: 'assistant_message',
+    payload: { text: String(i) }
+  }));
+  segments.mockResolvedValue({
+    segments: [
+      { sessionId: session.id, turnId: 'a', items: items.slice(0, 19) },
+      { sessionId: session.id, turnId: 'b', items: items.slice(19) }
+    ],
+    nextCursor: 'older'
+  });
+  const result = await queries.operations()['session.turns.list']!({
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    registeredOnly: true,
+    unit: 'SEGMENT',
+    __personalAgentRevision: 1,
+    limit: 10
+  });
+  expect(result).toMatchObject({
+    truncated: true,
+    nextCursor: 'older',
+    messages: items.slice(1).map((item) => ({ text: item.payload.text }))
+  });
+});

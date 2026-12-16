@@ -139,6 +139,7 @@ import { RunnerInteractionService } from './service/runner-interaction-service.j
 import { SessionLifecycleService } from './session/session-lifecycle-service.js';
 import { ExternalSessionResumeService } from './service/external-session-resume-service.js';
 import { SessionMessageService } from './session/session-message-service.js';
+import { WorkSignals } from './service/work-signals.js';
 import { RunAuthorizationControl } from './service/run-authorization-control.js';
 import {
   PlannedRestartHandoff,
@@ -274,6 +275,36 @@ export class NodeConnector {
   private nodeGenerationRetired = false;
   private readonly controlChannel: NodeControlChannel;
   private readonly controlMessages: NodeControlMessageService;
+  private readonly workSignals = new WorkSignals(
+    () => this.database?.raw,
+    (type, data) => this.scheduledRunAuthorization.workSignal(type, data),
+    (runId, approvalId, itemId) => {
+      if (
+        !this.runtime
+          .listApprovals(runId)
+          .some((item) => item.id === approvalId && item.status === 'PENDING')
+      )
+        return;
+      const turn = this.runtime.conversationTurnForRun(runId);
+      if (
+        !turn ||
+        turn.completedAt !== null ||
+        turn.items.some((item) => item.id === runId + ':' + itemId)
+      )
+        return;
+      this.runEventBridge.emitRun(runId, 'conversation.item', {
+        itemId,
+        kind: 'warning',
+        status: 'COMPLETED',
+        payload: {
+          code: 'WORK_APPROVAL_UNDELIVERED',
+          message:
+            'Delivery to the Personal Agent could not be confirmed. Check this pending approval in Work.',
+          recoverable: true
+        }
+      });
+    }
+  );
   private readonly scheduledRunAuthorization: RunAuthorizationControl;
   private readonly restartHandoff: PlannedRestartHandoff;
   private readonly operationAdmission: NodeOperationAdmission;
@@ -600,6 +631,7 @@ export class NodeConnector {
         webhookContext: true,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
       },
+      workSignals: 1,
       durableExecutionInput: true
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
@@ -750,6 +782,7 @@ export class NodeConnector {
               webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
+            workSignals: 1,
             durableExecutionInput: true,
             metadata: projectUpgradeMetadata(capabilities.metadata)
           })
@@ -1183,6 +1216,7 @@ export class NodeConnector {
     // Session queries borrow Workspace discovery and the catalog through deferred ports;
     // neither port is called until both owners are wired and Node admits requests.
     this.sessionQueryService = new SessionQueryService({
+      workSignals: this.workSignals,
       queuedCount: (sessionId) => this.workspaceQueueWorkbenchService.queuedCount(sessionId),
       workspace: (workspaceId) => this.database?.getWorkspace(workspaceId),
       goal: (sessionId) => this.goalRuntime.get(sessionId),
@@ -1422,6 +1456,7 @@ export class NodeConnector {
       migrateQueue: (previousId, nextId) =>
         this.continuousRunCoordinator.migrateSession(previousId, nextId),
       migrateRunnerState: (previousId, nextId) => {
+        this.workSignals.promote(previousId, nextId);
         this.modelUsage.promoteSession(previousId, nextId);
         this.runners.migrateSessionIdentity(previousId, nextId);
       },
@@ -1628,6 +1663,7 @@ export class NodeConnector {
     this.workspaceUploadService = this.workspaceResources.uploads;
     this.invalidateWorkspaceFiles = this.workspaceResources.invalidateFiles;
     this.sessionMessageService = new SessionMessageService({
+      workSignals: this.workSignals,
       acquireConnectors,
       awaitsMarAgentInput: this.fakeRunner === undefined,
       resolveExecutionDirectory,
@@ -2062,6 +2098,7 @@ export class NodeConnector {
     this.publishWorkspaceSession = workspaceApplication.publishSession;
     // Connect normalized event projection and terminal feedback; no execution starts here.
     this.runEventService = new RunEventService({
+      workSignals: this.workSignals,
       runtime: this.runtime,
       metrics: this.metrics,
       isBootstrapSession: (sessionId) => this.sessionIdentityService.bootstrapIds.has(sessionId),
@@ -2164,6 +2201,7 @@ export class NodeConnector {
         this.connectorSync.connected();
         this.runtimeCredentials.connected();
         this.scheduledRunAuthorization.connected();
+        void this.workSignals.flush();
         if (!this.stopped) void this.restartHandoff.recover();
         this.notificationChannelControl.connected();
         this.marctlExecutionCredentials.connected();
@@ -2910,6 +2948,7 @@ export class NodeConnector {
     this.memoryChannel.close();
     this.runtimeCredentials.close();
     this.chatgptLogins.close();
+    this.workSignals.close();
     this.scheduledRunAuthorization.close();
     this.notificationChannelControl.close();
     this.marctlExecutionCredentials.disconnected();

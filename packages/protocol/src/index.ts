@@ -485,6 +485,7 @@ export const nodeCapabilitiesSchema = z
     terminalDirect: terminalDirectCapabilitySchema.optional(),
     browser: browserCapabilitySchema.optional(),
     browserSettings: z.literal(true).optional(),
+    workSignals: z.literal(1).optional(),
     durableExecutionInput: z.literal(true).optional(),
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),
@@ -4530,6 +4531,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.unwatch',
   'session.unwatch',
   'session.metadata.update',
+  'session.work.subscribe',
   'session.cli.context',
   'session.graph',
   'session.goal.get',
@@ -4786,6 +4788,8 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'This native session is currently active in another client. Try again later.',
   RUNNER_RESUME_FAILED: 'The native session could not be activated. Try again later.',
   MESSAGE_SEND_CANCELLED: 'The message was stopped before it was saved.',
+  REMOTE_OPERATION_OUTCOME_UNKNOWN:
+    'The remote operation could not be confirmed. Check the target before retrying.',
   MESSAGE_INPUT_NOT_CONFIRMED:
     'Could not confirm whether the message was saved. Check the conversation before resending.',
   SESSION_ACTIVATION_REQUIRED: 'Send a regular message before using this session command.',

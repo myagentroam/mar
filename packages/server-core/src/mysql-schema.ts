@@ -1,3 +1,4 @@
+import { workSubscriptionTable, workSubscriptionMigration } from './work-subscription-migration.js';
 import { personalAgentTable, personalAgentMigration } from './personal-agent-migration.js';
 import {
   memoryPreferenceMigration,
@@ -353,6 +354,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   users: USERS_SCHEMA_V50,
   model_usage_records: usageWithServer,
   ...memoryTables,
+  work_subscriptions: workSubscriptionTable,
   personal_agents: personalAgentTable,
   conversation_memory: personalMemoryTable,
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
@@ -1229,5 +1231,6 @@ export const CORE_MYSQL_MIGRATIONS = [
   CONVERSATION_DIRECTORY_MIGRATION,
   memoryMigration,
   memoryPreferenceMigration,
-  personalAgentMigration
+  personalAgentMigration,
+  workSubscriptionMigration
 ] as const;

@@ -114,6 +114,7 @@ import {
   authorizeConversationRelayTarget,
   registerConversationRoutes
 } from '../route/conversation-routes.js';
+import { PersonalAgentWake } from '@myagentroam/server-core/personal-agent-wake';
 import { PersonalAgentService } from '@myagentroam/server-core/personal-agent-service';
 import { ConversationDirectoryService } from '@myagentroam/server-core/conversation-directory-service';
 import { ConversationActivityService } from '../service/conversation-activity-service.js';
@@ -347,6 +348,8 @@ export async function composeServerApplication(
         modelUsage,
         notificationChannels: { send: (...args) => notificationChannels.send(...args) },
         automationDispatch,
+        workSignal: async (nodeId, id) => workWake.subscriptions.signal(nodeId, id),
+        workApproval: async (nodeId, registration) => workWake.approval(nodeId, registration),
         personalAgentTool: (nodeId, input) => personalAgent.invoke(nodeId, input),
         automationTool: (nodeId, input) =>
           'conversationId' in input
@@ -790,19 +793,20 @@ export async function composeServerApplication(
         ),
       invalidate: (shareId, code) => nodeControl.invalidateSessionShare(shareId, code)
     });
+    const inputs = new SessionInputService({
+      intelligentUiEnabled,
+      ...searchProjection,
+      nodeControl,
+      secrets: environmentSecrets,
+      publicOrigin,
+      marctlServerUrlForNode,
+      userCredentials,
+      personalInstructions,
+      marAgentModels,
+      marAgentRuntimeModels,
+      audits
+    });
     {
-      const inputs = new SessionInputService({
-        ...searchProjection,
-        nodeControl,
-        secrets: environmentSecrets,
-        publicOrigin,
-        marctlServerUrlForNode,
-        userCredentials,
-        personalInstructions,
-        marAgentModels,
-        marAgentRuntimeModels,
-        audits
-      });
       registerSessionShareRoutes({
         app,
         database,
@@ -853,7 +857,9 @@ export async function composeServerApplication(
       publicOrigin,
       databaseError
     });
-    const personalAgent = new PersonalAgentService(mysqlPool, {
+    const personalAgent: PersonalAgentService = new PersonalAgentService(mysqlPool, {
+      wake: () => workWake,
+      inputs,
       authorizeConversation,
       requestNode: (...args) => nodeControl.requestNode(...args),
       nodes: async (userId) => {
@@ -888,6 +894,13 @@ export async function composeServerApplication(
       marAgentRuntimeModels,
       nodeControl
     };
+    const workWake: PersonalAgentWake = new PersonalAgentWake(
+      mysqlPool,
+      conversationRuntime,
+      (node, input) => personalAgent.invoke(node, input)
+    );
+    app.addHook('onReady', async () => workWake.subscriptions.start());
+    app.addHook('preClose', async () => workWake.subscriptions.close());
     const hostedAutomations = conversationAutomations(
       conversationRuntime,
       (nodeId) =>

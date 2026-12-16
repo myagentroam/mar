@@ -20,6 +20,8 @@ export function projectPreparedExecution(
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
   const {
+    __delegatedWork: _delegated,
+    __workWake: _wake,
     __hostedProcess: _process,
     __memory: _memory,
     __personalAgentRevision: _personalAgentRevision,
@@ -37,9 +39,13 @@ export function projectPreparedExecution(
   // Only Server-prepared PA queries may reuse the bounded public CLI projection.
   if (
     prepared?.dispatchHints?.personalAgentRevision &&
-    ['session.get', 'workspace.sessions.history.search', 'session.history.window'].includes(
-      operation
-    )
+    [
+      'session.get',
+      'session.turns.list',
+      'session.work.subscribe',
+      'workspace.sessions.history.search',
+      'session.history.window'
+    ].includes(operation)
   )
     return {
       ...operationInput,
@@ -78,6 +84,9 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.workWake
+        ? { __workWake: prepared.dispatchHints.workWake }
+        : {}),
       ...(operation === 'conversation.runtime.message' &&
       prepared?.dispatchHints?.personalAgentRevision
         ? { __personalAgentRevision: prepared.dispatchHints.personalAgentRevision }
@@ -154,6 +163,10 @@ export function projectPreparedExecution(
     ...input,
     ...replyGuidance,
     ...modelResources,
+    ...((operation === 'session.start' || operation === 'session.message') &&
+    prepared?.dispatchHints?.delegatedWork
+      ? { __delegatedWork: prepared.dispatchHints.delegatedWork }
+      : {}),
     ...(operation === 'session.message' && prepared?.marctl !== undefined
       ? { [PREPARED_MARCTL_CREDENTIAL]: prepared.marctl }
       : {}),

@@ -279,6 +279,8 @@ export class ResourceAccessService {
       );
     // Desktop access is Node-wide and cannot be delegated by a Workspace grant.
     if (
+      operation === 'terminal.command.run' ||
+      operation === 'workspace.files.transfer' ||
       operation === 'desktop.describe' ||
       operation === 'computer.use.open' ||
       operation === 'computer.use.attach'

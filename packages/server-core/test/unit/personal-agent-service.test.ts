@@ -16,6 +16,13 @@ const detail = {
 function fixture() {
   const execute = vi.fn().mockResolvedValue([[{ template_id: 'tpl' }]]);
   const directory = {
+    wake: vi.fn(),
+    inputs: {
+      startSession: vi.fn(),
+      submitMessage: vi.fn(),
+      executeCommand: vi.fn(),
+      profileContext: vi.fn()
+    },
     nodes: vi.fn(async () => [{ id: 'node', name: 'Home', connected: true }]),
     workspaces: vi.fn(async () => [{ id: 'workspace', displayName: 'Documents' }]),
     authorizeConversation: vi.fn(async () => true),
@@ -339,3 +346,199 @@ for (const decision of ['approve', 'reject'] as const)
       ).toHaveLength(1);
     }
   );
+it('relays only scoped public history pages and rejects raw legacy segments', async () => {
+  const { service, directory } = fixture();
+  const page = {
+    view: 'history',
+    workspaceId: 'w',
+    sessionId: 's',
+    messages: [{ kind: 'user_message', text: 'hello', turnId: 't', truncated: false }],
+    nextCursor: 'next',
+    truncated: false
+  };
+  const read = () =>
+    service.invoke('host', {
+      ...source,
+      command: {
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        action: 'history',
+        page: true,
+        cursor: 'before'
+      }
+    });
+  directory.requestNode
+    .mockResolvedValueOnce({
+      ...page,
+      unit: 'SEGMENT',
+      messages: [{ ...page.messages[0], raw: 'private' }]
+    })
+    .mockResolvedValueOnce({ ...page, sessionId: 'another' })
+    .mockResolvedValueOnce({ unit: 'SEGMENT', segments: [] });
+  await expect(read()).resolves.toEqual(page);
+  expect(directory.requestNode.mock.calls[0]).toMatchObject([
+    'n',
+    'session.turns.list',
+    expect.objectContaining({ cursor: 'before', registeredOnly: true, unit: 'SEGMENT' }),
+    expect.anything()
+  ]);
+  await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
+  await expect(read()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+});
+it('keeps controls scoped to manual calls and the selected Run; strips private goal fields', async () => {
+  const { service, directory } = fixture();
+  const target = { nodeId: 'n', workspaceId: 'w', sessionId: 's' };
+  const stop = { ...target, action: 'stop' as const, runId: 'r' };
+  await expect(
+    service.invoke('host', { ...source, source: 'SCHEDULED', command: stop })
+  ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  expect(directory.requestNode).not.toHaveBeenCalled();
+  directory.requestNode.mockResolvedValueOnce({
+    goal: { sessionId: 's', objective: 'review', status: 'active', inputTags: 'private' }
+  });
+  await expect(
+    service.invoke('host', { ...source, command: { ...target, action: 'goal.get' } })
+  ).resolves.toEqual({ sessionId: 's', goal: { objective: 'review', status: 'active' } });
+  await expect(
+    service.invoke('host', { ...source, command: { ...stop, runId: 'old' } })
+  ).rejects.toThrow('RUN_STATE_CONFLICT');
+  expect(directory.requestNode.mock.calls.map((c) => c[1])).toEqual([
+    'session.goal.get',
+    'session.get'
+  ]);
+});
+
+it('uses the trusted work channel and never replays a missing start receipt or dispatches to an old node', async () => {
+  const { directory, service } = fixture();
+  const request = {
+    ...source,
+    messageId: 'original',
+    command: {
+      action: 'start' as const,
+      nodeId: 'n',
+      workspaceId: 'w',
+      runner: 'mar-agent' as const,
+      content: 'Review',
+      clientMessageId: 'key',
+      wake: true as const
+    }
+  };
+  const cancel = vi.fn(),
+    register = vi.fn(async () => ({
+      created: true,
+      notifyId: 'id',
+      expiresAt: Date.now() + 50000
+    }));
+  directory.wake.mockReturnValue({ register, subscriptions: { cancel } });
+  const workspace = { id: 'w', path: '/project' };
+  directory.requestNode.mockResolvedValueOnce({ workspace });
+  await expect(service.invoke('host', request)).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  expect(register).not.toHaveBeenCalled();
+  directory.requestNode.mockResolvedValueOnce({ workspace, workSignals: 1 }).mockResolvedValueOnce({
+    profiles: [{ runner: 'mar-agent', models: [{ id: 'default', isDefault: true }] }]
+  });
+  directory.inputs.startSession.mockRejectedValueOnce(
+    new NodeRequestError(
+      { error: 'NODE_REQUEST_TIMEOUT', message: 'No receipt.' },
+      'relay',
+      'transport'
+    )
+  );
+  await expect(service.invoke('host', request)).rejects.toThrow('MESSAGE_INPUT_NOT_CONFIRMED');
+  expect(directory.inputs.startSession).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ user: expect.objectContaining({ userId: 3, channel: true }) }),
+    expect.objectContaining({ cwd: '/project', modelId: 'default', clientMessageId: 'key' }),
+    expect.objectContaining({
+      delegatedWork: expect.objectContaining({
+        origin: expect.objectContaining({ sourceNode: 'host', messageId: 'original' })
+      })
+    })
+  );
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it('denies scheduled writes and prevents an approval wake from switching targets or using remote capabilities', async () => {
+  const { service, directory } = fixture();
+  const ref = { nodeId: 'n', workspaceId: 'w', sessionId: 's', runId: 'r', approvalId: 'a' };
+  const wake = { kind: 'approval' as const, ...ref, messageId: 'original' };
+  for (const command of [
+    { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' },
+    {
+      action: 'upload',
+      nodeId: 'n',
+      workspaceId: 'w',
+      path: 'file',
+      part: { kind: 'create', size: 1, overwrite: false }
+    },
+    { action: 'download', nodeId: 'n', workspaceId: 'w', path: 'file', part: { offset: 0 } },
+    { action: 'approval.show', ...ref, approvalId: 'other' },
+    { action: 'approval.decide', ...ref, runId: 'other', decision: 'approve' }
+  ] as const) {
+    for (const actor of [{ source: 'SCHEDULED' as const }, { source: 'APPROVAL' as const, wake }])
+      await expect(service.invoke('host', { ...source, ...actor, command })).rejects.toThrow(
+        'RESOURCE_ACCESS_DENIED'
+      );
+  }
+  expect(directory.requestNode).not.toHaveBeenCalled();
+});
+
+it('distinguishes uncertain remote writes from explicit failures without replay', async () => {
+  const { service, directory } = fixture();
+  const target = { nodeId: 'n', workspaceId: 'w' };
+  const exec = { ...target, action: 'exec' as const, content: 'pwd' };
+  const complete = {
+    ...target,
+    action: 'upload' as const,
+    path: 'report',
+    part: { kind: 'complete' as const, uploadId: '33b9a9ed-330a-4890-ac0a-323c4fa6b71b' }
+  };
+  for (const command of [exec, complete]) {
+    const send = () => service.invoke('host', { ...source, command });
+    directory.requestNode.mockRejectedValueOnce(
+      new NodeRequestError({ error: 'NODE_REQUEST_TIMEOUT', message: 'Lost reply.' }, 'relay')
+    );
+    await expect(send()).rejects.toMatchObject({
+      code: 'REMOTE_OPERATION_OUTCOME_UNKNOWN',
+      upstreamRequestId: 'relay'
+    });
+    directory.requestNode.mockResolvedValueOnce({
+      uploadId: 'b1caf9ca-b8b1-40fe-9b7a-5af8517ac032',
+      receivedBytes: 4
+    });
+    await expect(send()).rejects.toThrow('REMOTE_OPERATION_OUTCOME_UNKNOWN');
+    const denied = new NodeRequestError(
+      { error: 'RESOURCE_ACCESS_DENIED', message: 'Denied.' },
+      'reject',
+      'node'
+    );
+    directory.requestNode.mockRejectedValueOnce(denied);
+    await expect(send()).rejects.toBe(denied);
+  }
+  expect(directory.requestNode).toHaveBeenCalledTimes(6);
+});
+
+it('rejects a stale upload offset and a mismatched download revision', async () => {
+  const { service, directory } = fixture();
+  const target = { nodeId: 'n', workspaceId: 'w', path: 'file' };
+  const uploadId = '33b9a9ed-330a-4890-ac0a-323c4fa6b71b';
+  directory.requestNode
+    .mockResolvedValueOnce({ uploadId, receivedBytes: 2 })
+    .mockResolvedValueOnce({ bytes: 'YQ==', next: null, revision: 'other' });
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: {
+        ...target,
+        action: 'upload',
+        part: { kind: 'write', offset: 2, bytes: 'YQ==', uploadId }
+      }
+    })
+  ).rejects.toThrow('REMOTE_OPERATION_OUTCOME_UNKNOWN');
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: { ...target, action: 'download', part: { offset: 2, revision: 'original' } }
+    })
+  ).rejects.toThrow('NODE_RESPONSE_INVALID');
+});

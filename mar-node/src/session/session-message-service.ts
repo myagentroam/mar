@@ -84,6 +84,7 @@ export interface ScheduledMessageAdmission {
 }
 
 interface SessionMessageServiceOptions {
+  readonly workSignals?: import('../service/work-signals.js').WorkSignals;
   readonly acquireConnectors?: (
     connectors: readonly PreparedConnector[],
     scene: ConnectorScene
@@ -305,7 +306,15 @@ export class SessionMessageService {
       throw new Error('MESSAGE_INVALID');
     const pendingKey = `${session.id}\u0000${clientMessageId}`;
     const pending = this.pendingMessages.get(pendingKey);
-    if (pending !== undefined) return pending;
+    // A pending receipt describes the first submission, not a newly requested listener.
+    if (pending !== undefined) {
+      if (
+        (input.__delegatedWork as import('@myagentroam/protocol').DelegatedWork | undefined)
+          ?.binding
+      )
+        throw new Error('RUN_STATE_CONFLICT');
+      return pending;
+    }
     const preparationFailure = this.options.runtime.messagePreparationFailure(
       session.id,
       clientMessageId
@@ -354,7 +363,8 @@ export class SessionMessageService {
       session.parentSessionId
     );
     const goalMessage =
-      internalGoal || internalSchedule || internalRestore
+      // Only explicit goal commands may change the goal of a delegated session.
+      internalGoal || internalSchedule || internalRestore || input.__delegatedWork
         ? undefined
         : this.options.goalMessage(session, content, requestedIntent);
     const executionContent = goalMessage?.runnerContent ?? internalRunnerContent;
@@ -374,7 +384,20 @@ export class SessionMessageService {
         : sourceContent;
     const intent = goalMessage?.activated === true ? 'REPLACE_CURRENT' : requestedIntent;
     const releasePreparation = this.options.attachments.protectSession(session.id);
+    let undoDelegation: (() => void) | undefined;
     const operation = (async (): Promise<unknown> => {
+      if (input.__delegatedWork) {
+        if (!this.options.workSignals) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+        undoDelegation = this.options.workSignals.delegate(
+          {
+            workspaceId: accepted.session.workspaceId,
+            sessionId: accepted.session.id,
+            clientMessageId
+          },
+          input.__delegatedWork as import('@myagentroam/protocol').DelegatedWork,
+          content
+        );
+      }
       const acceptedSession = accepted.session;
       const admission = input[SCHEDULE_ADMISSION];
       if (admission !== undefined) {
@@ -771,6 +794,10 @@ export class SessionMessageService {
     this.pendingMessages.set(pendingKey, operation);
     try {
       return await operation;
+    } catch (error) {
+      if (!this.options.runtime.findMessageSubmission(session.id, clientMessageId))
+        undoDelegation?.();
+      throw error;
     } finally {
       releasePreparation();
       if (this.pendingMessages.get(pendingKey) === operation)
