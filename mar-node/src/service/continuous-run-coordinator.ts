@@ -15,7 +15,7 @@ import type { NodeAgentSession } from '../session/contracts.js';
 import { withNonImageAttachmentPrompt } from '../session/attachments.js';
 import { safeErrorCode } from '../util/safe-error.js';
 import { withSessionPrompt } from '../runner/personal-instructions.js';
-import { prepareComposerResourceInput } from './composer-message-input.js';
+import { prepareComposerResourceInput, withSendDelivery } from './composer-message-input.js';
 import { nodeLog } from '../operational.js';
 import type { ConnectorVersionReference } from '../connectors/sync.js';
 import { CONNECTOR_EXECUTION_RESOURCES } from '../runner/contracts.js';
@@ -418,7 +418,10 @@ export class ContinuousRunCoordinator<TAttachment> {
         active === undefined &&
         !(message.queueBehindExisting && (queue.paused || queue.itemIds.length > 0))
       ) {
-        const created = this.options.runtime.createMessageRun(message);
+        const created = this.options.runtime.createMessageRun({
+          ...message,
+          content: withSendDelivery(message.content, 'start')
+        });
         if (created.created) retain(created.run.id);
         return created;
       }
@@ -748,7 +751,15 @@ export class ContinuousRunCoordinator<TAttachment> {
     const queueControlVersion = this.options.runtime.sessionQueueControlVersion(item.sessionId);
     const release = this.options.runtime.reserveQueueItem(itemId);
     const dispatch = this.executionDispatches.get(executionId);
-    const deliver = () => steer(prepared, item, executionId);
+    const deliver = () =>
+      steer(
+        {
+          ...prepared,
+          input: withSendDelivery(prepared.input, 'continue', prepared.precedingInput)
+        },
+        { ...item, content: withSendDelivery(item.content, 'continue') },
+        executionId
+      );
     let attempt: ReturnType<NonNullable<ContinuousRunCoordinatorOptions['steer']>>;
     try {
       attempt = dispatch
@@ -1081,11 +1092,17 @@ export class ContinuousRunCoordinator<TAttachment> {
         return;
       }
       this.prioritizeNextQueueItem(sessionId, itemId);
+      // A Goal can advance to another Turn without starting another Run. Record the
+      // actual dispatch decision in both the public Turn and the native history input.
+      pending = {
+        ...pending,
+        input: withSendDelivery(pending.input, 'continue', pending.precedingInput)
+      };
       if (
         this.options.runtime.claimNextQueueItem(
           sessionId,
           withNonImageAttachmentPrompt(
-            item.content,
+            withSendDelivery(item.content, 'continue'),
             pending.attachmentPaths,
             pending.attachmentFiles
           )
@@ -1432,10 +1449,17 @@ export class ContinuousRunCoordinator<TAttachment> {
     this.prioritizeNextQueueItem(sessionId, itemId);
     const { run, turn } = this.options.runtime.startRunFromQueueItem(
       itemId,
-      withNonImageAttachmentPrompt(item.content, pending.attachmentPaths, pending.attachmentFiles)
+      withNonImageAttachmentPrompt(
+        withSendDelivery(item.content, 'start'),
+        pending.attachmentPaths,
+        pending.attachmentFiles
+      )
     );
     this.immediateQueueItems.delete(itemId);
-    this.movePreparedInput(itemId, run.id, pending);
+    this.movePreparedInput(itemId, run.id, {
+      ...pending,
+      input: withSendDelivery(pending.input, 'start', pending.precedingInput)
+    });
     this.options.emitQueue(run.workspaceId, sessionId);
     this.options.emitConversation(turn);
     this.schedule(sessionId);

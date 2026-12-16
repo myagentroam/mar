@@ -129,9 +129,11 @@ export const sessionMessageOriginSchema = z
     sessionId: z.string().min(1).max(512).optional(),
     name: name.optional(),
     sendId: z.string().uuid().optional(),
+    delivery: z.enum(['start', 'continue']).optional(),
     relation: z.enum(['parent', 'child', 'descendant', 'other']).optional()
   })
   .strict()
+  .refine((value) => value.delivery === undefined || value.sendId !== undefined)
   .refine((value) => (value.sessionId === undefined) === (value.name === undefined))
   .refine(
     (value) =>

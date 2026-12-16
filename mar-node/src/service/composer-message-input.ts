@@ -46,6 +46,26 @@ export function withSessionMessageOrigin(
     .join('\n');
 }
 
+/** Stamp only the admitted send, preserving prompt text and earlier inputs verbatim. */
+export function withSendDelivery(
+  input: string,
+  delivery: 'start' | 'continue',
+  precedingInput?: string
+): string {
+  const offset = precedingInput && input.startsWith(precedingInput) ? precedingInput.length : 0;
+  if (!input.includes('<mar_session_origin', offset)) return input;
+  const parts = parseComposerTags(input.slice(offset));
+  const origin = parts.findLast((part) => part.kind === 'mar_session_origin');
+  if (!origin?.payload.sendId) return input;
+  const tag = serializeComposerTag('mar_session_origin', { ...origin.payload, delivery });
+  return (
+    input.slice(0, offset) +
+    parts
+      .map((part) => (part === origin ? tag : part.kind === 'text' ? part.text : part.raw))
+      .join('')
+  );
+}
+
 export function composerResourceInputTags(input: string): string {
   return parseComposerTags(input)
     .filter(

@@ -20,6 +20,8 @@ function fromSession(id: string, name: string, text: string): ConversationItem {
     payload: {
       text: `${text}\n${serializeComposerTag('mar_session_origin', {
         sessionId: id,
+        sendId: crypto.randomUUID(),
+        delivery: 'continue',
         name,
         relation: id === 'reviewer' ? 'child' : id === 'test' ? 'parent' : 'other'
       })}`
@@ -62,6 +64,7 @@ const turns = ref<ConversationTurn[]>([
                   sessionId: 'parent',
                   name: 'Planning session',
                   sendId: '4b29241b-adef-4334-a27f-57d3fb1bf48e',
+                  delivery: 'start',
                   relation: 'parent'
                 })}`
               }
@@ -178,7 +181,18 @@ const turns = ref<ConversationTurn[]>([
                   name: 'Alice'
                 })}\nThanks for the review.`
               }
-            },
+            }
+          ] as ConversationItem[]
+        },
+        {
+          id: 'continuation',
+          sessionId: 'root',
+          runId: 'run',
+          turnId: 'continuation',
+          segmentIndex: 0,
+          status: 'SUCCEEDED' as const,
+          startedAt: 1795495300000,
+          items: [
             fromSession('build', 'Build session', 'The isolated build passed.')
           ] as ConversationItem[]
         }

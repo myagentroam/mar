@@ -24,13 +24,12 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** A send that opens a Turn is its visible task, not an in-progress collaboration. */
+/** Turn boundaries alone cannot distinguish a new Run from a Goal continuation. */
 function collaborationOrigin(
   item: NodeConversationItem,
   userItemId: NodeConversationTurn['userItemId']
 ) {
-  if (item.kind !== 'user_message' || item.id === userItemId || item.permissionStop !== undefined)
-    return undefined;
+  if (item.kind !== 'user_message' || item.permissionStop !== undefined) return undefined;
   const payload = record(item.payload);
   if (payload.source === 'SCHEDULED' || typeof payload.text !== 'string') return undefined;
   const parts = parseComposerTags(payload.text);
@@ -50,6 +49,17 @@ function collaborationOrigin(
     )
   )
     return undefined;
+  const { delivery, relation, sendId } = origin.payload;
+  if (delivery !== undefined) return delivery === 'continue' ? origin.payload : undefined;
+  if (item.id === userItemId) {
+    // Older sends to ancestors required an active Run. Keep ambiguous openers visible.
+    const legacyContinuation =
+      sendId !== undefined &&
+      (relation === 'child' ||
+        relation === 'descendant' ||
+        parts.some((part) => part.kind === 'mar_steer'));
+    if (!legacyContinuation) return undefined;
+  }
   return origin.payload;
 }
 

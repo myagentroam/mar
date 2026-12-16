@@ -59,6 +59,7 @@ import { relative } from 'node:path';
 import {
   prepareComposerResourceInput,
   composerResourceInputTags,
+  withSendDelivery,
   withSessionMessageOrigin,
   validateComposerSkills
 } from '../service/composer-message-input.js';
@@ -585,12 +586,19 @@ export class SessionMessageService {
             const path = relative(cwd, attachmentPaths[index]!).replaceAll('\\', '/');
             return path === file.path ? file : { ...file, path, workspacePath: file.path };
           });
+          const prepareContent = (content: string) =>
+            created.queueItem === undefined ? withSendDelivery(content, 'start') : content;
+          const displayContent = prepareContent(publicContent);
           const displayInput = withNonImageAttachmentPrompt(
-            publicContent,
+            displayContent,
             attachmentPaths,
             attachmentFiles
           );
-          const resourceInput = prepareComposerResourceInput(runnerContent, cwd, workspacePath);
+          const resourceInput = prepareComposerResourceInput(
+            runnerContent === publicContent ? displayContent : prepareContent(runnerContent),
+            cwd,
+            workspacePath
+          );
           const runnerInput = withNonImageAttachmentPrompt(
             resourceInput,
             attachmentPaths,
@@ -620,7 +628,7 @@ export class SessionMessageService {
               displayInput,
               attachments
             );
-            if (attachmentIds.length > 0 || displayInput !== publicContent)
+            if (attachmentIds.length > 0 || displayInput !== displayContent)
               this.options.coordinator.publishCurrentTurn(created.run!.id);
           } else
             this.options.runtime.updateQueueItemAttachments(

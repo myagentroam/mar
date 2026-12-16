@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import type { GoalContinuationCoordinator } from '../../src/service/goal-continuation-coordinator.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { serializeComposerTag } from '@myagentroam/protocol';
+import { parseComposerTags, serializeComposerTag } from '@myagentroam/protocol';
+import { conversationSegments } from '../../src/service/conversation-segment-service.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
 import { FakeRunner } from '../../src/fake-runner.js';
@@ -643,7 +644,15 @@ describe('Node Workbench Manifest and command control', () => {
     }
   );
 
-  it('keeps undelivered native guidance as an ordinary message after unexpected interruption', async () => {
+  it.each([false, true])('resumes rejected guidance (Agent: %s)', async (crossSession) => {
+    const origin = crossSession
+      ? {
+          sessionId: 'child',
+          name: 'Reviewer',
+          relation: 'child' as const,
+          sendId: crypto.randomUUID()
+        }
+      : undefined;
     const f = await nativeGoalFixture();
     const { runtime, continuousRunCoordinator, goalRuntime } = f.internals;
     const sessionId = f.session.id;
@@ -653,11 +662,23 @@ describe('Node Workbench Manifest and command control', () => {
       const executionId = runtime.currentExecutionId(runtime.activeSessionRun(sessionId)!.id)!;
       const sending = operation(f.connector, 'session.message', {
         sessionId,
+        __marctlOrigin: origin,
         clientMessageId: 'undelivered-guidance',
         content: 'Check the failing test',
         deliveryIntent: 'REPLACE_CURRENT'
       });
       await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce());
+      if (origin) {
+        const request = f.steer.mock.calls[0]![0];
+        for (const input of [request.prompt, request.modelText!]) {
+          expect(parseComposerTags(input)).toContainEqual(
+            expect.objectContaining({
+              kind: 'mar_session_origin',
+              payload: { ...origin, delivery: 'continue' }
+            })
+          );
+        }
+      }
       f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
       receipt.resolve({ status: 'notAccepted' });
       const queued = (await sending) as { queueItemId: string; delivery: string };
@@ -668,14 +689,22 @@ describe('Node Workbench Manifest and command control', () => {
         itemIds: [queued.queueItemId]
       });
       expect(continuousRunCoordinator.pending(queued.queueItemId)?.goal).toBeUndefined();
+      const prefix = origin ? `${serializeComposerTag('mar_session_origin', origin)}\n` : '';
       expect(continuousRunCoordinator.pending(queued.queueItemId)?.input).toBe(
-        'Check the failing test'
+        `${prefix}Check the failing test`
       );
       await operation(f.connector, 'workspace.queue.resume', {
         workspaceId: f.session.workspaceId,
         sessionId
       });
       expect(runtime.activeSessionRun(sessionId)?.clientMessageId).toBe('undelivered-guidance');
+      const turn = runtime.conversationTurnForRun(runtime.activeSessionRun(sessionId)!.id)!;
+      const opener = conversationSegments(turn)[0]!.items[0]!;
+      expect(opener.processGroup).toBeUndefined();
+      if (origin)
+        expect(opener.payload).toMatchObject({
+          text: `${serializeComposerTag('mar_session_origin', { ...origin, delivery: 'start' })}\nCheck the failing test`
+        });
       expect(goalRuntime.get(sessionId)).toBeUndefined();
     } finally {
       receipt.resolve({ status: 'notAccepted' });
@@ -1453,7 +1482,7 @@ describe('Node Workbench Manifest and command control', () => {
     }
   });
 
-  it('rejects same-revision stale lifecycle callbacks after user intervention', async () => {
+  it.each([false, true])('rejects stale Goal callbacks (Agent: %s)', async (crossSession) => {
     const database = new NodeDatabase(':memory:', 'node-goal-intervention-inflight-continuation');
     const workspace = database.saveWorkspace({
       path: await workspacePath('goal-intervention-inflight-continuation'),
@@ -1482,13 +1511,7 @@ describe('Node Workbench Manifest and command control', () => {
       } as never
     });
     const internals = connector as unknown as {
-      runtime: {
-        createAgentSession(input: Record<string, unknown>): { id: string };
-        getAgentSession(sessionId: string): { id: string } | undefined;
-        activeSessionRun(sessionId: string): { id: string } | undefined;
-        currentExecutionId(runId: string): string | undefined;
-        sessionQueue(sessionId: string): { itemIds: readonly string[] };
-      };
+      runtime: NodeRuntimeState;
       goalRuntime: {
         get(sessionId: string): { id: string; revision: number; status: string } | undefined;
         recordExecutionResult(
@@ -1547,10 +1570,19 @@ describe('Node Workbench Manifest and command control', () => {
       await operation(connector, 'session.message', {
         sessionId: session.id,
         clientMessageId: 'goal-intervention-during-continuation',
+        __marctlOrigin: crossSession
+          ? { sessionId: 'peer', name: 'Peer', sendId: crypto.randomUUID() }
+          : undefined,
         content: 'Prioritize the failing test',
         deliveryIntent: 'REPLACE_CURRENT'
       });
       await vi.waitFor(() => expect(continuationCount).toBe(2));
+
+      const continuation = internals.runtime.conversationTurnForRun(originalRun.id)!;
+      const first = conversationSegments(continuation)[0]!.items[0]!;
+      expect(first.id).toBe(continuation.userItemId);
+      if (crossSession) expect(first.processGroup).toMatchObject({ isStart: true });
+      else expect(first.processGroup).toBeUndefined();
 
       recordExecutionResult.mockClear();
       internals.emitRunEvent(originalExecutionId, 'run.completed', {}, 'SUCCEEDED');

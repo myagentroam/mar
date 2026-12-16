@@ -57,7 +57,7 @@ Right-click a card with no text selected to open the same menu. It does not open
 
 ## Cross-session messages and Agent collaboration
 
-Messages from other Sessions identify their source as a parent, child, descendant, or other Session and retain the name saved when sent; hover to see the source Session ID. A message that starts a new turn appears in the main conversation as a user message with a source heading. Agent operations, whiteboard actions, and follow-up messages added to the same turn by other Sessions appear in an **Agent collaboration** group. Expand it to review available records and sources in order. Whiteboard entries show the call result but do not reopen or reread the board. Grouped messages do not offer Rewind or Rollback. Other participants' messages in a shared conversation remain in the main conversation.
+Messages from other Sessions identify their source as a parent, child, descendant, or other Session and retain the name saved when sent; hover to see the source Session ID. A message that starts a new run appears in the main conversation as a user message with a source heading. Agent operations, whiteboard actions, and messages added by other sessions during the run appear in an **Agent collaboration** group. While a goal is running, look there even if a follow-up starts the next turn. Expand it to review available records and sources in order. Whiteboard entries show the call result but do not reopen or reread the board. Grouped messages do not offer Rewind or Rollback. Other participants' messages in a shared conversation remain in the main conversation.
 
 ## Inspect this file change
 
