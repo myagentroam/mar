@@ -13,6 +13,43 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('sent notices stay outside folded work without unread state or raw tool rows', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&sent-notices&locale=zh-CN&theme=dark`
+  );
+  const notices = page.locator('.sent-notification');
+  await expect(notices).toHaveCount(3);
+  const heading = page.locator('.process-heading');
+  if ((await heading.getAttribute('aria-expanded')) === 'true') await heading.click();
+  await expect(notices.first()).toBeVisible();
+  await expect(notices.first()).toContainText('请留意');
+  await expect(notices.first()).toContainText('Review scope');
+  await expect(notices.nth(1)).toContainText('紧急');
+  await expect(notices.last()).toContainText('通知');
+  await expect(notices.last()).toContainText('Branch 2 <b>review</b>');
+  expect(
+    await notices.evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth))
+  ).toBe(true);
+  await heading.click();
+  await expect(page.locator('.tool-group')).toHaveCount(0);
+  await page.reload();
+  await expect(notices).toHaveCount(3);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.goto(`${fixture.url}conversation-tool-detail.html?timeline&sent-notices&locale=en-US`);
+  await expect(notices.first()).toContainText('Attention');
+  await expect(notices.nth(1)).toContainText('Urgent');
+  await expect(notices.last()).toContainText('Notification');
+  expect(
+    await notices.evaluateAll((nodes) => {
+      const limit = 36 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return nodes.every((node) => node.getBoundingClientRect().width <= limit);
+    })
+  ).toBe(true);
+});
+
 test('standalone tool detail loads its own shared presentation', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));

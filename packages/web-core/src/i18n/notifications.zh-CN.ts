@@ -59,6 +59,7 @@ export const notificationsZhCN = {
     runningElapsed: '已运行 {duration} · {startedAt} 启动',
     runAttention: { approval: '待审批', userInput: '待回答', both: '待处理' },
     notificationLabel: {
+      notice: '通知',
       approval: '审批请求',
       userInput: '回答请求',
       reviewRequested: '请留意',

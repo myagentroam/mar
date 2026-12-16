@@ -143,9 +143,16 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
     let isStart = false;
     if (visible(item)) {
       const collaboration = collaborationOrigin(item, turn.userItemId);
+      // Sent notices must remain visible even when the surrounding work is folded.
+      const presentation =
+        item.kind === 'tool_call' ? record(record(item.payload).toolPresentation) : undefined;
+      const sentNotice =
+        presentation?.kind === 'EXTENSION' && presentation.name === 'sent_notification';
       const independent =
         !collaboration &&
-        (boundaries.has(item.kind) || (item.kind === 'error' && item.parentItemId === null));
+        (sentNotice ||
+          boundaries.has(item.kind) ||
+          (item.kind === 'error' && item.parentItemId === null));
       if (!collaboration) {
         // Collaboration may still join the previous work, but ordinary work must start fresh.
         if (item.kind === 'assistant_message') beforeReply ??= current;

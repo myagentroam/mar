@@ -903,6 +903,24 @@ const regularTurns = computed<ConversationTurn[]>(() => [
         payload: { text: 'Check the command output' }
       },
       { ...command.value, status: 'COMPLETED', processGroup: { id: 'process', isStart: true } },
+      ...(new URL(location.href).searchParams.has('sent-notices')
+        ? ['review_requested', 'urgent', undefined].map((label, index) => ({
+            id: `notice-${index}`,
+            kind: 'tool_call' as const,
+            status: 'COMPLETED' as const,
+            payload: {
+              toolName: 'notification-tool',
+              toolPresentation: {
+                kind: 'EXTENSION',
+                name: 'sent_notification',
+                data: {
+                  ...(label ? { label, title: 'Review scope' } : {}),
+                  message: `Branch ${index} <b>review</b>\n${'x'.repeat(72)}`
+                }
+              }
+            }
+          }))
+        : []),
       ...(listLayout ? listSamples : []),
       ...(taskSnapshotProbe ? [...taskSnapshots.value, otherProcessTasks] : []),
       ...(new URL(location.href).searchParams.has('unified')

@@ -14,6 +14,7 @@ import {
 } from '../normalization.js';
 import { runnerErrorProjection } from '../runner-error.js';
 import {
+  notificationInputSchema,
   toolPresentationSchema,
   agentOperationPresentationSchema,
   type ToolPresentation,
@@ -25,6 +26,7 @@ import {
   agentOperationAction,
   agentOperationPresentation
 } from '../../orchestration/agent-network/agent-operation-presentation.js';
+import { NODE_NOTIFICATION_TOOL_NAME } from '../../mcp/naming.js';
 import { whiteboardOperationPresentation } from '../../orchestration/whiteboard/whiteboard-presentation.js';
 
 export interface MarAgentNormalizedItem {
@@ -344,11 +346,48 @@ export class MarAgentConversationNormalizer {
           event.toolName !== 'skill_load' &&
           event.toolName !== 'connector_load' &&
           event.toolName !== 'whiteboard' &&
+          event.toolName !== NODE_NOTIFICATION_TOOL_NAME &&
           !isImageGenerationTool(event.toolName)
         )
           return [];
       }
       if (event.type === 'tool.started') return this.#toolStarted(event, options.nodeExecutionId);
+      if (isNotificationTool(event.toolName)) {
+        // Consume only a matching pending send. A replay or stale receipt must not close
+        // another execution's call or fall through to a generic completed tool row.
+        const state = this.#tools.get(event.callId);
+        if (
+          !state?.active ||
+          state.toolName !== event.toolName ||
+          state.executionId !== event.executionId
+        )
+          return [];
+        state.active = false;
+        if (event.type === 'tool.completed') {
+          const input = notificationInputSchema.safeParse(state.input);
+          if (
+            state.inputTruncated ||
+            !input.success ||
+            structuredRecord(event.summary)?.submitted !== true
+          )
+            return [];
+          const item = genericToolItem(
+            state.itemId,
+            event.toolName,
+            'COMPLETED',
+            state.input,
+            null,
+            null
+          );
+          item.payload.toolPresentation = {
+            kind: 'EXTENSION',
+            name: 'sent_notification',
+            data: input.data
+          };
+          return [item];
+        }
+        if (event.parentCallId !== undefined) return [];
+      }
       this.#finishToolCall(event);
       const permissionStop = permissionStopForToolEvent(event);
       if (event.toolName === 'apply_patch') {
@@ -546,6 +585,8 @@ export class MarAgentConversationNormalizer {
       ...(subagentTitle === undefined ? {} : { subagentTitle }),
       ...(subagentDetails === undefined ? {} : { subagentDetails })
     });
+    // Keep input for the matching receipt without inserting a transient tool row.
+    if (isNotificationTool(event.toolName)) return [];
     if (event.toolName === 'run_code_wait') this.#trackCodeModeWait(event);
     if (event.toolName === 'apply_patch' && 'input' in event)
       return [fileChangeItem(ownItemId, 'IN_PROGRESS', [])];
@@ -1431,6 +1472,10 @@ function eventMetadata(event: AgentEvent, eventId: string): EventMetadata {
     executionId: event.executionId,
     ...(event.turnId === undefined ? {} : { turnId: event.turnId })
   };
+}
+
+function isNotificationTool(name: string) {
+  return name === NODE_NOTIFICATION_TOOL_NAME || name === 'mar_send_notification';
 }
 
 function itemId(kind: string, value: string) {

@@ -68,6 +68,7 @@ export const notificationsEnUS = {
       both: 'Pending'
     },
     notificationLabel: {
+      notice: 'Notification',
       approval: 'Approval',
       userInput: 'Question',
       reviewRequested: 'Attention',

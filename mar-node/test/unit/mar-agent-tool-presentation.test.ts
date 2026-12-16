@@ -897,6 +897,62 @@ describe('MAR tool presentation projection', () => {
       });
   });
 
+  it.each([
+    ['mcp__mar_notification__send_notification', 'cell'],
+    ['mcp__mar_notification__send_notification', undefined],
+    ['mar_send_notification', undefined]
+  ] as const)('publishes only confirmed sends for %s (parent %s)', (toolName, parentCallId) => {
+    const call = { toolName, callId: 'notify', parentCallId };
+    const input = {
+      title: 'Review scope',
+      message: 'Confirm both branches',
+      label: 'review_requested'
+    };
+    const project = (terminal: Record<string, unknown>) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      expect(normalizer.normalize(event({ ...call, type: 'tool.started', input }))).toEqual([]);
+      return normalizer.normalize(event({ ...call, ...terminal }));
+    };
+    const success = { type: 'tool.completed', summary: '{"submitted":true}' };
+    const items = project(success);
+    expect(items).toMatchObject([
+      {
+        kind: 'tool_call',
+        status: 'COMPLETED',
+        payload: { toolPresentation: { kind: 'EXTENSION', name: 'sent_notification', data: input } }
+      }
+    ]);
+    expect(project(success)).toEqual(items);
+    const failure = { type: 'tool.failed', code: 'UNAVAILABLE', message: 'Unavailable' };
+    expect(project(failure)).toMatchObject(parentCallId ? [] : [{ status: 'FAILED' }]);
+    expect(project({ ...success, summary: '{"submitted":false}' })).toEqual([]);
+    expect(project({ ...success, summary: 'unknown' })).toEqual([]);
+    const normalizer = new MarAgentConversationNormalizer();
+    const receipt = event({ ...call, ...success });
+    expect(normalizer.normalize(receipt)).toEqual([]);
+    normalizer.normalize(event({ ...call, type: 'tool.started', input }));
+    expect(normalizer.normalize(event({ ...receipt, executionId: 'other' }))).toEqual([]);
+    expect(normalizer.normalize(receipt)).toEqual(items);
+    expect(normalizer.normalize(receipt)).toEqual([]);
+    normalizer.normalize(event({ ...call, type: 'tool.started', input, truncated: true }));
+    expect(normalizer.normalize(receipt)).toEqual([]);
+  });
+
+  it('does not project unrelated nested MCP tools with the same operation name', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    expect(
+      normalizer.normalize(
+        event({
+          type: 'tool.started',
+          toolName: 'mcp__other__send_notification',
+          callId: 'other',
+          parentCallId: 'cell',
+          input: { message: 'Private' }
+        })
+      )
+    ).toEqual([]);
+  });
+
   it.each(['web_search', 'web_fetch'])(
     'retains native %s events inside Code Mode without exposing other nested tools',
     (toolName) => {

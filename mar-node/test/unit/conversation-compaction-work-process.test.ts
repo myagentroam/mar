@@ -56,6 +56,16 @@ const reply = item('reply', 'assistant_message', { text: 'Progress update' });
 const compact = (payload: Record<string, unknown> = {}) =>
   item('compact', 'context_compaction', { summary: null, phase: 'COMPLETED', ...payload });
 
+it('keeps a sent notification visible between collapsible work processes', () => {
+  const notice = item('notice', 'tool_call', {
+    toolPresentation: { kind: 'EXTENSION', name: 'sent_notification', data: { message: 'Review' } }
+  });
+  const projected = projectConversationWorkProcesses(turn([user, before, notice, after]));
+  expect(projected.items[2]?.processGroup).toBeUndefined();
+  expect(projected.items[3]?.processGroup?.isStart).toBe(true);
+  expect(projected.items[3]?.processGroup?.id).not.toBe(projected.items[1]?.processGroup?.id);
+});
+
 describe('Compact work process projection', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(
     'keeps the prefix identity and splits the tail only on %s compaction completion',
