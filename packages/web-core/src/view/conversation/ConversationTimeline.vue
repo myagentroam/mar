@@ -1935,7 +1935,8 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .conversation-item.user_message {
   inline-size: fit-content;
-  max-inline-size: 100%;
+  /* Scale with the reading column, not the viewport: 70% at 800px, 90% at 360px. */
+  max-inline-size: clamp(70%, min(40% + 240px, 70% + 72px), 100% - 24px);
   justify-self: end;
   padding-bottom: 8px;
 }
@@ -2625,11 +2626,6 @@ details.conversation-record-group[open] > details:last-child {
   :deep(.conversation-message-action) {
     width: 36px;
     height: 36px;
-  }
-
-  .conversation-item.user_message {
-    inline-size: auto;
-    justify-self: stretch;
   }
 }
 </style>
