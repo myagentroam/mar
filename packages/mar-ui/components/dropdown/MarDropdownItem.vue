@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, useTemplateRef, type Component } from 'vue';
+import { useAttrs, inject, useTemplateRef, type Component } from 'vue';
 import type { MarIconName } from '../../icons/icon-shapes.js';
 import { resolveMarIcon } from '../../icons/mar-icons.js';
 import { marUiTooltipDirectiveKey, readOverflowText } from '../tooltip/tooltip-directive.js';
@@ -16,6 +16,7 @@ const props = withDefaults(
   { checked: undefined }
 );
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
+const attrs = useAttrs();
 const dropdown = inject(dropdownContext);
 const tooltip = inject(marUiTooltipDirectiveKey, undefined);
 const vOverflowTooltip = tooltip ?? {};
@@ -47,7 +48,8 @@ function overflowText() {
 function activate(event: MouseEvent) {
   if (props.disabled) return;
   emit('click', event);
-  if (!event.defaultPrevented) dropdown?.activate(props.command);
+  if (!event.defaultPrevented && attrs['aria-haspopup'] !== 'menu')
+    dropdown?.activate(props.command);
 }
 </script>
 
@@ -77,6 +79,12 @@ function activate(event: MouseEvent) {
       :class="{ 'mar-ui-dropdown-item__label--hint': tooltip }"
       ><slot
     /></span>
+    <component
+      v-if="attrs['aria-haspopup'] === 'menu'"
+      :is="resolveMarIcon('chevron-right')"
+      class="mar-ui-dropdown-item__arrow"
+      aria-hidden="true"
+    />
   </button>
 </template>
 
@@ -96,6 +104,9 @@ function activate(event: MouseEvent) {
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+.mar-ui-dropdown-item__arrow {
+  margin-inline-start: auto;
 }
 .mar-ui-dropdown-item__label {
   min-width: 0;
@@ -128,6 +139,7 @@ function activate(event: MouseEvent) {
 }
 .mar-ui-dropdown-item:enabled:is(
     :hover,
+    [aria-expanded='true'],
     :focus-visible:not(.mar-ui-dropdown__popup[data-pointer-driven] *)
   ):not([aria-current='true'], [aria-checked='true']) {
   background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));

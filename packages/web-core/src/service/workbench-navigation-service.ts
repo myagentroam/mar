@@ -231,6 +231,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
   >(() => [
     { id: 'account', label: translate('navigation.account') },
     { id: 'api-keys', label: translate('marAgentModels.keyTitle') },
+    { id: 'memory', label: translate('memory.title') },
     { id: 'usage', label: translate('usageStatistics.title') },
     { id: 'appearance', label: translate('settings.appearance') },
     { id: 'custom-themes', label: translate('customThemes.title') },

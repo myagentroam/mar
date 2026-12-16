@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { MarScrollbar } from '@myagentroam/mar-ui/scrollbar';
-import { MarOption, MarOptionGroup, MarSelect } from '@myagentroam/mar-ui/select';
+import ComposerModelEffortSelect from './ComposerModelEffortSelect.vue';
+import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import ComposerSendButton from './ComposerSendButton.vue';
 import './composer-toolbar.css';
 import { translate } from '../../service/locale-preference-service.js';
 import {
-  composerModelKeys,
   composerSendKeys,
   shortcutKeyLabel,
   shortcutTooltip
@@ -65,11 +64,6 @@ const emit = defineEmits<{
 }>();
 
 const fileInput = ref<HTMLInputElement>();
-const hasModelAndEffort = computed(() => props.models.length > 0 && props.efforts.length > 0);
-const modelMenuValues = computed(() => [
-  ...props.models.map((model) => `model:${model.id}`),
-  ...props.efforts.map((effort) => `effort:${effort}`)
-]);
 const canSteer = computed(
   () =>
     props.interruptVisible &&
@@ -103,72 +97,7 @@ const contextHint = computed(() =>
 const contextPercentage = computed(() => props.contextUsage?.percentage ?? 0);
 const modelSelect = useTemplateRef('modelSelect');
 
-function openModelMenu(): boolean {
-  if (props.configurationDisabled || !modelSelect.value) return false;
-  modelSelect.value.focus();
-  modelSelect.value.toggleMenu();
-  return true;
-}
-
-function onModelMenuKeydown(event: KeyboardEvent): void {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-  const select = modelSelect.value;
-  if (!select?.expanded) return;
-  // Use stable option values; a profile refresh can reorder the rendered options.
-  const hovered = modelMenuValues.value.findIndex((value) => value === select.activeValue);
-  const modelIndex = Math.max(
-    0,
-    props.models.findIndex((model) => model.id === props.selectedModel)
-  );
-  const effortIndex =
-    props.models.length + Math.max(0, props.efforts.indexOf(props.selectedEffort));
-  const inModels = props.models.length > 0 && (hovered < 0 || hovered < props.models.length);
-  const start = inModels ? 0 : props.models.length;
-  const count = inModels ? props.models.length : props.efforts.length;
-  if (count === 0) return;
-  const current = hovered < 0 ? (inModels ? modelIndex : effortIndex) : hovered;
-  let target: number;
-  switch (event.key) {
-    case 'Tab':
-    case 'ArrowLeft':
-    case 'ArrowRight':
-      if (!hasModelAndEffort.value) return;
-      target =
-        event.key === 'ArrowLeft'
-          ? modelIndex
-          : event.key === 'ArrowRight'
-            ? effortIndex
-            : inModels
-              ? effortIndex
-              : modelIndex;
-      break;
-    case 'ArrowUp':
-    case 'ArrowDown':
-      target = start + ((current - start + (event.key === 'ArrowDown' ? 1 : -1) + count) % count);
-      break;
-    case 'Home':
-      target = start;
-      break;
-    case 'End':
-      target = start + count - 1;
-      break;
-    case 'PageUp':
-      target = Math.max(start, current - 10);
-      break;
-    case 'PageDown':
-      target = Math.min(start + count - 1, current + 10);
-      break;
-    default:
-      return;
-  }
-  const value = modelMenuValues.value[target];
-  if (value === undefined) return;
-  event.preventDefault();
-  event.stopPropagation();
-  select.setActiveValue(value);
-}
-
-defineExpose({ openModelMenu });
+defineExpose({ openModelMenu: () => modelSelect.value?.openModelMenu() ?? false });
 
 function selectFiles(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -226,57 +155,19 @@ function selectFiles(event: Event): void {
           class="composer-fast-badge"
           >{{ translate('common.fast') }}</span
         >
-        <div class="composer-select-slot" :data-label="modelEffortLabel">
-          <MarSelect
-            ref="modelSelect"
-            :model-value="modelEffortSelection"
-            :disabled="configurationDisabled"
-            :placeholder="modelEffortLabel"
-            :aria-label="translate('generated.composerToolbar.modelAndReasoningEffort')"
-            :tooltip="
-              modelShortcut && !configurationDisabled
-                ? shortcutTooltip(
-                    modelEffortLabel ||
-                      translate('generated.composerToolbar.modelAndReasoningEffort'),
-                    composerModelKeys
-                  )
-                : undefined
-            "
-            class="composer-model-effort-select mar-composer-dropdown-trigger"
-            :popper-class="
-              hasModelAndEffort
-                ? 'composer-mini-popper composer-model-effort-popper'
-                : 'composer-mini-popper composer-model-effort-popper composer-model-menu-single-column'
-            "
-            @change="emit('updateModelEffort', String($event))"
-            @keydown.capture="onModelMenuKeydown"
-          >
-            <div class="composer-model-menu-columns">
-              <MarOptionGroup v-if="models.length" :label="translate('common.model')">
-                <MarScrollbar always max-height="var(--composer-model-list-height)">
-                  <MarOption
-                    v-for="model in models"
-                    :key="model.id"
-                    :class="{ 'composer-model-effort-option-selected': model.id === selectedModel }"
-                    :label="model.label"
-                    :value="`model:${model.id}`"
-                  />
-                </MarScrollbar>
-              </MarOptionGroup>
-              <MarOptionGroup v-if="efforts.length" :label="translate('common.reasoning')">
-                <MarScrollbar always max-height="var(--composer-model-list-height)">
-                  <MarOption
-                    v-for="effort in efforts"
-                    :key="effort"
-                    :class="{ 'composer-model-effort-option-selected': effort === selectedEffort }"
-                    :label="props.effortLabel(effort)"
-                    :value="`effort:${effort}`"
-                  />
-                </MarScrollbar>
-              </MarOptionGroup>
-            </div>
-          </MarSelect>
-        </div>
+        <ComposerModelEffortSelect
+          ref="modelSelect"
+          :model-effort-selection="modelEffortSelection"
+          :model-effort-label="modelEffortLabel"
+          :configuration-disabled="configurationDisabled"
+          :model-shortcut="modelShortcut"
+          :models="models"
+          :efforts="efforts"
+          :selected-model="selectedModel"
+          :selected-effort="selectedEffort"
+          :effort-label="effortLabel"
+          @update-model-effort="emit('updateModelEffort', $event)"
+        />
       </div>
       <div
         v-if="!hideAccessSelection"
@@ -379,11 +270,6 @@ function selectFiles(event: Event): void {
   flex: 0 1 auto;
 }
 
-.composer-select-slot {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .composer-model-slot {
   display: flex;
   min-width: 0;
@@ -403,30 +289,11 @@ function selectFiles(event: Event): void {
   line-height: 1.2;
 }
 
-.composer-select-slot::before {
-  content: attr(data-label);
-  box-sizing: border-box;
-  grid-area: 1 / 1;
-  min-height: var(--mar-compact-control-size);
-  width: max-content;
-  max-width: 100%;
-  visibility: hidden;
-  overflow: hidden;
-  padding-inline-start: var(--composer-dropdown-trigger-padding);
-  padding-inline-end: calc(
-    var(--composer-dropdown-trigger-padding) + var(--composer-dropdown-trigger-gap) +
-      var(--composer-dropdown-trigger-icon-size)
-  );
-  font-size: var(--mar-font-size-control);
-  white-space: nowrap;
-}
-
 .composer-model-slot > .composer-select-slot {
   min-width: 0;
 }
 
 .composer-runner-select,
-.composer-model-effort-select,
 .composer-access-select {
   grid-area: 1 / 1;
   width: 100%;
@@ -546,49 +413,7 @@ function selectFiles(event: Event): void {
   }
 }
 
-:global(
-  .composer-model-effort-popper
-    .mar-ui-option.composer-model-effort-option-selected:not([aria-disabled='true'])
-) {
-  background: var(--mar-fill-selection);
-}
-
 :global(.composer-mini-popper:not(.composer-model-effort-popper)) {
   --mar-ui-popup-height-cap: 274px;
-}
-
-:global(.composer-model-effort-popper) {
-  --composer-model-list-height: max(0px, calc(var(--mar-ui-popup-max-height, 100dvh) - 2rem - 2px));
-  --mar-ui-popup-content-overflow: clip;
-  --mar-ui-popup-padding: 0;
-  --mar-ui-popup-width-cap: 500px;
-}
-
-.composer-model-menu-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 6.75rem;
-}
-
-.composer-model-menu-columns :deep(.mar-ui-option-group) {
-  min-width: 0;
-  min-height: 0;
-}
-
-.composer-model-menu-columns :deep(.mar-ui-option-group__label) {
-  box-sizing: border-box;
-  display: block;
-  height: 2rem;
-  padding: 0.25rem 0.75rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: var(--mar-compact-control-size);
-}
-
-.composer-model-menu-columns :deep(.mar-ui-option-group + .mar-ui-option-group) {
-  border-left: 1px solid var(--mar-border-default);
-}
-
-:global(.composer-model-menu-single-column .composer-model-menu-columns) {
-  grid-template-columns: minmax(0, 1fr);
 }
 </style>

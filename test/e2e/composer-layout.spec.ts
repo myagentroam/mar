@@ -73,10 +73,21 @@ for (const theme of ['daylight', 'dark']) {
           const model = workspaceToolbar.locator(
             '.composer-model-effort-select .mar-ui-select__field'
           );
+          // The model label sizes its own trigger; spare room belongs before Send.
+          const chatModel = hostedToolbar.locator('.composer-model-effort-select');
+          const triggerWidth = await chatModel.evaluate((select) => {
+            const slot = select.parentElement!;
+            const label = getComputedStyle(slot, '::before');
+            return {
+              actual: select.getBoundingClientRect().width,
+              intrinsic: parseFloat(label.width)
+            };
+          });
+          expect(triggerWidth.actual).toBeCloseTo(triggerWidth.intrinsic, 0);
           const font = await model.evaluate((el) => getComputedStyle(el).fontSize);
           for (const selector of [
             '.conversation-template-trigger',
-            '.conversation-model-trigger'
+            '.conversation-model-slot .mar-ui-select__field'
           ]) {
             await expect(hostedToolbar.locator(selector)).toHaveCSS('font-size', font);
           }
@@ -112,7 +123,7 @@ test('Hosted Composer keeps the no-model warning and Send inside a narrow deskto
     shell.style.width = '320px';
   });
   const toolbar = page.locator('.conversation-composer-toolbar');
-  const warning = toolbar.getByText('The current template has no available models;', {
+  const warning = toolbar.getByText('The current environment has no available models;', {
     exact: false
   });
   const send = toolbar.getByRole('button', { name: 'Send', exact: true });

@@ -3,6 +3,7 @@ import { defineAsyncComponent, defineComponent, h, nextTick, ref, shallowRef } f
 import { marUiLocaleKey } from '../../../packages/mar-ui/locale/index.js';
 import en from '../../../packages/mar-ui/locale/en.js';
 import zhCn from '../../../packages/mar-ui/locale/zh-cn.js';
+import { apiErrorFromResponse } from '../../../packages/web-core/src/util/api-error.js';
 import { createTooltipApp } from '../../../packages/web-core/test/e2e/tooltip-app.js';
 import {
   i18n,
@@ -314,9 +315,11 @@ const IdleNodeFixture = defineComponent({
 });
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (area === 'templates' || area === 'mail') {
+  if (area === 'templates' || area === 'mail' || area === 'node-versions') {
     const response = await fetch(path, init);
-    if (!response.ok) throw new Error(`Management request failed: ${response.status}`);
+    if (!response.ok)
+      throw apiErrorFromResponse(await response.json().catch(() => ({})), response.status);
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
   const body = typeof init?.body === 'string' ? init.body : undefined;
@@ -404,6 +407,7 @@ function renderPage() {
       return h(SystemConfigurationPage, { request, writable: managementWritable.value });
     case 'idle-node':
       return h(IdleNodeFixture);
+    case 'node-versions':
     case 'idle-management':
       return h(ResourceManagementPanel, {
         request,

@@ -558,6 +558,9 @@ importers:
       '@fastify/websocket':
         specifier: ^11.3.0
         version: 11.3.0
+      '@myagentroam/agent':
+        specifier: workspace:*
+        version: link:../../mar-agent
       '@myagentroam/connectors':
         specifier: workspace:*
         version: link:../connectors

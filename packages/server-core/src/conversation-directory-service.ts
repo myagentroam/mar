@@ -17,6 +17,7 @@ import { ConversationCreateStore } from './conversation-create-store.js';
 import { ConversationEntryStore } from './conversation-entry-store.js';
 import { ConversationProjectStore } from './conversation-project-store.js';
 import type {
+  SourceCleanup,
   ConversationDirectoryCursorKey,
   ConversationDirectoryFilter,
   ConversationProjectCursorKey,
@@ -99,12 +100,13 @@ export class ConversationDirectoryService {
       templateId: string
     ) => Promise<boolean>,
     private readonly push: (userId: number, message: object) => void,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    cleanup?: SourceCleanup
   ) {
     this.projects = new ConversationProjectStore(pool);
-    this.entries = new ConversationEntryStore(pool);
+    this.entries = new ConversationEntryStore(pool, cleanup);
     this.creates = new ConversationCreateStore(pool);
-    this.changes = new ConversationChangeStore(pool);
+    this.changes = new ConversationChangeStore(pool, cleanup);
   }
 
   async listProjects(

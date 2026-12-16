@@ -28,6 +28,7 @@ interface NodeControlMessageServiceOptions {
   readonly inspectWorkspace: (envelope: NodeEnvelope) => Promise<void>;
   readonly handleNodeRequest: (envelope: NodeEnvelope) => Promise<void>;
   readonly cancelNodeWait?: (requestId: string) => void;
+  readonly handleMemoryResponse?: (envelope: NodeEnvelope) => boolean;
   readonly handleRuntimeCredentialResponse: (envelope: NodeEnvelope) => boolean;
   readonly handleScheduledRunAuthorizeResponse?: (envelope: NodeEnvelope) => boolean;
   readonly handleNotificationResponse?: (envelope: NodeEnvelope) => boolean;
@@ -85,6 +86,7 @@ export class NodeControlMessageService {
       this.options.automationSessionRemovalAck?.(envelope.payload);
       return;
     }
+    if (this.options.handleMemoryResponse?.(envelope)) return;
     if (this.options.handleRuntimeCredentialResponse(envelope)) return;
     if (this.options.handleScheduledRunAuthorizeResponse?.(envelope) === true) return;
     if (this.options.handleNotificationResponse?.(envelope) === true) return;

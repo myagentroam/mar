@@ -277,6 +277,8 @@ export function createNodeControl(
           sessionGroupChanged: (change) => consumers.sessionGroupChanged(change),
           relay: workbenchRelay,
           notification: (nodeId, payload) => consumers.notification(nodeId, payload),
+          memoryRecall: consumers.memoryRecall,
+          memoryReady: consumers.memoryReady,
           conversationChange: consumers.conversationChange,
           conversationActivity: (nodeId, payload) =>
             consumers.conversationActivity(nodeId, payload),

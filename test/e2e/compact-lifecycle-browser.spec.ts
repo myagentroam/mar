@@ -29,6 +29,12 @@ async function expectInstalled(page: Page): Promise<void> {
   const compact = page.locator('article.context_compaction');
   const tail = page.locator('[data-process-id="tail"]');
   await expect(compact).toHaveCount(1);
+  await expect(compact.locator('.conversation-record-icon')).toBeVisible();
+  await expect(compact.locator('summary')).toHaveCount(0);
+  await expect(compact.locator('.conversation-item-heading strong')).toHaveCSS(
+    'font-weight',
+    '400'
+  );
   await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
     'Context compacted'
   );

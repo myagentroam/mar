@@ -1,4 +1,5 @@
 import { workspaceTargetRef } from './support/workspace-fixture.js';
+import { useDialogSubmission } from '../../src/service/dialog-submission.js';
 import { ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const dialogs = vi.hoisted(() => ({ prompt: vi.fn(), confirm: vi.fn() }));
@@ -192,8 +193,9 @@ describe('Public workbench entity actions', () => {
     const controller = createWorkbenchEntityController({
       workspaceTarget: workspaceTargetRef(nodeId),
       actions: {
-        deleteSession: async () => {
+        deleteSession: async (_session: Session, onDeleted: () => void) => {
           nodeId.value = 'node-b';
+          onDeleted();
           return true;
         }
       },
@@ -232,6 +234,47 @@ describe('Public workbench entity actions', () => {
       expect(current.loading.value).toBe(false);
     }
   );
+
+  it('cleans the original session once when deletion succeeds after the dialog deadline', async () => {
+    vi.useFakeTimers();
+    const response = Promise.withResolvers<void>();
+    const request = vi.fn(() => response.promise);
+    const current = state(request);
+    const releaseSessionDraft = vi.fn();
+    const removeSession = vi.fn();
+    const removeSessionId = vi.fn();
+    const nodeId = ref('node');
+    dialogs.confirm.mockImplementation((_message, _title, options) =>
+      useDialogSubmission().run(options.submit)
+    );
+    const controller = createWorkbenchEntityController({
+      actions: current.service,
+      workspaceTarget: workspaceTargetRef(nodeId),
+      caches: { removeSession },
+      releaseSessionDraft,
+      removeSessionId
+    } as never);
+    try {
+      const deletion = controller.deleteSession({
+        id: 'session',
+        workspaceId: 'workspace',
+        runner: 'mar-agent'
+      } as Session);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await deletion;
+      expect(releaseSessionDraft).not.toHaveBeenCalled();
+      nodeId.value = 'other';
+      response.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(request).toHaveBeenCalledOnce();
+      for (const cleanup of [removeSession, releaseSessionDraft]) {
+        expect(cleanup).toHaveBeenCalledExactlyOnceWith('node', 'workspace', 'session');
+      }
+      expect(removeSessionId).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('blocks submissions only for the deleted session and releases its gate after eight seconds', async () => {
     vi.useFakeTimers();

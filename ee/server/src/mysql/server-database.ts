@@ -433,6 +433,13 @@ export class MysqlServerDatabase {
       await connection.execute('DELETE FROM web_push_clients WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM session_shares WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM user_sessions WHERE user_id=?', [userId]);
+      for (const table of [
+        'conversation_memory_terms',
+        'conversation_memory_cues',
+        'conversation_memory_sources',
+        'conversation_memory'
+      ])
+        await connection.execute(`DELETE FROM ${table} WHERE user_id=?`, [userId]);
       await connection.execute('DELETE FROM model_usage_records WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM workbench_notifications WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM mail_deliveries WHERE user_id=?', [userId]);

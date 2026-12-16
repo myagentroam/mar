@@ -1,3 +1,4 @@
+import { preparedMemorySchema } from './memory.js';
 import { preparedConnectorsSchema } from './connectors.js';
 import { z } from 'zod';
 import { marctlUserTokenSchema } from './marctl-execution-credential.js';
@@ -16,6 +17,7 @@ export const preparedExecutionSchema = z.object({
   connectors: preparedConnectorsSchema.optional(),
   model: preparedModelSchema.optional(),
   environment: z.record(z.string(), z.string()).optional(),
+  memory: preparedMemorySchema.optional(),
   personalInstructions: z.unknown().optional(),
   gitConfiguration: z.unknown().optional(),
   marctl: z.object({ bindingId: z.string().uuid(), token: marctlUserTokenSchema }).optional(),

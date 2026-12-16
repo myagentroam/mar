@@ -18,13 +18,23 @@ export interface GitExecutionLease {
   readonly environment: Readonly<Record<string, string>>;
   release(): void;
 }
+export interface SandboxGitLayout {
+  readonly directory: string;
+  readonly socket: string;
+  readonly endpoint: string;
+  readonly helper: string;
+  prepareKnownHosts(host: string, port: number, destination: string): Promise<void>;
+  readonly askpassImport: string;
+  logicalPath(file: string): string;
+}
+
 interface Context {
   readonly key: string;
   readonly token: string;
   readonly configuration: PersonalGitRuntime;
   readonly environment: Readonly<Record<string, string>>;
   readonly restore: Readonly<Record<string, string | null>>;
-  readonly keys: Map<string, Promise<string>>;
+  readonly keys: Map<string, Promise<{ keyFile: string; knownHostsFile: string }>>;
   directory?: Promise<string>;
   references: number;
   timer?: NodeJS.Timeout;
@@ -44,6 +54,7 @@ export class GitExecutionService {
   constructor(
     private readonly options: {
       readonly idleTimeoutMs?: number;
+      readonly sandbox?: SandboxGitLayout;
       readonly directory?: string;
       /** Trusted Node/test configuration, never a browser-provided path. */
       readonly knownHostsFile?: string;
@@ -52,7 +63,7 @@ export class GitExecutionService {
 
   async acquire(
     userId: number,
-    configuration: PersonalGitRuntime,
+    configuration: unknown,
     baseEnvironment: Readonly<Record<string, string>> = {}
   ): Promise<GitExecutionLease> {
     if (this.closed) throw new Error('GIT_EXECUTION_CLOSED');
@@ -77,8 +88,11 @@ export class GitExecutionService {
     let context = this.contexts.get(key);
     if (context === undefined) {
       const token = randomBytes(32).toString('hex');
-      const original = { ...process.env, ...stableEnvironment };
-      const binary = await gitExecutable(original);
+      const sandbox = this.options.sandbox;
+      const original: NodeJS.ProcessEnv = sandbox
+        ? stableEnvironment
+        : { ...process.env, ...stableEnvironment };
+      const helper = sandbox?.helper ?? helperCommand('git-execution-helper');
       const environment: Record<string, string> = {
         ...stableEnvironment,
         MAR_GIT_ENDPOINT: endpoint,
@@ -90,7 +104,7 @@ export class GitExecutionService {
       const entries = parsed.data.credentials.some((entry) => entry.protocol === 'HTTPS')
         ? [
             ['credential.helper', ''],
-            ['credential.helper', `!${helperCommand('git-execution-helper')} credential`],
+            ['credential.helper', `!${helper} credential`],
             ['credential.useHttpPath', 'true']
           ]
         : [];
@@ -100,14 +114,18 @@ export class GitExecutionService {
         environment[`GIT_CONFIG_VALUE_${count + index}`] = value!;
       }
       if (parsed.data.credentials.some((entry) => entry.protocol === 'SSH')) {
-        const sshCommand = `${helperCommand('git-execution-helper')} ssh`;
+        const sshCommand = `${helper} ssh`;
         environment.GIT_SSH_COMMAND = sshCommand;
         environment.GIT_SSH_VARIANT = 'ssh';
         environment.MAR_GIT_SSH_COMMAND = sshCommand;
       }
-      const pathKey = process.platform === 'win32' && original.Path !== undefined ? 'Path' : 'PATH';
-      environment[pathKey] =
-        `${await this.gitWrapper(binary)}${delimiter}${original[pathKey] ?? ''}`;
+      if (!sandbox) {
+        const binary = await gitExecutable(original);
+        const pathKey =
+          process.platform === 'win32' && original.Path !== undefined ? 'Path' : 'PATH';
+        environment[pathKey] =
+          `${await this.gitWrapper(binary)}${delimiter}${original[pathKey] ?? ''}`;
+      }
       const restore = Object.fromEntries(
         Object.keys(environment)
           .filter(
@@ -196,6 +214,11 @@ export class GitExecutionService {
       server.requestTimeout = 10_000;
       server.headersTimeout = 10_000;
       server.on('error', reject);
+      const sandbox = this.options.sandbox;
+      if (sandbox) {
+        server.listen(sandbox.socket, () => resolve(sandbox.endpoint));
+        return;
+      }
       server.listen(0, '127.0.0.1', () => {
         const address = server.address();
         if (address === null || typeof address === 'string')
@@ -306,20 +329,28 @@ export class GitExecutionService {
             }
           });
           const file = join(await context.directory, `${randomBytes(16).toString('hex')}.key`);
+          const sandbox = this.options.sandbox;
+          const knownHostsFile = sandbox
+            ? file + '.hosts'
+            : (this.options.knownHostsFile ?? join(homedir(), '.ssh', 'known_hosts'));
+          await sandbox?.prepareKnownHosts(credential.host, credential.port, knownHostsFile);
           await writeFile(file, `${credential.secret.trim()}\n`, { mode: 0o600, flag: 'wx' });
-          return file;
+          return { keyFile: file, knownHostsFile };
         })();
         context.keys.set(match.id, key);
       }
+      const sandbox = this.options.sandbox;
+      const { keyFile, knownHostsFile } = await key;
+      const configFile = join(await context.directory!, 'ssh_config');
       response.end(
         JSON.stringify({
           matched: true,
           id: match.id,
           username: match.username,
-          keyFile: await key,
-          configFile: join(await context.directory!, 'ssh_config'),
-          knownHostsFile: this.options.knownHostsFile ?? join(homedir(), '.ssh', 'known_hosts'),
-          askpassImport: helperImport('git-askpass')
+          keyFile: sandbox?.logicalPath(keyFile) ?? keyFile,
+          configFile: sandbox?.logicalPath(configFile) ?? configFile,
+          knownHostsFile: sandbox?.logicalPath(knownHostsFile) ?? knownHostsFile,
+          askpassImport: sandbox?.askpassImport ?? helperImport('git-askpass')
         })
       );
     } finally {
@@ -329,7 +360,7 @@ export class GitExecutionService {
 
   private privateRoot(): Promise<string> {
     this.root ??= (async () => {
-      const parent = this.options.directory ?? tmpdir();
+      const parent = this.options.sandbox?.directory ?? this.options.directory ?? tmpdir();
       if (this.options.directory !== undefined) {
         await mkdir(parent, { recursive: true, mode: 0o700 });
         if ((await lstat(parent)).isSymbolicLink())

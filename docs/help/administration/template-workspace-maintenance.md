@@ -163,4 +163,4 @@ test -w /tmp
 5. 发布成功后，以有权用户新建对话，验证模板指令、输入读取、对话级 `/tmp` 续作、`/workspace/output` 当前交付与 `output/bak/` 归档规则，以及用户直接或间接表达持续要求后生成并在后续运行读取的 `inbox/AGENTS.md`。
 6. 后续修改不会改变已有不可变版本；再次测试并发布新版本后，已有对话会在下一次运行开始时尝试升级。
 
-相关操作参阅[管理对话模板](conversation-templates.md)，用户侧验证参阅[从模板新建对话](../workbench/hosted-conversations.md)。
+相关操作参阅[管理对话模板](conversation-templates.md)，用户侧验证参阅[选择环境并新建对话](../workbench/hosted-conversations.md)。

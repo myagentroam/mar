@@ -4,6 +4,7 @@ import {
   DIRECTORY_COLUMNS,
   asSafeNumber,
   deleteDirectoryRow,
+  type SourceCleanup,
   lockDirectory,
   lockProject,
   lockTombstone,
@@ -31,7 +32,10 @@ const DIRECTORY_LOCATION_COLUMNS = DIRECTORY_COLUMNS.split(',')
 
 /** Owns directory reads and user metadata writes; all reads are scoped by user ID in SQL. */
 export class ConversationEntryStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly cleanup?: SourceCleanup
+  ) {}
 
   async listDirectoryBatch(
     userId: number,
@@ -220,13 +224,17 @@ export class ConversationEntryStore {
         throw new Error('CONVERSATION_NOT_FOUND');
       }
       const directoryVersion = current.directoryVersion + 1;
-      await deleteDirectoryRow(connection, {
-        userId,
-        nodeId,
-        conversationId,
-        sourceVersion: current.sourceVersion,
-        directoryVersion
-      });
+      await deleteDirectoryRow(
+        connection,
+        {
+          userId,
+          nodeId,
+          conversationId,
+          sourceVersion: current.sourceVersion,
+          directoryVersion
+        },
+        this.cleanup
+      );
       return {
         changed: true,
         item: null,

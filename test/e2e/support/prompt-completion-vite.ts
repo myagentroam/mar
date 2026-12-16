@@ -14,12 +14,15 @@ export async function startPromptCompletionViteFixture(): Promise<{
     import(webCoreRequire.resolve('vite')),
     import(webCoreRequire.resolve('@vitejs/plugin-vue'))
   ]);
+  const { markdownPreviewRuntimePlugin } = await import(
+    webCoreRequire.resolve('@myagentroam/markdown-preview/build/preview-runtime')
+  );
   return startViteFixture((cacheDir) =>
     createServer({
       root: fixtureRoot,
       cacheDir,
       configFile: false,
-      plugins: [vuePlugin.default()],
+      plugins: [vuePlugin.default(), markdownPreviewRuntimePlugin()],
       optimizeDeps: { entries: ['index.html', 'composer-reference-browser.html'] },
       resolve: {
         alias: {

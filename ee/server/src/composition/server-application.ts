@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import {
+  registerMemoryRoutes,
+  MemoryRuntime,
+  removeMemorySource
+} from '@myagentroam/server-core/memory';
 import { deliverInitialAdminPassword } from './initial-admin-password.js';
 import { registerUserApiKeyRoutes } from '@myagentroam/server-core/user-api-key-routes';
 import { UserApiKeyService } from '@myagentroam/server-core/user-api-key-service';
@@ -394,6 +400,8 @@ export async function composeServerApplication(
         },
         readConversationItem: (userId, nodeId, id) =>
           conversationDirectory.readItem(userId, nodeId, id),
+        memoryRecall: (node, payload) => memoryRuntime.recall(node, payload),
+        memoryReady: (nodeId, change) => memoryRuntime.report(nodeId, change),
         conversationChange: (nodeId, change) =>
           conversationDirectory.applyNodeChange(nodeId, change),
         conversationActivity: (nodeId, payload) => conversationActivity.consume(nodeId, payload),
@@ -489,6 +497,20 @@ export async function composeServerApplication(
       runtimeCredentialHmacKey,
       now
     });
+    const memory = registerMemoryRoutes({
+      app,
+      database,
+      publicOrigin,
+      key: runtimeCredentialHmacKey,
+      canManage: (user, id) => marAgentModels.assertCanManage(user, id),
+      models: {
+        readModel: (id) => marAgentModels.stored(id),
+        canUseModel: (user, id) => resources.canUseModel(user, id),
+        authorizeCredential: (user, id) => codexCredentials.assertUserInScope(user, id),
+        resolveCredential: (id, reason) => codexCredentials.resolve(id, reason),
+        usage: modelUsage
+      }
+    });
     registerModelUsageRoutes({ app, database, usage: new ModelUsageQueryService(mysqlPool, now) });
     const maintenance = new ServerMaintenance(
       app,
@@ -533,8 +555,26 @@ export async function composeServerApplication(
       mysqlPool,
       authorizeConversation,
       (userId, message) => nodeControl.pushUserWorkbench(userId, message),
-      now
+      now,
+      removeMemorySource
     );
+    const memoryRuntime = new MemoryRuntime(memory, {
+      read: async (source, data) => {
+        const actor = { userId: source.userId, sessionHash: randomUUID() };
+        const templateId = await authorizeConversationRelayTarget(
+          { templates: conversationTemplates, nodeControl },
+          actor,
+          source
+        );
+        return nodeControl.requestConversationNode(
+          source.nodeId,
+          'conversation.runtime.memory',
+          { ...data, __sourceTemplateId: templateId },
+          actor
+        );
+      }
+    });
+    app.addHook('preClose', async () => memoryRuntime.close());
     const smtp = new MailSmtpService(database, runtimeCredentialHmacKey);
     const mailTemplates = new MailTemplateService(database);
     const {
@@ -934,7 +974,10 @@ export async function composeServerApplication(
     }
     {
       registerConversationRoutes({
+        prepareMemory: (user, target) => memoryRuntime.prepare(user, target),
         directory: conversationDirectory,
+        personalEnvironment: (userId) => environmentSecrets.resolvePersonal(userId),
+        git: personalGit,
         conversationInstructions: (userId) => personalInstructions.forConversation(userId),
         ...searchProjection,
         intelligentUiEnabled,
@@ -1032,6 +1075,7 @@ export async function composeServerApplication(
       });
       app.addHook('onReady', async () => mcps.ensureOfficialSource());
     }
+    app.addHook('onReady', async () => memoryRuntime.start());
     registerQuickPromptRoutes({
       app,
       database,

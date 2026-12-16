@@ -12,6 +12,7 @@ import {
   conversationItemText
 } from '../../src/util/conversation-presentation.js';
 import {
+  imageGenerationStatus,
   skillLoadStatus,
   toolPresentationDetails,
   readToolOutput,
@@ -35,6 +36,32 @@ const payload = (toolPresentation: unknown) => ({
 });
 
 describe('independent tool presentation', () => {
+  it.each([
+    ['zh-CN', '生成中', '已完成', '失败', '已停止'],
+    ['en-US', 'Generating', 'Completed', 'Failed', 'Stopped']
+  ] as const)(
+    'keeps image status separate from the title in %s',
+    (locale, running, done, failed, stopped) => {
+      localePreferenceService().setLocale(locale);
+      expect(
+        ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'INTERRUPTED', 'CANCELLED'].map(
+          (status) => imageGenerationStatus(status, 'short')
+        )
+      ).toEqual([running, running, done, failed, stopped, stopped]);
+    }
+  );
+
+  it.each([
+    ['zh-CN', '失败', '图片生成失败'],
+    ['en-US', 'Failed', 'Image generation failed']
+  ] as const)('does not report a declined image as completed in %s', (locale, short, full) => {
+    localePreferenceService().setLocale(locale);
+    expect(imageGenerationStatus('DECLINED', 'short')).toBe(short);
+    expect(
+      conversationItemText('tool_call', { toolCategory: 'IMAGE_GENERATION' }, 'DECLINED')
+    ).toBe(full);
+  });
+
   it.each(['zh-CN', 'en-US'] as const)('keeps literal source markers unchanged in %s', (locale) => {
     localePreferenceService().setLocale(locale);
     const text = 'source ...Truncated\nsource [Truncated]';

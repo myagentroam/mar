@@ -2,6 +2,7 @@ export type SettingsSection =
   | 'account'
   | 'api-keys'
   | 'usage'
+  | 'memory'
   | 'appearance'
   | 'custom-themes'
   | 'notifications'

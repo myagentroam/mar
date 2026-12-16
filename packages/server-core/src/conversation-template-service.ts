@@ -103,7 +103,13 @@ export class ConversationTemplateService {
   }
 
   async listForUser(userId: number): Promise<readonly ConversationTemplateSummary[]> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(templateDirectorySql(true));
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      templateDirectorySql() +
+        templateOrderJoin +
+        " WHERE template.status='ACTIVE' AND version.status='AVAILABLE' ORDER BY " +
+        defaultTemplateOrder +
+        ',template.id'
+    );
     const visible = await Promise.all(
       rows.map(async (row) => {
         const summary = templateSummary(row);
@@ -145,15 +151,45 @@ export class ConversationTemplateService {
   }
 
   async listAdmin(): Promise<readonly AdminConversationTemplateSummary[]> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(templateDirectorySql(false));
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      templateDirectorySql() +
+        templateOrderJoin +
+        ` WHERE ${adminTemplatePredicate} ORDER BY ` +
+        defaultTemplateOrder +
+        ',template.id'
+    );
     return rows.map(adminTemplateSummary);
+  }
+
+  async reorder(raw: unknown): Promise<void> {
+    const ids = record(raw) ? raw['templateIds'] : undefined;
+    if (
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.some((id) => typeof id !== 'string' || !id) ||
+      new Set(ids).size !== ids.length
+    )
+      throw new Error('CONVERSATION_TEMPLATE_INPUT_INVALID');
+    await withMysqlTransaction(this.database.raw, async (connection) => {
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        "SELECT id FROM conversation_templates WHERE status='ACTIVE' FOR UPDATE"
+      );
+      const current = new Set(rows.map((row) => String(row['id'])));
+      if (ids.length !== current.size || ids.some((id) => !current.has(id)))
+        throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+      await connection.execute(
+        `INSERT INTO system_settings (setting_key,setting_value,updated_at) VALUES (?,?,?)
+         ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),updated_at=VALUES(updated_at)`,
+        [templateOrderKey, JSON.stringify(ids), this.now()]
+      );
+    });
   }
 
   async listAdminQuery(query: Record<string, unknown>) {
     const paging = managementPageQuery(query);
     const keyword = managementText(query, 'keyword');
     const status = managementText(query, 'status');
-    const predicates: string[] = [];
+    const predicates = [adminTemplatePredicate];
     const params: unknown[] = [];
     if (keyword) {
       predicates.push(
@@ -167,7 +203,7 @@ export class ConversationTemplateService {
       predicates.push('template.status=?');
       params.push(status);
     }
-    const where = predicates.length ? ` WHERE ${predicates.join(' AND ')}` : '';
+    const where = ` WHERE ${predicates.join(' AND ')}`;
     const order = managementOrder(
       query,
       {
@@ -176,15 +212,16 @@ export class ConversationTemplateService {
         updatedAt: 'template.updated_at',
         publishedVersion: 'version.version_number'
       },
-      'template.created_at DESC'
+      defaultTemplateOrder
     );
-    const sql = templateDirectorySql(false) + where + ` ORDER BY ${order},template.id`;
+    const sql =
+      templateDirectorySql() + templateOrderJoin + where + ` ORDER BY ${order},template.id`;
     if (paging === undefined) {
       const [rows] = await this.database.raw.query<RowDataPacket[]>(sql, params);
       return { templates: rows.map(adminTemplateSummary) };
     }
-    const from = templateDirectorySql(false).slice(
-      templateDirectorySql(false).indexOf('FROM conversation_templates')
+    const from = templateDirectorySql().slice(
+      templateDirectorySql().indexOf('FROM conversation_templates')
     );
     const { rows, ...metadata } = await readManagementPage(this.database.raw, paging, {
       countSql: `SELECT COUNT(*) AS total ${from}${where}`,
@@ -554,7 +591,7 @@ export class ConversationTemplateService {
     includeDeleted = false
   ): Promise<RowDataPacket> {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-      `${templateDirectorySql(false)} WHERE template.id=?${includeDeleted ? '' : " AND template.status<>'DELETED'"}`,
+      `${templateDirectorySql()} WHERE template.id=?${includeDeleted ? '' : " AND template.status<>'DELETED'"}`,
       [templateId]
     );
     const row = rows[0];
@@ -649,7 +686,19 @@ export class ConversationTemplateService {
   }
 }
 
-function templateDirectorySql(activeOnly: boolean): string {
+// Keep deleted versions addressable by existing conversations, but never list them for management.
+const adminTemplatePredicate = "template.status<>'DELETED'";
+
+// One global preference, independent of draft revisions and publication. Join before paging.
+const templateOrderKey = 'conversation_template_order';
+const templateOrderJoin = ` LEFT JOIN system_settings prefs ON prefs.setting_key='${templateOrderKey}'
+  LEFT JOIN JSON_TABLE(COALESCE(prefs.setting_value,JSON_ARRAY()), '$[*]'
+    COLUMNS (position_index FOR ORDINALITY, template_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')) AS priority
+    ON priority.template_id=template.id AND template.status='ACTIVE'`;
+const defaultTemplateOrder =
+  'priority.position_index IS NULL,priority.position_index,template.created_at DESC';
+
+function templateDirectorySql(): string {
   return `SELECT template.id,template.source_node_id,template.source_workspace_id,template.name,
                  template.description,template.icon,template.status,template.current_version_id,
                  template.draft_revision,template.draft_config,template.created_at,template.updated_at,
@@ -659,9 +708,7 @@ function templateDirectorySql(activeOnly: boolean): string {
           FROM conversation_templates template
           JOIN nodes node ON node.id=template.source_node_id
          LEFT JOIN workspaces workspace ON workspace.node_id=template.source_node_id AND workspace.workspace_id=template.source_workspace_id
-          LEFT JOIN conversation_template_versions version ON version.id=template.current_version_id${
-            activeOnly ? " WHERE template.status='ACTIVE' AND version.status='AVAILABLE'" : ''
-          }`;
+          LEFT JOIN conversation_template_versions version ON version.id=template.current_version_id`;
 }
 
 function parseDraft(

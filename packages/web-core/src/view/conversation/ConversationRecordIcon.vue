@@ -11,6 +11,9 @@ const props = defineProps<{
     | 'tool_call'
     | 'file_change'
     | 'todo_list'
+    | 'image_generation'
+    | 'context_compaction'
+    | 'plan'
     | ToolPresentation['kind'];
 }>();
 const names: Readonly<Record<string, MarIconName>> = {
@@ -19,6 +22,9 @@ const names: Readonly<Record<string, MarIconName>> = {
   READ: 'document',
   file_change: 'file-change',
   todo_list: 'task-list',
+  image_generation: 'image',
+  context_compaction: 'collection',
+  plan: 'sticky-note',
   SKILL: 'skill',
   WEB_SEARCH: 'search',
   WEB_FETCH: 'web',

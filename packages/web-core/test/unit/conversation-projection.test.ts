@@ -38,6 +38,85 @@ function state(initial: ConversationTurn[] = [turn()], onRecentWindowOverflow = 
 }
 
 describe('Web Conversation Projection State', () => {
+  it('repairs missing Turns between history anchors without reverting live replies', () => {
+    const first = turn('SUCCEEDED');
+    const missing = {
+      ...first,
+      id: 'turn-2',
+      runId: 'run-2',
+      items: [
+        {
+          id: 'final',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: { text: 'Recovered' }
+        }
+      ]
+    };
+    const active = { ...turn(), id: 'turn-3', runId: 'run-3' };
+    const { controller, turns, nextCursor } = state([first, active]);
+    controller.mergeTextDelta(active.runId, { itemId: 'answer', text: 'Live' }, 10);
+    controller.repairRecentCursor({
+      turns: [first, missing, { ...active, status: 'INTERRUPTED' }],
+      nextCursor: 'older'
+    });
+    controller.flushPendingTextDeltas();
+    expect(turns.value).toMatchObject([
+      first,
+      missing,
+      {
+        id: active.id,
+        status: 'RUNNING',
+        items: [{ payload: { text: 'Live' } }]
+      }
+    ]);
+    expect(nextCursor.value).toBe('older');
+  });
+
+  it('projects the same work, streaming text and final Item for Segment and full-Turn streams', () => {
+    const segment = state([]);
+    const full = state([]);
+    const owner = { sessionId: 'session-1', turnId: 'turn-1', runId: 'run-1' };
+    const location = { turnId: owner.turnId, segmentId: 'segment-1', segmentIndex: 0 };
+    segment.controller.mergeLiveSegments(
+      [{ ...turn(), ...location, id: location.segmentId }],
+      1,
+      false
+    );
+    const work = {
+      itemId: 'work',
+      kind: 'reasoning',
+      status: 'COMPLETED',
+      processGroup: { id: 'group', isStart: true },
+      payload: { representation: 'summary', sections: [{ index: 0, text: 'Checking' }] }
+    };
+    const delta = { itemId: 'reply', text: 'Partial' };
+    const final = {
+      itemId: 'reply',
+      kind: 'assistant_message',
+      status: 'COMPLETED',
+      payload: { text: 'Complete' }
+    };
+    const at = (sequence: number) => ({ ...owner, sequence, createdAt: sequence });
+    expect(segment.controller.mergeItem(owner.runId, { ...location, ...work }, 2, 2)).toBe(true);
+    expect(full.controller.applyTurnEvent(at(2), { item: work })).toBe(true);
+    expect(segment.controller.mergeTextDelta(owner.runId, { ...location, ...delta }, 3, 3)).toBe(
+      true
+    );
+    expect(full.controller.applyTurnEvent(at(3), { delta })).toBe(true);
+    expect(segment.controller.mergeItem(owner.runId, { ...location, ...final }, 4, 4)).toBe(true);
+    expect(full.controller.applyTurnEvent(at(4), { item: final })).toBe(true);
+    segment.controller.syncRunStatus(owner.runId, 'SUCCEEDED');
+    full.controller.applyTurnEvent(at(5), { status: 'SUCCEEDED' });
+    expect(full.turns.value[0]?.items).toEqual(segment.turns.value[0]?.items);
+    expect(full.turns.value[0]?.items).toMatchObject([
+      { processGroup: work.processGroup },
+      { payload: final.payload }
+    ]);
+    expect(full.controller.applyTurnEvent(at(6), { status: 'RUNNING' })).toBe(false);
+    expect(full.turns.value[0]?.status).toBe('SUCCEEDED');
+  });
+
   it('publishes restored Segments and their cursor as one observation', () => {
     const { turns, nextCursor, projection } = createConversationProjectionState({
       onRecentWindowOverflow: vi.fn(),

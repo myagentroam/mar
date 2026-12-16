@@ -1,4 +1,26 @@
 export const personalSettingsZhCN = {
+  memory: {
+    unavailable: '记忆整理服务或模型不可用。请联系管理员检查配置后重试。',
+    title: '记忆',
+    summary: '记忆摘要',
+    adjust: '调整记忆',
+    empty: '还没有摘要。告诉我你希望在今后的对话中记住什么。',
+    placeholder: '想让我记住或调整什么？',
+    send: '发送',
+    updated: '已更新摘要。',
+    unchanged: '摘要没有变化。',
+    loadError: '加载失败，请刷新重试。',
+    retry: '刷新',
+    conflict: '摘要已变化，请核对后重新发送。',
+    disabled: '记忆服务已停用，摘要未更新。',
+    forbidden: '没有记忆整理模型的使用权限，请联系管理员。',
+    error: '暂时无法确认结果，请刷新摘要后重试。',
+    modelTitle: '记忆整理',
+    hint: '在服务器上整理新增对话。同一账号的记忆可跨项目、模板和节点使用，模型用量计入对话用户。',
+    enabled: '启用对话记忆',
+    model: '整理模型',
+    saved: '记忆配置已保存'
+  },
   usageStatistics: {
     pagination: '用量明细分页',
     updateRecords: '更新明细',
@@ -68,6 +90,7 @@ export const personalSettingsZhCN = {
       conversation: '对话请求',
       compact: '上下文压缩',
       title: '标题生成',
+      memory: '记忆整理',
       prompt_completion: '输入预测',
       other: '其他模型请求'
     },

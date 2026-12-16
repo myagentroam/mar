@@ -69,10 +69,37 @@ export class ModelUsageStore {
       (record.endedAt ?? record.startedAt) > now + 3_600_000
     )
       return reject('USAGE_TIME_INVALID');
+    return this.persist(nodeId, claims, entry.record);
+  }
+
+  /** Server-only entry. The authenticated Node grant path cannot choose this origin. */
+  async recordMemory(userId: number, record: ModelUsageRecord): Promise<void> {
+    if (record.purpose !== 'memory') throw new Error('INVALID_MEMORY_USAGE');
+    const result = await this.persist(
+      null,
+      { userId, scopeId: record.scopeId, mode: 'conversation' },
+      record
+    );
+    if (result.status === 'rejected') throw new Error(result.code);
+  }
+
+  private async persist(
+    nodeId: string | null,
+    claims: { userId: number; scopeId: string; mode: 'conversation' | 'work' },
+    raw: ModelUsageRecord
+  ): Promise<ModelUsageAck['results'][number]> {
+    const now = this.now();
+    const record = recordedUsage(raw);
+    const base = { recordId: record.recordId, revision: record.revision };
+    const reject = (code: NonNullable<ModelUsageAck['results'][number]['code']>) => ({
+      ...base,
+      status: 'rejected' as const,
+      code
+    });
     const source = hash(JSON.stringify([nodeId, record.recordId]));
     const payload = JSON.stringify(record);
     // Hash source facts so zero-filling does not conflict with pre-existing replay hashes.
-    const payloadHash = hash(JSON.stringify(entry.record));
+    const payloadHash = hash(JSON.stringify(raw));
     const identity = hash(
       JSON.stringify([
         claims.userId,

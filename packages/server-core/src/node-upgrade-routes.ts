@@ -111,7 +111,7 @@ export function registerNodeUpgradeRoutes(input: {
     );
   }
   for (const action of ['upgrade', 'upgrade/cancel'] as const) {
-    app.post<{ Params: { nodeId: string } }>(
+    app.post<{ Params: { nodeId: string }; Body: { targetVersion?: unknown } }>(
       `/api/nodes/:nodeId/${action}`,
       async (request, reply) => {
         if (!isAllowedOrigin(request, publicOrigin))
@@ -149,6 +149,11 @@ export function registerNodeUpgradeRoutes(input: {
           );
           if (availability.state !== 'AVAILABLE')
             return sendError(reply, 409, `NODE_UPGRADE_${availability.state}`);
+          // The confirmed version is a precondition, never a package selector.
+          if (request.body?.targetVersion !== availability.targetVersion)
+            return sendError(reply, 409, 'NODE_UPGRADE_TARGET_CHANGED', {
+              message: 'The upgrade target changed. Refresh and confirm the version again.'
+            });
           const pending = await input.progress?.snapshot(node.id);
           if (pending?.state === 'WAITING_FOR_RUNS' || pending?.state === 'UPGRADING') {
             if (pending.targetVersion !== availability.targetVersion)

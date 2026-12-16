@@ -3,6 +3,7 @@ import { withMysqlTransaction } from './mysql-reference-store.js';
 import {
   asSafeNumber,
   deleteDirectoryRow,
+  type SourceCleanup,
   lockDirectory,
   lockProject,
   lockTombstone,
@@ -16,7 +17,10 @@ import {
 
 /** Applies the ordered Node change stream and retains minimal deletion version tombstones. */
 export class ConversationChangeStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly cleanup?: SourceCleanup
+  ) {}
 
   async applyNodeChange(
     nodeId: string,
@@ -124,13 +128,17 @@ export class ConversationChangeStore {
 
       if (change.kind === 'deleted') {
         const directoryVersion = current.directoryVersion + 1;
-        await deleteDirectoryRow(connection, {
-          userId,
-          nodeId,
-          conversationId: change.conversationId,
-          sourceVersion: change.version,
-          directoryVersion
-        });
+        await deleteDirectoryRow(
+          connection,
+          {
+            userId,
+            nodeId,
+            conversationId: change.conversationId,
+            sourceVersion: change.version,
+            directoryVersion
+          },
+          this.cleanup
+        );
         return {
           changed: true,
           item: null,

@@ -56,13 +56,16 @@ for (const { name, viewportWidth, narrowPane } of [
       await expect(user).toHaveCount(2);
       await expect(user.locator('time')).toHaveText(['2026-12-11 14:30:00', '2026-12-11 14:30:12']);
       const short = await user.filter({ hasText: 'Thanks!' }).boundingBox();
-      const long = await user.filter({ hasText: 'Please review the pending tasks' }).boundingBox();
+      const longMessage = user.filter({ hasText: 'Please review the pending tasks' });
+      const long = await longMessage.boundingBox();
       for (const bubble of [short!, long!]) {
         expect(bubble.x + bubble.width).toBeCloseTo(bounds.x + bounds.width, 0);
         expect(bubble.width).toBeLessThanOrEqual(bounds.width);
       }
-      if (mobile) expect(short!.width).toBeCloseTo(bounds.width, 0);
-      else expect(short!.width).toBeLessThan(long!.width);
+      expect(short!.width).toBeLessThan(long!.width);
+      if (narrowPane) expect(bounds.width - long!.width).toBeCloseTo(24, 0);
+      else if (mobile) expect(long!.width / bounds.width).toBeCloseTo(0.9, 1);
+      else expect(long!.width).toBeCloseTo(bounds.width * 0.7, 0);
 
       for (const selector of ['.assistant_message', '.process-heading-row']) {
         const row = (await timeline.locator(selector).boundingBox())!;
@@ -84,6 +87,21 @@ for (const { name, viewportWidth, narrowPane } of [
           path: testInfo.outputPath(`timeline-${name}-full.png`),
           animations: 'disabled'
         });
+
+      if (!mobile && !narrowPane) {
+        for (const [width, maxWidth] of [
+          [800, 560],
+          [600, 480],
+          [480, 408],
+          [360, 324],
+          [320, 296]
+        ] as const) {
+          await timeline.evaluate((node, size) => (node.style.inlineSize = `${size}px`), width);
+          const bubble = (await longMessage.boundingBox())!;
+          expect(bubble.width).toBeCloseTo(maxWidth, 0);
+          expect(bubble.x + bubble.width).toBeCloseTo(column.center + width / 2, 0);
+        }
+      }
     } finally {
       await context.close();
     }
@@ -2662,13 +2680,19 @@ for (const theme of ['daylight', 'dark']) {
           await completed.evaluate((element) => getComputedStyle(element).fontSize)
         );
         const spacing = await group.evaluate((element) => {
-          const rows = Array.from(element.children).map((child) => child.getBoundingClientRect());
-          return rows.slice(1).map((row, index) => row.top - rows[index]!.bottom);
+          const rows = Array.from(element.children);
+          return rows.slice(1).map((row, index) => {
+            const gap =
+              row.getBoundingClientRect().top - rows[index]!.getBoundingClientRect().bottom;
+            // Firefox can report a 4px gap as 4.000061px when subtracting viewport coordinates.
+            return { margin: getComputedStyle(row).marginTop, gap: Number(gap.toFixed(3)) };
+          });
         });
-        for (const gap of spacing) {
+        for (const { margin, gap } of spacing) {
+          expect(margin).toBe('4px');
           expect(gap).toBeGreaterThanOrEqual(0);
           expect(gap).toBeLessThanOrEqual(4);
-          expect(gap).toBeCloseTo(spacing[0]!, 1);
+          expect(gap).toBeCloseTo(spacing[0]!.gap, 1);
         }
         const child = group.locator(':scope > details').first();
         await child.locator(':scope > summary').click();

@@ -1,6 +1,7 @@
 import { unusedConversationFileDownloads } from '../support/conversation-file-downloads.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ref, watch } from 'vue';
+import { conversationWorkProcessProjection } from '../../src/util/conversation-work-process.js';
 import { ApiError } from '../../src/util/api-error.js';
 import { createConversationFilePreviewService } from '../../src/service/conversation-file-preview-service.js';
 import { createConversationWatchService } from '../../src/service/conversation-watch-service.js';
@@ -1546,6 +1547,185 @@ describe('Web Conversation Workspace Service', () => {
     await expect(initial).resolves.toBeUndefined();
   });
 
+  it('accepts the previous answer without clearing a newer Run on an older settlement', async () => {
+    const { workspace, frame, begin } = recoveryHarness();
+    await begin();
+    try {
+      const run = { id: 'second', status: 'RUNNING', startedAt: 8, completedAt: null };
+      const emitRun = (sequence: number) =>
+        workspace.handleWatchEvent({
+          ...frame(),
+          type: 'watch.conversation.event',
+          event: {
+            sequence,
+            category: 'conversation',
+            payload: { conversationId: conversation.id, kind: 'run', run }
+          }
+        });
+      emitRun(8);
+      const settle = (order: number, watermark: number) =>
+        workspace.handleWatchEvent({
+          ...frame(),
+          snapshotSequence: order,
+          payload: {
+            ...snapshot,
+            snapshotSequence: watermark,
+            turns: [conversationTurn('previous', 5, 'Prior')]
+          }
+        });
+      settle(2, 7);
+      expect(workspace.turns.value[0]?.id).toBe('previous');
+      expect(workspace.snapshot.value?.run).toEqual(run);
+      settle(3, 10);
+      expect(workspace.snapshot.value?.run).toBeNull();
+      emitRun(9);
+      expect(workspace.snapshot.value?.run).toBeNull();
+    } finally {
+      workspace.stopSelectedConversationWatch();
+    }
+  });
+
+  it('makes a failed settlement read-only until a fresh Watch succeeds', async () => {
+    const { workspace, frame, begin } = recoveryHarness();
+    await begin();
+    try {
+      workspace.handleWatchEvent({
+        ...frame(),
+        type: 'watch.failed',
+        watchType: 'conversation',
+        code: 'CONVERSATION_WATCH_FAILED',
+        message: 'Snapshot failed.'
+      });
+      expect(workspace.watchReady.value).toBe(false);
+      expect(workspace.watchFailureCode.value).toBe('CONVERSATION_WATCH_FAILED');
+      expect(workspace.handleWatchEvent({ ...frame(), snapshotSequence: 2 })).toBe(false);
+    } finally {
+      workspace.stopSelectedConversationWatch();
+    }
+  });
+
+  it('flushes queued text on Run settlement without a runtime completion and ignores late deltas', async () => {
+    const { workspace, frame, begin } = recoveryHarness();
+    await begin();
+    try {
+      const emit = (sequence: number, payload: object) =>
+        workspace.handleWatchEvent({
+          ...frame(),
+          type: 'watch.conversation.event',
+          event: {
+            sequence,
+            category: 'conversation',
+            payload: { conversationId: 'conversation-1', ...payload }
+          }
+        });
+      const delta = (sequence: number, text: string) =>
+        emit(sequence, {
+          kind: 'runtime',
+          runtimeEvent: {
+            kind: 'DELTA',
+            executionId: 'run-1',
+            turnId: 'turn-1',
+            sequence,
+            createdAt: sequence,
+            payload: { itemId: 'answer', text }
+          }
+        });
+      delta(2, 'Answer');
+      emit(3, {
+        kind: 'run',
+        run: { id: 'run-1', status: 'SUCCEEDED', startedAt: 2, completedAt: 3 }
+      });
+      expect(workspace.turns.value).toMatchObject([
+        {
+          status: 'SUCCEEDED',
+          completedAt: 3,
+          items: [{ status: 'COMPLETED', payload: { text: 'Answer' } }]
+        }
+      ]);
+      delta(4, ' stale');
+      await Promise.resolve();
+      expect(workspace.turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'Answer' });
+    } finally {
+      workspace.stopSelectedConversationWatch();
+    }
+  });
+
+  it('shows running work and recovers a missed final Item from the settlement snapshot', async () => {
+    const { workspace, frame, begin } = recoveryHarness();
+    await begin();
+    try {
+      const turn = conversationTurn('turn-1', 2, 'Inspect');
+      // A reconnect can see persisted input before the first live Item, without a Run ID.
+      const active = frame(undefined, workspace.snapshot.value!.run);
+      workspace.handleWatchEvent({
+        ...active,
+        snapshotSequence: 2,
+        payload: {
+          ...active.payload,
+          turns: [{ ...turn, status: 'INTERRUPTED', completedAt: null }]
+        }
+      });
+      const processGroup = { id: 'process-1', isStart: true };
+      const reasoning = {
+        ...turn.items[0],
+        id: 'reasoning-1',
+        kind: 'reasoning',
+        processGroup,
+        payload: { representation: 'summary', sections: [{ index: 0, text: 'Checking' }] }
+      };
+      workspace.handleWatchEvent({
+        ...frame(),
+        type: 'watch.conversation.event',
+        event: {
+          sequence: 42,
+          category: 'conversation',
+          payload: {
+            conversationId: 'conversation-1',
+            kind: 'runtime',
+            runtimeEvent: {
+              executionId: 'run-1',
+              turnId: turn.id,
+              sequence: 2,
+              createdAt: 3,
+              kind: 'ITEM',
+              payload: { item: { ...reasoning, itemId: reasoning.id, status: 'IN_PROGRESS' } }
+            }
+          }
+        }
+      });
+      const run = workspace.snapshot.value!.run!;
+      expect(
+        conversationWorkProcessProjection(workspace.turns.value, [], [run]).metadataBlocks
+      ).toContainEqual(expect.objectContaining({ groupId: processGroup.id, status: 'running' }));
+      const final = {
+        ...turn.items[0],
+        id: 'answer',
+        kind: 'assistant_message',
+        payload: { text: 'Final answer', format: 'markdown', model: null }
+      };
+      const settle = (order: number, watermark: number) =>
+        workspace.handleWatchEvent({
+          ...frame(),
+          snapshotSequence: order,
+          payload: {
+            ...snapshot,
+            snapshotSequence: watermark,
+            turns: [{ ...turn, items: [...turn.items, reasoning, final] }]
+          }
+        });
+      settle(3, 41);
+      expect(workspace.snapshot.value?.run?.status).toBe('RUNNING');
+      expect(workspace.turns.value[0]?.items).toHaveLength(2);
+      settle(4, 44);
+      expect(workspace.turns.value[0]?.items.at(-1)?.payload).toMatchObject({
+        text: 'Final answer'
+      });
+      expect(workspace.snapshot.value?.run).toBeNull();
+    } finally {
+      workspace.stopSelectedConversationWatch();
+    }
+  });
+
   it('preserves authoritative work process metadata when projecting a hosted snapshot', () => {
     const workspace = service(async () => {
       throw new Error('Unexpected request');
@@ -1571,6 +1751,81 @@ describe('Web Conversation Workspace Service', () => {
       ]
     } as never);
     expect(workspace.turns.value[0]?.items[1]?.processGroup).toEqual(processGroup);
+  });
+
+  it('repairs the cursor after overflow without losing a newer live reply to a delayed history read', async () => {
+    const history = deferred<unknown>();
+    let watchId = '';
+    const workspace = service(async (path, init) => {
+      if (path.includes('/history?')) return history.promise as never;
+      if (init?.method === 'DELETE') return undefined as never;
+      watchId = JSON.parse(String(init?.body)).watchId;
+      return {
+        accepted: true,
+        watchId,
+        nodeGeneration: 'generation-current',
+        expiresAt: Date.now() + 45_000
+      } as never;
+    });
+    workspace.selectConversation('node-1', 'conversation-1');
+    const ready = workspace.beginSelectedConversationWatch();
+    const identity = {
+      workbenchConnectionId: 'connection-current',
+      watchId,
+      nodeGeneration: 'generation-current',
+      nodeId: 'node-1',
+      conversationId: 'conversation-1'
+    };
+    const turns = Array.from({ length: 30 }, (_, i) =>
+      conversationTurn('history-' + i, i + 1, 'Prior')
+    );
+    workspace.handleWatchEvent({
+      ...identity,
+      type: 'watch.conversation.snapshot',
+      snapshotSequence: 1,
+      payload: { ...snapshot, turns }
+    });
+    await ready;
+    try {
+      const emit = (sequence: number, kind: string, payload: object) =>
+        workspace.handleWatchEvent({
+          ...identity,
+          type: 'watch.conversation.event',
+          event: {
+            sequence,
+            category: 'conversation',
+            payload: {
+              conversationId: identity.conversationId,
+              kind: 'runtime',
+              runtimeEvent: {
+                executionId: 'run-live',
+                turnId: 'turn-live',
+                createdAt: 40,
+                sequence,
+                kind,
+                payload
+              }
+            }
+          }
+        });
+      emit(2, 'RUN', { status: 'RUNNING' });
+      emit(3, 'ITEM', {
+        item: {
+          itemId: 'reply',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: { text: 'Latest reply' }
+        }
+      });
+      history.resolve({ turns: turns.slice(-10), nextCursor: 'repaired' });
+      await vi.waitFor(() => expect(workspace.historyNextCursor.value).toBe('repaired'));
+      expect(workspace.turns.value.at(-1)).toMatchObject({
+        id: 'turn-live',
+        items: [{ payload: { text: 'Latest reply' } }]
+      });
+    } finally {
+      workspace.stopSelectedConversationWatch();
+    }
   });
 
   it('loads older hosted turns by cursor and preserves them when a recent Watch snapshot arrives', async () => {

@@ -1,3 +1,5 @@
+import { memorySettlementSchema } from './memory.js';
+export * from './memory.js';
 import { runtimeCredentialTicketSchema } from './runtime-credential-ticket.js';
 import { connectorCapabilitySchema, preparedConnectorsSchema } from './connectors.js';
 export * from './runtime-credential-ticket.js';
@@ -1130,6 +1132,22 @@ export const marAgentCompactConfigurationSchema = z
       });
   });
 export type MarAgentCompactConfiguration = z.infer<typeof marAgentCompactConfigurationSchema>;
+export const memoryConfigurationSchema = z
+  .object({
+    enabled: z.boolean(),
+    modelId: boundedIdentifierSchema.nullable(),
+    reasoningEffort: marAgentReasoningEffortSchema.nullable()
+  })
+  .strict()
+  .refine(
+    (value) =>
+      (value.modelId === null) === (value.reasoningEffort === null) &&
+      (!value.enabled || value.modelId !== null),
+    {
+      message: 'Enabled memory requires a model and reasoning effort'
+    }
+  );
+export type MemoryConfiguration = z.infer<typeof memoryConfigurationSchema>;
 export const promptCompletionConfigurationSchema = z
   .object({
     enabled: z.boolean(),
@@ -3436,6 +3454,11 @@ const change = conversationDirectoryAckSchema.extend({
   userId: z.number().int().positive(),
   templateId: protocolIdSchema
 });
+// Shares the ordered outbox and acknowledgement, but never enters the directory projection.
+export const memoryReadySchema = change
+  .extend({ kind: z.literal('memory'), memory: memorySettlementSchema })
+  .strict();
+export type MemoryReady = z.infer<typeof memoryReadySchema>;
 export const conversationDirectoryChangeSchema = z.discriminatedUnion('kind', [
   change.extend({
     kind: z.literal('created'),
@@ -3551,6 +3574,7 @@ export const conversationMessageInputSchema = z
     prompt: z.string().max(100_000),
     attachmentIds: z.array(protocolIdSchema).max(32).default([]),
     modelId: protocolIdSchema.optional(),
+    reasoningEffort: marAgentReasoningEffortSchema.optional(),
     deliveryIntent: z.literal('REPLACE_CURRENT').optional()
   })
   .strict()
@@ -4487,6 +4511,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.model-options',
   'conversation.runtime.create',
   'conversation.runtime.get',
+  'conversation.runtime.memory',
   'conversation.runtime.history',
   'conversation.runtime.watch',
   'conversation.runtime.unwatch',

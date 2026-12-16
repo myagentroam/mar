@@ -3,6 +3,33 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 
+test('Static timeline records align without a toggle or a second title line', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(`${fixture.url}conversation-style.html?static-records`);
+  const command = page.locator('.command-group > details > summary');
+  const left = (element: Element) => element.getBoundingClientRect().left;
+  const titleStart = await command.locator('strong').evaluate(left);
+  const titleHeight = await command
+    .locator('strong')
+    .evaluate((el) => el.getBoundingClientRect().height);
+  for (const id of ['image', 'files', 'tasks', 'plan']) {
+    const row = page.locator(`[data-entry-key$=":static-${id}"]`);
+    await expect(row.locator('summary')).toHaveCount(0);
+    await expect(row.locator('.conversation-record-icon')).toBeVisible();
+    const title = row.locator('strong');
+    expect(await title.evaluate(left)).toBeCloseTo(titleStart, 0);
+    expect(await title.evaluate((el) => el.getBoundingClientRect().height)).toBe(titleHeight);
+  }
+  const status = page.locator('.image-generation .conversation-record-meta');
+  await expect(status).toHaveText('Generating');
+  const right = (element: Element) => element.getBoundingClientRect().right;
+  expect(await status.evaluate(right)).toBeCloseTo(
+    await command.locator('.conversation-group-meta').evaluate(right),
+    0
+  );
+  expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 for (const [width, theme] of [
   [1280, 'daylight'],
   [390, 'dark']
@@ -256,7 +283,18 @@ for (const [width, theme] of [
     const plan = page.locator('.conversation-item.plan');
     await expect(plan.locator('.plan-step-list > li')).toHaveCount(2);
     const image = page.locator('[data-entry-key$=":generated-detail"]');
-    await image.locator(':scope > details > summary').click();
+    const heading = image.locator(':scope > details > summary');
+    await expect(heading.locator('[data-mar-icon="image"]')).toBeVisible();
+    await expect(heading.locator('strong')).toHaveText('Image generation');
+    await expect(plan.locator('summary > .conversation-record-icon')).toBeVisible();
+    const meta = heading.locator('.conversation-record-meta');
+    await expect(meta).toHaveText('Completed');
+    const right = (element: Element) => element.getBoundingClientRect().right;
+    expect(await meta.evaluate(right)).toBeCloseTo(
+      await files.locator('.conversation-group-meta').evaluate(right),
+      0
+    );
+    await heading.click();
     await expect(image.locator('.conversation-content-detail')).toContainText(
       'Preserve the image prompt'
     );

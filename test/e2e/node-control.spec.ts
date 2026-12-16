@@ -633,6 +633,7 @@ test('Node management sends the latest npm stable version not exceeding Server t
     const response = await app.inject({
       method: 'POST',
       url: `/api/nodes/${nodeId}/upgrade`,
+      payload: { targetVersion: node.upgradeAvailability.targetVersion },
       headers: { cookie, 'x-csrf-token': csrf }
     });
     expect(response.statusCode).toBe(202);

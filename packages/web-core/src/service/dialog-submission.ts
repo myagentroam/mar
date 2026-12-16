@@ -28,6 +28,9 @@ export function useDialogSubmission() {
   return { doing, run };
 }
 
+// Only explicit uncertainty signals lock retries. An HTTP error (including a proxy
+// 504) or a malformed response is a request failure, not proof of rollback. Do not
+// infer business outcomes from status codes or parsing errors in this shared UI.
 export function submissionUnknown(error: unknown) {
   const code = errorCode(error);
   return (

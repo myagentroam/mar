@@ -94,9 +94,13 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly attachmentIds: readonly string[];
   readonly access: 'full-access';
   readonly modelId: string;
+  readonly reasoningEffort?: import('@myagentroam/protocol').MarAgentReasoningEffort;
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
+  readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
+  readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+  readonly executionEnvironment?: Readonly<Record<string, string>>;
   readonly personalInstructions?: string;
   readonly conversationPreferences?: string;
   readonly intelligentUi?: boolean;
@@ -110,6 +114,10 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
 }
 
 export interface ConversationRuntime {
+  memoryPage?(
+    input: ConversationRuntimeHistoryInput,
+    read: import('@myagentroam/protocol').MemoryRead
+  ): Promise<import('@myagentroam/protocol').MemoryPage>;
   invalidateWebStorage?(homeDirectory: string): void;
   readToolResultResource?(
     input: {

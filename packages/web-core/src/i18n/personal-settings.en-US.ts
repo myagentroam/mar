@@ -1,4 +1,27 @@
 export const personalSettingsEnUS = {
+  memory: {
+    unavailable:
+      'Memory processing or its model is unavailable. Ask your administrator to check the configuration before retrying.',
+    title: 'Memory',
+    summary: 'Memory summary',
+    adjust: 'Update memory',
+    empty: 'No summary yet. Tell me what to remember for future conversations.',
+    placeholder: 'What would you like me to remember or change?',
+    send: 'Send',
+    updated: 'Summary updated.',
+    unchanged: 'No changes to the summary.',
+    loadError: 'Could not load memory. Refresh to try again.',
+    retry: 'Refresh',
+    conflict: 'The summary changed. Review it and send again.',
+    disabled: 'Memory is disabled. The summary was not updated.',
+    forbidden: 'Ask your administrator for access to the memory model.',
+    error: 'Could not confirm the result. Refresh the summary before trying again.',
+    modelTitle: 'Memory processing',
+    hint: 'Process new conversations on the server. Memory follows the account across projects, templates and nodes. Model usage counts toward the conversation owner.',
+    enabled: 'Enable conversation memory',
+    model: 'Memory model',
+    saved: 'Memory settings saved'
+  },
   usageStatistics: {
     pagination: 'Usage record pages',
     updateRecords: 'Update records',
@@ -68,6 +91,7 @@ export const personalSettingsEnUS = {
       conversation: 'Conversation',
       compact: 'Compact',
       title: 'Title generation',
+      memory: 'Memory processing',
       prompt_completion: 'Composer Prediction',
       other: 'Other model request'
     },

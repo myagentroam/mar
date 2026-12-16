@@ -13,6 +13,24 @@ const connector = {
 };
 
 describe('prepared connector projection', () => {
+  it('projects only authenticated process resources to hosted messages', () => {
+    const body = {
+      secretEnvironment: { BAD: 'caller' },
+      gitConfiguration: 'caller',
+      __hostedProcess: 'caller'
+    };
+    const prepared = { environment: { DEMO: 'fixture' }, gitConfiguration: { credentials: [] } };
+    expect(
+      projectPreparedExecution('conversation.runtime.message', body, prepared, undefined)
+    ).toEqual({ __hostedProcess: prepared });
+    for (const operation of [
+      'conversation.runtime.watch',
+      'conversation.runtime.create',
+      'conversation.runtime.get'
+    ])
+      expect(projectPreparedExecution(operation, body, prepared, undefined)).toEqual({});
+  });
+
   it('projects only Server-prepared connector resources to eligible operation inputs', () => {
     const prepared = preparedExecutionSchema.parse({ connectors: [connector] });
     expect(

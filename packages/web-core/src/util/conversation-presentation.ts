@@ -18,6 +18,7 @@ import {
 } from './whiteboard-operation-presentation.js';
 import { composerMessageCopyText, composerMessagePresentation } from './composer-message.js';
 import {
+  imageGenerationStatus,
   toolPresentation,
   toolPresentationReadPaths,
   toolPresentationReadRange,
@@ -560,14 +561,8 @@ export function conversationItemText(
   if (kind === 'tool_call') {
     const board = whiteboardOperation(value);
     if (board) return whiteboardOperationTitle(board);
-    if (!isSubagentToolCall(value) && isImageGenerationPayload(value)) {
-      if (status === 'PENDING' || status === 'IN_PROGRESS')
-        return translate('nodeMessages.generatingImage');
-      if (status === 'FAILED') return translate('nodeMessages.imageGenerationFailed');
-      if (status === 'CANCELLED' || status === 'INTERRUPTED')
-        return translate('generated.conversationPresentation.stopped');
-      return translate('nodeMessages.imageGenerationCompleted');
-    }
+    if (!isSubagentToolCall(value) && isImageGenerationPayload(value))
+      return imageGenerationStatus(status ?? 'COMPLETED', 'full');
     const toolName = stringField(value, 'toolName');
     const title = stringField(value, 'title');
     if (isSubagentToolCall(value)) {

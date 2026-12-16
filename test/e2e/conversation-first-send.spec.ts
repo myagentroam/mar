@@ -55,7 +55,8 @@ const created = conversationSnapshotSchema.parse({
       maxOutputTokens: 1000,
       inputCapabilities: ['TEXT'],
       outputCapabilities: ['TEXT'],
-      reasoningEfforts: [],
+      reasoningEfforts: ['low', 'high'],
+      defaultReasoningEffort: 'high',
       hostedWebSearch: false,
       responsesPreviousResponseId: false,
       enabled: true,
@@ -282,6 +283,11 @@ test('Hosted first send locks the simplified template selector while creating an
       await selector.click();
       await page.getByRole('menuitem', { name: template.name, exact: true }).click();
       await expect(selector).toContainText(template.name);
+      const model = page.locator('.conversation-model-slot [role="combobox"]');
+      await expect(model).toHaveText('Model High');
+      await model.click();
+      await page.getByRole('option', { name: 'Low', exact: true }).click();
+      await expect(model).toHaveText('Model Low');
     }
   });
   await expect.poll(() => f.writes().length).toBe(1);
@@ -305,6 +311,7 @@ test('Hosted first send locks the simplified template selector while creating an
   expect(creations[1]!.body).toEqual(creations[0]!.body);
   expect(f.messages()[0]!.body).toMatchObject({
     prompt: 'Original first message',
+    reasoningEffort: 'low',
     attachmentIds: ['original-file']
   });
 });
@@ -316,7 +323,7 @@ test('Hosted first send retains attachment bytes after initial Watch failure and
   await expect(page.locator('.mar-message')).toBeVisible();
   await expect(f.send).toBeDisabled();
   await expect(
-    page.locator('.conversation-create-panel .conversation-model-trigger')
+    page.locator('.conversation-create-panel .conversation-model-slot .mar-ui-select__trigger')
   ).toBeDisabled();
   expect(f.writes()).toHaveLength(1);
   expect(f.messages()).toHaveLength(0);
@@ -353,10 +360,15 @@ for (const stage of ['create', 'upload'] as const) {
     page
   }) => {
     const pending = gate();
-    const f = await openDraft(
-      page,
-      stage === 'create' ? { createGate: pending.promise } : { uploadGate: pending.promise }
-    );
+    const f = await openDraft(page, {
+      ...(stage === 'create' ? { createGate: pending.promise } : { uploadGate: pending.promise }),
+      beforeSend: async () => {
+        const model = page.locator('.conversation-model-slot [role="combobox"]');
+        await expect(model).toHaveText('Model High');
+        await model.click();
+        await page.getByRole('option', { name: 'Low', exact: true }).click();
+      }
+    });
     await expect
       .poll(() =>
         stage === 'upload'
@@ -385,6 +397,7 @@ for (const stage of ['create', 'upload'] as const) {
     expect(f.writes().filter((request) => request.path.endsWith('/conversations'))).toHaveLength(1);
     expect(f.writes().filter((request) => request.path.endsWith('/uploads'))).toHaveLength(1);
     expect(f.messages()[0]!.body['attachmentIds']).toEqual(['original-file']);
+    expect(f.messages()[0]!.body['reasoningEffort']).toBe('low');
   });
 
   test(`Hosted first send does not cancel submitted writes or change routes after unmount at the ${stage} gate`, async ({

@@ -43,6 +43,7 @@ const settingsIcons = {
   account: 'user',
   'api-keys': 'key',
   usage: 'bar-chart',
+  memory: 'document',
   appearance: 'sun',
   'custom-themes': 'palette',
   notifications: 'notification',

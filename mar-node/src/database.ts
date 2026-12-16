@@ -10,6 +10,7 @@ import { NODE_SCHEMA_MIGRATION_V25 } from './migrations/v025.js';
 import { NODE_SCHEMA_MIGRATION_V26 } from './migrations/v026.js';
 import { NODE_SCHEMA_MIGRATION_V27 } from './migrations/v027.js';
 import { NODE_SCHEMA_MIGRATION_V28 } from './migrations/v028.js';
+import { NODE_SCHEMA_MIGRATION_V30 } from './migrations/v030.js';
 import { NODE_SCHEMA_MIGRATION_V29 } from './migrations/v029.js';
 import { normalizeSessionPrompt } from './runner/personal-instructions.js';
 import { randomUUID } from 'node:crypto';
@@ -57,7 +58,8 @@ export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [
   NODE_SCHEMA_MIGRATION_V26,
   NODE_SCHEMA_MIGRATION_V27,
   NODE_SCHEMA_MIGRATION_V28,
-  NODE_SCHEMA_MIGRATION_V29
+  NODE_SCHEMA_MIGRATION_V29,
+  NODE_SCHEMA_MIGRATION_V30
 ];
 const LEGACY_NODE_SCHEMA_V12 = NODE_SCHEMA_VERSION_V13 - 1;
 const OBSOLETE_NODE_SCHEMA_V16 = 16;

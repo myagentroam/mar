@@ -5,6 +5,8 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   conversationFileProjectionSchema,
   conversationDirectoryChangeSchema,
+  memoryReadySchema,
+  type MemoryReady,
   conversationManifestSchema,
   type ConversationFileProjection,
   type ConversationDirectoryChange,
@@ -56,6 +58,7 @@ const STORAGE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{7,159}$/u;
 const PROTOCOL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u;
 const CONVERSATION_TEMPORARY_DIRECTORY = 'myagentroam-hosted-conversations';
 
+const outboxEntry = conversationDirectoryChangeSchema.or(memoryReadySchema);
 interface ConversationTitleChange {
   readonly title: string;
   readonly final: boolean;
@@ -69,6 +72,7 @@ type ConversationDirectoryChangeDetails =
       readonly templateName: string;
     }
   | { readonly kind: 'title'; readonly title: string; readonly final: boolean }
+  | Pick<MemoryReady, 'kind' | 'memory'>
   | { readonly kind: 'activity'; readonly lastActivityAt: number }
   | {
       readonly kind: 'template';
@@ -105,7 +109,7 @@ export class ConversationStore {
     return this.options.rootDirectory;
   }
 
-  pendingDirectoryChanges(): readonly ConversationDirectoryChange[] {
+  pendingDirectoryChanges(): readonly (ConversationDirectoryChange | MemoryReady)[] {
     const rows = this.options.database.raw
       .prepare(
         `SELECT pending.change_json
@@ -119,7 +123,7 @@ export class ConversationStore {
       .all() as SqlRow[];
     return rows.map((row) => {
       try {
-        return conversationDirectoryChangeSchema.parse(JSON.parse(stringColumn(row.change_json)));
+        return outboxEntry.parse(JSON.parse(stringColumn(row.change_json)));
       } catch {
         throw new Error('CONVERSATION_STORAGE_INVALID');
       }
@@ -257,26 +261,30 @@ export class ConversationStore {
     return this.prepareTemporaryDirectory(conversation);
   }
 
-  acknowledgeDirectoryChange(conversationId: string, version: number): boolean {
+  acknowledgeDirectoryChange(
+    conversationId: string,
+    version: number,
+    channel: 'memory' | 'directory' = 'directory'
+  ): boolean {
     const database = this.options.database.raw;
     database.exec('BEGIN IMMEDIATE');
     try {
       const row = database
         .prepare(
           `SELECT change_json FROM conversation_directory_changes
-           WHERE conversation_id=? AND version=?`
+           WHERE conversation_id=? AND version=? AND channel=?`
         )
-        .get(conversationId, version) as SqlRow | undefined;
+        .get(conversationId, version, channel) as SqlRow | undefined;
       if (row === undefined) {
         database.exec('COMMIT');
         return false;
       }
-      const change = conversationDirectoryChangeSchema.parse(
-        JSON.parse(stringColumn(row.change_json))
-      );
+      const change = outboxEntry.parse(JSON.parse(stringColumn(row.change_json)));
       const result = database
-        .prepare('DELETE FROM conversation_directory_changes WHERE conversation_id=? AND version=?')
-        .run(conversationId, version);
+        .prepare(
+          'DELETE FROM conversation_directory_changes WHERE conversation_id=? AND version=? AND channel=?'
+        )
+        .run(conversationId, version, channel);
       if (Number(result.changes) !== 1) {
         database.exec('COMMIT');
         return false;
@@ -347,6 +355,24 @@ export class ConversationStore {
       await this.removeTemporaryDirectory(conversation);
       return { conversation, releasedBytes };
     });
+  }
+
+  /** Use the existing ordered outbox for settlement metadata, never prompts or summaries. */
+  reportMemory(conversation: ConversationManifest, memory: MemoryReady['memory']) {
+    const db = this.options.database.raw;
+    db.exec('BEGIN IMMEDIATE');
+    let queued = false;
+    try {
+      queued = this.appendDirectoryChange(db, conversation.id, conversation.templateId, {
+        kind: 'memory',
+        memory
+      });
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    if (queued) this.notifyDirectoryChangeQueued();
   }
 
   async advanceLastActivity(
@@ -1388,31 +1414,38 @@ export class ConversationStore {
   ): boolean {
     const state = database
       .prepare(
-        'SELECT user_id,version,deleted FROM conversation_directory_state WHERE conversation_id=?'
+        'SELECT user_id,version,memory_version,deleted FROM conversation_directory_state WHERE conversation_id=?'
       )
       .get(conversationId) as SqlRow | undefined;
     if (state === undefined || booleanColumn(state.deleted)) return false;
-    const version = numberColumn(state.version) + 1;
-    const change = conversationDirectoryChangeSchema.parse({
+    const memory = details.kind === 'memory';
+    const version = numberColumn(memory ? state.memory_version : state.version) + 1;
+    const change = outboxEntry.parse({
       ...details,
       conversationId,
       version,
       userId: numberColumn(state.user_id),
       templateId
     });
-    const updated = database
-      .prepare(
-        `UPDATE conversation_directory_state
+    const updated = memory
+      ? database
+          .prepare(
+            'UPDATE conversation_directory_state SET memory_version=? WHERE conversation_id=? AND memory_version=? AND deleted=0'
+          )
+          .run(version, conversationId, version - 1)
+      : database
+          .prepare(
+            `UPDATE conversation_directory_state
          SET version=?,deleted=? WHERE conversation_id=? AND version=? AND deleted=0`
-      )
-      .run(version, details.kind === 'deleted' ? 1 : 0, conversationId, version - 1);
+          )
+          .run(version, details.kind === 'deleted' ? 1 : 0, conversationId, version - 1);
     if (Number(updated.changes) !== 1) throw new Error('CONVERSATION_STORAGE_INVALID');
     database
       .prepare(
-        `INSERT INTO conversation_directory_changes(conversation_id,version,change_json)
-         VALUES (?,?,?)`
+        `INSERT INTO conversation_directory_changes(conversation_id,version,channel,change_json)
+         VALUES (?,?,?,?)`
       )
-      .run(conversationId, version, JSON.stringify(change));
+      .run(conversationId, version, memory ? 'memory' : 'directory', JSON.stringify(change));
     return true;
   }
 

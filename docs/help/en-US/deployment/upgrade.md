@@ -1,6 +1,6 @@
 ---
 title: Upgrade MyAgentRoam
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Upgrade MyAgentRoam
@@ -25,7 +25,7 @@ The first transition from the combined Server is not a routine automatic upgrade
 2. Choose a maintenance window without critical runs or terminals.
 3. Upgrade Server and Web first; confirm migrations and `/health`. Refresh open browser tabs to load the matching Web version.
 4. Server queries published `@myagentroam/node` versions using its service account's npm configuration. Choose the highest stable version that meets the current business baseline without exceeding the Server version. If the matching Server version is unpublished, a lower version is eligible only when it meets both conditions. Do not send a floating `latest` tag to Supervisor or upgrade Node beyond Server. Queries and installation use each service account's own npm configuration; no separate registry setting is required.
-5. **Save your work first. Restarting the Node disconnects terminals.** In Node details, select **Push Upgrade** and check the target version before confirming. While waiting for active runs to finish, the Node does not start new tasks, dispatch queued messages, or open new terminals. You can cancel during **Waiting for Runs**, but not once the status changes to **Ready to Restart**. On an older Node, first upgrade the npm package manually and configure `mar-node supervise` through [Linux systemd](node-linux.md), [Windows Task Scheduler](node-windows.md), or [macOS launchd](node-macos.md).
+5. **Save your work first. Restarting the Node disconnects terminals.** In **Admin → Nodes**, select **Upgrade X.Y.Z** beside the current version or choose **Push upgrade** in Node details. Check the Node name and target version before confirming. While waiting for active runs to finish, the Node does not start new tasks, dispatch queued messages, or open new terminals. You can cancel during **Waiting for Runs**, but not once the status changes to **Ready to Restart**. On an older Node, first upgrade the npm package manually and configure `mar-node supervise` through [Linux systemd](node-linux.md), [Windows Task Scheduler](node-windows.md), or [macOS launchd](node-macos.md).
 6. Supervisor installs the exact package, rebuilds `node-pty` for the target platform, validates the entry point, and switches the child process. A failed installation retains the previous entry.
 7. After the Node reconnects, verify a new session, file read, and terminal. Restart the service or host and confirm that Node starts automatically.
 

@@ -342,6 +342,7 @@ export const conversationUiEnUS = {
       'storage-failed': 'Change details could not be saved'
     },
     detailLine: '{label}: {value}',
+    generating: 'Generating',
     imageGeneration: 'Image generation',
     fileChangeAdded: 'Added',
     fileChangeModified: 'Modified',

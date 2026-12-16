@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
-import { marUiTooltipDirectiveKey, readOverflowText } from '@myagentroam/mar-ui/tooltip';
+import ComposerModelEffortSelect from '../composer/ComposerModelEffortSelect.vue';
+import { effortPresentation } from '../../util/workbench-presentation.js';
 import { createUuid } from '../../util/uuid.js';
 // Owns the current hosted Composer draft; quote callbacks bind its watch and reuse the existing submission snapshot.
 import { parseComposerTags, type ComposerReference } from '@myagentroam/protocol';
@@ -16,18 +17,14 @@ import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
 import '../composer/composer-toolbar.css';
-import type { ConversationTemplateSummary, ConversationUpload } from '@myagentroam/protocol';
-import { MarMessageBox } from '../../service/message-box-service.js';
 import {
-  computed,
-  inject,
-  onBeforeUnmount,
-  onMounted,
-  reactive,
-  ref,
-  useTemplateRef,
-  watch
-} from 'vue';
+  resolveMarAgentDefaultReasoningEffort,
+  type MarAgentReasoningEffort,
+  type ConversationTemplateSummary,
+  type ConversationUpload
+} from '@myagentroam/protocol';
+import { MarMessageBox } from '../../service/message-box-service.js';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { registerComposerShortcuts } from '../../service/composer-shortcut-service.js';
 import type { ComposerDeliveryIntent } from '../../model/workbench.js';
 import {
@@ -277,9 +274,6 @@ const sendDisabled = computed(
     configurationUpdating.value ||
     modelUnavailable.value
 );
-const modelLabel = useTemplateRef<HTMLElement>('modelLabel');
-const vOverflowTooltip = inject(marUiTooltipDirectiveKey, {});
-const modelOverflowText = () => readOverflowText(modelLabel.value);
 const workingLabel = computed(() =>
   conversationActivityLabel(activeRun.value, props.readonly ? [] : props.workspace.turns.value)
 );
@@ -313,11 +307,59 @@ const modelSelectionDisabled = computed(
       snapshot.value === undefined &&
       props.entry?.modelOptionsLoaded.value !== true)
 );
-const selectedModelLabel = computed(
-  () =>
-    models.value.find((model) => model.id === selectedModelId.value)?.name ??
-    (selectedModelId.value || translate('conversations.model'))
+const selectedModel = computed(() =>
+  models.value.find((model) => model.id === selectedModelId.value)
 );
+const modelChoices = computed(() => models.value.map(({ id, name }) => ({ id, label: name })));
+const efforts = computed<readonly MarAgentReasoningEffort[]>(
+  () => selectedModel.value?.reasoningEfforts ?? []
+);
+const effortOverride = computed(() => {
+  const conversation = snapshot.value?.conversation;
+  const saved = props.workspace.effortOverride?.value;
+  const effort = props.draft
+    ? props.entry?.selectedEffort.value
+    : saved &&
+        saved.conversationId === conversation?.id &&
+        saved.templateId === conversation.templateId &&
+        saved.modelId === selectedModelId.value
+      ? saved.effort
+      : undefined;
+  return effort && efforts.value.includes(effort) ? effort : undefined;
+});
+const selectedEffort = computed(
+  () =>
+    effortOverride.value ??
+    (efforts.value.length
+      ? resolveMarAgentDefaultReasoningEffort(
+          selectedModel.value?.defaultReasoningEffort,
+          efforts.value
+        )
+      : '')
+);
+const modelEffortLabel = computed(() =>
+  [
+    selectedModel.value?.name || selectedModelId.value || translate('conversations.model'),
+    effortPresentation(selectedEffort.value)
+  ]
+    .filter(Boolean)
+    .join(' ')
+);
+function updateModelEffort(value: string) {
+  if (modelSelectionDisabled.value) return;
+  if (value.startsWith('model:')) return updateModel(value.slice(6));
+  const effort = efforts.value.find((item) => value === `effort:${item}`);
+  if (!effort) return;
+  const conversation = snapshot.value?.conversation;
+  if (props.draft && props.entry) props.entry.selectedEffort.value = effort;
+  else if (conversation)
+    props.workspace.effortOverride.value = {
+      conversationId: conversation.id,
+      templateId: conversation.templateId,
+      modelId: conversation.modelId,
+      effort
+    };
+}
 const templateName = computed(() => snapshot.value?.conversation.templateName ?? '');
 const draftTemplates = computed(() => props.entry?.templates.value ?? []);
 const draftTemplateId = computed(() => props.entry?.selectedTemplateId.value ?? '');
@@ -347,6 +389,10 @@ const menuTemplates = computed(() =>
 const menuTemplateId = computed(() =>
   props.draft ? draftTemplateId.value : snapshot.value?.conversation.templateId
 );
+watch([menuTemplateId, selectedModelId], () => {
+  if (props.draft && props.entry) props.entry.selectedEffort.value = undefined;
+  else props.workspace.effortOverride.value = undefined;
+});
 const menuTemplateLabel = computed(() =>
   props.draft ? draftTemplateLabel.value : templateName.value
 );
@@ -499,6 +545,7 @@ function messageFingerprint(): string {
     references: references.value,
     attachments: completedAttachmentIds.value,
     modelId: selectedModelId.value,
+    reasoningEffort: effortOverride.value,
     templateId: snapshot.value?.conversation.templateId ?? draftTemplateId.value
   });
 }
@@ -598,7 +645,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   if (sendDisabled.value) return;
   if (props.draft && props.entry) {
     try {
-      if (await props.entry.submit()) emit('started');
+      if (await props.entry.submit(effortOverride.value)) emit('started');
     } catch (error) {
       if (errorCode(error) !== 'CONVERSATION_START_CANCELLED')
         showMessage(conversationErrorMessage(error), 'error', error);
@@ -619,6 +666,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
       attachmentIds: completedAttachmentIds.value,
       clientMessageId: submittedIntent.clientMessageId,
       modelId: selectedModelId.value,
+      ...(effortOverride.value ? { reasoningEffort: effortOverride.value } : {}),
       deliveryIntent: intent
     });
     if (
@@ -865,6 +913,19 @@ onBeforeUnmount(() => {
         >
           <MarIcon name="attachment" />
         </button>
+        <ComposerModelEffortSelect
+          v-if="snapshot || (draft && draftTemplateId)"
+          class="conversation-model-slot"
+          :model-effort-label="modelEffortLabel"
+          :configuration-disabled="modelSelectionDisabled"
+          :models="modelChoices"
+          :efforts="efforts"
+          :selected-model="selectedModelId"
+          :selected-effort="selectedEffort"
+          :effort-label="effortPresentation"
+          :loading="draft && draftModelsLoading"
+          @update-model-effort="updateModelEffort"
+        />
         <MarDropdown
           v-if="!draft || !snapshot"
           class="conversation-template-menu conversation-model-menu"
@@ -884,7 +945,9 @@ onBeforeUnmount(() => {
           >
             <MarIcon
               :name="
-                draft && menuTemplatesLoading && !templateMenuOpen ? 'loading-action' : 'document'
+                draft && menuTemplatesLoading && !templateMenuOpen
+                  ? 'loading-action'
+                  : 'environment-link'
               "
               aria-hidden="true"
             />
@@ -928,45 +991,9 @@ onBeforeUnmount(() => {
           class="conversation-template-name"
           :aria-label="loadedTemplateLabel"
         >
-          <MarIcon name="document" aria-hidden="true" />
+          <MarIcon name="environment-link" aria-hidden="true" />
           <span>{{ templateName }}</span>
         </span>
-        <div v-if="snapshot || (draft && draftTemplateId)" class="conversation-model-slot">
-          <MarDropdown
-            class="conversation-model-menu"
-            :disabled="modelSelectionDisabled"
-            trigger="click"
-            @command="updateModel(String($event))"
-          >
-            <button
-              class="conversation-model-trigger mar-composer-dropdown-trigger"
-              v-overflow-tooltip="modelOverflowText"
-              type="button"
-              :disabled="modelSelectionDisabled"
-              :aria-label="translate('conversations.model')"
-              :aria-description="selectedModelLabel"
-              :aria-busy="draft && draftModelsLoading ? true : undefined"
-            >
-              <span ref="modelLabel">{{ selectedModelLabel }}</span>
-              <MarIcon
-                :name="draft && draftModelsLoading ? 'loading-action' : 'chevron-down'"
-                aria-hidden="true"
-              />
-            </button>
-            <template #dropdown>
-              <MarDropdownMenu>
-                <MarDropdownItem
-                  v-for="model in models"
-                  :key="model.id"
-                  :command="model.id"
-                  :aria-current="model.id === selectedModelId ? 'true' : undefined"
-                >
-                  <span>{{ model.name }}</span>
-                </MarDropdownItem>
-              </MarDropdownMenu>
-            </template>
-          </MarDropdown>
-        </div>
         <MarButton
           v-if="draft && draftModelsFailed && draftTemplateId"
           link
@@ -1123,9 +1150,8 @@ onBeforeUnmount(() => {
 }
 
 .conversation-model-slot {
-  display: inline-flex;
   min-width: 0;
-  max-width: 100%;
+  max-width: 60%;
 }
 
 .conversation-model-menu {
@@ -1134,7 +1160,6 @@ onBeforeUnmount(() => {
 }
 
 .conversation-template-trigger,
-.conversation-model-trigger,
 .conversation-template-name {
   display: inline-flex;
   min-height: var(--mar-compact-control-size);
@@ -1147,15 +1172,13 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 
-.conversation-template-trigger,
-.conversation-model-trigger {
+.conversation-template-trigger {
   border: 0;
   padding-block: 0;
   cursor: pointer;
 }
 
 .conversation-template-trigger > span,
-.conversation-model-trigger > span,
 .conversation-template-name > span {
   min-width: 0;
   overflow: hidden;
@@ -1163,13 +1186,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.conversation-template-trigger:enabled > .mar-icon[data-mar-icon='document'],
+.conversation-template-trigger:enabled > .mar-icon[data-mar-icon='environment-link'],
 .conversation-template-name > .mar-icon {
   color: var(--mar-text-secondary);
 }
 
-.conversation-template-trigger > .mar-icon[data-mar-icon='document'],
-.conversation-template-name > .mar-icon[data-mar-icon='document'] {
+.conversation-template-trigger > .mar-icon[data-mar-icon='environment-link'],
+.conversation-template-name > .mar-icon[data-mar-icon='environment-link'] {
   width: 14px;
   height: 14px;
 }
@@ -1212,7 +1235,7 @@ onBeforeUnmount(() => {
   .conversation-composer-toolbar {
     display: grid;
     grid-template-rows: minmax(var(--composer-toolbar-row-height), auto);
-    grid-template-columns: auto fit-content(45%) minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, max-content) fit-content(40%) 1fr;
   }
 
   .conversation-icon-button {
@@ -1226,8 +1249,8 @@ onBeforeUnmount(() => {
   }
 
   .conversation-model-slot {
-    width: 100%;
-    grid-column: 3;
+    max-width: 100%;
+    grid-column: 2;
     grid-row: 1;
   }
 
@@ -1239,7 +1262,7 @@ onBeforeUnmount(() => {
   .conversation-template-menu {
     width: 100%;
     max-width: 100%;
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 1;
   }
 

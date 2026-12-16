@@ -34,6 +34,12 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 If validation fails, check the path in the error. The root `AGENTS.template.md` must be a regular file. Fix broken links and links outside the allowed paths, remove unsupported files, and test again. [Check the file layout](template-workspace-maintenance.md#recommended-layout) if a published file is missing.
 
+## Set the order of environments
+
+In **Admin → Chat Templates**, select **Adjust order**. Drag a row number or use **Move up** and **Move down**, then select **Save order**. The list includes active templates across all pages. If the list changes, cancel and reopen it before trying again.
+
+In Chat, users see only the published environments they can access, in the saved order. New templates follow those already sorted. Saving does not publish a draft or change a user’s last selection.
+
 ## Published versions, template status, and access
 
 After you confirm **Disable version**, **Archive**, or **Delete**, the dialog stays open until the result is known. If the operation fails, you can retry or cancel. If the result is unclear or the list fails to refresh, reload the list and check the template before repeating the action.
@@ -41,11 +47,11 @@ After you confirm **Disable version**, **Archive**, or **Delete**, the dialog st
 - **Details** lists versions newest first. Compare the file count, size, and publication time to confirm the result.
 - **Disable version** prevents new conversations and later automatic upgrades from selecting that version. Existing conversations already bound to it remain available.
 - Publishing does not interrupt active tasks. The next run switches versions only when it starts successfully and accepts the message. If the update fails, sending fails but the previous version, history, and writable files remain intact. The next send retries the update.
-- **Archive** stops future use. **Delete** removes the template from new-conversation catalogs while existing conversations retain their template-name snapshot and last active version.
+- **Archive** keeps the template in the admin list but prevents new conversations from using it. **Delete** removes it from both the admin list and the environment picker for new chats. Existing conversations keep their original template name and last active version. Deleted names remain reserved, so choose a different name for a replacement.
 - **Enterprise access:** Select **Grant**, then choose the organization that owns the hosting Node or one of its descendants. **Selecting the root makes the template available to everyone in the enterprise.** You cannot grant access to an individual. Users can start and continue their own chats without gaining access to the Node, source Workspace, files, or terminal.
 
 **Success:** the template is shown as **Published**, and an authorized user can explicitly select it from the main **Chat** entry.
 
 Maintain the source directory: [Maintain a Conversation Template Workspace](template-workspace-maintenance.md).
 
-Next: [Start a conversation from a template](../workbench/hosted-conversations.md).
+Next: [Choose an environment and start a chat](../workbench/hosted-conversations.md).

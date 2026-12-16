@@ -1,3 +1,4 @@
+import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { createTestSessionWatch } from './support/conversation-watch.js';
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -163,6 +164,53 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it('clears the Run for a Watch that joins during settlement bookkeeping', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    const operations = fixture.service.operations();
+    const gate = Promise.withResolvers<void>();
+    try {
+      await operations['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'late-watch',
+        prompt: 'Finish before subscribing',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      const advance = fixture.store.advanceLastActivity.bind(fixture.store);
+      const pending = vi
+        .spyOn(fixture.store, 'advanceLastActivity')
+        .mockImplementation(async (...args) => {
+          await gate.promise;
+          return advance(...args);
+        });
+      fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce());
+      await operations['conversation.runtime.watch']!({
+        conversationId,
+        mode: 'initial',
+        workbenchConnectionId: 'late-connection',
+        watchId: 'late-watch',
+        __workspaceWatchSessionHash: 'session-hash',
+        __requestUserId: 7,
+        __marAgentModels: [model]
+      });
+      await vi.waitFor(() => expect(fixture.frames).toHaveLength(1));
+      gate.resolve();
+      await vi.waitFor(() =>
+        expect(fixture.frames.at(-1)).toMatchObject({
+          type: 'watch.conversation.snapshot',
+          payload: { run: null, conversation: { activity: { status: 'IDLE' } } }
+        })
+      );
+    } finally {
+      gate.resolve();
+      await fixture.service.dispose();
+    }
+  });
+
   it('settles files before the terminal run and its refreshed snapshot', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -213,6 +261,13 @@ describe('Node hosted conversation watch', () => {
       expect(
         fixture.frames.findIndex((frame) => frame.type === 'watch.conversation.snapshot')
       ).toBeGreaterThan(1);
+      const terminal = fixture.frames[1]!.event as WorkbenchEvent;
+      const refreshed = fixture.frames.find(
+        (frame) => frame.type === 'watch.conversation.snapshot'
+      );
+      expect(
+        (refreshed?.payload as { snapshotSequence: number }).snapshotSequence
+      ).toBeGreaterThanOrEqual(terminal.sequence);
     } finally {
       release();
       await fixture.service.dispose();
@@ -233,6 +288,7 @@ describe('Node hosted conversation watch', () => {
         cancel,
         steer
       }));
+      const report = vi.spyOn(f.store, 'reportMemory');
       const send = (clientMessageId: string, deliveryIntent?: 'REPLACE_CURRENT') =>
         f.service.operations()['conversation.runtime.message']!({
           conversationId: id,
@@ -240,6 +296,11 @@ describe('Node hosted conversation watch', () => {
           prompt: clientMessageId,
           attachmentIds: [],
           ...(deliveryIntent ? { deliveryIntent } : {}),
+          __memory: {
+            summary: '',
+            progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
+            recallId: 'e14557be-5891-4303-87ae-f23874631cfa'
+          },
           __requestUserId: 7,
           __marAgentModels: [model]
         });
@@ -270,6 +331,12 @@ describe('Node hosted conversation watch', () => {
           runId: 'native-run',
           status: 'SUCCEEDED'
         })
+      );
+      await vi.waitFor(() =>
+        expect(report.mock.calls.map(([, event]) => event.clientMessageId)).toEqual([
+          'original',
+          'guidance'
+        ])
       );
       expect(f.store.findMessage(7, id, 'original')).toMatchObject({
         runId: 'native-run',
@@ -345,6 +412,74 @@ describe('Node hosted conversation watch', () => {
       f.database.close();
     }
   });
+  it.runIf(process.platform === 'linux')(
+    'keeps the native handle cancellable and retires hosted Git after interruption',
+    async () => {
+      const f = await watchFixture();
+      const done = Promise.withResolvers<{ status: 'INTERRUPTED'; completedAt: number }>();
+      class Handle {
+        readonly run = {
+          id: 'native',
+          status: 'RUNNING' as const,
+          startedAt: 2000,
+          completedAt: null
+        };
+        readonly completion = done.promise;
+        cancel() {
+          done.resolve({ status: 'INTERRUPTED', completedAt: 2300 });
+          return true;
+        }
+      }
+      try {
+        const conversationId = await createConversation(f);
+        const temporary = f.store.pathsForConversation(7, conversationId).temporaryRootDirectory;
+        const directories = async () =>
+          (await readdir(temporary)).filter((name) => name.startsWith('git-'));
+        f.runtime.startRun.mockResolvedValueOnce(new Handle());
+        await f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId: 'git-message',
+          prompt: 'hello',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model],
+          __hostedProcess: {
+            gitConfiguration: {
+              credentials: [
+                {
+                  id: 'fixture',
+                  name: 'fixture',
+                  protocol: 'HTTPS',
+                  host: 'git.example.test',
+                  port: 443,
+                  pathPrefix: 'team/demo',
+                  username: 'fixture',
+                  commitName: '',
+                  commitEmail: '',
+                  secret: 'test-only'
+                }
+              ]
+            }
+          }
+        });
+        expect(await directories()).toHaveLength(1);
+        const interrupted = await f.service.operations()['conversation.runtime.interrupt']!({
+          conversationId,
+          __requestUserId: 7
+        });
+        expect(interrupted).toEqual({ interrupted: true });
+        await vi.waitFor(() =>
+          expect(f.store.findMessage(7, conversationId, 'git-message')?.status).toBe('INTERRUPTED')
+        );
+        expect(await directories()).toEqual([]);
+      } finally {
+        done.resolve({ status: 'INTERRUPTED', completedAt: 2300 });
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
+
   it('releases the admission after a runtime start failure so a later message can start', async () => {
     const f = await watchFixture();
     try {
@@ -1112,6 +1247,52 @@ describe('Node hosted conversation watch', () => {
     expect(terminalSnapshot.conversation).not.toHaveProperty('title');
   });
 
+  it('lets only the latest settlement publish or fail an active Watch', async () => {
+    const first = Promise.withResolvers<unknown>();
+    const snapshot = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ turns: ['second'] })
+      .mockRejectedValueOnce(new Error('Read failed'));
+    const emit = vi.fn();
+    const watch = new ConversationWatch({
+      slots: new SessionWatchSlotCoordinator(),
+      nodeId: () => 'node',
+      nodeGeneration: undefined,
+      initial: async () => ({ turns: [] }),
+      snapshot,
+      emit,
+      nextEvent: () => undefined,
+      mayRefresh: () => true
+    });
+    const input = {
+      workbenchConnectionId: 'connection',
+      watchId: 'watch',
+      conversationId: 'conversation'
+    };
+    try {
+      watch.watch(input, 'hash', 7, 'template', () => []);
+      await vi.waitFor(() => expect(emit).toHaveBeenCalledOnce());
+      const slow = watch.refreshReadySnapshots(input.conversationId, 'first');
+      await watch.refreshReadySnapshots(input.conversationId, 'second');
+      first.resolve({ turns: ['first'] });
+      await slow;
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(emit.mock.lastCall?.[0]).toMatchObject({ payload: { turns: ['second'] } });
+      await watch.refreshReadySnapshots(input.conversationId, 'third');
+      expect(emit.mock.lastCall?.[0]).toMatchObject({
+        type: 'watch.failed',
+        watchId: input.watchId,
+        code: 'CONVERSATION_WATCH_FAILED'
+      });
+      expect(() =>
+        watch.watch({ ...input, mode: 'renew' }, 'hash', 7, 'template', () => [])
+      ).toThrow('SESSION_WATCH_NOT_FOUND');
+    } finally {
+      watch.close();
+    }
+  });
+
   it('drops a completed Run snapshot callback after a newer Run becomes active', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -1351,6 +1532,57 @@ describe('Node hosted conversation watch', () => {
         __marAgentModels: [model]
       })
     ).resolves.toMatchObject({ run: { id: 'run-follow-up' } });
+  });
+
+  it('reconciles a settlement buffered during the initial history read', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    const gate = Promise.withResolvers<void>();
+    fixture.runtime.history.mockImplementationOnce(async () => {
+      await gate.promise;
+      return { turns: [], nextCursor: null };
+    });
+    try {
+      await fixture.service.operations()['conversation.runtime.watch']!({
+        conversationId,
+        mode: 'initial',
+        workbenchConnectionId: 'initial-connection',
+        watchId: 'initial-watch',
+        __workspaceWatchSessionHash: 'session-hash',
+        __requestUserId: 7,
+        __marAgentModels: [model]
+      });
+      await vi.waitFor(() => expect(fixture.runtime.history).toHaveBeenCalledTimes(2));
+      await fixture.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'short-message',
+        prompt: 'Finish before the Watch is ready.',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2200 });
+      await vi.waitFor(() => {
+        const resume = fixture.service.prepareForDisable();
+        expect(resume).toBeDefined();
+        resume?.();
+      });
+      expect(fixture.frames).toEqual([]);
+      gate.resolve();
+      await vi.waitFor(() =>
+        expect(
+          fixture.frames.filter((frame) => frame.type === 'watch.conversation.snapshot')
+        ).toHaveLength(2)
+      );
+      expect(fixture.frames.at(-1)).toMatchObject({
+        type: 'watch.conversation.snapshot',
+        payload: { run: null }
+      });
+    } finally {
+      gate.resolve();
+      await fixture.service.dispose();
+    }
   });
 
   it('emits the initial snapshot before buffered events and then publishes a fast terminal Run', async () => {

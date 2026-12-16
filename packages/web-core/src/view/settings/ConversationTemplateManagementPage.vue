@@ -15,6 +15,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
+import { createManagementOrderState } from '../../service/management-order-state.js';
 import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
@@ -92,12 +93,28 @@ const connectorLoading = ref(false);
 const draftAction = ref<'save' | 'test'>();
 const draftBusy = computed(() => draftAction.value !== undefined);
 const mutations = reactive(new Map<string, string>());
+const orderRows = ref<AdminConversationTemplateSummary[]>([]);
+const readingOrder = ref(false);
+const savingOrder = ref(false);
+const {
+  sorting,
+  draggedId,
+  startSorting,
+  finishSorting,
+  cancelSorting,
+  dragStart,
+  dragOver,
+  moveBy
+} = createManagementOrderState(orderRows, () => props.writable && !savingOrder.value);
 let writeAccess = new AbortController();
 watch(
   () => props.writable,
   (allowed) => {
     if (allowed) writeAccess = new AbortController();
-    else writeAccess.abort();
+    else {
+      writeAccess.abort();
+      finishSorting();
+    }
   },
   { flush: 'sync' }
 );
@@ -205,6 +222,40 @@ function endLoading(): void {
 
 async function load(): Promise<void> {
   await pagination.load(true);
+}
+async function adjustOrder() {
+  const { signal } = writeAccess;
+  readingOrder.value = true;
+  try {
+    // Ordering is a directory operation, never a permutation of the visible page.
+    const rows = await service.listAdmin();
+    if (signal.aborted) return;
+    orderRows.value = rows.filter((row) => row.status === 'ACTIVE');
+    startSorting();
+  } catch (error) {
+    if (!signal.aborted)
+      showMessage(templateError(error, 'conversationTemplates.loadFailed'), 'error', error);
+  } finally {
+    readingOrder.value = false;
+  }
+}
+async function saveOrder() {
+  const { signal } = writeAccess;
+  savingOrder.value = true;
+  try {
+    await service.saveOrder(orderRows.value.map((row) => row.id));
+    if (signal.aborted) return;
+    finishSorting();
+    sortBy.value = undefined;
+    sortOrder.value = undefined;
+    showMessage(translate('conversationTemplates.orderSaved'), 'success');
+    await load();
+  } catch (error) {
+    if (!signal.aborted)
+      showMessage(templateError(error, 'conversationTemplates.orderFailed'), 'error', error);
+  } finally {
+    savingOrder.value = false;
+  }
 }
 function sortTemplates(input: { prop?: string; order?: string | null }): void {
   sortBy.value = input.order ? input.prop : undefined;
@@ -806,10 +857,79 @@ onMounted(() => {
 
 <template>
   <section class="mar-management-page conversation-template-management">
-    <div class="mar-table-actions">
+    <template v-if="sorting">
+      <div class="mar-table-actions">
+        <MarButton
+          type="primary"
+          :loading="savingOrder"
+          :disabled="orderRows.length < 2"
+          @click="saveOrder"
+          >{{ translate('conversationTemplates.saveOrder') }}</MarButton
+        >
+        <MarButton :disabled="savingOrder" @click="cancelSorting">{{
+          translate('conversationTemplates.cancel')
+        }}</MarButton>
+      </div>
+      <p>{{ translate('conversationTemplates.orderHint') }}</p>
+      <MarTable :data="orderRows" row-key="id">
+        <MarTableColumn :label="translate('conversationTemplates.order')" width="80">
+          <template #default="{ row, $index }">
+            <div
+              class="order-handle"
+              :draggable="!savingOrder"
+              @dragstart="dragStart(row.id, $event)"
+              @dragenter.prevent="dragOver(row.id)"
+              @dragover.prevent
+              @dragend="draggedId = undefined"
+            >
+              <MarIcon name="queue" /> {{ $index + 1 }}
+            </div>
+          </template>
+        </MarTableColumn>
+        <MarTableColumn
+          prop="name"
+          :label="translate('conversationTemplates.name')"
+          min-width="110"
+        />
+        <MarTableColumn :label="translate('conversationTemplates.actions')" width="170">
+          <template #default="{ row, $index }">
+            <div class="mar-row-actions">
+              <MarButton
+                link
+                :disabled="savingOrder || $index === 0"
+                :aria-label="translate('conversationTemplates.moveUp', { name: row.name })"
+                @click="moveBy(row.id, -1)"
+                >{{ translate('conversationTemplates.up') }}</MarButton
+              >
+              <MarButton
+                link
+                :disabled="savingOrder || $index === orderRows.length - 1"
+                :aria-label="translate('conversationTemplates.moveDown', { name: row.name })"
+                @click="moveBy(row.id, 1)"
+                >{{ translate('conversationTemplates.down') }}</MarButton
+              >
+            </div>
+          </template>
+        </MarTableColumn>
+      </MarTable>
+    </template>
+    <div v-show="!sorting" class="mar-table-actions">
       <MarButton :icon="marIcon('refresh')" :disabled="tableLoading" @click="load()">{{
         translate('conversationTemplates.refresh')
       }}</MarButton>
+      <MarButton
+        v-if="writable"
+        :loading="readingOrder"
+        :disabled="
+          loading ||
+          savingOrder ||
+          mutations.size > 0 ||
+          publishing.size > 0 ||
+          pagination.total.value < 2
+        "
+        @click="adjustOrder"
+        >{{ translate('conversationTemplates.adjustOrder') }}</MarButton
+      >
       <MarButton
         v-if="writable"
         type="primary"
@@ -820,7 +940,7 @@ onMounted(() => {
       >
     </div>
     <MarAlert
-      v-if="eligibleNodes.length === 0"
+      v-if="!sorting && eligibleNodes.length === 0"
       type="warning"
       :closable="false"
       show-icon
@@ -828,6 +948,7 @@ onMounted(() => {
       ><template #icon><MarIcon name="warning" /></template
     ></MarAlert>
     <MarTable
+      v-if="!sorting"
       :aria-busy="tableLoading"
       class="clickable-rows"
       :data="displayedTemplates"
@@ -926,6 +1047,7 @@ onMounted(() => {
       </MarTableColumn>
     </MarTable>
     <ManagementPagination
+      v-if="!sorting"
       :total="pagination.total.value"
       :has-more="pagination.hasMore.value"
       :page="pagination.page.value"
@@ -1207,6 +1329,14 @@ onMounted(() => {
   width: 100%;
 }
 
+.order-handle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: grab;
+  user-select: none;
+  min-height: 32px;
+}
 .conversation-template-management h3 {
   margin: 22px 0 8px;
   color: var(--mar-text-primary);

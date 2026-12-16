@@ -50,6 +50,9 @@ export async function startResponsesServer(
   const sandboxHomeCommand =
     `test "$HOME" = /home/mar && ` +
     `test ! -e "$HOME/sdk-home-marker.txt" && ` +
+    `test -n "$HOSTED_PERSONAL" && test -z "$HOSTED_OTHER$HOSTED_NODE_ONLY" && ` +
+    `git init -q /tmp/demo && git -C /tmp/demo remote add origin https://git.example.test/team/demo && ` +
+    `test "$(git -C /tmp/demo config user.name)" = 'Hosted User' && ` +
     `grep -q '^name: cr-imagegen-imagegen$' /connectors/imagegen/skills/imagegen/SKILL.md && ` +
     `test ! -w /connectors/imagegen/skills/imagegen/SKILL.md && ` +
     `test "$(cat ${sourceGuide})" = 'template version one' && ` +
@@ -98,6 +101,7 @@ export async function startResponsesServer(
           'if ((await read("ttsApiKey")).status !== 200 || (await read("asrApiKey")).status !== 404) process.exit(73);'
       );
       const outputWorkResumeCommand =
+        `test -z "$HOSTED_PERSONAL" && ` +
         `test "$(cat /tmp/progress.txt)" = 'first-run-progress' && ` +
         `node /connectors/speech-tools/skills/tts/scripts/mar-voice-tts.mjs --list-voices | grep -q '"defaultVoice":"cedar"' && ` +
         `node --input-type=module -e ${checkBinding} && ` +

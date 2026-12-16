@@ -52,7 +52,7 @@ export const enSidebar = [
       },
       { text: 'Conversations, Tools, and Notifications', link: '/en-US/workbench/conversation' },
       {
-        text: 'Start a Conversation from a Template',
+        text: 'Choose an Environment and Start a Chat',
         link: '/en-US/workbench/hosted-conversations'
       },
       { text: 'Browse, Search, and Manage Files', link: '/en-US/workbench/files' },

@@ -20,6 +20,8 @@ export function projectPreparedExecution(
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
   const {
+    __hostedProcess: _process,
+    __memory: _memory,
     __conversationOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
     connectors: _untrustedConnectors,
@@ -63,6 +65,18 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' &&
+      (prepared?.environment !== undefined || prepared?.gitConfiguration !== undefined)
+        ? {
+            __hostedProcess: {
+              environment: prepared.environment,
+              gitConfiguration: prepared.gitConfiguration
+            }
+          }
+        : {}),
+      ...(operation === 'conversation.runtime.message' && prepared?.memory
+        ? { __memory: prepared.memory }
+        : {}),
       ...(operation === 'conversation.runtime.message' &&
       typeof prepared?.personalInstructions === 'string'
         ? { personalInstructions: prepared.personalInstructions }

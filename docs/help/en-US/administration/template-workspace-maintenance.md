@@ -161,4 +161,4 @@ Do not treat publication exclusions as a secret-management system. The source Wo
 5. After publication, create a conversation as an authorized user and verify template instructions, input access, conversation-scoped `/tmp` continuation, current deliverables and `output/bak/` archival under `/workspace/output`, and creation and later-Run loading of `inbox/AGENTS.md` after the user directly or indirectly expresses a continuing requirement.
 6. Later source changes do not modify an immutable version. Test and publish another version; existing conversations attempt to upgrade when their next Run starts.
 
-See [Manage Conversation Templates](conversation-templates.md) for administration and [Start a Conversation from a Template](../workbench/hosted-conversations.md) for user-side validation.
+See [Manage Conversation Templates](conversation-templates.md) for administration and [Choose an Environment and Start a Chat](../workbench/hosted-conversations.md) for user-side validation.

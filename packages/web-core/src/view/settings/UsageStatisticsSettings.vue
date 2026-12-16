@@ -45,7 +45,14 @@ const recordsLoading = computed(
 watchManagementPageFailure(pagination);
 watch(pagination.mobileViewport, () => void refresh(true));
 const form = ref<FormInstance>();
-const purposes = ['conversation', 'compact', 'prompt_completion', 'title', 'other'] as const;
+const purposes = [
+  'conversation',
+  'compact',
+  'prompt_completion',
+  'title',
+  'other',
+  'memory'
+] as const;
 type UsagePurpose = (typeof purposes)[number];
 const draft = reactive({
   period: '24h',

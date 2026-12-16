@@ -970,7 +970,7 @@ test('Conversation entry aligns compact controls across languages and viewport s
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     const templateControl = page.locator('.conversation-template-trigger');
-    const modelControl = page.locator('.conversation-model-slot .conversation-model-trigger');
+    const modelControl = page.locator('.conversation-model-slot .mar-ui-select__trigger');
     const composer = page.locator('.conversation-create-panel');
     const sendButton = page.locator('.conversation-send-button');
     await expect(templateControl).toBeVisible();
@@ -983,9 +983,9 @@ test('Conversation entry aligns compact controls across languages and viewport s
     await templateControl.click();
     await page.getByRole('menuitem', { name: snapshot.template.name, exact: true }).click();
     await modelControl.click();
-    await expect(page.getByRole('menuitem', { name: 'Model Two', exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'Model Two', exact: true })).toBeVisible();
     await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
-    await page.getByRole('menuitem', { name: 'Model Two', exact: true }).click();
+    await page.getByRole('option', { name: 'Model Two', exact: true }).click();
     await expect(modelControl).toContainText('Model Two');
 
     for (const width of [1280, 390, 320]) {
@@ -1359,7 +1359,14 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     })
   );
   await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
-    json(route, makeConversationDirectoryPage(directoryConversations))
+    json(
+      route,
+      makeConversationDirectoryPage(
+        new URL(route.request().url()).searchParams.get('scope') === 'latest'
+          ? directoryConversations.slice(0, 1)
+          : directoryConversations
+      )
+    )
   );
   await page.route('**/api/conversation-templates', (route) => {
     templateDirectoryRequests += 1;
@@ -1655,11 +1662,9 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '对话', exact: true }).click();
 
-  await expect(page.getByRole('heading', { name: '对话历史' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
   await expect(
-    page.locator('.conversation-history .history-list').getByText('新建对话', {
-      exact: true
-    })
+    page.locator('.conversation-history .history-list').getByText('新建对话', { exact: true })
   ).toBeVisible();
   const workbenchHeader = page.locator('.workbench-header');
   const breadcrumb = workbenchHeader.locator('.breadcrumb');
@@ -1671,7 +1676,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   const filesHeader = page.locator('.files-header');
   const historySearch = page.locator('.history-search-row');
   const historyCreateButton = page
-    .locator('.conversation-history')
+    .locator('.conversation-ungrouped-group > header')
     .getByRole('button', { name: '新建对话', exact: true });
   const [
     headerBox,
@@ -1679,16 +1684,16 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     historyHeaderBox,
     historyTitleBox,
     historySearchBox,
-    historyCreateButtonBox,
+    projectHeaderBox,
     workbenchBox,
     headerToggleBox
   ] = await Promise.all([
     workbenchHeader.boundingBox(),
     breadcrumb.boundingBox(),
     historyHeader.boundingBox(),
-    historyHeader.getByRole('heading', { name: '对话历史' }).boundingBox(),
+    historyHeader.getByRole('heading', { name: '对话', exact: true }).boundingBox(),
     historySearch.boundingBox(),
-    historyCreateButton.boundingBox(),
+    page.locator('.conversation-project-directory-heading').boundingBox(),
     page.locator('.workbench').boundingBox(),
     workbenchHeader.locator('.workbench-tree-toggle').boundingBox()
   ]);
@@ -1718,13 +1723,20 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     ((historyTitleBox?.y ?? 0) + (historyTitleBox?.height ?? 0));
   expect(Math.abs(historyTitleTopSpace - historyTitleBottomSpace)).toBeLessThanOrEqual(1);
   expect(historySearchBox!.y - (historyHeaderBox!.y + historyHeaderBox!.height)).toBeCloseTo(6, 1);
-  expect(historyCreateButtonBox!.y - (historySearchBox!.y + historySearchBox!.height)).toBeCloseTo(
-    8,
-    0
-  );
+  const controlsBox = (await page.locator('.history-controls').boundingBox())!;
+  expect(
+    controlsBox.y + controlsBox.height - historySearchBox!.y - historySearchBox!.height
+  ).toBeCloseTo(3, 0);
+  expect(projectHeaderBox!.y - (controlsBox.y + controlsBox.height)).toBeCloseTo(8, 0);
   expect((historyTitleBox?.x ?? 0) - (historyHeaderBox?.x ?? 0)).toBeCloseTo(12, 0);
   await expect(historyHeader).toHaveClass(/mar-sidebar-heading.*session-heading.*history-header/);
-  await expect(historyCreateButton).toHaveCSS('justify-content', 'center');
+  const chatsToggle = page.locator('.conversation-ungrouped-toggle');
+  const centerY = async (button: typeof historyCreateButton) =>
+    button.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return box.top + box.height / 2;
+    });
+  expect(await centerY(historyCreateButton)).toBeCloseTo(await centerY(chatsToggle), 0);
   await expect(page.locator('.history-controls')).toHaveCSS('padding-top', '0px');
   await expect(historyHeader).toHaveCSS('border-bottom-width', '0px');
   await expect(filesHeader).toHaveCSS('height', '44px');
@@ -1807,7 +1819,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   const history = page.getByRole('region', { name: '对话历史列表' });
   const historyRows = [
     history.getByRole('button', { name: conversation.title, exact: true }),
-    history.getByRole('button', { name: secondConversation.title, exact: true })
+    history.locator('article').getByRole('button', { name: '新建对话', exact: true })
   ] as const;
   const moreActionButtons = history.getByRole('button', { name: /的更多操作$/u });
   const captureHostedThemes = async (layout: 'desktop' | 'mobile') => {
@@ -1831,7 +1843,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await historyRows[0].hover();
   await expect(moreActionButtons).toHaveCount(1);
   await expect(historyRows[0].getByRole('img', { name: '已置顶', exact: true })).toBeVisible();
-  const historyRefresh = history.locator('.history-refresh-button');
+  const historyRefresh = page.locator('.history-controls .history-refresh-button');
   await expect(historyRefresh.locator('svg[data-mar-icon="refresh"]')).toHaveCount(1);
   let releaseHistoryRefresh!: () => void;
   const refreshGate = new Promise<void>((resolve) => {
@@ -1879,8 +1891,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     probe.remove();
     return color;
   });
-  const rowUsesSelectionFill = (title: string) =>
-    history.getByRole('button', { name: title, exact: true }).evaluate((button, color) => {
+  const rowUsesSelectionFill = (row: typeof selectedHistoryRow) =>
+    row.evaluate((button, color) => {
       const region = button.closest('[role="region"]');
       let current: Element | null = button;
       while (current !== null && current !== region) {
@@ -1889,8 +1901,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       }
       return false;
     }, selectionFill);
-  expect(await rowUsesSelectionFill(conversation.title)).toBe(true);
-  expect(await rowUsesSelectionFill(secondConversation.title)).toBe(false);
+  expect(await rowUsesSelectionFill(historyRows[0])).toBe(true);
+  expect(await rowUsesSelectionFill(historyRows[1])).toBe(false);
   await selectedHistoryRow.hover();
   const selectedHistoryMore = history.getByRole('button', {
     name: `“${conversation.title}”的更多操作`,
@@ -2296,7 +2308,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(28);
 
   await page.getByPlaceholder('发消息...').fill('继续检查测试结果。');
-  await expect(page.getByRole('button', { name: '加载模板', exact: true })).toContainText(
+  await expect(page.getByRole('button', { name: '选择环境', exact: true })).toContainText(
     '代码审查'
   );
   await page.getByPlaceholder('发消息...').press('Control+Enter');
@@ -2409,13 +2421,14 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(history).toBeHidden();
   await conversationNavigation.click();
   await expect(history).toBeVisible();
-  await history.evaluate(async (element) => {
+  const chatDrawer = page.locator('#conversation-pane-history');
+  await chatDrawer.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
   });
-  await expect(history).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  await expect(chatDrawer).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   const hostedScrim = page.locator('.conversation-scrim');
   await expect(hostedScrim).toBeVisible();
-  const hostedDrawerStyle = await history.evaluate((element) => {
+  const hostedDrawerStyle = await chatDrawer.evaluate((element) => {
     const style = getComputedStyle(element);
     const bounds = element.getBoundingClientRect();
     return {
@@ -2517,16 +2530,16 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(history).toBeVisible();
   await expect
-    .poll(() => history.evaluate((element) => Math.abs(element.getBoundingClientRect().left)))
+    .poll(() => chatDrawer.evaluate((element) => Math.abs(element.getBoundingClientRect().left)))
     .toBeLessThanOrEqual(1);
-  await expect(history).toHaveCSS('pointer-events', 'auto');
+  await expect(chatDrawer).toHaveCSS('pointer-events', 'auto');
   await expect(hostedScrim).toBeVisible();
   const historyScrimBox = await hostedScrim.boundingBox();
   expect(historyScrimBox).not.toBeNull();
   await page.mouse.click(historyScrimBox!.x + historyScrimBox!.width - 8, historyScrimBox!.y + 100);
   await expect(history).toBeHidden();
   await expect
-    .poll(() => history.evaluate((element) => element.getBoundingClientRect().right))
+    .poll(() => chatDrawer.evaluate((element) => element.getBoundingClientRect().right))
     .toBeLessThanOrEqual(0);
   await expect(page.locator('.conversation-main')).toHaveCSS('width', '390px');
 
@@ -2565,7 +2578,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.getByRole('dialog', { name: '新建对话' })).toHaveCount(0);
   const templateSelect = page.locator('.conversation-template-trigger');
   await expect(templateSelect).toBeVisible();
-  await expect(page.getByRole('button', { name: '加载模板', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '选择环境', exact: true })).toBeVisible();
   await expect(page.locator('.create-conversation-button')).toHaveCount(0);
   await expect(page.locator('.conversation-send-button')).toBeDisabled();
   await expect(page.locator('.files-draft-empty')).toBeVisible();
@@ -2575,7 +2588,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.getByRole('menuitem', { name: '战略调研', exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: '战略调研', exact: true }).click();
   await expect(templateSelect).toContainText('战略调研');
-  await expect(page.locator('.conversation-model-slot .conversation-model-trigger')).toContainText(
+  await expect(page.locator('.conversation-model-slot .mar-ui-select__trigger')).toContainText(
     'Model One'
   );
 
@@ -2598,7 +2611,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await conversationDeletionFeedback.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(conversationDeletionFeedback).toBeHidden();
   await expect(selectedConversationRow).toHaveCount(0);
-  await expect(history.getByRole('button', { name: '新建对话', exact: true }).last()).toBeVisible();
+  await expect(historyRows[1]).toBeVisible();
   await expect(history.locator('[aria-current="page"]')).toHaveCount(0);
   await expect(workbenchHeader.locator('.breadcrumb strong')).toContainText('新建对话');
   await expect(page.getByRole('menuitem', { name: '恢复', exact: true })).toHaveCount(0);
@@ -2632,7 +2645,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     await page.getByRole('button', { name: '对话', exact: true }).click();
     await expect(history).toBeHidden();
     await page.getByRole('button', { name: '对话', exact: true }).click();
-    await expect(history.locator('.history-empty-text')).toBeVisible();
+    await expect(history.getByText('暂无项目', { exact: true })).toBeVisible();
+    await expect(history.getByText('暂无对话', { exact: true })).toBeVisible();
     await expect(history).toBeVisible();
     await expect(page.locator('.conversation-scrim')).toBeVisible();
   }

@@ -59,7 +59,7 @@ export function publicConversationTurn(turn: NodeConversationTurn): NodeConversa
 
 export function projectConversationEvent(
   turn: NodeConversationTurn,
-  run: NodeAgentRun,
+  run: Pick<NodeAgentRun, 'sessionId' | 'status'>,
   event: RuntimeRunEvent,
   runTerminal: boolean
 ): NodeConversationTurn {

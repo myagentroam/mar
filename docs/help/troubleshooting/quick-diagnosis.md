@@ -1,6 +1,6 @@
 ---
 title: 从现象开始排查
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="通用顺序"></a>
@@ -18,7 +18,7 @@ lastUpdated: 2026-12-12
 | 没有可用的 Agent 或模型          | 查看节点支持的 Agent；核对模型授权或外部工具登录状态                | [Agent 排障](../runners/runner-troubleshooting.md)                                     |
 | 会话没有进展，消息没有发出       | 检查待确认操作、工具卡和队列                                        | [会话与发送](session-run.md)                                                           |
 | 终端打不开或断线                 | 查看原页面的重连提示和终端数量，先不要重发命令                      | [终端连接](terminal.md)                                                                |
-| 没有可选模板，或找不到以前的对话 | 清空标题筛选；请管理员检查模板授权和节点是否在线                    | [从模板新建对话](../workbench/hosted-conversations.md)                                 |
+| 没有可选环境，或找不到以前的对话 | 清空标题筛选；请管理员检查环境授权和节点是否在线                    | [选择环境并新建对话](../workbench/hosted-conversations.md)                             |
 | 模板无法发布                     | 查看预检结果，核对来源目录、模型、连接器和存储空间                  | [管理对话模板](../administration/conversation-templates.md)                            |
 | 安装技能或 MCP 失败              | 确认目标节点或工作区、操作权限、网络和密钥引用                      | [技能与 MCP](../workbench/skills.md)                                                   |
 

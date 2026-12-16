@@ -3,6 +3,7 @@
 import {
   cloneVNode,
   defineComponent,
+  inject,
   nextTick,
   onBeforeUnmount,
   provide,
@@ -26,6 +27,7 @@ import {
 const props = withDefaults(
   defineProps<{
     trigger?: 'click' | 'contextmenu';
+    submenu?: boolean;
     disabled?: boolean;
     virtualTriggering?: boolean;
     virtualRef?: PopupAnchor;
@@ -36,16 +38,19 @@ const props = withDefaults(
     popperClass?: string;
     popperStyle?: StyleValue | undefined;
   }>(),
-  { trigger: 'click', placement: 'bottom', persistent: true }
+  { trigger: 'click', persistent: true }
 );
 const emit = defineEmits<{ command: [command: Command]; 'visible-change': [visible: boolean] }>();
 const slots = defineSlots<{ default?(): VNode[]; dropdown(): VNode[] }>();
+const parent = inject(dropdownContext, undefined);
+const submenuGap = () => props.offset ?? 4;
 const id = useId();
 const fallbackTriggerId = `${id}-trigger`;
 const triggerId = shallowRef<string>();
 const root = shallowRef<HTMLElement | null>(null);
 const popup = shallowRef<HTMLElement | null>(null);
 const renderRequested = shallowRef(false);
+let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingOpen: symbol | undefined;
 let trigger: HTMLElement | undefined;
 let focusOrigin: HTMLElement | undefined;
@@ -53,6 +58,7 @@ let pointerOpened = false;
 let announcedOpen = false;
 let tabLeavingMenu = false;
 const { open, show, close } = usePopup(() => {
+  clearTimeout(leaveTimer);
   renderRequested.value = false;
   focusOrigin = undefined;
   if (announcedOpen) {
@@ -61,11 +67,12 @@ const { open, show, close } = usePopup(() => {
   }
 });
 
-const items = () => [
-  ...(popup.value?.querySelectorAll<HTMLButtonElement>(
-    ':is([role="menuitem"], [role="menuitemradio"]):enabled'
-  ) ?? [])
-];
+const items = () =>
+  [
+    ...(popup.value?.querySelectorAll<HTMLButtonElement>(
+      ':is([role="menuitem"], [role="menuitemradio"]):enabled'
+    ) ?? [])
+  ].filter((item) => item.closest('[role=menu]') === popup.value);
 
 function focusItem(item?: HTMLButtonElement, pointer = false) {
   const menu = popup.value;
@@ -95,10 +102,11 @@ function expand(
   anchor: PopupAnchor,
   origin?: HTMLElement,
   {
+    preview = false,
     last = false,
     contextual = false,
     pointer = false
-  }: { last?: boolean; contextual?: boolean; pointer?: boolean } = {}
+  }: { preview?: boolean; last?: boolean; contextual?: boolean; pointer?: boolean } = {}
 ) {
   // Row context gestures do not pass through the button, so disabled gates the menu itself.
   if (props.disabled || (origin && !canUse(origin) && !props.virtualTriggering)) return;
@@ -132,8 +140,8 @@ function expand(
             outsideDismissTrigger: props.trigger === 'click' ? (trigger ?? null) : null
           }
         : {
-            placement: props.placement,
-            offset: props.offset
+            placement: props.placement ?? (props.submenu ? 'right-start' : 'bottom'),
+            offset: props.submenu ? submenuGap() : props.offset
           }
     );
     if (!open.value) return;
@@ -141,6 +149,7 @@ function expand(
       announcedOpen = true;
       emit('visible-change', true);
     } else if (menu.contains(menu.ownerDocument.activeElement)) return;
+    if (preview) return;
     const focusMenu = () => {
       if (open.value && popup.value === menu)
         focusItem(props.initialFocus === 'menu' ? undefined : items().at(last ? -1 : 0), pointer);
@@ -201,6 +210,7 @@ async function handleOpenAt(anchor: DropdownPoint | HTMLElement, origin?: HTMLEl
 const instance: MarDropdownInstance = { handleOpen, handleOpenAt, handleClose };
 defineExpose(instance);
 onBeforeUnmount(() => {
+  clearTimeout(leaveTimer);
   pendingOpen = undefined;
 });
 watch(
@@ -215,17 +225,29 @@ watch(popup, (menu) => {
 
 provide(dropdownContext, {
   menuId: id,
+  open,
   triggerId,
   surface: popup,
   popupClass: toRef(() => props.popperClass),
-  popupStyle: toRef(() => props.popperStyle),
+  popupStyle: toRef(() =>
+    props.submenu
+      ? [props.popperStyle, { '--mar-ui-submenu-gap': `${submenuGap()}px` }]
+      : props.popperStyle
+  ),
   activate(command) {
     if (!open.value || props.disabled) return;
     // Emit before closing: visibility listeners may discard the command's target.
     if (command !== undefined) emit('command', command as Command);
     dismiss(true);
+    if (props.submenu) parent?.activate();
   }
 });
+
+// A manual child popover stays in the top layer even when its parent is hidden.
+if (props.submenu && parent)
+  watch(parent.open, (visible) => {
+    if (!visible) dismiss();
+  });
 
 function setTrigger(value: Element | ComponentPublicInstance | null) {
   if (typeof HTMLElement === 'undefined') return;
@@ -238,6 +260,17 @@ function setTrigger(value: Element | ComponentPublicInstance | null) {
 function onTriggerKey(event: KeyboardEvent) {
   const element = event.currentTarget as HTMLElement;
   if (event.defaultPrevented || event.isComposing || props.disabled || !canUse(element)) return;
+  if (props.submenu) {
+    if (open.value && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      expand(element, element);
+    }
+    return;
+  }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const last = event.key === 'ArrowUp';
@@ -271,7 +304,8 @@ const Trigger = defineComponent(() => () => {
       onClick: (event: MouseEvent) => {
         if (event.defaultPrevented || (props.trigger !== 'click' && event.detail !== 0)) return;
         const element = event.currentTarget as HTMLElement;
-        if (open.value || pendingOpen) dismiss(true);
+        if (props.submenu) expand(element, element, { pointer: event.detail > 0 });
+        else if (open.value || pendingOpen) dismiss(true);
         else expand(element, element, { pointer: event.detail > 0 || isPointerReturn(element) });
       },
       onContextmenu: (event: MouseEvent) => {
@@ -300,7 +334,9 @@ function onKey(event: KeyboardEvent) {
     !popup.value?.contains(event.target as Node)
   )
     return;
-  if (event.key === 'Escape') {
+  if (event.target instanceof Element && event.target.closest('[role=menu]') !== popup.value)
+    return;
+  if (event.key === 'Escape' || (props.submenu && event.key === 'ArrowLeft')) {
     event.preventDefault();
     event.stopPropagation();
     dismiss(true);
@@ -324,6 +360,20 @@ function onKey(event: KeyboardEvent) {
   }
 }
 
+// Allow diagonal travel from the trigger to a lower item in the child menu.
+function leaveSubmenu(event: PointerEvent) {
+  if (props.submenu && event.pointerType === 'mouse' && open.value)
+    leaveTimer = setTimeout(() => dismiss(true), 180);
+}
+
+function previewSubmenu(event: PointerEvent) {
+  clearTimeout(leaveTimer);
+  if (!props.submenu || event.pointerType !== 'mouse' || !trigger || open.value) return;
+  if (props.disabled || !canUse(trigger)) return;
+  trigger.focus({ preventScroll: true });
+  expand(trigger, trigger, { pointer: true, preview: true });
+}
+
 function onFocusOut(event: FocusEvent) {
   const menu = popup.value;
   const from = event.target as Node;
@@ -338,7 +388,9 @@ function onFocusOut(event: FocusEvent) {
   <div
     ref="root"
     class="mar-ui-dropdown"
-    :class="{ 'mar-ui-dropdown--virtual': virtualTriggering }"
+    :class="{ 'mar-ui-dropdown--virtual': virtualTriggering, 'mar-ui-dropdown--submenu': submenu }"
+    @pointerenter="previewSubmenu"
+    @pointerleave="leaveSubmenu"
     @keydown="onKey"
     @focusout="onFocusOut"
   >
@@ -352,6 +404,9 @@ function onFocusOut(event: FocusEvent) {
   display: inline-flex;
 }
 
+.mar-ui-dropdown--submenu {
+  display: flex;
+}
 .mar-ui-dropdown--virtual {
   display: contents;
 }

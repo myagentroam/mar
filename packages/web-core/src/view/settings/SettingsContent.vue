@@ -61,6 +61,7 @@ import PersonalInstructionsSettings from './PersonalInstructionsSettings.vue';
 import PromptCompletionPreferences from './PromptCompletionPreferences.vue';
 import IntelligentUiPreference from './IntelligentUiPreference.vue';
 import PersonalGitSettings from './PersonalGitSettings.vue';
+import MemorySettings from './MemorySettings.vue';
 import UsageStatisticsSettings from './UsageStatisticsSettings.vue';
 import NotificationPreferenceSettings from './NotificationPreferenceSettings.vue';
 import SystemNotificationControl from './SystemNotificationControl.vue';
@@ -245,6 +246,7 @@ async function confirmLogout(): Promise<void> {
     }"
   >
     <UserApiKeys v-if="section === 'api-keys'" :request="request" />
+    <MemorySettings v-if="section === 'memory'" :request="request" />
     <UsageStatisticsSettings v-if="section === 'usage'" :request="request" />
     <PersonalGitSettings v-else-if="section === 'git'" :request="request" />
     <section v-if="section === 'account'" class="full settings-panel">

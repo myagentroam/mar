@@ -1,3 +1,4 @@
+import { preparedMemorySchema, memoryReadSchema } from '@myagentroam/protocol';
 import {
   ConversationTemplates,
   allowedModels,
@@ -14,7 +15,7 @@ import {
   withConversationFileSource
 } from './conversation-file-reader.js';
 import { ConversationUploads } from './conversation-uploads.js';
-import { ConversationRuns } from './conversation-runs.js';
+import { ConversationRuns, type HostedProcessResources } from './conversation-runs.js';
 import { ConversationFileOperations } from './conversation-file-operations.js';
 import type { ConversationRuntimeEvent, ConversationRuntime } from './runtime-contracts.js';
 export type {
@@ -91,6 +92,8 @@ import { connectorReferencesMatch, connectorsForScene } from '../connectors/vers
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface ConversationNodeServiceOptions {
+  readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
+
   readonly acquireConnectors?: (
     connectors: readonly PreparedConnector[],
     scene: ConnectorScene
@@ -198,6 +201,7 @@ export class ConversationNodeService {
     });
     this.runs = new ConversationRuns({
       store: options.store,
+      memoryRecall: options.memoryRecall,
       conversationWatch: this.conversationWatch,
       now: this.now,
       nodeId: options.nodeId,
@@ -214,6 +218,25 @@ export class ConversationNodeService {
       'conversation.runtime.model-options': (raw) => this.modelOptions(raw),
       'conversation.runtime.create': (raw) => this.create(raw),
       'conversation.runtime.get': (raw) => this.get(raw),
+      'conversation.runtime.memory': async (raw) => {
+        const payload = conversationRequest(raw);
+        const input = memoryReadSchema.parse(payload.data);
+        const conversation = this.options.store.requireConversation(
+          payload.userId,
+          input.conversationId
+        );
+        this.assertTemplateContext(payload, conversation);
+        if (!this.options.runtime.memoryPage) throw new Error('OPERATION_UNSUPPORTED');
+        return this.options.runtime.memoryPage(
+          {
+            conversationId: conversation.id,
+            sessionId: conversation.sessionId,
+            homeDirectory: this.options.store.pathsForConversation(payload.userId, conversation.id)
+              .homeDirectory
+          },
+          input
+        );
+      },
       'conversation.runtime.history': (raw) => this.history(raw),
       'conversation.runtime.watch': (raw) => this.watch(raw),
       'conversation.runtime.unwatch': (raw) => this.unwatch(raw),
@@ -529,6 +552,8 @@ export class ConversationNodeService {
     }
     const paths = this.options.store.pathsForConversation(userId, conversation.id);
     // The trusted probe still validates the owner and template, but never supplies page content.
+    // Cover only events known before the read. Buffered Watch events can race the catalog.
+    const snapshotSequence = this.workbenchSequence;
     const history = ownerProbe
       ? { turns: [], nextCursor: null }
       : await this.options.runtime.history({
@@ -553,7 +578,7 @@ export class ConversationNodeService {
       files: ownerProbe ? [] : this.options.store.listFiles(userId, conversation.id),
       models: models.map(modelSummary),
       error: null,
-      snapshotSequence: 0
+      snapshotSequence
     });
   }
 
@@ -1256,13 +1281,14 @@ export class ConversationNodeService {
   }
 
   private makeWorkbenchEvent(payload: unknown): WorkbenchEvent | undefined {
-    return (
-      this.options.nextWorkbenchEvent?.(payload) ?? {
-        sequence: ++this.workbenchSequence,
-        category: 'conversation' as const,
-        payload
-      }
-    );
+    const event = this.options.nextWorkbenchEvent?.(payload) ?? {
+      sequence: this.workbenchSequence + 1,
+      category: 'conversation' as const,
+      payload
+    };
+    // Hosted snapshots and live Items must use the same Workbench sequence domain.
+    this.workbenchSequence = event.sequence;
+    return event;
   }
 
   private publishWorkbenchEvent(payload: unknown): void {
@@ -1300,6 +1326,8 @@ interface SnapshotContext {
 }
 
 interface ConversationRequestPayload extends SnapshotContext {
+  readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+  readonly processResources?: HostedProcessResources;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
@@ -1328,6 +1356,8 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentRuntimeScopeId,
     __marAgentConnectors,
     __searchBackendAvailable,
+    __memory,
+    __hostedProcess,
     __intelligentUi,
     personalInstructions,
     __workspaceWatchSessionHash,
@@ -1363,6 +1393,8 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   return {
     data,
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
+    ...(__hostedProcess ? { processResources: __hostedProcess as HostedProcessResources } : {}),
+    ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__searchBackendAvailable === undefined

@@ -17,6 +17,7 @@ export const integrationTestFiles = [
   'server-conversation-directory.spec.ts',
   'server-skill-cache.spec.ts',
   'server-skill-owner-capacity.spec.ts',
+  'server-conversation-memory.spec.ts',
   'server-management-pagination.spec.ts',
   'server-workspace-authorization-race.spec.ts',
   'server-template-publish-state.spec.ts',

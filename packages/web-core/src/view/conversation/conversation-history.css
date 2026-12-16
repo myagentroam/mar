@@ -58,9 +58,16 @@
 }
 .conversation-project-directory-heading,
 .conversation-ungrouped-group > .conversation-directory-heading {
+  position: relative;
+  margin-block-end: 8px;
+}
+.conversation-project-directory-heading::after,
+.conversation-ungrouped-group > .conversation-directory-heading::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -4px;
   border-block-end: 1px solid var(--mar-border-subtle);
-  padding-block-end: 3px;
-  margin-block-end: 4px;
 }
 .conversation-project-more-button {
   color: var(--mar-text-secondary);
@@ -77,10 +84,6 @@
   width: 32px;
   height: 32px;
   color: var(--mar-text-secondary);
-}
-.conversation-history .conversation-section-add:is(:hover, :focus-visible) {
-  color: var(--mar-text-primary);
-  background: var(--mar-fill-row-hover);
 }
 @media (pointer: coarse) {
   .conversation-history .conversation-project-start,
@@ -102,30 +105,21 @@
     opacity: 0;
     pointer-events: none;
   }
+  .conversation-project-directory-heading:hover,
+  .conversation-directory-heading:hover,
   .conversation-project-group
     > .conversation-directory-heading:is(
-      :hover,
       :focus-within,
       :has(.conversation-project-more-button[aria-expanded='true'])
     ) {
     background: var(--mar-fill-row-hover);
     border-radius: 6px;
   }
-  .conversation-project-group > .conversation-directory-heading:hover .conversation-project-toggle {
+  .conversation-project-directory-heading:hover .conversation-project-directory-toggle,
+  .conversation-directory-heading:hover
+    :is(.conversation-project-toggle, .conversation-ungrouped-toggle) {
     color: var(--mar-text-primary);
   }
-  .conversation-project-directory-toggle:hover,
-  .conversation-ungrouped-toggle:hover {
-    background: var(--mar-fill-row-hover);
-    color: var(--mar-text-primary);
-  }
-}
-.conversation-move-heading {
-  padding: 8px 14px 4px;
-  margin-top: 4px;
-  border-block-start: 1px solid var(--mar-border-subtle);
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
 }
 .conversation-move-target {
   max-width: min(60vw, 16rem);

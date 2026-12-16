@@ -1,6 +1,18 @@
 export const templateManagementEnUS = {
   title: 'Chat Templates',
   summary: 'Manage conversation template drafts and published versions.',
+  adjustOrder: 'Adjust order',
+  saveOrder: 'Save order',
+  order: 'Order',
+  up: 'Move up',
+  down: 'Move down',
+  moveUp: 'Move {name} up',
+  moveDown: 'Move {name} down',
+  orderHint:
+    'Drag a number or use the move buttons. Once saved, everyone sees their available templates in this order.',
+  orderSaved: 'Template order saved.',
+  orderFailed: 'Unable to save template order.',
+  orderConflict: 'The template list changed. Cancel and start again.',
   refresh: 'Refresh',
   add: 'New template',
   edit: 'Edit',
