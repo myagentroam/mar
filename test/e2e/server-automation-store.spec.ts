@@ -98,6 +98,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
         await store.get({ ...hosted, workspaceId: conversationAutomationScope(2) }, created.taskId)
       ).toBeUndefined();
       const active = (await store.get(hosted, created.taskId))!;
+      expect(active.notifyOnTerminal).toBe(false);
       expect(await store.withoutScheduledConversations('node', ['chat', 'other'])).toEqual([
         'other'
       ]);

@@ -184,7 +184,7 @@ export class AutomationCommands {
         triggers: input.triggers,
         enabled: true,
         graceMinutes: 0,
-        notifyOnTerminal: !!scope.conversation,
+        notifyOnTerminal: false,
         timezone: this.options.timezone(scope)
       });
       auditAutomationChange(this.options.audits, scope.userId, scope, task.id, 'create');

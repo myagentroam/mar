@@ -67,6 +67,7 @@
         name: '每日检查',
         sessionId: 'bound',
         enabled: true,
+        notifyOnTerminal: chat,
         objective: '检查工作区中的未完成任务，汇总今日进展。',
         revision: 1,
         triggers: chat ? [{ kind: 'daily', time: '09:00' }] : []

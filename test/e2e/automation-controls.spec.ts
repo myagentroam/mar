@@ -169,6 +169,17 @@ for (const width of [1280, 390]) {
   });
 }
 
+test('new chat automations only send task notifications when opted in', async ({ page }) => {
+  await page.goto(`${fixture.url}automation-controls.html?chat&locale=en-US`);
+  await page.getByRole('button', { name: 'New automation' }).click();
+  const notifications = page
+    .getByRole('dialog')
+    .getByRole('switch', { name: 'Task notifications' });
+  await expect(notifications).not.toBeChecked();
+  await notifications.click();
+  await expect(notifications).toBeChecked();
+});
+
 test('hosted automations keep the conversation fixed without Workspace or Webhook controls', async ({
   page
 }) => {
@@ -178,6 +189,7 @@ test('hosted automations keep the conversation fixed without Workspace or Webhoo
   await page.getByRole('button', { name: '每日检查', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Uses the current chat model/)).toBeVisible();
+  await expect(dialog.getByRole('switch', { name: 'Task notifications' })).toBeChecked();
   await expect(dialog.getByRole('combobox', { name: 'Workspace' })).toHaveCount(0);
   await expect(dialog.getByText('Webhook')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
@@ -185,6 +197,6 @@ test('hosted automations keep the conversation fixed without Workspace or Webhoo
     .poll(() => page.evaluate(() => Reflect.get(window, 'saved')))
     .toMatchObject({
       workspaceId: '@conversation:7',
-      patch: { target: { kind: 'existing', sessionId: 'bound' } }
+      patch: { target: { kind: 'existing', sessionId: 'bound' }, notifyOnTerminal: true }
     });
 });

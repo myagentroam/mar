@@ -40,7 +40,7 @@ Open the chat menu → **Chat automations** to check the schedule, change the in
 
 Chats always use **Auto**. A scheduled run also waits when a tool needs approval. Open the notification, check the proposed action and its inputs, and allow or deny it in the chat. The call won’t run if you deny it, stop the run or let the request expire after 10 minutes. If you missed the deadline, check the result before asking again.
 
-Turning off completion notifications does not silence approval requests or reminders you ask the Agent to send. Offline delivery follows your notification preferences. A successful submission confirms an in-app notification, not email or push delivery.
+New tasks run without completion notifications by default. To get a notification after each run, edit the task, turn on **Task notifications**, and save. Approval requests and reminders you ask the Agent to send are independent of this setting. Offline delivery follows your notification preferences. A successful submission confirms an in-app notification, not email or push delivery.
 
 ## Manage related files
 

@@ -96,8 +96,7 @@ const form = reactive({
   name: saved.value?.name ?? '',
   objective: saved.value?.objective ?? '',
   enabled: saved.value?.enabled ?? true,
-  notifyOnTerminal:
-    saved.value?.notifyOnTerminal ?? isConversationAutomationScope(lockedScope?.workspaceId ?? ''),
+  notifyOnTerminal: saved.value?.notifyOnTerminal ?? false,
   graceMinutes: saved.value?.graceMinutes ?? 0,
   webhookContextEnabled: saved.value?.webhookContextEnabled ?? false,
   webhookEnabled: saved.value?.webhookEnabled ?? false,
