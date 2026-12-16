@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  stageRollbackSegments,
+  stageRetainedSegments,
   stageUnreferencedImages
 } from '../../src/session/store/jsonl/history.js';
 import {
@@ -128,7 +128,7 @@ it('drains failed staging cleanup before returning its original error', async ()
     bytes: 100
   }));
   await expectDrainedFailure(
-    () => stageRollbackSegments(directory, prefix, originals, () => undefined),
+    () => stageRetainedSegments(directory, prefix, originals, () => undefined),
     (kind, from) => kind === 'rm' && from.endsWith('.rollback-tmp'),
     failure
   );

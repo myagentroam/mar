@@ -210,6 +210,13 @@ const sidebarExpanded = computed(() => {
   if (application.view === 'automations') return layout.mobileUtilityPanel === 'automations';
   return layout.mobileSidebarOpen && layout.mobileUtilityPanel === undefined;
 });
+function toggleMobileFiles(): void {
+  props.page.layout.closeMobileSidebar();
+  const conversation = props.page.conversation;
+  conversation.closeConversationMobileHistory();
+  conversation.conversationMobileFilesOpen = !conversation.conversationMobileFilesOpen;
+}
+
 function toggleSidebar(): void {
   const { layout, application } = props.page;
   if (layout.mobileViewport) application.selectNavigation(application.view);
@@ -664,6 +671,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           ? translate('conversations.temporaryTitle')
           : conversationTitle(conversationHeader)
       "
+      :mobile-files-open="page.conversation.conversationMobileFilesOpen"
+      @toggle-mobile-files="toggleMobileFiles"
       @toggle-sidebar="toggleSidebar"
     >
       <template
@@ -1305,6 +1314,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :mobile-history-open="page.conversation.conversationMobileHistoryOpen"
       v-model:mobile-files-open="page.conversation.conversationMobileFilesOpen"
       :sidebar-collapsed="page.layout.sidebarCollapsed"
+      @resize-sidebar="page.layout.setPanelWidth('sidebar', $event)"
       :select-conversation="page.conversation.selectConversation"
       :restoring-route="page.conversation.restoringConversationRoute"
       :clear-conversation="page.conversation.clearConversation"

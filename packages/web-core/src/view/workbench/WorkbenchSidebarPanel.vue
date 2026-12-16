@@ -30,6 +30,9 @@ defineExpose({ element });
       visibility 0s;
   }
 
+  .console-shell:has(.workbench-sidebar-resize.dragging) .mar-workbench-sidebar {
+    transition: none;
+  }
   .mar-workbench-sidebar.collapsed {
     width: 0;
     overflow: hidden;

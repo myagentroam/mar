@@ -171,7 +171,8 @@ export const composerZhCN = {
       send2: '发送'
     },
     conversationComposer: {
-      message: '输入消息'
+      message: '输入消息',
+      historyWasPruned: '较早的对话历史已裁剪，以减少存储占用。'
     },
     conversationDomain: {},
     workbenchSessionMessageService: {
@@ -184,6 +185,15 @@ export const composerZhCN = {
         '此操作会永久清空当前会话中的全部对话历史和上下文，但会保留会话标题与配置。是否继续？',
       clearSession: '清空会话',
       confirmClearSession: '清空会话',
+      pruneSessionConfirmation:
+        '历史超过 20 MiB 时，将按压缩边界保留最近约 10 MiB，永久移除更早的记录和不再使用的历史资源。工作区文件不受影响。是否继续？',
+      pruneSession: '裁剪对话历史',
+      confirmPruneSession: '裁剪历史',
+      pruneCompleted:
+        '历史已裁剪：裁剪前 {value0} 字节，保留 {value1} 字节，移除 {value2} 项资源。',
+      pruneNotNeeded: '未裁剪历史：{value3}（检查了 {value0} 字节）。',
+      pruneBelowThreshold: '历史大小未达到裁剪阈值',
+      pruneNoEligibleBoundary: '未找到可裁剪的历史边界',
       cancelClearSession: '取消'
     },
     workspaceQueueService: {

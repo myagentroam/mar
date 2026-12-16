@@ -80,6 +80,7 @@ export function createConversationStateService(onRecentWindowOverflow: () => voi
   return {
     turns,
     nextCursor,
+    historyPruned: ref(false),
     projection,
     loadingInitial: ref(false),
     initialLoadFailed: ref(false),

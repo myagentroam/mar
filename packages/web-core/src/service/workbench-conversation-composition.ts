@@ -28,12 +28,14 @@ export function createWorkbenchConversationComposition(
     readonly turns: Readonly<Ref<readonly ConversationTurn[]>>;
     readonly projection: ReturnType<typeof createConversationProjectionService>;
     readonly commitCached: (sessionId: string, window: ConversationWindow) => void;
+    readonly onPrunedHistory?: (pruned: boolean) => void;
   }
 ) {
   const { projection, turns, commitCached, ...pagingOptions } = options;
   function rebaseConversation(): void {
     paging.resetWindow();
     projection.resetHistory();
+    options.onPrunedHistory?.(false);
   }
   function applyWatchSnapshot(
     sessionId: string,
@@ -45,6 +47,10 @@ export function createWorkbenchConversationComposition(
     const cursor = options.nextCursor.value;
     if (mode === 'reset') paging.resetWindow();
     const result = projection.applySnapshot(page, mode);
+    if (result.accepted) {
+      if (page.pruned === true) options.onPrunedHistory?.(true);
+      else if (mode === 'reset') options.onPrunedHistory?.(false);
+    }
     if (
       result.accepted &&
       mode !== 'reset' &&
@@ -55,8 +61,14 @@ export function createWorkbenchConversationComposition(
   }
   const paging = createWorkbenchConversationPagingService({
     ...pagingOptions,
-    replaceRecent: projection.replaceRecent,
-    mergeOlderPage: projection.mergeOlderPage,
+    replaceRecent: (page) => {
+      if (page.pruned === true) options.onPrunedHistory?.(true);
+      return projection.replaceRecent(page);
+    },
+    mergeOlderPage: (page) => {
+      if (page.pruned === true) options.onPrunedHistory?.(true);
+      projection.mergeOlderPage(page);
+    },
     recoverWindow: projection.recoverWindow,
     oldestSegmentId: () => turns.value[0]?.id
   });

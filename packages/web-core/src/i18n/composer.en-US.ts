@@ -174,7 +174,8 @@ export const composerEnUS = {
       send2: 'Send'
     },
     conversationComposer: {
-      message: 'Message'
+      message: 'Message',
+      historyWasPruned: 'Older conversation history was pruned to reduce storage.'
     },
     conversationDomain: {},
     workbenchSessionMessageService: {
@@ -189,6 +190,15 @@ export const composerEnUS = {
         'This permanently clears all conversation history and context in the current session. The session title and configuration are kept. Continue?',
       clearSession: 'Clear Session',
       confirmClearSession: 'Clear session',
+      pruneSessionConfirmation:
+        'If history exceeds 20 MiB, keep about 10 MiB at a compaction boundary and permanently remove older records and unreferenced history resources. Workspace files are unaffected. Continue?',
+      pruneSession: 'Prune conversation history',
+      confirmPruneSession: 'Prune history',
+      pruneCompleted:
+        'History pruned: {value0} bytes before, {value1} bytes retained, {value2} resources removed.',
+      pruneNotNeeded: 'History was not pruned: {value3} ({value0} bytes checked).',
+      pruneBelowThreshold: 'history is below the pruning threshold',
+      pruneNoEligibleBoundary: 'no eligible history boundary was found',
       cancelClearSession: 'Cancel'
     },
     workspaceQueueService: {

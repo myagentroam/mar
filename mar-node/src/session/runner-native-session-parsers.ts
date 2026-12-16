@@ -23,6 +23,7 @@ export type ConversationHistorySource = 'official' | 'native' | 'runtime';
 export interface ConversationHistoryPage {
   readonly turns: readonly NodeConversationTurn[];
   readonly nextCursor: string | null;
+  readonly pruned?: true;
   readonly snapshotSequence: number;
   readonly source: ConversationHistorySource;
   readonly readAt: number;

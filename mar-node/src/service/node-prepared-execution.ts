@@ -22,6 +22,7 @@ export function projectPreparedExecution(
   const {
     __hostedProcess: _process,
     __memory: _memory,
+    __consumedMemoryVersion: _consumedMemoryVersion,
     __conversationOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
     connectors: _untrustedConnectors,
@@ -65,6 +66,10 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' &&
+      prepared?.dispatchHints?.consumedMemoryVersion !== undefined
+        ? { __consumedMemoryVersion: prepared.dispatchHints.consumedMemoryVersion }
+        : {}),
       ...(operation === 'conversation.runtime.message' &&
       (prepared?.environment !== undefined || prepared?.gitConfiguration !== undefined)
         ? {

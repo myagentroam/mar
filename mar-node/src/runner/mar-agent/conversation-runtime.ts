@@ -73,6 +73,7 @@ import {
 } from '../../connectors/version-reference.js';
 import { ConnectorExecutionLoader } from '../../connectors/execution-loader.js';
 import type { LoadedConnectorExecution } from '../../connectors/execution-loader.js';
+import { MAR_AGENT_HISTORY_PRUNE_POLICY } from './history-prune-policy.js';
 
 export interface HostedLocalAgentHostInput {
   readonly publishModelResource?: AgentHost['publishModelResource'];
@@ -219,6 +220,29 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     }
   }
 
+  async pruneSessionHistory(input: {
+    homeDirectory: string;
+    sessionId: string;
+    requiredClientMessageId?: string;
+  }) {
+    const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
+    try {
+      const result = await catalog.pruneSessionHistory(
+        input.sessionId,
+        input.requiredClientMessageId
+          ? {
+              ...MAR_AGENT_HISTORY_PRUNE_POLICY,
+              requiredClientMessageId: input.requiredClientMessageId
+            }
+          : MAR_AGENT_HISTORY_PRUNE_POLICY
+      );
+      if (result.pruned) this.#invalidateWebSession?.(input.homeDirectory, input.sessionId);
+      return result;
+    } finally {
+      await catalog.close();
+    }
+  }
+
   async memoryPage(
     input: ConversationRuntimeHistoryInput,
     read: import('@myagentroam/protocol').MemoryRead
@@ -251,11 +275,13 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
           : decodeConversationHistoryCursor(input.cursor, input.sessionId);
       const pages: AgentSessionHistoryEntry[][] = [];
       const turnIds = new Set<string>();
+      let pruned = false;
       do {
         const page = await catalog.history(input.sessionId, {
           limit: Math.min(1000, Math.max(100, limit * 20)),
           ...(cursor === undefined ? {} : { cursor })
         });
+        pruned ||= page.pruned === true;
         pages.push(page.entries);
         for (const entry of page.entries) {
           const turnId = historyEntryTurnId(entry);
@@ -289,12 +315,14 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         earliestTurnId === undefined
           ? undefined
           : entries.find((entry) => historyEntryTurnId(entry) === earliestTurnId)?.sequence;
+      const nextCursor =
+        turns.length > selected.length && earliestSequence !== undefined
+          ? encodeConversationHistoryCursor(input.sessionId, earliestSequence)
+          : null;
       return {
         turns: selected,
-        nextCursor:
-          turns.length > selected.length && earliestSequence !== undefined
-            ? encodeConversationHistoryCursor(input.sessionId, earliestSequence)
-            : null
+        nextCursor,
+        ...(pruned && nextCursor === null ? { pruned: true as const } : {})
       };
     } finally {
       await catalog.close();

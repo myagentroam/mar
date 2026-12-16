@@ -415,12 +415,16 @@ export async function* readRecordsFromTail(
     readonly limit: number;
     readonly positions: Map<string, HistoryPagePositions>;
   },
-  encoding = 1
+  encoding = 1,
+  onOffset?: (offset: number) => void,
+  expectedBytes?: number
 ): AsyncGenerator<SessionRecord> {
   const handle = await open(path, 'r');
   try {
     const metadata = await handle.stat({ bigint: true });
     const size = Number(metadata.size);
+    if (expectedBytes !== undefined && size !== expectedBytes)
+      throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session segment length changed.');
     let position = size;
     let cached: HistoryPagePositions | undefined;
     if (page !== undefined) {
@@ -441,6 +445,7 @@ export async function* readRecordsFromTail(
     }
     let accepted = 0;
     const remember = (record: SessionRecord, offset: number) => {
+      onOffset?.(offset);
       if (page === undefined || cached === undefined || record.sequence >= page.beforeSequence)
         return;
       if (++accepted !== page.limit) return;

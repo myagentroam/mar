@@ -253,6 +253,11 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       targetType: 'ORGANIZATION',
       targetOrganizationId: 1
     });
+    await writeJson(admin, 'PUT', '/api/admin/mar-agent/memory', {
+      enabled: true,
+      modelId,
+      reasoningEffort: 'low'
+    });
     const modelOptions = await readJson<{
       models: Array<{ modelId: string; name: string }>;
     }>(admin.context, `/api/admin/conversation-templates/model-options?nodeId=${nodeId}`);
@@ -695,6 +700,29 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       'must stay hidden\n'
     );
     const generatedImagesLogicalPath = `/home/mar/.mar/agent/sessions/${adminDiskSession.sessionId}/generated_images`;
+    // Age only the isolated source. The real scheduler must pass both Node authorization
+    // checks before the local upstream can extract a cue and update the profile.
+    const memoryPool = database.raw;
+    await expect
+      .poll(async () => {
+        const [result] = await memoryPool.execute<mysql.ResultSetHeader>(
+          'UPDATE conversation_memory_sources SET updated_at=? WHERE user_id=? AND conversation_id=? AND pending=1',
+          [Date.now() - 301_000, adminUserId, adminConversation.id]
+        );
+        return result.affectedRows;
+      })
+      .toBe(1);
+    await expect
+      .poll(() => readJson(adminContext, '/api/memory'), { timeout: 45_000, intervals: [1000] })
+      .toMatchObject({ summary: 'Hosted memory fixture', revision: 1 });
+    expect(await readJson(member.context, '/api/memory')).toMatchObject({
+      summary: '',
+      revision: 0
+    });
+    const [memoryUsage] = await memoryPool.execute<mysql.RowDataPacket[]>(
+      "SELECT user_id FROM model_usage_records WHERE purpose='memory'"
+    );
+    expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([adminUserId, adminUserId]);
     const requestsBeforeImageCopy = modelRequests.length;
 
     await sendMessage(
@@ -769,6 +797,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       imageCopyRequests.find((request) => JSON.stringify(request).includes('PRIVATE_INBOX_TWO'))
     );
     expect(afterEdit).toContain('PRIVATE_INBOX_TWO');
+    expect(afterEdit).toContain('Hosted memory fixture');
     expect(afterEdit).toMatch(/mar.node.conversation.account.{0,180}\(none\)/);
     await rm(prefsPath);
     expect(

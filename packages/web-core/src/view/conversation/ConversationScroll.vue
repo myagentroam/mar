@@ -20,6 +20,7 @@ const dragging = ref(false);
 const props = defineProps<{
   readonly contextKey?: string | undefined;
   readonly hasOlder: boolean;
+  readonly historyPruned?: boolean;
   readonly readingHistory?: boolean;
   readonly hasNewer?: boolean;
   readonly loadingNewer?: boolean;
@@ -425,6 +426,13 @@ onBeforeUnmount(() => {
         class="conversation-scroll-content"
         :class="{ 'is-empty': showEmptyPrompt }"
       >
+        <div
+          v-if="historyPruned && !hasOlder && !readingHistory"
+          class="conversation-load-older pruned-history-notice"
+          role="status"
+        >
+          {{ translate('generated.conversationComposer.historyWasPruned') }}
+        </div>
         <div
           v-if="loadingInitial && !initialLoadFailed && !reloading"
           class="conversation-load-older conversation-loading-initial"

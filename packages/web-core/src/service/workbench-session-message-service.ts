@@ -31,6 +31,7 @@ export type MessageSubmissionSource = 'composer-message' | 'composer-command' | 
 interface CommandResult {
   readonly session?: Session;
   readonly run?: AgentRun;
+  readonly prune?: import('@myagentroam/protocol').SessionHistoryPruneResult;
 }
 
 export interface WorkbenchSessionMessageOptions {
@@ -246,13 +247,23 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       const confirmedSessionId = options.selectedSessionId.value;
       try {
         await MarMessageBox.confirm(
-          translate('generated.workbenchSessionMessageService.clearSessionConfirmation'),
-          translate('generated.workbenchSessionMessageService.clearSession'),
+          translate(
+            command.id === 'prune'
+              ? 'generated.workbenchSessionMessageService.pruneSessionConfirmation'
+              : 'generated.workbenchSessionMessageService.clearSessionConfirmation'
+          ),
+          translate(
+            command.id === 'prune'
+              ? 'generated.workbenchSessionMessageService.pruneSession'
+              : 'generated.workbenchSessionMessageService.clearSession'
+          ),
           {
             icon: marIcon('warning'),
             type: 'warning',
             confirmButtonText: translate(
-              'generated.workbenchSessionMessageService.confirmClearSession'
+              command.id === 'prune'
+                ? 'generated.workbenchSessionMessageService.confirmPruneSession'
+                : 'generated.workbenchSessionMessageService.confirmClearSession'
             ),
             cancelButtonText: translate(
               'generated.workbenchSessionMessageService.cancelClearSession'
@@ -352,7 +363,28 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           (item) => item.id === session.id && item.workspaceId === session.workspaceId
         );
       if (command !== undefined) {
-        await options.executeCommand(session, command, commandInput);
+        const result = await options.executeCommand(session, command, commandInput);
+        if (command.id === 'prune' && result.prune !== undefined) {
+          const prune = result.prune;
+          options.notice(
+            translate(
+              prune.pruned
+                ? 'generated.workbenchSessionMessageService.pruneCompleted'
+                : 'generated.workbenchSessionMessageService.pruneNotNeeded',
+              {
+                value0: prune.previousBytes,
+                value1: prune.retainedBytes,
+                value2: prune.removedResourceCount,
+                value3: translate(
+                  prune.reason === 'no_eligible_boundary'
+                    ? 'generated.workbenchSessionMessageService.pruneNoEligibleBoundary'
+                    : 'generated.workbenchSessionMessageService.pruneBelowThreshold'
+                )
+              }
+            ),
+            prune.pruned ? 'success' : 'info'
+          );
+        }
         if (finishSubmission()) {
           if (
             !preserveDraft &&

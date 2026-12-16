@@ -118,7 +118,12 @@ export function composeConversationRuntimePage(
       turns[index] = rewind === undefined ? live : { ...live, rewind };
     }
   }
-  return { ...runtime, nextCursor: history.nextCursor, turns };
+  return {
+    ...runtime,
+    nextCursor: history.nextCursor,
+    turns,
+    ...(history.pruned ? { pruned: true as const } : {})
+  };
 }
 
 function insertConversationTurnChronologically(
@@ -198,7 +203,8 @@ export class ConversationHistoryService {
     return this.page(page.nextCursor, page.turns, {
       snapshotSequence: this.options.snapshotSequence(),
       source: 'official',
-      readAt: Date.now()
+      readAt: Date.now(),
+      ...(page.pruned === true && page.nextCursor === null ? { pruned: true as const } : {})
     });
   }
 
@@ -392,6 +398,9 @@ export class ConversationHistoryService {
         snapshotSequence,
         source: 'official',
         readAt,
+        ...(official.pruned === true && official.nextCursor === null
+          ? { pruned: true as const }
+          : {}),
         ...(official.olderHistoryTruncated === true ? { olderHistoryTruncated: true } : {})
       });
     }
@@ -444,6 +453,7 @@ export class ConversationHistoryService {
     };
     let nativeCursor = cursor === undefined ? input.cursor : (cursor.nativeCursor ?? undefined);
     let exhausted = false;
+    let pruned = false;
     let locatingBoundary = cursor !== undefined;
     const native: NodeConversationTurn[] = [];
     let merged: NodeConversationTurn[] = [];
@@ -462,6 +472,7 @@ export class ConversationHistoryService {
         if (page === undefined) throw new Error('NATIVE_TRANSCRIPT_UNAVAILABLE');
         native.unshift(...page.turns);
         exhausted = page.nextCursor === null;
+        pruned = exhausted && page.pruned === true;
         const projected = native.map((turn) => {
           const local = runtime.find((candidate) => sameConversationTurn(turn, candidate));
           return local === undefined ? turn : mergeMarAgentRuntimeTurn(turn, local);
@@ -471,7 +482,7 @@ export class ConversationHistoryService {
         for (const turn of runtime) {
           if (
             before(turn) &&
-            (exhausted || earliestTurnActivityAt(turn) >= oldestNative) &&
+            ((exhausted && !pruned) || earliestTurnActivityAt(turn) >= oldestNative) &&
             !native.some((candidate) => sameConversationTurn(candidate, turn))
           )
             insertConversationTurnChronologically(merged, turn);
@@ -506,7 +517,12 @@ export class ConversationHistoryService {
             nativeCursor: lastInputCursor ?? null
           })
         : null;
-    return this.page(nextCursor, turns, { snapshotSequence, source: 'official', readAt });
+    return this.page(nextCursor, turns, {
+      snapshotSequence,
+      source: 'official',
+      readAt,
+      ...(pruned && nextCursor === null ? { pruned: true as const } : {})
+    });
   }
 
   private async readRunnerHistory(
@@ -621,6 +637,7 @@ export class ConversationHistoryService {
           snapshotSequence,
           source: history.source,
           readAt,
+          ...(history.pruned ? { pruned: true as const } : {}),
           ...(history.olderHistoryTruncated === true ? { olderHistoryTruncated: true } : {}),
           ...(history.source === 'native' && selected.nativeCursorReset
             ? { cursorReset: true }

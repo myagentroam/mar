@@ -149,6 +149,34 @@ async function bindToolResultResource(
   });
 }
 
+/** A later tool event may reuse an earlier binding. Check each retained locator once
+ * as the candidate suffix grows, without opening diff bodies or scanning the prefix. */
+export function toolResourcePruneGuard(directory: string) {
+  const folder = join(directory, 'tool_results');
+  let index: ReturnType<typeof readToolResourceIndex> | undefined;
+  const loadIndex = () => (index ??= readToolResourceIndex(folder));
+  const seen = new Set<string>();
+  let checked = 0;
+  let earliest = Infinity;
+  return async (newestFirst: readonly SessionRecord[], boundary: number) => {
+    while (checked < newestFirst.length) {
+      for (const { resourceRef } of recordToolResources(newestFirst[checked++]!)) {
+        if (seen.has(resourceRef)) continue;
+        seen.add(resourceRef);
+        const locator = await readToolResourceLocator(
+          join(folder, `${resourceRef}.json`),
+          resourceRef,
+          loadIndex
+        );
+        if (!locator) throw resourceError('NOT_FOUND', 'Tool resource is unavailable.');
+        earliest = Math.min(earliest, locator.sequence);
+        for (const sequence of locator.bodySequences ?? []) earliest = Math.min(earliest, sequence);
+      }
+    }
+    return earliest >= boundary;
+  };
+}
+
 export function toolResultResourceFiles(records: readonly SessionRecord[]): Set<string> {
   const files = new Set(
     records.flatMap((record) =>

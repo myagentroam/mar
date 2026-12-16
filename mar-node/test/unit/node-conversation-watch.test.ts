@@ -314,81 +314,237 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
-  it('keeps the original hosted handle and settles all natively steered messages with that run', async () => {
+  it('prunes hosted history after successful Run bookkeeping and before the refreshed snapshot', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    const order: string[] = [];
+    const finishRunMessages = fixture.store.finishRunMessages.bind(fixture.store);
+    vi.spyOn(fixture.store, 'finishRunMessages').mockImplementation((...args) => {
+      order.push('finish');
+      finishRunMessages(...args);
+    });
+    fixture.runtime.pruneSessionHistory.mockImplementation(async () => {
+      fixture.runtime.history.mockResolvedValue({ turns: [], nextCursor: null, pruned: true });
+      order.push('prune');
+      fixture.frames.push({ type: 'history-pruned' });
+      return {
+        pruned: true,
+        previousBytes: 24 * 1024 * 1024,
+        retainedBytes: 10 * 1024 * 1024,
+        removedResourceCount: 1
+      };
+    });
+    try {
+      await fixture.service.operations()['conversation.runtime.watch']!({
+        conversationId,
+        mode: 'initial',
+        workbenchConnectionId: 'prune-order-connection',
+        watchId: 'prune-order-watch',
+        __workspaceWatchSessionHash: 'session-hash',
+        __requestUserId: 7,
+        __marAgentModels: [model]
+      });
+      await vi.waitFor(() => expect(fixture.frames).toHaveLength(1));
+      await fixture.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'prune-order-message',
+        prompt: 'Complete then prune history.',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      fixture.frames.length = 0;
+      fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() =>
+        expect(fixture.frames.some((frame) => frame.type === 'watch.conversation.snapshot')).toBe(
+          true
+        )
+      );
+
+      expect(order).toEqual(['finish', 'prune']);
+      expect(fixture.frames.at(-1)).toMatchObject({
+        payload: { pruned: true, historyVersion: expect.stringMatching(/:1$/) }
+      });
+      expect(fixture.runtime.pruneSessionHistory).toHaveBeenCalledExactlyOnceWith({
+        homeDirectory: fixture.store.pathsForConversation(7, conversationId).homeDirectory,
+        sessionId: 'session-hosted-1'
+      });
+      expect(fixture.frames.findIndex((frame) => frame.type === 'history-pruned')).toBeLessThan(
+        fixture.frames.findIndex((frame) => frame.type === 'watch.conversation.snapshot')
+      );
+    } finally {
+      await fixture.service.dispose();
+      fixture.database.close();
+    }
+  });
+
+  it('protects prior memory when the next Run has no prepared snapshot', async () => {
     const f = await watchFixture();
     try {
-      const id = await createConversation(f);
-      const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
-      const admission = Promise.withResolvers<import('@myagentroam/agent').SteerResult>();
-      const cancel = vi.fn(() => true),
-        steer = vi.fn(() => admission.promise);
-      f.runtime.startRun.mockImplementationOnce(async () => ({
-        run: { id: 'native-run', status: 'RUNNING', startedAt: 2000, completedAt: null },
-        completion: completion.promise,
-        cancel,
-        steer
-      }));
-      const report = vi.spyOn(f.store, 'reportMemory');
-      const send = (clientMessageId: string, deliveryIntent?: 'REPLACE_CURRENT') =>
-        f.service.operations()['conversation.runtime.message']!({
-          conversationId: id,
-          clientMessageId,
-          prompt: clientMessageId,
-          attachmentIds: [],
-          ...(deliveryIntent ? { deliveryIntent } : {}),
-          __memory: {
-            summary: '',
-            progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
-            recallId: 'e14557be-5891-4303-87ae-f23874631cfa'
-          },
-          __requestUserId: 7,
-          __marAgentModels: [model]
-        });
-      await send('original');
-      const pending = send('guidance', 'REPLACE_CURRENT');
-      await vi.waitFor(() => expect(steer).toHaveBeenCalledOnce());
-      expect(send('guidance', 'REPLACE_CURRENT')).toBe(pending);
-      expect(f.runtime.startRun).toHaveBeenCalledOnce();
-      expect(cancel).not.toHaveBeenCalled();
-      completion.resolve({ status: 'SUCCEEDED', completedAt: 2200 });
-      admission.resolve({
-        status: 'accepted',
-        entry: {
-          kind: 'user',
-          recordId: 'received',
-          sequence: 3,
-          timestamp: new Date(2100).toISOString(),
-          sessionId: id,
-          executionId: 'native-run',
-          turnId: 'native-turn',
-          text: 'guidance',
-          clientMessageId: 'guidance'
-        }
+      const conversationId = await createConversation(f);
+      f.store.reportMemory(f.store.requireConversation(7, conversationId), {
+        progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
+        recallId: 'e14557be-5891-4303-87ae-f23874631cfa',
+        clientMessageId: 'previous'
       });
-      expect(await pending).toMatchObject({ run: { id: 'native-run' } });
-      await vi.waitFor(() =>
-        expect(f.store.findMessage(7, id, 'guidance')).toMatchObject({
-          runId: 'native-run',
-          status: 'SUCCEEDED'
-        })
-      );
-      await vi.waitFor(() =>
-        expect(report.mock.calls.map(([, event]) => event.clientMessageId)).toEqual([
-          'original',
-          'guidance'
-        ])
-      );
-      expect(f.store.findMessage(7, id, 'original')).toMatchObject({
-        runId: 'native-run',
-        status: 'SUCCEEDED'
+      await f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'without-snapshot',
+        prompt: 'Continue',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModels: [model]
       });
-      expect(f.runtime.startRun).toHaveBeenCalledOnce();
-      expect(cancel).not.toHaveBeenCalled();
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await f.service.dispose();
+      expect(f.store.memoryVersion(conversationId)).toBe(1);
+      expect(f.runtime.pruneSessionHistory).not.toHaveBeenCalled();
     } finally {
-      f.service.dispose();
       f.database.close();
     }
   });
+
+  it('does not prune hosted history when Run bookkeeping fails', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    const advance = vi
+      .spyOn(fixture.store, 'advanceLastActivity')
+      .mockRejectedValueOnce(new Error('bookkeeping unavailable'));
+    try {
+      await fixture.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'prune-failed-settlement-message',
+        prompt: 'Preserve history when bookkeeping fails.',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await fixture.service.dispose();
+      expect(advance).toHaveBeenCalledOnce();
+      expect(fixture.runtime.pruneSessionHistory).not.toHaveBeenCalled();
+    } finally {
+      await fixture.service.dispose();
+      fixture.database.close();
+    }
+  });
+
+  it('logs a bounded diagnostic and still settles when SDK pruning fails', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    fixture.runtime.pruneSessionHistory.mockRejectedValue(new Error('private SDK details'));
+    try {
+      await fixture.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'prune-error-message',
+        prompt: 'Complete even if history maintenance fails.',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await fixture.service.dispose();
+
+      expect(fixture.runtime.pruneSessionHistory).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        'HOSTED_CONVERSATION_HISTORY_PRUNE_FAILED',
+        'HOSTED_CONVERSATION_HISTORY_PRUNE_FAILED'
+      );
+    } finally {
+      warn.mockRestore();
+      await fixture.service.dispose();
+      fixture.database.close();
+    }
+  });
+
+  it.each([undefined, 0, 2])(
+    'keeps steering on one Run and protects outstanding memory at revision %s',
+    async (consumed) => {
+      const f = await watchFixture();
+      try {
+        const id = await createConversation(f);
+        const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+        const admission = Promise.withResolvers<import('@myagentroam/agent').SteerResult>();
+        const cancel = vi.fn(() => true),
+          steer = vi.fn(() => admission.promise);
+        f.runtime.startRun.mockImplementationOnce(async () => ({
+          run: { id: 'native-run', status: 'RUNNING', startedAt: 2000, completedAt: null },
+          completion: completion.promise,
+          cancel,
+          steer
+        }));
+        const report = vi.spyOn(f.store, 'reportMemory');
+        const send = (clientMessageId: string, deliveryIntent?: 'REPLACE_CURRENT') =>
+          f.service.operations()['conversation.runtime.message']!({
+            conversationId: id,
+            clientMessageId,
+            prompt: clientMessageId,
+            attachmentIds: [],
+            ...(deliveryIntent ? { deliveryIntent } : {}),
+            __consumedMemoryVersion: consumed,
+            __memory: {
+              summary: '',
+              progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
+              recallId: 'e14557be-5891-4303-87ae-f23874631cfa'
+            },
+            __requestUserId: 7,
+            __marAgentModels: [model]
+          });
+        await send('original');
+        const pending = send('guidance', 'REPLACE_CURRENT');
+        await vi.waitFor(() => expect(steer).toHaveBeenCalledOnce());
+        expect(send('guidance', 'REPLACE_CURRENT')).toBe(pending);
+        expect(f.runtime.startRun).toHaveBeenCalledOnce();
+        expect(cancel).not.toHaveBeenCalled();
+        completion.resolve({ status: 'SUCCEEDED', completedAt: 2200 });
+        admission.resolve({
+          status: 'accepted',
+          entry: {
+            kind: 'user',
+            recordId: 'received',
+            sequence: 3,
+            timestamp: new Date(2100).toISOString(),
+            sessionId: id,
+            executionId: 'native-run',
+            turnId: 'native-turn',
+            text: 'guidance',
+            clientMessageId: 'guidance'
+          }
+        });
+        expect(await pending).toMatchObject({ run: { id: 'native-run' } });
+        await vi.waitFor(() =>
+          expect(f.store.findMessage(7, id, 'guidance')).toMatchObject({
+            runId: 'native-run',
+            status: 'SUCCEEDED'
+          })
+        );
+        await vi.waitFor(() =>
+          expect(report.mock.calls.map(([, event]) => event.clientMessageId)).toEqual([
+            'original',
+            'guidance'
+          ])
+        );
+        if (consumed === 0)
+          expect(f.runtime.pruneSessionHistory).toHaveBeenCalledWith(
+            expect.objectContaining({ requiredClientMessageId: 'original' })
+          );
+        else expect(f.runtime.pruneSessionHistory).not.toHaveBeenCalled();
+        expect(f.store.findMessage(7, id, 'original')).toMatchObject({
+          runId: 'native-run',
+          status: 'SUCCEEDED'
+        });
+        expect(f.runtime.startRun).toHaveBeenCalledOnce();
+        expect(cancel).not.toHaveBeenCalled();
+      } finally {
+        f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
   it.each([true, false])('blocks steer or restart after Stop (sent: %s)', async (steerSent) => {
     const f = await watchFixture();
     const completion = Promise.withResolvers<{ status: 'INTERRUPTED'; completedAt: number }>();
@@ -2261,6 +2417,13 @@ async function watchFixture(
     history: vi.fn<ConversationRuntime['history']>(async () => ({
       turns: [],
       nextCursor: null
+    })),
+    pruneSessionHistory: vi.fn<ConversationRuntime['pruneSessionHistory']>(async () => ({
+      pruned: false,
+      previousBytes: 0,
+      retainedBytes: 0,
+      removedResourceCount: 0,
+      reason: 'below_threshold'
     })),
     rollback: vi.fn<ConversationRuntime['rollback']>(async () => ({
       lastActivityAt: 2_000

@@ -277,6 +277,17 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
           reasonCode: null
         },
         {
+          id: 'prune',
+          runner: 'mar-agent' as const,
+          label: '/prune',
+          description: 'Prune older session history while retaining recent context.',
+          inputHint: '/prune',
+          source: 'MAR_RUNTIME' as const,
+          interaction: 'DESTRUCTIVE_ACTION' as const,
+          available: true,
+          reasonCode: null
+        },
+        {
           id: 'goal',
           runner: 'mar-agent',
           label: '/goal',
@@ -605,6 +616,23 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       await catalog.close().catch(() => undefined);
     }
   }
+  override async pruneNativeHistory(
+    session: NodeAgentSession,
+    input: { readonly maxBytes: number; readonly retainBytes: number }
+  ) {
+    if (session.externalSessionId === null) throw new Error('SESSION_HISTORY_PRUNE_UNAVAILABLE');
+    const catalog = await openAgentSessionCatalog({ homeDirectory: this.homeDirectory });
+    try {
+      const result = await catalog.pruneSessionHistory(session.externalSessionId, input);
+      if (result.pruned) this.#invalidateWebSession?.(session.externalSessionId);
+      return result;
+    } catch (error) {
+      if (error instanceof AgentError) throw new Error(error.code, { cause: error });
+      throw error;
+    } finally {
+      await catalog.close().catch(() => undefined);
+    }
+  }
   override async removeNative(
     session: NodeAgentSession,
     nativeSessionId: string
@@ -761,6 +789,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       const limit = input.limit ?? 10;
       let cursor = input.cursor;
       let nextCursor: string | undefined;
+      let pruned = false;
       const entryPages: AgentSessionHistoryEntry[][] = [];
       const turnIds = new Set<string>();
       do {
@@ -768,6 +797,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
           ...(cursor === undefined ? {} : { cursor }),
           limit: 1000
         });
+        pruned ||= page.pruned === true;
         entryPages.push(page.entries);
         for (const entry of page.entries) {
           const turnId = entry.kind === 'user' ? entry.turnId : entry.event.turnId;
@@ -787,12 +817,16 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         const firstSequence = firstSequenceForTurn(entries, selected[0]!.id);
         return {
           turns: selected,
-          nextCursor: firstSequence === undefined ? (nextCursor ?? null) : String(firstSequence)
+          nextCursor: firstSequence === undefined ? (nextCursor ?? null) : String(firstSequence),
+          ...(pruned && firstSequence === undefined && nextCursor === undefined
+            ? { pruned: true as const }
+            : {})
         };
       }
       return {
         turns,
-        nextCursor: nextCursor ?? null
+        nextCursor: nextCursor ?? null,
+        ...(pruned && nextCursor === undefined ? { pruned: true as const } : {})
       };
     } catch {
       return undefined;

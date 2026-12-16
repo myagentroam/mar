@@ -278,6 +278,19 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       templateId: 'second',
       memory: { progressId: run.progressId, recallId: run.recallId, clientMessageId: 'later' }
     });
+    // A late failure for the earlier batch must not restart the newer batch's quiet period.
+    const settledAt = Date.now() - 60_000;
+    await pool.execute('UPDATE conversation_memory_sources SET updated_at=? WHERE progress_id=?', [
+      settledAt,
+      run.progressId
+    ]);
+    await memory.store.deferSource(other);
+    expect(await memory.store.pendingSources(settledAt)).toContainEqual({
+      ...other,
+      upper: 'later'
+    });
+    await memory.store.deferSource({ ...other, upper: 'later' });
+    expect(await memory.store.pendingSources(settledAt)).toEqual([]);
     await rewrite(other, 'Revised cue');
     expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([]);
     expect(await memory.store.pendingSources(Date.now())).toContainEqual({

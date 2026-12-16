@@ -1786,6 +1786,32 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     }
   );
 
+  it('shows the pruned-history status only when the projected page is the actual history top', async () => {
+    const props = {
+      historyPruned: true,
+      hasOlder: false,
+      loadingInitial: false,
+      initialLoadFailed: false,
+      loadingOlder: false,
+      hasTurns: true,
+      following: false
+    };
+    const notice =
+      locale === 'zh-CN'
+        ? '较早的对话历史已裁剪，以减少存储占用。'
+        : 'Older conversation history was pruned to reduce storage.';
+    const top = await render(ConversationScroll, props);
+    expect(top).toContain(notice);
+    expect(top).toContain('role="status"');
+    const middlePage = await render(ConversationScroll, { ...props, hasOlder: true });
+    expect(middlePage).not.toContain(notice);
+    const olderHistorySurface = await render(ConversationScroll, {
+      ...props,
+      readingHistory: true
+    });
+    expect(olderHistorySurface).not.toContain(notice);
+  });
+
   it('renders initial history loading and retry states without exposing older-history controls', async () => {
     const loading = await render(ConversationScroll, {
       hasOlder: true,

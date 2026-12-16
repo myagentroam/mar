@@ -31,6 +31,7 @@ import {
   conversationFilesSchema,
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
+  sessionHistoryPruneResultSchema,
   conversationIdInputSchema,
   conversationListInputSchema,
   conversationDirectoryChangeSchema,
@@ -793,11 +794,13 @@ describe('conversation hosting protocol', () => {
         files: [],
         models: [model],
         error: null,
+        pruned: true,
         historyVersion: 'owner-epoch:1',
         snapshotSequence: 3
       })
     ).toMatchObject({
       nodeAppVersion: '0.9.55',
+      pruned: true,
       historyVersion: 'owner-epoch:1',
       snapshotSequence: 3
     });
@@ -842,6 +845,29 @@ describe('conversation hosting protocol', () => {
         nextCursor: null
       })
     ).toEqual({ turns: [], nextCursor: null });
+    expect(
+      conversationHistoryPageSchema.parse({ turns: [], nextCursor: null, pruned: true })
+    ).toEqual({ turns: [], nextCursor: null, pruned: true });
+    expect(
+      conversationHistoryPageSchema.safeParse({ turns: [], nextCursor: null, pruned: false })
+        .success
+    ).toBe(false);
+    expect(
+      sessionHistoryPruneResultSchema.parse({
+        pruned: true,
+        previousBytes: 1200,
+        retainedBytes: 500,
+        removedResourceCount: 2
+      })
+    ).toMatchObject({ pruned: true, previousBytes: 1200, retainedBytes: 500 });
+    expect(
+      sessionHistoryPruneResultSchema.safeParse({
+        pruned: false,
+        previousBytes: -1,
+        retainedBytes: 0,
+        removedResourceCount: 0
+      }).success
+    ).toBe(false);
     expect(
       conversationMessageInputSchema.parse({
         conversationId: 'conversation-1',

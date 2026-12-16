@@ -27,11 +27,8 @@ import WebPerformanceIndicator from './WebPerformanceIndicator.vue';
 import type { createWebPerformanceDiagnostics } from '../../service/web-performance-diagnostic-service.js';
 import WorkspaceTree from '../workspace/WorkspaceTree.vue';
 import WorkbenchSidebarPanel from './WorkbenchSidebarPanel.vue';
-import { MarPanelResizeHandle } from '@myagentroam/mar-ui/panel-resize-handle';
-import {
-  WORKBENCH_PANEL_LIMITS,
-  type MobileUtilityPanel
-} from '../../service/workbench-layout-service.js';
+import WorkbenchSidebarResize from './WorkbenchSidebarResize.vue';
+import { type MobileUtilityPanel } from '../../service/workbench-layout-service.js';
 import type { NodeSummary, Workspace, WorkspaceTarget } from '../../model/workbench.js';
 
 import type { SettingsSection } from '../../model/settings.js';
@@ -69,8 +66,6 @@ const sidebarPanel = ref<InstanceType<typeof WorkbenchSidebarPanel>>();
 const sidebarElement = computed(() => sidebarPanel.value?.element);
 const mobilePanelTarget = ref<HTMLElement>();
 const sidebarId = 'workbench-secondary-sidebar';
-// Persisted sidebar widths include the shell inset outside the measured panel.
-const sidebarInset = 9;
 
 const props = defineProps<{
   readonly webVersion: string;
@@ -103,6 +98,7 @@ const props = defineProps<{
   readonly mobileViewport: boolean;
   readonly mobileUtilityPanel?: MobileUtilityPanel | undefined;
   readonly mobileHistoryOpen?: boolean;
+  readonly mobileFilesOpen?: boolean;
   readonly notificationService: WorkbenchNotificationView;
   readonly performanceDiagnostics: ReturnType<typeof createWebPerformanceDiagnostics>;
   readonly uploads: readonly WorkspaceUploadTask[];
@@ -122,21 +118,18 @@ watch(
   }
 );
 
-const modeItems = computed(() =>
-  props.navigationItems.filter(({ id }) => id === 'nodes' || id === 'conversations')
-);
-const currentMode = computed(() => modeItems.value.find((item) => item.id === props.view));
-const railItems = computed(() =>
-  props.mobileViewport
-    ? props.navigationItems.filter((item) => !modeItems.value.includes(item))
-    : props.navigationItems
-);
-
-type BrandCommand = 'nodes' | 'conversations' | 'reload' | 'performance' | 'help';
+const viewIcons = {
+  nodes: 'workspace',
+  conversations: 'conversation',
+  automations: 'automation',
+  management: 'administration',
+  settings: 'settings'
+} as const satisfies Record<WorkbenchView, string>;
+const currentMode = computed(() => props.navigationItems.find((item) => item.id === props.view));
+type BrandCommand = WorkbenchView | 'reload' | 'performance' | 'help';
 function runBrandCommand(command: BrandCommand): void {
   switch (command) {
-    case 'nodes':
-    case 'conversations':
+    default:
       emit('selectNavigation', command);
       break;
     case 'reload':
@@ -305,157 +298,138 @@ function runBlankMenuCommand(command: string): void {
 </script>
 
 <template>
-  <header ref="brand" class="workbench-brand" data-testid="workbench-brand">
-    <!-- @vue-generic {BrandCommand} -->
-    <MarDropdown
-      v-if="mobileViewport"
-      :persistent="false"
-      placement="bottom-start"
-      popper-class="brand-mode-menu"
-      @command="runBrandCommand"
-    >
-      <button
-        type="button"
-        class="brand-menu-trigger mar-icon-action"
-        :aria-label="$t('navigation.brandMenu')"
+  <div class="workbench-navigation-bar">
+    <header ref="brand" class="workbench-brand" data-testid="workbench-brand">
+      <!-- @vue-generic {BrandCommand} -->
+      <MarDropdown
+        v-if="mobileViewport"
+        :persistent="false"
+        placement="bottom-start"
+        popper-class="brand-mode-menu"
+        @command="runBrandCommand"
       >
-        <img :src="logoIcon" alt="" />
-        <span v-if="currentMode">{{ currentMode.label }}</span>
-        <MarIcon name="chevron-down" aria-hidden="true" />
-      </button>
-      <template #dropdown>
-        <MarDropdownMenu>
-          <MarDropdownItem
-            v-for="item in modeItems"
-            class="brand-mode-item"
-            :key="item.id"
-            :command="item.id"
-            :icon="item.id === 'nodes' ? 'workspace' : 'conversation'"
-            :checked="item.id === view"
-            >{{ item.label }}</MarDropdownItem
-          >
-          <MarDropdownItem
-            divided
-            command="reload"
-            icon="tag"
-            :aria-label="$t('navigation.reloadVersion', { version: mobileVersionLabel })"
-            >{{ mobileVersionLabel }}</MarDropdownItem
-          >
-          <MarDropdownItem command="performance" icon="info">{{
-            $t('navigation.performanceIndicator')
-          }}</MarDropdownItem>
-          <MarDropdownItem v-if="documentationAvailable" command="help" icon="help">{{
-            $t('navigation.help')
-          }}</MarDropdownItem>
-        </MarDropdownMenu>
-      </template>
-    </MarDropdown>
-    <a
-      v-else
-      v-tooltip="$t('common.productVersion', { version })"
-      class="brand-home-link"
-      href="/"
-      :aria-label="$t('navigation.home')"
-    >
-      <img :src="logoIcon" :alt="$t('common.productName')" />
-    </a>
-  </header>
-  <aside class="activity-rail" :aria-label="$t('navigation.main')">
-    <nav :aria-label="$t('navigation.main')">
-      <WorkbenchActivityCenter
-        :service="notificationService"
-        :uploads="uploads"
-        :status-label="uploadStatusLabel"
-        :mobile-mode="mobileViewport"
-        :mobile-open="mobileUtilityPanel === 'activity'"
-        :mobile-presented="displayUtility === 'activity'"
-        :mobile-panel-target="mobilePanelTarget"
-        :preview-suppressed="mobileViewport && (mobileSidebarOpen || mobileHistoryOpen)"
-        @update:mobile-open="setMobileUtilityPanel('activity', $event)"
-        @open-recent-run="emit('openRecentRun', $event)"
-        @open-notification="emit('openNotification', $event)"
-        @retry-upload="emit('retryUpload', $event)"
-        @cancel-upload="emit('cancelUpload', $event)"
-        @remove-upload="emit('removeUpload', $event)"
-      />
-      <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
-      <template v-for="item in railItems" :key="item.id">
-        <div
-          v-if="$slots.notes && item.id === 'management'"
-          v-show="!mobileViewport"
-          :id="desktopNotesId"
-          class="utility"
-        />
         <button
-          v-tooltip="{ content: item.label, placement: mobileViewport ? 'bottom' : 'right' }"
-          :class="[
-            'nav-menu-button',
-            {
-              active: sidebarView === item.id,
-              utility: item.id === 'management' || item.id === 'settings'
-            }
-          ]"
-          :aria-label="item.label"
-          :aria-current="sidebarView === item.id ? 'page' : undefined"
-          :aria-expanded="
-            mobileViewport
-              ? sidebarView === item.id &&
-                (item.id === 'automations'
-                  ? mobileUtilityPanel === 'automations'
-                  : mobileSidebarOpen && mobileUtilityPanel === undefined)
-              : undefined
-          "
-          :aria-controls="mobileViewport && item.id === 'automations' ? sidebarId : undefined"
           type="button"
-          @click="emit('selectNavigation', item.id)"
+          class="brand-menu-trigger mar-icon-action"
+          :aria-label="$t('navigation.brandMenu')"
+        >
+          <img :src="logoIcon" alt="" />
+          <span v-if="currentMode">{{ currentMode.label }}</span>
+          <MarIcon name="chevron-down" aria-hidden="true" />
+        </button>
+        <template #dropdown>
+          <MarDropdownMenu>
+            <MarDropdownItem
+              v-for="item in navigationItems"
+              class="brand-mode-item"
+              :key="item.id"
+              :command="item.id"
+              :icon="viewIcons[item.id]"
+              :checked="item.id === view"
+              >{{ item.label }}</MarDropdownItem
+            >
+            <MarDropdownItem
+              divided
+              command="reload"
+              icon="tag"
+              :aria-label="$t('navigation.reloadVersion', { version: mobileVersionLabel })"
+              >{{ mobileVersionLabel }}</MarDropdownItem
+            >
+            <MarDropdownItem command="performance" icon="info">{{
+              $t('navigation.performanceIndicator')
+            }}</MarDropdownItem>
+            <MarDropdownItem v-if="documentationAvailable" command="help" icon="help">{{
+              $t('navigation.help')
+            }}</MarDropdownItem>
+          </MarDropdownMenu>
+        </template>
+      </MarDropdown>
+      <a
+        v-else
+        v-tooltip="$t('common.productVersion', { version })"
+        class="brand-home-link"
+        href="/"
+        :aria-label="$t('navigation.home')"
+      >
+        <img :src="logoIcon" :alt="$t('common.productName')" />
+      </a>
+    </header>
+    <aside class="activity-rail" :aria-label="$t('navigation.main')">
+      <nav :aria-label="$t('navigation.main')">
+        <WorkbenchActivityCenter
+          :service="notificationService"
+          :uploads="uploads"
+          :status-label="uploadStatusLabel"
+          :mobile-mode="mobileViewport"
+          :mobile-open="mobileUtilityPanel === 'activity'"
+          :mobile-presented="displayUtility === 'activity'"
+          :mobile-panel-target="mobilePanelTarget"
+          :preview-suppressed="
+            mobileViewport && (mobileSidebarOpen || mobileHistoryOpen || mobileFilesOpen)
+          "
+          @update:mobile-open="setMobileUtilityPanel('activity', $event)"
+          @open-recent-run="emit('openRecentRun', $event)"
+          @open-notification="emit('openNotification', $event)"
+          @retry-upload="emit('retryUpload', $event)"
+          @cancel-upload="emit('cancelUpload', $event)"
+          @remove-upload="emit('removeUpload', $event)"
+        />
+        <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
+        <template v-for="item in mobileViewport ? [] : navigationItems" :key="item.id">
+          <div
+            v-if="$slots.notes && item.id === 'management'"
+            :id="desktopNotesId"
+            class="utility"
+          />
+          <button
+            v-tooltip="{ content: item.label, placement: 'right' }"
+            :class="[
+              'nav-menu-button',
+              {
+                active: sidebarView === item.id,
+                utility: item.id === 'management' || item.id === 'settings'
+              }
+            ]"
+            :aria-label="item.label"
+            :aria-current="sidebarView === item.id ? 'page' : undefined"
+            type="button"
+            @click="emit('selectNavigation', item.id)"
+          >
+            <span class="nav-item-content">
+              <MarIcon :name="viewIcons[item.id]" aria-hidden="true" />
+            </span>
+          </button>
+        </template>
+        <MarLink
+          v-tooltip="$t('navigation.help')"
+          v-if="!mobileViewport && documentationAvailable"
+          class="documentation-link mar-icon-action mar-workbench-action"
+          :href="docsPath"
+          underline="never"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="$t('navigation.help')"
         >
           <span class="nav-item-content">
-            <MarIcon name="workspace" aria-hidden="true" v-if="item.id === 'nodes'" />
-            <MarIcon name="automation" aria-hidden="true" v-else-if="item.id === 'automations'" />
-            <MarIcon
-              name="conversation"
-              aria-hidden="true"
-              v-else-if="item.id === 'conversations'"
-            />
-            <MarIcon name="settings" aria-hidden="true" v-else-if="item.id === 'settings'" />
-            <MarIcon name="administration" aria-hidden="true" v-else />
+            <MarIcon class="documentation-icon" aria-hidden="true" name="help" />
           </span>
-        </button>
-        <span
-          v-if="mobileViewport && item.id === 'automations'"
-          class="activity-rail-divider"
-          aria-hidden="true"
+        </MarLink>
+      </nav>
+      <div v-if="$slots.notes" v-show="mobileViewport" class="activity-rail-notes">
+        <!-- Keep one Notes instance across the breakpoint so moving the entry cannot discard drafts. -->
+        <Teleport defer :to="`#${desktopNotesId}`" :disabled="mobileViewport"
+          ><slot name="notes"
+        /></Teleport>
+      </div>
+      <div v-show="!mobileViewport" class="activity-rail-footer">
+        <WebPerformanceIndicator
+          v-model:mobile-open="mobilePerformanceOpen"
+          :mobile="mobileViewport"
+          :diagnostics="performanceDiagnostics"
         />
-      </template>
-      <MarLink
-        v-tooltip="$t('navigation.help')"
-        v-if="!mobileViewport && documentationAvailable"
-        class="documentation-link mar-icon-action mar-workbench-action"
-        :href="docsPath"
-        underline="never"
-        target="_blank"
-        rel="noopener noreferrer"
-        :aria-label="$t('navigation.help')"
-      >
-        <span class="nav-item-content">
-          <MarIcon class="documentation-icon" aria-hidden="true" name="help" />
-        </span>
-      </MarLink>
-    </nav>
-    <div v-if="$slots.notes" v-show="mobileViewport" class="activity-rail-notes">
-      <!-- Keep one Notes instance across the breakpoint so moving the entry cannot discard drafts. -->
-      <Teleport defer :to="`#${desktopNotesId}`" :disabled="mobileViewport"
-        ><slot name="notes"
-      /></Teleport>
-    </div>
-    <div v-show="!mobileViewport" class="activity-rail-footer">
-      <WebPerformanceIndicator
-        v-model:mobile-open="mobilePerformanceOpen"
-        :mobile="mobileViewport"
-        :diagnostics="performanceDiagnostics"
-      />
-    </div>
-  </aside>
+      </div>
+    </aside>
+  </div>
   <Transition name="mobile-menu-scrim">
     <button
       v-if="mobileViewport && mobileMenuOpen"
@@ -607,21 +581,19 @@ function runBlankMenuCommand(command: string): void {
       </template>
     </WorkbenchSidebarPanel>
   </Transition>
-  <MarPanelResizeHandle
+  <WorkbenchSidebarResize
     v-if="!mobileViewport && !sidebarCollapsed && sidebarVisible"
-    class="workbench-sidebar-resize"
     :target="sidebarElement"
-    :label="$t('generated.panelResize.sidebar')"
-    :aria-controls="sidebarId"
-    :min="WORKBENCH_PANEL_LIMITS.sidebar.min - sidebarInset"
-    :max="WORKBENCH_PANEL_LIMITS.sidebar.max - sidebarInset"
-    :direction="1"
+    :sidebar-id="sidebarId"
     :gesture-key="sidebarView"
-    @resize="emit('resizeSidebar', $event + sidebarInset)"
+    @resize="emit('resizeSidebar', $event)"
   />
 </template>
 
 <style scoped>
+.workbench-navigation-bar {
+  display: contents;
+}
 .activity-rail {
   --mar-activity-rail-gap: 0.25rem;
   --mar-activity-rail-icon-size: 1.25rem;
@@ -812,10 +784,6 @@ function runBlankMenuCommand(command: string): void {
     font-size: 16px;
   }
 
-  .console-shell:has(.workbench-sidebar-resize.dragging) .workspace-tree {
-    transition: none;
-  }
-
   .activity-rail nav > .utility {
     margin-top: auto;
   }
@@ -851,14 +819,6 @@ function runBlankMenuCommand(command: string): void {
     top: calc(9px + (var(--mar-workbench-header-height) - var(--mar-workbench-control-size)) / 2);
     right: 16px;
   }
-}
-
-.workbench-sidebar-resize {
-  position: fixed;
-  z-index: 6;
-  top: 9px;
-  bottom: 9px;
-  left: calc(var(--mar-workbench-sidebar-total-width) - 4px);
 }
 
 .workspace-tree.collapsed {
@@ -909,24 +869,27 @@ function runBlankMenuCommand(command: string): void {
 }
 
 @media (max-width: 767px) {
-  .workbench-brand,
-  .activity-rail {
+  .workbench-navigation-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    flex: none;
+    height: var(--mar-sidebar-header-height);
+    padding: var(--mar-shell-top, 0px) 8px 0;
+    background: var(--mar-bg-chrome);
+    border-bottom: 1px solid var(--mar-border-default);
     --mobile-nav-button-size: 36px;
-    --mobile-brand-width: 96px;
-  }
-
-  .workbench-brand {
-    --brand-mode-font-size: 1rem;
   }
 
   :global(.mar-ui-dropdown__popup.brand-mode-menu) {
-    --mar-ui-font-size-control: var(--brand-mode-font-size);
-    padding: 6px;
+    --mar-ui-font-size-control: 1rem;
+    padding: 6px 10px;
     border-radius: 12px;
   }
 
   .brand-mode-item {
-    min-width: 172px;
+    min-width: 184px;
     border-radius: var(--mar-radius-selection);
   }
 
@@ -942,21 +905,23 @@ function runBlankMenuCommand(command: string): void {
 
   .brand-menu-trigger {
     display: flex;
-    width: var(--mobile-brand-width);
+    width: auto;
+    min-width: 104px;
+    max-width: 100%;
     height: var(--mobile-nav-button-size);
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 5px;
     box-sizing: border-box;
     border-radius: 8px;
     background-color: light-dark(
       var(--mar-fill-selection),
       color-mix(in srgb, var(--mar-bg-chrome) 48%, var(--mar-fill-selection))
     );
-    padding: 0;
+    padding: 0 10px;
     color: var(--mar-text-primary);
     font: inherit;
-    font-size: var(--brand-mode-font-size);
+    font-size: 0.9375rem;
     line-height: 1.2;
     font-weight: 500;
   }
@@ -977,88 +942,33 @@ function runBlankMenuCommand(command: string): void {
     stroke-width: 2.25;
   }
 
+  .brand-menu-trigger span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .workbench-brand {
     position: static;
-    width: 100%;
-    height: var(--mar-sidebar-header-height);
-    flex: 0 0 var(--mar-sidebar-header-height);
-    border-top: 0;
-    border-bottom: 1px solid var(--mar-border-default);
-    border-right: 0;
-    box-sizing: border-box;
-    padding: var(--mar-shell-top, 0px) 8px 0;
+    min-width: 0;
+    height: auto;
   }
-}
-
-@media (max-width: 767px) {
   .activity-rail {
-    position: absolute;
-    z-index: 12;
-    top: var(--mar-shell-top, 0px);
-    right: 8px;
-    bottom: auto;
-    left: calc(8px + var(--mobile-brand-width) + 8px);
+    position: static;
+    flex: 1 0 auto;
     width: auto;
-    height: var(--mar-mobile-header-height);
+    height: 100%;
     flex-direction: row;
     border: 0;
     background: transparent;
   }
-}
-
-@media (max-width: 767px) {
   .activity-rail nav {
-    display: flex;
+    flex: none;
+    width: auto;
     flex-direction: row;
-    box-sizing: border-box;
     align-items: center;
-    min-width: 0;
-    width: 100%;
-    max-width: 100%;
-    height: 100%;
-    flex: 1 1 auto;
-    padding: 4px 0 5px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: none;
-    touch-action: pan-x pinch-zoom;
+    padding: 0;
+    overflow: visible;
   }
-
-  .activity-rail nav > .activity-rail-divider {
-    block-size: 18px;
-    border-inline-start-width: 1px;
-  }
-}
-
-@media (max-width: 767px) {
-  .activity-rail nav .nav-menu-button {
-    appearance: none;
-    box-sizing: border-box;
-    display: grid;
-    flex: 0 0 auto;
-    min-height: 0;
-    min-width: 0;
-    width: var(--mobile-nav-button-size);
-    height: var(--mobile-nav-button-size);
-    place-items: center;
-    border: 0;
-    border-radius: var(--mar-radius-selection);
-    border-left: 0;
-    margin: 0 1px;
-    padding: 2px 6px;
-    font: inherit;
-    line-height: normal;
-    text-decoration: none;
-  }
-
-  .activity-rail nav .nav-menu-button .nav-item-content {
-    min-height: 22px;
-    grid-template-rows: 22px;
-    align-content: center;
-    gap: 2px;
-  }
-
   .activity-rail-notes {
     width: var(--mobile-nav-button-size);
   }
@@ -1069,25 +979,6 @@ function runBlankMenuCommand(command: string): void {
     min-height: 0;
     margin: 0;
     padding: 2px 6px;
-  }
-
-  .activity-rail nav .nav-menu-button .mar-icon {
-    display: grid;
-    width: 22px;
-    height: 22px;
-    place-items: center;
-    font-size: 22px;
-    line-height: 22px;
-  }
-
-  .activity-rail nav .nav-menu-button .rail-label {
-    display: none;
-  }
-
-  .rail-label {
-    width: auto;
-    overflow-wrap: normal;
-    white-space: nowrap;
   }
 }
 

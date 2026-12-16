@@ -3015,6 +3015,92 @@ describe('MAR Agent Node Runner', () => {
       await rm(home, { recursive: true, force: true });
     }
   });
+
+  it('projects the pruned marker only on the final page at the history top', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-agent-runner-pruned-history-home-'));
+    try {
+      const store = await JsonlSessionStore.open(home);
+      const native = await store.createSession({
+        title: 'Pruned history',
+        workspace: '/workspace'
+      });
+      await store.append(native.id, {
+        type: 'turn.user',
+        turnId: 'old',
+        executionId: 'old',
+        payload: { prompt: 'old'.repeat(5_000) }
+      });
+      await store.append(native.id, {
+        type: 'turn.user',
+        turnId: 'middle',
+        executionId: 'middle',
+        payload: { prompt: 'middle'.repeat(600) }
+      });
+      await store.compact(native.id, { summary: 'checkpoint one' });
+      await store.append(native.id, {
+        type: 'turn.user',
+        turnId: 'new',
+        executionId: 'new',
+        payload: { prompt: 'new'.repeat(1_000) }
+      });
+      await store.compact(native.id, { summary: 'checkpoint two' });
+      await store.append(native.id, {
+        type: 'turn.user',
+        turnId: 'newest',
+        executionId: 'newest',
+        payload: { prompt: 'newest'.repeat(600) }
+      });
+      const catalog = await openAgentSessionCatalog({ sessionStore: store });
+      try {
+        expect(
+          await catalog.pruneSessionHistory(native.id, { maxBytes: 12_000, retainBytes: 5_000 })
+        ).toMatchObject({ pruned: true });
+        await store.append(native.id, {
+          type: 'turn.user',
+          turnId: 'later-one',
+          executionId: 'later-one',
+          payload: { prompt: 'later'.repeat(300) }
+        });
+        await store.append(native.id, {
+          type: 'turn.user',
+          turnId: 'later-two',
+          executionId: 'later-two',
+          payload: { prompt: 'latest'.repeat(300) }
+        });
+      } finally {
+        await catalog.close();
+      }
+      await store.close();
+      const session = {
+        id: native.id,
+        nodeId: 'node',
+        workspaceId: 'workspace',
+        runner: 'mar-agent' as const,
+        externalSessionId: native.id,
+        nativeControl: 'EXTERNAL' as const,
+        cwd: '/workspace',
+        modelId: null,
+        effort: null,
+        access: null,
+        customTitle: null,
+        runnerTitle: 'Pruned history',
+        pinnedAt: null,
+        titleSource: 'RUNNER' as const,
+        lastActivityAt: 0,
+        createdAt: 0
+      };
+      const runner = new MarAgentRunner(home);
+      await expect(runner.readOfficialConversation(session, { limit: 10 })).resolves.toMatchObject({
+        nextCursor: null,
+        pruned: true
+      });
+      const page = await runner.readOfficialConversation(session, { limit: 1 });
+      expect(page?.nextCursor).not.toBeNull();
+      expect(page).not.toHaveProperty('pruned');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });
 
 function operation(

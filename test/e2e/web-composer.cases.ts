@@ -1301,6 +1301,22 @@ test('Composer Slash Commands support keyboard selection and structured submissi
 test('Confirmed MAR Agent /clear empties the session and recreates observation', async ({
   page
 }) => {
+  await verifyHistoryCommand(page, 'clear');
+});
+
+test('Confirmed MAR Agent /prune retains recent history and recreates observation', async ({
+  page
+}) => {
+  await verifyHistoryCommand(page, 'prune');
+});
+
+async function verifyHistoryCommand(
+  page: import('@playwright/test').Page,
+  command: 'clear' | 'prune'
+) {
+  const prune = command === 'prune';
+  const title = prune ? '裁剪对话历史' : '清空会话';
+  const action = prune ? '裁剪历史' : '清空会话';
   const writes: {
     readonly url: string;
     readonly csrf: string | undefined;
@@ -1341,42 +1357,44 @@ test('Confirmed MAR Agent /clear empties the session and recreates observation',
           percentage: 60.4
         },
     conversation: {
+      ...(prune && cleared ? { pruned: true } : {}),
       unit: 'SEGMENT',
       source: 'official',
       readAt: 1,
       latestVisibleAt: 1,
       nextCursor: null,
       snapshotSequence: cleared ? 2 : 1,
-      segments: cleared
-        ? []
-        : [
-            {
-              id: 'turn-old:segment:0',
-              sessionId: session.id,
-              turnId: 'turn-old',
-              runId: 'stale-run',
-              index: 0,
-              status: 'SUCCEEDED',
-              startedAt: 1,
-              completedAt: 2,
-              items: [
-                {
-                  id: 'old-user',
-                  sessionId: session.id,
-                  turnId: 'turn-old',
-                  runId: 'stale-run',
-                  parentItemId: null,
-                  sourceSequence: 1,
-                  revision: 1,
-                  kind: 'user_message',
-                  status: 'COMPLETED',
-                  startedAt: 1,
-                  completedAt: 1,
-                  payload: { text: '会被清空的历史' }
-                }
-              ]
-            }
-          ]
+      segments:
+        cleared && !prune
+          ? []
+          : [
+              {
+                id: 'turn-old:segment:0',
+                sessionId: session.id,
+                turnId: 'turn-old',
+                runId: 'stale-run',
+                index: 0,
+                status: 'SUCCEEDED',
+                startedAt: 1,
+                completedAt: 2,
+                items: [
+                  {
+                    id: 'old-user',
+                    sessionId: session.id,
+                    turnId: 'turn-old',
+                    runId: 'stale-run',
+                    parentItemId: null,
+                    sourceSequence: 1,
+                    revision: 1,
+                    kind: 'user_message',
+                    status: 'COMPLETED',
+                    startedAt: 1,
+                    completedAt: 1,
+                    payload: { text: '会被清空的历史' }
+                  }
+                ]
+              }
+            ]
     }
   });
   let cleared = false;
@@ -1398,11 +1416,13 @@ test('Confirmed MAR Agent /clear empties the session and recreates observation',
           capabilities: ['history.read', 'turn.start'],
           commands: [
             {
-              id: 'clear',
+              id: command,
               runner: 'mar-agent',
-              label: '/clear',
-              description: 'Permanently clear this session history while keeping the session.',
-              inputHint: '/clear',
+              label: `/${command}`,
+              description: prune
+                ? 'Prune older history.'
+                : 'Permanently clear this session history while keeping the session.',
+              inputHint: `/${command}`,
               source: 'MAR_RUNTIME',
               interaction: 'DESTRUCTIVE_ACTION',
               available: true,
@@ -1415,7 +1435,19 @@ test('Confirmed MAR Agent /clear empties the session and recreates observation',
   );
   await page.route('**/api/agent-sessions/session-1/commands', (route) => {
     cleared = true;
-    return write(route, writes, { session });
+    return write(route, writes, {
+      session,
+      ...(prune
+        ? {
+            prune: {
+              pruned: true,
+              previousBytes: 23000000,
+              retainedBytes: 10000000,
+              removedResourceCount: 2
+            }
+          }
+        : {})
+    });
   });
   await page.route('**/api/agent-sessions/session-1/config', (route) =>
     write(route, writes, { session })
@@ -1443,35 +1475,38 @@ test('Confirmed MAR Agent /clear empties the session and recreates observation',
   const composer = page.getByRole('textbox', { name: '输入消息' });
   await expect(page.getByText('会被清空的历史', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /上下文窗口：156k \/ 258k tokens/ })).toBeVisible();
-  await composer.fill('/clear');
-  await page.getByRole('option', { name: /\/clear/ }).click();
-  const confirmation = page.getByRole('dialog', { name: '清空会话' });
-  await expect(confirmation).toContainText('永久清空当前会话');
+  await composer.fill(`/${command}`);
+  await page.getByRole('option', { name: `/${command}` }).click();
+  const confirmation = page.getByRole('dialog', { name: title });
+  await expect(confirmation).toContainText(prune ? '永久移除' : '永久清空当前会话');
   await confirmation.getByRole('button', { name: '取消', exact: true }).click();
   expect(writes.filter((entry) => entry.url.includes('/commands'))).toHaveLength(0);
   await expect(page.getByText('会被清空的历史', { exact: true })).toBeVisible();
 
-  await composer.fill('/clear');
-  await page.getByRole('option', { name: /\/clear/ }).click();
+  await composer.fill(`/${command}`);
+  await page.getByRole('option', { name: `/${command}` }).click();
   const commandResponse = page.waitForResponse((response) => response.url().includes('/commands'));
   await page
-    .getByRole('dialog', { name: '清空会话' })
-    .getByRole('button', { name: '清空会话', exact: true })
+    .getByRole('dialog', { name: title })
+    .getByRole('button', { name: action, exact: true })
     .click();
   await commandResponse;
-  await expect(page.getByText('会被清空的历史', { exact: true })).toHaveCount(0);
+  if (prune) {
+    await expect(page.getByText('较早的对话历史已裁剪，以减少存储占用。')).toBeVisible();
+    await expect(page.getByText('会被清空的历史', { exact: true })).toBeVisible();
+  } else await expect(page.getByText('会被清空的历史', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /上下文窗口：156k \/ 258k tokens/ })).toHaveCount(
     0
   );
   expect(JSON.parse(writes.find((entry) => entry.url.includes('/commands'))!.body)).toEqual({
     nodeId: 'node-1',
     workspaceId: 'workspace-1',
-    commandId: 'clear',
-    input: '/clear'
+    commandId: command,
+    input: `/${command}`
   });
   expect(watchDeletes).toBe(1);
   expect(watchReads).toBe(2);
-});
+}
 
 test('Selecting a Slash skill adds a tag and submits hidden XML input', async ({ page }) => {
   const writes: {

@@ -1,6 +1,7 @@
 import { MemoryError } from './memory-error.js';
 import { randomUUID } from 'node:crypto';
 import {
+  safePublicError,
   memoryPageSchema,
   memoryRecallSchema,
   memorySettlementSchema,
@@ -25,13 +26,24 @@ export class MemoryRuntime {
   private running: Promise<void> | undefined;
   constructor(
     private readonly memory: MemoryService,
-    private readonly history: MemoryHistory
+    private readonly history: MemoryHistory,
+    private readonly onFailure?: (failure: {
+      stage: 'poll' | 'learn';
+      code: string;
+      nodeId?: string;
+    }) => void
   ) {}
   start() {
     this.timer = setInterval(() => {
       if (!this.running)
         this.running = this.drain()
-          .catch(() => undefined)
+          .catch((error) => {
+            if (!this.memory.signal.aborted)
+              this.onFailure?.({
+                stage: 'poll',
+                code: safePublicError(error, 'MEMORY_POLL_FAILED').code
+              });
+          })
           .finally(() => {
             this.running = undefined;
           });
@@ -49,11 +61,11 @@ export class MemoryRuntime {
     if (!(await this.memory.configuration()).enabled || signal.aborted) return undefined;
     const { summary, personalEnabled } = await this.memory.store.read(userId);
     if (!personalEnabled || signal.aborted) return undefined;
-    const progressId = await this.memory.store.prepareSource(userId, s);
-    if (!progressId || signal.aborted) return undefined;
+    const source = await this.memory.store.prepareSource(userId, s);
+    if (!source || signal.aborted) return undefined;
     const recallId = randomUUID();
     this.scopes.set(recallId, { ...s, userId, signal, expires: Date.now() + 86400000 });
-    return { summary, recallId, progressId };
+    return { summary, recallId, ...source };
   }
   /** Called before the durable change acknowledgement, independently of directory projection. */
   async report(node: string, change: MemoryReady) {
@@ -164,7 +176,13 @@ export class MemoryRuntime {
       signal.throwIfAborted();
       try {
         await this.learn(s, cfg.modelId, signal, cfg.reasoningEffort);
-      } catch {
+      } catch (error) {
+        if (signal.aborted) return;
+        this.onFailure?.({
+          stage: 'learn',
+          code: safePublicError(error, 'MEMORY_LEARN_FAILED').code,
+          nodeId: s.nodeId
+        });
         await this.memory.store.deferSource(s);
       }
     }

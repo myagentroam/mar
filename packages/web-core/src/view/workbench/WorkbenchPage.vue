@@ -168,6 +168,7 @@ function closeStandaloneFileWindow(): void {
         :workspace-startup-status="page.selection.workspaceStartupStatus"
         :mobile-viewport="page.layout.mobileViewport"
         :mobile-utility-panel="page.layout.mobileUtilityPanel"
+        :mobile-files-open="page.conversation.conversationMobileFilesOpen"
         :mobile-history-open="page.conversation.conversationMobileHistoryOpen"
         :expanded-node-ids="page.tree.expandedNodeIds"
         :workspace-tree-reveal-target="page.tree.workspaceTreeRevealTarget"

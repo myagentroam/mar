@@ -1,5 +1,5 @@
 import { conversationDirectoryMessageSchema } from '@myagentroam/protocol';
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   registerMemoryRoutes,
   MemoryRuntime,
@@ -572,22 +572,31 @@ export async function composeServerApplication(
       now,
       removeMemorySource
     );
-    const memoryRuntime = new MemoryRuntime(memory, {
-      read: async (source, data) => {
-        const actor = { userId: source.userId, sessionHash: randomUUID() };
-        const templateId = await authorizeConversationRelayTarget(
-          { templates: conversationTemplates, nodeControl },
-          actor,
-          source
-        );
-        return nodeControl.requestConversationNode(
-          source.nodeId,
-          'conversation.runtime.memory',
-          { ...data, __sourceTemplateId: templateId },
-          actor
-        );
-      }
-    });
+    const memoryRuntime = new MemoryRuntime(
+      memory,
+      {
+        read: async (source, data) => {
+          // Background reads have no browser session. Use a fresh 32-byte relay identity
+          // for both the ownership probe and the authorized history read.
+          const actor = {
+            userId: source.userId,
+            sessionHash: randomBytes(32).toString('base64url')
+          };
+          const templateId = await authorizeConversationRelayTarget(
+            { templates: conversationTemplates, nodeControl },
+            actor,
+            source
+          );
+          return nodeControl.requestConversationNode(
+            source.nodeId,
+            'conversation.runtime.memory',
+            { ...data, __sourceTemplateId: templateId },
+            actor
+          );
+        }
+      },
+      (failure) => app.log.warn(failure, 'Conversation memory processing failed')
+    );
     app.addHook('preClose', async () => memoryRuntime.close());
     const smtp = new MailSmtpService(database, runtimeCredentialHmacKey);
     const mailTemplates = new MailTemplateService(database);

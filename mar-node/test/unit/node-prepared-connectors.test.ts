@@ -13,6 +13,21 @@ const connector = {
 };
 
 describe('prepared connector projection', () => {
+  it('forwards only an authenticated consumed memory revision on hosted messages', () => {
+    const operation = 'conversation.runtime.message';
+    const raw = { __consumedMemoryVersion: 999 };
+    expect(projectPreparedExecution(operation, raw, {}, undefined)).toEqual({});
+    const prepared = preparedExecutionSchema.parse({
+      dispatchHints: { consumedMemoryVersion: 0, other: 'future' }
+    });
+    expect(prepared.dispatchHints).toEqual({ consumedMemoryVersion: 0 });
+    expect(
+      preparedExecutionSchema.safeParse({ dispatchHints: { consumedMemoryVersion: -1 } }).success
+    ).toBe(false);
+    expect(projectPreparedExecution(operation, raw, prepared, undefined)).toEqual({
+      __consumedMemoryVersion: 0
+    });
+  });
   it('projects only authenticated process resources to hosted messages', () => {
     const body = {
       secretEnvironment: { BAD: 'caller' },

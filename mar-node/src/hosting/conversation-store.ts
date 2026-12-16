@@ -416,6 +416,16 @@ export class ConversationStore {
     });
   }
 
+  /** A lagging outbox or an unconsumed batch prevents automatic history retirement. */
+  memoryVersion(conversationId: string) {
+    const row = this.options.database.raw
+      .prepare(
+        'SELECT memory_version FROM conversation_directory_state WHERE conversation_id=? AND deleted=0'
+      )
+      .get(conversationId) as SqlRow | undefined;
+    return row ? numberColumn(row.memory_version) : undefined;
+  }
+
   /** Use the existing ordered outbox for settlement metadata, never prompts or summaries. */
   reportMemory(conversation: ConversationManifest, memory: MemoryReady['memory']) {
     const db = this.options.database.raw;

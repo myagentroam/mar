@@ -116,7 +116,41 @@ export async function startResponsesServer(
             `cp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `cmp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `printf 'HOSTED_GENERATED_IMAGE_COPY=ok\\n'`;
-      const toolCall = requestsGeneratedImageCopy
+      const memoryTool = serialized.includes('"name":"submit_cues"')
+        ? 'submit_cues'
+        : serialized.includes('"name":"submit_patch"')
+          ? 'submit_patch'
+          : undefined;
+      const memoryCall = memoryTool
+        ? {
+            type: 'response.output_item.done',
+            item: {
+              id: 'function-' + requests.length,
+              type: 'function_call',
+              call_id: 'memory-' + requests.length,
+              name: memoryTool,
+              arguments: JSON.stringify(
+                memoryTool === 'submit_cues'
+                  ? {
+                      cues: [
+                        {
+                          content: 'Fixture preference',
+                          keywords: ['fixture'],
+                          messages: [1],
+                          updateSummary: true
+                        }
+                      ],
+                      retire: []
+                    }
+                  : {
+                      patch:
+                        '*** Begin Patch\n*** Add File: memory.md\n+Hosted memory fixture\n*** End Patch'
+                    }
+              )
+            }
+          }
+        : undefined;
+      const commandCall = requestsGeneratedImageCopy
         ? {
             type: 'response.output_item.done',
             item: {
@@ -164,6 +198,7 @@ export async function startResponsesServer(
                 }
               }
             : undefined;
+      const toolCall = memoryCall ?? commandCall;
       const text = serialized.includes('验证切换模板')
         ? 'Switched template reply'
         : serialized.includes('删除后保留轮')

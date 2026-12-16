@@ -1,9 +1,12 @@
 import type { Ref } from 'vue';
 import type { AgentRun, GoalExitSummary, Session, WorkspaceTarget } from '../model/workbench.js';
+import type { SessionHistoryPruneResult } from '@myagentroam/protocol';
+import { sessionHistoryPruneResultSchema } from '@myagentroam/protocol';
 
 export interface RunnerCommandResult {
   readonly session?: Session;
   readonly run?: AgentRun;
+  readonly prune?: SessionHistoryPruneResult;
   readonly goalAccessChanged?: boolean;
   readonly goalAlreadyActive?: boolean;
   readonly goalExit?: GoalExitSummary;
@@ -64,6 +67,12 @@ export function createWorkbenchRunnerCommandService(options: {
         })
       }
     );
+    if (
+      commandId === 'prune' &&
+      (result.session === undefined ||
+        !sessionHistoryPruneResultSchema.safeParse(result.prune).success)
+    )
+      throw new Error('SESSION_HISTORY_PRUNE_RESULT_INVALID');
     let selectedIdentity = session.id;
     const stillSelected = () =>
       nodeId !== undefined &&
@@ -83,7 +92,9 @@ export function createWorkbenchRunnerCommandService(options: {
         if (stillSelected()) options.configure(result.session);
       }
     }
-    if (destructive && nodeId !== undefined && stillSelected()) {
+    const refreshHistoryAfterDestructiveCommand =
+      destructive && (commandId !== 'prune' || result.prune?.pruned === true);
+    if (refreshHistoryAfterDestructiveCommand && nodeId !== undefined && stillSelected()) {
       const reset = options.resetHistory(nodeId, session);
       const afterReset = options.currentSelectionRevision();
       // The synchronous reset may reopen this Session once. Any additional revision means the
@@ -91,7 +102,7 @@ export function createWorkbenchRunnerCommandService(options: {
       if (afterReset === selectionRevision || afterReset === selectionRevision + 1)
         selectionRevision = afterReset;
       await reset;
-    } else if (destructive) {
+    } else if (refreshHistoryAfterDestructiveCommand) {
       // The source Watch may already be gone. Invalidate its snapshot without reloading another Pane.
       cache?.clearReadingHistory(session.id);
     }

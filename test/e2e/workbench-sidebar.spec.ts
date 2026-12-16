@@ -26,12 +26,23 @@ for (const theme of ['dark', 'daylight']) {
       await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=${theme}`);
 
       const rail = page.locator('.activity-rail');
-      if (width < 768) await rail.getByRole('button', { name: 'Settings', exact: true }).click();
-      const work = rail.getByRole('button', {
-        name: width < 768 ? 'Settings' : 'Work',
-        exact: true
-      });
-      const chat = rail.getByRole('button', { name: width < 768 ? 'Admin' : 'Chat', exact: true });
+      if (width < 768) {
+        await selectMobileMode(page, 'Settings');
+        await page.locator('.brand-menu-trigger').click();
+        const current = page.getByRole('menuitemradio', { name: 'Settings' });
+        await expect(current).toBeChecked();
+        const selected = await current.evaluate((el) => getComputedStyle(el).backgroundColor);
+        expect(selected).not.toBe('rgba(0, 0, 0, 0)');
+        await current.hover();
+        await expect(current).toHaveCSS('background-color', selected);
+        await page.getByRole('menuitemradio', { name: 'Admin' }).hover();
+        await expect(current).toHaveCSS('background-color', selected);
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.brand-menu-trigger')).toBeFocused();
+        return;
+      }
+      const work = rail.getByRole('button', { name: 'Work', exact: true });
+      const chat = rail.getByRole('button', { name: 'Chat', exact: true });
       const colors = (button: Locator) =>
         button.evaluate((element) => {
           const { backgroundColor, color } = getComputedStyle(element);
@@ -254,7 +265,10 @@ for (const layout of ['desktop', 'mobile']) {
 
     const rail = page.locator('.activity-rail');
     const work = rail.getByRole('button', { name: 'Work', exact: true });
-    const settings = rail.getByRole('button', { name: 'Settings', exact: true });
+    const settings = () =>
+      mobile
+        ? selectMobileMode(page, 'Settings')
+        : rail.getByRole('button', { name: 'Settings', exact: true }).click();
     const sidebar = page.locator('.workspace-tree');
     const scrollTop = () => sidebar.evaluate((element) => element.scrollTop);
     const scrollToBottom = () =>
@@ -272,7 +286,7 @@ for (const layout of ['desktop', 'mobile']) {
     const workOffset = await scrollToBottom();
     expect(workOffset).toBeGreaterThan(0);
 
-    await settings.click();
+    await settings();
     const settingsMenu = sidebar.getByRole('navigation', { name: 'Settings menu' });
     await expect(settingsMenu).toBeVisible();
     await expect.poll(scrollTop).toBe(0);
@@ -289,13 +303,13 @@ for (const layout of ['desktop', 'mobile']) {
       await plainTab.click();
       await expect(plainWorkspace).toBeInViewport();
     }
-    await settings.click();
+    await settings();
     await expect.poll(scrollTop).toBe(settingsOffset);
 
-    if (mobile) await settings.click();
+    if (mobile) await settings();
     else await rail.getByRole('button', { name: 'Chat', exact: true }).click();
     await expect(sidebar).toBeHidden();
-    await settings.click();
+    await settings();
     await expect(sidebar).toBeVisible();
     await expect.poll(scrollTop).toBe(settingsOffset);
 
@@ -481,60 +495,120 @@ for (const theme of ['daylight', 'dark']) {
       projectId: null,
       directoryVersion: 1
     }));
-    await page.route('**/api/**', (route) => {
+    const project = { id: 'project-1', name: 'MyAgentRoam', pinnedAt: null, createdAt: 1 };
+    const projectChat = { ...chats[1]!, id: 'chat-project', title: 'MAR', projectId: project.id };
+    const deleted: string[] = [];
+    const deepPath = 'mar-main/.git/hooks/a/b/c/d/e/f/g';
+    const filePaths = [
+      'assets/reports/summary.txt',
+      'assets/notes.txt',
+      'assets-old/keep.txt',
+      'mar-main/.git/hooks/applypatch-msg.sample',
+      'mar-main/.git/hooks/pre-commit.sample',
+      deepPath + '/prepare-commit-msg.sample',
+      'README.md'
+    ];
+    let watchId: string;
+
+    const projection = filePaths.map((relativePath, index) => ({
+      id: 'file-' + (index + 1),
+      conversationId: chats[0]!.id,
+      category: 'OUTPUT',
+      relativePath,
+      displayName: relativePath.split('/').at(-1),
+      mimeType: 'text/plain',
+      size: 10,
+      source: 'AGENT',
+      createdAt: timestamp,
+      updatedAt: timestamp
+    }));
+    let beforeDeleteResponse: (() => Promise<unknown>) | undefined;
+    const initialSnapshot = {
+      nodeAppVersion: '0.13.47',
+      conversation: {
+        ...chats[0],
+        activity: { status: 'IDLE', version: 0, updatedAt: timestamp }
+      },
+      template,
+      turns: [],
+      historyNextCursor: null,
+      files: projection,
+      models: [],
+      run: null,
+      error: null,
+      snapshotSequence: 1
+    };
+    let failSecond = false;
+    let refreshes = 0;
+    await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (
+        route.request().method() === 'DELETE' &&
+        path.startsWith('/api/nodes/node-1/conversations/chat-0/files/')
+      ) {
+        const id = path.split('/').at(-1)!;
+        deleted.push(id);
+        await beforeDeleteResponse?.();
+        if (failSecond && id === 'file-2')
+          return route.fulfill({ status: 409, json: { code: 'CONVERSATION_FILE_CONFLICT' } });
+        return route.fulfill({
+          json: {
+            deletedFileId: id,
+            files: projection.filter((file) => !deleted.includes(file.id))
+          }
+        });
+      }
       if (path === '/api/conversations')
-        return route.fulfill({ json: makeConversationDirectoryPage(chats) });
+        return route.fulfill({
+          json: makeConversationDirectoryPage(
+            new URL(route.request().url()).searchParams.get('scope') === 'project'
+              ? [projectChat]
+              : chats
+          )
+        });
+      if (path === '/api/nodes/node-1/conversations/chat-0/files') {
+        refreshes++;
+        return route.fulfill({
+          json: {
+            files: [
+              ...projection,
+              {
+                ...projection[0],
+                id: 'refreshed',
+                relativePath: 'assets-old/refreshed.txt',
+                displayName: 'refreshed.txt'
+              }
+            ]
+          }
+        });
+      }
+      if (path === '/api/conversations/node-1/chat-0')
+        return route.fulfill({ json: { conversation: chats[0], project: null } });
       if (path === '/api/conversation-projects')
-        return route.fulfill({ json: { items: [], nextCursor: null } });
+        return route.fulfill({ json: { items: [project], nextCursor: null } });
       if (path === '/api/conversation-templates')
         return route.fulfill({ json: { templates: [template] } });
       if (path.endsWith('/model-options'))
         return route.fulfill({ json: { models: [], defaultModelId: null } });
       if (path === '/api/hosted-template-fixture/current')
-        return route.fulfill({
-          json: {
-            nodeAppVersion: '0.13.47',
-            conversation: {
-              ...chats[0],
-              activity: { status: 'IDLE', version: 0, updatedAt: timestamp }
-            },
-            template,
-            turns: [],
-            historyNextCursor: null,
-            files: [
-              {
-                id: 'file-1',
-                conversationId: chats[0]!.id,
-                category: 'OUTPUT',
-                relativePath: 'assets/reports/summary.txt',
-                displayName: 'summary.txt',
-                mimeType: 'text/plain',
-                size: 10,
-                source: 'AGENT',
-                createdAt: timestamp,
-                updatedAt: timestamp
-              }
-            ],
-            models: [],
-            run: null,
-            error: null,
-            snapshotSequence: 1
-          }
-        });
-      if (path.endsWith('/watch') && route.request().method() === 'POST')
+        return route.fulfill({ json: initialSnapshot });
+      if (path.endsWith('/watch') && route.request().method() === 'POST') {
+        watchId = route.request().postDataJSON().watchId;
         return route.fulfill({
           json: {
             accepted: true,
-            watchId: route.request().postDataJSON().watchId,
+            watchId,
             nodeGeneration: 'fixture-generation',
             expiresAt: Date.now() + 30_000
           }
         });
+      }
       return route.fulfill({ json: {} });
     });
-    await page.goto(`${fixture.url}conversation-entry.html?existing&workspace-page&theme=${theme}`);
-    const history = page.getByRole('region', { name: '对话历史列表' });
+    await page.goto(
+      `${fixture.url}conversation-entry.html?existing&workspace-page&watch-events&theme=${theme}`
+    );
+    const history = page.getByRole('complementary', { name: 'Chats', exact: true });
     await expect(history).toBeVisible();
     expect(await sidebarGeometry(history)).toEqual(geometry);
     const header = (await history.locator('.history-header').boundingBox())!;
@@ -589,6 +663,37 @@ for (const theme of ['daylight', 'dark']) {
         expect(rowUsesSelectionFill).toBe(selected);
       }
     };
+    await page.addStyleTag({ content: ':root { --mar-motion-duration-collapse: 500ms; }' });
+    const projects = history.locator('.conversation-project-directory-toggle');
+    const group = history.locator('.conversation-project-toggle');
+    const ungrouped = history.locator('.conversation-ungrouped-toggle');
+    const child = history.getByText('MAR', { exact: true });
+    await group.click();
+    await expect(child).toBeVisible();
+    const row = history.locator('.conversation-project-group article');
+    await row.hover();
+    const normal = history.locator('.conversation-ungrouped-group article').first();
+    expect((await row.boundingBox())!.x).toBe((await normal.boundingBox())!.x);
+    expect((await row.boundingBox())!.width).toBe((await normal.boundingBox())!.width);
+    await expect(row).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.mouse.move((await row.boundingBox())!.x + 14, (await row.boundingBox())!.y + 24);
+    await history.screenshot({
+      path: testInfo.outputPath('project-hover-' + theme + '.png'),
+      animations: 'disabled'
+    });
+    for (const trigger of [group, projects, ungrouped]) {
+      await trigger.click();
+      const leaving = history.locator('.conversation-branch-leave-active').first();
+      await expect(leaving).toHaveAttribute('inert', '');
+      await expect(leaving).toHaveCSS('transition-property', 'grid-template-rows');
+      await expect(leaving).toHaveCount(0);
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(history.locator('.conversation-branch-enter-active')).toHaveCount(0);
+    }
+    await expect(child).toBeVisible();
+    await group.click();
+    await expect(child).toHaveCount(0);
     await expectHistoryTitles();
     const otherTitle = history.getByText('Another chat', { exact: true });
     const otherColor = await otherTitle.evaluate((element) => getComputedStyle(element).color);
@@ -596,37 +701,34 @@ for (const theme of ['daylight', 'dark']) {
     await expect(otherTitle).toHaveCSS('color', otherColor);
     await page.mouse.move(0, 0);
     const create = history.getByRole('button', { name: 'New chat', exact: true });
-    const expectCreateAlignedToSearch = async () => {
-      const search = (await history.locator('.history-search-row').boundingBox())!;
+    const expectCreateAlignedToHeading = async () => {
+      const heading = (await history
+        .getByRole('button', { name: 'Chats', exact: true })
+        .boundingBox())!;
       const button = (await create.boundingBox())!;
-      expect(button.x).toBeCloseTo(search.x, 0);
-      expect(button.width).toBeCloseTo(search.width, 0);
-      expect(button.y).toBeGreaterThanOrEqual(search.y + search.height);
+      expect(button.x).toBeGreaterThanOrEqual(heading.x + heading.width - 1);
+      expect(button.y + button.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0);
+      expect(button.width).toBe(32);
+      expect(button.height).toBe(32);
+      await expect(create).toHaveCSS('border-top-width', '0px');
+      await expect(create.locator('[data-mar-icon="session-add"]')).toBeVisible();
     };
-    await expect(create).toHaveCSS('border-top-width', '1px');
-    await expect(create).toHaveCSS('height', '30px');
-    await expect(create).toHaveCSS('justify-content', 'center');
-    await expectCreateAlignedToSearch();
-    const { createFill, createBorder, hoverFill, folderColor, fileNameColor } =
-      await create.evaluate((button) => {
-        const probe = document.createElement('span');
-        button.append(probe);
-        const resolveColor = (color: string) => {
-          probe.style.color = color;
-          return getComputedStyle(probe).color;
-        };
-        const colors = {
-          createFill: resolveColor('var(--mar-session-create-fill)'),
-          createBorder: resolveColor('var(--mar-session-create-border)'),
-          hoverFill: resolveColor('var(--mar-fill-row-hover)'),
-          folderColor: resolveColor('var(--mar-text-secondary)'),
-          fileNameColor: resolveColor('var(--mar-text-primary)')
-        };
-        probe.remove();
-        return colors;
-      });
-    await expect(create).toHaveCSS('background-color', createFill);
-    await expect(create).toHaveCSS('border-top-color', createBorder);
+    await expectCreateAlignedToHeading();
+    const { hoverFill, fileNameColor } = await create.evaluate((button) => {
+      const probe = document.createElement('span');
+      button.append(probe);
+      const resolveColor = (color: string) => {
+        probe.style.color = color;
+        return getComputedStyle(probe).color;
+      };
+      const colors = {
+        hoverFill: resolveColor('var(--mar-fill-row-hover)'),
+        fileNameColor: resolveColor('var(--mar-text-primary)')
+      };
+      probe.remove();
+      return colors;
+    });
+    await expect(create).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const searchControl = history.locator('.history-search-row .mar-ui-input');
     await expect(searchControl).not.toHaveCSS('background-color', hoverFill);
     const upload = page.locator('.files-drop-target');
@@ -685,15 +787,36 @@ for (const theme of ['daylight', 'dark']) {
     await page.keyboard.press('Tab');
     await expect(refresh).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(create).toBeFocused();
+    await expect(history.getByRole('region', { name: 'Chat history list' })).toBeFocused();
+    for (const name of [
+      'Projects',
+      'New project',
+      'Project: MyAgentRoam',
+      'New chat in “MyAgentRoam”',
+      'Project actions: MyAgentRoam',
+      'Chats',
+      'New chat'
+    ]) {
+      await page.keyboard.press('Tab');
+      await expect(history.getByRole('button', { name, exact: true })).toBeFocused();
+    }
 
     const files = page.locator('.conversation-files');
-    const assets = files.getByRole('button', { name: /folder “assets”$/u });
-    const reports = files.getByRole('button', { name: /folder “assets\/reports”$/u });
+    const assets = files.getByRole('button', { name: /^(?:Expand|Collapse) folder “assets”$/u });
+    const reports = files.getByRole('button', {
+      name: /^(?:Expand|Collapse) folder “assets\/reports”$/u
+    });
     const summary = files.getByRole('button', { name: 'assets/reports/summary.txt', exact: true });
     await expect(assets).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(assets).toHaveCSS('color', fileNameColor);
-    await expect(assets.locator('svg[data-mar-icon="folder"]')).toHaveCSS('color', folderColor);
+    const rootFile = files.getByRole('button', { name: 'README.md', exact: true });
+    const iconX = async (row: typeof assets) =>
+      (await row.locator('.file-type-icon').boundingBox())!.x;
+    const nameX = async (row: typeof assets) => (await row.locator('.file-name').boundingBox())!.x;
+    await expect(assets.locator('.file-type-icon use')).toHaveAttribute('href', /.+/);
+    await expect(rootFile.locator('.file-type-icon use')).toHaveAttribute('href', /.+/);
+    expect(await iconX(rootFile)).toBe(await iconX(assets));
+    expect(await nameX(rootFile)).toBe(await nameX(assets));
     await expect(assets).toHaveAttribute('aria-expanded', 'false');
     await expect(reports).toHaveCount(0);
     await assets.hover();
@@ -701,11 +824,15 @@ for (const theme of ['daylight', 'dark']) {
     await expect(assets).toHaveCSS('color', fileNameColor);
     await page.addStyleTag({ content: ':root { --mar-motion-duration-collapse: 600ms; }' });
     await assets.click();
-    await expect(files.locator('.file-branch-enter-active')).toHaveCSS(
+    await expect(files.locator('.conversation-branch-enter-active')).toHaveCSS(
       'transition-property',
       'grid-template-rows'
     );
-    await expect(assets.locator('svg[data-mar-icon="folder-open"]')).toBeVisible();
+    await expect(assets.locator('.file-type-icon')).toBeVisible();
+    const notesFile = files.getByRole('button', { name: 'assets/notes.txt', exact: true });
+    expect(await iconX(notesFile)).toBe(await iconX(reports));
+    expect(await nameX(notesFile)).toBe(await nameX(reports));
+    expect((await iconX(notesFile)) - (await iconX(rootFile))).toBe(8);
     await expect(reports).toHaveAttribute('aria-expanded', 'false');
     await reports.click();
     await expect(summary).toBeVisible();
@@ -717,16 +844,167 @@ for (const theme of ['daylight', 'dark']) {
     await page.mouse.move(1, 1);
     await files.screenshot({ path: testInfo.outputPath(`hosted-file-tree-${theme}.png`) });
     await assets.click();
-    await expect(files.locator('.file-branch-leave-active')).toHaveAttribute('inert', '');
+    await expect(files.locator('.conversation-branch-leave-active')).toHaveAttribute('inert', '');
     await expect(summary).toHaveCount(0);
 
+    for (const path of ['mar-main', 'mar-main/.git', 'mar-main/.git/hooks'])
+      await files.getByRole('button', { name: 'Expand folder “' + path + '”' }).click();
+    const refreshFiles = files.getByRole('button', { name: 'Refresh files', exact: true });
+    expect(refreshes).toBe(0);
+    await files.getByRole('button', { name: 'Expand folder “assets-old”' }).click();
+    await refreshFiles.click();
+    await expect(files.getByText('refreshed.txt')).toBeVisible();
+    expect(refreshes).toBe(1);
+    await files.getByRole('button', { name: 'Collapse folder “assets-old”' }).click();
+    const longName = files.getByText('applypatch-msg.sample', { exact: true });
+    await expect(longName).toBeVisible();
+    const inset = async (label: ReturnType<typeof page.locator>) =>
+      (await label.boundingBox())!.x - (await files.locator('.file-row').first().boundingBox())!.x;
+    expect(await inset(longName)).toBeLessThanOrEqual(58);
+    expect(await longName.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await files.screenshot({
+      path: testInfo.outputPath('related-files-' + theme + '.png'),
+      animations: 'disabled'
+    });
+    for (const part of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+      await files
+        .getByRole('button', { name: new RegExp('^Expand folder .*?/' + part + '”$') })
+        .click();
+    const deepName = files.getByText('prepare-commit-msg.sample', { exact: true });
+    await expect(deepName).toBeVisible();
+    expect(await inset(deepName)).toBeLessThanOrEqual(74);
+    expect(await files.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await files.screenshot({
+      path: testInfo.outputPath('deep-tree-' + theme + '.png'),
+      animations: 'disabled'
+    });
+    await files.getByRole('button', { name: 'Collapse folder “mar-main”' }).click();
+    const deleteFolder = files.getByRole('button', { name: 'Delete folder “assets”', exact: true });
+    const confirmFolder = page.getByRole('button', { name: 'Delete folder', exact: true });
+    await deleteFolder.click();
+    await expect(page.getByText(/“assets”.*Files to delete: 2/)).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(deleted).toEqual([]);
+    await expect(assets).toHaveAttribute('aria-expanded', 'false');
+    await deleteFolder.click();
+    const changed = projection.map((file) => (file.id === 'file-2' ? { ...file, size: 14 } : file));
+    const publishFiles = (sequence: number, published: typeof projection) =>
+      page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+        {
+          type: 'watch.conversation.event',
+          workbenchConnectionId: 'fixture-connection',
+          watchId: watchId!,
+          nodeGeneration: 'fixture-generation',
+          nodeId: chats[0]!.nodeId,
+          conversationId: chats[0]!.id,
+          event: {
+            sequence,
+            category: 'conversation',
+            payload: { conversationId: chats[0]!.id, kind: 'files', files: published, error: null }
+          }
+        }
+      );
+    await publishFiles(2, changed);
+    await confirmFolder.click();
+    await expect(page.getByText(/Files deleted: 0 of 2/)).toBeVisible();
+    expect(deleted).toEqual([]);
+    await deleteFolder.click();
+    await confirmFolder.click();
+    await expect(assets).toHaveCount(0);
+    expect(deleted).toEqual(['file-1', 'file-2']);
+    await expect(files.getByRole('button', { name: 'Expand folder “assets-old”' })).toBeVisible();
+    // The last target changes while the first request is pending. Do not delete the middle one.
+    deleted.length = 0;
+    beforeDeleteResponse = () =>
+      publishFiles(
+        3,
+        changed
+          .filter((file) => !['file-1', 'file-2', 'file-6'].includes(file.id))
+          .map((file) => (file.id === 'file-5' ? { ...file, size: 20 } : file))
+      );
+    await files.getByRole('button', { name: 'Delete folder “mar-main”', exact: true }).click();
+    await confirmFolder.click();
+    await expect(page.getByText(/Files deleted: 1 of 3/)).toBeVisible();
+    expect(deleted).toEqual(['file-6']);
+    // Keep the first delete pending across a chat switch. Its lock belongs only to the old chat.
+    deleted.length = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    beforeDeleteResponse = () => pending;
+    let releaseNext!: () => void;
+    const nextPending = new Promise<void>((resolve) => {
+      releaseNext = resolve;
+    });
+    await page.route('**/chat-1/files/file-7', async (route) => {
+      await nextPending;
+      await route.fulfill({ json: { deletedFileId: 'file-7', files: [] } });
+    });
+    const oldResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' && response.url().endsWith('/chat-0/files/file-4')
+    );
+    try {
+      await files.getByRole('button', { name: 'Delete folder “mar-main”', exact: true }).click();
+      await confirmFolder.click();
+      await expect.poll(() => deleted).toEqual(['file-4']);
+      const nextWatch = page.waitForRequest(
+        (request) => request.method() === 'POST' && request.url().endsWith('/chat-1/watch')
+      );
+      await otherTitle.click();
+      const next = chats[1]!;
+      const request = await nextWatch;
+      await page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+        {
+          type: 'watch.conversation.snapshot',
+          workbenchConnectionId: 'fixture-connection',
+          watchId: request.postDataJSON().watchId,
+          nodeGeneration: 'fixture-generation',
+          nodeId: next.nodeId,
+          conversationId: next.id,
+          snapshotSequence: 1,
+          payload: {
+            ...initialSnapshot,
+            conversation: { ...initialSnapshot.conversation, ...next },
+            files: [{ ...projection[6], conversationId: next.id }]
+          }
+        }
+      );
+      const deleteNext = files.getByRole('button', { name: 'Delete file “README.md”' });
+      await expect(deleteNext).toBeEnabled();
+      await expect(refreshFiles).toBeEnabled();
+      await deleteNext.click();
+      const nextDelete = page.waitForRequest(
+        (request) => request.method() === 'DELETE' && request.url().endsWith('/chat-1/files/file-7')
+      );
+      await page.getByRole('button', { name: 'Delete file', exact: true }).click();
+      await nextDelete;
+      release();
+      await (await oldResponse).finished();
+      // The old completion must not release the new chat's pending delete.
+      await expect(rootFile).toBeVisible();
+      await expect(deleteNext).toBeDisabled();
+      await expect(refreshFiles).toBeDisabled();
+    } finally {
+      release();
+      releaseNext();
+    }
+    await expect(rootFile).toHaveCount(0);
+    await expect(refreshFiles).toBeEnabled();
+    expect(deleted).toEqual(['file-4']);
+    beforeDeleteResponse = undefined;
+    deleted.length = 0;
+    failSecond = true;
     await page.goto(
       `${fixture.url}conversation-entry.html?workspace-page&sidebar-collapsed&theme=${theme}`
     );
     await expect(history).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(
-      `${fixture.url}conversation-entry.html?workspace-page&history-open&theme=${theme}`
+      `${fixture.url}conversation-entry.html?existing&workspace-page&history-open&theme=${theme}`
     );
     await expect(history).toBeVisible();
     const mobile = await sidebarGeometry(history);
@@ -735,22 +1013,38 @@ for (const theme of ['daylight', 'dark']) {
     expect(mobile.width).toBeLessThan(390);
     expect(mobile.radius).toBe('0px');
     await expectHistoryTitles();
-    await expect(create).toHaveCSS('background-color', createFill);
-    await expect(create).toHaveCSS('border-top-color', createBorder);
+    await expect(create).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(searchControl).not.toHaveCSS('background-color', hoverFill);
-    await expectCreateAlignedToSearch();
+    await expectCreateAlignedToHeading();
     await page.screenshot({ path: testInfo.outputPath(`hosted-history-mobile-${theme}.png`) });
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${fixture.url}conversation-entry.html?existing&workspace-page&theme=${theme}`);
-    await page.locator('.conversation-mobile-files-button').click();
+    await page.goto(
+      `${fixture.url}conversation-entry.html?existing&workspace-page&files-open&theme=${theme}`
+    );
     await expect(assets.locator('.file-directory-chevron')).toHaveCSS('transition-duration', '0s');
     await assets.click();
     await reports.click();
     await expect(summary).toBeVisible();
     await files.screenshot({ path: testInfo.outputPath(`hosted-file-tree-mobile-${theme}.png`) });
+    await deleteFolder.click();
+    await expect(confirmFolder).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(`delete-folder-${theme}.png`),
+      animations: 'disabled'
+    });
+    await confirmFolder.click();
+    await expect(page.getByText(/Files deleted: 1 of 2/)).toBeVisible();
+    await expect(reports).toHaveCount(0);
+    await expect(
+      files.getByRole('button', { name: 'assets/notes.txt', exact: true })
+    ).toBeVisible();
+    await expect(deleteFolder).toBeEnabled();
+    expect(deleted).toEqual(['file-1', 'file-2']);
     await assets.click();
-    await expect(summary).toHaveCount(0);
+    await expect(files.getByRole('button', { name: 'assets/notes.txt', exact: true })).toHaveCount(
+      0
+    );
   });
 
   for (const placement of ['header', 'body']) {

@@ -3,6 +3,7 @@ import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agen
 import type { PreparedConnector } from '@myagentroam/protocol';
 import type { ConnectorBindingIdentity } from '../runner/contracts.js';
 import type { ConnectorVersionReference } from '../connectors/sync.js';
+import type { SessionHistoryPruneResult } from '@myagentroam/agent';
 
 export interface ConversationRuntimeEvent {
   readonly kind: 'RUN' | 'ITEM' | 'DELTA';
@@ -70,7 +71,10 @@ export interface ConversationRuntimeHistoryInput {
 export interface ConversationRuntimeHistoryPage {
   readonly turns: readonly unknown[];
   readonly nextCursor: string | null;
+  readonly pruned?: true;
 }
+
+export type ConversationRuntimeHistoryPruneResult = SessionHistoryPruneResult;
 
 export interface ConversationRuntimeRollbackInput extends ConversationRuntimeHistoryInput {
   readonly boundaryTurnId: string | null;
@@ -127,6 +131,11 @@ export interface ConversationRuntime {
   ): Promise<import('@myagentroam/protocol').ToolResultResourcePage>;
   createSession(input: ConversationRuntimeSessionInput): Promise<{ readonly sessionId: string }>;
   history(input: ConversationRuntimeHistoryInput): Promise<ConversationRuntimeHistoryPage>;
+  pruneSessionHistory(
+    input: Pick<ConversationRuntimeHistoryInput, 'homeDirectory' | 'sessionId'> & {
+      requiredClientMessageId?: string;
+    }
+  ): Promise<ConversationRuntimeHistoryPruneResult>;
   rollback(input: ConversationRuntimeRollbackInput): Promise<{ readonly lastActivityAt: number }>;
   startRun(input: ConversationRuntimeRunInput): Promise<ConversationRuntimeHandle>;
   releaseSession(input: ConversationRuntimeHistoryInput): Promise<void>;

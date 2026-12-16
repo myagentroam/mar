@@ -63,6 +63,36 @@ describe('Web Conversation Segment', () => {
     });
   });
 
+  it('preserves only the explicit pruned marker across the Segment-to-Turn page projection', () => {
+    const segments = [
+      {
+        id: 'turn-1:segment:0',
+        turnId: 'turn-1',
+        sessionId: 'session-1',
+        runId: null,
+        index: 0,
+        status: 'SUCCEEDED',
+        items: []
+      }
+    ];
+    expect(
+      parseConversationSegmentPage({
+        unit: 'SEGMENT',
+        segments,
+        nextCursor: null,
+        pruned: true
+      })?.pruned
+    ).toBe(true);
+    expect(
+      parseConversationSegmentPage({
+        unit: 'SEGMENT',
+        segments,
+        nextCursor: null,
+        pruned: false
+      })?.pruned
+    ).toBeUndefined();
+  });
+
   it('The real-time segment structure guard rejects incomplete units', () => {
     const valid = {
       id: 'turn-1:segment:0',

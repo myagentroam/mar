@@ -111,6 +111,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }>();
   const selectedNodeId = ref<string>();
   const selectedConversationId = ref<string>();
+  const historyPruned = ref(false);
   const snapshotMetadata = ref<Omit<ConversationSnapshot, 'turns'>>();
   const loadingOlderHistory = ref(false);
   const olderHistoryError = ref<unknown>();
@@ -247,6 +248,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       return;
     }
     stopSelectedConversationWatch();
+    historyPruned.value = false;
     effortOverride.value = undefined;
     selectedConversationId.value = undefined;
     snapshotMetadata.value = undefined;
@@ -310,6 +312,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       );
       if (!result.accepted) return;
     }
+    if (replaceHistory || value.pruned) historyPruned.value = value.pruned === true;
     const keepRun = !replaceHistory && value.snapshotSequence < runSequence;
     if (!keepRun) runSequence = value.snapshotSequence;
     const current = snapshotMetadata.value?.conversation;
@@ -356,6 +359,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         projectionNextCursor.value !== cursor
       )
         return;
+      if (parsed.data.pruned === true) historyPruned.value = true;
       const older = projectHostedTurns(parsed.data.turns);
       conversationProjection.mergeOlderPage({
         turns: older,
@@ -390,6 +394,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         snapshot.value === undefined
       )
         return;
+      if (parsed.data.pruned === true) historyPruned.value = true;
       // History reads carry no event watermark. They can repair paging, not replace Watch text.
       conversationProjection.repairRecentCursor({
         turns: projectHostedTurns(parsed.data.turns),
@@ -906,6 +911,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   const {
+    listFiles,
     deleteFile,
     readFile,
     contentUrl,
@@ -935,6 +941,15 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     }
   });
 
+  async function refreshFiles(): Promise<void> {
+    const context = requireSelectedContext();
+    const files = await listFiles(context);
+    const current = snapshot.value;
+    // Watch and local file mutations replace the array; never overwrite a newer list.
+    if (current && sameSelectedContext(context) && current.files === context.snapshot.files)
+      replaceSnapshot({ ...current, files });
+  }
+
   return {
     clear: () => {
       clearSelectedConversation();
@@ -960,6 +975,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     findProject,
     selectedNodeId,
     selectedConversationId,
+    historyPruned,
     snapshot,
     effortOverride,
     turns: projectedTurns,
@@ -1004,6 +1020,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     updateMetadata,
     interrupt,
     deleteConversation,
+    refreshFiles,
     deleteFile,
     readFile,
     downloadFile,

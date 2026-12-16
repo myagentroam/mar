@@ -1119,7 +1119,7 @@ for (const mobile of [false, true]) {
     await page.setViewportSize({ width: mobile ? 390 : 1280, height: 900 });
     for (const count of [0, 6, 12, 120]) {
       await page.goto(
-        `${fixture.url}icon-system.html?navigation=1&count=${count}${mobile ? '&mobile=1' : ''}`
+        `${fixture.url}icon-system.html?navigation=full&count=${count}${mobile ? '&mobile=1' : ''}`
       );
       const trigger = page.locator('.activity-center-trigger');
       const icon = trigger.locator('[data-mar-icon="activity-inbox"]');
@@ -1131,10 +1131,10 @@ for (const mobile of [false, true]) {
       await expect(
         page.locator(
           mobile
-            ? '.nav-menu-button [data-mar-icon="settings"]'
+            ? '.activity-rail-notes [data-mar-icon="sticky-note"]'
             : '.nav-menu-button [data-mar-icon="workspace"]'
         )
-      ).toHaveCSS('width', '22px');
+      ).toHaveCSS('width', mobile ? '20px' : '22px');
       expect(bounds!.width).toBeGreaterThanOrEqual(entry!.width - 4);
       expect(
         Math.abs(graphic!.x + graphic!.width / 2 - entry!.x - entry!.width / 2)
@@ -1201,6 +1201,11 @@ for (const width of [390, 1280]) {
         'stroke',
         await chat.evaluate((el) => getComputedStyle(el).color)
       );
+      // The lightning keeps its own width even though it now matches the menu default.
+      await expect(page.locator('[data-mar-icon="automation"] path').last()).toHaveAttribute(
+        'stroke-width',
+        '1.55'
+      );
       if (width === 390) await page.keyboard.press('Escape');
       const notes = rail.getByRole('button', { name: 'Notes', exact: true });
       const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
@@ -1218,12 +1223,7 @@ for (const width of [390, 1280]) {
       const group = rail.locator(
         'button.nav-menu-button > svg.mar-icon, button.nav-menu-button .nav-item-content > svg.mar-icon, .activity-center-trigger > svg.mar-icon'
       );
-      await expect(group).toHaveCount(width === 390 ? 5 : 8);
-      // The lightning keeps its own width even though it now matches the menu default.
-      await expect(rail.locator('[data-mar-icon="automation"] path').last()).toHaveAttribute(
-        'stroke-width',
-        '1.55'
-      );
+      await expect(group).toHaveCount(width === 390 ? 2 : 8);
       const strokes = await group.evaluateAll((icons) =>
         icons.map((icon) => ({
           name: icon.getAttribute('data-mar-icon'),

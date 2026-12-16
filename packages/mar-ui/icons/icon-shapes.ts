@@ -78,8 +78,7 @@ export const iconShapes = {
   key: '<circle cx="8.35" cy="8.35" r="4.3"/><path d="m11.4 11.4 8.75 8.75m-5.55-5.55 2.15-2.15m.95 5.25 2.15-2.15"/>',
   keyboard:
     '<rect x="3.45" y="5.7" width="17.1" height="12.6" rx="2.5"/><circle cx="7.4" cy="10.15" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="10.15" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.6" cy="10.15" r="1.1" fill="currentColor" stroke="none"/><path d="M8.1 14.3h7.8"/>',
-  'environment-link':
-    '<path d="M7.4 5H17a2 2 0 0 1 1.2 3.6L5.8 15.4A2 2 0 0 0 7 19H16.6" stroke-width="2.7" stroke-linecap="butt"/><g stroke-width="1.95"><circle cx="5" cy="5" r="2.83"/><circle cx="19" cy="19" r="2.83"/></g>',
+  'environment-link': '<path d="M3 8h17l-4-4M21 16H4l4 4"/>',
   connection:
     '<path d="M8.4 3.65v4.1m7.2-4.1v4.1M6.45 7.75h11.1v3.65a5.55 5.55 0 0 1-11.1 0V7.75ZM12 16.95v3.4"/>',
   // Keep the disconnected glyph in the same plug family; the slash is the state change.

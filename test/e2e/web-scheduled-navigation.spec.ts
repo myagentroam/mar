@@ -254,7 +254,10 @@ for (const [width, theme, locale] of [
     await page.goto('/console');
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await page.getByRole('button', { name: /^(进入控制台|Open console)$/u }).click();
-    const automationEntry = page.getByRole('button', { name: /^(自动化|Automations)$/u });
+    if (width < 768) await page.locator('.brand-menu-trigger').click();
+    const automationEntry = page.getByRole(width < 768 ? 'menuitemradio' : 'button', {
+      name: /^(自动化|Automations)$/u
+    });
     await expect(automationEntry.locator('svg')).toHaveAttribute('data-mar-icon', 'automation');
     await automationEntry.click();
     await expect(page.getByText(/^(等待 Webhook|Waiting for Webhook)$/u)).toBeVisible();
@@ -506,23 +509,19 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   const brand = page.getByTestId('workbench-brand').getByRole('button');
   const work = '工作';
   const chat = '对话';
-  const schedules = page.getByRole('button', { name: '自动化', exact: true });
+  const schedules = '自动化';
+  const toggle = page.locator('.workbench-header .workbench-tree-toggle');
   const scheduleMenu = page.getByRole('navigation', { name: '自动化', exact: true });
   const schedulePage = page.getByRole('region', { name: '我的自动化', exact: true });
   const currentView = () => new URL(page.url()).searchParams.get('view');
 
-  async function switchTo(destination: string | typeof schedules): Promise<void> {
-    if (typeof destination === 'string') {
-      await selectMobileMode(page, destination);
-      await expect(brand).toHaveText(destination);
-      await expect(
-        page.locator('.conversation-history.mobile-open, .workspace-tree.mobile-open')
-      ).toHaveCount(0);
-    } else {
-      await destination.click();
-      await expect(destination).toHaveAttribute('aria-current', 'page');
-      await expect(destination).toHaveAttribute('aria-expanded', 'false');
-    }
+  async function switchTo(destination: string): Promise<void> {
+    await selectMobileMode(page, destination);
+    await expect(brand).toHaveText(destination);
+    await expect(
+      page.locator('.conversation-history.mobile-open, .workspace-tree.mobile-open')
+    ).toHaveCount(0);
+    if (destination === schedules) await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(scheduleMenu).toBeHidden();
     if (destination === schedules) await expect(schedulePage).toBeInViewport();
     else await expect(schedulePage).toBeHidden();
@@ -538,8 +537,8 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   await switchTo(work);
 
   await switchTo(schedules);
-  await page.locator('.workbench-header .workbench-tree-toggle').click();
-  await expect(schedules).toHaveAttribute('aria-expanded', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(scheduleMenu.getByRole('button')).toHaveText(['我的自动化', '执行记录']);
   await page.goBack();
   await expect(scheduleMenu).toBeHidden();
@@ -548,14 +547,13 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   await schedulePage.getByRole('radio', { name: '全部可见', exact: true }).check();
   await expect(schedulePage.getByRole('radio', { name: '全部可见' })).toBeChecked();
   await page.reload();
-  await expect(schedules).toHaveAttribute('aria-current', 'page');
+  await expect(brand).toHaveText(schedules);
   await expect(schedulePage).toBeInViewport();
   await expect(schedulePage.getByRole('radio', { name: '仅我的' })).toBeChecked();
   await expect(scheduleMenu).toBeHidden();
-  await schedules.click();
+  await selectMobileMode(page, schedules);
   await expect(scheduleMenu.getByRole('button')).toHaveText(['我的自动化', '执行记录']);
   await switchTo(chat);
-  const toggle = page.locator('.workbench-header .workbench-tree-toggle');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.screenshot({
     path: test.info().outputPath('mobile-chat-header.png'),

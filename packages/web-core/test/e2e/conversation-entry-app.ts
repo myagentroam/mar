@@ -134,6 +134,7 @@ createTooltipApp({
               request,
               connected: true,
               mobileViewport: matchMedia('(max-width: 767px)').matches,
+              mobileFilesOpen: new URL(location.href).searchParams.has('files-open'),
               mobileHistoryOpen: new URL(location.href).searchParams.has('history-open'),
               sidebarCollapsed: new URL(location.href).searchParams.has('sidebar-collapsed'),
               restoringRoute: false,

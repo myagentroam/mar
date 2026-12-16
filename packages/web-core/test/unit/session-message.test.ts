@@ -893,6 +893,47 @@ describe('Workbench Message Submission Status', () => {
     expect(harness.executeCommand).not.toHaveBeenCalled();
   });
 
+  it('confirms prune specifically and reports the returned prune result', async () => {
+    const { MarMessageBox } = await import('../../src/service/message-box-service.js');
+    const harness = pendingRequestHarness();
+    const command = {
+      id: 'prune',
+      runner: 'mar-agent' as const,
+      label: '/prune',
+      description: 'Prune old history',
+      inputHint: '/prune',
+      source: 'MAR_RUNTIME' as const,
+      interaction: 'DESTRUCTIVE_ACTION' as const,
+      available: true,
+      reasonCode: null
+    };
+    harness.selectedCommand.value = command;
+    vi.mocked(MarMessageBox.confirm).mockResolvedValueOnce(
+      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
+    );
+    harness.executeCommand.mockResolvedValueOnce({
+      prune: {
+        pruned: true,
+        previousBytes: 2048,
+        retainedBytes: 768,
+        removedResourceCount: 3
+      }
+    });
+
+    await harness.service.send(undefined, true);
+
+    expect(MarMessageBox.confirm).toHaveBeenLastCalledWith(
+      expect.stringMatching(/20 MiB.*10 MiB.*(permanently remove older|永久移除)/iu),
+      expect.stringMatching(/prune|裁剪/iu),
+      expect.any(Object)
+    );
+    expect(harness.executeCommand).toHaveBeenCalledWith(session, command, '/prune');
+    expect(harness.notice).toHaveBeenLastCalledWith(
+      expect.stringContaining('History pruned'),
+      'success'
+    );
+  });
+
   it('does not clear a new Workspace command after an old command completes', async () => {
     const harness = pendingRequestHarness();
     const command = {

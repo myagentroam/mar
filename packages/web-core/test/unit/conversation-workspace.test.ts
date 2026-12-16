@@ -2072,9 +2072,10 @@ describe('Web Conversation Workspace Service', () => {
           ...identity,
           revision: 1,
           snapshotSequence: 2,
-          payload: { ...snapshot, historyVersion: 'epoch:1', snapshotSequence: 3 }
+          payload: { ...snapshot, historyVersion: 'epoch:1', snapshotSequence: 3, pruned: true }
         });
         expect(workspace.turns.value).toEqual([]);
+        expect(workspace.historyPruned.value).toBe(true);
         emitRuntime(4, 'RUN', { status: 'RUNNING' });
         emitRuntime(5, 'DELTA', { itemId: 'assistant-1', text: 'new text' });
       }

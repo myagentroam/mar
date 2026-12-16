@@ -679,7 +679,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   await expect(page.locator('.workspace-tree')).toBeVisible();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
 
-  const brand = page.getByTestId('workbench-brand');
+  const brand = page.locator('.workbench-navigation-bar');
   await expect(page.locator('html')).toHaveCSS('font-size', '16px');
   await page.locator('html').evaluate((element) => {
     element.setAttribute('data-theme', 'dark');
@@ -766,7 +766,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
     .toBe(true);
   await notificationsButton.click();
   await expect(notificationsButton).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await selectMobileMode(page, '设置');
   await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
   await expect(notificationsButton).toHaveAttribute('aria-expanded', 'false');
   await notificationsButton.click();
@@ -1504,7 +1504,8 @@ test('Mobile category drawers reopen from the current header', async ({ page }, 
     ['管理', 'admin'],
     ['设置', 'settings']
   ] as const) {
-    await page.locator('.activity-rail').getByRole('button', { name, exact: true }).click();
+    await selectMobileMode(page, name);
+    await expect(page.locator('.brand-menu-trigger')).toHaveText(name);
     await expect(drawer).toBeVisible();
     await expect(header).toContainText(name);
     await drawer
@@ -1598,15 +1599,20 @@ for (const labels of [
         'color',
         await idleNavigation.evaluate((element) => getComputedStyle(element).color)
       );
-      await idleNavigation.hover();
-      const hoverStyle = await idleNavigation.evaluate(async (element) => {
-        await Promise.all(element.getAnimations().map((animation) => animation.finished));
-        const style = getComputedStyle(element);
-        return {
+      // Notes uses the icon-action overlay, not the navigation row hover fill.
+      const hoverStyle = await notification.evaluate((element) => {
+        const probe = document.createElement('span');
+        probe.style.cssText =
+          'color:var(--mar-text-primary);background:var(--mar-fill-row-hover);border-radius:var(--mar-radius-selection)';
+        element.append(probe);
+        const style = getComputedStyle(probe);
+        const result = {
           color: style.color,
           background: style.backgroundColor,
           radius: style.borderRadius
         };
+        probe.remove();
+        return result;
       });
       await notification.hover();
       await expect(notification).toHaveCSS('color', hoverStyle.color);

@@ -67,6 +67,54 @@ describe('immutable tool resource storage', () => {
     ]
   });
 
+  it('retires only unreferenced diff bodies and locators when pruning a prefix', async () => {
+    await fixture(async (store, id, folder) => {
+      const old = await store.writeToolResultResource(id, 'retired');
+      await store.append(id, { type: 'tool.completed', payload: payload(old) });
+      await store.append(id, { type: 'turn.user', payload: { prompt: 'a'.repeat(15000) } });
+      await store.compact(id, { summary: 'preserved' });
+      const kept = await store.writeToolResultResource(id, 'retained');
+      await store.append(id, { type: 'tool.completed', payload: payload(kept) });
+      await store.append(id, { type: 'turn.user', payload: { prompt: 'b'.repeat(3500) } });
+      expect(
+        await store.pruneSessionHistory(id, { maxBytes: 12000, retainBytes: 5000 })
+      ).toMatchObject({ pruned: true, removedResourceCount: 1 });
+      for (const extension of ['diff', 'json'])
+        await expect(stat(join(folder, old.resourceRef + '.' + extension))).rejects.toMatchObject({
+          code: 'ENOENT'
+        });
+      expect(
+        (await store.readToolResultResource(id, { resourceRef: kept.resourceRef })).content
+      ).toBe('retained');
+    });
+  });
+
+  it.each([false, true])(
+    'keeps shared diff bindings intact (earlier safe cut: %s)',
+    async (safe) => {
+      await fixture(async (store, id) => {
+        await store.append(id, { type: 'turn.user', payload: { prompt: 'a'.repeat(15000) } });
+        if (safe) await store.compact(id, { summary: 'safe cut' });
+        const diff = await store.writeToolResultResource(id, 'shared');
+        const event = payload(diff);
+        await store.append(id, { type: 'tool.completed', payload: event });
+        await store.compact(id, { summary: 'unsafe cut' });
+        await store.append(id, {
+          type: 'tool.completed',
+          payload: { toolName: 'run_code', data: { calls: [event] } }
+        });
+        await store.append(id, { type: 'turn.user', payload: { prompt: 'b'.repeat(3500) } });
+        const result = await store.pruneSessionHistory(id, { maxBytes: 12000, retainBytes: 5000 });
+        expect(
+          (await store.readToolResultResource(id, { resourceRef: diff.resourceRef })).content
+        ).toBe('shared');
+        expect(result).toMatchObject(
+          safe ? { pruned: true } : { pruned: false, reason: 'no_eligible_boundary' }
+        );
+      });
+    }
+  );
+
   it('checks the owning record once while reading a resource', async () => {
     await fixture(async (store, sessionId, folder) => {
       const diff = await store.writeToolResultResource(sessionId, 'one record lookup');

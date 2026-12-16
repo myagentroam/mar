@@ -14,6 +14,7 @@ import type {
 } from '../session/contracts.js';
 import type { NodeWorkspace } from '../workspace/contracts.js';
 import type { NodeConversationTurn } from '../runtime-model.js';
+import type { SessionHistoryPruneResult } from '@myagentroam/protocol';
 import type { RunnerExecutionContext } from './execution-context.js';
 
 import type {
@@ -229,6 +230,14 @@ export abstract class AbstractRunner<TName extends RegisteredRunnerName = Regist
   async clearNative(session: NodeAgentSession): Promise<number> {
     void session;
     throw new RunnerCapabilityError(this.name, 'session.clear');
+  }
+
+  async pruneNativeHistory(
+    session: NodeAgentSession,
+    input: { readonly maxBytes: number; readonly retainBytes: number }
+  ): Promise<SessionHistoryPruneResult> {
+    void [session, input];
+    throw new RunnerCapabilityError(this.name, 'session.history.prune');
   }
 
   projectedRunnerTitle(

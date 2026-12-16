@@ -1,3 +1,4 @@
+import { conversationSnapshotSchema } from '@myagentroam/protocol';
 import { unusedConversationFileDownloads } from '../support/conversation-file-downloads.js';
 import { createConversationFileDownloadService } from '../../src/service/conversation-file-download-service.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -921,6 +922,45 @@ describe('Web Conversation Workspace Service', () => {
     const existing = { ...target, id: 'file-existing', relativePath: 'existing.txt' };
     const added = { ...target, id: 'file-added', relativePath: 'added.txt' };
     const initial = { ...snapshot, files: [target, existing] };
+
+    it('refreshes only the selected file list and rejects mismatched responses', async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ files: [added] })
+        .mockResolvedValueOnce({ files: [{ ...target, conversationId: 'wrong' }] });
+      const workspace = service(request);
+      workspace.selectConversation(
+        'node-1',
+        conversation.id,
+        conversationSnapshotSchema.parse(initial)
+      );
+      await workspace.refreshFiles();
+      expect(request.mock.calls[0]?.[0]).toBe(
+        '/api/nodes/node-1/conversations/conversation-1/files'
+      );
+      expect(workspace.snapshot.value?.files).toEqual([added]);
+      await expect(workspace.refreshFiles()).rejects.toThrow('CONVERSATION_RESPONSE_INVALID');
+      expect(workspace.snapshot.value?.files).toEqual([added]);
+    });
+    it('ignores a late folder refresh when a newer list has already arrived', async () => {
+      const pending = deferred<unknown>();
+      const workspace = service(
+        vi
+          .fn()
+          .mockReturnValueOnce(pending.promise)
+          .mockResolvedValueOnce({ files: [added] })
+      );
+      workspace.selectConversation(
+        'node-1',
+        conversation.id,
+        conversationSnapshotSchema.parse(initial)
+      );
+      const earlier = workspace.refreshFiles();
+      await workspace.refreshFiles();
+      pending.resolve({ files: [] });
+      await earlier;
+      expect(workspace.snapshot.value?.files).toEqual([added]);
+    });
 
     it('preserves newer files Watch additions and metadata when an older deletion response arrives', async () => {
       const response = deferred<unknown>();

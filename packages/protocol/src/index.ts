@@ -3341,6 +3341,7 @@ function makeConversationSnapshot<
         .strict()
         .nullable(),
       turns: z.array(conversationTurnSchema),
+      pruned: z.literal(true).optional(),
       historyNextCursor: z.string().min(1).max(2048).nullable(),
       historyVersion: z.string().min(1).max(160).optional(),
       files: z.array(conversationFileProjectionSchema),
@@ -3517,10 +3518,22 @@ export type ConversationHistoryInput = z.infer<typeof conversationHistoryInputSc
 export const conversationHistoryPageSchema = z
   .object({
     turns: z.array(conversationTurnSchema).max(100),
-    nextCursor: z.string().min(1).max(2048).nullable()
+    nextCursor: z.string().min(1).max(2048).nullable(),
+    pruned: z.literal(true).optional()
   })
   .strict();
 export type ConversationHistoryPage = z.infer<typeof conversationHistoryPageSchema>;
+
+export const sessionHistoryPruneResultSchema = z
+  .object({
+    pruned: z.boolean(),
+    previousBytes: z.number().int().nonnegative(),
+    retainedBytes: z.number().int().nonnegative(),
+    removedResourceCount: z.number().int().nonnegative(),
+    reason: z.enum(['below_threshold', 'no_eligible_boundary']).optional()
+  })
+  .strict();
+export type SessionHistoryPruneResult = z.infer<typeof sessionHistoryPruneResultSchema>;
 
 export const conversationRollbackInputSchema = conversationIdInputSchema
   .extend({
@@ -3883,6 +3896,7 @@ export const conversationSegmentSchema = z.object({
 export type ConversationSegment = z.infer<typeof conversationSegmentSchema>;
 
 export const conversationSegmentPageSchema = z.object({
+  pruned: z.literal(true).optional(),
   unit: z.literal('SEGMENT'),
   segments: z.array(conversationSegmentSchema),
   nextCursor: z.string().max(4096).nullable(),

@@ -509,6 +509,99 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(close).toHaveBeenCalledTimes(2);
   });
 
+  it('projects the SDK history-pruned signal only when the catalog reports it', async () => {
+    let pruned = true;
+    const history = vi.fn(async () => ({
+      entries: [],
+      ...(pruned ? { pruned: true as const } : {})
+    }));
+    const runtime = new MarAgentConversationRuntime({
+      openCatalog: vi.fn(async () => ({ history, close: vi.fn(async () => undefined) })) as never
+    });
+    const input = {
+      conversationId: 'conversation-1',
+      sessionId: 'session-1',
+      homeDirectory: '/private/home'
+    };
+
+    await expect(runtime.history(input)).resolves.toMatchObject({ pruned: true });
+    pruned = false;
+    await expect(runtime.history(input)).resolves.not.toHaveProperty('pruned');
+  });
+
+  it('does not project the history-pruned signal while an older page remains', async () => {
+    const history = vi.fn(async () => ({
+      entries: [...historyEntries(1), ...historyEntries(2)],
+      pruned: true as const
+    }));
+    const runtime = new MarAgentConversationRuntime({
+      openCatalog: vi.fn(async () => ({ history, close: vi.fn(async () => undefined) })) as never
+    });
+
+    const page = await runtime.history({
+      conversationId: 'conversation-1',
+      sessionId: 'session-1',
+      homeDirectory: '/private/home',
+      limit: 1
+    });
+
+    expect(page.nextCursor).not.toBeNull();
+    expect(page).not.toHaveProperty('pruned');
+  });
+
+  it('prunes only the assigned Session using the shared Node policy and closes the catalog', async () => {
+    const result = {
+      pruned: true,
+      previousBytes: 24,
+      retainedBytes: 10,
+      removedResourceCount: 2
+    };
+    const pruneSessionHistory = vi.fn(async () => result);
+    const close = vi.fn(async () => undefined);
+    const openCatalog = vi.fn(async () => ({ pruneSessionHistory, close }));
+    const invalidateWebSession = vi.fn();
+    const runtime = new MarAgentConversationRuntime({
+      openCatalog: openCatalog as never,
+      invalidateWebSession
+    });
+
+    await expect(
+      runtime.pruneSessionHistory({ homeDirectory: '/private/home', sessionId: 'assigned-session' })
+    ).resolves.toEqual(result);
+
+    expect(openCatalog).toHaveBeenCalledWith({ homeDirectory: '/private/home' });
+    expect(pruneSessionHistory).toHaveBeenCalledExactlyOnceWith(
+      'assigned-session',
+      expect.objectContaining({ maxBytes: 20 * 1024 * 1024, retainBytes: 10 * 1024 * 1024 })
+    );
+    expect(close).toHaveBeenCalledOnce();
+    expect(invalidateWebSession).toHaveBeenCalledExactlyOnceWith(
+      '/private/home',
+      'assigned-session'
+    );
+  });
+
+  it('does not invalidate the hosted Session when pruning makes no changes', async () => {
+    const invalidateWebSession = vi.fn();
+    const runtime = new MarAgentConversationRuntime({
+      openCatalog: vi.fn(async () => ({
+        pruneSessionHistory: vi.fn(async () => ({
+          pruned: false,
+          previousBytes: 1,
+          retainedBytes: 1,
+          removedResourceCount: 0,
+          reason: 'below_threshold' as const
+        })),
+        close: vi.fn(async () => undefined)
+      })) as never,
+      invalidateWebSession
+    });
+
+    await runtime.pruneSessionHistory({ homeDirectory: '/private/home', sessionId: 'session-1' });
+
+    expect(invalidateWebSession).not.toHaveBeenCalled();
+  });
+
   it('keeps hosted Turns and rollback boundaries intact when the next page uses a wider limit', async () => {
     const close = vi.fn(async () => undefined);
     const entries = Array.from({ length: 8 }, (_, index) => historyEntries(index + 1)).flat();

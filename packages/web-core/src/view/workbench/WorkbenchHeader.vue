@@ -9,6 +9,7 @@ import type { AutomationSection } from '../automation/automation-navigation.js';
 type ManagementSection = string;
 
 const props = defineProps<{
+  readonly mobileFilesOpen?: boolean;
   readonly mobileViewport: boolean;
   readonly view: WorkbenchView;
   readonly scheduleSection?: AutomationSection | undefined;
@@ -51,6 +52,7 @@ const currentLabel = computed(() => {
 
 const emit = defineEmits<{
   toggleSidebar: [];
+  toggleMobileFiles: [];
 }>();
 </script>
 
@@ -80,6 +82,17 @@ const emit = defineEmits<{
         >
       </template>
     </div>
+    <button
+      v-if="mobileViewport && view === 'conversations'"
+      type="button"
+      class="conversation-mobile-files-button mar-workbench-action mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
+      :aria-label="$t('conversations.mobileFiles')"
+      aria-controls="conversation-pane-files"
+      :aria-expanded="mobileFilesOpen"
+      @click="emit('toggleMobileFiles')"
+    >
+      <MarIcon name="folder-open" aria-hidden="true" />
+    </button>
   </header>
 </template>
 
@@ -146,6 +159,20 @@ const emit = defineEmits<{
 }
 
 @media (max-width: 767px) {
+  .workbench-header:has(.conversation-mobile-files-button) {
+    padding-inline-end: 4px;
+  }
+  .conversation-mobile-files-button {
+    margin-inline-start: auto;
+    flex: none;
+  }
+  .breadcrumb {
+    font-size: var(--mar-font-size-body);
+  }
+  .breadcrumb strong,
+  .breadcrumb h1 {
+    font-size: 0.9375rem;
+  }
   .workbench-header {
     height: auto;
     min-block-size: 42px;

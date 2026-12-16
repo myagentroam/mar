@@ -1711,14 +1711,18 @@ export class NodeRuntimeState {
       this.sessionHistoryMutations.delete(sessionId);
     };
   }
+  /** Drop only the bounded overlay after an SDK history replacement, never Run identities. */
+  invalidateSessionTurns(sessionId: string): void {
+    this.turns.delete(sessionId);
+    this.completeHistorySessions.delete(sessionId);
+    this.pruneRetainedExecutionTurns(sessionId, new Set());
+  }
   resetAgentSessionHistory(sessionId: string, lastActivityAt: number): NodeAgentSession {
     if (this.activeSessionRun(sessionId) !== undefined) throw new Error('SESSION_ACTIVE');
-    this.turns.delete(sessionId);
+    this.invalidateSessionTurns(sessionId);
     this.clearTerminalMessageSubmissions(sessionId);
     for (const [id, run] of this.terminalRunIds)
       if (run?.sessionId === sessionId) this.terminalRunIds.set(id, undefined);
-    this.completeHistorySessions.delete(sessionId);
-    this.pruneRetainedExecutionTurns(sessionId, new Set());
     for (const key of this.failedMessageSubmissions.keys())
       if (key.startsWith(`${sessionId}\u0000`)) this.failedMessageSubmissions.delete(key);
     return this.replaceSession(sessionId, { lastActivityAt });

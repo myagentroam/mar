@@ -14,6 +14,24 @@ export type ConversationFileTreeNode =
       readonly file: ConversationFileProjection;
     };
 
+/** Capture only the published descendants, including collapsed branches. */
+export function filesInBranch(node: ConversationFileTreeNode): ConversationFileProjection[] {
+  return node.kind === 'FILE' ? [node.file] : node.children.flatMap(filesInBranch);
+}
+
+export function matchesFileRevision(
+  file: ConversationFileProjection,
+  latest: ConversationFileProjection | undefined
+): boolean {
+  return (
+    latest?.id === file.id &&
+    latest.conversationId === file.conversationId &&
+    latest.relativePath === file.relativePath &&
+    latest.updatedAt === file.updatedAt &&
+    latest.size === file.size
+  );
+}
+
 interface MutableDirectory {
   readonly name: string;
   readonly path: string;

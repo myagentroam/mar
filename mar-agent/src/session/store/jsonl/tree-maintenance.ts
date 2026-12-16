@@ -5,7 +5,7 @@ type Release = () => Promise<void>;
 /** Owns tree discovery, acquisition order and cleanup; individual writers remain store-owned. */
 export async function acquireTreeMaintenance(input: {
   sessionId: string;
-  kind: 'clear' | 'delete';
+  kind: 'clear' | 'delete' | 'prune';
   tree: () => Promise<readonly string[]>;
   acquire: (
     id: string,
@@ -53,7 +53,7 @@ export async function acquireTreeMaintenance(input: {
         const release = await input.acquire(id, holding, (gate) => gates.set(id, gate));
         acquired.set(id, release);
       }
-      const current = input.kind === 'clear' ? tree : await input.tree();
+      const current = input.kind !== 'delete' ? tree : await input.tree();
       if (current.every((id) => acquired.has(id))) {
         sessionIds = Object.freeze(current);
         break;

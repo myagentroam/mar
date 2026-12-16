@@ -470,7 +470,15 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
       const memory = await input
         .prepareMemory?.(actor.userId, request.params)
         .catch(() => undefined);
-      if (memory) context.preparedExecution.memory = memory;
+      if (memory) {
+        const { consumedMemoryVersion, ...snapshot } = memory;
+        context.preparedExecution.memory = snapshot;
+        if (consumedMemoryVersion !== undefined)
+          context.preparedExecution.dispatchHints = {
+            ...context.preparedExecution.dispatchHints,
+            consumedMemoryVersion
+          };
+      }
       return reply.send(
         await presentConversationResponse(
           readItem,

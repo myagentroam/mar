@@ -67,6 +67,10 @@ export type {
   AgentSessionSummary,
   OpenAgentSessionCatalogInput
 } from './session/catalog.js';
+export type {
+  SessionHistoryPruneOptions,
+  SessionHistoryPruneResult
+} from './session/store/contracts.js';
 export type { AgentSessionRollbackInput } from './session/rollback.js';
 export type {
   CodeModeStateEntry,
