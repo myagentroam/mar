@@ -8,7 +8,7 @@ import { authorizationOwnership, requireOwnershipManagement } from './resource-o
 import { resourceKey, type GrantResourceType } from './resource-grant-contracts.js';
 import { lockOrganizationReference } from './organization-reference.js';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
-import type { ResourceOwnership } from '@myagentroam/protocol';
+import { conversationAutomationScope, type ResourceOwnership } from '@myagentroam/protocol';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { AuthorizationProvider } from '../product/product-policy.js';
 import { ResourceOwnershipStore } from './resource-ownership-store.js';
@@ -268,6 +268,11 @@ export class ResourceAccessService {
     _data: unknown,
     workspaceId?: string
   ): Promise<boolean> {
+    if (
+      operation === 'automation.changed' &&
+      workspaceId === conversationAutomationScope(actorUserId)
+    )
+      return true;
     if (operation.startsWith('automation.'))
       return (
         workspaceId !== undefined && this.canUseScheduledWorkspace(actorUserId, nodeId, workspaceId)

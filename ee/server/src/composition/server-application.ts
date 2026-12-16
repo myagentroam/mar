@@ -11,6 +11,7 @@ import { UserApiKeyService } from '@myagentroam/server-core/user-api-key-service
 import { registerConnectorRoutes } from '@myagentroam/server-core/connector-routes';
 import { connectorCatalog } from '@myagentroam/server-core/connector-catalog';
 import { AutomationWebhookStore } from '@myagentroam/server-core/automation-webhook-store';
+import { conversationAutomations } from '@myagentroam/server-core/conversation-automation';
 import { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
 import {
   AutomationScheduler,
@@ -241,6 +242,7 @@ export async function composeServerApplication(
       connection: (nodeId) => nodeControl.automationConnection(nodeId),
       send: (nodeId, connection, payload, signal) =>
         nodeControl.dispatchAutomation(nodeId, connection, payload, signal),
+      conversation: (input, authorize) => hostedAutomations.dispatch(input, authorize),
       authorize: (nodeId, request) => executionPreparation.prepareSchedule(nodeId, request),
       fence: (nodeId, executionId) => nodeControl.fenceAutomation(nodeId, executionId)
     });
@@ -282,8 +284,11 @@ export async function composeServerApplication(
       Intl.DateTimeFormat().resolvedOptions().timeZone;
     const automationCommands = new AutomationCommands({
       store: automationStore,
-      canUse: ({ userId, nodeId, workspaceId }) =>
-        resources.canUseScheduledWorkspace(userId, nodeId, workspaceId),
+      canUse: async ({ userId, nodeId, workspaceId, conversation }) => {
+        if (!conversation) return resources.canUseScheduledWorkspace(userId, nodeId, workspaceId);
+        const template = await conversationTemplates.assertCanUse(userId, conversation.templateId);
+        return template.available && template.nodeId === nodeId;
+      },
       timezone: automationTimezone,
       changed: automationChanged,
       audits: database,
@@ -341,7 +346,10 @@ export async function composeServerApplication(
         modelUsage,
         notificationChannels: { send: (...args) => notificationChannels.send(...args) },
         automationDispatch,
-        automationTool: (nodeId, input) => automationCommands.invokeTool(nodeId, input),
+        automationTool: (nodeId, input) =>
+          'conversationId' in input
+            ? automationCommands.invokeConversation(nodeId, input)
+            : automationCommands.invokeTool(nodeId, input),
         automationRunFact: async (nodeId, { workspaceId, executionId, ...fact }) => {
           const scope = { nodeId, workspaceId };
           try {
@@ -355,6 +363,7 @@ export async function composeServerApplication(
             throw error;
           }
         },
+        canCleanConversation: (nodeId, id) => automationStore.canCleanConversation(nodeId, id),
         automationAvailabilityChanged: (nodeId) => automationScheduler.changed(nodeId),
         checkAutomationSessionPin: (nodeId, { workspaceId, sessionId, receiptId }) =>
           automationStore.checkSessionPin({ nodeId, workspaceId }, sessionId, receiptId),
@@ -838,7 +847,29 @@ export async function composeServerApplication(
       publicOrigin,
       databaseError
     });
+    const conversationRuntime = {
+      prepareMemory: memoryRuntime.prepare.bind(memoryRuntime),
+      personalEnvironment: (userId: number) => environmentSecrets.resolvePersonal(userId),
+      git: personalGit,
+      conversationInstructions: (userId: number) => personalInstructions.forConversation(userId),
+      ...searchProjection,
+      intelligentUiEnabled,
+      templates: conversationTemplates,
+      models: marAgentModels,
+      marAgentRuntimeModels,
+      nodeControl
+    };
+    const hostedAutomations = conversationAutomations(
+      conversationRuntime,
+      (nodeId) =>
+        nodeControl.nodeCapabilities(nodeId)?.automationExecution?.conversation === true &&
+        nodeControl.automationConnection(nodeId) !== undefined
+    );
     registerAutomationRoutes({
+      conversations: {
+        ...hostedAutomations,
+        nodes: (userId) => automationStore.conversationNodes(userId)
+      },
       app,
       database,
       databaseError,
@@ -997,19 +1028,10 @@ export async function composeServerApplication(
     }
     {
       registerConversationRoutes({
-        prepareMemory: (user, target) => memoryRuntime.prepare(user, target),
+        ...conversationRuntime,
         directory: conversationDirectory,
-        personalEnvironment: (userId) => environmentSecrets.resolvePersonal(userId),
-        git: personalGit,
-        conversationInstructions: (userId) => personalInstructions.forConversation(userId),
-        ...searchProjection,
-        intelligentUiEnabled,
         app,
         database,
-        templates: conversationTemplates,
-        models: marAgentModels,
-        marAgentRuntimeModels,
-        nodeControl,
         issueFileStreamTicket: (ticket) => nodeControl.createConversationFileStreamTicket(ticket),
         publicOrigin
       });

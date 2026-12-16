@@ -11,11 +11,20 @@ import {
 const executionId = z.string().uuid();
 const sessionId = z.string().min(1).max(512);
 const runner = scheduledNewSessionSchema.shape.runner;
+/** Reserved owner partition of the automation index. Never a Workspace grant or a Session ID. */
+export const conversationAutomationScope = (userId: number) => '@conversation:' + userId;
+export const isConversationAutomationScope = (key: string) => key.startsWith('@conversation:');
+export const conversationAutomationSchema = z.strictObject({
+  executionId,
+  notifyOnTerminal: z.boolean()
+});
+export type ConversationAutomation = z.infer<typeof conversationAutomationSchema>;
 export const automationExecutionApiVersion = 1;
 export const automationExecutionCapabilitySchema = z.object({
   apiVersion: z.number().int().positive(),
   timezone: z.string().min(1).max(128).optional(),
   webhookContext: z.literal(true).optional(),
+  conversation: z.literal(true).optional(),
   sessionPin: z.literal(true).optional()
 });
 
@@ -141,6 +150,7 @@ export const automationSessionPinCheckSchema = automationSessionAddressSchema.ex
   receiptId: executionId.optional()
 });
 export type AutomationSessionPinCheck = z.infer<typeof automationSessionPinCheckSchema>;
+export const conversationRetentionCheckSchema = z.object({ conversationId: sessionId });
 export const automationSessionPinStatusSchema = z.union([
   z.object({ allowed: z.boolean() }),
   z.object({ error: z.object({ code: z.string().max(128), message: z.string().max(512) }) })
@@ -178,6 +188,26 @@ export const automationToolRequestSchema = z.strictObject({
   ])
 });
 export type AutomationToolRequest = z.infer<typeof automationToolRequestSchema>;
+/** Hosted tools cannot supply a Workspace, Runner or alternative execution target. */
+export const conversationScheduleCommandSchema = z.union([
+  automationToolRequestSchema.shape.command,
+  z.strictObject({
+    action: z.enum(['pause', 'resume']),
+    taskId: z.string().uuid(),
+    expectedRevision: scheduledTaskRevisionSchema
+  })
+]);
+export const conversationToolRequestSchema = z.strictObject({
+  conversationId: sessionId,
+  userId: automationToolRequestSchema.shape.userId,
+  templateId: sessionId,
+  command: conversationScheduleCommandSchema
+});
+export type ConversationToolRequest = z.infer<typeof conversationToolRequestSchema>;
+export const scopedAutomationToolSchema = z.union([
+  automationToolRequestSchema,
+  conversationToolRequestSchema
+]);
 export const automationToolResponseSchema = z.union([
   z.strictObject({ result: z.record(z.unknown()) }),
   z.strictObject({ error: z.object({ code: z.string(), message: z.string() }) })

@@ -61,6 +61,41 @@ describe('Node automation execution admission', () => {
     database = new NodeDatabase(':memory:', 'automation-admission');
   });
   afterEach(() => database?.close());
+  it('lets a fence win while the hosted runtime is still opening the session', async () => {
+    const f = fixture(database);
+    const admission = new AutomationExecutionAdmission(f.options);
+    const id = f.dispatch.executionId;
+    const reserve = await admission.beginConversation(id, new AbortController().signal);
+    expect(admission.fence(id).state).toBe('FENCED');
+    expect(reserve).toThrow('SCHEDULE_TASK_CHANGED');
+    expect(admission.fence(id).state).toBe('FENCED');
+  });
+
+  it('shares the reservation fence with hosted launches and publishes only execution facts', async () => {
+    const f = fixture(database);
+    const publishFact = vi.fn(),
+      notifyTerminal = vi.fn();
+    const admission = new AutomationExecutionAdmission({
+      ...f.options,
+      publishFact,
+      notifyTerminal
+    });
+    const id = f.dispatch.executionId,
+      signal = new AbortController().signal;
+    const reserve = await admission.beginConversation(id, signal);
+    reserve();
+    expect(admission.fence(id).state).toBe('UNKNOWN');
+    expect(await admission.beginConversation(id, signal)).toThrow('SCHEDULE_TASK_CHANGED');
+    admission.observeConversation(id, 2, 'chat', f.runId, 1);
+    expect(admission.fence(id)).toMatchObject({
+      state: 'SUBMITTED',
+      runId: f.runId,
+      sessionId: 'chat'
+    });
+    admission.observeConversation(id, 2, 'chat', f.runId, 2, 'SUCCEEDED');
+    expect(publishFact.mock.calls.map(([fact]) => fact.kind)).toEqual(['started', 'finished']);
+    expect(notifyTerminal).not.toHaveBeenCalled();
+  });
 
   it('coalesces concurrent submissions and replays only the persisted receipt', async () => {
     const f = fixture(database);

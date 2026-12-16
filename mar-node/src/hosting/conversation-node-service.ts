@@ -1,4 +1,10 @@
-import { preparedMemorySchema, memoryReadSchema } from '@myagentroam/protocol';
+import {
+  conversationApprovalDecisionSchema,
+  conversationAutomationSchema,
+  type ConversationAutomation,
+  preparedMemorySchema,
+  memoryReadSchema
+} from '@myagentroam/protocol';
 import {
   ConversationTemplates,
   allowedModels,
@@ -92,6 +98,10 @@ import { connectorReferencesMatch, connectorsForScene } from '../connectors/vers
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface ConversationNodeServiceOptions {
+  readonly notify?:
+    import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
+  readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
 
   readonly acquireConnectors?: (
@@ -204,6 +214,9 @@ export class ConversationNodeService {
       }
     });
     this.runs = new ConversationRuns({
+      notify: options.notify,
+      scheduling: options.scheduling,
+      automationTool: options.automationTool,
       onHistoryPruned: (id) => this.advanceHistoryVersion(id),
       store: options.store,
       memoryRecall: options.memoryRecall,
@@ -248,6 +261,7 @@ export class ConversationNodeService {
       'conversation.runtime.unwatch': (raw) => this.unwatch(raw),
       'conversation.runtime.message': (raw) => this.message(raw),
       'conversation.runtime.rollback': (raw) => this.rollback(raw),
+      'conversation.runtime.approval': (raw) => this.decideApproval(raw),
       'conversation.runtime.interrupt': (raw) => this.interrupt(raw),
       'conversation.runtime.config.update': (raw) => this.updateConfiguration(raw),
       'conversation.runtime.template.switch': (raw) => this.switchTemplate(raw),
@@ -768,6 +782,13 @@ export class ConversationNodeService {
     if (this.disablePrepared) return Promise.reject(new Error('CONVERSATION_HOSTING_UNAVAILABLE'));
     const payload = conversationRequest(raw);
     const input = conversationMessageInputSchema.parse(payload.data);
+    if (
+      payload.automation &&
+      (payload.automation.executionId !== input.clientMessageId ||
+        input.deliveryIntent ||
+        input.attachmentIds.length)
+    )
+      throw new Error('SCHEDULE_DISPATCH_INVALID');
     this.assertTemplateContext(
       payload,
       this.options.store.requireConversation(payload.userId, input.conversationId)
@@ -954,6 +975,22 @@ export class ConversationNodeService {
       cursor = page.nextCursor ?? undefined;
     } while (cursor !== undefined);
     return undefined;
+  }
+
+  approvalPending(userId: number, id: string, runId: string, approvalId: string) {
+    const handle = this.runs.current(id);
+    if (handle?.run.id !== runId || !handle.approvals?.pending(approvalId)) return false;
+    return this.options.store.requireConversation(userId, id).id === id;
+  }
+  private decideApproval(raw: unknown) {
+    const payload = conversationRequest(raw);
+    const { conversationId, runId, approvalId, decision } =
+      conversationApprovalDecisionSchema.parse(payload.data);
+    this.requireWritableConversation(payload.userId, conversationId);
+    const handle = this.runs.current(conversationId);
+    if (handle?.run.id !== runId || !handle.approvals?.decide(approvalId, decision))
+      throw new Error('APPROVAL_NOT_FOUND');
+    return { decided: true };
   }
 
   private interrupt(raw: unknown): unknown {
@@ -1345,6 +1382,7 @@ interface SnapshotContext {
 }
 
 interface ConversationRequestPayload extends SnapshotContext {
+  readonly automation?: ConversationAutomation;
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly processResources?: HostedProcessResources;
@@ -1367,6 +1405,7 @@ interface ConversationRequestPayload extends SnapshotContext {
 function conversationRequest(raw: unknown): ConversationRequestPayload {
   if (!record(raw)) throw new Error('CONVERSATION_NOT_AUTHORIZED');
   const {
+    __automation,
     __usageGrant,
     __requestUserId,
     __template,
@@ -1413,6 +1452,9 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     throw new Error('CONVERSATION_NOT_AUTHORIZED');
   return {
     data,
+    ...(__automation === undefined
+      ? {}
+      : { automation: conversationAutomationSchema.parse(__automation) }),
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
     ...(__hostedProcess ? { processResources: __hostedProcess as HostedProcessResources } : {}),
     ...(typeof __consumedMemoryVersion === 'number'

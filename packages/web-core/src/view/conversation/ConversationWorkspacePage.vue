@@ -80,6 +80,8 @@ import ToolChangeReviewWindow from '../workspace/ToolChangeReviewWindow.vue';
 import { createToolChangeReviewService } from '../../service/tool-change-review-service.js';
 import type { FileChangeEntry } from '../../util/conversation-presentation.js';
 import ConversationMessageComposer from '../../view/conversation/ConversationMessageComposer.vue';
+import { conversationAutomationIndicators } from '../../service/automation-session-indicators.js';
+import { automationClient, type AutomationInvalidation } from '../../service/automation-client.js';
 import ConversationEntryPage from '../../view/conversation/ConversationEntryPage.vue';
 import ConversationFileTree from './ConversationFileTree.vue';
 import { createConversationEntryService } from '../../service/conversation-entry-service.js';
@@ -89,6 +91,8 @@ import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
 import FilePreviewSurface from '../workspace/FilePreviewSurface.vue';
 
 const props = defineProps<{
+  readonly automationOwner?: number | undefined;
+  readonly automationInvalidation?: AutomationInvalidation | undefined;
   readonly connected?: boolean;
   readonly workspace: ReturnType<typeof createConversationWorkspaceService>;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -126,6 +130,7 @@ async function openChangeSourceFile(path: string): Promise<void> {
   if (filePreview.visible.value) toolReview.clear();
 }
 const emit = defineEmits<{
+  schedule: [target: { nodeId: string; id: string; title: string }];
   resizeSidebar: [width: number];
   closeMobileHistory: [];
 }>();
@@ -413,6 +418,13 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
   }
   return sections;
 });
+const hasChatAutomation = conversationAutomationIndicators({
+  owner: () => props.automationOwner,
+  visible: () =>
+    historySections.value.filter((s) => s.expanded).flatMap((section) => section.items),
+  invalidation: () => props.automationInvalidation,
+  read: automationClient(props.request).sessionIndicators
+});
 const projectPageNeedsMarker = computed(
   () =>
     filter.value.trim() === '' &&
@@ -502,6 +514,23 @@ const readonlyReason = computed(() => {
 const fileTree = computed(() =>
   buildConversationFileTree(props.workspace.snapshot.value?.files ?? [])
 );
+const deciding = ref<string>();
+async function decideApproval(
+  runId: string,
+  approvalId: string,
+  decision: 'APPROVED' | 'REJECTED'
+) {
+  if (!interactionReady.value || deciding.value) return;
+  deciding.value = approvalId;
+  try {
+    await props.workspace.decideApproval(runId, approvalId, decision);
+  } catch (error) {
+    if (props.workspace.snapshot.value?.run?.id === runId)
+      showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    deciding.value = undefined;
+  }
+}
 const timelineTurns = computed(() => props.workspace.turns.value);
 const selectedConversationKey = computed(
   () =>
@@ -1667,6 +1696,14 @@ onBeforeUnmount(() => {
                     >
                       <span class="history-title-row mar-session-list-title">
                         <MarIcon
+                          v-if="hasChatAutomation(conversation.nodeId, conversation.id)"
+                          name="automation"
+                          class="history-pin-indicator"
+                          role="img"
+                          aria-hidden="false"
+                          :aria-label="translate('generated.automation.chatTitle')"
+                        />
+                        <MarIcon
                           v-if="conversation.pinnedAt !== null"
                           name="pin"
                           class="history-pin-indicator"
@@ -1739,6 +1776,19 @@ onBeforeUnmount(() => {
                                   ? 'conversations.pin'
                                   : 'conversations.unpin'
                               )
+                            }}
+                          </MarDropdownItem>
+                          <MarDropdownItem
+                            @click="
+                              emit('schedule', {
+                                nodeId: conversation.nodeId,
+                                id: conversation.id,
+                                title: conversationTitle(conversation)
+                              })
+                            "
+                          >
+                            <MarIcon name="automation" />{{
+                              translate('generated.automation.chatTitle')
                             }}
                           </MarDropdownItem>
                           <MarDropdownItem @click="editConversationTitle(conversation)"
@@ -1991,7 +2041,8 @@ onBeforeUnmount(() => {
             :runs="workspace.snapshot.value?.run ? [workspace.snapshot.value.run] : []"
             :turns="timelineTurns"
             :workspace-root="undefined"
-            :loading="rollbackPending"
+            :loading="rollbackPending || !!deciding"
+            @decide-approval="decideApproval"
             :initializing="openingConversationKey !== undefined"
             :initial-render-version="0"
             :capture-render-anchor="conversationScrollService.captureRenderAnchor"

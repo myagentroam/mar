@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
   automationPatchSchema,
+  conversationAutomationScope,
+  isConversationAutomationScope,
   automationWriteSchema,
   MANAGEMENT_DEFAULT_LIMIT,
   scheduledNewSessionSchema,
@@ -80,6 +82,11 @@ interface Options {
   }>;
   readonly canUse: (userId: number, scope: AutomationScope) => Promise<boolean>;
   readonly requireEditableNode: (nodeId: string) => void;
+  readonly conversations?: {
+    nodes(userId: number): Promise<string[]>;
+    supported(nodeId: string): boolean;
+    authorize(actor: CurrentUserSession, nodeId: string, id: string): Promise<string>;
+  };
   readonly resolveSession: (
     actor: CurrentUserSession,
     scope: AutomationScope,
@@ -105,6 +112,14 @@ interface Options {
 export function registerAutomationRoutes(options: Options): void {
   const { app, database, publicOrigin, store, now = Date.now } = options;
   const requireScope = async (actor: CurrentUserSession, address: AutomationScope) => {
+    if (isConversationAutomationScope(address.workspaceId)) {
+      if (
+        !options.conversations ||
+        address.workspaceId !== conversationAutomationScope(actor.userId)
+      )
+        throw new Error('SCHEDULE_NOT_FOUND');
+      return;
+    }
     if (!(await options.canUse(actor.userId, address))) throw new Error('SCHEDULE_NOT_FOUND');
   };
   const current = async (address: AutomationScope, id: string) => {
@@ -121,6 +136,21 @@ export function registerAutomationRoutes(options: Options): void {
     address: AutomationScope,
     target: ScheduledTarget
   ) => {
+    if (isConversationAutomationScope(address.workspaceId)) {
+      if (target.kind !== 'existing' || !options.conversations?.supported(address.nodeId))
+        throw new Error('CAPABILITY_UNAVAILABLE');
+      const templateId = await options.conversations.authorize(
+        actor,
+        address.nodeId,
+        target.sessionId
+      );
+      return {
+        sessionId: target.sessionId,
+        runner: 'mar-agent' as const,
+        newSession: null,
+        conversation: { id: target.sessionId, templateId }
+      };
+    }
     if (target.kind === 'newSession') {
       const { kind: _, ...newSession } = target;
       return { sessionId: null, runner: newSession.runner, newSession };
@@ -153,7 +183,11 @@ export function registerAutomationRoutes(options: Options): void {
     ...options.webhooks,
     ownerScope: async (actor, nodeId, workspaceId, id) => {
       const address = { nodeId, workspaceId };
-      if (!(await options.canUse(actor.userId, address))) return;
+      if (
+        isConversationAutomationScope(workspaceId) ||
+        !(await options.canUse(actor.userId, address))
+      )
+        return;
       const task = await store.get(address, id);
       if (task?.ownerUserId !== actor.userId) return;
       return {
@@ -200,8 +234,30 @@ export function registerAutomationRoutes(options: Options): void {
           (query.nodeId === undefined || query.workspaceId === undefined)
         )
           throw new Error('SCHEDULE_INVALID');
-        const directory = await options.directory(actor.userId);
-        const workspaces = directory.workspaces.filter(
+        const directory =
+          query.workspaceId && isConversationAutomationScope(query.workspaceId)
+            ? { nodes: [], workspaces: [] }
+            : await options.directory(actor.userId);
+        const hostedKey = conversationAutomationScope(actor.userId);
+        const hosted = options.conversations;
+        const scopedChat = query.workspaceId === hostedKey && query.nodeId && query.sessionId;
+        const chatNodes =
+          hosted && (!query.workspaceId || query.workspaceId === hostedKey)
+            ? await hosted.nodes(actor.userId)
+            : [];
+        // Listing and pausing owned tasks is independent of the live target. Save performs admission.
+        const canCreateConversation = !!(
+          scopedChat &&
+          query.nodeId &&
+          hosted?.supported(query.nodeId)
+        );
+        const chatScopes = chatNodes.map((nodeId) => ({
+          nodeId,
+          workspaceId: hostedKey,
+          nodeName: '',
+          workspaceName: ''
+        }));
+        const workspaces = [...directory.workspaces, ...chatScopes].filter(
           (entry) =>
             (query.nodeId === undefined || entry.nodeId === query.nodeId) &&
             (query.workspaceId === undefined || entry.workspaceId === query.workspaceId)
@@ -256,7 +312,10 @@ export function registerAutomationRoutes(options: Options): void {
           result.items.map(async (item) => ({
             ...item,
             ...presentation(item),
-            offline: !connectedNodes.has(item.nodeId),
+            offline:
+              item.workspaceId === hostedKey
+                ? !hosted?.supported(item.nodeId)
+                : !connectedNodes.has(item.nodeId),
             mine: item.ownerUserId === actor.userId,
             ownerName: (await database.userDisplayName(item.ownerUserId)) ?? null
           }))
@@ -264,6 +323,7 @@ export function registerAutomationRoutes(options: Options): void {
         return reply.send({
           ...result,
           items,
+          ...(scopedChat ? { canCreateConversation } : {}),
           nodes: directory.nodes,
           workspaces,
           unavailableNodeIds: []
@@ -408,12 +468,25 @@ export function registerAutomationRoutes(options: Options): void {
             existing.ownerUserId !== actor.userId
           )
             throw new Error('SCHEDULE_NOT_FOUND');
-          options.requireEditableNode(address.nodeId);
+          const hosted = existing.conversation;
+          if (!hosted) options.requireEditableNode(address.nodeId);
+          if (
+            hosted &&
+            (patch.webhookEnabled !== undefined ||
+              patch.webhookContextEnabled !== undefined ||
+              (target && (target.kind !== 'existing' || target.sessionId !== existing.sessionId)))
+          )
+            throw new Error('SCHEDULE_INVALID');
           const binding =
-            target === undefined ||
-            (target.kind === 'existing' && target.sessionId === existing.sessionId)
-              ? {}
-              : await targetBinding(actor, address, target);
+            hosted && (patch.enabled ?? existing.enabled) && existing.sessionId !== null
+              ? await targetBinding(actor, address, {
+                  kind: 'existing',
+                  sessionId: existing.sessionId
+                })
+              : target === undefined ||
+                  (target.kind === 'existing' && target.sessionId === existing.sessionId)
+                ? {}
+                : await targetBinding(actor, address, target);
           await options.fenceAdmissions(address, id, expectedRevision);
           const task = await store.update(address, id, expectedRevision, {
             ...(patch.name === undefined ? {} : { name: patch.name }),

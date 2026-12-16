@@ -15,6 +15,12 @@ import { assertRunOwner, assertSessionControlOwner } from './run-ownership-polic
 import { imagePreviews } from './image-preview-service.js';
 
 export interface RunWorkbenchServiceOptions {
+  readonly conversationApprovalPending?: (
+    userId: number,
+    conversationId: string,
+    runId: string,
+    id: string
+  ) => boolean;
   readonly runtime: NodeRuntimeState;
   readonly readImage: (
     runId: string,
@@ -96,6 +102,16 @@ export class RunWorkbenchService {
     if (!parsed.success) return { pending: false };
     const { runtime } = this.options;
     const input = parsed.data;
+    if ('conversationId' in input)
+      return {
+        pending:
+          this.options.conversationApprovalPending?.(
+            input.userId,
+            input.conversationId,
+            input.runId,
+            input.id
+          ) === true
+      };
     const run = runtime.getWorkspaceRun(input.runId, input.workspaceId);
     if (
       run?.status !== 'RUNNING' ||

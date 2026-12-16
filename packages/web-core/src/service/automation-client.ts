@@ -173,6 +173,7 @@ export function automationClient(request: AutomationRequest) {
         ManagementPageMetadata & {
           items: AutomationCardSummary[];
           unavailableNodeIds: string[];
+          canCreateConversation?: boolean;
           nodes: AutomationNode[];
           workspaces?: AutomationWorkspaceOption[];
         }

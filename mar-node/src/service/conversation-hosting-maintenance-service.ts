@@ -27,6 +27,7 @@ interface ConversationHostingMaintenanceOptions {
   readonly now?: () => number;
   readonly filesystemCapacity?: () => Promise<FilesystemCapacity>;
   readonly isConversationInUse: (conversationId: string) => boolean;
+  readonly canCleanConversation?: ((conversationId: string) => Promise<boolean>) | undefined;
   readonly beginConversationCleanup: (conversationId: string) => (() => void) | undefined;
   readonly releaseConversation: (conversation: ConversationManifest) => Promise<void>;
   readonly onAutomaticCleanupError?: (error: unknown) => void;
@@ -189,6 +190,15 @@ export class ConversationHostingMaintenanceService {
           current.status !== 'ACTIVE'
         ) {
           skippedConversationCount += 1;
+          continue;
+        }
+        // The automatic pass never evicts a scheduled target on an unknown Server answer.
+        if (
+          mode === 'automatic' &&
+          this.options.canCleanConversation &&
+          !(await this.options.canCleanConversation(current.id))
+        ) {
+          skippedConversationCount++;
           continue;
         }
         await this.options.releaseConversation(current);

@@ -1,3 +1,4 @@
+import { conversationAutomationScope } from '@myagentroam/protocol';
 import { computed, shallowRef, watch } from 'vue';
 import type { AutomationInvalidation, AutomationScope } from './automation-client.js';
 
@@ -51,10 +52,7 @@ export function createAutomationSessionIndicators(options: {
       const controller = new AbortController();
       cleanup(() => controller.abort());
       const requested = JSON.parse(ids) as string[];
-      const batches: string[][] = [];
-      for (let offset = 0; offset < requested.length; offset += 100)
-        batches.push(requested.slice(offset, offset + 100));
-      void Promise.all(batches.map((batch) => options.read(scope, batch, controller.signal))).then(
+      void readBatches(options.read, scope, requested, controller.signal).then(
         (pages) => {
           if (!controller.signal.aborted)
             snapshot.value = {
@@ -78,4 +76,67 @@ export function createAutomationSessionIndicators(options: {
     hasAutomation: (id: string | null | undefined) => has('bound', id),
     hasUpcomingAutomation: (id: string | null | undefined) => has('upcoming', id)
   };
+}
+
+/** Unlike Workspace lists, one visible conversation page may span several Nodes. */
+export function conversationAutomationIndicators(options: {
+  owner: () => number | undefined;
+  visible: () => readonly { nodeId: string; id: string }[];
+  invalidation: () => AutomationInvalidation | undefined;
+  read: Parameters<typeof createAutomationSessionIndicators>[0]['read'];
+}) {
+  const workspace = computed(() => {
+    const userId = options.owner();
+    return userId === undefined ? undefined : conversationAutomationScope(userId);
+  });
+  const rows = computed(() =>
+    JSON.stringify(options.visible().map(({ nodeId, id }) => [nodeId, id]))
+  );
+  const bound = shallowRef(new Map<string, Set<string>>());
+  const refresh = shallowRef<AutomationInvalidation>();
+  watch(options.invalidation, (event) => {
+    if (!event?.workspaceId || event.workspaceId === workspace.value) refresh.value = event;
+  });
+  watch(
+    [workspace, rows, refresh],
+    async ([workspaceId, keys], _, cleanup) => {
+      if (!workspaceId) return;
+      const controller = new AbortController();
+      cleanup(() => controller.abort());
+      const groups = new Map<string, string[]>();
+      for (const [node, id] of JSON.parse(keys) as [string, string][]) {
+        if (!groups.has(node)) groups.set(node, []);
+        groups.get(node)!.push(id);
+      }
+      const result = new Map<string, Set<string>>();
+      await Promise.all(
+        [...groups].map(async ([nodeId, ids]) => {
+          const pages = await readBatches(
+            options.read,
+            { workspaceId, nodeId },
+            ids,
+            controller.signal
+          ).catch(() => []);
+          result.set(
+            nodeId,
+            new Set(pages.flatMap((page) => page.automationSessionIds ?? page.sessionIds))
+          );
+        })
+      );
+      if (!controller.signal.aborted) bound.value = result;
+    },
+    { immediate: true }
+  );
+  return (nodeId: string, id: string) => bound.value.get(nodeId)?.has(id);
+}
+
+function readBatches(
+  read: Parameters<typeof createAutomationSessionIndicators>[0]['read'],
+  scope: AutomationScope,
+  ids: readonly string[],
+  signal: AbortSignal
+) {
+  const pages = [];
+  for (let i = 0; i < ids.length; i += 100) pages.push(read(scope, ids.slice(i, i + 100), signal));
+  return Promise.all(pages);
 }

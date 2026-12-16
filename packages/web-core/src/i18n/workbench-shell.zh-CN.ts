@@ -97,6 +97,12 @@ export const workbenchShellZhCN = {
       builtInMcp: '内建'
     },
     automation: {
+      chatTitle: '对话自动化',
+      currentChat: '当前对话：{name}',
+      emptyChat: '此对话暂无自动化。',
+      chatTarget: '原对话',
+      openChat: '打开对话',
+      chatHint: '按当前对话的模型和模板执行。对话忙碌时不会插入消息。',
       webhookCopyGithub: '复制 GitHub URL',
       webhookCopyGitlab: '复制 GitLab URL',
       webhookContext: '附加事件上下文',

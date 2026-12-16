@@ -30,6 +30,16 @@ Chat uses MAR Agent. You can't change the Agent or permission mode, select Skill
 
 On mobile, you can also slide up from **Send** or **Steer** and release inside the message box to submit. Release above the top edge to cancel and keep your draft. Move back inside before releasing to submit after all.
 
+## Schedule a task and handle approvals {#chat-automations}
+
+In an existing chat, ask “Every weekday at 8 am, summarize the project updates and notify me if anything is blocked.” **The task starts enabled.** Check the next run and time zone in the reply. Runs use the current environment and model, can consume your quota even with the browser closed, and post results to this chat.
+
+Open the chat menu → **Chat automations** to check the schedule, change the instructions, pause the task or view execution records. You can also ask the Agent to make changes. If creation is uncertain, check the list before asking again. Recurring runs skip a busy chat rather than interrupt it. For a one-time task, you can set a catch-up window. Switching environments pauses tasks; review them before re-enabling. Deleting the chat stops its schedules.
+
+Chats always use **Auto**. A scheduled run also waits when a tool needs approval. Open the notification, check the proposed action and its inputs, and allow or deny it in the chat. The call won’t run if you deny it, stop the run or let the request expire after 10 minutes. If you missed the deadline, check the result before asking again.
+
+Turning off completion notifications does not silence approval requests or reminders you ask the Agent to send. Offline delivery follows your notification preferences. A successful submission confirms an in-app notification, not email or push delivery.
+
 ## Manage related files
 
 | What you want to do              | How it works                                                                                                                                                                                                                                                                             |

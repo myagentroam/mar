@@ -1,8 +1,8 @@
 import {
   createEnvelope,
-  notificationChannelsRequestSchema,
+  scopedNotificationRequestSchema,
   notificationChannelsResponseSchema,
-  type NotificationChannelsRequest,
+  type ScopedNotificationRequest,
   type NotificationChannelsResult,
   notificationChannelsApiVersion,
   type NodeEnvelope
@@ -22,6 +22,10 @@ export class NotificationChannelControl {
   private closed = false;
   private channelsAvailable = false;
   private labelsAvailable = false;
+  private conversationsAvailable = false;
+  supportsConversation() {
+    return this.supportsChannels() && this.conversationsAvailable;
+  }
 
   supportsChannels(): boolean {
     return this.channelsAvailable && this.connectedToServer && !this.closed;
@@ -29,9 +33,13 @@ export class NotificationChannelControl {
 
   setFeatures(payload: unknown): void {
     const features = payload as
-      { notificationChannels?: { apiVersion?: unknown; labels?: unknown } } | undefined;
+      | {
+          notificationChannels?: { apiVersion?: unknown; labels?: unknown; conversation?: unknown };
+        }
+      | undefined;
     const channels = features?.notificationChannels;
     this.channelsAvailable = channels?.apiVersion === notificationChannelsApiVersion;
+    this.conversationsAvailable = channels?.conversation === true;
     this.labelsAvailable = this.channelsAvailable && channels?.labels === true;
   }
 
@@ -45,6 +53,7 @@ export class NotificationChannelControl {
   disconnected(): void {
     this.connectedToServer = false;
     this.channelsAvailable = false;
+    this.conversationsAvailable = false;
     this.labelsAvailable = false;
     this.generation++;
     for (const pending of [...this.pending.values()])
@@ -67,13 +76,15 @@ export class NotificationChannelControl {
     return true;
   }
 
-  notification(input: NotificationChannelsRequest): Promise<NotificationChannelsResult> {
+  notification(input: ScopedNotificationRequest): Promise<NotificationChannelsResult> {
     if (!this.supportsChannels()) return Promise.reject(new Error('NOTIFICATION_UNSUPPORTED'));
+    if ('conversationId' in input && !this.supportsConversation())
+      return Promise.reject(new Error('NOTIFICATION_UNSUPPORTED'));
     // Older peers still support plain submissions but strictly reject an unknown label field.
     if (input.label !== undefined && !this.labelsAvailable)
       return Promise.reject(new Error('NOTIFICATION_LABEL_UNSUPPORTED'));
     return this.requestEnvelope(
-      createEnvelope('notification.channels.send', notificationChannelsRequestSchema.parse(input))
+      createEnvelope('notification.channels.send', scopedNotificationRequestSchema.parse(input))
     ).then((result) => {
       if (result.callId !== input.callId) throw new Error('NOTIFICATION_RESPONSE_INVALID');
       return result;

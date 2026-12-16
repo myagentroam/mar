@@ -2477,3 +2477,71 @@ for (const width of [1280, 390]) {
     });
   }
 }
+
+for (const [width, decision] of [
+  [1280, 'APPROVED'],
+  [390, 'REJECTED']
+] as const) {
+  test(`Hosted approval binds its decision to the current Run at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const f = await openHostedSend(page, { theme: width === 390 ? 'dark' : 'daylight' });
+    const decisions: unknown[] = [];
+    await page.route('**/conversations/conversation-1/approval', (route) => {
+      decisions.push(route.request().postDataJSON());
+      return route.fulfill({ json: { decided: true } });
+    });
+    try {
+      await f.input.fill(f.prompt);
+      await f.send.click();
+      await expect.poll(() => f.requests.length).toBe(1);
+      await f.emitRun();
+      f.reply();
+      await expect(f.message).toBeVisible();
+      const approvalId = 'mar-agent:review';
+      const publish = (pending: boolean) =>
+        f.emit({
+          kind: 'runtime',
+          runtimeEvent: {
+            kind: 'ITEM',
+            executionId: f.run.id,
+            turnId: 'turn-1',
+            sequence: 2,
+            createdAt: Date.now(),
+            payload: {
+              item: {
+                itemId: 'approval:' + approvalId,
+                kind: 'approval_request',
+                status: pending ? 'PENDING' : 'COMPLETED',
+                merge: true,
+                payload: pending
+                  ? {
+                      approvalId,
+                      approvalStatus: 'PENDING',
+                      approval: {
+                        toolName: 'mar_send_notification',
+                        reason: 'Check this report.',
+                        input: { message: 'Summary' }
+                      },
+                      expiresAt: Date.now() + 600000
+                    }
+                  : { approvalId, approvalStatus: decision }
+              }
+            }
+          }
+        });
+      await publish(true);
+      const card = page.locator('.approval-item-card');
+      await expect(card).toContainText('Check this report.');
+      await card
+        .getByRole('button')
+        .nth(decision === 'APPROVED' ? 0 : 1)
+        .click();
+      await expect.poll(() => decisions).toEqual([{ runId: f.run.id, approvalId, decision }]);
+      await publish(false);
+      await expect(card.getByRole('button')).toHaveCount(0);
+      await expect(card).toContainText('Check this report.');
+    } finally {
+      f.release();
+    }
+  });
+}

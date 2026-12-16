@@ -5,6 +5,9 @@ import {
   scheduledTaskPatchSchema,
   scheduledTargetSchema,
   type AutomationToolRequest,
+  type ConversationToolRequest,
+  conversationAutomationScope,
+  isConversationAutomationScope,
   type ScheduledTarget
 } from '@myagentroam/protocol';
 import type { AutomationScope, AutomationStore, AutomationTask } from './automation-store.js';
@@ -39,10 +42,19 @@ export const automationCommandSchema = z.discriminatedUnion('action', [
     patch: scheduledTaskPatchSchema
   })
 ]);
+const hostedCommand = z.union([
+  automationCommandSchema,
+  z.strictObject({
+    action: z.enum(['pause', 'resume']),
+    taskId,
+    expectedRevision: z.number().int().positive().safe()
+  })
+]);
 export type AutomationCommand = z.input<typeof automationCommandSchema>;
 
 export interface AutomationCommandScope extends AutomationScope {
   readonly userId: number;
+  readonly conversation?: AutomationTask['conversation'];
   readonly session?: { readonly id: string; readonly runner: AutomationTask['runner'] };
 }
 
@@ -97,17 +109,32 @@ export class AutomationCommands {
     }
   ) {}
 
+  /** The admitted conversation owner controls only this fixed target, without a Workspace grant. */
+  async invokeConversation(
+    nodeId: string,
+    { userId, conversationId, templateId, command }: ConversationToolRequest
+  ) {
+    const scope = {
+      nodeId,
+      userId,
+      workspaceId: conversationAutomationScope(userId),
+      session: { id: conversationId, runner: 'mar-agent' as const },
+      conversation: { id: conversationId, templateId }
+    };
+    const input = toolCommand(command, conversationId);
+    return this.execute(scope, input, async () => ({
+      sessionId: conversationId,
+      runner: 'mar-agent',
+      newSession: null
+    }));
+  }
+
   async invokeTool(
     nodeId: string,
     { workspaceId, sessionId, runner, userId, command }: AutomationToolRequest
   ) {
     const scope = { nodeId, workspaceId, userId, session: { id: sessionId, runner } };
-    const input: AutomationCommand =
-      command.action === 'create'
-        ? { ...command, target: { kind: 'existing', sessionId } }
-        : command.action === 'runs'
-          ? { ...command, limit: command.limit ?? 10 }
-          : command;
+    const input = toolCommand(command, sessionId);
     return this.execute(scope, input, async () => ({ sessionId, runner, newSession: null }));
   }
 
@@ -118,7 +145,11 @@ export class AutomationCommands {
       target: ScheduledTarget
     ) => Promise<Pick<AutomationTask, 'runner' | 'sessionId' | 'newSession'>>
   ): Promise<unknown> {
-    const input = automationCommandSchema.parse(raw);
+    const input = scope.conversation
+      ? hostedCommand.parse(raw)
+      : automationCommandSchema.parse(raw);
+    if (!scope.conversation && isConversationAutomationScope(scope.workspaceId))
+      throw new Error('WORKSPACE_ACCESS_DENIED');
     if (!(await this.options.canUse(scope))) throw new Error('WORKSPACE_ACCESS_DENIED');
     const { store } = this.options;
     const fixed = scope.session?.id;
@@ -147,17 +178,22 @@ export class AutomationCommands {
         workspaceId: scope.workspaceId,
         ownerUserId: scope.userId,
         ...binding,
+        ...(scope.conversation ? { conversation: scope.conversation } : {}),
         name: input.name,
         objective: input.objective,
         triggers: input.triggers,
         enabled: true,
         graceMinutes: 0,
-        notifyOnTerminal: false,
+        notifyOnTerminal: !!scope.conversation,
         timezone: this.options.timezone(scope)
       });
       auditAutomationChange(this.options.audits, scope.userId, scope, task.id, 'create');
       this.options.changed(scope);
-      return { ...receipt(task), timezone: task.timezone };
+      return {
+        ...receipt(task),
+        timezone: task.timezone,
+        ...(scope.conversation ? { enabled: task.enabled } : {})
+      };
     }
     const task = await store.get(scope, input.taskId);
     if (task === undefined || (fixed !== undefined && task.sessionId !== fixed))
@@ -200,11 +236,16 @@ export class AutomationCommands {
       }
       return { occurrencePage: result.page, occurrenceTotal: result.total, occurrences };
     }
-    const patch = {
-      ...(input.patch.name === undefined ? {} : { name: input.patch.name }),
-      ...(input.patch.objective === undefined ? {} : { objective: input.patch.objective }),
-      ...(input.patch.triggers === undefined ? {} : { triggers: input.patch.triggers })
-    };
+    if (scope.conversation && task.ownerUserId !== scope.userId)
+      throw new Error('SCHEDULE_NOT_FOUND');
+    const patch =
+      input.action !== 'update'
+        ? {}
+        : {
+            ...(input.patch.name === undefined ? {} : { name: input.patch.name }),
+            ...(input.patch.objective === undefined ? {} : { objective: input.patch.objective }),
+            ...(input.patch.triggers === undefined ? {} : { triggers: input.patch.triggers })
+          };
     if (task.ownerUserId !== scope.userId) {
       const proposal = await store.propose(
         scope,
@@ -218,9 +259,30 @@ export class AutomationCommands {
       return proposal;
     }
     await this.options.fence(scope, task.id, input.expectedRevision);
-    const updated = await store.update(scope, task.id, input.expectedRevision, patch);
+    const updated = await store.update(
+      scope,
+      task.id,
+      input.expectedRevision,
+      input.action === 'update'
+        ? patch
+        : input.action === 'pause'
+          ? { enabled: false }
+          : { enabled: true, conversation: scope.conversation! }
+    );
     auditAutomationChange(this.options.audits, scope.userId, scope, task.id, 'update');
     this.options.changed(scope);
-    return receipt(updated);
+    return scope.conversation
+      ? { ...receipt(updated), timezone: updated.timezone, enabled: updated.enabled }
+      : receipt(updated);
   }
+}
+
+function toolCommand(command: ConversationToolRequest['command'], sessionId: string) {
+  const input =
+    command.action === 'create'
+      ? { ...command, target: { kind: 'existing', sessionId } }
+      : command.action === 'runs'
+        ? { ...command, limit: command.limit ?? 10 }
+        : command;
+  return input;
 }

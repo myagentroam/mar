@@ -69,7 +69,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         userPrompt: 'Create a report.',
         prompt: 'Create a report.',
         attachmentIds: [],
-        access: 'full-access',
+        access: 'auto',
         modelId: 'model-1',
         models: [model],
         systemInstruction: '',
@@ -222,7 +222,9 @@ describe('MAR Agent hosted conversation runtime', () => {
         }
       })
     );
+    const reserveExecution = vi.fn();
     const run = await runtime.startRun({
+      reserveExecution,
       conversationId: 'conversation-1',
       sessionId: 'session-1',
       onModelUsage,
@@ -230,7 +232,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       userPrompt: 'Create a report.',
       prompt: 'Create a report.',
       attachmentIds: [],
-      access: 'full-access',
+      access: 'auto',
       modelId: 'model-1',
       models: [model],
       systemInstruction: 'Use the hosted template.',
@@ -243,6 +245,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       webAccess: false
     });
 
+    expect(reserveExecution).toHaveBeenCalledBefore(vi.mocked(reopenedSession.run));
     expect(createHost).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
@@ -287,7 +290,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       prompt: 'Create a report.',
       clientMessageId: 'message-1',
       modelId: 'model-1',
-      permissionMode: 'full-access',
+      permissionMode: 'auto',
       images: []
     });
     expect(run.run).toEqual({
@@ -342,7 +345,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       userPrompt: 'Read the page.',
       prompt: 'Read the page.',
       attachmentIds: [],
-      access: 'full-access',
+      access: 'auto',
       modelId: 'model-1',
       models: [model],
       systemInstruction: 'Hosted.',
@@ -461,7 +464,7 @@ describe('MAR Agent hosted conversation runtime', () => {
           status: 'SUCCEEDED',
           model: 'model-1',
           effort: null,
-          access: 'full-access',
+          access: 'auto',
           items: [
             expect.objectContaining({
               kind: 'user_message',
@@ -844,7 +847,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       userPrompt: 'Generate an image.',
       prompt: 'Generate an image.',
       attachmentIds: [],
-      access: 'full-access',
+      access: 'auto',
       modelId: 'model-1',
       models: [model],
       systemInstruction: 'Hosted.',
@@ -1056,7 +1059,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         userPrompt: 'Question',
         prompt: 'Question',
         attachmentIds: [],
-        access: 'full-access',
+        access: 'auto',
         modelId: 'model-1',
         models: [model],
         systemInstruction: '',
@@ -1221,7 +1224,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       userPrompt: 'Stream.',
       prompt: 'Stream.\n\nAttachments:\n- /workspace/files/input.txt',
       attachmentIds: [],
-      access: 'full-access',
+      access: 'auto',
       modelId: 'model-1',
       models: [model],
       systemInstruction: 'Hosted.',
@@ -1326,7 +1329,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         userPrompt: 'Run without old tools.',
         prompt: 'Run without old tools.',
         attachmentIds: [],
-        access: 'full-access',
+        access: 'auto',
         modelId: model.id,
         models: [model],
         systemInstruction: 'Hosted.',

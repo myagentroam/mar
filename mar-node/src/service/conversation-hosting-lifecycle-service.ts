@@ -27,6 +27,9 @@ interface Options {
   readonly runtime: ConstructorParameters<typeof MarAgentConversationRuntime>[0];
   readonly host: Pick<
     ConstructorParameters<typeof ConversationNodeService>[0],
+    | 'scheduling'
+    | 'automationTool'
+    | 'notify'
     | 'memoryRecall'
     | 'modelUsage'
     | 'acquireConnectors'
@@ -39,6 +42,7 @@ interface Options {
     | 'readImage'
     | 'assertCanStartWork'
   > & {
+    readonly canCleanConversation?: (id: string) => Promise<boolean>;
     readonly sendConversationDirectoryChange: (
       type: string,
       payload: unknown
@@ -85,6 +89,9 @@ export class ConversationHostingLifecycleService {
     return this.resources?.service.prepareForDisable() ?? (this.resources ? undefined : () => {});
   }
   /** Uninitialized hosting owns no Runs; an initializing owner has not accepted work yet. */
+  approvalPending(userId: number, id: string, runId: string, approvalId: string) {
+    return this.resources?.service.approvalPending(userId, id, runId, approvalId) === true;
+  }
   hasActiveRuns(): boolean {
     return this.resources?.service.active === true;
   }
@@ -200,6 +207,7 @@ export class ConversationHostingLifecycleService {
             inactiveRetentionDays: config.conversationHosting.inactiveRetentionDays ?? 60,
             isConversationInUse: (conversationId) =>
               conversationService?.isConversationInUse(conversationId) ?? true,
+            canCleanConversation: this.options.host.canCleanConversation,
             beginConversationCleanup: (conversationId) =>
               conversationService?.beginConversationCleanup(conversationId),
             releaseConversation: (conversation) => {

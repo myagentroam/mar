@@ -1,3 +1,4 @@
+import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { Pool } from 'mysql2/promise';
 import { withMysqlTransaction } from './mysql-reference-store.js';
 import {
@@ -166,6 +167,11 @@ export class ConversationChangeStore {
       } else if (change.kind === 'template') {
         if (change.previousTemplateId !== templateId)
           throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+        await pauseConversationTasks(
+          connection,
+          { userId, nodeId, conversationId: change.conversationId },
+          false
+        );
         templateId = change.templateId;
         templateName = change.templateName;
       }

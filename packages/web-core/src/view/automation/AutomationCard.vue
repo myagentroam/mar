@@ -25,11 +25,14 @@ const preview = useTemplateRef<HTMLElement>('preview');
 const workspaceLabel = useTemplateRef<HTMLElement>('workspaceLabel');
 const sessionLabel = useTemplateRef<HTMLElement>('sessionLabel');
 const session = computed(() =>
-  props.task.targetKind === 'existing' ? props.task.sessionId : null
+  props.task.targetKind === 'existing' || props.task.targetKind === 'conversation'
+    ? props.task.sessionId
+    : null
 );
 const targetLabel = computed(() =>
   session.value !== null
-    ? (props.task.sessionTitle ?? session.value)
+    ? (props.task.sessionTitle ??
+      (props.task.targetKind === 'conversation' ? msg('openChat') : session.value))
     : msg(props.task.targetKind === 'newSession' ? 'newSession' : 'unbound')
 );
 const sessionTarget = computed<AutomationSessionScope | undefined>(() => {
@@ -40,7 +43,11 @@ const sessionTarget = computed<AutomationSessionScope | undefined>(() => {
 const repeatedSessionTitle = computed(
   () => sessionTarget.value !== undefined && targetLabel.value === props.task.name
 );
-const sessionActionLabel = computed(() => msg('openTaskSession', { name: targetLabel.value }));
+const sessionActionLabel = computed(() =>
+  props.task.targetKind === 'conversation'
+    ? msg('openChat')
+    : msg('openTaskSession', { name: targetLabel.value })
+);
 const state = computed(() => {
   const { offline, targetKind, enabled, nextRunAt } = props.task;
   if (offline) return 'offline';
@@ -114,7 +121,7 @@ function onCardClick(event: MouseEvent): void {
             v-tooltip="() => readOverflowText(workspaceLabel)"
             class="clip"
           >
-            {{ task.nodeName }} · {{ task.workspaceName }}
+            {{ task.workspaceName ? task.nodeName + ' · ' + task.workspaceName : msg('chatTitle') }}
           </span>
           <MarButton
             v-if="sessionTarget"

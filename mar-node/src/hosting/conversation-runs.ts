@@ -39,6 +39,8 @@ import {
 import type { ConversationUploads } from './conversation-uploads.js';
 import {
   conversationRuntimeSummarySchema,
+  serializeComposerTag,
+  type ConversationAutomation,
   type ConversationActivity,
   type ConversationManifest,
   type ConversationRuntimeSummary
@@ -85,6 +87,7 @@ export type HostedProcessResources = Pick<
 >;
 
 interface HostedRunAdmission {
+  readonly automation?: ConversationAutomation;
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
 
@@ -96,7 +99,17 @@ interface HostedRunAdmission {
   readonly events: HostedRunEvents;
 }
 
+export type ConversationScheduling = Pick<
+  import('../application/automation-execution-admission.js').AutomationExecutionAdmission,
+  'beginConversation' | 'observeConversation'
+> & { wake(): void; supportsAutomation(): boolean; supportsNotification(): boolean };
 interface ConversationRunsOptions {
+  readonly notify?:
+    import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly automationTool?:
+    | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
+    | undefined;
+  readonly scheduling?: ConversationScheduling | undefined;
   readonly onHistoryPruned: (conversationId: string) => void;
   readonly recentRuns?: Pick<
     import('../service/recent-run-projection-service.js').RecentRunProjectionService,
@@ -194,13 +207,15 @@ export class ConversationRuns {
           handle.run,
           completion,
           unprojectedTitle,
-          memory
+          memory,
+          input.automation
         );
         await this.pruneSessionHistory(input, memory.length);
       } catch {
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
         this.release(conversation.id, handle, settlement);
+        this.options.scheduling?.wake();
         // Include Watches opened during bookkeeping. Only after release do both the
         // activity and the current Run reflect settlement in a fresh snapshot.
         void this.options.conversationWatch.refreshReadySnapshots(conversation.id, handle.run.id);
@@ -212,6 +227,7 @@ export class ConversationRuns {
 
   async startMessage(
     payload: {
+      readonly automation?: ConversationAutomation;
       readonly consumedMemoryVersion?: number;
       readonly userId: number;
       readonly models?: unknown;
@@ -303,7 +319,9 @@ export class ConversationRuns {
       attachments,
       selected.inputCapabilities.includes('IMAGE')
     );
-    const prompt = attachmentPrompt(steerPrompt ?? input.prompt, attachments);
+    const prompt = payload.automation
+      ? serializeComposerTag('mar_automation', { objective: input.prompt })
+      : attachmentPrompt(steerPrompt ?? input.prompt, attachments);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
       conversation.sessionId
@@ -340,7 +358,34 @@ export class ConversationRuns {
       // Preparation can yield to deletion; check once after all resources are ready.
       if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
       assertRuntimeAdmission();
+      const { automationTool, notify, scheduling } = this.options;
       const runInput: ConversationRuntimeRunInput = {
+        ...(notify && scheduling?.supportsNotification()
+          ? {
+              notify: (request) =>
+                notify({
+                  ...request,
+                  userId: payload.userId,
+                  conversationId: conversation.id,
+                  templateId: conversation.templateId,
+                  source: payload.automation ? 'SCHEDULED' : 'MANUAL'
+                })
+            }
+          : {}),
+        ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
+          ? {
+              automationTool: (command, signal) =>
+                automationTool(
+                  {
+                    userId: payload.userId,
+                    conversationId: conversation.id,
+                    templateId: conversation.templateId,
+                    command
+                  },
+                  signal
+                )
+            }
+          : {}),
         executionEnvironment: git?.environment ?? environment,
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}
@@ -349,11 +394,11 @@ export class ConversationRuns {
         signal: startup.controller.signal,
         sessionId: conversation.sessionId,
         clientMessageId: input.clientMessageId,
-        userPrompt: input.prompt,
+        userPrompt: payload.automation ? prompt : input.prompt,
         prompt,
         attachmentIds: input.attachmentIds,
         ...sources,
-        access: 'full-access',
+        access: 'auto',
         modelId: selected.id,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         models: networkModels(allowedModels(version, models), version.draft.networkMode),
@@ -388,6 +433,12 @@ export class ConversationRuns {
           git?.profile
         ),
         webAccess: version.draft.networkMode !== 'NONE',
+        onApproval: (runId, id) =>
+          this.publishNotification(payload.userId, conversation, runId, this.options.now(), {
+            kind: 'APPROVAL_REQUIRED',
+            attentionId: id,
+            notificationId: `approval:${this.options.nodeId()}:${conversation.id}:${runId}:${id}`
+          }),
         onEvent: runtimeEvents.emit
       };
       // Enforce reductions before the SDK can write. Increases wait for acceptance so a
@@ -404,10 +455,22 @@ export class ConversationRuns {
         if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
         assertRuntimeAdmission();
       }
+      let reserveExecution: (() => void) | undefined;
+      if (payload.automation) {
+        if (!this.options.scheduling) throw new Error('CAPABILITY_UNAVAILABLE');
+        reserveExecution = await this.options.scheduling.beginConversation(
+          payload.automation.executionId,
+          startup.controller.signal
+        );
+        if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+        assertRuntimeAdmission();
+      }
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);
       this.publishActivity(payload.userId, conversation, 'RUNNING', this.options.now());
-      handle = await this.options.runtime.startRun(runInput);
+      handle = await this.options.runtime.startRun(
+        reserveExecution ? { ...runInput, reserveExecution } : runInput
+      );
       startup.handle = handle;
     } catch (error) {
       await git?.close();
@@ -520,7 +583,16 @@ export class ConversationRuns {
         }
       });
     this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
+    if (payload.automation)
+      this.options.scheduling!.observeConversation(
+        payload.automation.executionId,
+        payload.userId,
+        conversation.id,
+        handle.run.id,
+        startedAt
+      );
     this.adopt({
+      ...(payload.automation ? { automation: payload.automation } : {}),
       ...(payload.consumedMemoryVersion !== undefined
         ? { consumedMemoryVersion: payload.consumedMemoryVersion }
         : {}),
@@ -914,7 +986,8 @@ export class ConversationRuns {
       readonly completedAt: number;
     },
     unprojectedTitle: Promise<string | undefined> | undefined,
-    memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = []
+    memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = [],
+    automation?: ConversationAutomation
   ): Promise<void> {
     const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
     let conversation: ConversationManifest | undefined;
@@ -968,13 +1041,25 @@ export class ConversationRuns {
         } catch {
           // The conversation may have been deleted while the Run was settling.
         }
+      if (automation)
+        this.options.scheduling!.observeConversation(
+          automation.executionId,
+          userId,
+          conversationId,
+          run.id,
+          completion.completedAt,
+          completion.status
+        );
       // Directory, file or memory bookkeeping failures must not suppress the
       // independent terminal notification for an already settled execution.
       if (conversation !== undefined) {
         this.publishActivity(userId, conversation, 'IDLE', completion.completedAt);
         const userStop =
           completion.status === 'INTERRUPTED' && expectedInterruption === 'interrupt';
-        if (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
+        if (
+          automation?.notifyOnTerminal !== false &&
+          (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
+        )
           this.publishTerminalNotification(userId, conversation, run.id, completion);
         this.options.recentRuns?.projectConversation({
           userId,
@@ -1078,6 +1163,21 @@ export class ConversationRuns {
       readonly completedAt: number;
     }
   ): void {
+    this.publishNotification(userId, conversation, runId, completion.completedAt, {
+      kind: 'RUN_TERMINAL',
+      outcome: completion.status,
+      notificationId: `run:${this.options.nodeId()}:${conversation.id}:${runId}`
+    });
+  }
+  private publishNotification(
+    userId: number,
+    conversation: ConversationManifest,
+    runId: string,
+    occurredAt: number,
+    detail: { notificationId: string } & (
+      { kind: 'RUN_TERMINAL'; outcome: string } | { kind: 'APPROVAL_REQUIRED'; attentionId: string }
+    )
+  ) {
     this.options.publishWorkbenchEvent({
       kind: 'notification',
       event: {
@@ -1090,12 +1190,10 @@ export class ConversationRuns {
           templateId: conversation.templateId,
           conversationId: conversation.id,
           runId,
-          notificationId: `run:${this.options.nodeId()}:${conversation.id}:${runId}`,
-          kind: 'RUN_TERMINAL',
-          outcome: completion.status,
-          occurredAt: completion.completedAt
+          ...detail,
+          occurredAt
         },
-        createdAt: completion.completedAt
+        createdAt: occurredAt
       }
     });
   }

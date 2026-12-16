@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { AutomationRunsBefore } from '../../packages/protocol/src/index.js';
 import type { AuditEvent } from '../../packages/server-core/src/audit.js';
+import { conversationAutomationScope } from '../../packages/protocol/src/index.js';
+import { pauseConversationTasks } from '../../packages/server-core/src/conversation-automation-store.js';
 import { AutomationCommands } from '../../packages/server-core/src/automation-commands.js';
 import { AUTOMATION_SCHEMA_MIGRATION } from '../../packages/server-core/src/automation-schema.js';
 import {
@@ -56,6 +58,135 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     expect(await store.nextWake()).toBeNull();
     const page = { page: 3, limit: 1 };
     expect(await store.taskPage([scope], {}, page)).toMatchObject({ total: 0, page: 1 });
+    await test.step('keep hosted scheduling, updates, retention and unbinding isolated by owner', async () => {
+      await pool.query(
+        'CREATE TABLE conversation_directory (user_id BIGINT, node_id VARCHAR(128), conversation_id VARCHAR(128), template_id VARCHAR(128))'
+      );
+      await pool.query("INSERT INTO conversation_directory VALUES (1,'node','chat','template')");
+      const hosted = { nodeId: 'node', workspaceId: conversationAutomationScope(1) };
+      const commandsForChat = new AutomationCommands({
+        store,
+        canUse: async () => true,
+        timezone: () => 'UTC',
+        changed: () => {},
+        fence: async () => {}
+      });
+      const chat = { userId: 1, conversationId: 'chat', templateId: 'template' };
+      const createChatTask = {
+        ...chat,
+        command: {
+          action: 'create' as const,
+          name: 'Morning',
+          objective: 'Report',
+          triggers: [{ kind: 'daily' as const, time: '09:00' }]
+        }
+      };
+      await expect(
+        commandsForChat.invokeConversation('node', { ...createChatTask, userId: 2 })
+      ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+      const created = (await commandsForChat.invokeConversation('node', createChatTask)) as {
+        taskId: string;
+      };
+      expect(created).toMatchObject({
+        enabled: true,
+        revision: 1,
+        timezone: 'UTC',
+        nextRunAt: now + 9 * 3600000
+      });
+      expect(await store.nextWake()).toBe(now + 9 * 3600000);
+      expect(
+        await store.get({ ...hosted, workspaceId: conversationAutomationScope(2) }, created.taskId)
+      ).toBeUndefined();
+      const active = (await store.get(hosted, created.taskId))!;
+      expect(await store.canCleanConversation('node', 'chat')).toBe(false);
+      expect(await store.dueSessionPins(now)).toHaveLength(0);
+      expect(await store.taskPage([hosted], { sessionId: 'chat' }, page)).toMatchObject({
+        items: [{ targetKind: 'conversation' }]
+      });
+      await expect(
+        commandsForChat.invokeConversation('node', {
+          ...chat,
+          conversationId: 'other',
+          command: { action: 'get', taskId: active.id }
+        })
+      ).rejects.toThrow('SCHEDULE_NOT_FOUND');
+      await expect(
+        commandsForChat.invokeConversation('node', {
+          ...chat,
+          command: { action: 'pause', taskId: active.id, expectedRevision: 1 }
+        })
+      ).resolves.toMatchObject({ enabled: false, nextRunAt: null });
+      expect(await store.canCleanConversation('node', 'chat')).toBe(true);
+      await expect(
+        commandsForChat.invokeConversation('node', {
+          ...chat,
+          command: {
+            action: 'update',
+            taskId: active.id,
+            expectedRevision: 2,
+            patch: { name: 'Brief' }
+          }
+        })
+      ).resolves.toMatchObject({ enabled: false, revision: 3 });
+      await expect(
+        commandsForChat.invokeConversation('node', {
+          ...chat,
+          command: { action: 'resume', taskId: active.id, expectedRevision: 3 }
+        })
+      ).resolves.toMatchObject({ enabled: true, revision: 4 });
+      await withMysqlTransaction(pool, (c) =>
+        pauseConversationTasks(c, { ...chat, nodeId: 'node' }, false)
+      );
+      expect(await store.get(hosted, active.id)).toMatchObject({
+        enabled: false,
+        sessionId: 'chat',
+        revision: 5
+      });
+      await withMysqlTransaction(pool, (c) =>
+        pauseConversationTasks(c, { ...chat, nodeId: 'node' }, true)
+      );
+      expect(await store.get(hosted, active.id)).toMatchObject({ sessionId: null, revision: 6 });
+      await store.remove(hosted, active.id, 6);
+
+      // Losing the template on a later trigger must settle earlier catch-up attempts too.
+      let clock = now;
+      const timed = new AutomationStore(pool, () => clock);
+      const task = await timed.create({
+        ...hosted,
+        ownerUserId: 1,
+        sessionId: 'chat',
+        conversation: { id: 'chat', templateId: 'template' },
+        newSession: null,
+        runner: 'mar-agent',
+        name: 'Catch up',
+        objective: 'Brief',
+        timezone: 'UTC',
+        triggers: [
+          { kind: 'once', date: '2026-12-11', time: '00:01' },
+          { kind: 'once', date: '2026-12-11', time: '00:02' }
+        ],
+        graceMinutes: 5,
+        notifyOnTerminal: true,
+        enabled: true
+      });
+      clock += 60000;
+      const waiting = (await timed.claimTimed(hosted, task.id, 1, clock))!;
+      await timed.defer(waiting, 'CONVERSATION_RUN_ACTIVE');
+      expect(await timed.waiting()).toMatchObject([{ id: waiting.id }]);
+      clock += 60000;
+      const denied = (await timed.claimTimed(hosted, task.id, 1, clock))!;
+      await timed.closeUnaccepted(denied, 'SKIPPED', 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED');
+      expect(await timed.get(hosted, task.id)).toMatchObject({ enabled: false, revision: 2 });
+      expect(await timed.historyDetail(hosted, denied.id)).toMatchObject({
+        state: 'SKIPPED',
+        reason: 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+      });
+      expect(await timed.historyDetail(hosted, waiting.id)).toMatchObject({
+        state: 'SKIPPED',
+        reason: 'SCHEDULE_TASK_CHANGED'
+      });
+      await timed.remove(hosted, task.id, 2);
+    });
     const task = await store.create({
       ...scope,
       ownerUserId: 1,

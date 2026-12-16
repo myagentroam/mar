@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import mysql, { type Pool } from 'mysql2/promise';
 import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
+import { AUTOMATION_SCHEMA } from '../../packages/server-core/src/automation-schema.js';
 import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
@@ -50,6 +51,8 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
     expect(migration).toBeDefined();
     const connection = await pool.getConnection();
     try {
+      // Directory deletion also pauses tasks bound to the removed chat.
+      await connection.execute(AUTOMATION_SCHEMA.workspace_automations);
       await migration!.up(connection);
       await migration!.up(connection);
     } finally {

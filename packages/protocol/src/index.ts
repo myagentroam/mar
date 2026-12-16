@@ -2394,6 +2394,27 @@ const todoListItemSchema = conversationItemBaseSchema.extend({
     )
   })
 });
+const protocolIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/);
+export const conversationApprovalDecisionSchema = z.strictObject({
+  conversationId: protocolIdSchema,
+  runId: protocolIdSchema,
+  approvalId: protocolIdSchema,
+  decision: z.enum(['APPROVED', 'REJECTED'])
+});
+const toolApprovalItemSchema = conversationItemBaseSchema.extend({
+  kind: z.literal('approval_request'),
+  payload: z.object({
+    approvalId: protocolIdSchema,
+    approvalStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'WITHDRAWN']),
+    expiresAt: z.number().nonnegative().int(),
+    approval: z.object({
+      toolName: z.string(),
+      reason: z.string(),
+      input: z.unknown(),
+      source: z.unknown()
+    })
+  })
+});
 const approvalItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('approval'),
   payload: z.object({
@@ -2879,6 +2900,7 @@ export const conversationItemSchema = z.discriminatedUnion('kind', [
   commandExecutionItemSchema,
   fileChangeItemSchema,
   approvalItemSchema,
+  toolApprovalItemSchema,
   userInputRequestItemSchema,
   contextCompactionItemSchema,
   warningItemSchema,
@@ -2920,7 +2942,6 @@ export const conversationTurnSchema = z.object({
 });
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>;
 
-const protocolIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/);
 const stableStorageKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{7,159}$/);
 const contentHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const conversationRelativePathSchema = z
@@ -4562,6 +4583,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.message',
   'conversation.runtime.rollback',
   'conversation.runtime.interrupt',
+  'conversation.runtime.approval',
   'conversation.runtime.config.update',
   'conversation.runtime.template.switch',
   'conversation.runtime.image.read',

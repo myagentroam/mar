@@ -45,6 +45,11 @@
       "types": "./dist/automation-webhook-store.d.ts",
       "import": "./dist/automation-webhook-store.js"
     },
+    "./conversation-automation": {
+      "development": "./src/conversation-automation.ts",
+      "types": "./dist/conversation-automation.d.ts",
+      "import": "./dist/conversation-automation.js"
+    },
     "./automation-dispatch-bridge": {
       "development": "./src/automation-dispatch-bridge.ts",
       "types": "./dist/automation-dispatch-bridge.d.ts",

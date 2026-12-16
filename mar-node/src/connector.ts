@@ -229,6 +229,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.message',
   'conversation.runtime.rollback',
   'conversation.runtime.interrupt',
+  'conversation.runtime.approval',
   'conversation.runtime.config.update',
   'conversation.runtime.template.switch',
   'conversation.runtime.image.read',
@@ -594,6 +595,7 @@ export class NodeConnector {
       ...(options.capabilities ?? unavailableCapabilities()),
       automationExecution: {
         apiVersion: automationExecutionApiVersion,
+        conversation: true,
         sessionPin: true,
         webhookContext: true,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -632,6 +634,17 @@ export class NodeConnector {
           })
       },
       host: {
+        automationTool: (request, signal) =>
+          this.scheduledRunAuthorization.invokeAutomationTool(request, signal),
+        canCleanConversation: (id) => this.scheduledRunAuthorization.canCleanConversation(id),
+        notify: (request) => this.notificationChannelControl.notification(request),
+        scheduling: {
+          supportsAutomation: () => this.scheduledRunAuthorization.supportsConversation(),
+          supportsNotification: () => this.notificationChannelControl.supportsConversation(),
+          wake: () => this.wakeAutomationScheduler(),
+          beginConversation: (...args) => this.automationAdmission.beginConversation(...args),
+          observeConversation: (...args) => this.automationAdmission.observeConversation(...args)
+        },
         acquireConnectors,
         modelUsage: (grant, usage) => {
           const runId = usage.executionId ?? usage.requestId;
@@ -729,6 +742,7 @@ export class NodeConnector {
             ...this.browserCapability(),
             automationExecution: {
               apiVersion: automationExecutionApiVersion,
+              conversation: true,
               sessionPin: true,
               webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -1143,6 +1157,7 @@ export class NodeConnector {
       publish: (payload) => this.emitSessionWorkbenchEvent(payload)
     });
     this.runWorkbenchService = new RunWorkbenchService({
+      conversationApprovalPending: (...args) => this.conversationHosting.approvalPending(...args),
       runtime: this.runtime,
       readImage: async (runId, selector, gifPreview) =>
         typeof selector === 'number'

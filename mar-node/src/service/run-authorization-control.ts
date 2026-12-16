@@ -6,7 +6,7 @@ import {
   automationBeginSchema,
   automationSessionPinCheckSchema,
   automationSessionPinStatusSchema,
-  automationToolRequestSchema,
+  scopedAutomationToolSchema,
   automationToolResponseSchema,
   type AutomationPrepare,
   type ExecutionPrepareRequest,
@@ -29,6 +29,10 @@ export class RunAuthorizationControl {
   #connected = false;
   #closed = false;
   #sessionPin = false;
+  #conversation = false;
+  supportsConversation() {
+    return this.#connected && this.#conversation;
+  }
 
   constructor(private readonly send: (envelope: NodeEnvelope) => void) {}
 
@@ -38,6 +42,9 @@ export class RunAuthorizationControl {
   }
 
   setFeatures(payload: unknown): void {
+    this.#conversation =
+      (payload as { conversationAutomation?: { apiVersion?: unknown } } | null)
+        ?.conversationAutomation?.apiVersion === 1;
     this.#sessionPin =
       (payload as { automationSessionPin?: { apiVersion?: unknown } } | null)?.automationSessionPin
         ?.apiVersion === 1;
@@ -46,6 +53,7 @@ export class RunAuthorizationControl {
   disconnected(): void {
     this.#connected = false;
     this.#sessionPin = false;
+    this.#conversation = false;
     this.#generation++;
     for (const pending of [...this.#pending.values()])
       pending.reject(new Error(`${pending.prefix}_SERVER_UNAVAILABLE`));
@@ -61,6 +69,7 @@ export class RunAuthorizationControl {
       envelope.type !== 'automation.execution.prepare.response' &&
       envelope.type !== 'automation.execution.begin.response' &&
       envelope.type !== 'automation.tool.call.response' &&
+      envelope.type !== 'automation.conversation.cleanup.response' &&
       envelope.type !== 'automation.session.pin.status.response' &&
       envelope.type !== 'execution.prepare.response'
     )
@@ -105,6 +114,18 @@ export class RunAuthorizationControl {
     );
   }
 
+  canCleanConversation(conversationId: string): Promise<boolean> {
+    return this.exchange(
+      'automation.conversation.cleanup',
+      { conversationId },
+      'SCHEDULE',
+      (payload) => {
+        const response = automationSessionPinStatusSchema.parse(payload);
+        return 'allowed' in response && response.allowed;
+      }
+    );
+  }
+
   checkSessionPin(workspaceId: string, sessionId: string, receiptId?: string): Promise<boolean> {
     if (receiptId === undefined && !this.#sessionPin) return Promise.resolve(true);
     return this.exchange(
@@ -123,7 +144,7 @@ export class RunAuthorizationControl {
   invokeAutomationTool(input: unknown, signal: AbortSignal) {
     return this.exchange(
       'automation.tool.call',
-      automationToolRequestSchema.parse(input),
+      scopedAutomationToolSchema.parse(input),
       'SCHEDULE',
       (payload) => {
         const parsed = automationToolResponseSchema.safeParse(payload);

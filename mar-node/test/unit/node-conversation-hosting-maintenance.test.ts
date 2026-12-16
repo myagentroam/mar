@@ -151,6 +151,18 @@ describe('Node conversation hosting maintenance', () => {
     await expect(fixture.service.assertCanCreate()).resolves.toBeUndefined();
   });
 
+  it('retains an inactive conversation while it has a pending schedule', async () => {
+    const now = 100 * DAY_MS;
+    const guard = vi.fn(async () => false);
+    const f = await maintenanceFixture(now, guard);
+    const chat = await createConversation(f, 'scheduled-chat', now - 61 * DAY_MS);
+    await f.service.runAutomaticCleanup();
+    expect(guard).toHaveBeenCalledWith(chat.id);
+    expect(f.store.findConversationById(chat.id)).toBeDefined();
+    guard.mockResolvedValue(true);
+    await f.service.runAutomaticCleanup();
+    expect(f.store.findConversationById(chat.id)).toBeUndefined();
+  });
   it('runs the initial automatic cleanup immediately instead of waiting one interval', async () => {
     const now = 100 * DAY_MS;
     const fixture = await maintenanceFixture(now);
@@ -305,7 +317,10 @@ describe('Node conversation hosting maintenance', () => {
   });
 });
 
-async function maintenanceFixture(now = 10_000) {
+async function maintenanceFixture(
+  now = 10_000,
+  canCleanConversation?: (id: string) => Promise<boolean>
+) {
   const directory = await temporaryDirectory();
   const dataDirectory = join(directory, 'data');
   const database = new NodeDatabase(join(directory, 'node-runtime.sqlite'), 'node-1');
@@ -327,6 +342,7 @@ async function maintenanceFixture(now = 10_000) {
     store,
     inactiveRetentionDays: 60,
     now: () => currentNow,
+    canCleanConversation,
     filesystemCapacity: async () => filesystem,
     isConversationInUse: (conversationId) => inUse.has(conversationId),
     beginConversationCleanup: (conversationId) =>

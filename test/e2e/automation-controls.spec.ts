@@ -168,3 +168,23 @@ for (const width of [1280, 390]) {
     });
   });
 }
+
+test('hosted automations keep the conversation fixed without Workspace or Webhook controls', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}automation-controls.html?chat&locale=en-US`);
+  await expect(page.getByText('Current chat: Daily chat')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New automation' })).toBeEnabled();
+  await page.getByRole('button', { name: '每日检查', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Uses the current chat model/)).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: 'Workspace' })).toHaveCount(0);
+  await expect(dialog.getByText('Webhook')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, 'saved')))
+    .toMatchObject({
+      workspaceId: '@conversation:7',
+      patch: { target: { kind: 'existing', sessionId: 'bound' } }
+    });
+});

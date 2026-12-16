@@ -1,6 +1,9 @@
 import { effectScope, nextTick, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
-import { createAutomationSessionIndicators } from '../../src/service/automation-session-indicators.js';
+import {
+  createAutomationSessionIndicators,
+  conversationAutomationIndicators
+} from '../../src/service/automation-session-indicators.js';
 import type { AutomationInvalidation } from '../../src/service/automation-client.js';
 
 it('refreshes native Session markers only for the active scope and discards obsolete replies', async () => {
@@ -92,6 +95,38 @@ it('does not restore a stale marker when returning before another workspace fini
     await pending.promise;
     await nextTick();
     expect(hasUpcomingAutomation('native')).toBe(false);
+  } finally {
+    scope.stop();
+  }
+});
+
+it('tracks chat indicators across Nodes without leaking a matching ID between them', async () => {
+  const scope = effectScope();
+  const event = ref<AutomationInvalidation>();
+  const read = vi.fn(async ({ nodeId }: { nodeId: string }) => ({
+    sessionIds: [],
+    automationSessionIds: nodeId === 'a' ? ['same'] : []
+  }));
+  const has = scope.run(() =>
+    conversationAutomationIndicators({
+      owner: () => 7,
+      visible: () => [
+        { nodeId: 'a', id: 'same' },
+        { nodeId: 'b', id: 'same' }
+      ],
+      invalidation: () => event.value,
+      read
+    })
+  )!;
+  try {
+    await vi.waitFor(() => expect(has('a', 'same')).toBe(true));
+    expect(has('b', 'same')).toBe(false);
+    event.value = { workspaceId: 'work' };
+    await nextTick();
+    expect(read).toHaveBeenCalledTimes(2);
+    event.value = { workspaceId: '@conversation:7' };
+    await nextTick();
+    expect(read).toHaveBeenCalledTimes(4);
   } finally {
     scope.stop();
   }

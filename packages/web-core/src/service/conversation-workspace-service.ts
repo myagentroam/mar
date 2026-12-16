@@ -781,6 +781,18 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return conversation;
   }
 
+  async function decideApproval(
+    runId: string,
+    approvalId: string,
+    decision: 'APPROVED' | 'REJECTED'
+  ) {
+    const context = requireSelectedContext();
+    await options.request(`${conversationBasePath(context)}/approval`, {
+      method: 'POST',
+      body: JSON.stringify({ runId, approvalId, decision })
+    });
+  }
+
   async function interrupt(): Promise<boolean> {
     const context = requireSelectedContext();
     const response = await options.request<unknown>(`${conversationBasePath(context)}/interrupt`, {
@@ -1019,6 +1031,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     updateConfiguration,
     updateMetadata,
     interrupt,
+    decideApproval,
     deleteConversation,
     refreshFiles,
     deleteFile,

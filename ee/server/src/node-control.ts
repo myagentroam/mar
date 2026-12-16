@@ -22,6 +22,7 @@ import {
   automationNotificationSchema,
   automationSessionRemovedSchema,
   automationSessionPinCheckSchema,
+  conversationRetentionCheckSchema,
   automationExecutionApiVersion,
   automationPrepareSchema,
   publicErrorMessage,
@@ -30,8 +31,9 @@ import {
   marctlExecutionCredentialRequestSchema,
   modelUsageBatchSchema,
   notificationChannelsApiVersion,
-  automationToolRequestSchema,
+  scopedAutomationToolSchema,
   type AutomationToolRequest,
+  type ConversationToolRequest,
   type AutomationSessionPinRequest,
   type AutomationSessionPinCheck,
   terminalDirectNodeEventSchema,
@@ -149,7 +151,10 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
   readonly automationDispatch?: Pick<AutomationDispatchBridge, 'prepare' | 'begin'>;
-  readonly automationTool?: (nodeId: string, input: AutomationToolRequest) => Promise<unknown>;
+  readonly automationTool?: (
+    nodeId: string,
+    input: AutomationToolRequest | ConversationToolRequest
+  ) => Promise<unknown>;
   readonly automationRunFact?: (
     nodeId: string,
     fact: import('@myagentroam/protocol').AutomationExecutionFact
@@ -158,6 +163,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     notification: import('@myagentroam/protocol').AutomationNotification
   ) => Promise<void>;
+  readonly canCleanConversation?: (nodeId: string, conversationId: string) => Promise<boolean>;
   readonly automationAvailabilityChanged?: (nodeId: string) => void;
   readonly checkAutomationSessionPin?: (
     nodeId: string,
@@ -198,7 +204,12 @@ export class NodeControl extends NodeIdentityControl {
         ? {}
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
       conversationRecentRuns: true,
-      notificationChannels: { apiVersion: notificationChannelsApiVersion, labels: true }
+      conversationAutomation: { apiVersion: 1 },
+      notificationChannels: {
+        apiVersion: notificationChannelsApiVersion,
+        labels: true,
+        conversation: true
+      }
     };
   }
 
@@ -1202,6 +1213,18 @@ export class NodeControl extends NodeIdentityControl {
         );
       return true;
     }
+    if (envelope.type === 'automation.conversation.cleanup') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      const parsed = conversationRetentionCheckSchema.safeParse(envelope.payload);
+      const allowed =
+        parsed.success &&
+        (await this.consumers
+          .canCleanConversation?.(nodeId, parsed.data.conversationId)
+          .catch(() => false)) === true;
+      if (socket === this.automationConnection(nodeId))
+        this.send(socket, 'automation.conversation.cleanup.response', { allowed }, envelope.id);
+      return true;
+    }
     if (envelope.type === 'automation.session.pin.status') {
       if (socket !== this.automationConnection(nodeId)) return true;
       let payload: unknown;
@@ -1240,7 +1263,7 @@ export class NodeControl extends NodeIdentityControl {
       const respond = (payload: unknown) =>
         this.send(socket, 'automation.tool.call.response', payload, envelope.id);
       try {
-        const parsed = automationToolRequestSchema.safeParse(envelope.payload);
+        const parsed = scopedAutomationToolSchema.safeParse(envelope.payload);
         if (!parsed.success || this.consumers.automationTool === undefined)
           throw new Error('SCHEDULE_TOOL_INVALID');
         const result = await this.consumers.automationTool(nodeId, parsed.data);

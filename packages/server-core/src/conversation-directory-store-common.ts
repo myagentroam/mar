@@ -1,8 +1,7 @@
+import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type {
-  ConversationDirectoryChange,
   Conversation,
-  ConversationLocation,
   ConversationMetadataUpdateInput,
   ConversationProject
 } from '@myagentroam/protocol';
@@ -184,6 +183,7 @@ export async function deleteDirectoryRow(
        directory_version=VALUES(directory_version)`,
     [userId, nodeId, conversationId, sourceVersion, directoryVersion]
   );
+  await pauseConversationTasks(connection, input, true);
   await cleanup?.(connection, input);
   await connection.execute(
     'DELETE FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=?',

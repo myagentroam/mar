@@ -1,6 +1,6 @@
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { createTestSessionWatch } from './support/conversation-watch.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +33,45 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it('runs one scheduled input without steering, recursive tools or duplicate notifications', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const send = f.service.operations()['conversation.runtime.message']!;
+      const message = (id: string) => ({
+        conversationId,
+        clientMessageId: id,
+        prompt: 'News',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model],
+        __automation: { executionId: id, notifyOnTerminal: false }
+      });
+      const id = randomUUID();
+      await send(message(id));
+      await send(message(id));
+      await expect(send(message(randomUUID()))).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+      expect(f.scheduling.beginConversation).toHaveBeenCalledTimes(1);
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+      expect(f.runtime.startRun.mock.calls[0]?.[0].reserveExecution).toBe(
+        await f.scheduling.beginConversation.mock.results[0]!.value
+      );
+      expect(f.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
+        prompt: expect.stringContaining('mar_automation'),
+        userPrompt: expect.stringContaining('mar_automation')
+      });
+      expect(f.runtime.startRun.mock.calls[0]?.[0]).not.toHaveProperty('automationTool');
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalledOnce());
+      expect(f.scheduling.observeConversation).toHaveBeenCalledTimes(2);
+      expect(f.events.some((e) => (e.payload as { kind: string }).kind === 'notification')).toBe(
+        false
+      );
+    } finally {
+      await f.service.dispose();
+    }
+  });
   it('skips history and file loading only for the trusted owner probe, not an empty model catalog', async () => {
     const f = await watchFixture();
     try {
@@ -2491,7 +2530,16 @@ async function watchFixture(
   });
   let id = 0;
   const recentRuns = { projectConversation: vi.fn(), forgetConversation: vi.fn() };
+  const scheduling = {
+    supportsAutomation: () => true,
+    supportsNotification: () => true,
+    beginConversation: vi.fn(async () => vi.fn()),
+    observeConversation: vi.fn(),
+    wake: vi.fn()
+  };
   const service = new ConversationNodeService({
+    scheduling,
+    automationTool: vi.fn(),
     recentRuns,
     database,
     store,
@@ -2516,6 +2564,7 @@ async function watchFixture(
     slots,
     recentRuns,
     service,
+    scheduling,
     completeRun,
     workbench,
     ordinaryDelivery
@@ -2532,7 +2581,7 @@ function rollbackTurn(id: string, text: string, before: string | null) {
     status: 'SUCCEEDED' as const,
     model: 'model-1',
     effort: null,
-    access: 'full-access' as const,
+    access: 'auto' as const,
     rewind: { before, after: id },
     items: [
       {
