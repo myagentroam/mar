@@ -1066,6 +1066,30 @@ test('Hosted Files uploads, previews, and downloads through one browser Relay so
 }) => {
   const { verifyDownload } = await openConversationFileThroughRelay(page, 'text');
   await verifyDownload();
+  await page.keyboard.press('Escape');
+  let deletes = 0;
+  await page.route(
+    '**/api/nodes/node-1/conversations/conversation-1/files/file-upload-1',
+    (route) => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      deletes++;
+      return route.fulfill({ json: { deletedFileId: 'file-upload-1', files: [] } });
+    }
+  );
+  const remove = page.getByRole('button', { name: 'Delete file “browser-0.bin”' });
+  await remove.click();
+  const confirmation = page.getByRole('dialog');
+  const confirm = confirmation.getByRole('button', { name: 'Delete file', exact: true });
+  await expect(confirm).toHaveClass(/mar-ui-button--danger/);
+  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(confirmation).toHaveCount(0);
+  await expect(remove).toBeVisible();
+  expect(deletes).toBe(0);
+  await remove.click();
+  await confirm.click();
+  await expect(remove).toHaveCount(0);
+  expect(deletes).toBe(1);
 });
 
 async function verifyConversationFileContextMenu(page: Page, format: 'text' | 'markdown') {

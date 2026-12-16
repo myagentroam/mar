@@ -1115,6 +1115,7 @@ async function deleteProjectedFile(file: ConversationFileProjection): Promise<vo
       {
         icon: marIcon('warning'),
         type: 'warning',
+        confirmButtonType: 'danger',
         confirmButtonText: translate('conversations.fileDelete'),
         cancelButtonText: translate('common.cancel')
       }
