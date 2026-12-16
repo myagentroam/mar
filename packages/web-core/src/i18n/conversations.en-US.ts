@@ -98,6 +98,15 @@ export const conversationsEnUS = {
     filesDropNow: 'Release to upload files',
     filesUploaded: 'Uploaded {count} files.',
     fileUploadFailed: 'Failed to upload “{name}”: {message}',
+    refreshFiles: 'Refresh files',
+    folderDelete: 'Delete folder',
+    folderDeleteNamed: 'Delete folder “{name}”',
+    folderDeleteTitle: 'Delete folder?',
+    folderDeleteConfirmation:
+      'Delete “{name}” and all listed files in its subfolders? Files to delete: {count}. This cannot be undone.',
+    folderDeleted: 'Deleted the selected files from “{name}”. Total: {count}.',
+    folderDeleteStopped:
+      'Deletion stopped. Files deleted: {deleted} of {count}. {reason} Check the remaining files.',
     fileDelete: 'Delete file',
     fileDeleteNamed: 'Delete file “{name}”',
     fileDeleteTitle: 'Delete file?',

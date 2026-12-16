@@ -4,6 +4,8 @@ import type { ConversationFileProjection } from '@myagentroam/protocol';
 import type { ConversationFileTreeNode } from '../../service/conversation-file-tree-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
+import ConversationBranch from './ConversationBranch.vue';
+import FileTypeIcon from '../workspace/FileTypeIcon.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
 const props = withDefaults(
@@ -14,71 +16,61 @@ const props = withDefaults(
     directoryLabel: (path: string) => string;
     toggleDirectory: (path: string) => void;
     openFile: (file: ConversationFileProjection) => void;
-    deleteFile: (file: ConversationFileProjection) => void;
+    deleteBranch: (node: ConversationFileTreeNode) => void;
     deleteDisabled: boolean;
   }>(),
   { depth: 0 }
 );
 
-function disableLeavingBranch(branch: Element): void {
-  (branch as HTMLElement).inert = true;
+function deleteLabel(node: ConversationFileTreeNode): string {
+  return node.kind === 'DIRECTORY'
+    ? translate('conversations.folderDeleteNamed', { name: node.path })
+    : translate('conversations.fileDeleteNamed', { name: node.file.displayName });
 }
 </script>
 
 <template>
   <template v-for="node in nodes" :key="`${node.kind}:${node.path}`">
-    <template v-if="node.kind === 'DIRECTORY'">
+    <div class="file-row" :style="{ '--file-depth': depth }">
       <button
+        v-if="node.kind === 'DIRECTORY'"
         v-tooltip="node.path"
         class="file-directory"
-        :style="{ '--file-depth': depth }"
         type="button"
         :aria-expanded="directoryExpanded(node.path)"
         :aria-label="directoryLabel(node.path)"
         @click="toggleDirectory(node.path)"
       >
         <MarIcon name="chevron-right" class="file-directory-chevron" />
-        <MarIcon
-          :name="directoryExpanded(node.path) ? 'folder-open' : 'folder'"
-          class="file-directory-kind"
-        />
-        <span>{{ node.name }}</span>
+        <FileTypeIcon class="tree-kind" :name="node.name" :kind="node.kind" />
+        <span class="file-name">{{ node.name }}</span>
       </button>
-      <Transition name="file-branch" @before-leave="disableLeavingBranch">
-        <div v-if="directoryExpanded(node.path)" class="file-branch">
-          <div class="file-branch-content">
-            <ConversationFileTree v-bind="props" :nodes="node.children" :depth="depth + 1" />
-          </div>
-        </div>
-      </Transition>
-    </template>
-    <div
-      v-else
-      class="file-row"
-      :class="{ 'is-nested': depth > 0 }"
-      :style="{ '--file-depth': depth }"
-    >
       <button
+        v-else
         v-tooltip="node.file.relativePath"
         :aria-label="node.file.relativePath"
         class="file-open"
         type="button"
         @click="openFile(node.file)"
       >
-        <span>{{ node.file.displayName }}</span>
+        <FileTypeIcon class="tree-kind" :name="node.name" :kind="node.kind" />
+        <span class="file-name">{{ node.file.displayName }}</span>
         <small>{{ fileSizeLabel(node.file.size) }}</small>
       </button>
       <button
-        v-tooltip="translate('conversations.fileDeleteNamed', { name: node.file.displayName })"
+        v-tooltip="deleteLabel(node)"
         class="file-delete mar-icon-action mar-icon-action--inline"
         type="button"
         :disabled="deleteDisabled"
-        :aria-label="translate('conversations.fileDeleteNamed', { name: node.file.displayName })"
-        @click="deleteFile(node.file)"
+        :aria-label="deleteLabel(node)"
+        @click="deleteBranch(node)"
       >
         <MarIcon name="delete" />
       </button>
     </div>
+    <ConversationBranch v-if="node.kind === 'DIRECTORY'" :open="directoryExpanded(node.path)">
+      <ConversationFileTree v-bind="props" :nodes="node.children" :depth="depth + 1" />
+    </ConversationBranch>
   </template>
 </template>
 
@@ -88,14 +80,14 @@ function disableLeavingBranch(branch: Element): void {
   width: 100%;
   min-width: 0;
   min-height: 30px;
-  grid-template-columns: 12px 16px minmax(0, 1fr);
+  grid-template-columns: var(--tree-columns);
   align-items: center;
-  gap: 4px;
+  gap: 0;
   border: 0;
   border-radius: var(--mar-radius-selection);
   background: transparent;
   color: var(--mar-text-primary);
-  padding: 4px 8px 4px calc(8px + var(--file-depth) * 16px);
+  padding: 4px;
   text-align: left;
   font-weight: 400;
   cursor: pointer;
@@ -110,8 +102,7 @@ function disableLeavingBranch(branch: Element): void {
   outline-offset: -1px;
 }
 
-.file-directory > span {
-  margin-inline-start: 2px;
+.file-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -128,34 +119,16 @@ function disableLeavingBranch(branch: Element): void {
   transform: rotate(90deg);
 }
 
-.file-directory-kind {
-  font-size: 16px;
-  color: var(--mar-text-secondary);
+.tree-kind {
+  font-size: 0.875rem;
 }
-
-.file-branch {
-  display: grid;
-  grid-template-rows: 1fr;
-}
-
-.file-branch-content {
-  min-height: 0;
-  min-width: 0;
-}
-
-.file-branch-enter-active,
-.file-branch-leave-active {
-  overflow: clip;
-  transition: grid-template-rows var(--mar-motion-duration-collapse)
-    var(--mar-motion-easing-collapse);
-}
-
-.file-branch-enter-from,
-.file-branch-leave-to {
-  grid-template-rows: 0fr;
+.file-open .tree-kind {
+  grid-column: 2;
 }
 
 .file-row {
+  --tree-columns: 12px 18px minmax(0, 1fr);
+  padding-inline-start: min(calc(var(--file-depth) * 8px), 40px);
   display: grid;
   box-sizing: border-box;
   grid-template-columns: minmax(0, 1fr) 30px;
@@ -163,24 +136,21 @@ function disableLeavingBranch(branch: Element): void {
   border-radius: 6px;
 }
 
-.file-row.is-nested {
-  padding-inline-start: calc(22px + var(--file-depth) * 16px);
-}
-
-.file-row:hover {
+.file-row:has(.file-open):hover {
   background: var(--mar-fill-row-hover);
 }
 
 .file-open {
   display: grid;
+  min-inline-size: 0;
   width: 100%;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: var(--tree-columns) auto;
   align-items: center;
-  gap: 8px;
+  gap: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  padding: 7px 8px;
+  padding: 7px 4px;
   color: var(--mar-text-primary);
   text-align: left;
   cursor: pointer;
@@ -190,13 +160,8 @@ function disableLeavingBranch(branch: Element): void {
   outline-offset: -2px;
 }
 
-.file-open span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .file-open small {
+  margin-inline-start: 5px;
   justify-self: end;
   color: var(--mar-text-secondary);
   line-height: 1.35;
@@ -229,16 +194,14 @@ function disableLeavingBranch(branch: Element): void {
     min-height: 36px;
   }
 
-  .file-directory > span {
+  .file-directory > .file-name {
     white-space: normal;
     overflow-wrap: anywhere;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .file-directory-chevron,
-  .file-branch-enter-active,
-  .file-branch-leave-active {
+  .file-directory-chevron {
     transition: none;
   }
 }

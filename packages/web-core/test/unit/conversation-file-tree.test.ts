@@ -1,4 +1,7 @@
-import { buildConversationFileTree } from '../../src/service/conversation-file-tree-service.js';
+import {
+  buildConversationFileTree,
+  filesInBranch
+} from '../../src/service/conversation-file-tree-service.js';
 
 import { describe, expect, it } from 'vitest';
 type ConversationFileProjection = Parameters<typeof buildConversationFileTree>[0][number];
@@ -30,6 +33,8 @@ describe('Hosted conversation file tree', () => {
       ['DIRECTORY', 'reports'],
       ['FILE', 'notes.txt']
     ]);
+    expect(filesInBranch(tree[1]!).map((file) => file.id)).toEqual(['q1', 'q2', 'summary']);
+    expect(filesInBranch(tree[2]!).map((file) => file.id)).toEqual(['root']);
     expect(tree[1]).toMatchObject({
       children: [
         {

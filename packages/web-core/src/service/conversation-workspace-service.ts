@@ -906,6 +906,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   const {
+    listFiles,
     deleteFile,
     readFile,
     contentUrl,
@@ -934,6 +935,15 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       }
     }
   });
+
+  async function refreshFiles(): Promise<void> {
+    const context = requireSelectedContext();
+    const files = await listFiles(context);
+    const current = snapshot.value;
+    // Watch and local file mutations replace the array; never overwrite a newer list.
+    if (current && sameSelectedContext(context) && current.files === context.snapshot.files)
+      replaceSnapshot({ ...current, files });
+  }
 
   return {
     clear: () => {
@@ -1004,6 +1014,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     updateMetadata,
     interrupt,
     deleteConversation,
+    refreshFiles,
     deleteFile,
     readFile,
     downloadFile,

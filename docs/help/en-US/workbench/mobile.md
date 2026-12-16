@@ -5,15 +5,15 @@ lastUpdated: 2026-12-16
 
 # Continue on Mobile
 
-Tap the logo in the upper left and choose **Work** or **Chat**. Switching modes restores your previous content without opening a drawer. To browse Nodes and Workspaces, tap **Expand sidebar** to the left of the Workspace tabs. If no Workspace is selected, the button is next to the **Work** heading. The same button next to the page title opens chat history in **Chat** or the category menu in **Automations**, **Admin**, and **Settings**.
+Tap the logo in the upper left to choose **Work**, **Chat**, **Automations**, **Admin**, or **Settings**. A check mark identifies the current page. Switching to **Work** or **Chat** restores your previous content without opening a drawer. To browse Nodes and Workspaces, tap **Expand sidebar** to the left of the Workspace tabs. If no Workspace is selected, the button is next to the **Work** heading. The same button next to the page title opens chat history in **Chat** or the category menu in **Automations**, **Admin**, and **Settings**.
 
-To the right of the logo are **Sessions & notifications**, **Automations**, **Admin**, and **Settings**. Swipe these icons sideways if space is tight. **Notes** stays on the far right.
+**Sessions & notifications** and **Notes** sit next to the logo. In **Chat**, tap the folder at the right end of the chat title bar to open or close **Files**.
 
 In a work conversation, the title is on the left. The menu (which opens the session list), current session search, collaboration network, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 
 **Sessions & notifications** opens one custom panel with separate **Recent Sessions** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates a main Workspace session or a chat that is running or stopping. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
 
-Tap the fixed **Notes** icon on the right of the top bar to open the dialog without bringing up the keyboard. Use the close button or browser Back to return to your work. See [Personal notes](navigation.md#personal-notes).
+Tap **Notes** on the left of the top bar to open the dialog without bringing up the keyboard. Use the close button or browser Back to return to your work. See [Personal notes](navigation.md#personal-notes).
 
 Other top-bar menus, such as Work, Admin, and Settings, have no additional X close button; use the scrim, Escape, or the active top-bar entry to dismiss them. Browser Back, including the browser's edge-swipe back gesture, closes the menu before leaving the current work surface. Switching menu entries replaces the current panel rather than stacking panels; switching to Work or Chat closes existing menus. **Mark all as read** remains available when there are unread notifications. Opening the list alone does not mark all notifications read. Brief previews of new notifications do not automatically open the full panel or mark notifications read.
 

@@ -938,6 +938,30 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
   await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveText('Chat');
   await verifyConversationThemes(page, testInfo, 'hosted-mobile-en');
+  await page.locator('.brand-menu-trigger').click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('Chat');
+  await page.screenshot({ path: testInfo.outputPath('chat-menu.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
+    json(route, {
+      items: [],
+      nodes: [],
+      unavailableNodeIds: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false
+    })
+  );
+  await selectMobileMode(page, 'Automations');
+  await expect(page.locator('.brand-menu-trigger')).toHaveText('Automations');
+  await expect(page.locator('.activity-rail-notes button')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.conversation-mobile-files-button')).toHaveCount(0);
+  await page.screenshot({
+    path: testInfo.outputPath('narrow-automation.png'),
+    animations: 'disabled'
+  });
 });
 
 test('Conversation entry aligns compact controls across languages and viewport sizes', async ({
@@ -1797,7 +1821,9 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.locator('.history-controls')).toHaveCSS('padding-top', '0px');
   await expect(historyHeader).toHaveCSS('border-bottom-width', '0px');
   await expect(filesHeader).toHaveCSS('height', '44px');
-  await expect(filesHeader.locator('svg')).toHaveCount(0);
+  await expect(
+    filesHeader.getByRole('button', { name: '刷新文件' }).locator('[data-mar-icon="refresh"]')
+  ).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('.workbench')).toHaveCSS('transition-duration', '0s');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -2028,7 +2054,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.getByText('MAR Agent · Full Access', { exact: true })).toHaveCount(0);
   const firstFileOpen = page.locator('.file-open').first();
   const [fileNameBox, fileSizeBox] = await Promise.all([
-    firstFileOpen.locator('span').boundingBox(),
+    firstFileOpen.locator('.file-name').boundingBox(),
     firstFileOpen.locator('small').boundingBox()
   ]);
   expect(
@@ -2426,7 +2452,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     'aria-expanded',
     'false'
   );
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await selectMobileMode(page, '设置');
   await expect(page.locator('.workspace-tree')).toBeVisible();
   const settingsMobileHeader = await workbenchHeader.boundingBox();
   const settingsMobileBreadcrumb = await workbenchHeader.locator('.breadcrumb').boundingBox();
@@ -2607,10 +2633,21 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await historyRows[0].click();
   await expect(history).toBeHidden();
 
-  const mobileFilesButton = page.locator('.conversation-mobile-files-button');
+  const mobileFilesButton = page
+    .locator('.workbench-header')
+    .getByRole('button', { name: '文件', exact: true });
   const mobileFiles = page.locator('.conversation-files');
   await expect(mobileFilesButton).toBeVisible();
+  await expect(mobileFilesButton).toHaveCSS('box-shadow', 'none');
+  const filesBox = (await mobileFilesButton.boundingBox())!;
+  const historyToggleBox = (await page
+    .locator('.workbench-header .workbench-tree-toggle')
+    .boundingBox())!;
+  expect(filesBox.x + filesBox.width).toBe(page.viewportSize()!.width - historyToggleBox.x);
+  expect(filesBox.y).toBe(historyToggleBox.y);
+  expect(filesBox.height).toBe(historyToggleBox.height);
   await mobileFilesButton.click();
+  await expect(mobileFilesButton).toHaveAttribute('aria-expanded', 'true');
   await expect(mobileFiles).toBeVisible();
   await expect
     .poll(() => mobileFiles.evaluate((element) => Math.abs(element.getBoundingClientRect().left)))
@@ -2699,7 +2736,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       await selectMobileMode(page, menu);
       await expect(page.locator('.workspace-tree')).toBeHidden();
       await selectMobileMode(page, menu);
-    } else await page.getByRole('button', { name: menu, exact: true }).click();
+    } else await selectMobileMode(page, menu);
     await expect(page.locator('.workspace-tree')).toBeVisible();
     await selectMobileMode(page, '对话');
     await expect(history).toBeHidden();

@@ -649,6 +649,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await expect(editor).toBeVisible();
   await select('执行节点', 'Node A');
   await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
+  await editor.getByRole('button', { name: '添加执行时间' }).click();
   await expect(editor.getByRole('radio', { name: '每小时', exact: true })).toHaveCount(0);
   await expect(editor.getByRole('radio', { name: '每天', exact: true })).toBeEnabled();
   await editor.getByRole('tab', { name: '基本设置', exact: true }).click();
@@ -684,7 +685,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
   const active = () => editor.locator('.trigger-fields');
   const firstTime = editor.getByRole('textbox', { name: '时刻 1', exact: true });
-  const addTime = editor.getByRole('button', { name: '添加定时触发' });
+  const addTime = editor.getByRole('button', { name: '添加执行时间' });
   const catchUp = editor.getByRole('switch', { name: '错过指定时间后补跑' });
   const fillTime = async (index: number, value: string) => {
     const input = editor.getByRole('textbox', { name: `时刻 ${index}`, exact: true });
@@ -740,7 +741,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await onceDateInput.press('Enter');
   await expect(catchUp).not.toBeChecked();
   await expect(editor.locator('.preview li')).toHaveText('2027-01-01 10:00:00');
-  await editor.getByRole('button', { name: '收起定时触发 5' }).click();
+  await editor.getByRole('button', { name: '收起执行时间 5' }).click();
   await expect(editor.getByText('每周 · 周一, 周五')).toBeVisible();
   await expect(editor.getByText('每月 15, 31 日')).toBeVisible();
   await expect(editor.getByText('2028-03-01 · 仅一次')).toBeVisible();
@@ -751,7 +752,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(editor.getByText('每周 · 周一, 周五')).toBeInViewport();
   await page.screenshot({ path: info.outputPath('scheduled-clock-mobile.png') });
-  await editor.getByRole('button', { name: '编辑定时触发 3' }).click();
+  await editor.getByRole('button', { name: '编辑执行时间 3' }).click();
   await expect(active().getByRole('combobox', { name: '星期', exact: true })).toBeInViewport();
   await page.screenshot({ path: info.outputPath('scheduled-clock-weekly-mobile.png') });
   await page.setViewportSize(desktopViewport);
@@ -777,7 +778,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await minuteTags.first().scrollIntoViewIfNeeded();
   await expect(minuteTags.nth(1)).toBeInViewport();
   await page.setViewportSize(desktopViewport);
-  await editor.getByRole('button', { name: '收起定时触发 6' }).click();
+  await editor.getByRole('button', { name: '收起执行时间 6' }).click();
   await expect(editor.getByText('第 15, 45 分钟', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await expect(editor).not.toBeVisible();
@@ -880,6 +881,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await page.screenshot({ path: info.outputPath('scheduled-agent-model-mobile.png') });
   await page.setViewportSize(desktopViewport);
   await editor.getByRole('tab', { name: '定时触发', exact: true }).click();
+  await addTime.click();
   const onceDate = active().getByRole('textbox', { name: '日期 1', exact: true });
   await onceDate.fill('2028-12-01');
   await onceDate.press('Enter');
@@ -931,7 +933,10 @@ test('Automations select a node, save multiple run times, and open execution rec
   await expect(historyTable.getByRole('row')).toHaveCount(2);
   await expect(recordButton).toBeFocused();
   expect(historyQueries).toHaveLength(requestsBeforeBack);
-  await editor.getByRole('button', { name: '关闭', exact: true }).click();
+  await editor
+    .getByRole('button', { name: '关闭', exact: true })
+    .filter({ hasText: '关闭' })
+    .click();
   await expect(editor).not.toBeVisible();
   await expect(recordsButton).toBeFocused();
   if (!(await scheduleMenu.isVisible())) await toggle.click();
@@ -994,14 +999,17 @@ test('Automations select a node, save multiple run times, and open execution rec
     path: info.outputPath('scheduled-history-mobile.png'),
     animations: 'disabled'
   });
-  await editor.getByRole('button', { name: '关闭', exact: true }).click();
+  await editor
+    .getByRole('button', { name: '关闭', exact: true })
+    .filter({ hasText: '关闭' })
+    .click();
   await expect(editor).not.toBeVisible();
   const clock = page.getByRole('button', { name: '自动化', exact: true });
-  await expect(toggle).toBeHidden();
+  await expect(toggle).toBeVisible();
   await expect(header.getByRole('heading', { name: '执行记录' })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await clock.click();
-  await expect(clock).toHaveAttribute('aria-expanded', 'true');
+  await selectMobileMode(page, '自动化');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(scheduleMenu).toBeInViewport();
   await expect(scheduleMenu.getByRole('button', { name: '执行记录' })).toHaveAttribute(
     'aria-current',
@@ -1012,10 +1020,10 @@ test('Automations select a node, save multiple run times, and open execution rec
     animations: 'disabled'
   });
   await scheduleMenu.getByRole('button', { name: '执行记录' }).click();
-  await expect(clock).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(scheduleMenu).toBeHidden();
   await expect.poll(() => historyQueries.at(-1)?.searchParams.has('taskId')).toBe(false);
-  await clock.click();
+  await selectMobileMode(page, '自动化');
   await scheduleMenu.getByRole('button', { name: '我的自动化' }).click();
   await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
   await expect(scheduleMenu).toBeHidden();

@@ -27,11 +27,12 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import ConversationBranch from './ConversationBranch.vue';
+import WorkbenchSidebarResize from '../workbench/WorkbenchSidebarResize.vue';
 import WorkbenchSidebarPanel from '../workbench/WorkbenchSidebarPanel.vue';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import type {
   Conversation,
-  ConversationFileProjection,
   ConversationProject,
   ConversationSnapshot,
   ConversationSummary
@@ -49,7 +50,12 @@ import {
 } from 'vue';
 import { createConversationImageService } from '../../service/conversation-image-service.js';
 import { createConversationScrollService } from '../../service/conversation-scroll-service.js';
-import { buildConversationFileTree } from '../../service/conversation-file-tree-service.js';
+import {
+  buildConversationFileTree,
+  matchesFileRevision,
+  filesInBranch,
+  type ConversationFileTreeNode
+} from '../../service/conversation-file-tree-service.js';
 import { createConversationFilePreviewService } from '../../service/conversation-file-preview-service.js';
 import { projectedFilePath } from '../../service/conversation-file-preview-service.js';
 import { createStandaloneFileWindowService } from '../../service/standalone-file-window-service.js';
@@ -100,6 +106,7 @@ const props = defineProps<{
     conversationId: string
   ) => NotificationUnreadKind | undefined;
 }>();
+const historyPanel = ref<InstanceType<typeof WorkbenchSidebarPanel>>();
 const standaloneFileWindow = createStandaloneFileWindowService();
 const toolReview = createToolChangeReviewService(props.request);
 const toolChangeEnabled = computed(() => interactionReady.value);
@@ -119,6 +126,7 @@ async function openChangeSourceFile(path: string): Promise<void> {
   if (filePreview.visible.value) toolReview.clear();
 }
 const emit = defineEmits<{
+  resizeSidebar: [width: number];
   closeMobileHistory: [];
 }>();
 interface ConversationHistorySection {
@@ -317,8 +325,10 @@ const mobileFilesOpen = defineModel<boolean>('mobileFilesOpen', { default: false
 const filesDragging = ref(false);
 const uploadingDroppedFiles = ref(false);
 const relatedFilesInput = ref<HTMLInputElement>();
-const relatedFilesUploadController = new AbortController();
-const deletingFileId = ref<string>();
+const relatedFilesController = new AbortController();
+const deletingFiles = ref(false);
+const refreshingFiles = ref(false);
+let fileSelectionEpoch = 0;
 const rollbackPending = ref(false);
 const composer = ref<{
   restoreMessage(text: string): void;
@@ -412,9 +422,18 @@ const projectPageNeedsMarker = computed(
       props.workspace.projectsCursor.value !== null ||
       props.workspace.projectsError.value !== undefined)
 );
-const historyHasUngroupedSection = computed(() =>
-  historySections.value.some((section) => section.scope.kind === 'ungrouped')
-);
+const historyGroups = computed(() => [
+  {
+    key: 'projects',
+    open: projectDirectoryExpanded.value || Boolean(filter.value.trim()),
+    sections: historySections.value.filter((section) => section.scope.kind === 'project')
+  },
+  {
+    key: 'chats',
+    open: true,
+    sections: historySections.value.filter((section) => section.scope.kind === 'ungrouped')
+  }
+]);
 const directoryFirstRead = computed(
   () =>
     loadingDirectory.value && !props.workspace.projectsLoaded.value && !ungroupedRange.value?.loaded
@@ -523,11 +542,6 @@ function closeMobileHistory(): void {
 function closeMobilePanels(): void {
   mobileFilesOpen.value = false;
   closeMobileHistory();
-}
-
-function openMobileFiles(): void {
-  closeMobileHistory();
-  mobileFilesOpen.value = true;
 }
 
 function fileDirectoryExpanded(path: string): boolean {
@@ -1038,17 +1052,17 @@ async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> 
   let uploaded = 0;
   try {
     for (const file of files) {
-      if (relatedFilesUploadController.signal.aborted) break;
+      if (relatedFilesController.signal.aborted) break;
       try {
         await props.workspace.uploadFile(
           file,
           createUuid(),
           undefined,
-          relatedFilesUploadController.signal
+          relatedFilesController.signal
         );
         uploaded += 1;
       } catch (error) {
-        if (relatedFilesUploadController.signal.aborted) break;
+        if (relatedFilesController.signal.aborted) break;
         showMessage(
           translate('conversations.fileUploadFailed', {
             name: file.name,
@@ -1062,7 +1076,7 @@ async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> 
   } finally {
     uploadingDroppedFiles.value = false;
   }
-  if (uploaded > 0 && !relatedFilesUploadController.signal.aborted)
+  if (uploaded > 0 && !relatedFilesController.signal.aborted)
     showMessage(
       translate('conversations.filesUploaded', {
         count: uploaded
@@ -1075,37 +1089,91 @@ function dragContainsFiles(event: DragEvent): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files');
 }
 
-async function deleteProjectedFile(file: ConversationFileProjection): Promise<void> {
-  if (!filesWritable.value || deletingFileId.value !== undefined) return;
+async function refreshFiles(): Promise<void> {
+  const epoch = fileSelectionEpoch;
+  refreshingFiles.value = true;
+  try {
+    await props.workspace.refreshFiles();
+  } catch (error) {
+    if (epoch === fileSelectionEpoch && !relatedFilesController.signal.aborted)
+      showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (epoch === fileSelectionEpoch) refreshingFiles.value = false;
+  }
+}
+
+async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
+  if (!filesWritable.value || deletingFiles.value) return;
+  const epoch = fileSelectionEpoch;
+  const files = filesInBranch(node);
+  const folder = node.kind === 'DIRECTORY';
+  const name = folder ? node.path : node.file.displayName;
+  const count = files.length;
   try {
     await MarMessageBox.confirm(
-      translate('conversations.fileDeleteConfirmation', { name: file.displayName }),
-      translate('conversations.fileDeleteTitle'),
+      folder
+        ? translate('conversations.folderDeleteConfirmation', { name, count })
+        : translate('conversations.fileDeleteConfirmation', { name }),
+      translate(folder ? 'conversations.folderDeleteTitle' : 'conversations.fileDeleteTitle'),
       {
         icon: marIcon('warning'),
         type: 'warning',
         confirmButtonType: 'danger',
-        confirmButtonText: translate('conversations.fileDelete'),
+        confirmButtonText: translate(
+          folder ? 'conversations.folderDelete' : 'conversations.fileDelete'
+        ),
         cancelButtonText: translate('common.cancel')
       }
     );
   } catch {
     return;
   }
-  deletingFileId.value = file.id;
+  const current = () => epoch === fileSelectionEpoch && !relatedFilesController.signal.aborted;
+  if (!current() || deletingFiles.value) return;
+  deletingFiles.value = true;
+  let deleted = 0;
   try {
-    await props.workspace.deleteFile(file.id);
-    if (filePreview.file.value?.id === file.id) filePreview.close();
+    // Recheck the entire selection before the first write, then each pending file after awaits.
+    const published = new Map(props.workspace.snapshot.value?.files.map((file) => [file.id, file]));
+    if (files.some((file) => !matchesFileRevision(file, published.get(file.id))))
+      throw new Error('CONVERSATION_FILE_CONFLICT');
+    for (const file of files) {
+      if (!current()) return;
+      if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
+      if (
+        deleted > 0 &&
+        !matchesFileRevision(
+          file,
+          props.workspace.snapshot.value?.files.find((item) => item.id === file.id)
+        )
+      )
+        throw new Error('CONVERSATION_FILE_CONFLICT');
+      await props.workspace.deleteFile(file.id);
+      if (!current()) return;
+      deleted++;
+      if (filePreview.file.value?.id === file.id) filePreview.close();
+    }
     showMessage(
-      translate('conversations.fileDeleted', {
-        name: file.displayName
-      }),
+      folder
+        ? translate('conversations.folderDeleted', { name, count })
+        : translate('conversations.fileDeleted', { name }),
       'success'
     );
   } catch (error) {
-    showMessage(conversationErrorMessage(error), 'error', error);
+    if (current())
+      showMessage(
+        folder
+          ? translate('conversations.folderDeleteStopped', {
+              deleted,
+              count,
+              reason: conversationErrorMessage(error)
+            })
+          : conversationErrorMessage(error),
+        'error',
+        error
+      );
   } finally {
-    if (deletingFileId.value === file.id) deletingFileId.value = undefined;
+    deletingFiles.value = false;
   }
 }
 
@@ -1244,7 +1312,15 @@ watch(
     } else void selectLatestIfNeeded();
   }
 );
-watch(selectedConversationKey, closePreview);
+watch(
+  selectedConversationKey,
+  () => {
+    fileSelectionEpoch++;
+    refreshingFiles.value = false;
+    closePreview();
+  },
+  { flush: 'sync' }
+);
 watch(selectedConversationKey, toolReview.clear);
 watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
 watch(selectedConversationKey, () => {
@@ -1295,7 +1371,7 @@ onBeforeUnmount(entry.dispose);
 onMounted(loadDirectory);
 onBeforeUnmount(() => {
   directorySequence++;
-  relatedFilesUploadController.abort();
+  relatedFilesController.abort();
   conversationResizeObserver?.disconnect();
   filePreview.dispose();
 });
@@ -1318,6 +1394,7 @@ onBeforeUnmount(() => {
     </Transition>
 
     <WorkbenchSidebarPanel
+      ref="historyPanel"
       id="conversation-pane-history"
       :collapsed="sidebarCollapsed"
       tabindex="-1"
@@ -1381,7 +1458,7 @@ onBeforeUnmount(() => {
               :aria-expanded="projectDirectoryExpanded"
               @click="toggleProjectDirectory"
             >
-              <MarIcon :name="projectDirectoryExpanded ? 'chevron-down' : 'chevron-right'" />
+              <MarIcon name="chevron-right" class="history-chevron" />
               <strong>{{ translate('conversations.projectsTitle') }}</strong>
             </button>
             <h3 v-else>{{ translate('conversations.projectsTitle') }}</h3>
@@ -1395,9 +1472,11 @@ onBeforeUnmount(() => {
               <MarIcon name="project-add" :size="19" />
             </button>
           </header>
+        </section>
+        <ConversationBranch v-for="group in historyGroups" :key="group.key" :open="group.open">
           <p
             v-if="
-              projectDirectoryExpanded &&
+              group.key === 'projects' &&
               workspace.projectsLoaded.value &&
               !workspace.projectsStale.value &&
               !workspace.projectsError.value &&
@@ -1408,10 +1487,381 @@ onBeforeUnmount(() => {
           >
             {{ translate('conversations.noProjects') }}
           </p>
-        </section>
-        <template v-for="section in historySections" :key="section.key">
+          <template v-for="section in group.sections" :key="section.key">
+            <section
+              class="conversation-directory-section"
+              :class="
+                section.scope.kind === 'project'
+                  ? 'conversation-project-group'
+                  : 'conversation-ungrouped-group'
+              "
+            >
+              <header class="conversation-directory-heading">
+                <template v-if="section.scope.kind === 'project'">
+                  <button
+                    v-if="!filter.trim()"
+                    class="conversation-project-toggle"
+                    type="button"
+                    :aria-label="
+                      translate('conversations.projectRow', {
+                        name: section.project?.name ?? section.scope.projectId
+                      })
+                    "
+                    :aria-expanded="section.expanded"
+                    :class="{ 'is-drop-target': dropTargetProjectId === section.scope.projectId }"
+                    @click="toggleProject(section.scope.projectId)"
+                    @dragover.prevent="dropTargetProjectId = section.scope.projectId"
+                    @dragleave="clearProjectDropTarget"
+                    @drop="dropConversationOnProject($event, section.scope.projectId)"
+                  >
+                    <MarIcon name="chevron-right" class="history-chevron" />
+                    <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
+                    <MarIcon
+                      v-if="
+                        section.project?.pinnedAt !== null &&
+                        section.project?.pinnedAt !== undefined
+                      "
+                      name="pin"
+                      class="conversation-project-pin"
+                      role="img"
+                      aria-hidden="false"
+                      :aria-label="translate('conversations.pinnedLabel')"
+                    />
+                  </button>
+                  <h3 v-else>{{ section.project?.name ?? section.scope.projectId }}</h3>
+                  <button
+                    v-if="section.project"
+                    class="conversation-project-start mar-icon-action mar-icon-action--inline"
+                    type="button"
+                    v-tooltip="translate('conversations.create')"
+                    :aria-label="
+                      translate('conversations.newChatInProject', { name: section.project.name })
+                    "
+                    @click="beginNewConversation(section.project.id)"
+                  >
+                    <MarIcon name="session-add" :size="18" />
+                  </button>
+                  <MarDropdown
+                    v-if="section.project"
+                    class="conversation-project-actions"
+                    placement="bottom-end"
+                    popper-class="conversation-project-action-menu"
+                    trigger="click"
+                  >
+                    <button
+                      class="conversation-project-more-button mar-icon-action mar-icon-action--inline"
+                      type="button"
+                      :aria-label="
+                        translate('conversations.projectMoreActions', {
+                          name: section.project.name
+                        })
+                      "
+                    >
+                      <MarIcon name="more" />
+                    </button>
+                    <template #dropdown>
+                      <MarDropdownMenu>
+                        <MarDropdownItem
+                          @click="
+                            setProjectPinned(section.project!, section.project!.pinnedAt === null)
+                          "
+                        >
+                          <MarIcon :name="section.project.pinnedAt === null ? 'pin' : 'pin-off'" />
+                          {{
+                            translate(
+                              section.project.pinnedAt === null
+                                ? 'conversations.pinProject'
+                                : 'conversations.unpinProject'
+                            )
+                          }}
+                        </MarDropdownItem>
+                        <MarDropdownItem @click="renameProject(section.project!)">
+                          <MarIcon name="edit" />{{ translate('conversations.renameProject') }}
+                        </MarDropdownItem>
+                        <MarDropdownItem divided @click="deleteProject(section.project!)">
+                          <MarIcon name="delete" />{{
+                            translate('conversations.deleteProjectAction')
+                          }}
+                        </MarDropdownItem>
+                      </MarDropdownMenu>
+                    </template>
+                  </MarDropdown>
+                </template>
+                <button
+                  v-else-if="!filter.trim()"
+                  class="conversation-ungrouped-toggle"
+                  type="button"
+                  :aria-expanded="section.expanded"
+                  :class="{ 'is-drop-target': dropTargetProjectId === null }"
+                  @dragover.prevent="dropTargetProjectId = null"
+                  @dragleave="clearProjectDropTarget"
+                  @drop="dropConversationOnProject($event, null)"
+                  @click="toggleUngrouped"
+                >
+                  <MarIcon name="chevron-right" class="history-chevron" />
+                  <strong>{{ translate('conversations.ungroupedTitle') }}</strong>
+                </button>
+                <h3 v-else>{{ translate('conversations.ungroupedTitle') }}</h3>
+                <button
+                  v-if="section.scope.kind === 'ungrouped'"
+                  type="button"
+                  class="mar-icon-action mar-icon-action--inline conversation-section-add"
+                  v-tooltip="translate('conversations.create')"
+                  :aria-label="translate('conversations.create')"
+                  @click="beginNewConversation(null)"
+                >
+                  <MarIcon name="session-add" :size="19" />
+                </button>
+              </header>
+              <ConversationBranch :open="section.expanded"
+                ><div class="conversation-directory-items">
+                  <p
+                    v-if="
+                      section.range?.loaded &&
+                      !section.range.stale &&
+                      !section.range.loading &&
+                      !section.range.error &&
+                      section.items.length === 0 &&
+                      !filter.trim()
+                    "
+                    class="history-empty-text"
+                  >
+                    {{ translate('conversations.noHistory') }}
+                  </p>
+                  <article
+                    v-for="conversation in section.items"
+                    :key="conversationKey(conversation)"
+                    class="mar-session-reorder-item conversation-history-row"
+                    :class="{
+                      selected:
+                        conversation.nodeId === workspace.selectedNodeId.value &&
+                        conversation.id === workspace.selectedConversationId.value
+                    }"
+                    draggable="true"
+                    @dragstart="startConversationDrag($event, conversation)"
+                    @dragend="dropTargetProjectId = undefined"
+                    @mouseenter="hoveredConversationKey = conversationKey(conversation)"
+                    @mouseleave="hoveredConversationKey = undefined"
+                    @focusin="focusedConversationKey = conversationKey(conversation)"
+                    @focusout="clearConversationFocus"
+                    @contextmenu="
+                      mutatingConversationKey === undefined &&
+                      contextMenus.open(conversationKey(conversation), $event)
+                    "
+                    @keydown="
+                      mutatingConversationKey === undefined &&
+                      contextMenus.open(conversationKey(conversation), $event)
+                    "
+                  >
+                    <button
+                      class="history-open"
+                      type="button"
+                      :aria-label="conversationTitle(conversation)"
+                      :aria-current="
+                        conversation.nodeId === workspace.selectedNodeId.value &&
+                        conversation.id === workspace.selectedConversationId.value
+                          ? 'page'
+                          : undefined
+                      "
+                      :aria-description="historyActivityLabel(conversation.activity.status)"
+                      @click="openConversationFromList(conversation)"
+                    >
+                      <span class="history-title-row mar-session-list-title">
+                        <MarIcon
+                          v-if="conversation.pinnedAt !== null"
+                          name="pin"
+                          class="history-pin-indicator"
+                          role="img"
+                          aria-hidden="false"
+                          :aria-label="translate('conversations.pinnedLabel')"
+                        />
+                        <span
+                          v-if="workspace.conversationHasActiveRun(conversation)"
+                          v-tooltip="historyActivityLabel(conversation.activity.status)"
+                          class="history-run-indicator mar-session-activity running"
+                          aria-hidden="true"
+                          ><i
+                        /></span>
+                        <NotificationUnreadBadge
+                          class="history-unread-label"
+                          :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
+                        />
+                        <strong>{{ conversationTitle(conversation) }}</strong>
+                      </span>
+                      <time
+                        class="mar-session-list-meta"
+                        :datetime="new Date(conversation.lastActivityAt).toISOString()"
+                        >{{
+                          translate('presentation.lastActivity', {
+                            value: absoluteSessionTime(conversation.lastActivityAt)
+                          })
+                        }}</time
+                      >
+                    </button>
+                    <MarDropdown
+                      v-if="conversationActionsVisible(conversationKey(conversation))"
+                      :ref="contextMenus.bind(conversationKey(conversation))"
+                      :disabled="mutatingConversationKey !== undefined"
+                      class="history-row-actions"
+                      placement="bottom-end"
+                      popper-class="session-action-menu"
+                      trigger="click"
+                      @visible-change="
+                        setConversationActionMenuVisible($event, conversationKey(conversation))
+                      "
+                    >
+                      <button
+                        v-tooltip="
+                          translate('conversations.moreActions', {
+                            title: conversationTitle(conversation)
+                          })
+                        "
+                        class="history-more-button mar-icon-action mar-icon-action--inline"
+                        type="button"
+                        :aria-label="
+                          translate('conversations.moreActions', {
+                            title: conversationTitle(conversation)
+                          })
+                        "
+                      >
+                        <MarIcon name="more" />
+                      </button>
+                      <template #dropdown>
+                        <MarDropdownMenu>
+                          <MarDropdownItem
+                            @click="
+                              setConversationPinned(conversation, conversation.pinnedAt === null)
+                            "
+                          >
+                            <MarIcon :name="conversation.pinnedAt === null ? 'pin' : 'pin-off'" />
+                            {{
+                              translate(
+                                conversation.pinnedAt === null
+                                  ? 'conversations.pin'
+                                  : 'conversations.unpin'
+                              )
+                            }}
+                          </MarDropdownItem>
+                          <MarDropdownItem @click="editConversationTitle(conversation)"
+                            ><MarIcon name="edit" />{{
+                              translate('conversations.editTitle')
+                            }}</MarDropdownItem
+                          >
+                          <MarDropdownItem
+                            v-if="conversation.projectId !== null"
+                            @click="moveConversationToProject(conversation, null)"
+                          >
+                            <MarIcon name="folder" />{{
+                              translate('conversations.moveToUngrouped')
+                            }}
+                          </MarDropdownItem>
+                          <MarDropdown submenu :persistent="false">
+                            <MarDropdownItem icon="folder">{{
+                              translate('conversations.moveToProject')
+                            }}</MarDropdownItem>
+                            <template #dropdown>
+                              <MarDropdownMenu>
+                                <MarDropdownItem
+                                  v-for="project in workspace.projects.value.filter(
+                                    (candidate) => candidate.id !== conversation.projectId
+                                  )"
+                                  :key="project.id"
+                                  @click="moveConversationToProject(conversation, project.id)"
+                                  ><MarIcon name="folder" /><span
+                                    class="conversation-move-target"
+                                    >{{ project.name }}</span
+                                  ></MarDropdownItem
+                                >
+                                <MarDropdownItem @click="createProjectFromHistory(conversation)">
+                                  <MarIcon name="project-add" />{{
+                                    translate('conversations.newProject')
+                                  }}
+                                </MarDropdownItem>
+                              </MarDropdownMenu>
+                            </template>
+                          </MarDropdown>
+                          <MarDropdownItem divided @click="deleteConversation(conversation)"
+                            ><MarIcon name="delete" />{{
+                              translate('conversations.delete')
+                            }}</MarDropdownItem
+                          >
+                        </MarDropdownMenu>
+                      </template>
+                    </MarDropdown>
+                  </article>
+                  <div
+                    v-if="
+                      section.scope.kind === 'project' &&
+                      !filter.trim() &&
+                      section.range &&
+                      (!section.range.loaded ||
+                        section.range.stale ||
+                        section.range.nextCursor !== null ||
+                        section.range.error !== undefined)
+                    "
+                    :ref="
+                      (element) =>
+                        setWaterfallMarker(
+                          section.key,
+                          'directory',
+                          element as Element | null,
+                          section.scope
+                        )
+                    "
+                    class="mar-list-append-state conversation-range-append-state"
+                    :aria-busy="section.range.loading"
+                  >
+                    <span
+                      v-if="section.range.loading"
+                      role="status"
+                      :aria-label="translate('common.loading')"
+                      ><MarBusyIndicator class="mar-read-loading-indicator"
+                    /></span>
+                    <MarButton
+                      v-if="section.range.error !== undefined && !section.range.loading"
+                      link
+                      @click="retryWaterfallMarker(section.key)"
+                      >{{ translate('common.loadFailedRetry') }}</MarButton
+                    >
+                  </div>
+                </div></ConversationBranch
+              >
+            </section>
+            <div
+              v-if="
+                section.scope.kind === 'ungrouped' &&
+                section.expanded &&
+                !filter.trim() &&
+                section.range
+              "
+              :ref="
+                (element) =>
+                  setWaterfallMarker(
+                    section.key,
+                    'directory',
+                    element as Element | null,
+                    section.scope
+                  )
+              "
+              class="mar-list-append-state conversation-range-append-state"
+              :aria-busy="section.range.loading"
+            >
+              <span
+                v-if="section.range.loading"
+                role="status"
+                :aria-label="translate('common.loading')"
+                ><MarBusyIndicator class="mar-read-loading-indicator"
+              /></span>
+              <MarButton
+                v-if="section.range.error !== undefined && !section.range.loading"
+                link
+                @click="retryWaterfallMarker(section.key)"
+                >{{ translate('common.loadFailedRetry') }}</MarButton
+              >
+            </div>
+          </template>
           <div
-            v-if="section.scope.kind === 'ungrouped' && projectPageNeedsMarker"
+            v-if="group.key === 'projects' && projectPageNeedsMarker"
             :ref="
               (element) => setWaterfallMarker('projects', 'projects', element as Element | null)
             "
@@ -1435,391 +1885,7 @@ onBeforeUnmount(() => {
               >{{ translate('common.loadFailedRetry') }}</MarButton
             >
           </div>
-          <section
-            class="conversation-directory-section"
-            :class="
-              section.scope.kind === 'project'
-                ? 'conversation-project-group'
-                : 'conversation-ungrouped-group'
-            "
-          >
-            <header class="conversation-directory-heading">
-              <template v-if="section.scope.kind === 'project'">
-                <button
-                  v-if="!filter.trim()"
-                  class="conversation-project-toggle"
-                  type="button"
-                  :aria-label="
-                    translate('conversations.projectRow', {
-                      name: section.project?.name ?? section.scope.projectId
-                    })
-                  "
-                  :aria-expanded="section.expanded"
-                  :class="{ 'is-drop-target': dropTargetProjectId === section.scope.projectId }"
-                  @click="toggleProject(section.scope.projectId)"
-                  @dragover.prevent="dropTargetProjectId = section.scope.projectId"
-                  @dragleave="clearProjectDropTarget"
-                  @drop="dropConversationOnProject($event, section.scope.projectId)"
-                >
-                  <MarIcon :name="section.expanded ? 'chevron-down' : 'chevron-right'" />
-                  <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
-                  <MarIcon
-                    v-if="
-                      section.project?.pinnedAt !== null && section.project?.pinnedAt !== undefined
-                    "
-                    name="pin"
-                    class="conversation-project-pin"
-                    role="img"
-                    aria-hidden="false"
-                    :aria-label="translate('conversations.pinnedLabel')"
-                  />
-                </button>
-                <h3 v-else>{{ section.project?.name ?? section.scope.projectId }}</h3>
-                <button
-                  v-if="section.project"
-                  class="conversation-project-start mar-icon-action mar-icon-action--inline"
-                  type="button"
-                  v-tooltip="translate('conversations.create')"
-                  :aria-label="
-                    translate('conversations.newChatInProject', { name: section.project.name })
-                  "
-                  @click="beginNewConversation(section.project.id)"
-                >
-                  <MarIcon name="session-add" :size="18" />
-                </button>
-                <MarDropdown
-                  v-if="section.project"
-                  class="conversation-project-actions"
-                  placement="bottom-end"
-                  popper-class="conversation-project-action-menu"
-                  trigger="click"
-                >
-                  <button
-                    class="conversation-project-more-button mar-icon-action mar-icon-action--inline"
-                    type="button"
-                    :aria-label="
-                      translate('conversations.projectMoreActions', { name: section.project.name })
-                    "
-                  >
-                    <MarIcon name="more" />
-                  </button>
-                  <template #dropdown>
-                    <MarDropdownMenu>
-                      <MarDropdownItem
-                        @click="
-                          setProjectPinned(section.project!, section.project!.pinnedAt === null)
-                        "
-                      >
-                        <MarIcon :name="section.project.pinnedAt === null ? 'pin' : 'pin-off'" />
-                        {{
-                          translate(
-                            section.project.pinnedAt === null
-                              ? 'conversations.pinProject'
-                              : 'conversations.unpinProject'
-                          )
-                        }}
-                      </MarDropdownItem>
-                      <MarDropdownItem @click="renameProject(section.project!)">
-                        <MarIcon name="edit" />{{ translate('conversations.renameProject') }}
-                      </MarDropdownItem>
-                      <MarDropdownItem divided @click="deleteProject(section.project!)">
-                        <MarIcon name="delete" />{{
-                          translate('conversations.deleteProjectAction')
-                        }}
-                      </MarDropdownItem>
-                    </MarDropdownMenu>
-                  </template>
-                </MarDropdown>
-              </template>
-              <button
-                v-else-if="!filter.trim()"
-                class="conversation-ungrouped-toggle"
-                type="button"
-                :aria-expanded="section.expanded"
-                :class="{ 'is-drop-target': dropTargetProjectId === null }"
-                @dragover.prevent="dropTargetProjectId = null"
-                @dragleave="clearProjectDropTarget"
-                @drop="dropConversationOnProject($event, null)"
-                @click="toggleUngrouped"
-              >
-                <MarIcon :name="section.expanded ? 'chevron-down' : 'chevron-right'" />
-                <strong>{{ translate('conversations.ungroupedTitle') }}</strong>
-              </button>
-              <h3 v-else>{{ translate('conversations.ungroupedTitle') }}</h3>
-              <button
-                v-if="section.scope.kind === 'ungrouped'"
-                type="button"
-                class="mar-icon-action mar-icon-action--inline conversation-section-add"
-                v-tooltip="translate('conversations.create')"
-                :aria-label="translate('conversations.create')"
-                @click="beginNewConversation(null)"
-              >
-                <MarIcon name="session-add" :size="19" />
-              </button>
-            </header>
-            <div v-if="section.expanded" class="conversation-directory-items">
-              <p
-                v-if="
-                  section.range?.loaded &&
-                  !section.range.stale &&
-                  !section.range.loading &&
-                  !section.range.error &&
-                  section.items.length === 0 &&
-                  !filter.trim()
-                "
-                class="history-empty-text"
-              >
-                {{ translate('conversations.noHistory') }}
-              </p>
-              <article
-                v-for="conversation in section.items"
-                :key="conversationKey(conversation)"
-                class="mar-session-reorder-item conversation-history-row"
-                :class="{
-                  selected:
-                    conversation.nodeId === workspace.selectedNodeId.value &&
-                    conversation.id === workspace.selectedConversationId.value
-                }"
-                draggable="true"
-                @dragstart="startConversationDrag($event, conversation)"
-                @dragend="dropTargetProjectId = undefined"
-                @mouseenter="hoveredConversationKey = conversationKey(conversation)"
-                @mouseleave="hoveredConversationKey = undefined"
-                @focusin="focusedConversationKey = conversationKey(conversation)"
-                @focusout="clearConversationFocus"
-                @contextmenu="
-                  mutatingConversationKey === undefined &&
-                  contextMenus.open(conversationKey(conversation), $event)
-                "
-                @keydown="
-                  mutatingConversationKey === undefined &&
-                  contextMenus.open(conversationKey(conversation), $event)
-                "
-              >
-                <button
-                  class="history-open"
-                  type="button"
-                  :aria-label="conversationTitle(conversation)"
-                  :aria-current="
-                    conversation.nodeId === workspace.selectedNodeId.value &&
-                    conversation.id === workspace.selectedConversationId.value
-                      ? 'page'
-                      : undefined
-                  "
-                  :aria-description="historyActivityLabel(conversation.activity.status)"
-                  @click="openConversationFromList(conversation)"
-                >
-                  <span class="history-title-row mar-session-list-title">
-                    <MarIcon
-                      v-if="conversation.pinnedAt !== null"
-                      name="pin"
-                      class="history-pin-indicator"
-                      role="img"
-                      aria-hidden="false"
-                      :aria-label="translate('conversations.pinnedLabel')"
-                    />
-                    <span
-                      v-if="workspace.conversationHasActiveRun(conversation)"
-                      v-tooltip="historyActivityLabel(conversation.activity.status)"
-                      class="history-run-indicator mar-session-activity running"
-                      aria-hidden="true"
-                      ><i
-                    /></span>
-                    <NotificationUnreadBadge
-                      class="history-unread-label"
-                      :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
-                    />
-                    <strong>{{ conversationTitle(conversation) }}</strong>
-                  </span>
-                  <time
-                    class="mar-session-list-meta"
-                    :datetime="new Date(conversation.lastActivityAt).toISOString()"
-                    >{{
-                      translate('presentation.lastActivity', {
-                        value: absoluteSessionTime(conversation.lastActivityAt)
-                      })
-                    }}</time
-                  >
-                </button>
-                <MarDropdown
-                  v-if="conversationActionsVisible(conversationKey(conversation))"
-                  :ref="contextMenus.bind(conversationKey(conversation))"
-                  :disabled="mutatingConversationKey !== undefined"
-                  class="history-row-actions"
-                  placement="bottom-end"
-                  popper-class="session-action-menu"
-                  trigger="click"
-                  @visible-change="
-                    setConversationActionMenuVisible($event, conversationKey(conversation))
-                  "
-                >
-                  <button
-                    v-tooltip="
-                      translate('conversations.moreActions', {
-                        title: conversationTitle(conversation)
-                      })
-                    "
-                    class="history-more-button mar-icon-action mar-icon-action--inline"
-                    type="button"
-                    :aria-label="
-                      translate('conversations.moreActions', {
-                        title: conversationTitle(conversation)
-                      })
-                    "
-                  >
-                    <MarIcon name="more" />
-                  </button>
-                  <template #dropdown>
-                    <MarDropdownMenu>
-                      <MarDropdownItem
-                        @click="setConversationPinned(conversation, conversation.pinnedAt === null)"
-                      >
-                        <MarIcon :name="conversation.pinnedAt === null ? 'pin' : 'pin-off'" />
-                        {{
-                          translate(
-                            conversation.pinnedAt === null
-                              ? 'conversations.pin'
-                              : 'conversations.unpin'
-                          )
-                        }}
-                      </MarDropdownItem>
-                      <MarDropdownItem @click="editConversationTitle(conversation)"
-                        ><MarIcon name="edit" />{{
-                          translate('conversations.editTitle')
-                        }}</MarDropdownItem
-                      >
-                      <MarDropdownItem
-                        v-if="conversation.projectId !== null"
-                        @click="moveConversationToProject(conversation, null)"
-                      >
-                        <MarIcon name="folder" />{{ translate('conversations.moveToUngrouped') }}
-                      </MarDropdownItem>
-                      <MarDropdown submenu :persistent="false">
-                        <MarDropdownItem icon="folder">{{
-                          translate('conversations.moveToProject')
-                        }}</MarDropdownItem>
-                        <template #dropdown>
-                          <MarDropdownMenu>
-                            <MarDropdownItem
-                              v-for="project in workspace.projects.value.filter(
-                                (candidate) => candidate.id !== conversation.projectId
-                              )"
-                              :key="project.id"
-                              @click="moveConversationToProject(conversation, project.id)"
-                              ><MarIcon name="folder" /><span class="conversation-move-target">{{
-                                project.name
-                              }}</span></MarDropdownItem
-                            >
-                            <MarDropdownItem @click="createProjectFromHistory(conversation)">
-                              <MarIcon name="project-add" />{{
-                                translate('conversations.newProject')
-                              }}
-                            </MarDropdownItem>
-                          </MarDropdownMenu>
-                        </template>
-                      </MarDropdown>
-                      <MarDropdownItem divided @click="deleteConversation(conversation)"
-                        ><MarIcon name="delete" />{{
-                          translate('conversations.delete')
-                        }}</MarDropdownItem
-                      >
-                    </MarDropdownMenu>
-                  </template>
-                </MarDropdown>
-              </article>
-              <div
-                v-if="
-                  section.scope.kind === 'project' &&
-                  !filter.trim() &&
-                  section.range &&
-                  (!section.range.loaded ||
-                    section.range.stale ||
-                    section.range.nextCursor !== null ||
-                    section.range.error !== undefined)
-                "
-                :ref="
-                  (element) =>
-                    setWaterfallMarker(
-                      section.key,
-                      'directory',
-                      element as Element | null,
-                      section.scope
-                    )
-                "
-                class="mar-list-append-state conversation-range-append-state"
-                :aria-busy="section.range.loading"
-              >
-                <span
-                  v-if="section.range.loading"
-                  role="status"
-                  :aria-label="translate('common.loading')"
-                  ><MarBusyIndicator class="mar-read-loading-indicator"
-                /></span>
-                <MarButton
-                  v-if="section.range.error !== undefined && !section.range.loading"
-                  link
-                  @click="retryWaterfallMarker(section.key)"
-                  >{{ translate('common.loadFailedRetry') }}</MarButton
-                >
-              </div>
-            </div>
-          </section>
-          <div
-            v-if="
-              section.scope.kind === 'ungrouped' &&
-              section.expanded &&
-              !filter.trim() &&
-              section.range
-            "
-            :ref="
-              (element) =>
-                setWaterfallMarker(
-                  section.key,
-                  'directory',
-                  element as Element | null,
-                  section.scope
-                )
-            "
-            class="mar-list-append-state conversation-range-append-state"
-            :aria-busy="section.range.loading"
-          >
-            <span
-              v-if="section.range.loading"
-              role="status"
-              :aria-label="translate('common.loading')"
-              ><MarBusyIndicator class="mar-read-loading-indicator"
-            /></span>
-            <MarButton
-              v-if="section.range.error !== undefined && !section.range.loading"
-              link
-              @click="retryWaterfallMarker(section.key)"
-              >{{ translate('common.loadFailedRetry') }}</MarButton
-            >
-          </div>
-        </template>
-        <div
-          v-if="projectPageNeedsMarker && !historyHasUngroupedSection"
-          :ref="(element) => setWaterfallMarker('projects', 'projects', element as Element | null)"
-          class="mar-list-append-state conversation-project-append-state"
-          :aria-busy="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
-        >
-          <span
-            v-if="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
-            role="status"
-            :aria-label="translate('common.loading')"
-            ><MarBusyIndicator class="mar-read-loading-indicator"
-          /></span>
-          <MarButton
-            v-if="
-              workspace.projectsError.value &&
-              !workspace.loadingProjects.value &&
-              !workspace.loadingMoreProjects.value
-            "
-            link
-            @click="retryWaterfallMarker('projects')"
-            >{{ translate('common.loadFailedRetry') }}</MarButton
-          >
-        </div>
+        </ConversationBranch>
         <div v-if="filter.trim() && historySections.length === 0" class="history-empty-text">
           {{ translate('conversations.noLoadedHistoryMatches') }}
         </div>
@@ -1828,22 +1894,19 @@ onBeforeUnmount(() => {
         </p>
       </div>
     </WorkbenchSidebarPanel>
+    <WorkbenchSidebarResize
+      v-if="!mobileViewport && !sidebarCollapsed"
+      :target="historyPanel?.element"
+      sidebar-id="conversation-pane-history"
+      gesture-key="conversations"
+      @resize="emit('resizeSidebar', $event)"
+    />
 
     <main
       id="conversation-pane-conversation"
       class="conversation-main"
       :inert="mobileViewport && (mobileHistoryOpen || mobileFilesOpen)"
     >
-      <button
-        v-tooltip="translate('conversations.mobileFiles')"
-        v-if="mobileViewport"
-        class="conversation-mobile-files-button"
-        type="button"
-        :aria-label="translate('conversations.mobileFiles')"
-        @click="openMobileFiles"
-      >
-        <MarIcon name="folder-open" />
-      </button>
       <MarAlert
         v-if="workspace.snapshot.value?.error"
         class="snapshot-error-alert"
@@ -1979,6 +2042,18 @@ onBeforeUnmount(() => {
     >
       <header class="pane-header files-header">
         <h2>{{ translate('conversations.filesTitle') }}</h2>
+        <MarButton
+          v-if="selectedSummary"
+          v-tooltip="translate('conversations.refreshFiles')"
+          class="mar-icon-action mar-workbench-action"
+          :aria-label="translate('conversations.refreshFiles')"
+          :disabled="!interactionReady || deletingFiles || refreshingFiles"
+          :loading="refreshingFiles"
+          :aria-busy="refreshingFiles"
+          :icon="marIcon('refresh')"
+          text
+          @click="refreshFiles"
+        />
       </header>
       <template v-if="selectedSummary !== undefined">
         <input
@@ -2016,8 +2091,8 @@ onBeforeUnmount(() => {
             :directory-label="fileDirectoryActionLabel"
             :toggle-directory="toggleFileDirectory"
             :open-file="filePreview.openFile"
-            :delete-file="deleteProjectedFile"
-            :delete-disabled="!filesWritable || deletingFileId !== undefined"
+            :delete-branch="deleteBranch"
+            :delete-disabled="!filesWritable || deletingFiles"
           />
         </div>
       </template>
@@ -2388,8 +2463,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   min-height: 44px;
   flex: 0 0 44px;
-  justify-content: flex-start;
-  padding: 8px 14px;
+  padding: 4px 8px 4px 14px;
 }
 
 .related-files-input {
@@ -2463,8 +2537,7 @@ onBeforeUnmount(() => {
   font-size: var(--mar-font-size-meta);
 }
 
-.conversation-scrim,
-.conversation-mobile-files-button {
+.conversation-scrim {
   display: none;
 }
 
@@ -2486,23 +2559,6 @@ onBeforeUnmount(() => {
     display: block;
     border: 0;
     background: var(--mar-overlay-scrim);
-    cursor: pointer;
-  }
-
-  .conversation-mobile-files-button {
-    position: absolute;
-    z-index: 4;
-    top: 8px;
-    right: 10px;
-    display: inline-grid;
-    width: 34px;
-    height: 34px;
-    place-items: center;
-    border: 1px solid var(--mar-border-medium);
-    border-radius: 8px;
-    background: var(--mar-bg-panel);
-    color: var(--mar-text-secondary);
-    box-shadow: 0 2px 8px var(--mar-shadow-soft);
     cursor: pointer;
   }
 

@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 import { selectAppearanceOption } from './support/web-auth-settings-fixture.js';
@@ -697,7 +698,7 @@ test('Mobile password dialog returns without submitting and reopens without the 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await selectMobileMode(page, '设置');
   await page.getByRole('button', { name: '账户安全', exact: true }).click();
   const open = page.getByRole('button', { name: '修改密码', exact: true });
   const dialog = page.getByRole('dialog', { name: '修改密码', exact: true });
@@ -1055,61 +1056,40 @@ test('English mobile navigation stays on one line without hiding notifications',
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await selectMobileMode(page, '设置');
   await page.getByRole('button', { name: '外观', exact: true }).click();
   await selectAppearanceOption(page, '语言', 'English');
 
-  const navigation = page.locator('.activity-rail nav');
-  await expect(navigation.getByRole('button', { name: 'Admin', exact: true })).toBeVisible();
-  const activity = navigation.getByRole('button', {
-    name: 'Sessions & notifications',
-    exact: true
-  });
-  await expect(navigation.getByRole('button').first()).toHaveAccessibleName(
-    'Sessions & notifications'
-  );
-  // Opening Settings may scroll its entry into view. Check the inbox at the start of the same strip.
-  await navigation.evaluate((element) => (element.scrollLeft = 0));
+  const bar = page.locator('.workbench-navigation-bar');
+  const brand = bar.locator('.brand-menu-trigger');
+  await expect(brand).toHaveText('Settings');
+  await brand.click();
+  await expect(page.getByRole('menuitemradio')).toHaveText([
+    'Work',
+    'Chat',
+    'Automations',
+    'Admin',
+    'Settings'
+  ]);
+  await page.keyboard.press('Escape');
+  const activity = bar.getByRole('button', { name: 'Sessions & notifications', exact: true });
   await expect(activity).toBeInViewport({ ratio: 1 });
-  const row = await navigation.getByRole('button').evaluateAll((buttons) =>
+  await expect(bar.getByRole('button', { name: 'Notes', exact: true })).toBeInViewport({
+    ratio: 1
+  });
+  const row = await bar.getByRole('button').evaluateAll((buttons) =>
     buttons.map((button) => {
       const bounds = button.getBoundingClientRect();
       return Math.round(bounds.top + bounds.height / 2);
     })
   );
-  expect(row).toHaveLength(6);
+  expect(row).toHaveLength(3);
   expect(new Set(row).size).toBe(1);
-  const bounds = await navigation.evaluate((nav) => {
-    const style = getComputedStyle(nav);
-    return {
-      navigationClientWidth: nav.clientWidth,
-      navigationScrollWidth: nav.scrollWidth,
-      navigationMinWidth: style.minWidth,
-      navigationTouchAction: style.touchAction,
-      navigationOverscrollInline: style.overscrollBehaviorInline,
-      documentWidth: document.documentElement.scrollWidth,
-      viewportWidth: window.innerWidth
-    };
-  });
-  expect(bounds.navigationScrollWidth).toBeGreaterThanOrEqual(bounds.navigationClientWidth);
-  expect(bounds.navigationMinWidth).toBe('0px');
-  expect(bounds.navigationTouchAction).toContain('pan-x');
-  expect(bounds.navigationTouchAction).toContain('pinch-zoom');
-  expect(bounds.navigationOverscrollInline).toBe('contain');
-  expect(bounds.documentWidth).toBeLessThanOrEqual(bounds.viewportWidth);
-  if (bounds.navigationScrollWidth > bounds.navigationClientWidth) {
-    const initialActivityX = (await activity.boundingBox())!.x;
-    await navigation.evaluate((element) => {
-      element.scrollLeft = element.scrollWidth;
-    });
-    const maxScrollLeft = await navigation.evaluate(
-      (element) => element.scrollWidth - element.clientWidth
-    );
-    await expect
-      .poll(() => navigation.evaluate((element) => element.scrollLeft))
-      .toBe(maxScrollLeft);
-    expect((await activity.boundingBox())!.x).toBeCloseTo(initialActivityX - maxScrollLeft, 0);
-  }
+  expect(
+    await bar.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
   await activity.click();
   await expect(page.getByRole('tab', { name: 'Notifications', exact: true })).toBeVisible();
   expect(writes).toEqual([]);
@@ -1417,12 +1397,12 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   await expect(
     brand.getByRole('button', { name: 'MyAgentRoam 菜单' }).locator('img')
   ).toBeVisible();
-  await expect(brand).toHaveCSS('flex-shrink', '0');
+  await expect(page.locator('.workbench-navigation-bar')).toHaveCSS('flex-shrink', '0');
   await expect(page.getByRole('button', { name: '收起侧栏' })).toHaveCount(0);
-  await page.getByRole('button', { name: '设置' }).click();
+  await selectMobileMode(page, '设置');
   const [settingsBrandBounds, settingsRailBounds] = await Promise.all([
     brand.boundingBox(),
-    page.locator('.activity-rail').boundingBox()
+    page.locator('.activity-center-trigger').boundingBox()
   ]);
   expect(settingsBrandBounds?.height).toBe(settingsRailBounds?.height);
   const mobileSettingsMenu = page.getByRole('navigation', { name: '设置菜单' });
@@ -1439,11 +1419,11 @@ test('Branding stays on the rail while settings panels switch on the right', asy
       : Math.round(firstItem.getBoundingClientRect().top - drawer.getBoundingClientRect().top);
   };
   await expect.poll(() => mobileSettingsMenu.evaluate(menuTopInset)).toBe(8);
-  await page.getByRole('button', { name: '管理', exact: true }).click();
+  await selectMobileMode(page, '管理');
   const managementMenu = page.getByRole('navigation', { name: '管理菜单' });
   await expect(managementMenu).toBeVisible();
   await expect.poll(() => managementMenu.evaluate(menuTopInset)).toBe(8);
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await selectMobileMode(page, '设置');
   await expect(page.locator('.workbench.settings.compact')).toHaveCSS('margin-left', '0px');
   const mobileSettingsBounds = await page
     .locator('.workbench.settings.compact')
@@ -1458,7 +1438,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   });
   await page.getByRole('button', { name: '关闭侧滑菜单' }).click();
   await expect(page.getByRole('navigation', { name: '设置菜单' })).toHaveCount(0);
-  await page.getByRole('button', { name: '管理', exact: true }).click();
+  await selectMobileMode(page, '管理');
   await page.getByRole('button', { name: '系统信息' }).click();
   await expect(page.locator('.workbench')).toHaveClass(/settings/);
   await expect(page.locator('.license-management')).toBeVisible();

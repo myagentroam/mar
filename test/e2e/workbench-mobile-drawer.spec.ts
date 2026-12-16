@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -38,14 +39,20 @@ for (const theme of ['daylight', 'dark']) {
       await brand.tap();
       await expect(brand).toHaveAttribute('aria-expanded', 'true');
       await expect(menu.getByRole('menuitem')).toHaveText(['版本 v0.10.1', 'Web性能', '帮助']);
-      await expect(menu.getByRole('menuitemradio')).toHaveText(['工作', '对话']);
+      await expect(menu.getByRole('menuitemradio')).toHaveText([
+        '工作',
+        '对话',
+        '自动化',
+        '管理',
+        '设置'
+      ]);
       await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText('工作');
-      const modeSize = await brand.evaluate((button) => getComputedStyle(button).fontSize);
+      await expect(brand).toHaveCSS('font-size', '15px');
       for (const item of await menu
         .getByRole('menuitem')
         .or(menu.getByRole('menuitemradio'))
         .all()) {
-        await expect(item).toHaveCSS('font-size', modeSize);
+        await expect(item).toHaveCSS('font-size', '16px');
       }
       const version = menu.getByRole('menuitem', { name: '版本 v0.10.1，刷新当前页面' });
       const icons = menu.getByRole('menuitem').locator('svg.mar-icon');
@@ -60,14 +67,14 @@ for (const theme of ['daylight', 'dark']) {
       await page.screenshot({
         path: testInfo.outputPath(`mobile-brand-${theme}.png`),
         animations: 'disabled',
-        clip: { x: 0, y: 0, width: 390, height: 290 }
+        clip: { x: 0, y: 0, width: 390, height: 400 }
       });
 
       await page.keyboard.press('Escape');
       await expect(menu).toBeHidden();
       await expect(brand).toBeFocused();
       await page.keyboard.press('ArrowDown');
-      for (const name of ['工作', '对话']) {
+      for (const name of ['工作', '对话', '自动化', '管理', '设置']) {
         await expect(menu.getByRole('menuitemradio', { name })).toBeFocused();
         await page.keyboard.press('ArrowDown');
       }
@@ -629,7 +636,7 @@ for (const scenario of [
       .poll(() => drawer.evaluate((element) => element.getBoundingClientRect().x))
       .toBeCloseTo(0, 0);
     const bounds = (await drawer.boundingBox())!;
-    const railBounds = (await page.locator('.activity-rail').boundingBox())!;
+    const railBounds = (await page.locator('.workbench-navigation-bar').boundingBox())!;
     expect(bounds.width).toBeCloseTo(Math.min(300, scenario.width - 48), 3);
     expect(bounds.y).toBeCloseTo(railBounds.y + railBounds.height, 1);
     expect(bounds.y + bounds.height).toBeCloseTo(scenario.height, 1);
@@ -682,15 +689,13 @@ for (const scenario of [
 
     for (const view of ['nodes', 'management', 'settings']) {
       const toggle = async () => {
-        if (view === 'nodes') {
-          await page.getByTestId('workbench-brand').getByRole('button').click();
-          await page.getByRole('menuitemradio').first().click();
-        } else
-          await page
-            .locator(
-              `.nav-menu-button:has([data-mar-icon="${view === 'management' ? 'administration' : 'settings'}"])`
-            )
-            .click();
+        await page.locator('.brand-menu-trigger').click();
+        const icon =
+          view === 'nodes' ? 'workspace' : view === 'management' ? 'administration' : 'settings';
+        await page
+          .getByRole('menuitemradio')
+          .filter({ has: page.locator(`[data-mar-icon="${icon}"]`) })
+          .click();
       };
       await toggle();
       await expect(drawer).toBeVisible();
@@ -783,19 +788,19 @@ test('Mobile menu history coalesces rapid reopening and preserves the selected r
     .toBe(true);
   expect(await page.evaluate(() => history.state.foreign)).toBe('keep');
   const length = await page.evaluate(() => history.length);
-  const settings = page.locator('.nav-menu-button:has([data-mar-icon="settings"])');
-  await settings.click();
+  const settings = () => selectMobileMode(page, 'Settings');
+  await settings();
   await expect(panel.locator('.settings-nav')).toBeVisible();
   expect(await page.evaluate(() => history.length)).toBe(length);
   await page.goBack();
   await expect(panel).toHaveCount(0);
-  await expect(settings).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.brand-menu-trigger')).toHaveText('Settings');
   await expect(page).toHaveURL(/view=settings/);
   expect(await page.evaluate(() => history.state.foreign)).toBe('keep');
-  await settings.click();
+  await settings();
   await expect(panel).toBeVisible();
   await expect(panel.locator('.mobile-menu-header')).toHaveCount(0);
-  await settings.click();
+  await settings();
   await expect(panel).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => history.state?.__marTemporaryLayer)).toBeUndefined();
 });
@@ -1157,26 +1162,26 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
     ['Settings', 'Account'],
     ['Admin', 'System']
   ] as const) {
-    await page.getByRole('button', { name: label, exact: true }).click();
+    await selectMobileMode(page, label);
     await expect(drawer.getByRole('button', { name: entry, exact: true })).toBeVisible();
-    const leavingNavigation = await page.evaluate((name) => {
-      const trigger = [...document.querySelectorAll<HTMLButtonElement>('.nav-menu-button')].find(
-        (button) => button.getAttribute('aria-label') === name
-      );
-      trigger!.click();
-      return new Promise<{ active: boolean; entries: string[] }>((resolve) => {
-        requestAnimationFrame(() =>
-          resolve({
-            active: document
-              .querySelector('.workspace-tree')!
-              .classList.contains('mobile-menu-leave-active'),
-            entries: [...document.querySelectorAll('.settings-nav button')].map(
-              (button) => button.textContent?.trim() ?? ''
-            )
-          })
-        );
+    await brand.click();
+    const leavingNavigation = await page
+      .getByRole('menuitemradio', { name: label, exact: true })
+      .evaluate((trigger) => {
+        (trigger as HTMLElement).click();
+        return new Promise<{ active: boolean; entries: string[] }>((resolve) => {
+          requestAnimationFrame(() =>
+            resolve({
+              active: document
+                .querySelector('.workspace-tree')!
+                .classList.contains('mobile-menu-leave-active'),
+              entries: [...document.querySelectorAll('.settings-nav button')].map(
+                (button) => button.textContent?.trim() ?? ''
+              )
+            })
+          );
+        });
       });
-    }, label);
     expect(leavingNavigation.active).toBe(true);
     expect(leavingNavigation.entries).toContain(entry);
     await expect(drawer).not.toBeVisible();

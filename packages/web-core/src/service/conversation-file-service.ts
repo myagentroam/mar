@@ -1,5 +1,6 @@
 import {
   conversationFileDeleteResultSchema,
+  conversationFilesSchema,
   conversationUploadPreflightResultSchema,
   conversationUploadSchema,
   type ConversationFileProjection,
@@ -37,6 +38,17 @@ export function createConversationFileService(options: {
   }
   function conversationBasePath(target: FileTarget): string {
     return `/api/nodes/${encodeURIComponent(target.nodeId)}/conversations/${encodeURIComponent(target.conversationId)}`;
+  }
+  async function listFiles(context: FileTarget): Promise<ConversationFileProjection[]> {
+    const parsed = conversationFilesSchema.safeParse(
+      await options.request<unknown>(`${conversationBasePath(context)}/files`)
+    );
+    if (
+      !parsed.success ||
+      parsed.data.files.some((file) => file.conversationId !== context.conversationId)
+    )
+      throw responseInvalid();
+    return parsed.data.files;
   }
   async function deleteFile(fileId: string): Promise<ConversationFileDeleteResult> {
     const context = options.requireContext();
@@ -183,6 +195,7 @@ export function createConversationFileService(options: {
   }
 
   return {
+    listFiles,
     deleteFile,
     readFile,
     contentUrl,

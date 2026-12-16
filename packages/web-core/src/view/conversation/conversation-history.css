@@ -48,9 +48,19 @@
 .conversation-ungrouped-toggle.is-drop-target {
   background: var(--mar-fill-selection);
 }
-.conversation-project-group .conversation-directory-items {
-  margin-inline-start: 9px;
-  padding-inline-start: 6px;
+.conversation-project-group .history-open {
+  padding-inline-start: 25px;
+}
+.history-chevron {
+  transition: transform var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
+}
+[aria-expanded='true'] > .history-chevron {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-chevron {
+    transition: none;
+  }
 }
 .conversation-ungrouped-group {
   margin-block-start: 12px;
