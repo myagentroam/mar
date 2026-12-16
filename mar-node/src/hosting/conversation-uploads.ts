@@ -16,6 +16,7 @@ import type { NodeStream } from '@myagentroam/protocol/node-stream';
 import { receiveFileUpload } from '../connection/file-upload-stream.js';
 import type { ConversationStore } from './conversation-store.js';
 
+const MAX_UPLOAD_NAME_BYTES = 255;
 const UPLOAD_IDLE_MS = 60 * 60_000;
 
 interface UploadRequest {
@@ -421,7 +422,7 @@ export class ConversationUploads {
     size: number,
     attachment: boolean
   ): Promise<'READY' | 'INVALID_NAME' | 'TOO_LARGE' | 'QUOTA_EXCEEDED'> {
-    if (Buffer.byteLength(name, 'utf8') > 255) return 'INVALID_NAME';
+    if (Buffer.byteLength(name) > MAX_UPLOAD_NAME_BYTES) return 'INVALID_NAME';
     if (size > draft.quotas.maxUploadBytes) return 'TOO_LARGE';
     if (
       !attachment &&
@@ -465,7 +466,7 @@ export class ConversationUploads {
       }
       if (target === undefined) return candidate;
       this.releaseUploadName(conversationId, candidate);
-      if (!target.isFile()) throw new Error('CONVERSATION_FILE_INVALID');
+      if (!target.isFile() && !target.isDirectory()) throw new Error('CONVERSATION_FILE_INVALID');
       existingNames.add(canonical);
       index = Math.max(1, index + 1);
     }
@@ -500,32 +501,36 @@ function uploadNameParts(name: string): {
   const dot = name.lastIndexOf('.');
   const extension = dot > 0 ? name.slice(dot) : '';
   const stem = dot > 0 ? name.slice(0, dot) : name;
-  const suffix = /^(.*) \((\d+)\)$/u.exec(stem);
-  if (suffix === null || suffix[1] === undefined || suffix[2] === undefined)
-    return { stem, extension, index: 0 };
-  const index = Number.parseInt(suffix[2], 10);
-  return {
-    stem: suffix[1],
-    extension,
-    index: Number.isSafeInteger(index) && index > 0 ? index : 0
-  };
+  // Only advance canonical suffixes with enough integer precision for subsequent retries.
+  const suffix = /^(.+) \(([1-9]\d{0,14})\)$/u.exec(stem);
+  return suffix
+    ? { stem: suffix[1]!, extension, index: Number(suffix[2]) }
+    : { stem, extension, index: 0 };
 }
 
 function uploadNameCandidate(
-  parts: { readonly stem: string; readonly extension: string },
+  { stem, extension }: { readonly stem: string; readonly extension: string },
   index: number
 ): string {
-  if (index === 0) return `${parts.stem}${parts.extension}`;
+  if (index === 0) return stem + extension;
   const suffix = ` (${index})`;
-  const maximumStemLength = 512 - parts.extension.length - suffix.length;
-  return `${truncateUploadStem(parts.stem, maximumStemLength)}${suffix}${parts.extension}`;
+  const budget = MAX_UPLOAD_NAME_BYTES - Buffer.byteLength(suffix);
+  const prefix = truncateUploadStem(stem, budget - Buffer.byteLength(extension));
+  // An unusually long extension may leave no room for even one code point.
+  return prefix
+    ? prefix + suffix + extension
+    : truncateUploadStem(stem + extension, budget) + suffix;
 }
 
-function truncateUploadStem(stem: string, maximumLength: number): string {
-  if (stem.length <= maximumLength) return stem;
-  const truncated = stem.slice(0, Math.max(0, maximumLength));
-  const last = truncated.charCodeAt(truncated.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? truncated.slice(0, -1) : truncated;
+function truncateUploadStem(stem: string, maximumBytes: number): string {
+  if (Buffer.byteLength(stem) <= maximumBytes) return stem;
+  let prefix = '';
+  for (const character of stem) {
+    maximumBytes -= Buffer.byteLength(character);
+    if (maximumBytes < 0) break;
+    prefix += character;
+  }
+  return prefix;
 }
 
 function uploadProjection(upload: ActiveUpload) {

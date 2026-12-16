@@ -652,6 +652,41 @@ describe('Node hosted conversation files', () => {
     }
   );
 
+  it.each([
+    ['reports', 'reports (1)'],
+    ['a.' + 'x'.repeat(253), 'a.' + 'x'.repeat(249) + ' (1)'],
+    ['界'.repeat(83) + '.png', '界'.repeat(82) + ' (1).png'],
+    ['notes (0).txt', 'notes (0) (1).txt'],
+    ['notes (9007199254740991).txt', 'notes (9007199254740991) (1).txt']
+  ] as const)(
+    'keeps both entries when a persistent upload collides with %s',
+    async (name, expected) => {
+      const fixture = await fileFixture();
+      const conversationId = await createConversation(fixture);
+      const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
+      const original = join(filesDirectory, name);
+      if (name === 'reports') await mkdir(original);
+      else await writeFile(original, 'original');
+      const operations = fixture.service.operations();
+      const context = { conversationId, __requestUserId: 7 };
+      const { upload } = (await operations['conversation.runtime.files.upload.create']!({
+        ...context,
+        clientRequestId: 'collision',
+        purpose: 'CONVERSATION_FILE',
+        name,
+        size: 1,
+        mimeType: 'text/plain'
+      })) as { upload: { name: string; uploadId: string } };
+      expect(upload.name).toBe(expected);
+      const control = { ...context, uploadId: upload.uploadId };
+      await sendConversationUploadBody(fixture.service, control, Buffer.from('x'));
+      await operations['conversation.runtime.files.upload.complete']!(control);
+      expect(await readFile(join(filesDirectory, expected), 'utf8')).toBe('x');
+      if (name === 'reports') expect(await readdir(original)).toEqual([]);
+      else expect(await readFile(original, 'utf8')).toBe('original');
+    }
+  );
+
   it('allocates stable suffixes for repeated upload names without overwriting attachments', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
