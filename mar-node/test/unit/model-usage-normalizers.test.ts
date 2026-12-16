@@ -639,7 +639,7 @@ describe('execution-private attribution to durable outbox', () => {
           getAgentSession: () => ({ id: 'native', runner }),
           getWorkspaceRun: (id: string, workspaceId: string) =>
             id === 'run' && workspaceId === 'workspace' ? { id } : undefined,
-          conversationTurnForRun: () => ({ id: 'turn' })
+          conversationTurnForRun: () => ({ id: 'turn', items: [] })
         },
         present: (value: unknown) => value
       } as unknown as ConstructorParameters<typeof SessionLifecycleService>[0];

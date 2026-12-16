@@ -1128,10 +1128,13 @@ for (const mobile of [false, true]) {
       const entry = await page.locator('.activity-reference').boundingBox();
       const graphic = await icon.boundingBox();
       expect(graphic!.width).toBe(22);
-      await expect(page.locator('.nav-menu-button [data-mar-icon="workspace"]')).toHaveCSS(
-        'width',
-        '22px'
-      );
+      await expect(
+        page.locator(
+          mobile
+            ? '.nav-menu-button [data-mar-icon="settings"]'
+            : '.nav-menu-button [data-mar-icon="workspace"]'
+        )
+      ).toHaveCSS('width', '22px');
       expect(bounds!.width).toBeGreaterThanOrEqual(entry!.width - 4);
       expect(
         Math.abs(graphic!.x + graphic!.width / 2 - entry!.x - entry!.width / 2)
@@ -1179,12 +1182,17 @@ for (const width of [390, 1280]) {
         `${fixture.url}icon-system.html?navigation=full&theme=${theme}${width === 390 ? '&mobile=1' : ''}`
       );
       const rail = page.locator('.activity-rail');
-      const chat = rail.getByRole('button', { name: 'Conversations', exact: true });
+      if (width === 390) await page.getByTestId('workbench-brand').getByRole('button').click();
+      const role = width === 390 ? 'menuitemradio' : 'button';
+      const chat = page.getByRole(role, { name: 'Conversations', exact: true });
       const icon = chat.locator('svg[data-mar-icon="conversation"]');
-      await expect(chat).toHaveAttribute('aria-current', 'page');
+      if (width === 390) await expect(chat).toBeChecked();
+      else await expect(chat).toHaveAttribute('aria-current', 'page');
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute('aria-hidden', 'true');
-      const workIcon = rail.getByRole('button', { name: 'Work', exact: true }).locator('svg');
+      const workIcon = page
+        .getByRole(role, { name: 'Work', exact: true })
+        .locator('[data-mar-icon=workspace]');
       await expect(icon).toHaveCSS(
         'width',
         await workIcon.evaluate((el) => getComputedStyle(el).width)
@@ -1193,6 +1201,7 @@ for (const width of [390, 1280]) {
         'stroke',
         await chat.evaluate((el) => getComputedStyle(el).color)
       );
+      if (width === 390) await page.keyboard.press('Escape');
       const notes = rail.getByRole('button', { name: 'Notes', exact: true });
       const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
       const help = rail.getByRole('link', { name: 'Help', exact: true });
@@ -1209,7 +1218,7 @@ for (const width of [390, 1280]) {
       const group = rail.locator(
         'button.nav-menu-button > svg.mar-icon, button.nav-menu-button .nav-item-content > svg.mar-icon, .activity-center-trigger > svg.mar-icon'
       );
-      await expect(group).toHaveCount(width === 390 ? 7 : 8);
+      await expect(group).toHaveCount(width === 390 ? 5 : 8);
       // The lightning keeps its own width even though it now matches the menu default.
       await expect(rail.locator('[data-mar-icon="automation"] path').last()).toHaveAttribute(
         'stroke-width',
@@ -1359,11 +1368,7 @@ test('Activity rail keeps separate hover surfaces for icon actions and navigatio
     await expect(rail.getByRole('link', { name: 'Help', exact: true })).toHaveCount(0);
     const logo = page.getByRole('button', { name: 'MyAgentRoam menu' });
     await logo.hover();
-    // Unlike an icon action, the brand overlay follows the visible artwork, not the button box.
-    await expect(logo).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect
-      .poll(() => logo.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
-      .toBe(hoverOverlay);
+    await expect(logo).toHaveCSS('background-color', hoverOverlay);
   }
 });
 

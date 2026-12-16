@@ -113,12 +113,15 @@ export function parseTemplateVersionManifest(input: unknown): ParsedTemplateVers
   const directories = input['directories'].map(safeManifestRelativePath);
   if (
     new Set(directories).size !== directories.length ||
-    directories.includes('inbox') ||
-    directories.includes('output')
+    directories.includes('files') ||
+    directories.includes('work')
   )
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
   const entries = input['entries'].map(manifestEntry);
-  if (new Set(entries.map((entry) => entry.relativePath)).size !== entries.length)
+  if (
+    entries.some((entry) => entry.relativePath === 'files' || entry.relativePath === 'work') ||
+    new Set(entries.map((entry) => entry.relativePath)).size !== entries.length
+  )
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
   return {
     schemaVersion: input['schemaVersion'],

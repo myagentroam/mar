@@ -45,6 +45,7 @@ import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkspaceSessionCleanupDialog from '../../view/workspace/WorkspaceSessionCleanupDialog.vue';
 import WorkspaceTabs from '../../view/workspace/WorkspaceTabs.vue';
 import WorkspaceRegistrationPicker from '../workspace/WorkspaceRegistrationPicker.vue';
+import WorkbenchSidebarToggle from './WorkbenchSidebarToggle.vue';
 import WorkbenchHeader from '../../view/workbench/WorkbenchHeader.vue';
 import TerminalDock from '../../view/terminal/TerminalDock.vue';
 import ConversationWorkspacePage from '../../view/conversation/ConversationWorkspacePage.vue';
@@ -202,6 +203,18 @@ const workStartupBlocked = computed(
     props.page.selection.workspaceStartupStatus === 'loading' ||
     props.page.selection.workspaceStartupStatus === 'failed'
 );
+const sidebarExpanded = computed(() => {
+  const { layout, application, conversation } = props.page;
+  if (!layout.mobileViewport) return !layout.sidebarCollapsed;
+  if (application.view === 'conversations') return conversation.conversationMobileHistoryOpen;
+  if (application.view === 'automations') return layout.mobileUtilityPanel === 'automations';
+  return layout.mobileSidebarOpen && layout.mobileUtilityPanel === undefined;
+});
+function toggleSidebar(): void {
+  const { layout, application } = props.page;
+  if (layout.mobileViewport) application.selectNavigation(application.view);
+  else layout.sidebarCollapsed = !layout.sidebarCollapsed;
+}
 let restoreRetryFocus = false;
 function retryWorkspaceStartup(event: MouseEvent): void {
   const button = event.currentTarget;
@@ -631,11 +644,16 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       </slot>
     </template>
     <WorkbenchHeader
+      v-if="
+        !page.layout.mobileViewport ||
+        page.application.view !== 'nodes' ||
+        (!workStartupBlocked && page.selection.workspaceTarget === undefined)
+      "
       :mobile-viewport="page.layout.mobileViewport"
       :view="page.application.view"
       :schedule-section="schedules?.section"
       :schedule-session-scoped="schedules?.session !== undefined"
-      :sidebar-collapsed="page.layout.sidebarCollapsed"
+      :sidebar-collapsed="!sidebarExpanded"
       :workspace-startup-blocked="workStartupBlocked"
       :settings-section="page.application.settingsSection"
       :management-section="page.application.managementSection"
@@ -646,7 +664,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           ? translate('conversations.temporaryTitle')
           : conversationTitle(conversationHeader)
       "
-      @toggle-sidebar="page.layout.sidebarCollapsed = !page.layout.sidebarCollapsed"
+      @toggle-sidebar="toggleSidebar"
     >
       <template
         v-if="
@@ -757,7 +775,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           @close="page.selection.closeWorkspaceTab"
           @reorder="page.selection.moveWorkspaceTab"
           @pin="page.selection.pinWorkspaceTab"
-        />
+        >
+          <template #leading>
+            <WorkbenchSidebarToggle :expanded="sidebarExpanded" @toggle="toggleSidebar" />
+          </template>
+        </WorkspaceTabs>
         <section
           v-if="
             !workspaceOffline &&

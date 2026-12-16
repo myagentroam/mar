@@ -71,13 +71,16 @@ for (const { width, theme } of [
     const rail = page.locator('.activity-rail');
     const navigation = rail.getByRole('navigation', { name: '主导航', exact: true });
     const inbox = navigation.getByRole('button', { name: '会话与通知', exact: true });
-    const work = navigation.getByRole('button', { name: '工作', exact: true });
+    const work = mobile
+      ? page.getByTestId('workbench-brand').getByRole('button')
+      : navigation.getByRole('button', { name: '工作', exact: true });
     const dividers = navigation.locator('.activity-rail-divider');
     await expect(navigation.getByRole('button').first()).toHaveAccessibleName('会话与通知');
     const root = page.locator('html');
     if (theme === 'dark') await expect(root).toHaveAttribute('data-theme', 'dark');
     else await expect(root).not.toHaveAttribute('data-theme', 'dark');
-    await expect(work).toHaveAttribute('aria-current', 'page');
+    if (mobile) await expect(work).toHaveText('工作');
+    else await expect(work).toHaveAttribute('aria-current', 'page');
     await expect(inbox).toHaveAttribute('aria-expanded', 'false');
     await expect(inbox.locator('.activity-entry-count')).toHaveText('1');
     await expect(inbox).toBeInViewport({ ratio: 1 });
@@ -86,49 +89,49 @@ for (const { width, theme } of [
     const automation = navigation.getByRole('button', { name: '自动化', exact: true });
     const conversations = navigation.getByRole('button', { name: '对话', exact: true });
     const automationBox = (await automation.boundingBox())!;
-    const conversationsBox = (await conversations.boundingBox())!;
-    const boundaries = [
-      [inboxBox, workBox],
-      [automationBox, conversationsBox]
-    ] as const;
+    await expect(dividers).toHaveCount(1);
+    const line = (await dividers.boundingBox())!;
     if (mobile) {
       const management = navigation.getByRole('button', { name: '管理', exact: true });
       const settings = navigation.getByRole('button', { name: '设置', exact: true });
       await expect(settings).toBeInViewport({ ratio: 1 });
-      await expect(dividers).toHaveCount(3);
-      const mobileBoundaries = [
-        ...boundaries,
-        [conversationsBox, (await management.boundingBox())!]
-      ] as const;
-      for (const [index, [before, after]] of mobileBoundaries.entries()) {
-        const divider = dividers.nth(index);
-        await expect(divider).toBeVisible();
-        const line = (await divider.boundingBox())!;
-        expect(line.width).toBe(1);
-        expect(line.height).toBeLessThan(before.height);
-        expect(line.y + line.height / 2).toBeCloseTo(before.y + before.height / 2, 0);
-        const gapBefore = line.x - (before.x + before.width);
-        const gapAfter = after.x - (line.x + line.width);
-        expect(gapBefore).toBeGreaterThan(0);
-        expect(gapAfter).toBeGreaterThan(0);
-        // The inbox trigger has no horizontal margin, unlike the other navigation buttons.
-        expect(Math.abs(gapAfter - gapBefore)).toBeLessThanOrEqual(1);
-      }
+      await expect(navigation.getByRole('button', { name: '工作', exact: true })).toHaveCount(0);
+      await expect(conversations).toHaveCount(0);
+      expect(inboxBox.x).toBeLessThan(automationBox.x);
+      await page.screenshot({
+        path: testInfo.outputPath('idle-' + theme + '.png'),
+        animations: 'disabled',
+        clip: { x: 0, y: 0, width, height: 100 }
+      });
+      await work.click();
+      await expect(page.getByRole('menuitemradio')).toHaveText(['工作', '对话']);
+      await page.screenshot({
+        path: testInfo.outputPath('mode-' + theme + '.png'),
+        animations: 'disabled',
+        clip: { x: 0, y: 0, width, height: 290 }
+      });
+      await page.keyboard.press('Escape');
+      const managementBox = (await management.boundingBox())!;
+      expect(line.width).toBe(1);
+      expect(line.height).toBeLessThan(automationBox.height);
+      expect(line.y + line.height / 2).toBeCloseTo(automationBox.y + automationBox.height / 2, 0);
+      const gapBefore = line.x - (automationBox.x + automationBox.width);
+      const gapAfter = managementBox.x - (line.x + line.width);
+      expect(gapBefore).toBeGreaterThan(0);
+      expect(gapAfter).toBeGreaterThan(0);
+      expect(Math.abs(gapAfter - gapBefore)).toBeLessThanOrEqual(1);
       expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
     } else {
-      await expect(dividers).toHaveCount(2);
-      for (const [index, [before, after]] of boundaries.entries()) {
-        const divider = dividers.nth(index);
-        await expect(divider).toBeVisible();
-        const line = (await divider.boundingBox())!;
-        expect(line.height).toBe(1);
-        expect(line.width).toBeLessThan(before.width);
-        expect(line.x + line.width / 2).toBeCloseTo(before.x + before.width / 2, 0);
-        const gapAbove = line.y - (before.y + before.height);
-        const gapBelow = after.y - (line.y + line.height);
-        expect(gapAbove).toBeGreaterThan(0);
-        expect(gapBelow - gapAbove).toBeCloseTo(3, 0);
-      }
+      const conversationsBox = (await conversations.boundingBox())!;
+      expect(workBox.y).toBeLessThan(conversationsBox.y);
+      expect(conversationsBox.y).toBeLessThan(automationBox.y);
+      expect(line.height).toBe(1);
+      expect(line.width).toBeLessThan(inboxBox.width);
+      expect(line.x + line.width / 2).toBeCloseTo(inboxBox.x + inboxBox.width / 2, 0);
+      const gapAbove = line.y - (inboxBox.y + inboxBox.height);
+      const gapBelow = workBox.y - (line.y + line.height);
+      expect(gapAbove).toBeGreaterThan(0);
+      expect(gapBelow - gapAbove).toBeCloseTo(3, 0);
     }
     await page.screenshot({
       path: testInfo.outputPath(mobile ? `mobile-menu-${theme}.png` : `inbox-desktop-${theme}.png`),
@@ -139,11 +142,79 @@ for (const { width, theme } of [
       'aria-selected',
       'true'
     );
-    await expect(work).toHaveAttribute('aria-current', 'page');
+    if (mobile) await expect(work).toHaveText('工作');
+    else await expect(work).toHaveAttribute('aria-current', 'page');
     await inbox.click();
     await expect(inbox).toHaveAttribute('aria-expanded', 'false');
   });
 }
+
+test('Workbench restores the last mode per account across mobile and desktop', async ({ page }) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  let userId = 1;
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId, username: 'admin', isAdmin: true })
+  );
+  const home = fixture.url + 'new-session-group.html';
+  const brand = page.getByTestId('workbench-brand').getByRole('button');
+  const rail = page.locator('.activity-rail');
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(home);
+  await expect(brand).toHaveText('工作');
+  await brand.click();
+  await page.getByRole('menuitemradio', { name: '对话' }).click();
+  await expect(brand).toHaveText('对话');
+  await rail.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(page).toHaveURL(/view=settings/);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(home);
+  await expect(rail.getByRole('button', { name: '对话', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page'
+  );
+  userId = 2;
+  await page.goto(home);
+  const work = rail.getByRole('button', { name: '工作', exact: true });
+  await expect(work).toHaveAttribute('aria-current', 'page');
+  userId = 1;
+  await page.goto(home);
+  await expect(page).toHaveURL(/view=conversations/);
+  await work.click();
+  await expect(page).toHaveURL(home);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(home);
+  await expect(brand).toHaveText('工作');
+});
+
+test('Returning from Settings records the latest mode across two tabs', async ({
+  page,
+  context
+}) => {
+  const other = await context.newPage();
+  const home = fixture.url + 'new-session-group.html';
+  for (const tab of [page, other]) {
+    await tab.setViewportSize({ width: 1280, height: 800 });
+    await mockConsoleApi(tab, 'MANAGED', ['history.read', 'turn.start'], []);
+    await tab.route('**/api/auth/me', (route) =>
+      json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+    );
+  }
+  const button = (tab: Page, name: string) =>
+    tab.locator('.activity-rail').getByRole('button', { name, exact: true });
+  await page.goto(home);
+  await button(page, '对话').click();
+  await expect(page).toHaveURL(/view=conversations/);
+  await other.goto(home);
+  await expect(other).toHaveURL(/view=conversations/);
+  await button(page, '设置').click();
+  await expect(page).toHaveURL(/view=settings/);
+  await button(other, '工作').click();
+  await expect(other).toHaveURL(home);
+  await button(page, '对话').click();
+  await expect(page).toHaveURL(/view=conversations/);
+  await other.reload();
+  await expect(button(other, '对话')).toHaveAttribute('aria-current', 'page');
+});
 
 test('Workbench mobile navigation scrolls to Settings when the rail overflows', async ({
   page
@@ -156,9 +227,9 @@ test('Workbench mobile navigation scrolls to Settings when the rail overflows', 
   await page.goto(`${fixture.url}new-session-group.html`);
   const navigation = page.getByRole('navigation', { name: '主导航', exact: true });
   const inbox = navigation.getByRole('button', { name: '会话与通知', exact: true });
-  const work = navigation.getByRole('button', { name: '工作', exact: true });
+  const work = page.getByTestId('workbench-brand').getByRole('button');
   const settings = navigation.getByRole('button', { name: '设置', exact: true });
-  await expect(work).toHaveAttribute('aria-current', 'page');
+  await expect(work).toHaveText('工作');
   await expect(inbox).toBeInViewport({ ratio: 1 });
   await expect(settings).not.toBeInViewport({ ratio: 1 });
 
@@ -200,10 +271,24 @@ for (const width of [1440, 390]) {
     );
     await page.goto(`${fixture.url}new-session-group.html`);
     const resources = page.locator('.workspace-tree');
-    if (width < 768) await page.getByRole('button', { name: /^(Work|工作)$/ }).click();
+    if (width < 768) {
+      await page.locator('.workbench-header .workbench-tree-toggle').click();
+    }
     await resources.getByRole('button', { name: /node-1/ }).click();
     await resources.getByRole('button', { name: 'project' }).click();
     if (width < 768) {
+      const toggle = page.locator('.workspace-tab-strip-body .workbench-tree-toggle');
+      await expect(toggle).toBeVisible();
+      await expect(resources).toBeHidden();
+      await page.screenshot({
+        path: test.info().outputPath('work-tabs.png'),
+        animations: 'disabled',
+        clip: { x: 0, y: 0, width, height: 170 }
+      });
+      await toggle.click();
+      await expect(resources).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(resources).toBeHidden();
       await page.getByRole('button', { name: /Open auxiliary workspace|打开辅助工作面/ }).click();
     }
 
@@ -672,7 +757,10 @@ async function openWorkbenchTerminal(page: Page, width: number, height: number, 
   });
   await page.goto(`${fixture.url}new-session-group.html`);
   const resources = page.locator('.workspace-tree');
-  if (width < 768) await page.getByRole('button', { name: /^(Work|工作)$/u }).click();
+  if (width < 768) {
+    await page.getByTestId('workbench-brand').getByRole('button').click();
+    await page.getByRole('menuitemradio', { name: /^(Work|工作)$/u }).click();
+  }
   await resources.getByRole('button', { name: /node-1/ }).click();
   await resources.getByRole('button', { name: 'project' }).click();
   if (width < 768)

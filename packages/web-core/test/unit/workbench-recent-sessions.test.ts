@@ -19,7 +19,11 @@ afterEach(() => {
   localePreferenceService().setLocale(originalLocale);
 });
 
-function run(sessionId: string, sessionGroup: SessionGroup, runIndex: number): RecentRun {
+function run(
+  sessionId: string,
+  sessionGroup: SessionGroup,
+  runIndex: number
+): Exclude<RecentRun, { targetType: 'CONVERSATION' }> {
   return {
     nodeId: 'node-1',
     workspaceId: 'workspace-1',
@@ -41,6 +45,37 @@ function run(sessionId: string, sessionGroup: SessionGroup, runIndex: number): R
 }
 
 describe('Workbench recent session groups', () => {
+  it('uses Chat titles and conversation unread state without Workspace identity', () => {
+    localePreferenceService().setLocale('en-US');
+    const conversationUnreadKind = vi.fn(() => 'urgent' as const);
+    const sessionUnreadKind = vi.fn();
+    const mounted = mountSessionGroupTestComponent(WorkbenchRecentSessionList, {
+      runs: [
+        {
+          targetType: 'CONVERSATION',
+          nodeId: 'n',
+          conversationId: 'c',
+          sessionTitle: 'Release',
+          runId: 'r',
+          status: 'RUNNING',
+          runner: 'mar-agent',
+          createdAt: 1,
+          startedAt: 1,
+          sortAt: 1,
+          completedAt: null,
+          updatedAt: 1,
+          version: 1
+        }
+      ],
+      sessionUnreadKind,
+      conversationUnreadKind,
+      runTime: () => 'now'
+    });
+    mountedApps.push(mounted.app);
+    expect(mounted.container.textContent).toContain('Chat: Release');
+    expect(conversationUnreadKind).toHaveBeenCalledWith('n', 'c');
+    expect(sessionUnreadKind).not.toHaveBeenCalled();
+  });
   it.each([
     { locale: 'en-US' as const, canceled: 'Canceled', interrupted: 'Interrupted' },
     { locale: 'zh-CN' as const, canceled: '已取消', interrupted: '已中断' }
@@ -58,6 +93,7 @@ describe('Workbench recent session groups', () => {
           { ...run('other-interruption', 'MAIN', 2), status: 'INTERRUPTED' },
           { ...run('legacy-cancellation', 'MAIN', 3), status: 'CANCELLED' }
         ],
+        conversationUnreadKind: () => undefined,
         sessionUnreadKind: () => undefined,
         runTime: () => 'Just now'
       });
@@ -83,6 +119,7 @@ describe('Workbench recent session groups', () => {
     ];
     const mounted = mountSessionGroupTestComponent(WorkbenchRecentSessionList, {
       runs: statuses.map((status, index) => ({ ...run(status, 'MAIN', index), status })),
+      conversationUnreadKind: () => undefined,
       sessionUnreadKind: () => undefined,
       runTime: () => 'Just now'
     });
@@ -127,6 +164,7 @@ describe('Workbench recent session groups', () => {
           ...run(pendingAttention, 'MAIN', index),
           pendingAttention
         })),
+        conversationUnreadKind: () => undefined,
         sessionUnreadKind,
         runTime: () => 'Just now'
       });
@@ -165,6 +203,7 @@ describe('Workbench recent session groups', () => {
     const opened = vi.fn();
     const mounted = mountSessionGroupTestComponent(WorkbenchRecentSessionList, {
       runs,
+      conversationUnreadKind: () => undefined,
       sessionUnreadKind,
       runTime: () => 'Just now',
       onOpenRecentRun: opened

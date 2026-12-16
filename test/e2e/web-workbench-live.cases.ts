@@ -333,17 +333,20 @@ test('Workbench controls preserve selection, neutral action feedback, focus, and
     await refresh.evaluate((button) => (button as HTMLElement).blur());
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(navigation).toBeVisible();
-  await expectSelectedNavigation();
-  const navigationBox = await navigation.boundingBox();
+  const mode = page.getByTestId('workbench-brand').getByRole('button');
+  await expect(mode).toHaveText('工作');
+  await mode.click();
+  await expect(page.getByRole('menuitemradio', { name: '工作', exact: true })).toBeChecked();
+  await page.keyboard.press('Escape');
+  const navigationBox = await mode.boundingBox();
   expect(navigationBox).not.toBeNull();
   expect(navigationBox!.width).toBeGreaterThanOrEqual(36);
   expect(navigationBox!.height).toBeGreaterThanOrEqual(36);
   expect(navigationBox!.x).toBeGreaterThanOrEqual(0);
   expect(navigationBox!.x + navigationBox!.width).toBeLessThanOrEqual(390);
   for (const [opener, control, size] of [
-    ['打开辅助工作面', refresh, 30],
-    ['打开会话列表', page.getByRole('button', { name: '刷新当前工作区会话' }), 30]
+    ['打开辅助工作面', refresh, 32],
+    ['打开会话列表', page.getByRole('button', { name: '刷新当前工作区会话' }), 32]
   ] as const) {
     await page.getByRole('button', { name: opener, exact: true }).click();
     await expect(control).toBeVisible();
@@ -730,7 +733,7 @@ test('Mobile Work mode mounts Workspace Tabs only above the main content', async
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
   await expect(page.locator('.workspace-tab-strip-header')).toHaveCount(0);
   await expect(page.locator('.session-layout > .workspace-tab-strip-body')).toHaveCount(0);
   await page.getByRole('button', { name: '展开工作区' }).click();
@@ -743,6 +746,18 @@ test('Mobile Work mode mounts Workspace Tabs only above the main content', async
   await expect(workspaceTabs.first()).toContainText('project');
   await expect(workspaceTabs.first()).toContainText('node-1');
   await expect(page.locator('.workspace-tab-strip-header')).toHaveCount(0);
+  const toggle = page.locator('.workspace-tab-strip-body .workbench-tree-toggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await page.screenshot({
+    path: test.info().outputPath('mobile-work-tabs.png'),
+    animations: 'disabled',
+    clip: { x: 0, y: 0, width: 390, height: 230 }
+  });
+  await toggle.click();
+  await expect(page.locator('.workspace-tree')).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('Admin Console renders controlled Sessions, Runs, approvals, and text events from Node capabilities', async ({

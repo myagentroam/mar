@@ -380,6 +380,7 @@ function activate(tab: WorkspaceTab): void {
     ref="tabStrip"
     :class="['workspace-tab-strip', `workspace-tab-strip-${placement}`]"
   >
+    <slot name="leading" />
     <button
       v-if="hasOverflow"
       class="tab-strip-scroll mar-icon-action"

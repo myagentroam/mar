@@ -141,7 +141,11 @@ it('keeps a personal summary intact when the configured model is unavailable', a
     canUseModel: async () => true,
     readModel: async () => ({ enabled: false })
   } as never);
-  vi.spyOn(service.store, 'read').mockResolvedValue({ summary: 'unchanged', revision: 3 });
+  vi.spyOn(service.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: 'unchanged',
+    revision: 3
+  });
   const commit = vi.spyOn(service.store, 'commit');
   await expect(service.revise(1, 3, 'update')).rejects.toMatchObject({
     code: 'MEMORY_MODEL_UNAVAILABLE'
@@ -199,8 +203,12 @@ it('aborts late results across disable and re-enable and skips inference on a fi
   const learn = vi.spyOn(memory.dream, 'learn');
   const commit = vi
     .spyOn(memory.store, 'commit')
-    .mockResolvedValue({ summary: 'before', revision: 1 });
-  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: 'before', revision: 1 });
+    .mockResolvedValue({ personalEnabled: true, summary: 'before', revision: 1 });
+  vi.spyOn(memory.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: 'before',
+    revision: 1
+  });
   vi.spyOn(memory.store, 'bodies').mockResolvedValue([]);
   const source = {
     userId: 1,
@@ -216,6 +224,64 @@ it('aborts late results across disable and re-enable and skips inference on a fi
   expect(commit).toHaveBeenCalledOnce();
   expect(learn).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  'withholds the settings summary if either switch is off (system: %s)',
+  async (system) => {
+    const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+    vi.spyOn(memory, 'configuration').mockResolvedValue({
+      enabled: system,
+      modelId: 'm',
+      reasoningEffort: 'low'
+    });
+    vi.spyOn(memory.store, 'read').mockResolvedValue({
+      personalEnabled: !system,
+      summary: 'private',
+      revision: 1
+    });
+    expect(await memory.snapshot(1)).toEqual({
+      systemEnabled: system,
+      personalEnabled: !system,
+      summary: '',
+      revision: 1
+    });
+  }
+);
+
+it.each(['history', 'index'])(
+  'stops learning after personal opt-out during %s lookup',
+  async (phase) => {
+    const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+    vi.spyOn(memory.store, 'setPersonal').mockResolvedValue(undefined);
+    vi.spyOn(memory.store, 'read').mockResolvedValue({
+      personalEnabled: true,
+      summary: '',
+      revision: 0
+    });
+    const index = vi.spyOn(memory.store, 'index').mockImplementation(async () => {
+      if (phase === 'index') await memory.setPersonal(1, false);
+      return [];
+    });
+    const bodies = vi.spyOn(memory.store, 'bodies').mockResolvedValue([]);
+    const runtime = new MemoryRuntime(memory, {
+      read: async () => {
+        if (phase === 'history') await memory.setPersonal(1, false);
+        return { messages: [{ id: 'm', role: 'user', text: 'hello', time: 1 }], position: 'end' };
+      }
+    });
+    const source = {
+      userId: 1,
+      nodeId: 'n',
+      conversationId: 'c',
+      progressId: 'p',
+      position: '#start:end',
+      upper: 'end'
+    };
+    await expect(runtime.learn(source, 'm', memory.signal, 'low')).rejects.toThrow();
+    expect(index).toHaveBeenCalledTimes(phase === 'index' ? 1 : 0);
+    expect(bodies).not.toHaveBeenCalled();
+  }
+);
 
 describe('Memory document', () => {
   const wrap = (body: string) => ({ patch: '*** Begin Patch\n' + body + '\n*** End Patch' });
@@ -296,7 +362,11 @@ it('does not submit a partial batch when the profile stage returns a raw replace
     });
   const dream = new MemoryDreaming({ generate });
   vi.spyOn(memory.dream, 'learn').mockImplementation(dream.learn.bind(dream));
-  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: 'old', revision: 2 });
+  vi.spyOn(memory.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: 'old',
+    revision: 2
+  });
   vi.spyOn(memory.store, 'bodies').mockResolvedValue([]);
   vi.spyOn(memory.store, 'index').mockResolvedValue([]);
   vi.spyOn(memory.store, 'claimSource').mockResolvedValue(true);
@@ -332,7 +402,11 @@ it('recalls user-owned cues when the source is inaccessible without leaking its 
     reasoningEffort: 'low'
   });
   vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
-  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: '', revision: 0 });
+  vi.spyOn(memory.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: '',
+    revision: 0
+  });
   const index = vi.spyOn(memory.store, 'index').mockResolvedValue([entry]);
   vi.spyOn(memory.store, 'bodies').mockResolvedValue([entry]);
   const read = vi.fn();
@@ -365,7 +439,11 @@ it('falls back to the cue for legacy long prefixes or incomplete located evidenc
     reasoningEffort: 'low'
   });
   vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
-  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: '', revision: 0 });
+  vi.spyOn(memory.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: '',
+    revision: 0
+  });
   const entry = { ...a, attached: true };
   vi.spyOn(memory.store, 'index').mockResolvedValue([entry]);
   const bodies = vi.spyOn(memory.store, 'bodies').mockResolvedValue([entry]);
@@ -452,7 +530,11 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
       modelId: 'm',
       reasoningEffort: 'low'
     });
-    vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: '', revision: 0 });
+    vi.spyOn(memory.store, 'read').mockResolvedValue({
+      personalEnabled: true,
+      summary: '',
+      revision: 0
+    });
     vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
     vi.spyOn(memory.store, 'reportSource').mockResolvedValue(undefined);
     const entry = { ...a, attached: true };
@@ -524,7 +606,11 @@ it('shares one recall budget across distinct source messages and whole fallback 
     reasoningEffort: 'low'
   });
   vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
-  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: '', revision: 0 });
+  vi.spyOn(memory.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: '',
+    revision: 0
+  });
   const entries = Array.from({ length: 4 }, (_, i) => ({
     ...cue(String(i), ['gc'], 4 - i),
     attached: true,

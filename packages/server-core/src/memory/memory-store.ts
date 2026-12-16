@@ -7,7 +7,7 @@ import { MemoryCipher } from './memory-cipher.js';
 import { cueLimit, type MemoryCue, type MemoryCueChanges } from './memory-cues.js';
 
 export type MemoryOwner = { userId: number; nodeId: string; conversationId: string };
-export type MemorySnapshot = { revision: number; summary: string };
+export type MemorySnapshot = { personalEnabled: boolean; revision: number; summary: string };
 export const memoryQuietMs = 5 * 60_000;
 export interface MemorySource extends MemoryOwner {
   progressId: string;
@@ -89,13 +89,28 @@ export class MemoryStore {
   }
   async read(user: number): Promise<MemorySnapshot> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      'SELECT revision,summary FROM conversation_memory WHERE user_id=?',
+      'SELECT enabled,revision,summary FROM conversation_memory WHERE user_id=?',
       [user]
     );
     const row = rows[0];
     return row
-      ? { revision: Number(row.revision), summary: this.#cipher.open(user, 'summary', row.summary) }
-      : { revision: 0, summary: '' };
+      ? {
+          personalEnabled: Boolean(row.enabled),
+          revision: Number(row.revision),
+          summary: this.#cipher.open(user, 'summary', row.summary)
+        }
+      : { personalEnabled: true, revision: 0, summary: '' };
+  }
+  async setPersonal(user: number, enabled: boolean) {
+    await withMysqlTransaction(this.pool, async (db) => {
+      await lockMysqlUsers(db, [user], true);
+      await db.execute(
+        'INSERT INTO conversation_memory (user_id,revision,summary,enabled) VALUES (?,0,?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled)',
+        [user, this.#cipher.seal(user, 'summary', ''), enabled]
+      );
+      if (!enabled)
+        await db.execute('DELETE FROM conversation_memory_sources WHERE user_id=?', [user]);
+    });
   }
   async commit(
     user: number,
@@ -107,9 +122,10 @@ export class MemoryStore {
     return withMysqlTransaction(this.pool, async (db) => {
       await lockMysqlUsers(db, [user], true);
       const [rows] = await db.execute<RowDataPacket[]>(
-        'SELECT revision FROM conversation_memory WHERE user_id=? FOR UPDATE',
+        'SELECT enabled,revision FROM conversation_memory WHERE user_id=? FOR UPDATE',
         [user]
       );
+      if (rows[0] && !rows[0].enabled) throw new MemoryError('MEMORY_DISABLED');
       if (Number(rows[0]?.revision ?? 0) !== expected.revision)
         throw new MemoryError('MEMORY_CONFLICT');
       signal.throwIfAborted();
@@ -121,7 +137,7 @@ export class MemoryStore {
         'INSERT INTO conversation_memory (user_id,revision,summary) VALUES (?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision),summary=VALUES(summary)',
         [user, revision, this.#cipher.seal(user, 'summary', next)]
       );
-      return { summary: next, revision };
+      return { personalEnabled: true, summary: next, revision };
     });
   }
   async index(user: number) {

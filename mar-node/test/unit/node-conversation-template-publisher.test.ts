@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readlink,
+  rename,
   readdir,
   rm,
   stat,
@@ -366,12 +367,24 @@ describe('Node conversation template publication', () => {
     expect(
       (await stat(join(versionRoot, 'content', '.venv', 'bin', 'docoffice'))).mode & 0o777
     ).toBe(0o555);
-    await expect(stat(join(versionRoot, 'content', 'inbox'))).resolves.toMatchObject({
+    await expect(stat(join(versionRoot, 'content', 'files'))).resolves.toMatchObject({
       isDirectory: expect.any(Function),
       mode: expect.any(Number)
     });
-    expect((await stat(join(versionRoot, 'content', 'inbox'))).mode & 0o777).toBe(0o555);
-    expect((await stat(join(versionRoot, 'content', 'output'))).mode & 0o777).toBe(0o555);
+    expect((await stat(join(versionRoot, 'content', 'files'))).mode & 0o777).toBe(0o555);
+    expect((await stat(join(versionRoot, 'content', 'work'))).mode & 0o777).toBe(0o555);
+
+    const sealedContent = join(versionRoot, 'content');
+    await chmod(sealedContent, 0o755);
+    await rename(join(sealedContent, 'files'), join(sealedContent, 'inbox'));
+    await rename(join(sealedContent, 'work'), join(sealedContent, 'output'));
+    await chmod(sealedContent, 0o555);
+    await fixture.service.recoverInterruptedPublications();
+    expect(await readdir(sealedContent)).toEqual(expect.arrayContaining(['files', 'work']));
+    expect((await stat(sealedContent)).mode & 0o777).toBe(0o555);
+    expect(await readFile(join(sealedContent, 'knowledge', 'guide.txt'))).toEqual(
+      await readFile(join(fixture.workspace, 'knowledge', 'guide.txt'))
+    );
 
     const repeated = await fixture.operations['conversation.template.publish']!({
       templateId: 'template-1',
@@ -426,7 +439,7 @@ describe('Node conversation template publication', () => {
       valid: false,
       code: 'CONVERSATION_TEMPLATE_SOURCE_INVALID'
     });
-    await mkdir(join(fixture.workspace, 'inbox'));
+    await mkdir(join(fixture.workspace, 'files'));
     const reserved = await fixture.operations['conversation.template.source.inspect']!({
       mode: 'DRAFT_TEST',
       draft: fixture.draft
@@ -435,8 +448,8 @@ describe('Node conversation template publication', () => {
       valid: false,
       code: 'CONVERSATION_TEMPLATE_RESERVED_PATH'
     });
-    await rm(join(fixture.workspace, 'inbox'), { recursive: true, force: true });
-    await writeFile(join(fixture.workspace, 'output'), 'reserved');
+    await rm(join(fixture.workspace, 'files'), { recursive: true, force: true });
+    await writeFile(join(fixture.workspace, 'work'), 'reserved');
     await expect(
       fixture.operations['conversation.template.source.inspect']!({
         mode: 'DRAFT_TEST',
@@ -446,8 +459,8 @@ describe('Node conversation template publication', () => {
       valid: false,
       code: 'CONVERSATION_TEMPLATE_RESERVED_PATH'
     });
-    await rm(join(fixture.workspace, 'output'));
-    await symlink('/usr', join(fixture.workspace, 'inbox'));
+    await rm(join(fixture.workspace, 'work'));
+    await symlink('/usr', join(fixture.workspace, 'files'));
     await expect(
       fixture.operations['conversation.template.source.inspect']!({
         mode: 'DRAFT_TEST',
@@ -457,7 +470,7 @@ describe('Node conversation template publication', () => {
       valid: false,
       code: 'CONVERSATION_TEMPLATE_RESERVED_PATH'
     });
-    await rm(join(fixture.workspace, 'inbox'));
+    await rm(join(fixture.workspace, 'files'));
     await mkdir(join(fixture.workspace, 'AGENTS.template.md'));
     await expect(
       fixture.operations['conversation.template.source.inspect']!({
@@ -514,7 +527,7 @@ describe('Node conversation template publication', () => {
       .prepare('SELECT storage_key,manifest FROM conversation_template_versions WHERE id=?')
       .get(completed.version.id) as { storage_key: string; manifest: string };
     const content = join(fixture.store.templateVersionDirectory(row.storage_key), 'content');
-    expect((await readdir(content)).sort()).toEqual(['empty-directory', 'inbox', 'output']);
+    expect((await readdir(content)).sort()).toEqual(['empty-directory', 'files', 'work']);
     expect(JSON.parse(row.manifest)).toMatchObject({
       directories: ['empty-directory'],
       entries: []

@@ -92,7 +92,7 @@ function fixture() {
   const file = {
     id: 'f',
     conversationId: 'c',
-    category: 'UPLOAD',
+    category: 'ATTACHMENT',
     source: 'USER',
     displayName: 'draft.txt',
     relativePath: 'uploads/draft.txt',
@@ -150,6 +150,7 @@ function fixture() {
         files: (body['files'] as { name: string }[]).map(({ name }) => ({ name, status: 'READY' }))
       } as never;
     if (path.endsWith('/uploads')) {
+      expect(body['purpose']).toBe('MESSAGE_ATTACHMENT');
       if (failUpload) throw new TypeError('Failed to fetch');
       file.displayName = String(body['name']);
       file.mimeType = String(body['mimeType']);

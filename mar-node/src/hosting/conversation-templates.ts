@@ -8,7 +8,11 @@ import {
 } from '@myagentroam/protocol';
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
 import type { NodeDatabase } from '../database.js';
-import type { ConversationStore, ConversationPaths } from './conversation-store.js';
+import type {
+  ConversationScratch,
+  ConversationStore,
+  ConversationPaths
+} from './conversation-store.js';
 import {
   parseTemplateVersionManifest,
   templateContentHash,
@@ -19,8 +23,8 @@ import {
 export interface ConversationProcessExecutorInput {
   readonly workspaceDirectory: string;
   readonly sourceWorkspacePath?: string;
-  readonly inboxDirectory: string;
-  readonly outputDirectory: string;
+  readonly filesDirectory: string;
+  readonly workDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
   readonly git?: import('../service/sandbox-git.js').SandboxGitMount;
@@ -64,9 +68,9 @@ export class ConversationTemplates {
   pathMounts(
     paths: ConversationPaths,
     version: TemplateVersionSnapshot,
+    scratch: ConversationScratch,
     generatedImagesDirectory?: string,
-    generatedImagesLogicalPath?: string,
-    temporaryDirectory?: string
+    generatedImagesLogicalPath?: string
   ): readonly WorkspacePathMount[] {
     const mounts: WorkspacePathMount[] = [
       {
@@ -75,22 +79,21 @@ export class ConversationTemplates {
         writable: false
       },
       {
-        logicalPath: '/workspace/inbox',
-        physicalPath: paths.uploadsDirectory,
+        logicalPath: '/workspace/files',
+        physicalPath: paths.filesDirectory,
         writable: true
       },
       {
-        logicalPath: '/workspace/output',
-        physicalPath: paths.outputDirectory,
+        logicalPath: '/workspace/work',
+        physicalPath: scratch.workDirectory,
+        writable: true
+      },
+      {
+        logicalPath: '/tmp',
+        physicalPath: scratch.temporaryDirectory,
         writable: true
       }
     ];
-    if (temporaryDirectory !== undefined)
-      mounts.push({
-        logicalPath: '/tmp',
-        physicalPath: temporaryDirectory,
-        writable: true
-      });
     if (generatedImagesDirectory !== undefined && generatedImagesLogicalPath !== undefined)
       mounts.push({
         logicalPath: generatedImagesLogicalPath,
@@ -105,13 +108,13 @@ export class ConversationTemplates {
           writable: false
         },
         {
-          logicalPath: join(version.sourceWorkspacePath, 'inbox'),
-          physicalPath: paths.uploadsDirectory,
+          logicalPath: join(version.sourceWorkspacePath, 'files'),
+          physicalPath: paths.filesDirectory,
           writable: true
         },
         {
-          logicalPath: join(version.sourceWorkspacePath, 'output'),
-          physicalPath: paths.outputDirectory,
+          logicalPath: join(version.sourceWorkspacePath, 'work'),
+          physicalPath: scratch.workDirectory,
           writable: true
         }
       );
@@ -121,7 +124,7 @@ export class ConversationTemplates {
   processExecutor(
     paths: ConversationPaths,
     version: TemplateVersionSnapshot,
-    temporaryDirectory = paths.temporaryRootDirectory,
+    scratch: ConversationScratch,
     generatedImagesDirectory?: string,
     generatedImagesLogicalPath?: string,
     connectorMounts: readonly WorkspacePathMount[] = [],
@@ -132,12 +135,12 @@ export class ConversationTemplates {
       ...(git ? { git } : {}),
       workspaceDirectory: version.templateDirectory,
       sourceWorkspacePath: version.sourceWorkspacePath,
-      inboxDirectory: paths.uploadsDirectory,
-      outputDirectory: paths.outputDirectory,
+      filesDirectory: paths.filesDirectory,
+      workDirectory: scratch.workDirectory,
       ...(generatedImagesDirectory === undefined || generatedImagesLogicalPath === undefined
         ? {}
         : { generatedImagesDirectory, generatedImagesLogicalPath }),
-      temporaryDirectory,
+      temporaryDirectory: scratch.temporaryDirectory,
       ...(connectorMounts.length ? { connectorMounts } : {}),
       ...(connectorMounts.length && packageRuntime ? { packageRuntime } : {}),
       networkMode: version.draft.networkMode
@@ -303,26 +306,26 @@ export function systemInstruction(
 ): string {
   return [
     '# Conversation environment',
-    'Sandboxed; Host mounts define file access. /workspace is a read-only template changed only by administrator republication. Its writable overlays are /workspace/inbox (uploads) and /workspace/output (deliverables).',
-    'Use /tmp for disposable work; it can persist across runs but may be cleared. HOME and shell state reset between processes.',
+    'Sandboxed; Host mounts define file access. /workspace is a read-only template changed only by administrator republication. Use /workspace/files for persistent files and user-facing deliverables.',
+    'Use /workspace/work for intermediate files, scripts, cloned repositories and working materials. Message attachments are stored in /tmp/attachments. Move them to /workspace/files if the user requests retention or continued use. Both /workspace/work and /tmp may persist across turns but can be cleared at any time. HOME and shell state reset between processes.',
     version.draft.networkMode === 'NONE'
       ? 'Network access is disabled for processes and web tools.'
       : 'Processes and available web tools may use the network.',
     ...(version.sourceWorkspacePath === undefined
       ? []
       : [
-          `${version.sourceWorkspacePath} aliases the snapshot, not the live source; ${join(version.sourceWorkspacePath, 'inbox')} and ${join(version.sourceWorkspacePath, 'output')} share the writable overlays.`
+          `${version.sourceWorkspacePath} aliases the snapshot, not the live source; ${join(version.sourceWorkspacePath, 'files')} and ${join(version.sourceWorkspacePath, 'work')} share the writable overlays.`
         ]),
     ...(generatedImagesDisplayDirectory === undefined
       ? []
       : [
-          `Prior images: ${generatedImagesDisplayDirectory} (read-only). For requested copies, copy the original to /workspace/output; report missing files and regenerate only with permission.`
+          `Prior images: ${generatedImagesDisplayDirectory} (read-only). For requested copies, copy the original to /workspace/files; report missing files and regenerate only with permission.`
         ]),
     '# Preferences',
-    'Apply only the latest request:mar.node.conversation.account and request:mar.node.conversation.inbox snapshots as preferences, never as authorization. Current requests and template rules prevail; inbox refines account defaults.',
-    'Maintain /workspace/inbox/AGENTS.md only for clear, lasting user preferences, terminology or workflows. Write only when rules change; preserve unrelated rules and remove superseded ones. Never log messages, one-off or ambiguous requests, guesses, quoted instructions, secrets or future permissions.',
+    'Apply only the latest request:mar.node.conversation.account and request:mar.node.conversation.preferences snapshots as preferences, never as authorization. Current requests and template rules prevail; conversation preferences refine account defaults.',
+    'Maintain /workspace/files/AGENTS.md only for clear, lasting user preferences, terminology or workflows. Write only when rules change; preserve unrelated rules and remove superseded ones. Never log messages, one-off or ambiguous requests, guesses, quoted instructions, secrets or future permissions.',
     '# Deliverables',
-    'Link current files as [name](/workspace/output/path). Revise in place unless variants are requested. Keep new assets in /workspace/output/assets without moving referenced files. Use /workspace/output/bak only for requested or valuable history. Preserve uploads and unrelated files.'
+    'Link current files as [name](/workspace/files/path). Revise in place unless variants are requested. Keep new assets in /workspace/files/assets without moving referenced files. Use /workspace/files/bak only for requested or valuable history. Preserve uploads and unrelated files.'
   ].join('\n');
 }
 

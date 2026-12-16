@@ -301,8 +301,33 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([
       { ...other, position: 'other', upper: 'later' }
     ]);
+    const otherSignal = memory.userSignal(2);
+    const oldSignal = memory.userSignal(1);
+    await memory.setPersonal(1, false);
+    expect(oldSignal.aborted).toBe(true);
+    expect(otherSignal.aborted).toBe(false);
+    expect(await memory.snapshot(1)).toMatchObject({
+      personalEnabled: false,
+      systemEnabled: true,
+      summary: ''
+    });
+    expect(await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' })).toBeUndefined();
+    await expect(runtime.recall('b', query)).rejects.toThrow('MEMORY_DISABLED');
+    await expect(memory.revise(1, 2, 'blocked')).rejects.toThrow('MEMORY_DISABLED');
+    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
+    await memory.setPersonal(1, true);
+    const resumed = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
+    expect(resumed?.summary).toBe('Updated summary');
+    expect(resumed?.progressId).not.toBe(run.progressId);
+    await expect(runtime.recall('b', query)).rejects.toThrow('MEMORY_DISABLED');
+    expect(calls).toBe(3);
     await memory.configure({ enabled: false, modelId: null, reasoningEffort: null });
-    await expect(runtime.recall('b', query)).rejects.toThrow();
+    expect(await memory.snapshot(1)).toMatchObject({
+      personalEnabled: true,
+      systemEnabled: false,
+      summary: ''
+    });
+    await expect(runtime.recall('b', { ...query, recallId: resumed!.recallId })).rejects.toThrow();
     await expect(memory.revise(1, 2, 'unavailable')).rejects.toThrow('MEMORY_DISABLED');
     expect(await memory.store.index(1)).toHaveLength(1);
     expect((await memory.store.read(1)).summary).toBe('Updated summary');

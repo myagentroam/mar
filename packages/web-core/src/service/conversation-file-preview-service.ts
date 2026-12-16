@@ -217,6 +217,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
 }
 
 export function projectedFilePath(file: ConversationFileProjection): string {
-  const directory = file.category === 'OUTPUT' ? 'output' : 'inbox';
+  const directory =
+    file.category === 'OUTPUT' ? 'output' : file.category === 'UPLOAD' ? 'inbox' : 'files';
   return `${directory}/${file.relativePath.replaceAll('\\', '/')}`;
 }

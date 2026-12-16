@@ -46,7 +46,7 @@ export async function startResponsesServer(
   const templateSwitchCallId = 'hosted-template-switch-check-1';
   const sourceGuide = shellQuote(join(workspace, 'knowledge', 'guide.md'));
   const sourceTool = shellQuote(join(workspace, '.venv', 'bin', 'template-tool'));
-  const sourceOutput = shellQuote(join(workspace, 'output', 'alias-result.txt'));
+  const sourceOutput = shellQuote(join(workspace, 'files', 'alias-result.txt'));
   const sandboxHomeCommand =
     `test "$HOME" = /home/mar && ` +
     `test ! -e "$HOME/sdk-home-marker.txt" && ` +
@@ -59,7 +59,8 @@ export async function startResponsesServer(
     `address_limit="$(ulimit -v)" && ` +
     `case "$address_limit" in unlimited) ;; *[!0-9]*|'') exit 73 ;; *) test "$address_limit" -ge 4194304 ;; esac && ` +
     `printf 'alias output\\n' > ${sourceOutput} && ` +
-    `printf 'first-run-progress\\n' > /tmp/progress.txt && ` +
+    `printf 'tmp-state' > /tmp/progress.txt && ` +
+    `printf 'first-run-progress\\n' > /workspace/work/progress.txt && ` +
     `printf 'HOSTED_SANDBOX_HOME=%s\\nSDK_SESSION_HOME_MARKER=hidden\\n' "$HOME" && ` +
     `printf 'HOSTED_ALIAS_GUIDE=%s\\n' "$(cat ${sourceGuide})" && ` +
     `printf 'HOSTED_TEMPLATE_TOOL=%s\\n' "$(${sourceTool})" && ` +
@@ -102,7 +103,8 @@ export async function startResponsesServer(
       );
       const outputWorkResumeCommand =
         `test -z "$HOSTED_PERSONAL" && ` +
-        `test "$(cat /tmp/progress.txt)" = 'first-run-progress' && ` +
+        `test "$(cat /tmp/progress.txt)" = 'tmp-state' && ` +
+        `test "$(cat /workspace/work/progress.txt)" = 'first-run-progress' && ` +
         `node /connectors/speech-tools/skills/tts/scripts/mar-voice-tts.mjs --list-voices | grep -q '"defaultVoice":"cedar"' && ` +
         `node --input-type=module -e ${checkBinding} && ` +
         `printf 'HOSTED_OUTPUT_WORK_RESUME=ok\\n'`;
@@ -111,8 +113,8 @@ export async function startResponsesServer(
           ? 'exit 71'
           : `test ! -e ${shellQuote(`${generatedImagesLogicalPath}/../private-session-marker.txt`)} && ` +
             `if printf 'changed\\n' > ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} 2>/dev/null; then exit 72; fi && ` +
-            `cp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/output/copied-previous.png && ` +
-            `cmp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/output/copied-previous.png && ` +
+            `cp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
+            `cmp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `printf 'HOSTED_GENERATED_IMAGE_COPY=ok\\n'`;
       const toolCall = requestsGeneratedImageCopy
         ? {

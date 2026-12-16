@@ -40,7 +40,8 @@ interface FirstMessageSubmission {
       file: File,
       clientRequestId: string,
       onProgress?: (upload: ConversationUpload) => void,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      purpose?: import('@myagentroam/protocol').ConversationUploadPurpose
     ): Promise<ConversationUpload>;
     sendMessage(input: {
       readonly prompt: string;
@@ -219,7 +220,8 @@ export function createConversationEntryService(
         attachment.file,
         attachment.clientRequestId,
         progress,
-        attachment.controller.signal
+        attachment.controller.signal,
+        'MESSAGE_ATTACHMENT'
       );
       progress(result);
       attachment.status = 'COMPLETED';

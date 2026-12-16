@@ -1,0 +1,11 @@
+[Unit]
+Description=MAR conversation quota socket
+
+[Socket]
+ListenStream=/run/mar-conversation-quota.sock
+SocketUser=mar-node
+SocketMode=0600
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

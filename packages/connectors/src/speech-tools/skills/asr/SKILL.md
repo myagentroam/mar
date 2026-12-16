@@ -7,7 +7,7 @@ description: Transcribe a user-selected audio file to a new UTF-8 text file.
 
 Use this Skill when the user explicitly asks to transcribe an audio file. It uploads the selected file to OpenAI using the configured transcription service. Confirm the user intends to share the audio when context is ambiguous.
 
-Replace `<baseDirectory>` with this Skill’s `baseDirectory`. Keep the current working directory. In a hosted conversation, use the uploaded file’s actual path and write results under `/workspace/output/`.
+Replace `<baseDirectory>` with this Skill’s `baseDirectory`. Keep the current working directory. In a hosted conversation, use the uploaded file’s actual path and write results under `/workspace/files/`.
 
 ```bash
 node "<baseDirectory>/scripts/mar-voice-asr.mjs" --input ./recording.wav --output ./transcript.txt

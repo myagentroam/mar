@@ -3,8 +3,10 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
+  truncate,
   utimes,
   writeFile
 } from 'node:fs/promises';
@@ -43,6 +45,179 @@ describe('Node hosted conversation store', () => {
     database.close();
   });
 
+  it('binds the template limit before session creation, restores it on failure and rechecks on recovery', async () => {
+    const apply = vi.fn(async (_user: string, _key: string, _bytes: number) => {});
+    const fixture = await storeFixture('node-1', undefined, { check: async () => {}, apply });
+    seedVersion(fixture.database);
+    const { conversation, prepared } = await createActiveConversation(fixture, 'quota');
+    const { userStorageKey, conversationStorageKey } = prepared;
+    expect(apply).toHaveBeenCalledWith(userStorageKey, conversationStorageKey, 1_000_000);
+    const next = { ...conversation, quota: { usedBytes: 0, maxBytes: 2_000_000 } };
+    await expect(
+      fixture.store.saveConversation({ ...next, activeVersionId: 'missing' })
+    ).rejects.toThrow();
+    expect(apply.mock.calls.slice(-2).map((call) => call[2])).toEqual([2_000_000, 1_000_000]);
+    await fixture.store.saveConversation(next);
+    apply.mockClear();
+    const sparse = join(prepared.paths.filesDirectory, 'sparse.bin');
+    await writeFile(sparse, 'ok');
+    await truncate(sparse, 4_000_000);
+    await fixture.store.rebuildConversationIndex();
+    expect(apply).toHaveBeenCalledWith(userStorageKey, conversationStorageKey, 2_000_000);
+    expect(fixture.store.listFiles(42, 'quota')).toEqual([]);
+    expect(await fixture.store.filesForRead(42, 'quota')).toMatchObject([
+      { relativePath: 'sparse.bin', size: 4_000_000 }
+    ]);
+    apply.mockRejectedValueOnce(new Error('CONVERSATION_QUOTA_EXCEEDED'));
+    await expect(fixture.store.saveConversation(conversation)).rejects.toThrow(
+      'CONVERSATION_QUOTA_EXCEEDED'
+    );
+    expect(fixture.store.requireConversation(42, 'quota').quota.maxBytes).toBe(2_000_000);
+    apply.mockRejectedValueOnce(new Error('CONVERSATION_HOSTING_STORAGE_UNAVAILABLE'));
+    await expect(
+      fixture.store.prepareConversationEnvironment(42, 'blocked', 1000000)
+    ).rejects.toThrow('CONVERSATION_HOSTING_STORAGE_UNAVAILABLE');
+    await expect(fixture.store.rebuildConversationIndex()).resolves.toHaveLength(1);
+    await rm(prepared.paths.conversationDirectory, { recursive: true });
+    await expect(fixture.store.rebuildConversationIndex()).rejects.toThrow(
+      'CONVERSATION_STORAGE_INVALID'
+    );
+    expect(fixture.store.requireConversation(42, 'quota').id).toBe('quota');
+    fixture.database.close();
+  });
+
+  it('rolls back the manifest, quota and staged deletion if SQLite cannot start a write', async () => {
+    const apply = vi.fn(async (_user: string, _key: string, _bytes: number) => {});
+    const fixture = await storeFixture('node-1', undefined, { check: async () => {}, apply });
+    seedVersion(fixture.database);
+    const { conversation, prepared } = await createActiveConversation(fixture, 'busy');
+    const db = fixture.database.raw;
+    // Hold an outer transaction: BEGIN must fail without rolling back its caller.
+    db.exec('BEGIN');
+    try {
+      await expect(
+        fixture.store.saveConversation({
+          ...conversation,
+          quota: { usedBytes: 0, maxBytes: 2_000_000 }
+        })
+      ).rejects.toThrow();
+      expect(apply.mock.calls.map((call) => call[2])).toEqual([1_000_000, 2_000_000, 1_000_000]);
+      expect(JSON.parse(await readFile(prepared.paths.manifestPath, 'utf8')).quota.maxBytes).toBe(
+        1_000_000
+      );
+      await expect(fixture.store.permanentDeleteConversation(conversation.id)).rejects.toThrow();
+      expect(await readdir(fixture.store.garbageDirectory)).toEqual([]);
+      expect(JSON.parse(await readFile(prepared.paths.manifestPath, 'utf8')).id).toBe(
+        conversation.id
+      );
+    } finally {
+      db.exec('ROLLBACK');
+      fixture.database.close();
+    }
+  });
+
+  it('recovers an interrupted quota setup without losing a committed conversation', async () => {
+    const fixture = await storeFixture('node-1', undefined, {
+      check: async () => {},
+      apply: async () => {}
+    });
+    seedVersion(fixture.database);
+    const { conversation, prepared } = await createActiveConversation(fixture, 'kept');
+    await writeFile(join(prepared.paths.conversationDirectory, '.creating'), '');
+    fixture.database.raw
+      .prepare('DELETE FROM hosted_conversations WHERE id=?')
+      .run(conversation.id);
+    const pending = await fixture.store.prepareConversationEnvironment(42, 'pending', 1_000_000);
+    await writeFile(join(pending.paths.homeDirectory, 'partial'), 'unfinished');
+    await fixture.store.initialize();
+    await expect(fixture.store.rebuildConversationIndex()).resolves.toMatchObject([
+      { id: conversation.id }
+    ]);
+    await expect(readdir(pending.paths.conversationDirectory)).rejects.toMatchObject({
+      code: 'ENOENT'
+    });
+    await rm(prepared.paths.manifestPath);
+    await expect(fixture.store.rebuildConversationIndex()).rejects.toThrow(
+      'CONVERSATION_STORAGE_INVALID'
+    );
+    expect(await readdir(prepared.paths.conversationDirectory)).toContain('home');
+    fixture.database.close();
+  });
+
+  it('merges legacy files once, preserving preferences and both sides of a name collision', async () => {
+    const fixture = await storeFixture();
+    seedVersion(fixture.database);
+    const { prepared, conversation } = await createActiveConversation(fixture, 'upgrade-files');
+    const { dataDirectory, filesDirectory } = prepared.paths;
+    const inbox = join(dataDirectory, 'inbox'),
+      output = join(dataDirectory, 'output');
+    await rename(filesDirectory, inbox);
+    await mkdir(output);
+    await writeFile(join(inbox, 'AGENTS.md'), 'Use clear examples');
+    await writeFile(join(inbox, 'doc.txt'), 'input');
+    await writeFile(join(output, 'doc.txt'), 'delivery');
+    await writeFile(join(output, 'other.txt'), 'other');
+    await writeFile(join(output, 'AGENTS.md'), 'not preferences');
+    await fixture.store.rebuildConversationIndex();
+    await fixture.store.rebuildConversationIndex();
+    expect(await readFile(join(filesDirectory, 'AGENTS.md'), 'utf8')).toBe('Use clear examples');
+    expect(await readFile(join(filesDirectory, 'doc.txt'), 'utf8')).toBe('input');
+    expect(await readFile(join(filesDirectory, 'previous-output', 'AGENTS.md'), 'utf8')).toBe(
+      'not preferences'
+    );
+    expect(await readFile(join(filesDirectory, 'previous-output', 'doc.txt'), 'utf8')).toBe(
+      'delivery'
+    );
+    expect(
+      (await fixture.store.reconcileFiles(42, conversation.id)).map((f) => f.relativePath).sort()
+    ).toEqual(['doc.txt', 'other.txt', 'previous-output/AGENTS.md', 'previous-output/doc.txt']);
+    fixture.database.close();
+  });
+
+  it('restores a staged conversation after interruption before delete commit and removes committed garbage', async () => {
+    const fixture = await storeFixture('node-1', undefined, {
+      check: async () => {},
+      apply: async () => {}
+    });
+    seedVersion(fixture.database);
+    const { prepared, conversation } = await createActiveConversation(fixture, 'recover-delete');
+    const dir = prepared.paths.conversationDirectory;
+    const staged = join(
+      fixture.store.garbageDirectory,
+      `${conversation.conversationStorageKey}-b43d3d8c-7ec1-43a4-afa7-ccb4422060c7`
+    );
+    await writeFile(join(prepared.paths.filesDirectory, 'kept.txt'), 'kept');
+    await rename(dir, staged);
+    await fixture.store.initialize();
+    expect(await readFile(join(prepared.paths.filesDirectory, 'kept.txt'), 'utf8')).toBe('kept');
+    await expect(fixture.store.rebuildConversationIndex()).resolves.toHaveLength(1);
+    await fixture.store.permanentDeleteConversation(conversation.id);
+    await mkdir(staged);
+    await fixture.store.initialize();
+    expect(await readdir(fixture.store.garbageDirectory)).toEqual([]);
+    fixture.database.close();
+  });
+
+  it('cleans only abandoned legacy staging names once and preserves committed uploads', async () => {
+    const fixture = await storeFixture();
+    seedVersion(fixture.database);
+    const { conversation, prepared } = await createActiveConversation(fixture, 'legacy-upload');
+    const inbox = prepared.paths.filesDirectory;
+    await writeFile(join(inbox, '.done.upload'), 'done');
+    await writeFile(join(inbox, '.pending.upload'), 'partial');
+    fixture.database.raw
+      .prepare('INSERT INTO conversation_inbox_recovery VALUES (?,?)')
+      .run(conversation.id, JSON.stringify(['.done.upload']));
+    await fixture.store.rebuildConversationIndex();
+    expect(await readdir(inbox)).toEqual(['.done.upload']);
+    await writeFile(join(inbox, '.new.upload'), 'new');
+    await fixture.store.rebuildConversationIndex();
+    expect(
+      (await fixture.store.filesForRead(42, conversation.id)).map((f) => f.relativePath).sort()
+    ).toEqual(['.done.upload', '.new.upload']);
+    fixture.database.close();
+  });
+
   it('orders related files by last update then relative path instead of opaque file ID', async () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);
@@ -50,11 +225,11 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-file-order'
     );
-    const reportsDirectory = join(prepared.paths.outputDirectory, 'reports');
-    const newestPath = join(prepared.paths.outputDirectory, 'newest.txt');
+    const reportsDirectory = join(prepared.paths.filesDirectory, 'reports');
+    const newestPath = join(prepared.paths.filesDirectory, 'newest.txt');
     const alphaPath = join(reportsDirectory, 'alpha.txt');
     const betaPath = join(reportsDirectory, 'beta.txt');
-    const zetaPath = join(prepared.paths.outputDirectory, 'zeta.txt');
+    const zetaPath = join(prepared.paths.filesDirectory, 'zeta.txt');
     await mkdir(reportsDirectory, { recursive: true });
     await Promise.all(
       [newestPath, alphaPath, betaPath, zetaPath].map((path) => writeFile(path, path))
@@ -68,19 +243,11 @@ describe('Node hosted conversation store', () => {
       utimes(zetaPath, tiedAt, tiedAt)
     ]);
     await fixture.store.reconcileFiles(42, conversation.id);
-    fixture.database.raw
-      .prepare(
-        `UPDATE conversation_files
-         SET id=CASE relative_path
-           WHEN 'newest.txt' THEN 'file-z'
-           WHEN 'reports/alpha.txt' THEN 'file-y'
-           WHEN 'reports/beta.txt' THEN 'file-x'
-           WHEN 'zeta.txt' THEN 'file-a'
-         END
-         WHERE conversation_id=?`
-      )
-      .run(conversation.id);
-
+    expect(
+      fixture.database.raw
+        .prepare("SELECT name FROM sqlite_master WHERE name='conversation_files'")
+        .get()
+    ).toBeUndefined();
     expect(fixture.store.listFiles(42, conversation.id).map((file) => file.relativePath)).toEqual([
       'newest.txt',
       'reports/alpha.txt',
@@ -607,7 +774,7 @@ describe('Node hosted conversation store', () => {
       templateDeleted: false,
       quota: { usedBytes: 0, maxBytes: 1_000_000 }
     });
-    await writeFile(join(prepared.paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
     const internals = fixture.store as unknown as {
       scanConversationFiles(
         manifest: unknown,
@@ -659,7 +826,7 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-file-delete-race'
     );
-    await writeFile(join(prepared.paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
     await fixture.store.reconcileFiles(42, conversation.id);
     const file = fixture.store.listFiles(42, conversation.id)[0]!;
     const internals = fixture.store as unknown as {
@@ -713,12 +880,12 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-file-register-race'
     );
-    const path = join(prepared.paths.uploadsDirectory, 'input.txt');
+    const path = join(prepared.paths.filesDirectory, '.pending.upload');
     await writeFile(path, 'input');
     const file = {
       id: fixture.store.fileProjectionId(conversation.id, 'UPLOAD', 'input.txt'),
       conversationId: conversation.id,
-      category: 'UPLOAD',
+      category: 'FILE',
       relativePath: 'input.txt',
       displayName: 'input.txt',
       mimeType: 'text/plain',
@@ -740,19 +907,14 @@ describe('Node hosted conversation store', () => {
       reportRegistrationWriteStarted = resolve;
     });
     vi.spyOn(internals, 'writeManifest').mockImplementation(async (manifestPath, manifest) => {
-      const value = manifest as {
-        readonly id?: string;
-        readonly modelId?: string;
-        readonly quota?: { readonly usedBytes?: number };
-      };
-      if (value.id === conversation.id && value.quota?.usedBytes === file.size) {
+      if (manifestPath === prepared.paths.manifestPath) {
         reportRegistrationWriteStarted();
         await registrationWriteReleased;
       }
       await writeManifest(manifestPath, manifest);
     });
 
-    const registration = fixture.store.registerFile(42, file);
+    const registration = fixture.store.registerFile(42, file, path);
     await registrationWriteStarted;
     const metadataWrite = fixture.store.updateConversation(conversation.id, (latest) => ({
       ...latest,
@@ -766,10 +928,13 @@ describe('Node hosted conversation store', () => {
       fixture.database.raw
         .prepare('SELECT model_id,used_bytes FROM hosted_conversations WHERE id=?')
         .get(conversation.id)
-    ).toEqual({ model_id: 'model-2', used_bytes: file.size });
+    ).toEqual({ model_id: 'model-2', used_bytes: 0 });
+    expect(fixture.store.listFiles(42, conversation.id)).toMatchObject([
+      { relativePath: file.relativePath, size: file.size }
+    ]);
     expect(JSON.parse(await readFile(prepared.paths.manifestPath, 'utf8'))).toMatchObject({
       modelId: 'model-2',
-      quota: { usedBytes: file.size }
+      quota: { usedBytes: 0 }
     });
   });
 
@@ -799,26 +964,7 @@ describe('Node hosted conversation store', () => {
       quota: { usedBytes: 0, maxBytes: 1_000_000 }
     });
 
-    fixture.database.raw
-      .prepare(
-        `INSERT INTO conversation_files
-         (id,conversation_id,category,relative_path,display_name,mime_type,size,source,turn_id,item_id,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-      .run(
-        'file-active-delete',
-        'conversation-active-delete',
-        'OUTPUT',
-        'result.txt',
-        'result.txt',
-        'text/plain',
-        4,
-        'AGENT',
-        null,
-        null,
-        1_000,
-        1_000
-      );
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'body');
     fixture.store.createMessage({
       conversationId: 'conversation-active-delete',
       clientMessageId: 'message-active-delete',
@@ -846,11 +992,9 @@ describe('Node hosted conversation store', () => {
         .prepare('SELECT id FROM hosted_conversations WHERE id=?')
         .get('conversation-active-delete')
     ).toBeUndefined();
-    expect(
-      fixture.database.raw
-        .prepare('SELECT * FROM conversation_files WHERE conversation_id=?')
-        .all('conversation-active-delete')
-    ).toEqual([]);
+    await expect(readFile(join(prepared.paths.filesDirectory, 'result.txt'))).rejects.toMatchObject(
+      { code: 'ENOENT' }
+    );
     expect(
       fixture.database.raw
         .prepare('SELECT * FROM hosted_conversation_messages WHERE conversation_id=?')
@@ -868,26 +1012,7 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-delete-rollback'
     );
-    fixture.database.raw
-      .prepare(
-        `INSERT INTO conversation_files
-         (id,conversation_id,category,relative_path,display_name,mime_type,size,source,turn_id,item_id,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-      .run(
-        'file-delete-rollback',
-        conversation.id,
-        'OUTPUT',
-        'result.txt',
-        'result.txt',
-        'text/plain',
-        4,
-        'AGENT',
-        null,
-        null,
-        1_000,
-        1_000
-      );
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'body');
     fixture.store.createMessage({
       conversationId: conversation.id,
       clientMessageId: 'message-delete-rollback',
@@ -909,11 +1034,7 @@ describe('Node hosted conversation store', () => {
         .prepare('SELECT id FROM hosted_conversations WHERE id=?')
         .get(conversation.id)
     ).toEqual({ id: conversation.id });
-    expect(
-      fixture.database.raw
-        .prepare('SELECT id FROM conversation_files WHERE conversation_id=?')
-        .all(conversation.id)
-    ).toEqual([{ id: 'file-delete-rollback' }]);
+    expect(await readFile(join(prepared.paths.filesDirectory, 'result.txt'), 'utf8')).toBe('body');
     expect(
       fixture.database.raw
         .prepare(
@@ -957,7 +1078,11 @@ describe('Node hosted conversation store', () => {
   });
 });
 
-async function storeFixture(nodeId = 'node-1', temporaryRootDirectoryOverride?: string) {
+async function storeFixture(
+  nodeId = 'node-1',
+  temporaryRootDirectoryOverride?: string,
+  projectQuota?: import('../../src/hosting/conversation-quota.js').ConversationQuota
+) {
   const directory = await temporaryDirectory('store');
   const dataDirectory = join(directory, 'data');
   const rootDirectory = join(dataDirectory, 'hosted');
@@ -968,6 +1093,7 @@ async function storeFixture(nodeId = 'node-1', temporaryRootDirectoryOverride?: 
     dataDirectory,
     rootDirectory,
     temporaryRootDirectory,
+    ...(projectQuota ? { projectQuota } : {}),
     nodeId,
     database
   });
@@ -988,7 +1114,11 @@ async function createActiveConversation(
   conversationId: string,
   userId = 42
 ) {
-  const prepared = await fixture.store.prepareConversationEnvironment(userId, conversationId);
+  const prepared = await fixture.store.prepareConversationEnvironment(
+    userId,
+    conversationId,
+    1_000_000
+  );
   const conversation = await fixture.store.createConversation({
     id: conversationId,
     nodeId: fixture.nodeId,

@@ -79,7 +79,7 @@ export async function verifyConversationThemes(
       'background-color',
       await themeColor(page, '--mar-conversation-canvas')
     );
-    const expectedBodyFontSize = page.viewportSize()!.width < 768 ? '13px' : '14px';
+    const expectedBodyFontSize = '14px';
     await expect(assistant).toHaveCSS('font-size', expectedBodyFontSize);
     await expect(assistant.locator('.agent-markdown')).toHaveCSS('font-size', expectedBodyFontSize);
     const action = assistant.locator('.conversation-message-action').first();

@@ -28,6 +28,67 @@ export class RecentRunProjectionService {
     this.cleanupTimer.unref();
   }
 
+  private hostedEnabled = false;
+
+  connected(payload: unknown): void {
+    this.hostedEnabled =
+      typeof payload === 'object' &&
+      payload !== null &&
+      'conversationRecentRuns' in payload &&
+      payload.conversationRecentRuns === true;
+    this.emit({
+      kind: 'SNAPSHOT',
+      runs: this.snapshot().filter((run) => this.canPublish(run))
+    });
+  }
+
+  projectConversation(input: {
+    userId: number;
+    nodeId: string;
+    conversationId: string;
+    runId: string;
+    startedAt: number;
+    status: RecentRunProjection['status'];
+    completedAt?: number;
+    userMessage?: string;
+    userStop?: boolean;
+  }): void {
+    const { userId, nodeId, conversationId, runId, startedAt, status } = input;
+    const key = hostedKey(userId, conversationId);
+    const current = this.runsBySession.get(key)?.projection;
+    const previous = current?.runId === runId ? current : undefined;
+    if (
+      previous?.completedAt != null ||
+      (!previous && status !== 'RUNNING' && status !== 'CANCELLING')
+    )
+      return;
+    const userMessage =
+      input.userMessage === undefined ? previous?.userMessage : messagePreview(input.userMessage);
+    const version = (previous?.version ?? 0) + 1;
+    const projection: RecentRunProjection = {
+      targetType: 'CONVERSATION',
+      userId,
+      nodeId,
+      conversationId,
+      runId,
+      runner: 'mar-agent',
+      status,
+      ...(input.userStop ? { interruptionReason: 'USER_STOP' } : {}),
+      ...(userMessage ? { userMessage } : {}),
+      createdAt: startedAt,
+      startedAt,
+      sortAt: startedAt,
+      completedAt: input.completedAt ?? null,
+      updatedAt: input.completedAt ?? this.now(),
+      version
+    };
+    this.publish(key, projection, version);
+  }
+
+  forgetConversation(userId: number, conversationId: string): void {
+    this.runsBySession.delete(hostedKey(userId, conversationId));
+  }
+
   record(
     run: NodeAgentRun,
     session: NodeAgentSession,
@@ -36,9 +97,10 @@ export class RecentRunProjectionService {
   ): void {
     if (!Number.isSafeInteger(run.initiatedByUserId) || run.initiatedByUserId === undefined) return;
     if (session.externalSessionId === null) return;
-    const key = taskKey(run.initiatedByUserId, run.sessionId);
+    const key = taskKey(run.initiatedByUserId, run.workspaceId, run.sessionId);
     const previous = this.runsBySession.get(key);
     const existing = previous?.projection;
+    if (existing?.targetType === 'CONVERSATION') return;
     const sameRun = existing?.runId === run.id;
     if (sameRun && previous!.runVersion > run.version) return;
     if (!sameRun && existing !== undefined && newerThan(existing, run)) return;
@@ -86,9 +148,17 @@ export class RecentRunProjectionService {
       version: sameRun ? Math.max(run.version, existing.version + 1) : run.version,
       userId: run.initiatedByUserId
     };
-    this.runsBySession.set(key, { projection, runVersion: run.version });
+    this.publish(key, projection, run.version);
+  }
+
+  private canPublish(run: RecentRunProjection): boolean {
+    return this.hostedEnabled || run.targetType !== 'CONVERSATION';
+  }
+
+  private publish(key: string, projection: RecentRunProjection, runVersion: number): void {
+    this.runsBySession.set(key, { projection, runVersion });
     this.cleanup();
-    this.emit({ kind: 'UPDATE', run: projection });
+    if (this.canPublish(projection)) this.emit({ kind: 'UPDATE', run: projection });
   }
 
   snapshot(): readonly RecentRunProjection[] {
@@ -107,10 +177,6 @@ export class RecentRunProjectionService {
         });
   }
 
-  publishSnapshot(): void {
-    this.emit({ kind: 'SNAPSHOT', runs: [...this.snapshot()] });
-  }
-
   dispose(): void {
     clearInterval(this.cleanupTimer);
   }
@@ -127,9 +193,21 @@ export class RecentRunProjectionService {
       byUser.set(run.userId, values);
     }
     for (const values of byUser.values())
-      for (const run of values.sort(compareRecentRuns).slice(TERMINAL_LIMIT))
-        this.runsBySession.delete(taskKey(run.userId, run.sessionId));
+      for (const run of values.sort(compareTerminals).slice(TERMINAL_LIMIT))
+        this.runsBySession.delete(
+          run.targetType === 'CONVERSATION'
+            ? hostedKey(run.userId, run.conversationId)
+            : taskKey(run.userId, run.workspaceId, run.sessionId)
+        );
   }
+}
+
+// Retention follows completion time, not the start order used to reject stale Runs.
+function compareTerminals(left: RecentRunProjection, right: RecentRunProjection): number {
+  return (
+    (right.completedAt ?? right.updatedAt) - (left.completedAt ?? left.updatedAt) ||
+    compareRecentRuns(left, right)
+  );
 }
 
 function compareRecentRuns(left: RecentRunProjection, right: RecentRunProjection): number {
@@ -147,8 +225,12 @@ function newerThan(existing: RecentRunProjection, run: NodeAgentRun): boolean {
   );
 }
 
-function taskKey(userId: number, sessionId: string): string {
-  return `${userId}\0${sessionId}`;
+function hostedKey(userId: number, id: string): string {
+  return 'conversation:' + JSON.stringify([userId, id]);
+}
+
+function taskKey(userId: number, workspaceId: string, sessionId: string): string {
+  return JSON.stringify([userId, workspaceId, sessionId]);
 }
 
 function messagePreview(value: string | undefined): string | undefined {

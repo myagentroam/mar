@@ -1,7 +1,18 @@
+import { upgradeConversationFiles } from './conversation-layout-upgrade.js';
+import { withPinnedDirectory } from './conversation-file-identity.js';
+import type { ConversationQuota } from './conversation-quota.js';
+import {
+  compareFiles,
+  fileProjection,
+  matchesPublishedFile,
+  projectConversationFiles,
+  projectionId,
+  safeFileTimestamp
+} from './conversation-file-projection.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   conversationFileProjectionSchema,
   conversationDirectoryChangeSchema,
@@ -16,6 +27,7 @@ import type { NodeDatabase } from '../database.js';
 import { assertNodeRelations } from '../database-relations.js';
 
 interface ConversationStoreOptions {
+  readonly projectQuota?: ConversationQuota;
   readonly dataDirectory: string;
   readonly rootDirectory: string;
   readonly temporaryRootDirectory?: string;
@@ -24,19 +36,22 @@ interface ConversationStoreOptions {
   readonly onDirectoryChangeQueued?: () => void;
 }
 
+export interface ConversationScratch {
+  readonly root: string;
+  readonly temporaryDirectory: string;
+  readonly workDirectory: string;
+}
+
 export interface ConversationPaths {
   readonly conversationDirectory: string;
   readonly manifestDirectory: string;
   readonly manifestPath: string;
   readonly homeDirectory: string;
   readonly dataDirectory: string;
-  readonly uploadsDirectory: string;
-  readonly outputDirectory: string;
+  readonly filesDirectory: string;
   readonly temporaryRootDirectory: string;
   readonly runtimeDirectory: string;
   readonly templateBindingDirectory: string;
-  readonly fileIndexDirectory: string;
-  readonly quotaDirectory: string;
 }
 
 export interface ConversationMessageRecord {
@@ -49,11 +64,7 @@ export interface ConversationMessageRecord {
   readonly updatedAt: number;
 }
 
-interface RebuiltConversation {
-  readonly manifest: ConversationManifest;
-  readonly files: readonly ConversationFileProjection[];
-}
-
+const CREATION_MARKER = '.creating';
 const STORAGE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{7,159}$/u;
 const PROTOCOL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u;
 const CONVERSATION_TEMPORARY_DIRECTORY = 'myagentroam-hosted-conversations';
@@ -89,6 +100,8 @@ export class ConversationStore {
   readonly garbageDirectory: string;
   readonly temporaryRootDirectory: string;
   private readonly temporaryNodeDirectory: string;
+  // Last published revisions protect deletes and resolve opaque IDs; directories own the files.
+  private readonly fileViews = new Map<string, readonly ConversationFileProjection[]>();
   private readonly conversationMutations = new Map<string, Promise<void>>();
 
   constructor(private readonly options: ConversationStoreOptions) {
@@ -130,7 +143,12 @@ export class ConversationStore {
     });
   }
 
+  get usesProjectQuota(): boolean {
+    return this.options.projectQuota !== undefined;
+  }
+
   async initialize(): Promise<void> {
+    await this.options.projectQuota?.check();
     await mkdir(this.options.dataDirectory, { recursive: true, mode: 0o700 });
     await mkdir(this.options.rootDirectory, { recursive: true, mode: 0o700 });
     const metadata = await lstat(this.options.rootDirectory);
@@ -193,7 +211,8 @@ export class ConversationStore {
 
   async prepareConversationEnvironment(
     userId: number,
-    conversationId: string
+    conversationId: string,
+    maxBytes?: number
   ): Promise<{
     readonly userStorageKey: string;
     readonly conversationStorageKey: string;
@@ -202,7 +221,31 @@ export class ConversationStore {
     const userStorageKey = this.userStorageKey(userId);
     const conversationStorageKey = this.conversationStorageKey(conversationId);
     const paths = this.activePaths(userStorageKey, conversationStorageKey);
-    await this.createConversationLayout(paths);
+    const quota = this.options.projectQuota;
+    if (quota) {
+      if (maxBytes === undefined) throw new Error('CONVERSATION_STORAGE_INVALID');
+      await this.ensureConversationParent(paths);
+      // Install the marker atomically before the quota helper sees the final path.
+      // A crash before rename leaves only disposable staging under garbage/.
+      const staging = join(this.garbageDirectory, `creating-${randomUUID()}`);
+      await mkdir(staging, { mode: 0o700 });
+      try {
+        await writeFile(join(staging, CREATION_MARKER), '', { mode: 0o600 });
+        await rename(staging, paths.conversationDirectory);
+      } catch (error) {
+        await rm(staging, { recursive: true, force: true });
+        throw error;
+      }
+      try {
+        await mkdir(paths.homeDirectory, { mode: 0o700 });
+        await mkdir(paths.dataDirectory, { mode: 0o700 });
+        await quota.apply(userStorageKey, conversationStorageKey, maxBytes);
+        await this.createConversationLayout(paths);
+      } catch (error) {
+        await rm(paths.conversationDirectory, { recursive: true, force: true });
+        throw error;
+      }
+    } else await this.createConversationLayout(paths);
     return { userStorageKey, conversationStorageKey, paths };
   }
 
@@ -246,7 +289,9 @@ export class ConversationStore {
   }
 
   async conversationStorageBytes(manifest: ConversationManifest): Promise<number> {
-    return directorySize(this.pathsForManifest(manifest).conversationDirectory);
+    const paths = this.pathsForManifest(manifest);
+    await this.assertConversationLayout(paths);
+    return directorySize(paths.conversationDirectory);
   }
 
   async hostedStorageUsedBytes(): Promise<number> {
@@ -257,8 +302,19 @@ export class ConversationStore {
     userId: number,
     conversationId: string
   ): Promise<string> {
-    const conversation = this.requireConversation(userId, conversationId);
-    return this.prepareTemporaryDirectory(conversation);
+    return (await this.prepareScratch(this.requireConversation(userId, conversationId)))
+      .temporaryDirectory;
+  }
+
+  async prepareScratch(
+    owner: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
+  ): Promise<ConversationScratch> {
+    const root = await this.prepareTemporaryDirectory(owner);
+    const tmp = join(root, 'tmp');
+    await this.ensureDirectory(tmp, root);
+    const workDirectory = join(root, 'work');
+    await this.ensureDirectory(workDirectory, root);
+    return { root, workDirectory, temporaryDirectory: tmp };
   }
 
   acknowledgeDirectoryChange(
@@ -307,15 +363,20 @@ export class ConversationStore {
     }
   }
 
-  async permanentDeleteConversation(conversationId: string): Promise<{
+  async permanentDeleteConversation(
+    conversationId: string,
+    options?: { readonly measureReleasedBytes: boolean }
+  ): Promise<{
     readonly conversation: ConversationManifest;
     readonly releasedBytes: number;
   }> {
     return this.withConversationMutation(conversationId, async () => {
       const conversation = this.requireConversationById(conversationId);
-      const source = this.pathsForManifest(conversation).conversationDirectory;
-      await this.assertConversationLayout(conversationPaths(source));
-      const releasedBytes = await directorySize(source);
+      const paths = this.pathsForManifest(conversation);
+      await this.assertConversationLayout(paths);
+      const source = paths.conversationDirectory;
+      // Measure only for a requested cleanup report, under the same lock and validation as deletion.
+      const releasedBytes = options?.measureReleasedBytes ? await directorySize(source) : 0;
       const garbage = join(
         this.garbageDirectory,
         `${conversation.conversationStorageKey}-${randomUUID()}`
@@ -323,34 +384,32 @@ export class ConversationStore {
       if (!within(this.garbageDirectory, garbage)) throw new Error('CONVERSATION_STORAGE_INVALID');
       await rename(source, garbage);
       const database = this.options.database.raw;
-      database.exec('BEGIN IMMEDIATE');
       try {
-        const queued = this.appendDirectoryChange(
-          database,
-          conversation.id,
-          conversation.templateId,
-          {
-            kind: 'deleted'
-          }
-        );
-        this.adjustVersionReferences(versionReferences(conversation), []);
-        database
-          .prepare('DELETE FROM conversation_files WHERE conversation_id=?')
-          .run(conversation.id);
-        database
-          .prepare('DELETE FROM hosted_conversation_messages WHERE conversation_id=?')
-          .run(conversation.id);
-        const deleted = database
-          .prepare('DELETE FROM hosted_conversations WHERE id=?')
-          .run(conversation.id);
-        if (Number(deleted.changes) !== 1) throw new Error('CONVERSATION_STORAGE_INVALID');
-        database.exec('COMMIT');
+        const queued = this.commitDirectoryMutation(() => {
+          const queued = this.appendDirectoryChange(
+            database,
+            conversation.id,
+            conversation.templateId,
+            {
+              kind: 'deleted'
+            }
+          );
+          this.adjustVersionReferences(versionReferences(conversation), []);
+          database
+            .prepare('DELETE FROM hosted_conversation_messages WHERE conversation_id=?')
+            .run(conversation.id);
+          const deleted = database
+            .prepare('DELETE FROM hosted_conversations WHERE id=?')
+            .run(conversation.id);
+          if (Number(deleted.changes) !== 1) throw new Error('CONVERSATION_STORAGE_INVALID');
+          return queued;
+        });
         if (queued) this.notifyDirectoryChangeQueued();
       } catch (error) {
-        database.exec('ROLLBACK');
         await rename(garbage, source).catch(() => undefined);
         throw error;
       }
+      this.fileViews.delete(conversation.id);
       await rm(garbage, { recursive: true, force: true }).catch(() => undefined);
       await this.removeTemporaryDirectory(conversation);
       return { conversation, releasedBytes };
@@ -435,30 +494,37 @@ export class ConversationStore {
       if (existing !== undefined) return conversationManifest(existing);
     }
     const paths = this.activePaths(parsed.userStorageKey, parsed.conversationStorageKey);
-    await this.createConversationLayout(paths);
+    if (this.usesProjectQuota) await this.assertConversationLayout(paths);
+    else await this.createConversationLayout(paths);
     await this.writeManifest(paths.manifestPath, parsed);
     const database = this.options.database.raw;
-    database.exec('BEGIN IMMEDIATE');
     try {
-      this.insertConversation(parsed);
-      let queued = false;
-      if (userId !== undefined && parsed.clientRequestId !== undefined) {
-        database
-          .prepare('INSERT INTO conversation_directory_state(conversation_id,user_id) VALUES (?,?)')
-          .run(parsed.id, userId);
-        queued = this.appendDirectoryChange(database, parsed.id, parsed.templateId, {
-          kind: 'created',
-          clientRequestId: parsed.clientRequestId,
-          createdAt: parsed.createdAt,
-          templateName: parsed.templateName
-        });
-      }
-      this.adjustVersionReferences([], versionReferences(parsed));
-      database.exec('COMMIT');
+      const queued = this.commitDirectoryMutation(() => {
+        this.insertConversation(parsed);
+        let queued = false;
+        if (userId !== undefined && parsed.clientRequestId !== undefined) {
+          database
+            .prepare(
+              'INSERT INTO conversation_directory_state(conversation_id,user_id) VALUES (?,?)'
+            )
+            .run(parsed.id, userId);
+          queued = this.appendDirectoryChange(database, parsed.id, parsed.templateId, {
+            kind: 'created',
+            clientRequestId: parsed.clientRequestId,
+            createdAt: parsed.createdAt,
+            templateName: parsed.templateName
+          });
+        }
+        this.adjustVersionReferences([], versionReferences(parsed));
+        return queued;
+      });
       if (queued) this.notifyDirectoryChangeQueued();
+      if (this.usesProjectQuota)
+        await rm(join(paths.conversationDirectory, CREATION_MARKER), { force: true }).catch(
+          () => undefined
+        );
       return parsed;
     } catch (error) {
-      database.exec('ROLLBACK');
       await rm(paths.conversationDirectory, { recursive: true, force: true }).catch(
         () => undefined
       );
@@ -510,6 +576,18 @@ export class ConversationStore {
     });
   }
 
+  /** The caller owns rollback until its operation commits. No change needs no cleanup. */
+  async stageQuota(
+    current: ConversationManifest,
+    maxBytes: number
+  ): Promise<(() => Promise<void>) | undefined> {
+    const quota = this.options.projectQuota;
+    if (!quota || maxBytes === current.quota.maxBytes) return undefined;
+    const { userStorageKey, conversationStorageKey } = current;
+    await quota.apply(userStorageKey, conversationStorageKey, maxBytes);
+    return () => quota.apply(userStorageKey, conversationStorageKey, current.quota.maxBytes);
+  }
+
   async saveMessageAcceptance(input: {
     readonly conversationId: string;
     readonly modelId: string;
@@ -519,6 +597,7 @@ export class ConversationStore {
       readonly expectedActiveVersionId: string;
       readonly activeVersionId: string;
       readonly maxStorageBytes: number;
+      readonly quotaStaged: boolean;
     };
   }): Promise<{
     readonly conversation: ConversationManifest;
@@ -552,7 +631,8 @@ export class ConversationStore {
         },
         input.temporaryTitle === undefined
           ? undefined
-          : { title: input.temporaryTitle, final: false }
+          : { title: input.temporaryTitle, final: false },
+        input.templateVersion?.quotaStaged
       );
       return { conversation };
     });
@@ -560,7 +640,8 @@ export class ConversationStore {
 
   private async saveConversationUnlocked(
     manifest: ConversationManifest,
-    titleChange?: ConversationTitleChange
+    titleChange?: ConversationTitleChange,
+    quotaStaged = false
   ): Promise<ConversationManifest> {
     const parsed = conversationManifestSchema.parse(manifest);
     const current = this.requireConversationById(parsed.id);
@@ -579,36 +660,51 @@ export class ConversationStore {
       throw new Error('CONVERSATION_STORAGE_INVALID');
     const paths = this.activePaths(next.userStorageKey, next.conversationStorageKey);
     await this.assertConversationLayout(paths);
+    const restore = quotaStaged ? undefined : await this.stageQuota(current, next.quota.maxBytes);
+    try {
+      return await this.commitConversation(paths, current, next, titleChange);
+    } catch (error) {
+      await restore?.();
+      throw error;
+    }
+  }
+
+  private async commitConversation(
+    paths: ConversationPaths,
+    current: ConversationManifest,
+    next: ConversationManifest,
+    titleChange?: ConversationTitleChange
+  ): Promise<ConversationManifest> {
     await this.writeManifest(paths.manifestPath, next);
     const database = this.options.database.raw;
-    database.exec('BEGIN IMMEDIATE');
     try {
-      this.updateConversationRow(next);
-      this.adjustVersionReferences(versionReferences(current), versionReferences(next));
-      let queued = false;
-      if (current.templateId !== next.templateId)
-        queued =
-          this.appendDirectoryChange(database, next.id, next.templateId, {
-            kind: 'template',
-            previousTemplateId: current.templateId,
-            templateName: next.templateName
-          }) || queued;
-      if (next.lastActivityAt > current.lastActivityAt)
-        queued =
-          this.appendDirectoryChange(database, next.id, next.templateId, {
-            kind: 'activity',
-            lastActivityAt: next.lastActivityAt
-          }) || queued;
-      const queuedTitle =
-        titleChange === undefined
-          ? false
-          : this.insertDirectoryTitleChange(database, next.id, titleChange);
-      queued = queuedTitle || queued;
-      database.exec('COMMIT');
+      const queued = this.commitDirectoryMutation(() => {
+        this.updateConversationRow(next);
+        this.adjustVersionReferences(versionReferences(current), versionReferences(next));
+        let queued = false;
+        if (current.templateId !== next.templateId)
+          queued =
+            this.appendDirectoryChange(database, next.id, next.templateId, {
+              kind: 'template',
+              previousTemplateId: current.templateId,
+              templateName: next.templateName
+            }) || queued;
+        if (next.lastActivityAt > current.lastActivityAt)
+          queued =
+            this.appendDirectoryChange(database, next.id, next.templateId, {
+              kind: 'activity',
+              lastActivityAt: next.lastActivityAt
+            }) || queued;
+        const queuedTitle =
+          titleChange === undefined
+            ? false
+            : this.insertDirectoryTitleChange(database, next.id, titleChange);
+        queued = queuedTitle || queued;
+        return queued;
+      });
       if (queued) this.notifyDirectoryChangeQueued();
       return next;
     } catch (error) {
-      database.exec('ROLLBACK');
       await this.writeManifest(paths.manifestPath, current).catch(() => undefined);
       throw error;
     }
@@ -693,73 +789,75 @@ export class ConversationStore {
     category: ConversationFileProjection['category'],
     relativePath: string
   ): string {
-    if (!PROTOCOL_ID.test(conversationId)) throw new Error('CONVERSATION_FILE_INVALID');
-    const validated = conversationFileProjectionSchema.parse({
-      id: 'file_validation',
-      conversationId,
-      category,
-      relativePath,
-      displayName: relativePath.split('/').at(-1) ?? relativePath,
-      mimeType: 'application/octet-stream',
-      size: 0,
-      source: category === 'UPLOAD' ? 'USER' : 'AGENT',
-      createdAt: 0,
-      updatedAt: 0
-    });
-    return `file_${createHash('sha256')
-      .update(
-        `myagentroam-hosted-file\0${this.options.nodeId}\0${conversationId}\0${validated.category}\0${validated.relativePath}`
-      )
-      .digest('base64url')}`;
+    return projectionId(this.options.nodeId, conversationId, category, relativePath);
+  }
+
+  private scanConversationFiles(
+    manifest: ConversationManifest,
+    paths: ConversationPaths,
+    existing: ReadonlyMap<string, ConversationFileProjection>
+  ) {
+    return projectConversationFiles(this.options.nodeId, manifest.id, paths, existing);
   }
 
   async reconcileFiles(
     userId: number,
     conversationId: string
   ): Promise<readonly ConversationFileProjection[]> {
-    return this.withConversationMutation(conversationId, async () => {
-      const manifest = this.requireConversation(userId, conversationId);
-      const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
-      await this.assertConversationLayout(paths);
-      const existing = this.existingFiles(conversationId);
-      const files = await this.scanConversationFiles(manifest, paths, existing);
-      await this.replaceConversationFiles(manifest, paths, files);
-      return files;
-    });
+    return this.withConversationMutation(conversationId, () =>
+      this.refreshFilesUnlocked(this.requireConversation(userId, conversationId))
+    );
+  }
+
+  private async refreshFilesUnlocked(manifest: ConversationManifest) {
+    const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
+    await this.assertConversationLayout(paths);
+    const files = await this.scanConversationFiles(
+      manifest,
+      paths,
+      this.existingFiles(manifest.id)
+    );
+    this.fileViews.set(manifest.id, files);
+    return files;
   }
 
   listFiles(userId: number, conversationId: string): readonly ConversationFileProjection[] {
     this.requireConversation(userId, conversationId);
-    return (
-      this.options.database.raw
-        .prepare(
-          `SELECT id,conversation_id,category,relative_path,display_name,mime_type,size,source,
-                  turn_id,item_id,created_at,updated_at
-           FROM conversation_files
-           WHERE conversation_id=?
-           ORDER BY updated_at DESC,relative_path,category`
-        )
-        .all(conversationId) as readonly SqlRow[]
-    ).map(conversationFileProjection);
+    return this.fileViews.get(conversationId) ?? [];
   }
 
-  requireFile(userId: number, conversationId: string, fileId: string): ConversationFileProjection {
-    this.requireConversation(userId, conversationId);
-    const row = this.options.database.raw
-      .prepare(
-        `SELECT id,conversation_id,category,relative_path,display_name,mime_type,size,source,
-                turn_id,item_id,created_at,updated_at
-         FROM conversation_files WHERE id=? AND conversation_id=?`
-      )
-      .get(fileId, conversationId) as SqlRow | undefined;
-    if (row === undefined) throw new Error('CONVERSATION_FILE_NOT_FOUND');
-    return conversationFileProjection(row);
+  async filesForRead(
+    userId: number,
+    conversationId: string
+  ): Promise<readonly ConversationFileProjection[]> {
+    if (this.fileViews.has(conversationId)) return this.listFiles(userId, conversationId);
+    return this.withConversationMutation(conversationId, () => {
+      const manifest = this.requireConversation(userId, conversationId);
+      // An earlier reader may already have populated this view while we were queued.
+      return this.fileViews.get(conversationId) ?? this.refreshFilesUnlocked(manifest);
+    });
+  }
+
+  async requireFile(
+    userId: number,
+    conversationId: string,
+    fileId: string
+  ): Promise<ConversationFileProjection> {
+    return this.findProjectedFile(await this.filesForRead(userId, conversationId), fileId);
+  }
+
+  private findProjectedFile(
+    files: readonly ConversationFileProjection[],
+    fileId: string
+  ): ConversationFileProjection {
+    const file = files.find((candidate) => candidate.id === fileId);
+    if (!file) throw new Error('CONVERSATION_FILE_NOT_FOUND');
+    return file;
   }
 
   filePath(userId: number, file: ConversationFileProjection): string {
     const paths = this.pathsForConversation(userId, file.conversationId);
-    const root = file.category === 'UPLOAD' ? paths.uploadsDirectory : paths.outputDirectory;
-    return safeRelativePath(root, file.relativePath);
+    return safeRelativePath(paths.filesDirectory, file.relativePath);
   }
 
   async deleteFile(
@@ -782,18 +880,31 @@ export class ConversationStore {
     deletedAt: number
   ): Promise<readonly ConversationFileProjection[]> {
     const manifest = this.requireConversation(userId, conversationId);
-    const file = this.requireFile(userId, conversationId, fileId);
+    // A delete must match a previously published revision, never a fresh self-confirming stat.
+    const file = this.findProjectedFile(this.fileViews.get(conversationId) ?? [], fileId);
     const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
     await this.assertConversationLayout(paths);
-    const source = this.filePath(userId, file);
+    const path = this.filePath(userId, file);
+    return withPinnedDirectory(dirname(path), (dir) =>
+      this.deleteProjectedFile(manifest, paths, file, join(dir, basename(path)), deletedAt)
+    );
+  }
+
+  private async deleteProjectedFile(
+    manifest: ConversationManifest,
+    paths: ConversationPaths,
+    file: ConversationFileProjection,
+    source: string,
+    deletedAt: number
+  ): Promise<readonly ConversationFileProjection[]> {
+    const conversationId = manifest.id;
     const metadata = await lstat(source).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') throw new Error('CONVERSATION_FILE_NOT_FOUND');
       throw error;
     });
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1)
       throw new Error('CONVERSATION_FILE_INVALID');
-    if (metadata.size !== file.size || safeFileTimestamp(metadata.mtimeMs) !== file.updatedAt)
-      throw new Error('CONVERSATION_FILE_CONFLICT');
+    if (!matchesPublishedFile(file, metadata)) throw new Error('CONVERSATION_FILE_CONFLICT');
 
     const tombstone = join(paths.temporaryRootDirectory, `.deleted-${randomUUID()}`);
     await rename(source, tombstone).catch((error: NodeJS.ErrnoException) => {
@@ -838,20 +949,36 @@ export class ConversationStore {
 
   async registerFile(
     userId: number,
-    file: ConversationFileProjection
+    file: ConversationFileProjection,
+    stagingPath: string
   ): Promise<ConversationFileProjection> {
     const input = conversationFileProjectionSchema.parse(file);
-    return this.withConversationMutation(input.conversationId, () =>
-      this.registerFileUnlocked(userId, input)
-    );
+    return this.withConversationMutation(input.conversationId, async () => {
+      const manifest = this.requireConversation(userId, input.conversationId);
+      const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
+      // Publish inside the same mutation as registration so no scan sees a partial commit.
+      const target = safeRelativePath(paths.filesDirectory, input.relativePath);
+      const occupied = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (occupied !== undefined) throw new Error('CONVERSATION_FILE_INVALID');
+
+      await rename(stagingPath, target);
+      try {
+        return await this.registerFileUnlocked(manifest, input, target);
+      } catch (error) {
+        await rename(target, stagingPath).catch(() => undefined);
+        throw error;
+      }
+    });
   }
 
   private async registerFileUnlocked(
-    userId: number,
-    input: ConversationFileProjection
+    manifest: ConversationManifest,
+    input: ConversationFileProjection,
+    path: string
   ): Promise<ConversationFileProjection> {
-    const manifest = this.requireConversation(userId, input.conversationId);
-    const path = this.filePath(userId, input);
     const metadata = await lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') throw new Error('CONVERSATION_FILE_NOT_FOUND');
       throw error;
@@ -864,80 +991,24 @@ export class ConversationStore {
     )
       throw new Error('CONVERSATION_FILE_INVALID');
     const modifiedAt = safeFileTimestamp(metadata.mtimeMs);
-    const parsed = conversationFileProjectionSchema.parse({
-      ...input,
-      createdAt: Math.min(input.createdAt, modifiedAt),
-      updatedAt: modifiedAt
-    });
-    if (manifest.quota.usedBytes + parsed.size > manifest.quota.maxBytes)
-      throw new Error('CONVERSATION_QUOTA_EXCEEDED');
-    const database = this.options.database.raw;
-    database.exec('BEGIN IMMEDIATE');
-    let queued = false;
-    try {
-      database
-        .prepare(
-          `INSERT INTO conversation_files
-           (id,conversation_id,category,relative_path,display_name,mime_type,size,source,
-            turn_id,item_id,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-        )
-        .run(
-          parsed.id,
-          parsed.conversationId,
-          parsed.category,
-          parsed.relativePath,
-          parsed.displayName,
-          parsed.mimeType,
-          parsed.size,
-          parsed.source,
-          parsed.turnId ?? null,
-          parsed.itemId ?? null,
-          parsed.createdAt,
-          parsed.updatedAt
-        );
-      const update = database
-        .prepare(
-          `UPDATE hosted_conversations
-           SET used_bytes=used_bytes+?,
-               updated_at=MAX(updated_at,?),
-               last_activity_at=MAX(last_activity_at,?)
-           WHERE id=? AND used_bytes+?<=max_bytes`
-        )
-        .run(parsed.size, parsed.updatedAt, parsed.updatedAt, parsed.conversationId, parsed.size);
-      if (Number(update.changes) !== 1) throw new Error('CONVERSATION_QUOTA_EXCEEDED');
-      const nextActivityAt = Math.max(manifest.lastActivityAt, parsed.updatedAt);
-      if (nextActivityAt > manifest.lastActivityAt)
-        queued = this.appendDirectoryChange(database, parsed.conversationId, manifest.templateId, {
-          kind: 'activity',
-          lastActivityAt: nextActivityAt
-        });
-      database.exec('COMMIT');
-      if (queued) this.notifyDirectoryChangeQueued();
-    } catch (error) {
-      database.exec('ROLLBACK');
-      if (isUniqueConstraint(error)) throw new Error('CONVERSATION_FILE_CONFLICT');
-      throw error;
-    }
-    try {
-      await this.rewriteManifestFromIndexUnlocked(parsed.conversationId);
-    } catch (error) {
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        database.prepare('DELETE FROM conversation_files WHERE id=?').run(parsed.id);
-        database
-          .prepare(
-            `UPDATE hosted_conversations
-             SET used_bytes=CASE WHEN used_bytes>=? THEN used_bytes-? ELSE 0 END
-             WHERE id=?`
-          )
-          .run(parsed.size, parsed.size, parsed.conversationId);
-        database.exec('COMMIT');
-      } catch {
-        database.exec('ROLLBACK');
-      }
-      throw error;
-    }
+    const parsed = fileProjection(
+      {
+        ...input,
+        createdAt: Math.min(input.createdAt, modifiedAt),
+        updatedAt: modifiedAt
+      },
+      metadata.ctimeMs
+    );
+    const files = [
+      ...(this.fileViews.get(manifest.id) ?? []).filter((file) => file.id !== parsed.id),
+      parsed
+    ].sort(compareFiles);
+    await this.replaceConversationFiles(
+      manifest,
+      this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey),
+      files,
+      parsed.updatedAt
+    );
     return parsed;
   }
 
@@ -1020,27 +1091,84 @@ export class ConversationStore {
   }
 
   async rebuildConversationIndex(): Promise<readonly ConversationManifest[]> {
-    const existing = this.existingFilesByConversation();
-    const rebuilt = await this.scanConversationRoot(this.usersDirectory, existing);
+    const rebuilt = await this.scanConversationRoot(this.usersDirectory);
     const ids = new Set<string>();
     for (const item of rebuilt) {
-      if (ids.has(item.manifest.id)) throw new Error('CONVERSATION_STORAGE_INVALID');
-      ids.add(item.manifest.id);
+      if (ids.has(item.id)) throw new Error('CONVERSATION_STORAGE_INVALID');
+      ids.add(item.id);
+    }
+    // A partial migration must not discard the original conversation records.
+    if (this.usesProjectQuota) {
+      const rows = this.options.database.raw.prepare('SELECT id FROM hosted_conversations').all();
+      if (rows.some((row) => !ids.has(stringColumn(row['id']))))
+        throw new Error('CONVERSATION_STORAGE_INVALID');
     }
     this.replaceConversationIndex(rebuilt);
-    return rebuilt.map((item) => item.manifest);
+    this.fileViews.clear();
+    return rebuilt;
   }
 
   private async recoverGarbage(): Promise<void> {
-    for (const entry of await sortedEntries(this.garbageDirectory))
-      await rm(join(this.garbageDirectory, entry.name), { recursive: true, force: true });
+    // The SQLite commit is the deletion boundary. A crash after rename but before
+    // COMMIT leaves the only live copy in garbage; restore it before rebuilding.
+    const lookup = this.options.database.raw.prepare(
+      'SELECT user_storage_key FROM hosted_conversations WHERE conversation_storage_key=?'
+    );
+    for (const entry of await sortedEntries(this.garbageDirectory)) {
+      const staged = join(this.garbageDirectory, entry.name);
+      const key = /^(conversation_[\w-]{43})-[\da-f-]{36}$/u.exec(entry.name)?.[1];
+      const row = key && lookup.get(key);
+      if (!key || !row) {
+        await rm(staged, { recursive: true, force: true });
+        continue;
+      }
+      const live = this.conversationDirectory(stringColumn(row['user_storage_key']), key);
+      if (!entry.isDirectory() || (await realpath(dirname(live))) !== dirname(live))
+        throw new Error('CONVERSATION_STORAGE_INVALID');
+      await rename(staged, live);
+    }
+  }
+
+  private async discardInterruptedCreation(
+    paths: ConversationPaths,
+    user: string,
+    key: string
+  ): Promise<boolean> {
+    const marker = join(paths.conversationDirectory, CREATION_MARKER);
+    const pending = await lstat(marker).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!pending) return false;
+    if (!pending.isFile()) throw new Error('CONVERSATION_STORAGE_INVALID');
+    const committed = this.options.database.raw
+      .prepare(
+        'SELECT 1 FROM hosted_conversations WHERE user_storage_key=? AND conversation_storage_key=?'
+      )
+      .get(user, key);
+    // A published manifest can rebuild a lost SQLite row. Only discard a draft
+    // when neither source gives evidence of an existing conversation.
+    if (
+      committed ||
+      (await lstat(paths.manifestPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      }))
+    ) {
+      await rm(marker);
+      return false;
+    }
+    // Move first so another interruption during recursive cleanup is recoverable.
+    const abandoned = join(this.garbageDirectory, `creating-${randomUUID()}`);
+    await rename(paths.conversationDirectory, abandoned);
+    await rm(abandoned, { recursive: true, force: true });
+    return true;
   }
 
   private async scanConversationRoot(
-    rootDirectory: string,
-    existing: ReadonlyMap<string, ReadonlyMap<string, ConversationFileProjection>>
-  ): Promise<readonly RebuiltConversation[]> {
-    const rebuilt: RebuiltConversation[] = [];
+    rootDirectory: string
+  ): Promise<readonly ConversationManifest[]> {
+    const rebuilt: ConversationManifest[] = [];
     const root = await realpath(rootDirectory);
     for (const user of await sortedEntries(rootDirectory)) {
       if (user.isSymbolicLink() || !user.isDirectory() || !STORAGE_KEY.test(user.name))
@@ -1066,7 +1194,7 @@ export class ConversationStore {
         const actual = await realpath(directory);
         if (!within(actualSessions, actual)) throw new Error('CONVERSATION_STORAGE_INVALID');
         const paths = conversationPaths(directory);
-        await this.assertConversationLayout(paths);
+        if (await this.discardInterruptedCreation(paths, user.name, conversation.name)) continue;
         let manifest: ConversationManifest;
         let removedDirectoryFields = false;
         try {
@@ -1094,134 +1222,48 @@ export class ConversationStore {
           manifest.conversationStorageKey !== conversation.name
         )
           throw new Error('CONVERSATION_STORAGE_INVALID');
-        const indexed = existing.get(manifest.id) ?? new Map();
-        await this.cleanupRestartTransients(paths, indexed);
-        const files = await this.scanConversationFiles(manifest, paths, indexed);
-        const usedBytes = this.assertFileQuotas(manifest, files);
+        await this.assertConversationLayout(paths, true);
+        await this.options.projectQuota?.apply(
+          user.name,
+          conversation.name,
+          manifest.quota.maxBytes
+        );
+        await this.cleanupRestartTransients(paths, manifest.id);
+        // Legacy manifests carry a logical byte count. Never enumerate files to maintain it.
         const next =
-          usedBytes === manifest.quota.usedBytes
+          manifest.quota.usedBytes === 0
             ? manifest
-            : conversationManifestSchema.parse({
-                ...manifest,
-                quota: { ...manifest.quota, usedBytes }
-              });
+            : { ...manifest, quota: { ...manifest.quota, usedBytes: 0 } };
         if (removedDirectoryFields || next !== manifest)
           await this.writeManifest(paths.manifestPath, next);
-        rebuilt.push({ manifest: next, files });
+        rebuilt.push(next);
       }
     }
     return rebuilt;
   }
 
-  private existingFilesByConversation(): ReadonlyMap<
-    string,
-    ReadonlyMap<string, ConversationFileProjection>
-  > {
-    const files = this.options.database.raw
-      .prepare(
-        `SELECT id,conversation_id,category,relative_path,display_name,mime_type,size,source,
-                turn_id,item_id,created_at,updated_at
-         FROM conversation_files`
-      )
-      .all() as readonly SqlRow[];
-    const byConversation = new Map<string, Map<string, ConversationFileProjection>>();
-    for (const row of files) {
-      const file = conversationFileProjection(row);
-      let indexed = byConversation.get(file.conversationId);
-      if (indexed === undefined) {
-        indexed = new Map();
-        byConversation.set(file.conversationId, indexed);
-      }
-      indexed.set(fileProjectionKey(file.category, file.relativePath), file);
-    }
-    return byConversation;
-  }
-
   private existingFiles(conversationId: string): ReadonlyMap<string, ConversationFileProjection> {
-    return this.existingFilesByConversation().get(conversationId) ?? new Map();
+    const existing = new Map<string, ConversationFileProjection>();
+    for (const file of this.fileViews.get(conversationId) ?? [])
+      existing.set(file.relativePath, file);
+    return existing;
   }
 
   private async cleanupRestartTransients(
     paths: ConversationPaths,
-    existing: ReadonlyMap<string, ConversationFileProjection>
+    conversationId: string
   ): Promise<void> {
     for (const entry of await sortedEntries(paths.temporaryRootDirectory))
       await rm(join(paths.temporaryRootDirectory, entry.name), { recursive: true, force: true });
-    for (const entry of await sortedEntries(paths.uploadsDirectory)) {
+    const pending = this.options.database.raw
+      .prepare('SELECT protected_names FROM conversation_inbox_recovery WHERE conversation_id=?')
+      .get(conversationId);
+    if (!pending) return;
+    const protectedNames = new Set<string>(JSON.parse(stringColumn(pending['protected_names'])));
+    for (const entry of await sortedEntries(paths.filesDirectory)) {
       if (!/^\.[A-Za-z0-9][A-Za-z0-9._:-]{0,159}\.upload$/u.test(entry.name)) continue;
-      if (existing.has(fileProjectionKey('UPLOAD', entry.name))) continue;
-      await rm(join(paths.uploadsDirectory, entry.name), { recursive: true, force: true });
-    }
-  }
-
-  private async scanConversationFiles(
-    manifest: ConversationManifest,
-    paths: ConversationPaths,
-    existing: ReadonlyMap<string, ConversationFileProjection>
-  ): Promise<readonly ConversationFileProjection[]> {
-    const files: ConversationFileProjection[] = [];
-    for (const [category, root] of [
-      ['UPLOAD', paths.uploadsDirectory],
-      ['OUTPUT', paths.outputDirectory]
-    ] as const)
-      await this.scanProjectedDirectory(manifest, category, root, root, existing, files);
-    return files.sort((left, right) =>
-      fileProjectionKey(left.category, left.relativePath).localeCompare(
-        fileProjectionKey(right.category, right.relativePath),
-        'en-US'
-      )
-    );
-  }
-
-  private async scanProjectedDirectory(
-    manifest: ConversationManifest,
-    category: ConversationFileProjection['category'],
-    root: string,
-    directory: string,
-    existing: ReadonlyMap<string, ConversationFileProjection>,
-    output: ConversationFileProjection[]
-  ): Promise<void> {
-    for (const entry of await sortedEntries(directory)) {
-      const path = join(directory, entry.name);
-      if (entry.isSymbolicLink()) throw new Error('CONVERSATION_FILE_INVALID');
-      if (entry.isDirectory()) {
-        await this.scanProjectedDirectory(manifest, category, root, path, existing, output);
-        continue;
-      }
-      if (!entry.isFile()) throw new Error('CONVERSATION_FILE_INVALID');
-      const relativePath = relative(root, path).split(sep).join('/');
-      if (
-        category === 'UPLOAD' &&
-        /^\.[A-Za-z0-9][A-Za-z0-9._:-]{0,159}\.upload$/u.test(relativePath) &&
-        !existing.has(fileProjectionKey(category, relativePath))
-      )
-        continue;
-      const metadata = await lstat(path);
-      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1)
-        throw new Error('CONVERSATION_FILE_INVALID');
-      if (!Number.isSafeInteger(metadata.size) || metadata.size < 0)
-        throw new Error('CONVERSATION_FILE_INVALID');
-      const key = fileProjectionKey(category, relativePath);
-      const previous = existing.get(key);
-      const modifiedAt = safeFileTimestamp(metadata.mtimeMs);
-      const createdAt =
-        previous?.createdAt ?? safeFileTimestamp(metadata.birthtimeMs || metadata.ctimeMs);
-      output.push(
-        conversationFileProjectionSchema.parse({
-          id: previous?.id ?? this.fileProjectionId(manifest.id, category, relativePath),
-          conversationId: manifest.id,
-          category,
-          relativePath,
-          displayName: relativePath.split('/').at(-1) ?? relativePath,
-          mimeType: previous?.mimeType ?? inferMimeType(relativePath),
-          size: metadata.size,
-          source: previous?.source ?? (category === 'UPLOAD' ? 'USER' : 'AGENT'),
-          ...(previous?.turnId === undefined ? {} : { turnId: previous.turnId }),
-          ...(previous?.itemId === undefined ? {} : { itemId: previous.itemId }),
-          createdAt,
-          updatedAt: Math.max(createdAt, modifiedAt)
-        })
-      );
+      if (!entry.isFile() || protectedNames.has(entry.name)) continue;
+      await rm(join(paths.filesDirectory, entry.name), { force: true });
     }
   }
 
@@ -1231,44 +1273,31 @@ export class ConversationStore {
     files: readonly ConversationFileProjection[],
     activityAt = 0
   ): Promise<void> {
-    const usedBytes = this.assertFileQuotas(manifest, files);
-    const latestFileAt = files.reduce((latest, file) => Math.max(latest, file.updatedAt), 0);
+    const latestFileAt = files[0]?.updatedAt ?? 0;
     const next = conversationManifestSchema.parse({
       ...manifest,
       updatedAt: Math.max(manifest.updatedAt, latestFileAt, activityAt),
-      lastActivityAt: Math.max(manifest.lastActivityAt, latestFileAt, activityAt),
-      quota: { ...manifest.quota, usedBytes }
+      lastActivityAt: Math.max(manifest.lastActivityAt, latestFileAt, activityAt)
     });
     await this.writeManifest(paths.manifestPath, next);
     const database = this.options.database.raw;
-    database.exec('BEGIN IMMEDIATE');
-    let queued = false;
     try {
-      database.prepare('DELETE FROM conversation_files WHERE conversation_id=?').run(manifest.id);
-      const insert = conversationFileInsert(database);
-      for (const file of files) insertConversationFile(insert, file);
-      this.updateConversationRow(next);
-      if (next.lastActivityAt > manifest.lastActivityAt)
-        queued = this.appendDirectoryChange(database, manifest.id, next.templateId, {
-          kind: 'activity',
-          lastActivityAt: next.lastActivityAt
-        });
-      database.exec('COMMIT');
+      const queued = this.commitDirectoryMutation(() => {
+        let queued = false;
+        this.updateConversationRow(next);
+        if (next.lastActivityAt > manifest.lastActivityAt)
+          queued = this.appendDirectoryChange(database, manifest.id, next.templateId, {
+            kind: 'activity',
+            lastActivityAt: next.lastActivityAt
+          });
+        return queued;
+      });
+      this.fileViews.set(manifest.id, files);
       if (queued) this.notifyDirectoryChangeQueued();
     } catch (error) {
-      database.exec('ROLLBACK');
       await this.writeManifest(paths.manifestPath, manifest).catch(() => undefined);
       throw error;
     }
-  }
-
-  private assertFileQuotas(
-    manifest: ConversationManifest,
-    files: readonly ConversationFileProjection[]
-  ): number {
-    const usedBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (usedBytes > manifest.quota.maxBytes) throw new Error('CONVERSATION_QUOTA_EXCEEDED');
-    return usedBytes;
   }
 
   private requireConversationById(conversationId: string): ConversationManifest {
@@ -1283,7 +1312,9 @@ export class ConversationStore {
     return conversationPaths(this.conversationDirectory(userStorageKey, conversationStorageKey));
   }
 
-  private async prepareTemporaryDirectory(conversation: ConversationManifest): Promise<string> {
+  private async prepareTemporaryDirectory(
+    conversation: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
+  ): Promise<string> {
     await this.ensureTemporaryNodeDirectory();
     const userDirectory = childPath(this.temporaryNodeDirectory, conversation.userStorageKey);
     await this.ensureDirectory(userDirectory, this.temporaryNodeDirectory);
@@ -1311,28 +1342,34 @@ export class ConversationStore {
     await this.ensureDirectory(this.temporaryNodeDirectory, this.temporaryRootDirectory);
   }
 
-  private async createConversationLayout(paths: ConversationPaths): Promise<void> {
+  private async ensureConversationParent(paths: ConversationPaths): Promise<void> {
     const userDirectory = dirname(dirname(paths.conversationDirectory));
     const sessionsDirectory = dirname(paths.conversationDirectory);
     await this.ensureDirectory(userDirectory, this.usersDirectory);
     await this.ensureDirectory(sessionsDirectory, userDirectory);
-    await this.ensureDirectory(paths.conversationDirectory, sessionsDirectory);
+  }
+
+  private async createConversationLayout(paths: ConversationPaths): Promise<void> {
+    if (!this.usesProjectQuota) {
+      await this.ensureConversationParent(paths);
+      await this.ensureDirectory(paths.conversationDirectory, dirname(paths.conversationDirectory));
+    }
     for (const directory of [
       paths.manifestDirectory,
       paths.homeDirectory,
       paths.dataDirectory,
-      paths.uploadsDirectory,
-      paths.outputDirectory,
+      paths.filesDirectory,
       paths.temporaryRootDirectory,
       paths.runtimeDirectory,
-      paths.templateBindingDirectory,
-      paths.fileIndexDirectory,
-      paths.quotaDirectory
+      paths.templateBindingDirectory
     ])
       await this.ensureDirectory(directory, paths.conversationDirectory);
   }
 
-  private async assertConversationLayout(paths: ConversationPaths): Promise<void> {
+  private async assertConversationLayout(
+    paths: ConversationPaths,
+    upgrading = false
+  ): Promise<void> {
     const metadata = await lstat(paths.conversationDirectory).catch(() => {
       throw new Error('CONVERSATION_STORAGE_INVALID');
     });
@@ -1345,14 +1382,13 @@ export class ConversationStore {
       paths.manifestDirectory,
       paths.homeDirectory,
       paths.dataDirectory,
-      paths.uploadsDirectory,
-      paths.outputDirectory,
+      paths.filesDirectory,
       paths.temporaryRootDirectory,
       paths.runtimeDirectory,
-      paths.templateBindingDirectory,
-      paths.fileIndexDirectory,
-      paths.quotaDirectory
+      paths.templateBindingDirectory
     ]) {
+      if (upgrading && directory === paths.filesDirectory)
+        await upgradeConversationFiles(paths.dataDirectory, paths.filesDirectory);
       const directoryMetadata = await lstat(directory).catch(() => {
         throw new Error('CONVERSATION_STORAGE_INVALID');
       });
@@ -1465,6 +1501,21 @@ export class ConversationStore {
     });
   }
 
+  // The caller compensates prior filesystem changes, including when BEGIN fails.
+  // Roll back only transactions that this operation actually opened.
+  private commitDirectoryMutation(mutate: () => boolean): boolean {
+    const db = this.options.database.raw;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const queued = mutate();
+      db.exec('COMMIT');
+      return queued;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   private notifyDirectoryChangeQueued(): void {
     try {
       this.options.onDirectoryChangeQueued?.();
@@ -1569,17 +1620,17 @@ export class ConversationStore {
     }
   }
 
-  private replaceConversationIndex(rebuilt: readonly RebuiltConversation[]): void {
+  private replaceConversationIndex(rebuilt: readonly ConversationManifest[]): void {
     const database = this.options.database.raw;
     database.exec('BEGIN IMMEDIATE');
     try {
-      database.prepare('DELETE FROM conversation_files').run();
+      database.prepare('DELETE FROM conversation_inbox_recovery').run();
       if (rebuilt.length === 0) {
         database.prepare('DELETE FROM hosted_conversation_messages').run();
         database.prepare('DELETE FROM hosted_conversations').run();
       } else {
         const placeholders = rebuilt.map(() => '?').join(',');
-        const ids = rebuilt.map((item) => item.manifest.id);
+        const ids = rebuilt.map((item) => item.id);
         database
           .prepare(
             `DELETE FROM hosted_conversation_messages
@@ -1615,12 +1666,11 @@ export class ConversationStore {
           updated_at=excluded.updated_at,
           last_activity_at=excluded.last_activity_at`
       );
-      const insertFile = conversationFileInsert(database);
+
       const addReference = database.prepare(
         'UPDATE conversation_template_versions SET reference_count=reference_count+1 WHERE id=?'
       );
-      for (const item of rebuilt) {
-        const manifest = item.manifest;
+      for (const manifest of rebuilt) {
         this.assertConversationVersion(manifest);
         upsert.run(
           manifest.id,
@@ -1641,7 +1691,7 @@ export class ConversationStore {
           manifest.updatedAt,
           manifest.lastActivityAt
         );
-        for (const file of item.files) insertConversationFile(insertFile, file);
+
         if (Number(addReference.run(manifest.activeVersionId).changes) !== 1)
           throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
       }
@@ -1669,68 +1719,11 @@ async function directorySize(path: string): Promise<number> {
   }
   if (!metadata.isDirectory()) throw new Error('CONVERSATION_STORAGE_INVALID');
   let total = 0;
-  for (const entry of await sortedEntries(path)) {
-    total += await directorySize(join(path, entry.name));
+  for (const name of await readdir(path)) {
+    total += await directorySize(join(path, name));
     if (!Number.isSafeInteger(total)) throw new Error('CONVERSATION_STORAGE_INVALID');
   }
   return total;
-}
-
-function fileProjectionKey(
-  category: ConversationFileProjection['category'],
-  relativePath: string
-): string {
-  return `${category}:${relativePath}`;
-}
-
-function safeFileTimestamp(value: number): number {
-  if (!Number.isFinite(value) || value < 0) return 0;
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value));
-}
-
-function inferMimeType(relativePath: string): string {
-  const extension = relativePath.split('.').at(-1)?.toLocaleLowerCase('en-US');
-  if (extension === 'txt' || extension === 'log') return 'text/plain';
-  if (extension === 'md') return 'text/markdown';
-  if (extension === 'json') return 'application/json';
-  if (extension === 'csv') return 'text/csv';
-  if (extension === 'html' || extension === 'htm') return 'text/html';
-  if (extension === 'png') return 'image/png';
-  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg';
-  if (extension === 'webp') return 'image/webp';
-  if (extension === 'pdf') return 'application/pdf';
-  return 'application/octet-stream';
-}
-
-function conversationFileInsert(database: NodeDatabase['raw']) {
-  return database.prepare(
-    `INSERT INTO conversation_files
-     (id,conversation_id,category,relative_path,display_name,mime_type,size,source,
-      turn_id,item_id,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-  );
-}
-
-function insertConversationFile(
-  insert: ReturnType<ReturnType<typeof conversationFileInsert>['run']> extends never
-    ? never
-    : ReturnType<typeof conversationFileInsert>,
-  file: ConversationFileProjection
-): void {
-  insert.run(
-    file.id,
-    file.conversationId,
-    file.category,
-    file.relativePath,
-    file.displayName,
-    file.mimeType,
-    file.size,
-    file.source,
-    file.turnId ?? null,
-    file.itemId ?? null,
-    file.createdAt,
-    file.updatedAt
-  );
 }
 
 async function sortedEntries(directory: string) {
@@ -1749,13 +1742,10 @@ function conversationPaths(conversationDirectory: string): ConversationPaths {
     manifestPath: join(manifestDirectory, 'conversation.json'),
     homeDirectory: join(conversationDirectory, 'home'),
     dataDirectory,
-    uploadsDirectory: join(dataDirectory, 'inbox'),
-    outputDirectory: join(dataDirectory, 'output'),
+    filesDirectory: join(dataDirectory, 'files'),
     temporaryRootDirectory: join(dataDirectory, 'tmp'),
     runtimeDirectory,
-    templateBindingDirectory: join(runtimeDirectory, 'template-binding'),
-    fileIndexDirectory: join(runtimeDirectory, 'file-index'),
-    quotaDirectory: join(runtimeDirectory, 'quota')
+    templateBindingDirectory: join(runtimeDirectory, 'template-binding')
   };
 }
 
@@ -1814,27 +1804,6 @@ function conversationManifest(row: SqlRow): ConversationManifest {
       usedBytes: row.used_bytes,
       maxBytes: row.max_bytes
     }
-  });
-  if (!parsed.success) throw new Error('CONVERSATION_STORAGE_INVALID');
-  return parsed.data;
-}
-
-function conversationFileProjection(row: SqlRow): ConversationFileProjection {
-  const turnId = nullableStringColumn(row.turn_id);
-  const itemId = nullableStringColumn(row.item_id);
-  const parsed = conversationFileProjectionSchema.safeParse({
-    id: row.id,
-    conversationId: row.conversation_id,
-    category: row.category,
-    relativePath: row.relative_path,
-    displayName: row.display_name,
-    mimeType: row.mime_type,
-    size: row.size,
-    source: row.source,
-    ...(turnId === null ? {} : { turnId }),
-    ...(itemId === null ? {} : { itemId }),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
   });
   if (!parsed.success) throw new Error('CONVERSATION_STORAGE_INVALID');
   return parsed.data;

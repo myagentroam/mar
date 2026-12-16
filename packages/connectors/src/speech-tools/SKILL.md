@@ -5,7 +5,7 @@ description: Check requirements and troubleshoot speech scripts and local audio 
 
 # Speech Tools
 
-Run each speech script with `node` from the current working directory. In a hosted conversation, write results under `/workspace/output/`. Resolve the script path against the corresponding Skill’s `baseDirectory`:
+Run each speech script with `node` from the current working directory. In a hosted conversation, write results under `/workspace/files/`. Resolve the script path against the corresponding Skill’s `baseDirectory`:
 
 - `cr-speech-tools-asr`: `scripts/mar-voice-asr.mjs` sends selected audio to OpenAI for transcription.
 - `cr-speech-tools-tts`: `scripts/mar-voice-tts.mjs` sends selected text to OpenAI for speech synthesis.

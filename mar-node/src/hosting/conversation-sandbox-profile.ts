@@ -25,13 +25,13 @@ export function conversationSandboxProfile(
       access: 'READ_ONLY'
     },
     {
-      source: input.inboxDirectory,
-      destination: '/workspace/inbox',
+      source: input.filesDirectory,
+      destination: '/workspace/files',
       access: 'READ_WRITE'
     },
     {
-      source: input.outputDirectory,
-      destination: '/workspace/output',
+      source: input.workDirectory,
+      destination: '/workspace/work',
       access: 'READ_WRITE'
     }
   ];
@@ -64,13 +64,13 @@ export function conversationSandboxProfile(
         access: 'READ_ONLY'
       },
       {
-        source: input.inboxDirectory,
-        destination: posix.join(input.sourceWorkspacePath, 'inbox'),
+        source: input.filesDirectory,
+        destination: posix.join(input.sourceWorkspacePath, 'files'),
         access: 'READ_WRITE'
       },
       {
-        source: input.outputDirectory,
-        destination: posix.join(input.sourceWorkspacePath, 'output'),
+        source: input.workDirectory,
+        destination: posix.join(input.sourceWorkspacePath, 'work'),
         access: 'READ_WRITE'
       }
     );

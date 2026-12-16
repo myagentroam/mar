@@ -54,26 +54,37 @@ describe('Intelligent UI prompt extension', () => {
     expect(withIntelligentUi(undefined, undefined)).toBeUndefined();
   });
 
-  it('prioritizes the requested deliverable and keeps the answer useful without a preview', () => {
+  it('prioritizes the requested deliverable and keeps the main point clear without interaction', () => {
     expect(guidance).toMatch(/^Follow the user's format, delivery and project requirements\./);
-    expect(guidance).toContain('present results directly in the reply using the simplest form');
-    expect(guidance).toContain('Avoid creating separate artifacts solely for presentation');
-    expect(guidance).toContain('Keep the main point clear without previews');
+    expect(guidance).toContain('Present results inline');
+    expect(guidance).toContain('Avoid separate artifacts solely for presentation');
+    expect(guidance).toContain('Keep the main point clear without requiring interaction');
     expect(guidance).toContain('Distinguish facts from assumptions');
     expect(guidance).toContain(
       'Use familiar syntax rather than researching it solely for presentation'
     );
   });
 
-  it('limits elaboration and treats previews as optional, not extra deliverables', () => {
+  it('matches answer length and presentation to user needs', () => {
     expect(guidance).toContain('For simple questions, a few sentences usually suffice');
     expect(guidance).toContain('On follow-ups, focus on what changed');
     expect(guidance).toContain('Explain each point once');
+    expect(guidance).toContain('Do not turn ordinary conversations into lengthy reports');
+    expect(guidance).toContain('Stop when the question is answered');
+    expect(guidance).not.toContain('Prefer text');
     expect(guidance).toContain(
-      'Unless requested, use a table or diagram only if it makes the answer materially clearer, not to repeat the text'
+      'Proactively choose the format that makes the answer easiest to understand and use'
+    );
+    expect(guidance).toContain('Prose for simple answers');
+    expect(guidance).toContain('Tables for structured information, exact values and comparisons');
+    expect(guidance).toContain('Mermaid for architecture, workflows, sequences');
+    expect(guidance).toContain('Charts or SVG for trends, distributions, proportions');
+    expect(guidance).toContain('Interactive previews for exploration, simulation');
+    expect(guidance).toContain(
+      'Use visuals to replace lengthy descriptions, not to duplicate information or add unnecessary content'
     );
     expect(guidance).toContain(
-      'interactive previews for tasks that benefit from user input or exploration'
+      'Avoid decorative visuals, unnecessary interaction and ASCII diagrams when graphical rendering is available'
     );
   });
 

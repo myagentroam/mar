@@ -104,7 +104,7 @@ describe('Node hosted conversation template switch', () => {
       });
       await vi.advanceTimersByTimeAsync(1);
       await vi.waitFor(() => expect(f.service.isConversationInUse(conversationId)).toBe(false));
-      expect(await readdir(paths.uploadsDirectory)).toEqual([]);
+      expect(await readdir(paths.filesDirectory)).toEqual([]);
       expect(() => operations['conversation.runtime.files.upload.status']!(target)).toThrow(
         'CONVERSATION_UPLOAD_NOT_FOUND'
       );
@@ -335,8 +335,8 @@ describe('Node hosted conversation template switch', () => {
     const f = await fixture();
     try {
       const paths = f.store.pathsForConversation(7, f.conversation.id);
-      await writeFile(join(paths.uploadsDirectory, 'input.txt'), 'input');
-      await writeFile(join(paths.outputDirectory, 'result.txt'), 'result');
+      await writeFile(join(paths.filesDirectory, 'input.txt'), 'input');
+      await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
       await f.store.reconcileFiles(7, f.conversation.id);
       const files = f.store.listFiles(7, f.conversation.id);
       const result = await f.switchTemplate(f.request);
@@ -357,8 +357,8 @@ describe('Node hosted conversation template switch', () => {
       expect(f.store.requireConversation(7, f.conversation.id).clientRequestId).toBe(
         'create-request-1'
       );
-      expect(await readFile(join(paths.uploadsDirectory, 'input.txt'), 'utf8')).toBe('input');
-      expect(await readFile(join(paths.outputDirectory, 'result.txt'), 'utf8')).toBe('result');
+      expect(await readFile(join(paths.filesDirectory, 'input.txt'), 'utf8')).toBe('input');
+      expect(await readFile(join(paths.filesDirectory, 'result.txt'), 'utf8')).toBe('result');
       expect(f.store.listFiles(7, f.conversation.id)).toEqual(files);
       await f.service.operations()['conversation.runtime.message']!({
         conversationId: f.conversation.id,

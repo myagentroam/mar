@@ -1,6 +1,6 @@
-import { assertRegularFile } from './conversation-file-identity.js';
+import { assertRegularFile, withPinnedDirectory } from './conversation-file-identity.js';
 import type { Stats } from 'node:fs';
-import { lstat, open, rename, rm, utimes, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, rm, utimes, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   conversationUploadControlInputSchema,
@@ -14,8 +14,9 @@ import {
 } from '@myagentroam/protocol';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
 import { receiveFileUpload } from '../connection/file-upload-stream.js';
-import type { ConversationPaths, ConversationStore } from './conversation-store.js';
+import type { ConversationStore } from './conversation-store.js';
 
+const MAX_UPLOAD_NAME_BYTES = 255;
 const UPLOAD_IDLE_MS = 60 * 60_000;
 
 interface UploadRequest {
@@ -43,15 +44,16 @@ interface ActiveUpload {
   readonly conversationId: string;
   readonly userId: number;
   readonly requestKey: string;
+  readonly attachment: boolean;
   readonly name: string;
   readonly mimeType: string;
   readonly size: number;
   readonly temporaryPath: string;
-  readonly targetPath: string;
   receivedBytes: number;
   status: 'UPLOADING' | 'COMPLETED' | 'CANCELLED';
   idleTimer?: NodeJS.Timeout;
   file?: ConversationFileProjection;
+  attachmentPath?: string;
 }
 
 /** Owns Hosted upload admission, idle expiry, name reservations and temporary files. */
@@ -96,12 +98,10 @@ export class ConversationUploads {
       conversation.activeVersionId,
       conversation.templateId
     );
-    const files = await Promise.all(
-      input.files.map(async (file) => ({
-        name: file.name,
-        status: await this.uploadPreflightStatus(conversation, version.draft, file.name, file.size)
-      }))
-    );
+    const files = input.files.map((file) => ({
+      name: file.name,
+      status: uploadPreflightStatus(file, version.draft.quotas.maxUploadBytes)
+    }));
     return conversationUploadPreflightResultSchema.parse({ files });
   }
 
@@ -112,7 +112,7 @@ export class ConversationUploads {
       payload.userId,
       input.conversationId
     );
-    const requestKey = `${payload.userId}\0${conversation.id}\0${input.clientRequestId}`;
+    const requestKey = `${input.purpose ?? 'CONVERSATION_FILE'}:${payload.userId}\0${conversation.id}\0${input.clientRequestId}`;
     const existingId = this.uploadsByRequest.get(requestKey);
     if (existingId !== undefined) {
       const existing = this.uploads.get(existingId);
@@ -143,36 +143,43 @@ export class ConversationUploads {
       conversation.templateId
     );
     const paths = this.options.store.pathsForConversation(payload.userId, conversation.id);
-    const status = await this.uploadPreflightStatus(
-      conversation,
-      version.draft,
-      input.name,
-      input.size
-    );
-    if (status === 'QUOTA_EXCEEDED' || status === 'TOO_LARGE')
-      throw new Error('CONVERSATION_QUOTA_EXCEEDED');
+    const attachment = input.purpose === 'MESSAGE_ATTACHMENT';
+    const status = uploadPreflightStatus(input, version.draft.quotas.maxUploadBytes);
+    if (status === 'TOO_LARGE') throw new Error('CONVERSATION_QUOTA_EXCEEDED');
     if (status !== 'READY') throw new Error('CONVERSATION_FILE_INVALID');
     const uploadId = this.id();
-    const temporaryPath = join(paths.uploadsDirectory, `.${uploadId}.upload`);
-    const name = await this.allocateUploadName(paths, payload.userId, conversation.id, input.name);
-    const targetPath = join(paths.uploadsDirectory, name);
+    // Keep incomplete bodies outside every writable sandbox mount, on the target filesystem.
+    const staging = attachment
+      ? (await this.options.store.prepareScratch(conversation)).root
+      : paths.temporaryRootDirectory;
+    const temporaryPath = join(staging, `.${uploadId}.upload`);
+    const name = attachment
+      ? canonicalUploadName(input.name) === 'agents.md'
+        ? 'AGENTS (1).md'
+        : input.name
+      : await this.allocateUploadName(
+          paths.filesDirectory,
+          payload.userId,
+          conversation.id,
+          input.name
+        );
     try {
       const handle = await open(temporaryPath, 'wx', 0o600);
       await handle.close();
     } catch (error) {
-      this.releaseUploadName(conversation.id, name);
-      throw error;
+      if (!attachment) this.releaseUploadName(conversation.id, name);
+      uploadFailure(error);
     }
     const upload: ActiveUpload = {
       uploadId,
       conversationId: conversation.id,
       userId: payload.userId,
       requestKey,
+      attachment,
       name,
       mimeType: input.mimeType,
       size: input.size,
       temporaryPath,
-      targetPath,
       receivedBytes: 0,
       status: 'UPLOADING'
     };
@@ -194,7 +201,7 @@ export class ConversationUploads {
           await rm(upload.temporaryPath, { force: true });
           this.uploads.delete(uploadId);
           this.uploadsByRequest.delete(upload.requestKey);
-          this.releaseUploadName(conversationId, upload.name);
+          if (!upload.attachment) this.releaseUploadName(conversationId, upload.name);
         })
         .catch(() => {
           if (stillDue()) this.scheduleExpiry(upload);
@@ -231,12 +238,9 @@ export class ConversationUploads {
 
   private async appendUpload(upload: ActiveUpload, handle: FileHandle, bytes: Uint8Array) {
     for (let written = 0; written < bytes.byteLength;) {
-      const { bytesWritten } = await handle.write(
-        bytes,
-        written,
-        bytes.byteLength - written,
-        upload.receivedBytes
-      );
+      const { bytesWritten } = await handle
+        .write(bytes, written, bytes.byteLength - written, upload.receivedBytes)
+        .catch(uploadFailure);
       if (bytesWritten === 0) throw new Error('CONVERSATION_UPLOAD_STATE_INVALID');
       written += bytesWritten;
       upload.receivedBytes += bytesWritten;
@@ -272,57 +276,63 @@ export class ConversationUploads {
       conversation.activeVersionId,
       conversation.templateId
     );
-    if (
-      upload.size > version.draft.quotas.maxUploadBytes ||
-      conversation.quota.usedBytes + upload.size > conversation.quota.maxBytes
-    )
+    if (upload.size > version.draft.quotas.maxUploadBytes)
       throw new Error('CONVERSATION_QUOTA_EXCEEDED');
     await assertUploadTemporaryFile(upload.temporaryPath, upload.size);
-    const target = await lstat(upload.targetPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined;
-      throw error;
-    });
-    if (target !== undefined) throw new Error('CONVERSATION_FILE_INVALID');
     const handle = await open(upload.temporaryPath, 'r+');
     try {
-      await handle.sync();
+      await handle.sync().catch(uploadFailure);
     } finally {
       await handle.close();
     }
-    await rename(upload.temporaryPath, upload.targetPath);
     const createdAt = this.now();
-    try {
-      await utimes(upload.targetPath, new Date(createdAt), new Date(createdAt));
-      const file: ConversationFileProjection = {
-        id: this.options.store.fileProjectionId(upload.conversationId, 'UPLOAD', upload.name),
-        conversationId: upload.conversationId,
-        category: 'UPLOAD',
-        relativePath: upload.name,
-        displayName: upload.name,
-        mimeType: upload.mimeType,
-        size: upload.size,
-        source: 'USER',
-        createdAt,
-        updatedAt: createdAt
-      };
-      upload.file = await this.options.store.registerFile(payload.userId, file);
-    } catch (error) {
-      await rename(upload.targetPath, upload.temporaryPath).catch(() => undefined);
-      throw error;
-    }
+    await utimes(upload.temporaryPath, new Date(createdAt), new Date(createdAt));
+    const file: ConversationFileProjection = {
+      id: upload.attachment
+        ? upload.uploadId
+        : this.options.store.fileProjectionId(upload.conversationId, 'FILE', upload.name),
+      conversationId: upload.conversationId,
+      category: upload.attachment ? 'ATTACHMENT' : 'FILE',
+      relativePath: upload.attachment ? upload.uploadId + '/' + upload.name : upload.name,
+      displayName: upload.name,
+      mimeType: upload.mimeType,
+      size: upload.size,
+      createdAt,
+      updatedAt: createdAt
+    };
+    if (upload.attachment) {
+      const { temporaryDirectory } = await this.options.store.prepareScratch(conversation);
+      const root = join(temporaryDirectory, 'attachments');
+      await mkdir(root, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'EEXIST') throw e;
+      });
+      await withPinnedDirectory(root, async (pinned) => {
+        const folder = join(pinned, upload.uploadId);
+        await mkdir(folder, { mode: 0o700 });
+        await withPinnedDirectory(join(root, upload.uploadId), (dir) =>
+          rename(upload.temporaryPath, join(dir, upload.name))
+        );
+      }).catch(uploadFailure);
+      upload.attachmentPath = join(root, file.relativePath);
+      upload.file = file;
+    } else
+      upload.file = await this.options.store
+        .registerFile(payload.userId, file, upload.temporaryPath)
+        .catch(uploadFailure);
     upload.status = 'COMPLETED';
     clearTimeout(upload.idleTimer);
-    this.releaseUploadName(upload.conversationId, upload.name);
-    try {
-      this.options.publish(upload.conversationId, {
-        conversationId: upload.conversationId,
-        kind: 'files',
-        files: this.options.store.listFiles(payload.userId, upload.conversationId),
-        error: null
-      });
-    } catch {
-      // Best-effort Watch delivery cannot roll a registered file back into staging.
-    }
+    if (!upload.attachment) this.releaseUploadName(upload.conversationId, upload.name);
+    if (!upload.attachment)
+      try {
+        this.options.publish(upload.conversationId, {
+          conversationId: upload.conversationId,
+          kind: 'files',
+          files: this.options.store.listFiles(payload.userId, upload.conversationId),
+          error: null
+        });
+      } catch {
+        // Best-effort Watch delivery cannot roll a registered file back into staging.
+      }
     return { upload: conversationUploadSchema.parse(uploadProjection(upload)) };
   }
 
@@ -335,7 +345,7 @@ export class ConversationUploads {
       await rm(upload.temporaryPath, { force: true });
       clearTimeout(upload.idleTimer);
       upload.status = 'CANCELLED';
-      this.releaseUploadName(upload.conversationId, upload.name);
+      if (!upload.attachment) this.releaseUploadName(upload.conversationId, upload.name);
     }
     return { upload: conversationUploadSchema.parse(uploadProjection(upload)) };
   }
@@ -357,10 +367,20 @@ export class ConversationUploads {
     conversationId: string,
     fileId: string
   ): Promise<ConversationFileProjection> {
-    const file = this.options.store.requireFile(userId, conversationId, fileId);
-    if (file.category !== 'UPLOAD') throw new Error('CONVERSATION_ATTACHMENT_INVALID');
-    await assertRegularFile(this.options.store.filePath(userId, file), file.size);
+    const active = this.uploads.get(fileId);
+    const file = active?.attachment
+      ? this.requireUpload(userId, conversationId, fileId).file
+      : await this.options.store.requireFile(userId, conversationId, fileId);
+    if (!file) throw new Error('CONVERSATION_ATTACHMENT_INVALID');
+    await assertRegularFile(this.attachmentPath(userId, file), file.size);
     return file;
+  }
+
+  attachmentPath(userId: number, file: ConversationFileProjection): string {
+    if (file.category !== 'ATTACHMENT') return this.options.store.filePath(userId, file);
+    const path = this.uploads.get(file.id)?.attachmentPath;
+    if (!path) throw new Error('CONVERSATION_ATTACHMENT_INVALID');
+    return path;
   }
 
   async cancelConversationUploads(userId: number, conversationId: string): Promise<void> {
@@ -370,35 +390,22 @@ export class ConversationUploads {
         clearTimeout(upload.idleTimer);
         upload.status = 'CANCELLED';
         await rm(upload.temporaryPath, { force: true }).catch(() => undefined);
-        this.releaseUploadName(upload.conversationId, upload.name);
+        if (!upload.attachment) this.releaseUploadName(upload.conversationId, upload.name);
       }
     }
   }
 
-  private async uploadPreflightStatus(
-    conversation: ConversationManifest,
-    draft: Pick<ConversationTemplateDraft, 'quotas'>,
-    name: string,
-    size: number
-  ): Promise<'READY' | 'INVALID_NAME' | 'TOO_LARGE' | 'QUOTA_EXCEEDED'> {
-    if (Buffer.byteLength(name, 'utf8') > 255) return 'INVALID_NAME';
-    if (size > draft.quotas.maxUploadBytes) return 'TOO_LARGE';
-    if (conversation.quota.usedBytes + size > conversation.quota.maxBytes) return 'QUOTA_EXCEEDED';
-    return 'READY';
-  }
-
   private async allocateUploadName(
-    paths: ConversationPaths,
+    filesDirectory: string,
     userId: number,
     conversationId: string,
     requestedName: string
   ): Promise<string> {
-    const existingNames = new Set(
-      this.options.store
-        .listFiles(userId, conversationId)
-        .filter((file) => file.category === 'UPLOAD')
-        .map((file) => canonicalUploadName(file.relativePath))
-    );
+    const existingNames = new Set<string>();
+    for (const file of await this.options.store.filesForRead(userId, conversationId)) {
+      if (!file.relativePath.includes('/'))
+        existingNames.add(canonicalUploadName(file.relativePath));
+    }
     // An attachment is never an instruction source, even when no preferences exist yet.
     existingNames.add(canonicalUploadName('AGENTS.md'));
     const parts = uploadNameParts(requestedName);
@@ -413,7 +420,7 @@ export class ConversationUploads {
       this.reserveUploadName(conversationId, canonical);
       let target: Stats | undefined;
       try {
-        target = await lstat(join(paths.uploadsDirectory, candidate));
+        target = await lstat(join(filesDirectory, candidate));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return candidate;
         this.releaseUploadName(conversationId, candidate);
@@ -421,7 +428,7 @@ export class ConversationUploads {
       }
       if (target === undefined) return candidate;
       this.releaseUploadName(conversationId, candidate);
-      if (!target.isFile()) throw new Error('CONVERSATION_FILE_INVALID');
+      if (!target.isFile() && !target.isDirectory()) throw new Error('CONVERSATION_FILE_INVALID');
       existingNames.add(canonical);
       index = Math.max(1, index + 1);
     }
@@ -444,6 +451,15 @@ export class ConversationUploads {
     if (reserved.size === 0) this.uploadNameReservations.delete(conversationId);
   }
 }
+
+function uploadPreflightStatus(
+  { name, size }: { readonly name: string; readonly size: number },
+  maxUploadBytes: number
+) {
+  if (Buffer.byteLength(name) > MAX_UPLOAD_NAME_BYTES) return 'INVALID_NAME';
+  return size > maxUploadBytes ? 'TOO_LARGE' : 'READY';
+}
+
 function canonicalUploadName(name: string): string {
   return name.normalize('NFKC').toLocaleLowerCase();
 }
@@ -456,32 +472,36 @@ function uploadNameParts(name: string): {
   const dot = name.lastIndexOf('.');
   const extension = dot > 0 ? name.slice(dot) : '';
   const stem = dot > 0 ? name.slice(0, dot) : name;
-  const suffix = /^(.*) \((\d+)\)$/u.exec(stem);
-  if (suffix === null || suffix[1] === undefined || suffix[2] === undefined)
-    return { stem, extension, index: 0 };
-  const index = Number.parseInt(suffix[2], 10);
-  return {
-    stem: suffix[1],
-    extension,
-    index: Number.isSafeInteger(index) && index > 0 ? index : 0
-  };
+  // Only advance canonical suffixes with enough integer precision for subsequent retries.
+  const suffix = /^(.+) \(([1-9]\d{0,14})\)$/u.exec(stem);
+  return suffix
+    ? { stem: suffix[1]!, extension, index: Number(suffix[2]) }
+    : { stem, extension, index: 0 };
 }
 
 function uploadNameCandidate(
-  parts: { readonly stem: string; readonly extension: string },
+  { stem, extension }: { readonly stem: string; readonly extension: string },
   index: number
 ): string {
-  if (index === 0) return `${parts.stem}${parts.extension}`;
+  if (index === 0) return stem + extension;
   const suffix = ` (${index})`;
-  const maximumStemLength = 512 - parts.extension.length - suffix.length;
-  return `${truncateUploadStem(parts.stem, maximumStemLength)}${suffix}${parts.extension}`;
+  const budget = MAX_UPLOAD_NAME_BYTES - Buffer.byteLength(suffix);
+  const prefix = truncateUploadStem(stem, budget - Buffer.byteLength(extension));
+  // An unusually long extension may leave no room for even one code point.
+  return prefix
+    ? prefix + suffix + extension
+    : truncateUploadStem(stem + extension, budget) + suffix;
 }
 
-function truncateUploadStem(stem: string, maximumLength: number): string {
-  if (stem.length <= maximumLength) return stem;
-  const truncated = stem.slice(0, Math.max(0, maximumLength));
-  const last = truncated.charCodeAt(truncated.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? truncated.slice(0, -1) : truncated;
+function truncateUploadStem(stem: string, maximumBytes: number): string {
+  if (Buffer.byteLength(stem) <= maximumBytes) return stem;
+  let prefix = '';
+  for (const character of stem) {
+    maximumBytes -= Buffer.byteLength(character);
+    if (maximumBytes < 0) break;
+    prefix += character;
+  }
+  return prefix;
 }
 
 function uploadProjection(upload: ActiveUpload) {
@@ -508,4 +528,10 @@ async function assertUploadTemporaryFile(path: string, expectedSize: number): Pr
     metadata.size !== expectedSize
   )
     throw new Error('CONVERSATION_UPLOAD_STATE_INVALID');
+}
+
+// XFS can report allocation failure as ENOSPC even when only a project is full.
+function uploadFailure(error: unknown): never {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  throw code === 'EDQUOT' || code === 'ENOSPC' ? new Error('CONVERSATION_QUOTA_EXCEEDED') : error;
 }

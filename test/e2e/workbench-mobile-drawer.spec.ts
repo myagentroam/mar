@@ -32,11 +32,21 @@ for (const theme of ['daylight', 'dark']) {
       const menu = page.getByRole('menu', { name: 'MyAgentRoam 菜单' });
       await expect(page.locator('.documentation-link')).toHaveCount(0);
       await expect(brand.locator('img')).toBeVisible();
-      await expect(brand.locator('svg')).toHaveCount(0);
+      await expect(brand).toHaveText('工作');
+      await expect(brand.locator('[data-mar-icon=chevron-down]')).toBeVisible();
       await expect(brand).toHaveAttribute('aria-expanded', 'false');
       await brand.tap();
       await expect(brand).toHaveAttribute('aria-expanded', 'true');
       await expect(menu.getByRole('menuitem')).toHaveText(['版本 v0.10.1', 'Web性能', '帮助']);
+      await expect(menu.getByRole('menuitemradio')).toHaveText(['工作', '对话']);
+      await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText('工作');
+      const modeSize = await brand.evaluate((button) => getComputedStyle(button).fontSize);
+      for (const item of await menu
+        .getByRole('menuitem')
+        .or(menu.getByRole('menuitemradio'))
+        .all()) {
+        await expect(item).toHaveCSS('font-size', modeSize);
+      }
       const version = menu.getByRole('menuitem', { name: '版本 v0.10.1，刷新当前页面' });
       const icons = menu.getByRole('menuitem').locator('svg.mar-icon');
       for (const [index, icon] of ['tag', 'info', 'help'].entries()) {
@@ -50,13 +60,17 @@ for (const theme of ['daylight', 'dark']) {
       await page.screenshot({
         path: testInfo.outputPath(`mobile-brand-${theme}.png`),
         animations: 'disabled',
-        clip: { x: 0, y: 0, width: 390, height: 154 }
+        clip: { x: 0, y: 0, width: 390, height: 290 }
       });
 
       await page.keyboard.press('Escape');
       await expect(menu).toBeHidden();
       await expect(brand).toBeFocused();
       await page.keyboard.press('ArrowDown');
+      for (const name of ['工作', '对话']) {
+        await expect(menu.getByRole('menuitemradio', { name })).toBeFocused();
+        await page.keyboard.press('ArrowDown');
+      }
       await expect(version).toBeFocused();
       await page.keyboard.press('ArrowDown');
       await expect(menu.getByRole('menuitem', { name: 'Web性能' })).toBeFocused();
@@ -106,26 +120,33 @@ test('Mobile brand menu dismisses over the resource drawer and omits unavailable
   );
   const brand = page.getByRole('button', { name: 'MyAgentRoam menu' });
   const menu = page.getByRole('menu', { name: 'MyAgentRoam menu' });
-  const work = page.getByRole('button', { name: 'Work', exact: true });
+  const work = page.getByRole('menuitemradio', { name: 'Work', exact: true });
   const drawer = page.locator('.workspace-tree.mobile-open');
+  await expect(brand).toHaveText('Work');
+  await page.screenshot({
+    path: test.info().outputPath('brand-narrow.png'),
+    animations: 'disabled',
+    clip: { x: 0, y: 0, width: 320, height: 96 }
+  });
+  await brand.click();
   await work.click();
   await expect(drawer).toBeVisible();
   const historyLength = await page.evaluate(() => history.length);
   const hitArea = (await brand.boundingBox())!;
-  const workArea = (await work.boundingBox())!;
-  expect(hitArea.width).toBe(36);
+  const workArea = (await page.locator('.activity-rail button').first().boundingBox())!;
+  expect(hitArea.width).toBeGreaterThan(36);
   expect(hitArea.height).toBe(workArea.height);
   expect(hitArea.y).toBeCloseTo(workArea.y, 0);
-  await expect(brand).toHaveCSS(
-    'border-radius',
-    await work.evaluate((el) => getComputedStyle(el).borderRadius)
-  );
-  await expect(brand).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await brand.hover({ position: { x: 4, y: 4 } });
+  await expect(brand).toHaveCSS('border-radius', '8px');
+  await expect(brand).toHaveCSS('border-top-width', '0px');
+  const resting = await brand.evaluate((button) => getComputedStyle(button).backgroundColor);
+  expect(resting).not.toBe('rgba(0, 0, 0, 0)');
+  await brand.hover();
   const highlight = await brand.evaluate((button) => getComputedStyle(button).backgroundColor);
   expect(highlight).not.toBe('rgba(0, 0, 0, 0)');
+  expect(highlight).not.toBe(resting);
   expect(await brand.boundingBox()).toEqual(hitArea);
-  await brand.click({ position: { x: 2, y: 2 } });
+  await brand.click({ position: { x: 5, y: 5 } });
   await page.mouse.move(0, 0);
   await expect(menu.getByRole('menuitem')).toHaveText(['version v0.10.1', 'Web performance']);
   await expect(
@@ -660,12 +681,20 @@ for (const scenario of [
     await expect(activity).toHaveAttribute('aria-expanded', 'false');
 
     for (const view of ['nodes', 'management', 'settings']) {
-      const menu = page.locator(
-        `.nav-menu-button:has([data-mar-icon="${view === 'nodes' ? 'workspace' : view === 'management' ? 'administration' : 'settings'}"])`
-      );
-      await menu.click();
+      const toggle = async () => {
+        if (view === 'nodes') {
+          await page.getByTestId('workbench-brand').getByRole('button').click();
+          await page.getByRole('menuitemradio').first().click();
+        } else
+          await page
+            .locator(
+              `.nav-menu-button:has([data-mar-icon="${view === 'management' ? 'administration' : 'settings'}"])`
+            )
+            .click();
+      };
+      await toggle();
       await expect(drawer).toBeVisible();
-      await menu.click();
+      await toggle();
       await expect(drawer).toHaveCount(0);
     }
     await activity.click();
@@ -838,8 +867,9 @@ test.describe('Touch resource tree', () => {
       await page.setViewportSize({ width: 390, height: 700 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
-      const work = page.getByRole('button', { name: 'Work', exact: true });
+      const work = page.getByRole('menuitemradio', { name: 'Work', exact: true });
       const drawer = page.locator('.workspace-tree.mobile-open');
+      await page.getByTestId('workbench-brand').getByRole('button').tap();
       await work.tap();
       await expect(drawer).toBeVisible();
       await drawer.getByRole('button', { name: 'node', exact: true }).tap();
@@ -859,7 +889,7 @@ test.describe('Touch resource tree', () => {
 
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
-      await expect(work).toBeFocused();
+      await expect(page.getByTestId('workbench-brand').getByRole('button')).toBeFocused();
     });
   }
 
@@ -874,8 +904,9 @@ test.describe('Touch resource tree', () => {
     }) => {
       await page.setViewportSize({ width: 390, height: 700 });
       await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
-      const work = page.getByRole('button', { name: 'Work', exact: true });
+      const work = page.getByRole('menuitemradio', { name: 'Work', exact: true });
       const drawer = page.locator('.workspace-tree.mobile-open');
+      await page.getByTestId('workbench-brand').getByRole('button').tap();
       await work.tap();
       await drawer.getByRole('button', { name: 'node', exact: true }).tap();
       const group = drawer.locator('.workspace-group-toggle').filter({ hasText: /^Team$/ });
@@ -896,10 +927,14 @@ test.describe('Touch resource tree', () => {
       if (scenario.close === 'browser Back') await page.goBack();
       else if (scenario.close === 'scrim')
         await page.locator('.sidebar-scrim').tap({ position: { x: 385, y: 620 } });
-      else await work.tap();
+      else {
+        await page.getByTestId('workbench-brand').getByRole('button').tap();
+        await work.tap();
+      }
       await expect(drawer).toHaveCount(0);
       await expect(details).toBeHidden();
 
+      await page.getByTestId('workbench-brand').getByRole('button').tap();
       await work.tap();
       await expect(filter).toHaveValue('plain');
       await filter.fill('');
@@ -920,7 +955,8 @@ test.describe('Touch resource tree', () => {
       await page.goto(
         `${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US&tree-group-name=${encodeURIComponent(scenario.group)}`
       );
-      await page.getByRole('button', { name: 'Work', exact: true }).tap();
+      await page.getByTestId('workbench-brand').getByRole('button').tap();
+      await page.getByRole('menuitemradio', { name: 'Work', exact: true }).tap();
       const drawer = page.locator('.workspace-tree.mobile-open');
       await drawer.getByRole('button', { name: 'node', exact: true }).tap();
       const group = page
@@ -1027,7 +1063,10 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
 }) => {
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html`);
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  const brand = page.getByTestId('workbench-brand').getByRole('button');
+  await brand.click();
+  await page.getByRole('menuitemradio', { name: 'Chat', exact: true }).click();
+  await expect(brand).toHaveText('Chat');
   const activity = page.getByRole('button', {
     name: 'Sessions & notifications',
     exact: true

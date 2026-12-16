@@ -85,6 +85,10 @@ export type HostedProcessResources = Pick<
 >;
 
 interface ConversationRunsOptions {
+  readonly recentRuns?: Pick<
+    import('../service/recent-run-projection-service.js').RecentRunProjectionService,
+    'projectConversation'
+  >;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
 
   readonly store: ConversationStore;
@@ -102,6 +106,8 @@ interface ConversationRunsOptions {
       ) => void)
     | undefined;
 }
+
+type InterruptionCause = 'interrupt' | 'replace' | 'shutdown';
 
 interface StartingRun {
   readonly controller: AbortController;
@@ -225,6 +231,7 @@ export class ConversationRuns {
           readonly targetVersionId: string;
         }
       | undefined;
+    const scratch = await this.options.store.prepareScratch(conversation);
     const latestVersionId = conversation.templateDeleted
       ? undefined
       : this.options.templates.latestAvailableTemplateVersionId(conversation.templateId);
@@ -237,8 +244,8 @@ export class ConversationRuns {
           conversation.templateId
         );
         selected = selectModel(version, models, input.modelId);
-        this.options.templates.pathMounts(paths, version);
-        this.options.templates.processExecutor(paths, version);
+        this.options.templates.pathMounts(paths, version, scratch);
+        this.options.templates.processExecutor(paths, version, scratch);
         upgrade = { previousVersionId, targetVersionId };
       } catch (error) {
         this.publishUpgradeFailure(conversation, previousVersionId, targetVersionId, error);
@@ -293,20 +300,17 @@ export class ConversationRuns {
     if (generatedImagesDirectory === undefined || generatedImagesLogicalPath === undefined)
       throw new Error('CONVERSATION_SESSION_INVALID');
     await mkdir(generatedImagesDirectory, { recursive: true, mode: 0o700 });
-    const temporaryDirectory = await this.options.store.prepareConversationTemporaryDirectory(
-      payload.userId,
-      conversation.id
-    );
-    const conversationPreferences = await readConversationPreferences(paths.uploadsDirectory);
+    const conversationPreferences = await readConversationPreferences(paths.filesDirectory);
     const pathMounts = this.options.templates.pathMounts(
       paths,
       version,
+      scratch,
       generatedImagesDirectory,
-      generatedImagesLogicalPath,
-      temporaryDirectory
+      generatedImagesLogicalPath
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
     let handle: ConversationRuntimeHandle;
+    let restoreQuota: (() => Promise<void>) | undefined;
     const startup: StartingRun = { controller: new AbortController() };
     const environment = parseSecretEnvironment(payload.processResources?.environment);
     const git =
@@ -357,12 +361,12 @@ export class ConversationRuns {
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
-        temporaryDirectory,
+        temporaryDirectory: scratch.temporaryDirectory,
         pathMounts: [...pathMounts, ...connectorMounts],
         processExecutor: this.options.templates.processExecutor(
           paths,
           version,
-          temporaryDirectory,
+          scratch,
           generatedImagesDirectory,
           generatedImagesLogicalPath,
           connectorMounts,
@@ -372,6 +376,20 @@ export class ConversationRuns {
         webAccess: version.draft.networkMode !== 'NONE',
         onEvent: runtimeEvents.emit
       };
+      // Enforce reductions before the SDK can write. Increases wait for acceptance so a
+      // failed start cannot spend space that the old template would not allow.
+      if (
+        upgrade &&
+        this.options.store.usesProjectQuota &&
+        version.draft.quotas.maxStorageBytes < conversation.quota.maxBytes
+      ) {
+        restoreQuota = await this.options.store.stageQuota(
+          conversation,
+          version.draft.quotas.maxStorageBytes
+        );
+        if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+        assertRuntimeAdmission();
+      }
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);
       this.publishActivity(payload.userId, conversation, 'RUNNING', this.options.now());
@@ -381,6 +399,7 @@ export class ConversationRuns {
       await git?.close();
       if (this.startingRuns.delete(conversation.id))
         this.publishActivity(payload.userId, conversation, 'IDLE', this.options.now());
+      await restoreQuota?.();
       startup.controller.signal.throwIfAborted();
       if (upgrade !== undefined) {
         this.publishUpgradeFailure(
@@ -435,7 +454,8 @@ export class ConversationRuns {
               templateVersion: {
                 expectedActiveVersionId: upgrade.previousVersionId,
                 activeVersionId: upgrade.targetVersionId,
-                maxStorageBytes: version.draft.quotas.maxStorageBytes
+                maxStorageBytes: version.draft.quotas.maxStorageBytes,
+                quotaStaged: restoreQuota !== undefined
               }
             }),
         ...(firstNonEmptyMessage ? { temporaryTitle } : {})
@@ -461,6 +481,7 @@ export class ConversationRuns {
       this.startingRuns.delete(conversation.id);
       this.clearInterruption(conversation.id, handle.run.id);
       this.publishActivity(payload.userId, conversation, 'IDLE', completion.completedAt);
+      await restoreQuota?.();
       if (upgrade !== undefined)
         this.publishUpgradeFailure(
           conversation,
@@ -484,6 +505,7 @@ export class ConversationRuns {
           error: null
         }
       });
+    this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
     this.adopt({
       ...(payload.memory ? { memory: payload.memory } : {}),
       userId: payload.userId,
@@ -498,6 +520,24 @@ export class ConversationRuns {
       conversation: this.summary(conversation),
       run: handle.run
     };
+  }
+
+  private projectActiveRun(
+    userId: number,
+    conversationId: string,
+    handle: ConversationRuntimeHandle,
+    userMessage?: string
+  ): void {
+    const { id: runId, startedAt } = handle.run;
+    this.options.recentRuns?.projectConversation({
+      userId,
+      nodeId: this.options.nodeId(),
+      conversationId,
+      runId,
+      startedAt,
+      status: this.expectsInterruption(conversationId, runId) ? 'CANCELLING' : 'RUNNING',
+      ...(userMessage === undefined ? {} : { userMessage })
+    });
   }
 
   private publishUpgradeFailure(
@@ -528,7 +568,7 @@ export class ConversationRuns {
   private readonly activeRuns = new Map<string, ConversationRuntimeHandle>();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
-  private readonly expectedInterruptions = new Set<string>();
+  private readonly expectedInterruptions = new Map<string, InterruptionCause>();
   private closed = false;
 
   // Only admitted uploads can become inline images. Oversized files remain available by path.
@@ -548,7 +588,7 @@ export class ConversationRuns {
           file.size > Math.min(remaining, MAX_COMPOSER_ATTACHMENT_BYTES)
         )
           continue;
-        const { handle } = await openRegularFile(this.options.store.filePath(userId, file));
+        const { handle } = await openRegularFile(this.options.uploads.attachmentPath(userId, file));
         try {
           const bytes = await readBoundedFileBytes(handle, file.size, 'CONVERSATION_FILE_INVALID');
           if (bytes.length !== file.size) throw new Error('CONVERSATION_FILE_INVALID');
@@ -638,6 +678,8 @@ export class ConversationRuns {
             modelId: conversation.modelId,
             activityAt: now
           });
+          if (result.status === 'accepted')
+            this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
           if (result.status === 'accepted' && payload.memory) {
             const entries = this.steeredMemory.get(handle) ?? [];
             entries.push({
@@ -654,7 +696,7 @@ export class ConversationRuns {
         this.endNativeAdmission(handle);
       }
     }
-    if (!this.interruptActiveRun(payload.userId, conversation, handle))
+    if (!this.interruptActiveRun(payload.userId, conversation, handle, 'replace'))
       throw new Error('CONVERSATION_RUN_ACTIVE');
     await this.settlement(conversation.id)?.catch(() => undefined);
     return start(steerPrompt);
@@ -762,8 +804,12 @@ export class ConversationRuns {
     if (this.activeRuns.get(conversationId) === handle) this.activeRuns.delete(conversationId);
   }
 
-  markInterruption(conversationId: string, runId: string): void {
-    this.expectedInterruptions.add(`${conversationId}\0${runId}`);
+  markInterruption(
+    conversationId: string,
+    runId: string,
+    reason: InterruptionCause = 'interrupt'
+  ): void {
+    this.expectedInterruptions.set(`${conversationId}\0${runId}`, reason);
   }
 
   clearInterruption(conversationId: string, runId: string): void {
@@ -788,17 +834,19 @@ export class ConversationRuns {
     userId: number,
     conversation: ConversationManifest,
     handle: ConversationRuntimeHandle,
-    reason: 'interrupt' | 'shutdown' = 'interrupt'
+    reason: InterruptionCause = 'interrupt'
   ): boolean {
     // A pending steer cannot use the caller's earlier Stop to start a replacement.
     if (this.expectsInterruption(conversation.id, handle.run.id)) return false;
-    this.markInterruption(conversation.id, handle.run.id);
+    this.markInterruption(conversation.id, handle.run.id, reason);
     try {
-      const interrupted = handle.cancel(reason);
+      const interrupted = handle.cancel(reason === 'shutdown' ? 'shutdown' : 'interrupt');
       if (!interrupted) {
         this.clearInterruption(conversation.id, handle.run.id);
         return false;
       }
+      if (this.activeRuns.has(conversation.id))
+        this.projectActiveRun(userId, conversation.id, handle);
       if (this.activity(conversation.id).status !== 'CANCELLING')
         this.publishActivity(userId, conversation, 'CANCELLING', this.options.now());
       return true;
@@ -818,7 +866,7 @@ export class ConversationRuns {
       if (cancelled.has(handle)) continue;
       cancelled.add(handle);
       const alreadyStopping = this.expectsInterruption(conversationId, handle.run.id);
-      this.markInterruption(conversationId, handle.run.id);
+      if (!alreadyStopping) this.markInterruption(conversationId, handle.run.id, 'shutdown');
       try {
         // Shutdown may still stop title work, but a declined repeat cannot undo an earlier Stop.
         if (!handle.cancel('shutdown') && !alreadyStopping)
@@ -851,7 +899,7 @@ export class ConversationRuns {
     unprojectedTitle: Promise<string | undefined> | undefined,
     memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = []
   ): Promise<void> {
-    const expectedInterruption = this.expectsInterruption(conversationId, run.id);
+    const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
     let conversation: ConversationManifest | undefined;
     try {
       this.options.store.finishRunMessages(
@@ -903,14 +951,25 @@ export class ConversationRuns {
         } catch {
           // The conversation may have been deleted while the Run was settling.
         }
-      if (conversation !== undefined)
+      // Directory, file or memory bookkeeping failures must not suppress the
+      // independent terminal notification for an already settled execution.
+      if (conversation !== undefined) {
         this.publishActivity(userId, conversation, 'IDLE', completion.completedAt);
+        const userStop =
+          completion.status === 'INTERRUPTED' && expectedInterruption === 'interrupt';
+        if (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
+          this.publishTerminalNotification(userId, conversation, run.id, completion);
+        this.options.recentRuns?.projectConversation({
+          userId,
+          nodeId: this.options.nodeId(),
+          conversationId,
+          runId: run.id,
+          startedAt: run.startedAt,
+          ...completion,
+          userStop
+        });
+      }
     }
-    if (
-      conversation !== undefined &&
-      (completion.status !== 'INTERRUPTED' || !expectedInterruption)
-    )
-      this.publishTerminalNotification(userId, conversation, run.id, completion);
   }
 
   private async applyAutomaticTitle(
@@ -1026,6 +1085,11 @@ export function attachmentPrompt(
   attachments: readonly ConversationFileProjection[]
 ): string {
   if (attachments.length === 0) return prompt;
-  const suffix = attachments.map((file) => `- /workspace/inbox/${file.relativePath}`).join('\n');
+  const suffix = attachments
+    .map(
+      (file) =>
+        `- ${file.category === 'ATTACHMENT' ? '/tmp/attachments' : '/workspace/files'}/${file.relativePath}`
+    )
+    .join('\n');
   return `${prompt}${prompt.trim().length === 0 ? '' : '\n\n'}Attachments:\n${suffix}`;
 }

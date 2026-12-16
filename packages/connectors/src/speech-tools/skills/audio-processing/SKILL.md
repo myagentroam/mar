@@ -13,7 +13,7 @@ Inspect the input first. Read the input section on stderr for approximate durati
 ffmpeg -nostdin -hide_banner -i "./input.mp4" -map 0:a -t 0 -f null -
 ```
 
-Choose just the operation requested. Confirm the output path does not exist and keep `-n` to protect existing files. In a hosted conversation, replace the examples’ relative output paths with new files under `/workspace/output/`. The examples select the first audio stream, omit video and discard container metadata.
+Choose just the operation requested. Confirm the output path does not exist and keep `-n` to protect existing files. In a hosted conversation, replace the examples’ relative output paths with new files under `/workspace/files/`. The examples select the first audio stream, omit video and discard container metadata.
 
 ```bash
 # Extract a compact mono speech track for transcription, not a replacement for the original.

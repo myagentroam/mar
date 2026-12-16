@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/web-core",
-  "version": "0.16.63",
+  "version": "0.16.64",
   "private": true,
   "type": "module",
   "files": [

@@ -8,6 +8,7 @@ export interface ConversationHostingConfig {
   /** Relative directory inside dataDirectory. */
   readonly storeDirectory?: string;
   readonly inactiveRetentionDays?: number;
+  readonly projectQuotaSocket?: string;
 }
 
 export interface DirectTransferConfig {
@@ -156,12 +157,25 @@ function parseConversationHosting(value: unknown): ConversationHostingConfig | u
     Array.isArray(value) ||
     typeof (value as Record<string, unknown>)['enabled'] !== 'boolean' ||
     Object.keys(value).some(
-      (key) => key !== 'enabled' && key !== 'storeDirectory' && key !== 'inactiveRetentionDays'
+      (key) =>
+        key !== 'enabled' &&
+        key !== 'storeDirectory' &&
+        key !== 'inactiveRetentionDays' &&
+        key !== 'projectQuotaSocket'
     )
   )
     throw new Error('NODE_CONFIG_INVALID');
   const enabled = (value as Record<string, unknown>)['enabled'] as boolean;
   const storeDirectory = (value as Record<string, unknown>)['storeDirectory'];
+  const projectQuotaSocket = (value as Record<string, unknown>)['projectQuotaSocket'];
+  if (
+    projectQuotaSocket !== undefined &&
+    (typeof projectQuotaSocket !== 'string' ||
+      !projectQuotaSocket.startsWith('/') ||
+      projectQuotaSocket.includes('\0') ||
+      Buffer.byteLength(projectQuotaSocket) > 107)
+  )
+    throw new Error('NODE_CONFIG_INVALID');
   const inactiveRetentionDays = (value as Record<string, unknown>)['inactiveRetentionDays'] ?? 60;
   if (
     storeDirectory !== undefined &&
@@ -178,6 +192,7 @@ function parseConversationHosting(value: unknown): ConversationHostingConfig | u
   return {
     enabled,
     ...(storeDirectory === undefined ? {} : { storeDirectory }),
+    ...(projectQuotaSocket === undefined ? {} : { projectQuotaSocket }),
     inactiveRetentionDays: inactiveRetentionDays as number
   };
 }

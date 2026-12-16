@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import WorkbenchSidebarToggle from './WorkbenchSidebarToggle.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import type { SettingsSection } from '../../model/settings.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -21,15 +22,17 @@ const props = defineProps<{
   readonly conversationTitle: string | undefined;
 }>();
 
-const workspaceTabsActive = computed(() => props.view === 'nodes');
+const workspaceTabsActive = computed(() => props.view === 'nodes' && !props.mobileViewport);
 const rootLabelKey = computed(() =>
-  props.view === 'automations'
-    ? 'generated.automation.panelTitle'
-    : props.view === 'settings'
-      ? 'navigation.settings'
-      : props.view === 'conversations'
-        ? 'navigation.conversations'
-        : 'navigation.management'
+  props.view === 'nodes'
+    ? 'navigation.nodes'
+    : props.view === 'automations'
+      ? 'generated.automation.panelTitle'
+      : props.view === 'settings'
+        ? 'navigation.settings'
+        : props.view === 'conversations'
+          ? 'navigation.conversations'
+          : 'navigation.management'
 );
 const currentLabel = computed(() => {
   if (props.view === 'automations')
@@ -52,25 +55,12 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <header
-    v-if="!mobileViewport || view !== 'nodes'"
-    :class="['workbench-header', { 'workspace-tabs-active': workspaceTabsActive }]"
-  >
-    <button
-      v-if="!mobileViewport && (view !== 'nodes' || !workspaceStartupBlocked)"
-      class="workbench-tree-toggle mar-workbench-action mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
-      v-tooltip="
-        sidebarCollapsed ? $t('navigation.expandSidebar') : $t('navigation.collapseSidebar')
-      "
-      :aria-label="
-        sidebarCollapsed ? $t('navigation.expandSidebar') : $t('navigation.collapseSidebar')
-      "
-      :aria-expanded="!sidebarCollapsed"
-      type="button"
-      @click="emit('toggleSidebar')"
-    >
-      <MarIcon :name="sidebarCollapsed ? 'sidebar' : 'sidebar-expanded'" />
-    </button>
+  <header :class="['workbench-header', { 'workspace-tabs-active': workspaceTabsActive }]">
+    <WorkbenchSidebarToggle
+      v-if="view !== 'nodes' || !workspaceStartupBlocked"
+      :expanded="!sidebarCollapsed"
+      @toggle="emit('toggleSidebar')"
+    />
     <div v-if="workspaceTabsActive" class="workspace-tabs-slot">
       <slot name="workspace-tabs"></slot>
     </div>
@@ -108,11 +98,6 @@ const emit = defineEmits<{
 
 .workbench-header.workspace-tabs-active {
   gap: 0;
-}
-
-.workbench-tree-toggle :deep(.mar-icon) {
-  display: grid;
-  place-items: center;
 }
 
 .workspace-tabs-slot {
@@ -165,8 +150,8 @@ const emit = defineEmits<{
     height: auto;
     min-block-size: 42px;
     flex: none;
-    padding-block: 6px;
-    padding-inline: 14px;
+    padding-block: 4px;
+    padding-inline: 0 14px;
   }
 }
 </style>

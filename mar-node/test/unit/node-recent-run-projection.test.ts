@@ -101,7 +101,7 @@ describe('Node recent Run lightweight projection', () => {
       expect(awaitingApproval.version).toBeGreaterThan(running.version);
       answerEvent(1, 'PENDING');
       expect(snapshot().pendingAttention).toBe('BOTH');
-      service.publishSnapshot();
+      service.connected({});
       expect(emit).toHaveBeenLastCalledWith({ kind: 'SNAPSHOT', runs: [snapshot()] });
 
       now = 201;
@@ -477,13 +477,32 @@ describe('Node recent Run lightweight projection', () => {
       expect(service.snapshot()[0]).toMatchObject({ sessionGroup: 'CHILD' });
 
       service.clearSessionParent('workspace-1', 'session-1');
-      service.publishSnapshot();
+      service.connected({});
 
       expect(service.snapshot()[0]).toMatchObject({ sessionGroup: 'MAIN' });
       expect(emit).toHaveBeenLastCalledWith({
         kind: 'SNAPSHOT',
         runs: [expect.objectContaining({ sessionId: 'session-1', sessionGroup: 'MAIN' })]
       });
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('keeps Work sessions with the same local ID in separate Workspaces across reconnects', () => {
+    const service = new RecentRunProjectionService(vi.fn(), () => 1000);
+    try {
+      service.record(run('RUNNING', 1, 100), session());
+      service.record(
+        { ...run('RUNNING', 1, 200), id: 'run-2', workspaceId: 'workspace-2' },
+        { ...session(), workspaceId: 'workspace-2' }
+      );
+      expect(
+        service
+          .snapshot()
+          .map((item) => item.workspaceId)
+          .sort()
+      ).toEqual(['workspace-1', 'workspace-2']);
     } finally {
       service.dispose();
     }
@@ -508,4 +527,78 @@ describe('Node recent Run lightweight projection', () => {
     ]);
     service.dispose();
   });
+});
+
+it('keeps a hosted Run through reconnect, gates old peers and drops deleted targets', () => {
+  const emit = vi.fn();
+  const service = new RecentRunProjectionService(emit, () => 200);
+  try {
+    const target = { nodeId: 'node-1', userId: 7, conversationId: 'c', runId: 'r', startedAt: 100 };
+    service.projectConversation({ ...target, status: 'RUNNING', userMessage: 'first' });
+    service.connected({});
+    expect(emit.mock.calls).toEqual([[{ kind: 'SNAPSHOT', runs: [] }]]);
+    service.connected({ conversationRecentRuns: true });
+    service.projectConversation({ ...target, status: 'RUNNING', userMessage: 'next  line' });
+    service.projectConversation({
+      ...target,
+      status: 'INTERRUPTED',
+      completedAt: 150,
+      userStop: true
+    });
+    service.connected({ conversationRecentRuns: true });
+    expect(emit).toHaveBeenLastCalledWith({
+      kind: 'SNAPSHOT',
+      runs: [
+        expect.objectContaining({
+          targetType: 'CONVERSATION',
+          userMessage: 'next line',
+          interruptionReason: 'USER_STOP',
+          version: 3
+        })
+      ]
+    });
+    service.record(run('RUNNING', 1, 100), session());
+    service.connected({});
+    expect(emit).toHaveBeenLastCalledWith({
+      kind: 'SNAPSHOT',
+      runs: [expect.objectContaining({ sessionId: 'session-1' })]
+    });
+    service.connected({ conversationRecentRuns: true });
+    expect(emit).toHaveBeenLastCalledWith({
+      kind: 'SNAPSHOT',
+      runs: expect.arrayContaining([
+        expect.objectContaining({ conversationId: 'c' }),
+        expect.objectContaining({ sessionId: 'session-1' })
+      ])
+    });
+    service.forgetConversation(7, 'c');
+    expect(service.snapshot()).toEqual([expect.objectContaining({ sessionId: 'session-1' })]);
+  } finally {
+    service.dispose();
+  }
+});
+
+it('retains a newly finished long chat in a full mixed reconnect snapshot', () => {
+  const service = new RecentRunProjectionService(vi.fn(), () => 1000);
+  try {
+    const chat = {
+      userId: 7,
+      nodeId: 'node-1',
+      conversationId: 'chat',
+      runId: 'long',
+      startedAt: 20
+    };
+    service.projectConversation({ ...chat, status: 'RUNNING' });
+    for (let i = 0; i < 100; i++)
+      service.record(
+        { ...run('SUCCEEDED', 1, 300 + i), sessionId: 's' + i, id: 'r' + i },
+        session()
+      );
+    service.projectConversation({ ...chat, status: 'SUCCEEDED', completedAt: 999 });
+    const ids = service.snapshot().map((item) => item.runId);
+    expect(ids).toContain('long');
+    expect(ids).not.toContain('r0');
+  } finally {
+    service.dispose();
+  }
 });

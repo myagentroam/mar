@@ -122,9 +122,23 @@ watch(
   }
 );
 
-type BrandCommand = 'reload' | 'performance' | 'help';
+const modeItems = computed(() =>
+  props.navigationItems.filter(({ id }) => id === 'nodes' || id === 'conversations')
+);
+const currentMode = computed(() => modeItems.value.find((item) => item.id === props.view));
+const railItems = computed(() =>
+  props.mobileViewport
+    ? props.navigationItems.filter((item) => !modeItems.value.includes(item))
+    : props.navigationItems
+);
+
+type BrandCommand = 'nodes' | 'conversations' | 'reload' | 'performance' | 'help';
 function runBrandCommand(command: BrandCommand): void {
   switch (command) {
+    case 'nodes':
+    case 'conversations':
+      emit('selectNavigation', command);
+      break;
     case 'reload':
       window.location.reload();
       break;
@@ -297,6 +311,7 @@ function runBlankMenuCommand(command: string): void {
       v-if="mobileViewport"
       :persistent="false"
       placement="bottom-start"
+      popper-class="brand-mode-menu"
       @command="runBrandCommand"
     >
       <button
@@ -305,10 +320,22 @@ function runBlankMenuCommand(command: string): void {
         :aria-label="$t('navigation.brandMenu')"
       >
         <img :src="logoIcon" alt="" />
+        <span v-if="currentMode">{{ currentMode.label }}</span>
+        <MarIcon name="chevron-down" aria-hidden="true" />
       </button>
       <template #dropdown>
         <MarDropdownMenu>
           <MarDropdownItem
+            v-for="item in modeItems"
+            class="brand-mode-item"
+            :key="item.id"
+            :command="item.id"
+            :icon="item.id === 'nodes' ? 'workspace' : 'conversation'"
+            :checked="item.id === view"
+            >{{ item.label }}</MarDropdownItem
+          >
+          <MarDropdownItem
+            divided
             command="reload"
             icon="tag"
             :aria-label="$t('navigation.reloadVersion', { version: mobileVersionLabel })"
@@ -351,8 +378,8 @@ function runBlankMenuCommand(command: string): void {
         @cancel-upload="emit('cancelUpload', $event)"
         @remove-upload="emit('removeUpload', $event)"
       />
-      <span class="activity-rail-divider" aria-hidden="true" />
-      <template v-for="item in navigationItems" :key="item.id">
+      <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
+      <template v-for="item in railItems" :key="item.id">
         <div
           v-if="$slots.notes && item.id === 'management'"
           v-show="!mobileViewport"
@@ -373,11 +400,9 @@ function runBlankMenuCommand(command: string): void {
           :aria-expanded="
             mobileViewport
               ? sidebarView === item.id &&
-                (item.id === 'conversations'
-                  ? mobileHistoryOpen === true
-                  : item.id === 'automations'
-                    ? mobileUtilityPanel === 'automations'
-                    : mobileSidebarOpen && mobileUtilityPanel === undefined)
+                (item.id === 'automations'
+                  ? mobileUtilityPanel === 'automations'
+                  : mobileSidebarOpen && mobileUtilityPanel === undefined)
               : undefined
           "
           :aria-controls="mobileViewport && item.id === 'automations' ? sidebarId : undefined"
@@ -397,7 +422,7 @@ function runBlankMenuCommand(command: string): void {
           </span>
         </button>
         <span
-          v-if="item.id === 'automations' || (mobileViewport && item.id === 'conversations')"
+          v-if="mobileViewport && item.id === 'automations'"
           class="activity-rail-divider"
           aria-hidden="true"
         />
@@ -887,15 +912,69 @@ function runBlankMenuCommand(command: string): void {
   .workbench-brand,
   .activity-rail {
     --mobile-nav-button-size: 36px;
+    --mobile-brand-width: 96px;
+  }
+
+  .workbench-brand {
+    --brand-mode-font-size: 1rem;
+  }
+
+  :global(.mar-ui-dropdown__popup.brand-mode-menu) {
+    --mar-ui-font-size-control: var(--brand-mode-font-size);
+    padding: 6px;
+    border-radius: 12px;
+  }
+
+  .brand-mode-item {
+    min-width: 172px;
+    border-radius: var(--mar-radius-selection);
+  }
+
+  .brand-mode-item:enabled[aria-checked='true'] {
+    color: var(--mar-control-focus);
+    background: color-mix(in srgb, var(--mar-palette-blue-activity) 21%, transparent);
+  }
+
+  .brand-mode-item :deep([data-mar-icon='check']) {
+    order: 1;
+    margin-inline-start: auto;
   }
 
   .brand-menu-trigger {
-    display: grid;
-    width: var(--mobile-nav-button-size);
+    display: flex;
+    width: var(--mobile-brand-width);
     height: var(--mobile-nav-button-size);
-    place-items: center;
-    border-radius: var(--mar-radius-selection);
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background-color: light-dark(
+      var(--mar-fill-selection),
+      color-mix(in srgb, var(--mar-bg-chrome) 48%, var(--mar-fill-selection))
+    );
     padding: 0;
+    color: var(--mar-text-primary);
+    font: inherit;
+    font-size: var(--brand-mode-font-size);
+    line-height: 1.2;
+    font-weight: 500;
+  }
+
+  .brand-menu-trigger img {
+    width: 32px;
+    height: 32px;
+    margin-inline-end: 1px;
+  }
+
+  .brand-menu-trigger[aria-expanded='true'] .mar-icon {
+    transform: rotate(180deg);
+  }
+
+  .brand-menu-trigger .mar-icon {
+    color: var(--mar-text-secondary);
+    font-size: 14px;
+    stroke-width: 2.25;
   }
 
   .workbench-brand {
@@ -907,7 +986,7 @@ function runBlankMenuCommand(command: string): void {
     border-bottom: 1px solid var(--mar-border-default);
     border-right: 0;
     box-sizing: border-box;
-    padding: var(--mar-shell-top, 0px) 12px 0;
+    padding: var(--mar-shell-top, 0px) 8px 0;
   }
 }
 
@@ -918,7 +997,7 @@ function runBlankMenuCommand(command: string): void {
     top: var(--mar-shell-top, 0px);
     right: 8px;
     bottom: auto;
-    left: calc(12px + var(--mobile-nav-button-size) + 8px);
+    left: calc(8px + var(--mobile-brand-width) + 8px);
     width: auto;
     height: var(--mar-mobile-header-height);
     flex-direction: row;

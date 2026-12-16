@@ -960,7 +960,8 @@ for (const width of [1280, 390]) {
       await page.keyboard.press('Escape');
       await expect(panel).toHaveCount(0);
       if (width < 768) {
-        await page.locator('.nav-menu-button:has([data-mar-icon="workspace"])').tap();
+        await page.getByTestId('workbench-brand').getByRole('button').tap();
+        await page.getByRole('menuitemradio', { name: 'Work', exact: true }).tap();
         const workspaceMenu = page.locator('.workspace-tree.mobile-open');
         await expect(workspaceMenu).toBeVisible();
         await announcePreview();

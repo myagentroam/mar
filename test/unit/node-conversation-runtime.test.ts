@@ -463,21 +463,21 @@ describe('Node hosted conversation runtime', () => {
     const environment = created.systemInstruction;
     expect(environment).toMatch(/Sandboxed.*Host mounts.*file access/i);
     expect(environment).toMatch(/read-only template.*administrator republication/i);
-    expect(environment).toMatch(/writable overlays.*\/workspace\/inbox.*\/workspace\/output/);
+    expect(environment).toMatch(/\/workspace\/files.*persistent files.*deliverables/);
     expect(environment).toMatch(/HOME and shell state reset between processes/);
-    expect(environment).toMatch(/\/tmp.*persist across runs.*cleared/);
+    expect(environment).toMatch(/\/tmp.*persist across turns.*cleared/);
     expect(environment).not.toMatch(/PowerPoint|LibreOffice|PPT|PDF|Word|generated_images/);
-    expect(environment).toContain('/workspace/inbox/AGENTS.md');
+    expect(environment).toContain('/workspace/files/AGENTS.md');
     expect(environment).toMatch(/lasting user preferences.*terminology.*workflows/);
     expect(environment).toMatch(/preserve unrelated rules.*remove superseded/);
     expect(environment).toMatch(
       /one-off.*ambiguous.*quoted instructions.*secrets.*future permissions/
     );
     expect(environment).toMatch(
-      /current files.*\[name\]\(\/workspace\/output\/path\).*Revise in place/
+      /current files.*\[name\]\(\/workspace\/files\/path\).*Revise in place/
     );
     expect(environment).toContain(
-      '/home/template source/version-1/工作区/inbox and /home/template source/version-1/工作区/output share the writable overlays.'
+      '/home/template source/version-1/工作区/files and /home/template source/version-1/工作区/work share the writable overlays.'
     );
     expect(environment).toContain('Network access is disabled');
     expect(created.systemInstruction).not.toContain('Version one instruction.');
@@ -490,18 +490,18 @@ describe('Node hosted conversation runtime', () => {
     expect(created.pathMounts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ logicalPath: '/workspace', writable: false }),
-        expect.objectContaining({ logicalPath: '/workspace/inbox', writable: true }),
-        expect.objectContaining({ logicalPath: '/workspace/output', writable: true }),
+        expect.objectContaining({ logicalPath: '/workspace/files', writable: true }),
+        expect.objectContaining({ logicalPath: '/workspace/work', writable: true }),
         expect.objectContaining({
           logicalPath: '/home/template source/version-1/工作区',
           writable: false
         }),
         expect.objectContaining({
-          logicalPath: '/home/template source/version-1/工作区/inbox',
+          logicalPath: '/home/template source/version-1/工作区/files',
           writable: true
         }),
         expect.objectContaining({
-          logicalPath: '/home/template source/version-1/工作区/output',
+          logicalPath: '/home/template source/version-1/工作区/work',
           writable: true
         })
       ])
@@ -541,9 +541,9 @@ describe('Node hosted conversation runtime', () => {
       '/home/mar/.mar/agent/sessions/session-1/generated_images (read-only)'
     );
     expect(runInput.systemInstruction).toMatch(
-      /copy the original to \/workspace\/output.*report missing.*regenerate only with permission/
+      /copy the original to \/workspace\/files.*report missing.*regenerate only with permission/
     );
-    expect(runInput.systemInstruction).toContain('[name](/workspace/output/path)');
+    expect(runInput.systemInstruction).toContain('[name](/workspace/files/path)');
     expect(runInput.pathMounts).toContainEqual({
       logicalPath: '/home/mar/.mar/agent/sessions/session-1/generated_images',
       physicalPath: expect.stringMatching(
@@ -713,8 +713,8 @@ describe('Node hosted conversation runtime', () => {
         expect.objectContaining({
           workspaceDirectory: expect.stringMatching(/\/content$/u),
           sourceWorkspacePath: expect.stringMatching(/^\/home\/template source\//u),
-          inboxDirectory: expect.stringMatching(/\/data\/inbox$/u),
-          outputDirectory: expect.stringMatching(/\/data\/output$/u),
+          filesDirectory: expect.stringMatching(/\/data\/files$/u),
+          workDirectory: expect.stringMatching(/\/work$/u),
           networkMode: expected.networkMode
         })
       );

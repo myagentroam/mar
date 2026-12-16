@@ -57,6 +57,64 @@ function createRecentRunService(
 }
 
 describe('Server recent-run in-memory index', () => {
+  it('resolves hosted titles and grants independently of Work, even for colliding IDs', async () => {
+    const db = database();
+    const push = vi.fn();
+    let title: string | undefined = 'Current title';
+    const resolve = vi.fn(async () => title);
+    const service = new RecentRunService(
+      db as never,
+      db.userCanRequestNode,
+      push,
+      () => 1000,
+      resolve
+    );
+    const { workspaceId, sessionId, sessionTitle, ...base } = projection({}).run;
+    const hosted = {
+      ...base,
+      targetType: 'CONVERSATION',
+      runner: 'mar-agent',
+      conversationId: sessionId
+    };
+    try {
+      await service.consume('node-1', { kind: 'UPDATE', run: hosted });
+      expect(db.userCanRequestNode).not.toHaveBeenCalled();
+      expect(resolve).toHaveBeenCalledWith(7, 'node-1', sessionId);
+      await service.consume('node-1', projection({ workspaceId }));
+      title = 'Renamed';
+      expect(await service.list(7)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ sessionTitle }),
+          expect.objectContaining({ sessionTitle: title, conversationId: sessionId })
+        ])
+      );
+      expect(await service.list(8)).toEqual([]);
+      await service.directoryChanged(7, 'node-1', sessionId, title);
+      expect(push).toHaveBeenLastCalledWith(7, {
+        type: 'recent-run.updated',
+        run: expect.objectContaining({ sessionTitle: title })
+      });
+      await service.directoryChanged(7, 'node-1', sessionId, null);
+      expect(await service.list(7)).toHaveLength(1);
+      await service.consume('node-1', { kind: 'UPDATE', run: hosted });
+      title = undefined;
+      expect(await service.list(7)).toHaveLength(1);
+      push.mockClear();
+      await service.consume('node-1', {
+        kind: 'UPDATE',
+        run: { ...hosted, status: 'SUCCEEDED', completedAt: 200, version: 2 }
+      });
+      expect(push).toHaveBeenCalledExactlyOnceWith(7, {
+        type: 'recent-run.removed',
+        nodeId: 'node-1',
+        runId: hosted.runId
+      });
+      title = 'Restored';
+      expect(await service.list(7)).toHaveLength(1);
+    } finally {
+      service.dispose();
+    }
+  });
   it.each(['UPDATE', 'SNAPSHOT'] as const)(
     'preserves an explicit user stop reason through %s without changing the Run status',
     async (kind) => {
@@ -96,6 +154,53 @@ describe('Server recent-run in-memory index', () => {
     await expect(service.consume('node-other', projection({}))).resolves.toBe(true);
     expect(db.userCanRequestNode).not.toHaveBeenCalled();
     service.dispose();
+  });
+
+  it('drops deleted, expired and replaced rows when a mixed list is awaiting authorization', async () => {
+    const db = database();
+    let now = 12 * 60 * 60_000 + 119;
+    const service = new RecentRunService(
+      db as never,
+      db.userCanRequestNode,
+      vi.fn(),
+      () => now,
+      async () => 'Chat'
+    );
+    try {
+      const { workspaceId, sessionId, sessionTitle, ...base } = projection({
+        runId: 'chat',
+        sortAt: 130
+      }).run;
+      await service.consume('node-1', {
+        kind: 'SNAPSHOT',
+        runs: [
+          { ...base, targetType: 'CONVERSATION', conversationId: 'c', runner: 'mar-agent' },
+          projection({ sessionId: 'stable', runId: 'stable', sortAt: 120 }).run,
+          projection({ sessionId: 'expired', runId: 'expired', status: 'SUCCEEDED' }).run,
+          projection({ nodeId: 'node-1', sortAt: 100 }).run
+        ]
+      });
+      db.userCanRequestNode.mockClear();
+      db.userCanRequestNode
+        .mockImplementationOnce(async () => true)
+        .mockImplementationOnce(async () => true)
+        .mockImplementationOnce(async () => {
+          now++;
+          await service.directoryChanged(7, 'node-1', 'c', null);
+          await service.consume(
+            'node-1',
+            projection({ sessionId, workspaceId, runId: 'replacement', sortAt: 140 })
+          );
+          return true;
+        });
+      expect(await service.list(7)).toEqual([
+        expect.objectContaining({ runId: 'stable', sessionTitle })
+      ]);
+      expect(db.userCanRequestNode).toHaveBeenCalledTimes(4);
+      expect((await service.list(7)).map((run) => run.runId)).toEqual(['replacement', 'stable']);
+    } finally {
+      service.dispose();
+    }
   });
 
   it('rejects unauthorized users without adding entries to the list', async () => {
@@ -218,6 +323,46 @@ describe('Server recent-run in-memory index', () => {
     }
   });
 
+  it('never republishes expired terminal records from a delayed update or reconnect', async () => {
+    const ttl = 12 * 60 * 60_000;
+    let now = ttl + 120;
+    const push = vi.fn();
+    const service = createRecentRunService(database(), push, () => now);
+    try {
+      const expired = projection({ status: 'SUCCEEDED', sortAt: 110 });
+      await service.consume('node-1', { kind: 'SNAPSHOT', runs: [expired.run] });
+      await service.consume('node-1', expired);
+      expect(push).not.toHaveBeenCalled();
+      expect(await service.list(7)).toEqual([]);
+      await service.consume('node-1', projection({ status: 'SUCCEEDED', sortAt: 111 }));
+      expect(await service.list(7)).toHaveLength(1);
+      now++;
+      expect(await service.list(7)).toEqual([]);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('retains a newly finished long task ahead of earlier completions', async () => {
+    const service = createRecentRunService(database(), vi.fn(), () => 1000);
+    try {
+      const runs = Array.from(
+        { length: 100 },
+        (_, i) =>
+          projection({ sessionId: 's' + i, runId: 'r' + i, status: 'SUCCEEDED', sortAt: 200 + i })
+            .run
+      );
+      await service.consume('node-1', { kind: 'SNAPSHOT', runs });
+      const long = projection({ sortAt: 50, status: 'SUCCEEDED' });
+      await service.consume('node-1', { kind: 'UPDATE', run: { ...long.run, completedAt: 999 } });
+      const ids = (await service.list(7)).map((run) => run.runId);
+      expect(ids).toContain(long.run.runId);
+      expect(ids).not.toContain('r0');
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('does not publish an out-of-retention terminal update but removes its formerly active run', async () => {
     const push = vi.fn();
     const service = createRecentRunService(database(), push, () => 1_000);
@@ -255,6 +400,34 @@ describe('Server recent-run in-memory index', () => {
       expect((await service.list(7)).map(({ runId }) => runId)).toEqual(
         runs.map(({ runId }) => runId).sort((left, right) => right.localeCompare(left))
       );
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('emits only removal if the task expires while reclassification is authorized', async () => {
+    let now = 1000;
+    const db = database();
+    const push = vi.fn();
+    const service = createRecentRunService(db, push, () => now);
+    try {
+      await service.consume('node-1', projection({ status: 'SUCCEEDED', sessionGroup: 'CHILD' }));
+      push.mockClear();
+      db.userCanRequestNode.mockImplementationOnce(async () => {
+        now += 12 * 60 * 60_000;
+        return true;
+      });
+      await service.reclassify({
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        sessionId: 'session-1',
+        sessionGroup: 'MAIN'
+      });
+      expect(push).toHaveBeenCalledExactlyOnceWith(7, {
+        type: 'recent-run.removed',
+        nodeId: 'node-1',
+        runId: 'run-1'
+      });
     } finally {
       service.dispose();
     }

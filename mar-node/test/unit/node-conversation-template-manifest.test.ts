@@ -68,7 +68,7 @@ describe('template version manifest format', () => {
     ['root source', { sourceWorkspacePath: '/' }],
     ['directories type', { directories: null }],
     ['duplicate directories', { directories: ['lib', 'lib'] }],
-    ['reserved directory', { directories: ['inbox'] }],
+    ['reserved directory', { directories: ['files'] }],
     ['traversal directory', { directories: ['../lib'] }],
     ['empty path segment', { directories: ['lib//data'] }],
     ['backslash path', { directories: ['lib\\data'] }],

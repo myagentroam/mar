@@ -164,6 +164,46 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it('publishes exactly one hosted completion notification even when directory bookkeeping fails', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      await f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'notify',
+        prompt: 'Finish',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      vi.spyOn(f.store, 'advanceLastActivity').mockRejectedValueOnce(
+        new Error('directory unavailable')
+      );
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() =>
+        expect(
+          f.events
+            .map((e) => e.payload)
+            .filter((p) => (p as { kind: string }).kind === 'notification')
+        ).toEqual([
+          {
+            kind: 'notification',
+            event: expect.objectContaining({
+              payload: expect.objectContaining({
+                targetType: 'CONVERSATION',
+                conversationId,
+                outcome: 'SUCCEEDED'
+              })
+            })
+          }
+        ])
+      );
+    } finally {
+      await f.service.dispose();
+    }
+  });
+
   it('clears the Run for a Watch that joins during settlement bookkeeping', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -504,6 +544,47 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it.each(['interrupt', 'shutdown'] as const)(
+    'distinguishes user stops from %s on the settled recent task',
+    async (reason) => {
+      const f = await watchFixture();
+      try {
+        const conversationId = await createConversation(f);
+        const cancelled = Promise.withResolvers<void>();
+        f.runtime.startRun.mockImplementationOnce(async () => ({
+          run: { id: 'run', status: 'RUNNING', startedAt: 2000, completedAt: null },
+          completion: cancelled.promise.then(() => ({
+            status: 'INTERRUPTED' as const,
+            completedAt: 2300
+          })),
+          cancel: () => {
+            cancelled.resolve();
+            return true;
+          }
+        }));
+        await f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId: 'test',
+          prompt: 'Hello',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model]
+        });
+        if (reason === 'interrupt')
+          await f.service.operations()['conversation.runtime.interrupt']!({
+            conversationId,
+            __requestUserId: 7
+          });
+        await f.service.dispose();
+        expect(f.recentRuns.projectConversation).toHaveBeenLastCalledWith(
+          expect.objectContaining({ status: 'INTERRUPTED', userStop: reason === 'interrupt' })
+        );
+      } finally {
+        await f.service.dispose();
+      }
+    }
+  );
+
   it.each(['interrupt', 'shutdown', 'late handoff', 'delete'] as const)(
     'cancels a Hosted Run during startup on %s',
     async (mode) => {
@@ -599,15 +680,13 @@ describe('Node hosted conversation watch', () => {
     const resume = Promise.withResolvers<void>();
     try {
       const conversationId = await createConversation(f);
-      const prepare = f.store.prepareConversationTemporaryDirectory.bind(f.store);
-      vi.spyOn(f.store, 'prepareConversationTemporaryDirectory').mockImplementationOnce(
-        async (...args) => {
-          const directory = await prepare(...args);
-          preparing.resolve();
-          await resume.promise;
-          return directory;
-        }
-      );
+      const prepare = f.store.prepareScratch.bind(f.store);
+      vi.spyOn(f.store, 'prepareScratch').mockImplementationOnce(async (...args) => {
+        const directory = await prepare(...args);
+        preparing.resolve();
+        await resume.promise;
+        return directory;
+      });
       const sent = Promise.resolve(
         f.service.operations()['conversation.runtime.message']!({
           conversationId,
@@ -699,11 +778,11 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
-  it('keeps account and inbox preferences out of prompts, history and Host instructions', async () => {
+  it('keeps account and conversation preferences out of prompts, history and Host instructions', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.uploadsDirectory, 'AGENTS.md'), 'Prefer short examples');
+    await writeFile(join(paths.filesDirectory, 'AGENTS.md'), 'Prefer short examples');
     const body = {
       conversationId,
       clientMessageId: 'prefs',
@@ -754,9 +833,12 @@ describe('Node hosted conversation watch', () => {
       'only when rules change',
       'Never log messages',
       'current files',
+      '/workspace/work',
+      '/tmp/attachments',
+      '/workspace/files/AGENTS.md',
       'Revise in place unless variants are requested',
-      '/workspace/output/bak',
-      '/workspace/output/assets',
+      '/workspace/files/bak',
+      '/workspace/files/assets',
       'without moving referenced files',
       'Preserve uploads and unrelated files'
     ];
@@ -1114,7 +1196,7 @@ describe('Node hosted conversation watch', () => {
     expect(runtimeConversation).not.toHaveProperty('pinnedAt');
 
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
     const completedTurn = rollbackTurn('turn-1', 'Stream this run.', null);
     const historyStarted = Promise.withResolvers<void>();
     const historyMayFinish = Promise.withResolvers<void>();
@@ -1140,9 +1222,9 @@ describe('Node hosted conversation watch', () => {
                 kind: 'files',
                 files: [
                   expect.objectContaining({
-                    category: 'OUTPUT',
+                    category: 'FILE',
                     relativePath: 'result.txt',
-                    source: 'AGENT'
+                    displayName: 'result.txt'
                   })
                 ]
               })
@@ -1459,6 +1541,9 @@ describe('Node hosted conversation watch', () => {
     });
 
     await expect(replacement).resolves.toMatchObject({ run: { id: 'run-replacement' } });
+    expect(fixture.recentRuns.projectConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: 'run-replaced', status: 'INTERRUPTED', userStop: false })
+    );
     expect(fixture.runtime.startRun).toHaveBeenCalledTimes(2);
     expect(fixture.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
       prompt: 'Initial Run.',
@@ -1765,7 +1850,7 @@ describe('Node hosted conversation watch', () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'remove.txt'), 'remove');
+    await writeFile(join(paths.filesDirectory, 'remove.txt'), 'remove');
     const [file] = await fixture.store.reconcileFiles(7, conversationId);
     await fixture.service.operations()['conversation.runtime.watch']!({
       conversationId,
@@ -1809,6 +1894,42 @@ describe('Node hosted conversation watch', () => {
         ])
       )
     );
+  });
+
+  it('enforces smaller template limits before starting a Run and restores them on startup failure', async () => {
+    const apply = vi.fn(async (_user: string, _key: string, _bytes: number) => {});
+    const f = await watchFixture(undefined, { check: async () => {}, apply });
+    try {
+      const conversationId = await createConversation(f);
+      expect(apply.mock.calls.map((c) => c[2])).toEqual([1_000_000]);
+      await seedUpgradeVersion(f.database, f.store, {
+        quotas: { maxStorageBytes: 500_000, maxUploadBytes: 100_000 }
+      });
+      const send = (clientMessageId: string) =>
+        f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId,
+          prompt: 'quota',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model]
+        });
+      apply.mockRejectedValueOnce(new Error('CONVERSATION_QUOTA_EXCEEDED'));
+      await expect(send('rejected')).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
+      expect(f.runtime.startRun).not.toHaveBeenCalled();
+      f.runtime.startRun.mockRejectedValueOnce(new Error('START_FAILED'));
+      await expect(send('failed')).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
+      expect(apply.mock.calls.slice(-2).map((c) => c[2])).toEqual([500_000, 1_000_000]);
+      await send('accepted');
+      expect(f.store.requireConversation(7, conversationId).quota.maxBytes).toBe(500_000);
+      expect(apply.mock.calls.map((c) => c[2])).toEqual([
+        1_000_000, 500_000, 500_000, 1_000_000, 500_000
+      ]);
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    } finally {
+      await f.service.dispose();
+      f.database.close();
+    }
   });
 
   it('publishes self-contained configuration and template upgrade events', async () => {
@@ -1903,7 +2024,7 @@ describe('Node hosted conversation watch', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     const outside = join(fixture.store.rootDirectory, '..', 'outside-file.txt');
     await writeFile(outside, 'outside');
-    await symlink(outside, join(paths.outputDirectory, 'invalid.txt'));
+    await symlink(outside, join(paths.filesDirectory, 'invalid.txt'));
     fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2_300 });
 
     await vi.waitFor(() =>
@@ -2106,12 +2227,16 @@ const draft: ConversationTemplateDraft = {
   updatedAt: 1_000
 };
 
-async function watchFixture(now?: () => number) {
+async function watchFixture(
+  now?: () => number,
+  projectQuota?: import('../../src/hosting/conversation-quota.js').ConversationQuota
+) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-node-hosted-watch-'));
   directories.push(directory);
   const dataDirectory = join(directory, 'data');
   const database = new NodeDatabase(join(directory, 'node.sqlite'), 'node-1');
   const store = new ConversationStore({
+    ...(projectQuota ? { projectQuota } : {}),
     dataDirectory,
     rootDirectory: join(dataDirectory, 'hosted'),
     nodeId: 'node-1',
@@ -2164,7 +2289,9 @@ async function watchFixture(now?: () => number) {
     emitRealtime: ordinaryDelivery
   });
   let id = 0;
+  const recentRuns = { projectConversation: vi.fn(), forgetConversation: vi.fn() };
   const service = new ConversationNodeService({
+    recentRuns,
     database,
     store,
     runtime,
@@ -2186,6 +2313,7 @@ async function watchFixture(now?: () => number) {
     frames,
     events,
     slots,
+    recentRuns,
     service,
     completeRun,
     workbench,
@@ -2280,7 +2408,7 @@ async function seedUpgradeVersion(
   const storageKey = 'template_version_2';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
-    ['content', 'content/inbox', 'content/output'].map((relativePath) =>
+    ['content', 'content/files', 'content/work'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );
@@ -2343,7 +2471,7 @@ async function seedVersion(database: NodeDatabase, store: ConversationStore) {
   const storageKey = 'template_version_1';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
-    ['content', 'content/inbox', 'content/output'].map((relativePath) =>
+    ['content', 'content/files', 'content/work'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );

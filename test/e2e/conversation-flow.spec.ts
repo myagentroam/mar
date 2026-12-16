@@ -488,7 +488,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       },
       201
     );
-    const prefsPath = join(adminDiskSession.homeDirectory, '..', 'data', 'inbox', 'AGENTS.md');
+    const prefsPath = join(adminDiskSession.homeDirectory, '..', 'data', 'files', 'AGENTS.md');
     await writeFile(prefsPath, 'PRIVATE_INBOX_ONE');
     for (const [scope, content] of [
       ['COMMON', 'WORK_ONLY_HINT'],
@@ -582,6 +582,33 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         conversationWatchPayload(frame, adminConversation.id)?.kind === 'run' &&
         record(conversationWatchPayload(frame, adminConversation.id)?.run)?.status === 'SUCCEEDED'
     );
+    const adminContext = admin.context;
+    const activitySnapshot = () =>
+      readJson<{
+        notifications: import('../../packages/protocol/src/index.js').ServerNotification[];
+        recentRuns: import('../../packages/protocol/src/index.js').RecentRun[];
+      }>(adminContext, '/api/notifications');
+    await expect
+      .poll(async () =>
+        (await activitySnapshot()).notifications.filter(
+          ({ target }) =>
+            target.targetType === 'CONVERSATION' && target.conversationId === adminConversation.id
+        )
+      )
+      .toHaveLength(1);
+    await expect
+      .poll(async () =>
+        (await activitySnapshot()).recentRuns.filter(
+          (run) => run.conversationId === adminConversation.id
+        )
+      )
+      .toEqual([
+        expect.objectContaining({
+          targetType: 'CONVERSATION',
+          status: 'SUCCEEDED',
+          userMessage: '第一轮'
+        })
+      ]);
     expect(firstSnapshot.conversation.activeVersionId).toBe(versionOne);
     const firstRequest = JSON.stringify(
       modelRequests.find((request) => JSON.stringify(request).includes('Use template version one.'))
@@ -706,7 +733,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       }
     });
     await expect(
-      readFile(join(adminDiskSession.homeDirectory, '..', 'data', 'output', 'copied-previous.png'))
+      readFile(join(adminDiskSession.homeDirectory, '..', 'data', 'files', 'copied-previous.png'))
     ).resolves.toEqual(previousImageBytes);
     const projectedImage = await waitForConversationFile(
       admin.context,
@@ -715,9 +742,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       'copied-previous.png'
     );
     expect(projectedImage).toMatchObject({
-      category: 'OUTPUT',
+      category: 'FILE',
       relativePath: 'copied-previous.png',
-      source: 'AGENT',
       size: previousImageBytes.length
     });
     const projectedImageResponse = await admin.context.get(
@@ -821,7 +847,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(upgradedSnapshot.conversation.status).toBe('ACTIVE');
     const upgradedRequests = JSON.stringify(modelRequests.slice(requestsAfterImageCopy));
-    expect(upgradedRequests).toMatch(/mar.node.conversation.inbox.{0,180}\(none\)/);
+    expect(upgradedRequests).toMatch(/mar.node.conversation.preferences.{0,180}\(none\)/);
     expect(upgradedRequests).toContain('cr-speech-tools-tts');
     expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
@@ -942,7 +968,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       diskSessions.get(memberConversation.id)!.homeDirectory,
       '..',
       'data',
-      'inbox',
+      'files',
       'AGENTS.md'
     );
     const memberRules = 'Use concrete examples.\n'.repeat(1500) + 'MEMBER_FINAL_RULE';
@@ -1340,10 +1366,12 @@ function clearConversationIndex(databasePath: string): void {
     timeout: 5_000
   });
   try {
-    // Simulate loss of the complete derived index without leaving orphaned child rows.
+    expect(
+      database.prepare("SELECT name FROM sqlite_master WHERE name='conversation_files'").get()
+    ).toBeUndefined();
+    // Remove conversation metadata only. Files must remain recoverable from the directories.
     database.exec(`
       BEGIN IMMEDIATE;
-      DELETE FROM conversation_files;
       DELETE FROM hosted_conversation_messages;
       DELETE FROM hosted_conversations;
       COMMIT;
@@ -1783,7 +1811,7 @@ async function waitForConversationFile(
         if (!response.ok()) return false;
         const body = (await response.json()) as ConversationFiles;
         selected = body.files.find(
-          (file) => file.category === 'OUTPUT' && file.relativePath === relativePath
+          (file) => file.category === 'FILE' && file.relativePath === relativePath
         );
         return selected !== undefined;
       },
@@ -1903,6 +1931,37 @@ async function expectTemplateMemberUploads(
     for await (const chunk of download) downloaded.push(chunk);
     await download.endWrite();
     expect(Buffer.concat(downloaded)).toEqual(Buffer.from(bytes.subarray(3, -2)));
+
+    // Use the same name and request id as the durable upload. Only the purpose differs.
+    const temporary = await expectJson<{ upload: { uploadId: string } }>(
+      await post(`${base}/uploads`, {
+        purpose: 'MESSAGE_ATTACHMENT',
+        name: file.name,
+        mimeType: file.type,
+        size: file.size,
+        clientRequestId: 'hosted-relay-body'
+      }),
+      200
+    );
+    const attachmentTarget = `${base}/uploads/${temporary.upload.uploadId}`;
+    const temporaryGrant = await expectJson<{ ticket: string }>(
+      await post(`${attachmentTarget}/stream-ticket`, {}),
+      200
+    );
+    const attachmentStream = await relay.openStream(
+      { kind: 'conversation-file-upload', grant: temporaryGrant.ticket },
+      signal
+    );
+    if (!attachmentStream) throw new Error('Expected attachment stream');
+    await sendFileUploadBody(attachmentStream, file, signal);
+    const receipt = await expectJson<{ upload: { file: ConversationFileProjection } }>(
+      await post(`${attachmentTarget}/complete`, {}),
+      200
+    );
+    expect(receipt.upload.file.category).toBe('ATTACHMENT');
+    const listed = await readJson<ConversationFiles>(member.context, `${base}/files`);
+    expect(listed.files.map((item) => item.id)).toContain(upload.file.id);
+    expect(listed.files.map((item) => item.id)).not.toContain(receipt.upload.file.id);
 
     const pendingUpload = await post(`${base}/uploads`, {
       name: 'revoked.bin',

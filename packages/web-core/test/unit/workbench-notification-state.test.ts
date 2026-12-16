@@ -75,7 +75,9 @@ function conversationNotification(
   };
 }
 
-function workspaceRun(status: RecentRun['status'] = 'RUNNING'): RecentRun {
+function workspaceRun(
+  status: RecentRun['status'] = 'RUNNING'
+): Exclude<RecentRun, { targetType: 'CONVERSATION' }> {
   return {
     nodeId: 'node-1',
     workspaceId: 'workspace-1',
@@ -862,6 +864,29 @@ describe('Web Workbench notification state', () => {
       }
     }
   );
+
+  it('opens a visible session during a pending refresh but ignores removed rows', async () => {
+    const open = vi.fn().mockResolvedValue(undefined);
+    const f = recoveryFixture([notification('visible')], open);
+    const gate = Promise.withResolvers<void>();
+    try {
+      await f.state.load();
+      const row = f.state.notifications.value[0]!;
+      f.server.loadGate = () => gate.promise;
+      const refresh = f.state.load();
+      const opening = f.state.openNotification(row);
+      expect(open).toHaveBeenCalledWith(row);
+      expect(f.reads()).toHaveLength(0);
+      f.server.entries = [];
+      gate.resolve();
+      await Promise.all([refresh, opening]);
+      await f.state.openNotification(row);
+      expect(open).toHaveBeenCalledOnce();
+    } finally {
+      gate.resolve();
+      f.state.dispose();
+    }
+  });
 
   it('allows only the latest activation while overlapping notification navigations defer recovery', async () => {
     const finish: (() => void)[] = [];

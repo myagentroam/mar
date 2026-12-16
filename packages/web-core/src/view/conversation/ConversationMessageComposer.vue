@@ -463,7 +463,8 @@ async function uploadAttachment(attachment: ConversationAttachment): Promise<voi
       attachment.file,
       attachment.clientRequestId,
       (upload) => updateUploadProgress(attachment.id, upload),
-      attachment.controller.signal
+      attachment.controller.signal,
+      'MESSAGE_ATTACHMENT'
     );
     updateAttachment(attachment.id, {
       receivedBytes: result.receivedBytes,

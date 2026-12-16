@@ -11,9 +11,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ConversationTemplateDraft,
-  NodeCapabilities
+  NodeCapabilities,
+  NodeEnvelope
 } from '../../../packages/protocol/src/index.js';
 import { createEnvelope } from '../../../packages/protocol/src/index.js';
+import { ConversationStore } from '../../src/hosting/conversation-store.js';
 import { NodeConnector } from '../../src/connector.js';
 import {
   conversationStorePath,
@@ -34,7 +36,96 @@ afterEach(async () => {
 });
 
 describe('Node conversation hosting connector integration', () => {
-  it('initializes the private store, projects capability and routes template operations', async () => {
+  it('drains directory changes on registration and replays unacknowledged memory after reconnect', async () => {
+    const directory = await temporaryDirectory();
+    const database = new NodeDatabase(':memory:', 'node-1');
+    const owner = { conversationId: 'chat', userId: 1, templateId: 'template', version: 1 };
+    const activity = { ...owner, kind: 'activity', lastActivityAt: 1000 };
+    const memory = {
+      ...owner,
+      kind: 'memory',
+      memory: {
+        progressId: crypto.randomUUID(),
+        recallId: crypto.randomUUID(),
+        clientMessageId: 'input'
+      }
+    };
+    const enqueue = database.raw.prepare(
+      'INSERT INTO conversation_directory_changes(conversation_id,version,channel,change_json) VALUES (?,?,?,?)'
+    );
+    enqueue.run(owner.conversationId, 1, 'directory', JSON.stringify(activity));
+    enqueue.run(owner.conversationId, 1, 'memory', JSON.stringify(memory));
+    const connector = new NodeConnector({
+      reconnect: false,
+      database,
+      capabilities: baseCapabilities(),
+      conversationHostingProbe: async () => ({ available: true, version: '0.11.1' }),
+      configPath: join(directory, 'node.json'),
+      config: {
+        serverUrl: 'http://server.test',
+        registrationToken: 'fixture',
+        allowedRoots: [],
+        dataDirectory: join(directory, 'data'),
+        conversationHosting: { enabled: true, storeDirectory: 'conversations' }
+      }
+    });
+    const sent: NodeEnvelope[] = [];
+    const connect = (type: 'registered' | 'authenticated') => {
+      const socket = connectTestSocket(
+        connector,
+        {
+          readyState: 1,
+          send(raw) {
+            const message = JSON.parse(raw) as NodeEnvelope;
+            if (message.type.startsWith('conversation.')) sent.push(message);
+          }
+        },
+        'manual'
+      );
+      socket.emit('open');
+      const payload =
+        type === 'registered' ? { nodeId: 'node-1', credential: 'fixture' } : { nodeId: 'node-1' };
+      socket.emit('message', JSON.stringify(createEnvelope(type, payload)));
+      return socket;
+    };
+    const ack = (replyTo: string) =>
+      JSON.stringify(
+        createEnvelope(
+          'conversation.ack',
+          { conversationId: owner.conversationId, version: 1 },
+          { replyTo }
+        )
+      );
+    try {
+      const first = connect('registered');
+      await vi.waitFor(() =>
+        expect(sent).toMatchObject([{ type: 'conversation.change', payload: activity }])
+      );
+      first.emit('message', ack(sent[0]!.id));
+      await vi.waitFor(() =>
+        expect(sent[1]).toMatchObject({ type: 'conversation.memory.ready', payload: memory })
+      );
+      first.emit('close', 1000, Buffer.alloc(0));
+      const second = connect('authenticated');
+      await vi.waitFor(() =>
+        expect(sent[2]).toMatchObject({ type: 'conversation.memory.ready', payload: memory })
+      );
+      expect(sent[2]!.id).not.toBe(sent[1]!.id);
+      const pending = database.raw.prepare('SELECT channel FROM conversation_directory_changes');
+      second.emit('message', ack(sent[1]!.id));
+      expect(pending.all()).toEqual([{ channel: 'memory' }]);
+      second.emit('message', ack(sent[2]!.id));
+      expect(pending.all()).toEqual([]);
+    } finally {
+      await connector.stop();
+    }
+  });
+
+  it('scans storage only for explicit inspection', async ({ onTestFinished }) => {
+    const scan = vi.spyOn(ConversationStore.prototype, 'hostedStorageUsedBytes');
+    onTestFinished(() => {
+      scan.mockRestore();
+    });
     const directory = await temporaryDirectory();
     const workspace = join(directory, 'workspace');
     const dataDirectory = join(directory, 'data');
@@ -83,6 +174,7 @@ describe('Node conversation hosting connector integration', () => {
       code: 'CONVERSATION_TEMPLATE_SOURCE_INVALID'
     });
     expect(hostingLifecycle(connector).handler('conversation.runtime.list')).toBeUndefined();
+    expect(scan).not.toHaveBeenCalled();
     await expect(
       execute(connector, 'conversation.hosting.storage.inspect', {})
     ).resolves.toMatchObject({
@@ -92,6 +184,7 @@ describe('Node conversation hosting connector integration', () => {
         automaticCleanupInactiveDays: 60
       }
     });
+    expect(scan).toHaveBeenCalledOnce();
     connector.stop();
   });
 

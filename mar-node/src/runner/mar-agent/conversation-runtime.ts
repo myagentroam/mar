@@ -1,6 +1,7 @@
 import { memoryTools, readMemoryPage } from './memory-tools.js';
 import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
+import { isPlainRecord } from '../../util/records.js';
 import path from 'node:path';
 import {
   LocalAgentHost,
@@ -25,6 +26,7 @@ import type { NodeAgentSession } from '../../session/contracts.js';
 import type { NativeTranscriptImageAttachment } from '../../native-transcript-model.js';
 import type { NodeConversationTurn } from '../../runtime-model.js';
 import {
+  activeConversationItem,
   projectConversationEvent,
   runConversationItemId
 } from '../../session/runtime/conversation-projection.js';
@@ -117,6 +119,7 @@ interface MarAgentConversationRuntimeOptions {
 }
 
 interface ActiveExecution {
+  readonly projection: HostedTurnProjection;
   readonly handle: ConversationRuntimeHandle;
   readonly completion: Promise<unknown>;
 }
@@ -232,6 +235,13 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
   }
 
   async history(input: ConversationRuntimeHistoryInput): Promise<ConversationRuntimeHistoryPage> {
+    // Freeze the prefix at the Watch watermark, before the first await. Deltas during the
+    // catalog read are delivered after the snapshot and must not be included twice.
+    // Settlement can release the handle during that same read. Its identity belongs to
+    // the captured prefix, not to whichever execution is active when the catalog returns.
+    const active = this.#active.get(input.sessionId);
+    const runId = active?.handle.run.id;
+    const live = active?.projection.turn;
     const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
     try {
       const limit = Math.min(Math.max(input.limit ?? 10, 1), 100);
@@ -261,7 +271,6 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
           this.#registerGeneratedImages(input, sessionId, images)
       });
       // Only a matching live Execution can restore activity when a Watch opens mid-Turn.
-      const runId = this.#active.get(input.sessionId)?.handle.run.id;
       const activeEntry =
         runId &&
         entries.find(
@@ -273,12 +282,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       const selected = turns.slice(-limit).map((turn) => {
         if (runId === undefined || turn.id !== activeTurnId || turn.completedAt !== null)
           return projectConversationWorkProcesses(turn);
-        return projectConversationWorkProcesses({
-          ...turn,
-          runId,
-          status: 'RUNNING',
-          items: turn.items.map((item) => ({ ...item, runId }))
-        });
+        return projectConversationWorkProcesses(activeHostedTurn(turn, runId, live));
       });
       const earliestTurnId = selected[0]?.id;
       const earliestSequence =
@@ -353,7 +357,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     const startedAt = this.#now();
     let settled = false;
     const normalizer = new MarAgentConversationNormalizer();
-    const processItem = hostedProcessProjection(input.sessionId);
+    const projection = new HostedTurnProjection(input.sessionId);
     const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise
       .then(async (committed) => {
@@ -402,7 +406,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
           await this.#onEvent?.(input.conversationId, event);
           for (const projected of projectHostedEvent(
             normalizer,
-            processItem,
+            projection,
             event,
             {
               clientMessageId: input.clientMessageId,
@@ -476,7 +480,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         return true;
       }
     };
-    this.#active.set(input.sessionId, { handle, completion });
+    this.#active.set(input.sessionId, { handle, completion, projection });
     const abort = () => {
       handle.cancel();
     };
@@ -848,18 +852,54 @@ function decodeConversationHistoryCursor(cursor: string, sessionId: string): str
   }
 }
 
-/** Keep the current Execution's normalized Items in Workspace order. The wire still uses
- * native IDs; only the shared Node projector owns work boundaries and group identity. */
-function hostedProcessProjection(sessionId: string) {
-  let turn: NodeConversationTurn | undefined;
-  return (
+/** Keep catalog order, metadata and terminal results. Only active bodies need the
+ * public text/output accumulated by the Node projector, never raw SDK events. */
+function activeHostedTurn(
+  history: NodeConversationTurn,
+  runId: string,
+  live: NodeConversationTurn | undefined
+): NodeConversationTurn {
+  const projected = new Map(
+    live?.id === history.id && live.runId === runId
+      ? live.items.map((item) => [item.id, item] as const)
+      : []
+  );
+  return {
+    ...history,
+    runId,
+    status: 'RUNNING',
+    items: history.items.map((item) => {
+      const current = { ...item, runId };
+      if (!activeConversationItem(item.status)) return current;
+      const source = projected.get(runConversationItemId(runId, item.id, item.kind));
+      if (
+        source?.kind !== item.kind ||
+        !isPlainRecord(source.payload) ||
+        !isPlainRecord(item.payload)
+      )
+        return current;
+      const field = item.kind === 'assistant_message' ? 'text' : 'output';
+      if (source.payload[field] === undefined) return current;
+      return { ...current, payload: { ...item.payload, [field]: source.payload[field] } };
+    })
+  };
+}
+
+/** Adapt Hosted wire identities to the same immutable Turn projector used by Workspace Runs. */
+class HostedTurnProjection {
+  turn: NodeConversationTurn | undefined;
+  constructor(private readonly sessionId: string) {}
+
+  apply(
     event: Pick<ConversationRuntimeEvent, 'executionId' | 'turnId' | 'sequence' | 'createdAt'>,
-    item: MarAgentNormalizedItem
-  ) => {
+    eventType: 'conversation.item' | 'text.delta',
+    payload: unknown
+  ): NodeConversationTurn {
     const runId = event.executionId;
     const id = event.turnId ?? runId;
-    if (turn?.id !== id) {
-      turn = {
+    const sessionId = this.sessionId;
+    if (this.turn?.id !== id) {
+      this.turn = {
         id,
         sessionId,
         runId,
@@ -873,27 +913,19 @@ function hostedProcessProjection(sessionId: string) {
         completedAt: null
       };
     }
-    turn = projectConversationEvent(
-      turn,
+    this.turn = projectConversationEvent(
+      this.turn,
       { sessionId, status: 'RUNNING' },
-      {
-        runId,
-        sequence: event.sequence,
-        createdAt: event.createdAt,
-        eventType: 'conversation.item',
-        payload: item
-      },
+      { runId, sequence: event.sequence, createdAt: event.createdAt, eventType, payload },
       false
     );
-    const key = runConversationItemId(runId, item.itemId, item.kind);
-    const group = turn.items.findLast((entry) => entry.id === key)?.processGroup;
-    return group === undefined ? item : { ...item, processGroup: group };
-  };
+    return this.turn;
+  }
 }
 
 function projectHostedEvent(
   normalizer: MarAgentConversationNormalizer,
-  processItem: ReturnType<typeof hostedProcessProjection>,
+  projection: HostedTurnProjection,
   event: AgentEvent,
   userMessage: {
     readonly clientMessageId: string;
@@ -944,28 +976,28 @@ function projectHostedEvent(
     event.type === 'execution.failed'
       ? [{ ...base, kind: 'RUN' as const, payload: { status: 'FAILED' } }]
       : [];
-  if (event.type === 'message.delta')
-    return [
-      ...runEvent,
-      {
-        ...base,
-        kind: 'DELTA',
-        payload: {
-          itemId: normalizer.messageItemId(event.itemId),
-          text: event.delta,
-          phase: event.phase
-        }
-      }
-    ];
+  if (event.type === 'message.delta') {
+    const payload = {
+      itemId: normalizer.messageItemId(event.itemId),
+      text: event.delta,
+      phase: event.phase
+    };
+    projection.apply(base, 'text.delta', payload);
+    return [{ ...base, kind: 'DELTA', payload }];
+  }
   return [
     ...runEvent,
-    ...normalizer.normalize(event).map((item) => ({
-      ...base,
-      kind: 'ITEM' as const,
-      payload: {
-        item: processItem(base, conversationItem(item, event.sessionId, registerGeneratedImages))
-      }
-    }))
+    ...normalizer.normalize(event).map((normalized) => {
+      const item = conversationItem(normalized, event.sessionId, registerGeneratedImages);
+      const turn = projection.apply(base, 'conversation.item', item);
+      const key = runConversationItemId(base.executionId, item.itemId, item.kind);
+      const group = turn.items.findLast((entry) => entry.id === key)?.processGroup;
+      return {
+        ...base,
+        kind: 'ITEM' as const,
+        payload: { item: group === undefined ? item : { ...item, processGroup: group } }
+      };
+    })
   ];
 }
 

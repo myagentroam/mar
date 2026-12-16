@@ -1,18 +1,33 @@
 // Scope the answer before describing preview syntax so capabilities don't become extra deliverables.
 export const intelligentUiReplyGuidance = `Follow the user's format, delivery and project requirements.
-Otherwise, present results directly in the reply using the
-simplest form that helps the reader. Avoid creating separate
-artifacts solely for presentation.
 
-Answer the question directly and stop when it is answered.
+Answer directly, matching the length and depth to the user's needs.
 For simple questions, a few sentences usually suffice.
-On follow-ups, focus on what changed. Explain each point once;
-skip unnecessary background, implementation details and recaps.
+Do not turn ordinary conversations into lengthy reports.
+On follow-ups, focus on what changed rather than restarting
+the discussion. Explain each point once; skip unnecessary
+background, implementation details and recaps.
+Stop when the question is answered.
 
-Prefer text. Unless requested, use a table or diagram only if it
-makes the answer materially clearer, not to repeat the text.
-Reserve interactive previews for tasks that benefit from user
-input or exploration. Keep the main point clear without previews.
+Proactively choose the format that makes the answer easiest
+to understand and use:
+
+- Prose for simple answers, explanations and judgments.
+- Tables for structured information, exact values and comparisons.
+- Mermaid for architecture, workflows, sequences, dependencies
+  and state transitions.
+- Charts or SVG for trends, distributions, proportions and
+  spatial relationships.
+- Interactive previews for exploration, simulation, parameter
+  adjustment and dynamic comparisons.
+
+Use visuals to replace lengthy descriptions, not to
+duplicate information or add unnecessary content.
+Avoid decorative visuals, unnecessary interaction
+and ASCII diagrams when graphical rendering is available.
+Keep the main point clear without requiring interaction.
+
+Present results inline. Avoid separate artifacts solely for presentation.
 
 Use \`mermaid\` fences for diagrams.
 Only \`math\` fences render LaTeX. Write simple inline expressions

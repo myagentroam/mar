@@ -9,7 +9,7 @@ lastUpdated: 2026-12-16
 - Deploy matching Server and Node product versions; see [upgrades](../deployment/upgrade.md) for the current business baseline and eligible upgrade targets.
 - Community Edition does not limit the number of registered Nodes.
 - Terminal limits are 10 running terminals per Node and 5 per Workspace.
-- In **Work**, each message accepts up to five attachments, 5 MiB each and 10 MiB total. In [Chat](../workbench/hosted-conversations.md), each message accepts up to 32 files, subject to the template’s upload and storage limits.
+- In **Work**, each message accepts up to five attachments, 5 MiB each and 10 MiB total. In [Chat](../workbench/hosted-conversations.md), each message accepts up to 32 files, subject to the template’s per-file upload limit.
 - File reads, directory pages, searches, diffs, history pages, replay, sources, and concurrent operations have bounded limits reported by the current Node or Server.
 - Ordinary messages in a Workspace session queue in order. Different sessions can run concurrently. Chat does not queue regular messages.
 - Workspace registration is limited by `allowedRoots`, but an authorized user's read-only absolute-path preview can read ordinary files accessible to the Node account. See [data and security](../concepts/data-and-security.md).

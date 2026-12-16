@@ -15,7 +15,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 - Your account can manage templates. In the Enterprise state, enterprise administrator permission is required to manage template grants.
 - At least one online, enabled Linux Node supports conversation hosting, and the source Workspace is registered and readable. The Enterprise state requires an organization-owned Node and does not allow personal Nodes to host shared templates. The Community state uses a personal Node owned by Admin.
-- The source Workspace root cannot already contain `inbox/` or `output/`. Those names are reserved for each conversation's writable directories.
+- The source Workspace root cannot already contain `files/` or `work/`. Those names are reserved for each conversation's writable directories.
 
 ## Create, validate, and publish
 
@@ -28,7 +28,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 5. Select a network mode:
    - **No network:** sandboxed processes cannot access the network. Web tools and model Hosted Web are disabled. Connector scripts cannot retrieve settings or credentials. Transcription, synthesis, and voice listing require network access. Installed local audio tools can still process files.
    - **Unrestricted:** sandboxed processes, Node-local Web Fetch, available Web Search, and model Hosted Web can reach networks available to the Node. File and process isolation still apply.
-6. Set total conversation storage and the per-file upload limit in MiB, then save the draft.
+6. Set total conversation storage and the per-file upload limit in MiB, then save the draft. The per-file limit always applies. Total storage is enforced only on Nodes with [hard limits enabled](../reference/configuration.md#conversation-quota).
 7. While editing an existing draft, select **Test draft**. This validates the complete Workspace, exclusions, reserved paths, file types, symbolic links, models, connectors, network, and quotas without creating a test conversation, Agent session, or persistent directory.
 8. Select **Publish**, confirm the settings, and wait for the result. Each successful publication gets a new version number. If the response is interrupted, check **Details** for a new version before publishing again.
 

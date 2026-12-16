@@ -1,5 +1,10 @@
 export const personalSettingsEnUS = {
   memory: {
+    personal: 'Use personal memory',
+    personalOn: 'Use saved memory in conversations and remember new preferences and details.',
+    personalOff: 'Your memory is saved but won’t be used or updated.',
+    systemOff: 'Your administrator has turned off memory.',
+    toggleError: 'Could not confirm the change. Check the current setting.',
     unavailable:
       'Memory processing or its model is unavailable. Ask your administrator to check the configuration before retrying.',
     title: 'Memory',

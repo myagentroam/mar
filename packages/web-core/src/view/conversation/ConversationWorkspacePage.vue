@@ -480,18 +480,9 @@ const readonlyReason = computed(() => {
   }
   return translate('conversations.readonly');
 });
-const filesByCategory = computed(() => {
-  const groups = new Map<ConversationFileProjection['category'], ConversationFileProjection[]>([
-    ['UPLOAD', []],
-    ['OUTPUT', []]
-  ]);
-  for (const file of props.workspace.snapshot.value?.files ?? [])
-    groups.get(file.category)!.push(file);
-  return [...groups.entries()].map(([category, files]) => ({
-    category,
-    nodes: buildConversationFileTree(files)
-  }));
-});
+const fileTree = computed(() =>
+  buildConversationFileTree(props.workspace.snapshot.value?.files ?? [])
+);
 const timelineTurns = computed(() => props.workspace.turns.value);
 const selectedConversationKey = computed(
   () =>
@@ -539,34 +530,21 @@ function openMobileFiles(): void {
   mobileFilesOpen.value = true;
 }
 
-function fileDirectoryKey(category: ConversationFileProjection['category'], path: string): string {
-  return `${category}:${path}`;
+function fileDirectoryExpanded(path: string): boolean {
+  return expandedFileDirectories.value.has(path);
 }
-
-function fileDirectoryExpanded(
-  category: ConversationFileProjection['category'],
-  path: string
-): boolean {
-  return expandedFileDirectories.value.has(fileDirectoryKey(category, path));
-}
-
-function toggleFileDirectory(category: ConversationFileProjection['category'], path: string): void {
-  const key = fileDirectoryKey(category, path);
+function toggleFileDirectory(path: string): void {
   const next = new Set(expandedFileDirectories.value);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
+  if (next.has(path)) next.delete(path);
+  else next.add(path);
   expandedFileDirectories.value = next;
 }
-
-function fileDirectoryActionLabel(
-  category: ConversationFileProjection['category'],
-  path: string
-): string {
+function fileDirectoryActionLabel(path: string): string {
   return translate(
-    fileDirectoryExpanded(category, path)
+    fileDirectoryExpanded(path)
       ? 'conversations.collapseFileDirectory'
       : 'conversations.expandFileDirectory',
-    { category: categoryLabel(category), path }
+    { path }
   );
 }
 
@@ -958,15 +936,6 @@ function setConversationActionMenuVisible(visible: boolean, key: string): void {
   } else if (actionConversationKey.value === key) {
     actionMenuVisible.value = false;
     actionConversationKey.value = undefined;
-  }
-}
-
-function categoryLabel(category: ConversationFileProjection['category']): string {
-  switch (category) {
-    case 'UPLOAD':
-      return translate('conversations.fileCategoryUPLOAD');
-    case 'OUTPUT':
-      return translate('conversations.fileCategoryOUTPUT');
   }
 }
 
@@ -2038,21 +2007,18 @@ onBeforeUnmount(() => {
           </span>
         </button>
         <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
-          <section v-for="group in filesByCategory" :key="group.category">
-            <h3>{{ categoryLabel(group.category) }}</h3>
-            <p v-if="group.nodes.length === 0">{{ translate('conversations.noFiles') }}</p>
-            <ConversationFileTree
-              v-else
-              :key="selectedConversationKey"
-              :nodes="group.nodes"
-              :directory-expanded="(path) => fileDirectoryExpanded(group.category, path)"
-              :directory-label="(path) => fileDirectoryActionLabel(group.category, path)"
-              :toggle-directory="(path) => toggleFileDirectory(group.category, path)"
-              :open-file="filePreview.openFile"
-              :delete-file="deleteProjectedFile"
-              :delete-disabled="!filesWritable || deletingFileId !== undefined"
-            />
-          </section>
+          <p v-if="fileTree.length === 0">{{ translate('conversations.noFiles') }}</p>
+          <ConversationFileTree
+            v-else
+            :key="selectedConversationKey"
+            :nodes="fileTree"
+            :directory-expanded="fileDirectoryExpanded"
+            :directory-label="fileDirectoryActionLabel"
+            :toggle-directory="toggleFileDirectory"
+            :open-file="filePreview.openFile"
+            :delete-file="deleteProjectedFile"
+            :delete-disabled="!filesWritable || deletingFileId !== undefined"
+          />
         </div>
       </template>
       <div v-else class="files-draft-empty">
@@ -2489,18 +2455,6 @@ onBeforeUnmount(() => {
 
 .files-list {
   padding: 12px;
-}
-
-.files-list section + section {
-  margin-top: 18px;
-}
-
-.files-list h3 {
-  margin: 0 0 6px;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .files-list p {

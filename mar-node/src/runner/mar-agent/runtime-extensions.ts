@@ -92,7 +92,7 @@ function conversationContext(input: ConversationContext): AgentExtension {
     },
     { id: 'mar.node.conversation.account', content: input.personalInstructions || '(none)' },
     {
-      id: 'mar.node.conversation.inbox',
+      id: 'mar.node.conversation.preferences',
       content: input.conversationPreferences || '(none)'
     }
   ];

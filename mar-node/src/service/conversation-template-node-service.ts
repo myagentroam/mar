@@ -1,3 +1,4 @@
+import { upgradeTemplateMounts } from '../hosting/conversation-layout-upgrade.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
@@ -108,7 +109,11 @@ export class ConversationTemplateNodeService {
     for (const entry of await readdir(this.options.store.templatesVersionsDirectory, {
       withFileTypes: true
     })) {
-      if (registeredStorageKeys.has(entry.name)) continue;
+      if (registeredStorageKeys.has(entry.name)) {
+        if (entry.isDirectory())
+          await upgradeTemplateMounts(this.options.store.templateVersionDirectory(entry.name));
+        continue;
+      }
       await writableRemove(join(this.options.store.templatesVersionsDirectory, entry.name));
     }
     await this.finishRegisteredPublications();
@@ -304,7 +309,7 @@ export class ConversationTemplateNodeService {
         await chmod(destination, entry.executable ? 0o555 : 0o444);
       }
       await Promise.all(
-        ['inbox', 'output'].map((name) =>
+        ['files', 'work'].map((name) =>
           mkdir(join(contentDirectory, name), { recursive: true, mode: 0o700 })
         )
       );
@@ -633,7 +638,7 @@ export class ConversationTemplateNodeService {
     )
       throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
     const expected = new Map(manifest.entries.map((entry) => [entry.relativePath, entry]));
-    const expectedDirectories = new Set([...manifest.directories, 'inbox', 'output']);
+    const expectedDirectories = new Set([...manifest.directories, 'files', 'work']);
     const actualDirectories = new Set<string>();
     const actual = await listSnapshotEntries(
       join(root, 'content'),
@@ -750,7 +755,7 @@ async function walkWorkspace(
   )) {
     const childPath = join(path, entry.name);
     const childRelative = relativePath.length === 0 ? entry.name : `${relativePath}/${entry.name}`;
-    if (relativePath.length === 0 && (entry.name === 'inbox' || entry.name === 'output'))
+    if (relativePath.length === 0 && (entry.name === 'files' || entry.name === 'work'))
       throw new Error('CONVERSATION_TEMPLATE_RESERVED_PATH');
     if (forcedExcluded(childRelative)) continue;
     if (relativePath.length === 0 && entry.name === ROOT_TEMPLATE_INSTRUCTIONS_SOURCE) {
@@ -792,7 +797,7 @@ async function verifyCopiedSnapshot(
   sealed: boolean
 ): Promise<void> {
   const expected = new Map(expectedEntries.map((entry) => [entry.relativePath, entry]));
-  const expectedDirectories = new Set([...publishedDirectories, 'inbox', 'output']);
+  const expectedDirectories = new Set([...publishedDirectories, 'files', 'work']);
   const actualDirectories = new Set<string>();
   const actual = await listSnapshotEntries(
     contentDirectory,

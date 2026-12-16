@@ -18,6 +18,7 @@ const props = defineProps<{
   readonly snapshotState?: 'loading' | 'ready' | 'failed';
   readonly retrySnapshot?: () => Promise<void>;
   readonly sessionUnreadKind: WorkbenchNotificationView['sessionUnreadKind'];
+  readonly conversationUnreadKind: WorkbenchNotificationView['conversationUnreadKind'];
   readonly runTime: (run: RecentRun) => string;
 }>();
 const emit = defineEmits<{
@@ -49,6 +50,15 @@ const RUN_ATTENTION_KEYS = {
   USER_INPUT: 'workbenchNotificationCenter.runAttention.userInput',
   BOTH: 'workbenchNotificationCenter.runAttention.both'
 } as const satisfies Record<NonNullable<RecentRun['pendingAttention']>, string>;
+
+function runTitle(run: RecentRun): string {
+  return run.targetType === 'CONVERSATION'
+    ? translate('workbenchNotificationCenter.recentConversationTitle', { title: run.sessionTitle })
+    : translate('workbenchNotificationCenter.recentRunTitle', {
+        value0: run.workspaceName ?? run.workspaceId,
+        value1: run.sessionTitle
+      });
+}
 
 function runDisplayStatus(run: RecentRun): RecentRun['status'] {
   return run.status === 'INTERRUPTED' && run.interruptionReason === 'USER_STOP'
@@ -97,28 +107,21 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
       <template v-else>{{ translate('workbenchNotificationCenter.noRecentSessions') }}</template>
     </div>
     <ul v-else class="recent-sessions-list mar-activity-list">
-      <li v-for="run in runs" :key="`${run.nodeId}:${run.runId}`">
-        <button
-          v-tooltip="
-            translate('workbenchNotificationCenter.recentRunTitle', {
-              value0: run.workspaceName ?? run.workspaceId,
-              value1: run.sessionTitle
-            })
-          "
-          type="button"
-          @click="emit('openRecentRun', run)"
-        >
+      <li v-for="run in runs" :key="JSON.stringify([run.nodeId, run.conversationId, run.runId])">
+        <button v-tooltip="runTitle(run)" type="button" @click="emit('openRecentRun', run)">
           <span class="recent-session-heading">
-            <span class="recent-session-title mar-activity-title">{{
-              translate('workbenchNotificationCenter.recentRunTitle', {
-                value0: run.workspaceName ?? run.workspaceId,
-                value1: run.sessionTitle
-              })
-            }}</span>
+            <span class="recent-session-title mar-activity-title">{{ runTitle(run) }}</span>
             <NotificationUnreadBadge
               class="recent-session-unread"
               :kind="
-                sessionUnreadKind(run.nodeId, run.workspaceId, run.sessionId, run.pendingAttention)
+                run.targetType === 'CONVERSATION'
+                  ? conversationUnreadKind(run.nodeId, run.conversationId)
+                  : sessionUnreadKind(
+                      run.nodeId,
+                      run.workspaceId,
+                      run.sessionId,
+                      run.pendingAttention
+                    )
               "
             />
           </span>

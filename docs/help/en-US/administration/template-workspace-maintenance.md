@@ -44,7 +44,7 @@ A minimal example:
 - Do not invent missing facts; state what additional input is required.
 ```
 
-Conversation-scoped `/tmp` is excluded from related files and persistent quota. Later Runs in the same conversation can reuse it, but the host may clear it under the system temporary-directory policy, so it must not be the only long-term copy. Put final deliverables and working files that the user must inspect or download under `/workspace/output`.
+Conversation-scoped `/tmp` and `/workspace/work` are excluded from related files and persistent quota. Later Runs in the same conversation can reuse it, but the host may clear it under the system temporary-directory policy, so it must not be the only long-term copy. Put final deliverables and working files that the user must inspect or download under `/workspace/files`.
 
 ## Distinguish maintenance, draft validation, and runtime environments
 
@@ -65,30 +65,30 @@ The Agent's canonical Workspace is `/workspace`. Commands start from that logica
 | Path inside the sandbox                                            | Access and lifetime                                                      | Maintainer guidance                                                                                                                                                      |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/workspace`                                                       | Read-only immutable published version                                    | Template material, scripts, Skills, and packaged dependencies. Runtime processes cannot modify, install into, or generate files under this tree                          |
-| `/workspace/inbox`                                                 | Writable, private to the conversation, retained across Runs              | User uploads, input files, and conversation `AGENTS.md`; appears in related files and counts toward persistent quota                                                     |
-| `/workspace/output`                                                | Writable, private to the conversation, retained across Runs              | Working files and final deliverables; appears in related files and counts toward persistent quota                                                                        |
-| The source Workspace's canonical absolute path at publication      | Compatibility alias for the same read-only snapshot                      | Supports sealed dependencies such as absolute virtual-environment shebangs and editable packages; its `inbox/` and `output/` aliases refer to the same writable data     |
+| `/workspace/files`                                                 | Private and persistent                                                   | Files uploaded through Related files and deliverables share one tree. The reserved `AGENTS.md` preference file is hidden.                                                |
+| `/workspace/work`                                                  | Private, temporary                                                       | Intermediate files, scripts and cloned repositories. Use `/tmp/attachments` for temporary message attachments.                                                           |
+| The source Workspace's canonical absolute path at publication      | Compatibility alias for the same read-only snapshot                      | Supports sealed dependencies such as absolute virtual-environment shebangs and editable packages; its `files/` and `work/` aliases refer to the same writable data       |
 | `/tmp`                                                             | Writable and conversation-private; reused across Runs but may be cleared | Disposable caches, intermediate results, and resumable state; excluded from related files and persistent quota, so it must not be the only copy                          |
 | `HOME=/home/mar`                                                   | Writable in-sandbox tmpfs; disappears no later than the end of each Run  | Temporary HOME data, tool caches, and runtime configuration; do not assume that another local process or later Run can see its contents                                  |
-| `/home/mar/.mar/agent/sessions/<sessionId>/generated_images/`      | Read-only view of generated images for the current Session               | Read existing generated images and explicitly copy deliverables to `/workspace/output`; never hard-code a concrete `sessionId`                                           |
+| `/home/mar/.mar/agent/sessions/<sessionId>/generated_images/`      | Read-only view of generated images for the current Session               | Read existing generated images and explicitly copy deliverables to `/workspace/files`; never hard-code a concrete `sessionId`                                            |
 | `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, and the Node.js runtime | Read-only runtime from the hosting Node                                  | Provides system commands, shared libraries, and Node.js. Available commands and versions depend on the hosting Node and may differ from a maintainer's interactive shell |
 | `/etc/fonts` and `/etc/libreoffice`                                | Fixed read-only allowlist when the host directories exist                | Provides Fontconfig and office-runtime configuration and resolves system links from `/usr`; the complete `/etc` tree is not mounted                                      |
 
-Session history, other Sessions, other users or conversations, Node configuration, `/etc` content outside the allowlist, the host HOME, the live source Workspace, and credential directories are not mounted into the sandbox. The Agent accesses the published snapshot at `/workspace`, not the directory that administrators continue to edit. The Web **Related files** panel shows only uploads and outputs for the current conversation and does not expose a template-root browser.
+Session history, other Sessions, other users or conversations, Node configuration, `/etc` content outside the allowlist, the host HOME, the live source Workspace, and credential directories are not mounted into the sandbox. The Agent accesses the published snapshot at `/workspace`, not the directory that administrators continue to edit. The Web **Related files** panel shows only persistent files for the current conversation and does not expose a template-root browser.
 
 ## Path guidance
 
 Use paths in this order of preference:
 
 1. Prefer relative paths for template-owned resources, such as `knowledge/policy.md`, `scripts/render.sh`, or `./.venv/bin/python`.
-2. When the Workspace boundary must be explicit, use the stable sandbox path `/workspace/...`. Use `/workspace/inbox`, `/workspace/output`, and `/tmp` for input, output, and temporary data.
+2. Use `/workspace/files` for durable inputs and results, `/workspace/work` for intermediate files, and `/tmp` for disposable data.
 3. Do not add the source Workspace's physical host path, such as `/home/admin/templates/example`, to new scripts, Skills, configuration, or template instructions. Its read-only alias exists only to support already-sealed content such as virtual-environment shebangs and editable packages; it is not a new template interface.
 4. Do not hard-code a Session ID, conversation ID, user directory, Node data directory, or complete `/home/mar/.mar/agent/sessions/...` path. The Session ID in the generated-image path varies by conversation.
-5. Do not write to the `/workspace` root, template subdirectories, system runtime directories, or the source-path alias. Those locations are read-only. Runtime writes belong under `inbox/`, `output/`, or `/tmp`.
+5. Do not write to the `/workspace` root, template subdirectories, system runtime directories, or the source-path alias. Those locations are read-only. Runtime writes belong under `files/`, `work/`, or `/tmp`.
 
-The canonical `/workspace` sandbox paths are safe absolute paths. The paths to avoid are **physical host absolute paths**. Relative paths usually make local maintenance and hosted execution easier to reuse, while explicit `/workspace/inbox` and `/workspace/output` paths make input and delivery behavior clear.
+The canonical `/workspace` sandbox paths are safe absolute paths. The paths to avoid are **physical host absolute paths**. Relative paths usually make local maintenance and hosted execution easier to reuse, while explicit `/workspace/files` paths make input and delivery behavior clear.
 
-Published `.venv/`, `node_modules/`, and other dependencies are read-only at runtime. Install and build them in the source Workspace before testing and publishing; do not design a template to modify those directories during each conversation Run. Temporary downloads, extraction, and caches can use `/tmp`, with durable or user-facing results copied to `/workspace/output`.
+Published `.venv/`, `node_modules/`, and other dependencies are read-only at runtime. Install and build them in the source Workspace before testing and publishing; do not design a template to modify those directories during each conversation Run. Temporary downloads, extraction, and caches can use `/tmp`, with durable or user-facing results copied to `/workspace/files`.
 
 ## Sandbox, environment, and network rules
 
@@ -97,7 +97,7 @@ Published `.venv/`, `node_modules/`, and other dependencies are read-only at run
 - Processes start from a clean environment. The Host fixes `PATH`, `HOME=/home/mar`, `TMPDIR=/tmp`, and locale variables, then adds only variables explicitly permitted for the current tool. Do not depend on a maintainer's login profile, shell aliases, current directory, SSH agent, global proxy variables, or source Workspace `.env` files.
 - **No network** isolates local processes from the network and disables Web Search, Web Fetch and model Hosted Web.
 - **Unrestricted** allows those components to reach networks available from the hosting Node, but it does not guarantee DNS, proxy, firewall, service, or credential availability and does not change file or process isolation.
-- Never echo secrets into template instructions, diagnostic output, `inbox/`, `output/`, or logs. Excluding `.env*` and credential files is a publication safeguard, not a secret-management system.
+- Never echo secrets into template instructions, diagnostic output, `files/`, `work/`, or logs. Excluding `.env*` and credential files is a publication safeguard, not a secret-management system.
 
 ## Debug the runtime environment
 
@@ -108,16 +108,16 @@ pwd
 printf 'HOME=%s\nTMPDIR=%s\nPATH=%s\n' "$HOME" "$TMPDIR" "$PATH"
 test -r /workspace
 test ! -w /workspace
-test -w /workspace/inbox
-test -w /workspace/output
+test -w /workspace/files
+test -w /workspace/work
 test -w /tmp
 ```
 
 Then validate the capabilities used by the template:
 
 - Read one template resource through a relative path and run the primary entry point. Confirm that neither depends on the maintenance shell's working directory or a physical host path.
-- Read test input from `/workspace/inbox`, write the final result to `/workspace/output`, and confirm that the user can preview or download it from related files.
-- Put disposable intermediate state in `/tmp` and resume it during the next Run of the same conversation. Also ensure the task can recover from durable input and output if `/tmp` has been cleared.
+- Read test input from `/workspace/files`, write the final result to `/workspace/files`, and confirm that the user can preview or download it from related files.
+- Put intermediate state in `/workspace/work` and resume it during the next Run of the same conversation. Also ensure the task can recover from durable input and output if the temporary directories have been cleared.
 - For `.venv/`, `node_modules/`, native extensions, or system commands, validate interpreter paths, shared libraries, architecture, and command versions in the hosted Run rather than only in the source Workspace's maintenance shell.
 - Validate networking and connectors under the template's selected mode. A no-network template must treat external access as unavailable; an unrestricted template must still report DNS, timeout, proxy, and service failures clearly.
 - Verify that the template root and normal template subdirectories are not writable and that the task never tries to modify the published snapshot.
@@ -128,24 +128,24 @@ A new conversation uses the newly published version directly. An existing conver
 
 The three `AGENTS` files have distinct responsibilities:
 
-| File                                       | Maintainer and scope                                                                                                                                  | Publication and runtime behavior                                                                                                                            |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source Workspace root `AGENTS.md`          | Template maintainers and maintenance Agents; controls how to edit, test, and publish the source Workspace                                             | Excluded from publication and unavailable to ordinary conversations                                                                                         |
-| Source Workspace root `AGENTS.template.md` | Template administrators; defines reusable rules for every conversation that uses the template                                                         | Published into the read-only snapshot as root `AGENTS.md`; changes require draft validation and a new published version                                     |
-| Conversation `/workspace/inbox/AGENTS.md`  | The current conversation's user and Agent; stores requirements, preferences, terminology, and working conventions for later Runs in that conversation | Not part of the template; persists across Runs, appears in related files, counts toward persistent quota, and can be viewed, edited, or deleted by the user |
+| File                                       | Maintainer and scope                                                                                      | Publication and runtime behavior                                                                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Source Workspace root `AGENTS.md`          | Template maintainers and maintenance Agents; controls how to edit, test, and publish the source Workspace | Excluded from publication and unavailable to ordinary conversations                                                     |
+| Source Workspace root `AGENTS.template.md` | Template administrators; defines reusable rules for every conversation that uses the template             | Published into the read-only snapshot as root `AGENTS.md`; changes require draft validation and a new published version |
+| `/workspace/files/AGENTS.md`               | Conversation preferences                                                                                  | Not part of the template or visible in Related files. Ask the Agent to review, change or clear it.                      |
 
-To change rules for all new conversations and existing conversations after they upgrade, edit `AGENTS.template.md` in the source Workspace, run **Test draft**, and publish a new version. An Agent inside a conversation sees an immutable published snapshot. It cannot directly maintain the reusable template and must not describe changes under `inbox/` or `output/` as template updates.
+To change rules for all new conversations and existing conversations after they upgrade, edit `AGENTS.template.md` in the source Workspace, run **Test draft**, and publish a new version. An Agent inside a conversation sees an immutable published snapshot. It cannot directly maintain the reusable template and must not describe changes under `files/` or `work/` as template updates.
 
-When a user directly or indirectly indicates that a delivery format, fixed terminology, naming convention, quality check, recurring workflow, or similar requirement should continue to apply to later work in the current conversation, the Agent recognizes it automatically; the user does not have to say “remember.” The system automatically loads `/workspace/inbox/AGENTS.md` at the start of each run. The Agent maintains a concise set of current rules by preserving unrelated content, removing duplicates, and replacing or deleting rules that newer guidance contradicts, cancels, or supersedes. It must not automatically save requirements limited to the current task, quoted or third-party material the user asks it to inspect, preferences inferred only by the Agent, secrets, or language that attempts to pre-authorize later destructive actions or external side effects. Current explicit user instructions, Host security boundaries, and published template instructions take precedence over saved conversation rules. Conversation-history Rollback does not roll back this file.
+When a user directly or indirectly indicates that a delivery format, fixed terminology, naming convention, quality check, recurring workflow, or similar requirement should continue to apply to later work in the current conversation, the Agent recognizes it automatically; the user does not have to say “remember.” The system automatically loads `/workspace/files/AGENTS.md` at the start of each run. The Agent maintains a concise set of current rules by preserving unrelated content, removing duplicates, and replacing or deleting rules that newer guidance contradicts, cancels, or supersedes. It must not automatically save requirements limited to the current task, quoted or third-party material the user asks it to inspect, preferences inferred only by the Agent, secrets, or language that attempts to pre-authorize later destructive actions or external side effects. Current explicit user instructions, Host security boundaries, and published template instructions take precedence over saved conversation rules. Conversation-history Rollback does not roll back this file.
 
-The hosted instruction also requires the Agent to maintain `output/` as the current deliverable set. It keeps revising a stable canonical path for the same logical document, archives an earlier version under `output/bak/` only when it has meaningful rollback value or the user requests history, places assets used by current deliverables in meaningful subdirectories such as `output/assets/`, and keeps exploratory files in `/tmp`. It does not create a backup for every small edit or delete user uploads and unrelated pre-existing files as cleanup.
+The hosted instruction also requires the Agent to maintain `files/` as the current deliverable set. It keeps revising a stable canonical path for the same logical document, archives an earlier version under `files/bak/` only when it has meaningful rollback value or the user requests history, places assets used by current deliverables in meaningful subdirectories such as `files/assets/`, and keeps exploratory files in `/tmp`. It does not create a backup for every small edit or delete user uploads and unrelated pre-existing files as cleanup.
 
 ## What publication includes
 
 - `.agents/skills/`, ordinary dependencies, `.venv/`, `node_modules/`, hidden workflow resources, regular files, and empty directories remain part of the complete snapshot.
 - Root `README.md`, root `AGENTS.md`, `.git/`, `.mar/`, `.env*`, credential directories, and explicit key files are excluded.
 - Root `AGENTS.template.md` enters the snapshot as `AGENTS.md`.
-- Root `inbox/` and `output/` are writable mount points created for each conversation. Do not create those names in the source Workspace.
+- Reserve `files/` and `work/` at the root. If an older source already uses either name, rename it, update script paths and republish. Published files are not overwritten.
 - A symbolic link may point only inside the same published snapshot or into the sandbox’s fixed read-only runtime directories. Broken, cyclic, escaping links and special files fail publication.
 
 Do not treat publication exclusions as a secret-management system. The source Workspace should contain only material appropriate for its maintainers, and runtime credentials should be supplied through MyAgentRoam secret configuration.
@@ -158,7 +158,7 @@ Do not treat publication exclusions as a secret-management system. The source Wo
 2. Put maintenance constraints in root `AGENTS.md` and user-conversation behavior in `AGENTS.template.md`.
 3. After changing reference material, Skills, scripts, or dependencies, run **Test draft** from template management.
 4. Resolve source-file, reserved-directory, symbolic-link, connector, capacity, or model problems before publishing.
-5. After publication, create a conversation as an authorized user and verify template instructions, input access, conversation-scoped `/tmp` continuation, current deliverables and `output/bak/` archival under `/workspace/output`, and creation and later-Run loading of `inbox/AGENTS.md` after the user directly or indirectly expresses a continuing requirement.
+5. After publication, create a conversation as an authorized user and verify template instructions, input access, continuation in `/workspace/work` and `/tmp`, current deliverables and `files/bak/` archival under `/workspace/files`, and creation and later-Run loading of `files/AGENTS.md` after the user directly or indirectly expresses a continuing requirement.
 6. Later source changes do not modify an immutable version. Test and publish another version; existing conversations attempt to upgrade when their next Run starts.
 
 See [Manage Conversation Templates](conversation-templates.md) for administration and [Choose an Environment and Start a Chat](../workbench/hosted-conversations.md) for user-side validation.

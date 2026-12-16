@@ -98,7 +98,7 @@ describe('built-in connector artifacts', () => {
           if (name === 'audio-processing') {
             expect(body + readme).not.toMatch(/\bffprobe\b/iu);
             expect(body).toContain('login: false');
-            expect(body).toContain('/workspace/output/');
+            expect(body).toContain('/workspace/files/');
             expect(body).toContain('-f null -');
             expect(body).toContain('ffmpeg -nostdin -n ');
           } else {

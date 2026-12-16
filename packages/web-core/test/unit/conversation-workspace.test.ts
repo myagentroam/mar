@@ -859,6 +859,19 @@ describe('Web Conversation Workspace Service', () => {
         'reports/result.txt'
       )
     ).toBeUndefined();
+    const original = { ...files[1], category: 'FILE' as const };
+    const migrated = [
+      original,
+      { ...original, id: 'preserved', relativePath: 'previous-output-1/input.txt' }
+    ];
+    expect(conversationFileForPath(migrated, '/workspace/output/input.txt')).toBeUndefined();
+    expect(conversationFileForPath(migrated, '/workspace/inbox/input.txt')?.id).toBe(original.id);
+    expect(
+      conversationFileForPath(migrated, '/workspace/files/previous-output-1/input.txt')?.id
+    ).toBe('preserved');
+    expect(conversationFileForPath([original], '/workspace/output/input.txt')?.id).toBe(
+      original.id
+    );
     expect(conversationFileForPath(files, '/workspace/output/missing.txt')).toBeUndefined();
     expect(conversationFileForPath(files, '/output/reports/result.txt')).toBeUndefined();
     expect(conversationFileForPath(files, '/reports/result.txt')).toBeUndefined();

@@ -329,9 +329,9 @@ for (const [name, theme, width] of [
     await expect(file).toHaveAttribute('data-workspace-file', 'src/tasks.ts');
     await expect(file).toHaveCSS('text-decoration-line', 'underline');
     const emphasis = reply.locator(':scope > p > strong');
-    await expect(emphasis).toHaveText('待办任务筛选');
-    await expect(emphasis).toHaveCSS('font-weight', '700');
-    await expect(emphasis).toHaveCSS('font-synthesis-weight', 'auto');
+    await expect(emphasis).toHaveText(['待办任务筛选', '筛选结果保留原始顺序。']);
+    await expect(emphasis.first()).toHaveCSS('font-weight', '700');
+    await expect(emphasis.first()).toHaveCSS('font-synthesis-weight', 'auto');
     const inlineCode = reply.locator('p > code').filter({ hasText: /^title$/u });
     const inline = await inlineCode.evaluate((element) => {
       const code = getComputedStyle(element);
@@ -348,6 +348,34 @@ for (const [name, theme, width] of [
 
     const heading = reply.getByRole('heading', { name: '验证结果' });
     await expect(heading).toHaveCSS('font-synthesis-weight', 'auto');
+    const titleColor = await heading.evaluate((node) => getComputedStyle(node).color);
+    const dark = theme === 'dark';
+    expect(resolvedColorToHex(titleColor)).toBe(dark ? '#edf1f6' : '#15243b');
+    expect(contrast(titleColor, inline.canvas)).toBeGreaterThanOrEqual(4.5);
+    for (const node of await emphasis.all()) {
+      const color = await node.evaluate((element) => getComputedStyle(element).color);
+      expect(resolvedColorToHex(color)).toBe(dark ? '#c3d5e8' : '#385b80');
+      expect(contrast(color, inline.canvas)).toBeGreaterThanOrEqual(4.5);
+    }
+    const time = await timeline
+      .locator('.assistant_message time')
+      .evaluate((node) => getComputedStyle(node).color);
+    expect(resolvedColorToHex(time)).toBe(dark ? '#a3a3a3' : '#64748b');
+    expect(contrast(time, inline.canvas)).toBeGreaterThanOrEqual(4.5);
+    const plain = await reply.locator('pre code.language-Text').evaluate((node) => ({
+      color: getComputedStyle(node).color,
+      fill: getComputedStyle(node.closest('[data-code-block]')!).backgroundColor
+    }));
+    expect(plain.color).toBe(inline.prose);
+    expect(resolvedColorToHex(plain.fill)).toBe(dark ? '#222222' : '#f0f4f9');
+    expect(contrast(plain.color, plain.fill)).toBeGreaterThanOrEqual(4.5);
+    const neutral = await reply.evaluate((root) => ({
+      marker: getComputedStyle(root.querySelector('li')!, '::marker').color,
+      label: getComputedStyle(root.querySelector('.agent-markdown-code-language')!).color,
+      quote: getComputedStyle(root.querySelector('blockquote')!).color
+    }));
+    expect(neutral.marker).toBe(neutral.quote);
+    expect(neutral.label).toBe(neutral.quote);
     const size = await reply.evaluate((root) => {
       const font = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
       return {
@@ -404,7 +432,10 @@ for (const [name, theme, width] of [
         prose: widthOf(element.querySelector(':scope > p')),
         list: widthOf(element.querySelector(':scope > ol')),
         quote: widthOf(element.querySelector(':scope > blockquote:not(:has([data-code-block]))')),
-        code: widthOf(element.querySelector(':scope > [data-code-block]')),
+        code: widthOf(
+          element.querySelector(':scope > [data-code-block]:has(.language-typescript)')
+        ),
+        plain: widthOf(element.querySelector(':scope > [data-code-block]:has(.language-Text)')),
         codeQuote: widthOf(element.querySelector(':scope > blockquote:has([data-code-block])'))
       };
     });
@@ -412,6 +443,7 @@ for (const [name, theme, width] of [
     expect(widths.list).toBeCloseTo(widths.reply, 0);
     expect(widths.quote).toBeCloseTo(widths.reply, 0);
     expect(widths.code).toBeCloseTo(widths.reply, 0);
+    expect(widths.plain).toBeCloseTo(widths.reply, 0);
     expect(widths.codeQuote).toBeCloseTo(widths.reply, 0);
     await timeline.screenshot({ path: testInfo.outputPath(`markdown-${name}.png`) });
   });
@@ -424,6 +456,8 @@ test('Conversation Markdown table and inline code follow the applied custom them
   const header = page.getByRole('columnheader', { name: '场景' });
   await expect(header).toBeVisible();
   const previous = await header.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const emphasis = page.locator('.assistant_message p > strong').first();
+  const originalColor = await emphasis.evaluate((element) => getComputedStyle(element).color);
   await page.evaluate(async (origin) => {
     const { themePreferenceService } = await import(
       `${origin}/packages/web-core/src/service/theme-preference-service.ts`
@@ -440,9 +474,17 @@ test('Conversation Markdown table and inline code follow the applied custom them
     'rgb(152, 43, 103)'
   );
   await expect(header).not.toHaveCSS('background-color', previous);
+  await expect(emphasis).not.toHaveCSS('color', originalColor);
   const inlineCode = page.locator('.assistant_message p > code').filter({ hasText: /^title$/u });
   const fill = await inlineCode.evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(resolvedColorToHex(fill)).toBe('#cbded7');
+  await page.evaluate(async (origin) => {
+    const { themePreferenceService } = await import(
+      `${origin}/packages/web-core/src/service/theme-preference-service.ts`
+    );
+    themePreferenceService().setTheme('daylight');
+  }, new URL(fixture.url).origin);
+  await expect(emphasis).toHaveCSS('color', originalColor);
 });
 
 test('A mounted reply chart follows edits to the active custom palette', async ({ page }) => {
@@ -738,6 +780,10 @@ for (const theme of ['daylight', 'dark']) {
       );
       await expect(blocks.nth(1).locator('.agent-markdown-code-language')).toHaveText(
         width === 390 ? '代码' : 'Code'
+      );
+      await expect(blocks.nth(1)).toHaveCSS(
+        'background-color',
+        theme === 'daylight' ? 'rgb(240, 244, 249)' : 'rgb(34, 34, 34)'
       );
       await copy.blur();
       await page.mouse.move(0, 0);

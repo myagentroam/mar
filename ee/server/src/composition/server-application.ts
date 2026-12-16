@@ -1,3 +1,4 @@
+import { conversationDirectoryMessageSchema } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import {
   registerMemoryRoutes,
@@ -424,7 +425,13 @@ export async function composeServerApplication(
       database,
       authorizeNodeRequest,
       (userId, message) => nodeControl.pushUserWorkbench(userId, message),
-      now
+      now,
+      async (userId, nodeId, id) => {
+        const item = await conversationDirectory.readItem(userId, nodeId, id);
+        return item && (await authorizeConversation(userId, nodeId, item.templateId))
+          ? item.title
+          : undefined;
+      }
     );
     constructedRecentRuns = recentRuns;
     const environmentSecrets = new MysqlEnvironmentSecretService(database, {
@@ -554,7 +561,14 @@ export async function composeServerApplication(
     const conversationDirectory = new ConversationDirectoryService(
       mysqlPool,
       authorizeConversation,
-      (userId, message) => nodeControl.pushUserWorkbench(userId, message),
+      (userId, message) => {
+        nodeControl.pushUserWorkbench(userId, message);
+        const parsed = conversationDirectoryMessageSchema.safeParse(message);
+        if (parsed.success) {
+          const { nodeId, conversationId, item } = parsed.data;
+          void recentRuns.directoryChanged(userId, nodeId, conversationId, item?.title ?? null);
+        }
+      },
       now,
       removeMemorySource
     );

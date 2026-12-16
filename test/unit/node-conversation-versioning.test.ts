@@ -71,8 +71,8 @@ describe('Node hosted conversation runtime', () => {
     const fixture = await runtimeFixture();
     const conversation = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversation.id);
-    await writeFile(join(paths.uploadsDirectory, 'input.txt'), 'input');
-    await writeFile(join(paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(paths.filesDirectory, 'input.txt'), 'input');
+    await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
     await seedVersion(fixture, 'version-2', 2, {
       ...draft,
       allowedModels: [{ modelId: 'model-2', name: 'Model Two' }],
@@ -104,10 +104,8 @@ describe('Node hosted conversation runtime', () => {
       status: 'ACTIVE',
       model_id: 'model-2'
     });
-    await expect(readFile(join(paths.uploadsDirectory, 'input.txt'), 'utf8')).resolves.toBe(
-      'input'
-    );
-    await expect(readFile(join(paths.outputDirectory, 'result.txt'), 'utf8')).resolves.toBe(
+    await expect(readFile(join(paths.filesDirectory, 'input.txt'), 'utf8')).resolves.toBe('input');
+    await expect(readFile(join(paths.filesDirectory, 'result.txt'), 'utf8')).resolves.toBe(
       'result'
     );
   });

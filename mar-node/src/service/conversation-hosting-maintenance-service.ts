@@ -58,7 +58,8 @@ export class ConversationHostingMaintenanceService {
       'conversation.hosting.cleanup.execute': (raw) =>
         this.runCleanupExclusive(() =>
           this.execute(
-            conversationHostingCleanupExecuteInputSchema.parse(nodeOperationData(raw)).inactiveDays
+            conversationHostingCleanupExecuteInputSchema.parse(nodeOperationData(raw)).inactiveDays,
+            'manual'
           )
         ).then((result) => ({ result }))
     };
@@ -81,7 +82,9 @@ export class ConversationHostingMaintenanceService {
   }
 
   async runAutomaticCleanup(): Promise<void> {
-    await this.runCleanupExclusive(() => this.execute(this.options.inactiveRetentionDays));
+    await this.runCleanupExclusive(() =>
+      this.execute(this.options.inactiveRetentionDays, 'automatic')
+    );
   }
 
   async start(): Promise<void> {
@@ -104,7 +107,8 @@ export class ConversationHostingMaintenanceService {
     return this.pendingCleanupCount === 0 ? undefined : this.cleanupTail;
   }
 
-  private async filesystemStorageCapacity() {
+  // Capability reports and creation need only filesystem watermarks, not a directory walk.
+  async filesystemStorageCapacity() {
     const filesystem = await this.filesystemCapacity();
     assertFilesystemCapacity(filesystem);
     const usedBytes = filesystem.totalBytes - filesystem.availableBytes;
@@ -162,7 +166,10 @@ export class ConversationHostingMaintenanceService {
     });
   }
 
-  private async execute(inactiveDays: number): Promise<ConversationHostingCleanupResult> {
+  private async execute(
+    inactiveDays: number,
+    mode: 'manual' | 'automatic'
+  ): Promise<ConversationHostingCleanupResult> {
     const startedAt = this.now();
     const cutoffAt = cutoff(startedAt, inactiveDays);
     let deletedConversationCount = 0;
@@ -185,9 +192,11 @@ export class ConversationHostingMaintenanceService {
           continue;
         }
         await this.options.releaseConversation(current);
-        const deleted = await this.options.store.permanentDeleteConversation(current.id);
-        deletedConversationCount += 1;
+        const deleted = await this.options.store.permanentDeleteConversation(current.id, {
+          measureReleasedBytes: mode === 'manual'
+        });
         releasedBytes += deleted.releasedBytes;
+        deletedConversationCount += 1;
       } finally {
         finishCleanup();
       }

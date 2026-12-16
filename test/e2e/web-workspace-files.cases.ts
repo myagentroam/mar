@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { grantClipboardPermissions } from './support/clipboard.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -28,7 +29,7 @@ test('samples first and warm mobile Files opening with a populated directory', a
   );
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await selectMobileMode(page, '工作');
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })

@@ -115,6 +115,8 @@ export function createThemePreferenceService(
     const colors = activeColors.value;
     appliedTokens = Object.keys(colors);
     applyThemePreference(baseTheme.value);
+    if (active.value) root.setAttribute('data-custom-theme', '');
+    else root.removeAttribute('data-custom-theme');
     for (const [token, color] of Object.entries(colors)) root.style.setProperty(token, color);
     document
       .querySelector?.('meta[name="theme-color"]')

@@ -772,7 +772,13 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   let summary =
     '你正在开发一款跨平台的协作工具，最近在梳理对话与项目的关系。\n\n你习惯使用中文交流。讨论架构时，偏好先看结论，再了解不同方案的取舍。';
   let attempts = 0;
+  let personalEnabled = true;
+  let loseResponse = false;
   await page.route('**/api/memory', (r) => {
+    if (r.request().method() === 'PUT') {
+      personalEnabled = r.request().postDataJSON().enabled;
+      if (loseResponse) return r.abort();
+    }
     if (r.request().method() === 'POST') {
       expect(r.request().postDataJSON()).toEqual({
         request: '请记住，我更喜欢 TypeScript 示例。',
@@ -782,12 +788,39 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
         return json(r, { error: { code: 'MEMORY_DISABLED', message: 'Memory disabled.' } }, 409);
       summary += '\n\n你更喜欢 TypeScript 示例。';
     }
-    return json(r, { summary, revision: attempts === 2 ? 2 : 1 });
+    return json(r, {
+      summary,
+      personalEnabled,
+      systemEnabled: saved,
+      revision: attempts === 2 ? 2 : 1
+    });
   });
   await page.route('**/api/oauth-bindings', (r) => json(r, { bindings: [] }));
   await page.goto('/console?view=settings&settings=account');
   await page.getByRole('button', { name: '记忆', exact: true }).click();
   const box = page.getByRole('textbox', { name: '调整记忆' });
+  const toggle = page.getByRole('switch', { name: '使用个人记忆' });
+  const title = page.getByRole('heading', { name: '记忆', level: 1, exact: true });
+  const heading = page.getByRole('heading', { name: '记忆摘要' });
+  const expectCollapsed = async () => {
+    await expect(title).toBeVisible();
+    await expect(heading).toHaveCount(0);
+    await expect(page.locator('.memory-body, .memory-request')).toHaveCount(0);
+    await expect(box).toHaveCount(0);
+  };
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expectCollapsed();
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-off.png') });
+  await toggle.press('Space');
+  await expect(toggle).toBeChecked();
+  await expect(heading).toBeVisible();
+  expect((await heading.boundingBox())!.x).toBe((await title.boundingBox())!.x);
+  expect((await page.locator('.memory-request').boundingBox())!.x).toBe(
+    (await title.boundingBox())!.x
+  );
+  expect((await toggle.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
   await box.fill('请记住，我更喜欢 TypeScript 示例。');
   await expect(page.locator('.memory-body')).toContainText('跨平台');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-personal.png') });
@@ -819,4 +852,22 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await box.click();
   await expect(send).toHaveCSS('width', '36px');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-mobile.png') });
+  // The write succeeded but the client must recover the actual switch state via GET.
+  loseResponse = true;
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expectCollapsed();
+  await expect(page.getByRole('status').filter({ hasText: '未能确认开关变更' })).toBeVisible();
+  loseResponse = false;
+  await toggle.click();
+  await expect(page.locator('.memory-body')).toContainText('TypeScript');
+  saved = false;
+  await page.setViewportSize({ width: 1340, height: 840 });
+  await page.goto('/console?view=settings&settings=account');
+  await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
+  await page.getByRole('button', { name: '记忆', exact: true }).click();
+  await expect(toggle).toBeDisabled();
+  await expectCollapsed();
+  await expect(page.getByText('管理员已关闭系统记忆。')).toBeVisible();
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-system-off.png') });
 });

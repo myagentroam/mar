@@ -1,3 +1,4 @@
+import { conversationQuota } from '../hosting/conversation-quota.js';
 import type { NodeCapabilities } from '@myagentroam/protocol';
 import type { NodeDatabase } from '../database.js';
 import { conversationStorePath, nodeDataDirectory, type NodeConfig } from '../config.js';
@@ -32,6 +33,7 @@ interface Options {
     | 'nodeGeneration'
     | 'sessionWatchSlots'
     | 'emitWatchEvent'
+    | 'recentRuns'
     | 'nextWorkbenchEvent'
     | 'emitWorkbenchEvent'
     | 'readImage'
@@ -149,7 +151,11 @@ export class ConversationHostingLifecycleService {
           if (rootDirectory === undefined)
             throw new Error('CONVERSATION_HOSTING_STORAGE_UNAVAILABLE');
           let directoryOutbox: ConversationDirectoryOutbox | undefined;
+          const socket = config.conversationHosting.projectQuotaSocket;
           const store = new ConversationStore({
+            ...(socket === undefined
+              ? {}
+              : { projectQuota: conversationQuota(rootDirectory, socket) }),
             dataDirectory: nodeDataDirectory(config, this.options.configPath),
             rootDirectory,
             nodeId: config.nodeId,
@@ -269,7 +275,7 @@ export class ConversationHostingLifecycleService {
     let capacity: NonNullable<NodeCapabilities['conversationHosting']>['capacity'] = 'AVAILABLE';
     if (current) {
       try {
-        capacity = (await current.maintenance.storageCapacity()).capacity;
+        capacity = (await current.maintenance.filesystemStorageCapacity()).capacity;
       } catch (error) {
         ready = false;
         failureCode = safeErrorCode(error, 'CONVERSATION_HOSTING_STORAGE_UNAVAILABLE');

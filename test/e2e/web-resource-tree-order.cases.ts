@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
@@ -378,7 +379,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     expect(await branchMotionSamples(page)).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: '工作', exact: true }).click();
+    await selectMobileMode(page, '工作');
     await expect(tree).toBeVisible();
     await group.click();
     await expect(tree.getByRole('button', { name: 'Workspace A', exact: true })).toBeVisible();
@@ -517,7 +518,7 @@ test('Mobile Node and Workspace menus reorder locally without enabling Node drag
   const fixture = await mockResourceTree(page);
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台', exact: true }).click();
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await selectMobileMode(page, '工作');
   const tree = page.locator('aside.workspace-tree');
   const node = (name: string) => tree.getByRole('button', { name, exact: true });
   const branch = tree

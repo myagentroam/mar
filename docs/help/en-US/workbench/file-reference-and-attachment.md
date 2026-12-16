@@ -17,7 +17,7 @@ A Session reference retains the Session ID and name as they were when selected, 
 
 ## Add attachments
 
-Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Each must be larger than zero and no larger than 5 MiB, with a combined limit of 10 MiB. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s upload and storage limits.
+Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Each must be larger than zero and no larger than 5 MiB, with a combined limit of 10 MiB. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s per-file upload limit.
 
 When pasted text reaches 100 lines or 10,000 characters, Composer automatically adds it as a TXT attachment and leaves the existing message body unchanged.
 

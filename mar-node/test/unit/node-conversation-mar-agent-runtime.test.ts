@@ -83,7 +83,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       await started;
       const steer = {
         prompt: 'next',
-        modelText: 'next /workspace/inbox/clip.mp4',
+        modelText: 'next /workspace/files/clip.mp4',
         clientMessageId: 'next'
       };
       await expect(
@@ -835,6 +835,209 @@ describe('MAR Agent hosted conversation runtime', () => {
     );
   });
 
+  it.each(['final_answer', 'steered', 'commentary', 'run_command', 'run_command_wait'] as const)(
+    'restores only the streamed prefix covered by a hosted snapshot: %s',
+    async (scenario) => {
+      const steer = scenario === 'steered';
+      const phase = scenario === 'commentary' ? 'commentary' : 'final_answer';
+      const tool =
+        scenario === 'run_command' || scenario === 'run_command_wait' ? scenario : undefined;
+      const base = {
+        sessionId: 'session-1',
+        executionId: 'execution-1',
+        turnId: 'turn-1',
+        timestamp: '2026-09-01T00:00:00.000Z'
+      };
+      const input = { ...base, kind: 'user' as const, sequence: 1, text: 'Question' };
+      const followUp = { ...input, sequence: 2, text: 'Add a table', recordId: 'steer-1' };
+      const start = { ...base, eventId: 'start', sequence: 3 };
+      const started: AgentEvent = tool
+        ? {
+            ...start,
+            type: 'tool.started',
+            callId: 'command',
+            toolName: tool,
+            input: tool === 'run_command' ? { command: 'echo ok' } : { processId: 'p' }
+          }
+        : { ...start, type: 'message.started', itemId: 'reply', phase };
+      const prefix = tool ? 'starting...' : 'A long introduction.\n'.repeat(1200);
+      const tail = tool ? 'done' : '|Layer|Result|\n|---|---|\n|Service|Strong|';
+      const delta = (sequence: number, delta: string): AgentEvent => {
+        const event = { ...base, sequence, eventId: `delta-${sequence}` };
+        return tool
+          ? {
+              ...event,
+              type: 'tool.output',
+              toolName: tool,
+              callId: 'command',
+              output: { mode: 'delta', processId: 'p', stdout: delta, stderr: '', truncated: false }
+            }
+          : { ...event, type: 'message.delta', itemId: 'reply', phase, delta };
+      };
+      const resume = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const published = Promise.withResolvers<void>();
+      const appended = Promise.withResolvers<void>();
+      const events: AgentEvent[] = [
+        ...(steer
+          ? [
+              {
+                ...base,
+                eventId: 'steer',
+                type: 'input.received' as const,
+                sequence: 2,
+                entry: followUp
+              }
+            ]
+          : []),
+        started,
+        delta(4, prefix)
+      ];
+      const end = { ...base, sequence: 6, eventId: 'done' };
+      const completed: AgentEvent = tool
+        ? {
+            ...end,
+            type: 'tool.completed',
+            toolName: tool,
+            callId: 'command',
+            summary: 'Finished',
+            data: {
+              status: 'completed',
+              exitCode: 0,
+              displayOutput: {
+                stdout: 'Canonical reply',
+                stderr: '',
+                stdoutDroppedBytes: 0,
+                stderrDroppedBytes: 0
+              }
+            }
+          }
+        : {
+            ...end,
+            type: 'message.completed',
+            itemId: 'reply',
+            phase,
+            text: 'Canonical reply',
+            modelId: 'model-1',
+            modelName: 'Model'
+          };
+      const stream = execution(events, { after: events.length, promise: resume.promise }, [
+        delta(5, tail),
+        completed
+      ]);
+      let read = Promise.withResolvers<void>();
+      let catalogGate = Promise.withResolvers<void>();
+      let complete = false;
+      const runtime = new MarAgentConversationRuntime({
+        createAgent: vi.fn(async () =>
+          agent({ openSession: async () => session('session-1', stream) })
+        ) as never,
+        createHost: (input) => host(input),
+        openCatalog: vi.fn(async () => ({
+          history: async () => {
+            const page = {
+              entries: [
+                input,
+                ...(steer ? [followUp] : []),
+                { kind: 'event', sequence: 3, event: started },
+                ...(complete ? [{ kind: 'event', sequence: 6, event: completed }] : [])
+              ]
+            };
+            if (!complete) {
+              read.resolve();
+              await catalogGate.promise;
+            }
+            return page;
+          },
+          close: async () => undefined
+        })) as never
+      });
+      const target = {
+        conversationId: 'conversation-1',
+        sessionId: 'session-1',
+        homeDirectory: '/private/home'
+      };
+      const handle = await runtime.startRun({
+        ...target,
+        clientMessageId: 'stream',
+        userPrompt: 'Question',
+        prompt: 'Question',
+        attachmentIds: [],
+        access: 'full-access',
+        modelId: 'model-1',
+        models: [model],
+        systemInstruction: '',
+        workspaceDirectory: '/private/work',
+        temporaryDirectory: '/private/tmp/run-stream',
+        pathMounts: [],
+        processExecutor: { spawn: vi.fn() } as never,
+        webAccess: false,
+        onEvent(event) {
+          if (event.sequence === 4) published.resolve();
+          if (event.sequence === 5) {
+            appended.resolve();
+            return finish.promise;
+          }
+        }
+      });
+      const snapshot = async () =>
+        conversationTurnSchema.parse((await runtime.history(target)).turns[0]);
+      try {
+        await published.promise;
+        const pending = snapshot();
+        await read.promise;
+        resume.resolve();
+        await appended.promise;
+        catalogGate.resolve();
+        const first = await pending;
+        const kind = tool ? 'command_execution' : 'assistant_message';
+        const payload = (text: string) =>
+          tool
+            ? { output: { blocks: expect.arrayContaining([{ channel: 'STDOUT', text }]) } }
+            : { text, phase };
+        expect(first.items.map((item) => item.kind)).toEqual([
+          ...(steer ? ['user_message', 'user_message'] : ['user_message']),
+          kind
+        ]);
+        expect(first.items.at(-1)).toMatchObject({
+          status: 'IN_PROGRESS',
+          payload: payload(prefix)
+        });
+        const next = await snapshot();
+        expect(next.items.at(-1)).toMatchObject({
+          id: first.items.at(-1)!.id,
+          payload: payload(prefix + tail)
+        });
+        // The SDK can finish after capturing a page but before returning it to the Watch.
+        read = Promise.withResolvers<void>();
+        catalogGate = Promise.withResolvers<void>();
+        const closing = snapshot();
+        await read.promise;
+        complete = true;
+        // A newer catalog read can already see the final Item while the runtime is still open.
+        expect((await snapshot()).items.at(-1)).toMatchObject({
+          status: 'COMPLETED',
+          payload: payload('Canonical reply')
+        });
+        finish.resolve();
+        await handle.completion;
+        catalogGate.resolve();
+        const captured = await closing;
+        expect(captured.items.at(-1)).toMatchObject({ payload: payload(prefix + tail) });
+        expect(captured.runId).toBe(base.executionId);
+        expect((await snapshot()).items.at(-1)).toMatchObject({
+          status: 'COMPLETED',
+          payload: payload('Canonical reply')
+        });
+      } finally {
+        resume.resolve();
+        catalogGate.resolve();
+        finish.resolve();
+        await handle.completion;
+      }
+    }
+  );
+
   it('projects streaming DELTA and the terminal assistant ITEM with the same stable item ID', async () => {
     let continueExecution!: () => void;
     const executionGate = new Promise<void>((resolve) => {
@@ -923,7 +1126,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       sessionId: 'session-1',
       clientMessageId: 'message-stream',
       userPrompt: 'Stream.',
-      prompt: 'Stream.\n\nAttachments:\n- /workspace/inbox/input.txt',
+      prompt: 'Stream.\n\nAttachments:\n- /workspace/files/input.txt',
       attachmentIds: [],
       access: 'full-access',
       modelId: 'model-1',
