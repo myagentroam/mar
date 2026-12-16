@@ -23,6 +23,7 @@ lastUpdated: 2026-12-16
 | `directTransfer.udpPortRangeBegin`                   | 节点私有 JSON | 局域网直连 UDP 范围起点，默认 `49152`                                                   | 防火墙相关；重启节点   |
 | `directTransfer.udpPortRangeEnd`                     | 节点私有 JSON | 局域网直连 UDP 范围终点，默认 `49215`                                                   | 防火墙相关；重启节点   |
 | `conversationHosting.enabled`                        | 节点私有 JSON | 是否在 Linux 节点启用 Bubblewrap 对话；支持的节点可由管理页写入                         | 安全敏感；管理页热启停 |
+| `conversationHosting.projectQuotaSocket`             | 节点私有 JSON | 可选，按对话设置 XFS 硬配额的 Unix 套接字绝对路径                                       | 路径敏感；重启节点     |
 | `conversationHosting.storeDirectory`                 | 节点私有 JSON | `dataDirectory` 内的对话相对目录；启用时必填                                            | 路径敏感；重启节点     |
 | `conversationHosting.inactiveRetentionDays`          | 节点私有 JSON | 自动永久清理非活跃对话的阈值，默认 60，范围 1–365 天                                    | 数据保留；重启节点     |
 | `computerUse.enabled`                                | 节点私有 JSON | 是否授权节点使用受管 Cua Driver 控制交互桌面，默认关闭                                  | 安全敏感；管理页热启停 |
@@ -38,6 +39,10 @@ lastUpdated: 2026-12-16
 局域网直连 UDP 起止端口必须同时设置，范围限于 `1024..65535` 且最多包含 256 个端口。节点启动时从范围内取得一个空闲端口，并通过 ICE UDP Mux 让该进程的所有 Probe、文件传输与终端直连复用此端口；主机防火墙只允许实际浏览器局域网来源访问对应范围。不配置时使用默认 `49152..49215` 共享端口池。同主机多个节点会分别取得空闲端口；需要固定单端口时将起止值设为相同端口，需要隔离时为各节点配置互不重叠的单端口或范围。端口池耗尽或不可达不会影响节点上线，受支持的文件和终端操作可使用 Server 中继，进行中的操作可能需要重试。
 
 对话存储目录必须是 `dataDirectory` 内的非空相对路径，不能使用绝对路径、`.`、`..` 或越界片段。支持的在线 Linux 节点可由系统管理员在节点详情启用或禁用；启用会保留既有目录和保留天数配置，缺失时使用 `hosted-conversations` 与 60 天默认值，并立即生效。禁用保留现有目录、会话历史和文件；但只要有正在启动或执行任务的对话，节点就会拒绝禁用，不会取消用户对话。变更目录或保留天数前应停止节点、完成备份并确认不会留下另一份无人管理的数据。自动非活跃清理按阈值永久删除候选会话；用户确认删除对话后也会立即永久删除，不保留恢复期。
+
+**Linux 按对话限制存储空间。** 未配置 `projectQuotaSocket` 时，节点按文件大小检查总量，不能阻止 Agent 直接写入。配置后，每个对话的上传、输出和私有主目录按实际分配的磁盘空间共用当前模板的额度，单文件上传上限仍然生效。如果目标模板的上限低于当前占用，先释放空间再切换。
+
+启用前先停止节点并[备份完整存储目录和数据库](../deployment/backup-restore.md)。使用启用 `prjquota` 的独立 XFS 挂载。对应版本源码的 `mar-node/scripts/` 提供 `conversation-quota.c` 和 systemd 示例。在 Linux 上编译配额程序，按实际安装位置修改服务路径和挂载点，套接字仅允许节点账号访问。迁移时**先给每个对话的空 `data` 和 `home` 目录分配同一个项目，再复制数据**。仅复制目录不能恢复配额。用 `xfs_quota -x -c 'state -p' <挂载点>` 确认记账和强制执行均已开启，再用 `report -pn` 核对各项目上限。设置套接字路径并重启节点。若对话托管不可用，先检查挂载、套接字权限和项目设置再重试，不要改指向空目录。
 
 `computerUse.enabled` 缺失时按 `false` 处理，应通过节点详情开关管理。固定版本的 Cua Runtime 随节点安装或升级，由包管理器选择对应平台的可选依赖。开关只控制功能启停；不会下载或安装软件，也不执行 Runtime 或桌面权限检测。若实际工具调用报告缺少 Runtime，请重新安装节点并保留平台可选依赖。Cua 不使用旧版 `computerUse.runtimeExecutable`，也不会回退到 Python。
 

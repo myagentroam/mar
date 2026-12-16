@@ -1,0 +1,15 @@
+[Unit]
+Description=Apply one MAR conversation storage limit
+RequiresMountsFor=/srv/mar/storage/conversations
+
+[Service]
+ExecStart=/usr/local/libexec/mar-conversation-quota /srv/mar/storage/conversations
+StandardInput=socket
+StandardOutput=socket
+RuntimeMaxSec=5s
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_FOWNER
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/mar/storage/conversations
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

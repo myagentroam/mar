@@ -215,7 +215,8 @@ describe('Node SQLite session records', () => {
       { version: 27 },
       { version: 28 },
       { version: 29 },
-      { version: 30 }
+      { version: 30 },
+      { version: 31 }
     ]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     expect(database.raw.prepare('PRAGMA table_info(agent_sessions)').all()).toEqual(
@@ -241,7 +242,6 @@ describe('Node SQLite session records', () => {
     ).toEqual([
       { name: 'conversation_directory_changes' },
       { name: 'conversation_directory_state' },
-      { name: 'conversation_files' },
       { name: 'conversation_template_publish_jobs' },
       { name: 'conversation_template_versions' },
       { name: 'hosted_conversations' }
@@ -408,7 +408,12 @@ describe('Node SQLite session records', () => {
     expect(database.prepare('SELECT * FROM conversation_directory_state').all()).toEqual([]);
     expect(database.prepare('SELECT * FROM conversation_directory_changes').all()).toEqual([]);
     expect(database.prepare('SELECT * FROM hosted_conversation_messages').all()).toHaveLength(1);
-    expect(database.prepare('SELECT * FROM conversation_files').all()).toHaveLength(1);
+    expect(
+      database.prepare("SELECT name FROM sqlite_master WHERE name='conversation_files'").get()
+    ).toBeUndefined();
+    expect(database.prepare('SELECT * FROM conversation_inbox_recovery').all()).toEqual([
+      { conversation_id: 'conversation-1', protected_names: '[]' }
+    ]);
     expect(database.prepare('PRAGMA table_info(hosted_conversations)').all()).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'title' }),
@@ -425,7 +430,7 @@ describe('Node SQLite session records', () => {
     ).toBeUndefined();
     expect(
       database.prepare('SELECT max(version) AS version FROM node_schema_migrations').get()
-    ).toEqual({ version: 30 });
+    ).toEqual({ version: 31 });
     database.close();
   });
 
@@ -460,7 +465,8 @@ describe('Node SQLite session records', () => {
       { version: 27 },
       { version: 28 },
       { version: 29 },
-      { version: 30 }
+      { version: 30 },
+      { version: 31 }
     ]);
     expect(foreignKeyList(reopened.raw)).toEqual([]);
     expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/reopen-workspace' });
@@ -517,7 +523,8 @@ describe('Node SQLite session records', () => {
       { version: 27 },
       { version: 28 },
       { version: 29 },
-      { version: 30 }
+      { version: 30 },
+      { version: 31 }
     ]);
     expect(upgraded.getNativeSessionMetadata('codex', 'legacy-thread', workspace.id)).toMatchObject(
       {
@@ -583,7 +590,8 @@ describe('Node SQLite session records', () => {
       { version: 27 },
       { version: 28 },
       { version: 29 },
-      { version: 30 }
+      { version: 30 },
+      { version: 31 }
     ]);
     expect(restored.getWorkspace('kept')).toMatchObject({ path: '/kept' });
     expect(
@@ -884,7 +892,8 @@ describe('Node SQLite session records', () => {
       { version: 27 },
       { version: 28 },
       { version: 29 },
-      { version: 30 }
+      { version: 30 },
+      { version: 31 }
     ]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     database.close();
@@ -1082,7 +1091,8 @@ describe('Node SQLite session records', () => {
         { version: 27 },
         { version: 28 },
         { version: 29 },
-        { version: 30 }
+        { version: 30 },
+        { version: 31 }
       ]);
       expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/legacy-workspace' });
       reopened.close();
@@ -1129,7 +1139,8 @@ describe('Node SQLite session records', () => {
         { version: 27 },
         { version: 28 },
         { version: 29 },
-        { version: 30 }
+        { version: 30 },
+        { version: 31 }
       ]);
       expect(upgraded.getWorkspace('w')?.path).toBe('/legacy');
       expect(

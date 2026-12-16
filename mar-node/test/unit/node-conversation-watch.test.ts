@@ -1811,6 +1811,42 @@ describe('Node hosted conversation watch', () => {
     );
   });
 
+  it('enforces smaller template limits before starting a Run and restores them on startup failure', async () => {
+    const apply = vi.fn(async (_user: string, _key: string, _bytes: number) => {});
+    const f = await watchFixture(undefined, { check: async () => {}, apply });
+    try {
+      const conversationId = await createConversation(f);
+      expect(apply.mock.calls.map((c) => c[2])).toEqual([1_000_000]);
+      await seedUpgradeVersion(f.database, f.store, {
+        quotas: { maxStorageBytes: 500_000, maxUploadBytes: 100_000 }
+      });
+      const send = (clientMessageId: string) =>
+        f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId,
+          prompt: 'quota',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model]
+        });
+      apply.mockRejectedValueOnce(new Error('CONVERSATION_QUOTA_EXCEEDED'));
+      await expect(send('rejected')).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
+      expect(f.runtime.startRun).not.toHaveBeenCalled();
+      f.runtime.startRun.mockRejectedValueOnce(new Error('START_FAILED'));
+      await expect(send('failed')).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
+      expect(apply.mock.calls.slice(-2).map((c) => c[2])).toEqual([500_000, 1_000_000]);
+      await send('accepted');
+      expect(f.store.requireConversation(7, conversationId).quota.maxBytes).toBe(500_000);
+      expect(apply.mock.calls.map((c) => c[2])).toEqual([
+        1_000_000, 500_000, 500_000, 1_000_000, 500_000
+      ]);
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    } finally {
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
+
   it('publishes self-contained configuration and template upgrade events', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -2106,12 +2142,16 @@ const draft: ConversationTemplateDraft = {
   updatedAt: 1_000
 };
 
-async function watchFixture(now?: () => number) {
+async function watchFixture(
+  now?: () => number,
+  projectQuota?: import('../../src/hosting/conversation-quota.js').ConversationQuota
+) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-node-hosted-watch-'));
   directories.push(directory);
   const dataDirectory = join(directory, 'data');
   const database = new NodeDatabase(join(directory, 'node.sqlite'), 'node-1');
   const store = new ConversationStore({
+    ...(projectQuota ? { projectQuota } : {}),
     dataDirectory,
     rootDirectory: join(dataDirectory, 'hosted'),
     nodeId: 'node-1',

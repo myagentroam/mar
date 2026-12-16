@@ -1340,10 +1340,12 @@ function clearConversationIndex(databasePath: string): void {
     timeout: 5_000
   });
   try {
-    // Simulate loss of the complete derived index without leaving orphaned child rows.
+    expect(
+      database.prepare("SELECT name FROM sqlite_master WHERE name='conversation_files'").get()
+    ).toBeUndefined();
+    // Remove conversation metadata only. Files must remain recoverable from the directories.
     database.exec(`
       BEGIN IMMEDIATE;
-      DELETE FROM conversation_files;
       DELETE FROM hosted_conversation_messages;
       DELETE FROM hosted_conversations;
       COMMIT;

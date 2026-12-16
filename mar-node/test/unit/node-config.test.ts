@@ -160,7 +160,11 @@ describe('Node data-directory configuration', () => {
       JSON.stringify({
         serverUrl: 'https://server.example',
         dataDirectory: 'runtime-data',
-        conversationHosting: { enabled: true, storeDirectory: 'conversations' }
+        conversationHosting: {
+          enabled: true,
+          storeDirectory: 'conversations',
+          projectQuotaSocket: '/run/mar/quota.sock'
+        }
       })
     );
 
@@ -168,6 +172,7 @@ describe('Node data-directory configuration', () => {
     expect(config.conversationHosting).toEqual({
       enabled: true,
       storeDirectory: 'conversations',
+      projectQuotaSocket: '/run/mar/quota.sock',
       inactiveRetentionDays: 60
     });
     expect(conversationStorePath(config, configPath)).toBe(

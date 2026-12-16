@@ -1,8 +1,34 @@
 import { constants, type Stats } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { lstat, open, realpath } from 'node:fs/promises';
+
+// On the Linux hosting Node, pin the directory across lookup and use. O_NOFOLLOW
+// on the file alone cannot stop an output ancestor from redirecting a cached path.
+export async function withPinnedDirectory<T>(
+  directory: string,
+  use: (path: string) => Promise<T>
+): Promise<T> {
+  if (process.platform !== 'linux') return use(directory);
+  const handle = await open(
+    directory,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
+  ).catch(() => {
+    throw new Error('CONVERSATION_FILE_INVALID');
+  });
+  try {
+    const pinned = `/proc/self/fd/${handle.fd}`;
+    if ((await realpath(pinned)) !== resolve(directory))
+      throw new Error('CONVERSATION_FILE_INVALID');
+    return await use(pinned);
+  } finally {
+    await handle.close();
+  }
+}
 
 export async function assertRegularFile(path: string, expectedSize: number): Promise<void> {
-  const metadata = await regularFileMetadata(path);
+  const metadata = await withPinnedDirectory(dirname(path), (dir) =>
+    regularFileMetadata(join(dir, basename(path)))
+  );
   if (metadata.size !== expectedSize) throw new Error('CONVERSATION_FILE_INVALID');
 }
 
@@ -10,7 +36,9 @@ export async function openRegularFile(path: string) {
   // Windows cannot reject a final symlink at open through Node's O_NOFOLLOW.
   if (process.platform === 'win32') await regularFileMetadata(path);
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-  const handle = await open(path, flags).catch(() => {
+  const handle = await withPinnedDirectory(dirname(path), (dir) =>
+    open(join(dir, basename(path)), flags)
+  ).catch(() => {
     throw new Error('CONVERSATION_FILE_INVALID');
   });
   try {

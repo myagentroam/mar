@@ -307,6 +307,7 @@ export class ConversationRuns {
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
     let handle: ConversationRuntimeHandle;
+    let restoreQuota: (() => Promise<void>) | undefined;
     const startup: StartingRun = { controller: new AbortController() };
     const environment = parseSecretEnvironment(payload.processResources?.environment);
     const git =
@@ -372,6 +373,20 @@ export class ConversationRuns {
         webAccess: version.draft.networkMode !== 'NONE',
         onEvent: runtimeEvents.emit
       };
+      // Enforce reductions before the SDK can write. Increases wait for acceptance so a
+      // failed start cannot spend space that the old template would not allow.
+      if (
+        upgrade &&
+        version.draft.quotas.maxStorageBytes < conversation.quota.maxBytes &&
+        this.options.store.usesProjectQuota
+      ) {
+        restoreQuota = await this.options.store.stageQuota(
+          conversation,
+          version.draft.quotas.maxStorageBytes
+        );
+        if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+        assertRuntimeAdmission();
+      }
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);
       this.publishActivity(payload.userId, conversation, 'RUNNING', this.options.now());
@@ -381,6 +396,7 @@ export class ConversationRuns {
       await git?.close();
       if (this.startingRuns.delete(conversation.id))
         this.publishActivity(payload.userId, conversation, 'IDLE', this.options.now());
+      await restoreQuota?.();
       startup.controller.signal.throwIfAborted();
       if (upgrade !== undefined) {
         this.publishUpgradeFailure(
@@ -435,7 +451,8 @@ export class ConversationRuns {
               templateVersion: {
                 expectedActiveVersionId: upgrade.previousVersionId,
                 activeVersionId: upgrade.targetVersionId,
-                maxStorageBytes: version.draft.quotas.maxStorageBytes
+                maxStorageBytes: version.draft.quotas.maxStorageBytes,
+                quotaStaged: restoreQuota !== undefined
               }
             }),
         ...(firstNonEmptyMessage ? { temporaryTitle } : {})
@@ -461,6 +478,7 @@ export class ConversationRuns {
       this.startingRuns.delete(conversation.id);
       this.clearInterruption(conversation.id, handle.run.id);
       this.publishActivity(payload.userId, conversation, 'IDLE', completion.completedAt);
+      await restoreQuota?.();
       if (upgrade !== undefined)
         this.publishUpgradeFailure(
           conversation,

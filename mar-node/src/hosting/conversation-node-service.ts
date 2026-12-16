@@ -377,12 +377,13 @@ export class ConversationNodeService {
     const conversationId = this.id();
     const prepared = await this.options.store.prepareConversationEnvironment(
       userId,
-      conversationId
+      conversationId,
+      version.draft.quotas.maxStorageBytes
     );
-    const pathMounts = this.templates.pathMounts(prepared.paths, version);
-    const processExecutor = this.templates.processExecutor(prepared.paths, version);
     let sessionId: string | undefined;
     try {
+      const pathMounts = this.templates.pathMounts(prepared.paths, version);
+      const processExecutor = this.templates.processExecutor(prepared.paths, version);
       const session = await this.options.runtime.createSession({
         conversationId,
         homeDirectory: prepared.paths.homeDirectory,
@@ -575,7 +576,7 @@ export class ConversationNodeService {
       turns: history.turns,
       historyNextCursor: history.nextCursor,
       historyVersion: `${this.historyEpoch}:${this.historyVersions.get(conversationId) ?? 0}`,
-      files: ownerProbe ? [] : this.options.store.listFiles(userId, conversation.id),
+      files: ownerProbe ? [] : await this.options.store.filesForRead(userId, conversation.id),
       models: models.map(modelSummary),
       error: null,
       snapshotSequence
@@ -989,7 +990,10 @@ export class ConversationNodeService {
         const paths = this.options.store.pathsForConversation(payload.userId, current.id);
         this.templates.pathMounts(paths, version);
         this.templates.processExecutor(paths, version);
-        if (current.quota.usedBytes > version.draft.quotas.maxStorageBytes)
+        if (
+          !this.options.store.usesProjectQuota &&
+          current.quota.usedBytes > version.draft.quotas.maxStorageBytes
+        )
           throw new Error('CONVERSATION_QUOTA_EXCEEDED');
         const updatedAt = this.now();
         saved = await this.options.store.updateConversation(current.id, (latest) => ({
@@ -1083,7 +1087,7 @@ export class ConversationNodeService {
     const payload = conversationRequest(raw);
     const input = conversationIdInputSchema.parse(payload.data);
     return conversationFilesSchema.parse({
-      files: this.options.store.listFiles(payload.userId, input.conversationId)
+      files: await this.options.store.reconcileFiles(payload.userId, input.conversationId)
     });
   }
 
@@ -1129,7 +1133,11 @@ export class ConversationNodeService {
   private async readFile(raw: unknown): Promise<unknown> {
     const payload = conversationRequest(raw);
     const input = conversationFileReadInputSchema.parse(payload.data);
-    const file = this.options.store.requireFile(payload.userId, input.conversationId, input.fileId);
+    const file = await this.options.store.requireFile(
+      payload.userId,
+      input.conversationId,
+      input.fileId
+    );
     const path = this.options.store.filePath(payload.userId, file);
     const offset = input.offset ?? 0;
     const limit = Math.min(input.limit ?? MAX_FILE_READ_BYTES, MAX_FILE_READ_BYTES);
@@ -1153,7 +1161,7 @@ export class ConversationNodeService {
     });
   }
 
-  private describeFile(raw: unknown): ConversationFileProjection {
+  private describeFile(raw: unknown): Promise<ConversationFileProjection> {
     const payload = conversationRequest(raw);
     const { conversationId, fileId } = conversationFileTargetInputSchema.parse(payload.data);
     const store = this.options.store;
@@ -1161,7 +1169,7 @@ export class ConversationNodeService {
     return store.requireFile(payload.userId, conversationId, fileId);
   }
 
-  private prepareFileDownload(raw: unknown): { grant: string } {
+  private async prepareFileDownload(raw: unknown): Promise<{ grant: string }> {
     const payload = conversationRequest(raw);
     const { conversationId, fileId, revision, range } = conversationFileStreamInputSchema.parse(
       payload.data
@@ -1175,14 +1183,14 @@ export class ConversationNodeService {
       );
       return store.requireFile(payload.userId, conversationId, fileId);
     };
-    requireSource();
+    await requireSource();
     return {
       grant: this.fileStreamGrants.issue('conversation-file-download', async (stream, signal) => {
         const lifetime = this.fileStreamLifetime.signal;
         const close = () => stream.reset('CONVERSATION_HOSTING_UNAVAILABLE');
         lifetime.addEventListener('abort', close, { once: true });
         try {
-          const file = requireSource();
+          const file = await requireSource();
           // Match the Hosted file projection, not platform identity or timestamps from the transport.
           if (revision !== `${file.updatedAt}-${file.size}`)
             throw new Error('CONVERSATION_FILE_CONFLICT');

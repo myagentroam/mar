@@ -19,8 +19,14 @@ export function assertNodeRelations(database: DatabaseSync, legacyScheduling = f
       ON parent.id=child.workspace_id WHERE parent.id IS NULL LIMIT 1`,
     terminal_sessions: `SELECT 1 FROM terminal_sessions child LEFT JOIN workspaces parent
       ON parent.id=child.workspace_id WHERE child.workspace_id IS NOT NULL AND parent.id IS NULL LIMIT 1`,
-    conversation_files: `SELECT 1 FROM conversation_files child LEFT JOIN hosted_conversations parent
-      ON parent.id=child.conversation_id WHERE parent.id IS NULL LIMIT 1`,
+    ...(database
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_files'")
+      .get()
+      ? {
+          conversation_files: `SELECT 1 FROM conversation_files child LEFT JOIN hosted_conversations parent
+      ON parent.id=child.conversation_id WHERE parent.id IS NULL LIMIT 1`
+        }
+      : {}),
     hosted_conversation_messages: `SELECT 1 FROM hosted_conversation_messages child LEFT JOIN hosted_conversations parent
       ON parent.id=child.conversation_id WHERE parent.id IS NULL LIMIT 1`,
     hosted_conversations: `SELECT 1 FROM hosted_conversations child LEFT JOIN conversation_template_versions parent

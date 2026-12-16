@@ -1,6 +1,6 @@
 import { assertRegularFile } from './conversation-file-identity.js';
 import type { Stats } from 'node:fs';
-import { lstat, open, rename, rm, utimes, type FileHandle } from 'node:fs/promises';
+import { lstat, open, rm, utimes, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   conversationUploadControlInputSchema,
@@ -47,7 +47,6 @@ interface ActiveUpload {
   readonly mimeType: string;
   readonly size: number;
   readonly temporaryPath: string;
-  readonly targetPath: string;
   receivedBytes: number;
   status: 'UPLOADING' | 'COMPLETED' | 'CANCELLED';
   idleTimer?: NodeJS.Timeout;
@@ -153,15 +152,14 @@ export class ConversationUploads {
       throw new Error('CONVERSATION_QUOTA_EXCEEDED');
     if (status !== 'READY') throw new Error('CONVERSATION_FILE_INVALID');
     const uploadId = this.id();
-    const temporaryPath = join(paths.uploadsDirectory, `.${uploadId}.upload`);
+    const temporaryPath = join(paths.temporaryRootDirectory, `.${uploadId}.upload`);
     const name = await this.allocateUploadName(paths, payload.userId, conversation.id, input.name);
-    const targetPath = join(paths.uploadsDirectory, name);
     try {
       const handle = await open(temporaryPath, 'wx', 0o600);
       await handle.close();
     } catch (error) {
       this.releaseUploadName(conversation.id, name);
-      throw error;
+      uploadFailure(error);
     }
     const upload: ActiveUpload = {
       uploadId,
@@ -172,7 +170,6 @@ export class ConversationUploads {
       mimeType: input.mimeType,
       size: input.size,
       temporaryPath,
-      targetPath,
       receivedBytes: 0,
       status: 'UPLOADING'
     };
@@ -231,12 +228,9 @@ export class ConversationUploads {
 
   private async appendUpload(upload: ActiveUpload, handle: FileHandle, bytes: Uint8Array) {
     for (let written = 0; written < bytes.byteLength;) {
-      const { bytesWritten } = await handle.write(
-        bytes,
-        written,
-        bytes.byteLength - written,
-        upload.receivedBytes
-      );
+      const { bytesWritten } = await handle
+        .write(bytes, written, bytes.byteLength - written, upload.receivedBytes)
+        .catch(uploadFailure);
       if (bytesWritten === 0) throw new Error('CONVERSATION_UPLOAD_STATE_INVALID');
       written += bytesWritten;
       upload.receivedBytes += bytesWritten;
@@ -274,42 +268,34 @@ export class ConversationUploads {
     );
     if (
       upload.size > version.draft.quotas.maxUploadBytes ||
-      conversation.quota.usedBytes + upload.size > conversation.quota.maxBytes
+      (!this.options.store.usesProjectQuota &&
+        conversation.quota.usedBytes + upload.size > conversation.quota.maxBytes)
     )
       throw new Error('CONVERSATION_QUOTA_EXCEEDED');
     await assertUploadTemporaryFile(upload.temporaryPath, upload.size);
-    const target = await lstat(upload.targetPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined;
-      throw error;
-    });
-    if (target !== undefined) throw new Error('CONVERSATION_FILE_INVALID');
     const handle = await open(upload.temporaryPath, 'r+');
     try {
-      await handle.sync();
+      await handle.sync().catch(uploadFailure);
     } finally {
       await handle.close();
     }
-    await rename(upload.temporaryPath, upload.targetPath);
     const createdAt = this.now();
-    try {
-      await utimes(upload.targetPath, new Date(createdAt), new Date(createdAt));
-      const file: ConversationFileProjection = {
-        id: this.options.store.fileProjectionId(upload.conversationId, 'UPLOAD', upload.name),
-        conversationId: upload.conversationId,
-        category: 'UPLOAD',
-        relativePath: upload.name,
-        displayName: upload.name,
-        mimeType: upload.mimeType,
-        size: upload.size,
-        source: 'USER',
-        createdAt,
-        updatedAt: createdAt
-      };
-      upload.file = await this.options.store.registerFile(payload.userId, file);
-    } catch (error) {
-      await rename(upload.targetPath, upload.temporaryPath).catch(() => undefined);
-      throw error;
-    }
+    await utimes(upload.temporaryPath, new Date(createdAt), new Date(createdAt));
+    const file: ConversationFileProjection = {
+      id: this.options.store.fileProjectionId(upload.conversationId, 'UPLOAD', upload.name),
+      conversationId: upload.conversationId,
+      category: 'UPLOAD',
+      relativePath: upload.name,
+      displayName: upload.name,
+      mimeType: upload.mimeType,
+      size: upload.size,
+      source: 'USER',
+      createdAt,
+      updatedAt: createdAt
+    };
+    upload.file = await this.options.store
+      .registerFile(payload.userId, file, upload.temporaryPath)
+      .catch(uploadFailure);
     upload.status = 'COMPLETED';
     clearTimeout(upload.idleTimer);
     this.releaseUploadName(upload.conversationId, upload.name);
@@ -357,7 +343,7 @@ export class ConversationUploads {
     conversationId: string,
     fileId: string
   ): Promise<ConversationFileProjection> {
-    const file = this.options.store.requireFile(userId, conversationId, fileId);
+    const file = await this.options.store.requireFile(userId, conversationId, fileId);
     if (file.category !== 'UPLOAD') throw new Error('CONVERSATION_ATTACHMENT_INVALID');
     await assertRegularFile(this.options.store.filePath(userId, file), file.size);
     return file;
@@ -383,7 +369,11 @@ export class ConversationUploads {
   ): Promise<'READY' | 'INVALID_NAME' | 'TOO_LARGE' | 'QUOTA_EXCEEDED'> {
     if (Buffer.byteLength(name, 'utf8') > 255) return 'INVALID_NAME';
     if (size > draft.quotas.maxUploadBytes) return 'TOO_LARGE';
-    if (conversation.quota.usedBytes + size > conversation.quota.maxBytes) return 'QUOTA_EXCEEDED';
+    if (
+      !this.options.store.usesProjectQuota &&
+      conversation.quota.usedBytes + size > conversation.quota.maxBytes
+    )
+      return 'QUOTA_EXCEEDED';
     return 'READY';
   }
 
@@ -394,8 +384,7 @@ export class ConversationUploads {
     requestedName: string
   ): Promise<string> {
     const existingNames = new Set(
-      this.options.store
-        .listFiles(userId, conversationId)
+      (await this.options.store.filesForRead(userId, conversationId))
         .filter((file) => file.category === 'UPLOAD')
         .map((file) => canonicalUploadName(file.relativePath))
     );
@@ -508,4 +497,10 @@ async function assertUploadTemporaryFile(path: string, expectedSize: number): Pr
     metadata.size !== expectedSize
   )
     throw new Error('CONVERSATION_UPLOAD_STATE_INVALID');
+}
+
+// XFS can report allocation failure as ENOSPC even when only a project is full.
+function uploadFailure(error: unknown): never {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  throw code === 'EDQUOT' || code === 'ENOSPC' ? new Error('CONVERSATION_QUOTA_EXCEEDED') : error;
 }
