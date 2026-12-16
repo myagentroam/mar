@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/web-console",
-  "version": "0.16.63",
+  "version": "0.16.64",
   "private": true,
   "type": "module",
   "scripts": {
