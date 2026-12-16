@@ -46,6 +46,13 @@ function schemaConnection() {
 }
 
 describe('Core MySQL schema', () => {
+  it('refuses unexpected instruction scopes before changing account data in v55', async () => {
+    const step = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 55)!;
+    const execute = vi.fn(async () => [[{ COLUMN_TYPE: "enum('COMMON','UNKNOWN')" }], []]);
+    await expect(step.up({ execute } as never)).rejects.toThrow('SERVER_DATABASE_SCHEMA_INVALID');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('creates or reuses the minimal schedule projection table but rejects a wrong existing structure', async () => {
     const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 41)!;
     const schema = CORE_MYSQL_SCHEMA.scheduled_task_index!.replace(
@@ -851,7 +858,7 @@ describe('Core MySQL schema', () => {
     );
     expect(CORE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual([
       9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54
+      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55
     ]);
     expect(CORE_MYSQL_SCHEMA.mail_templates).toContain('`kind` enum');
     expect(CORE_MYSQL_SCHEMA.mail_deliveries).toContain('`payload_hash` char(64)');

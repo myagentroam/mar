@@ -301,8 +301,17 @@ const USERS_SCHEMA_V50 = USERS_SCHEMA_V46.replace(
   "  `intelligent_ui_enabled` tinyint(1) NOT NULL DEFAULT '1',\n  PRIMARY KEY"
 );
 
+const WORK_INSTRUCTION_SCOPE = "enum('COMMON','CODEX','CLAUDE_CODE','OPENCODE','MAR_AGENT')";
+const PERSONAL_INSTRUCTION_SCOPE =
+  "enum('COMMON','CODEX','CLAUDE_CODE','OPENCODE','MAR_AGENT','CONVERSATION')";
+const ADD_CONVERSATION_SCOPE = `ALTER TABLE user_personal_instructions MODIFY COLUMN scope ${PERSONAL_INSTRUCTION_SCOPE} NOT NULL`;
+
 export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...CORE_MYSQL_SCHEMA_V19,
+  user_personal_instructions: CORE_MYSQL_SCHEMA_V19['user_personal_instructions']!.replace(
+    WORK_INSTRUCTION_SCOPE,
+    PERSONAL_INSTRUCTION_SCOPE
+  ),
   nodes: CORE_MYSQL_SCHEMA_V19['nodes']!.replace(
     '  `metadata` json NOT NULL,',
     "  `metadata` json NOT NULL,\n  `upgrade_snapshot` json DEFAULT NULL,\n  `idle_upgrade_enabled` tinyint(1) NOT NULL DEFAULT '1',"
@@ -1175,6 +1184,30 @@ export const CORE_MYSQL_MIGRATIONS = [
         );
       await validateMysqlSchema(connection, {
         conversation_template_publish_jobs: CORE_MYSQL_SCHEMA['conversation_template_publish_jobs']!
+      });
+    }
+  },
+  {
+    version: 55,
+    name: 'conversation_personal_instructions',
+    checksum: createHash('sha256').update(ADD_CONVERSATION_SCOPE).digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [rows] = (await connection.execute(
+        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_personal_instructions' AND COLUMN_NAME='scope'"
+      )) as [readonly Record<string, unknown>[], unknown];
+      const type = rows[0]?.['COLUMN_TYPE'];
+      if (type === WORK_INSTRUCTION_SCOPE) {
+        await validateMysqlSchema(
+          connection,
+          mysqlSchemaWithoutForeignKeys({
+            user_personal_instructions: CORE_MYSQL_SCHEMA_V19['user_personal_instructions']!
+          })
+        );
+        await connection.execute(ADD_CONVERSATION_SCOPE);
+      } else if (type !== PERSONAL_INSTRUCTION_SCOPE)
+        throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+      await validateMysqlSchema(connection, {
+        user_personal_instructions: CORE_MYSQL_SCHEMA['user_personal_instructions']!
       });
     }
   }
