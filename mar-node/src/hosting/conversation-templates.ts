@@ -23,6 +23,7 @@ export interface ConversationProcessExecutorInput {
   readonly outputDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
+  readonly git?: import('../service/sandbox-git.js').SandboxGitMount;
   readonly packageRuntime?: LinuxSandboxRuntime;
   readonly connectorMounts?: readonly WorkspacePathMount[];
   readonly temporaryDirectory: string;
@@ -124,9 +125,11 @@ export class ConversationTemplates {
     generatedImagesDirectory?: string,
     generatedImagesLogicalPath?: string,
     connectorMounts: readonly WorkspacePathMount[] = [],
-    packageRuntime?: LinuxSandboxRuntime
+    packageRuntime?: LinuxSandboxRuntime,
+    git?: ConversationProcessExecutorInput['git']
   ): LocalProcessExecutor {
     return this.processExecutorFactory({
+      ...(git ? { git } : {}),
       workspaceDirectory: version.templateDirectory,
       sourceWorkspacePath: version.sourceWorkspacePath,
       inboxDirectory: paths.uploadsDirectory,

@@ -72,6 +72,7 @@ import {
   conversationOwnerSnapshot,
   conversationRuntimeModels,
   prepareConversationRuntimeResources,
+  type ConversationProcessResources,
   prepareConversationMessageContext,
   prepareConversationWatchContext
 } from './conversation-context.js';
@@ -125,7 +126,7 @@ export type ConversationFileStreamTicket = {
       readonly descriptor: ConversationFileStreamInput;
     }
 );
-interface ConversationRouteDependencies {
+interface ConversationRouteDependencies extends ConversationProcessResources {
   readonly directory: ConversationDirectory;
   readonly searchBackendAvailable?: () => boolean;
   readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];

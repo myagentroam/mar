@@ -14,8 +14,14 @@ import type { MarAgentModelService } from './mar-agent-model-service.js';
 import { assertLegacyModelCompatibility } from './run-model-payload.js';
 import type { MarAgentRuntimeModelService } from './mar-agent-runtime-model-service.js';
 import { requestConversationNode } from './conversation-http-support.js';
+import { prepareGitExecutionContext } from './git-execution-forwarding.js';
+import type { PersonalGitService } from './personal-git-service.js';
 
-interface ConversationContextDependencies {
+export interface ConversationProcessResources {
+  readonly personalEnvironment?: (userId: number) => Promise<Readonly<Record<string, string>>>;
+  readonly git?: Pick<PersonalGitService, 'getRuntime'>;
+}
+interface ConversationContextDependencies extends ConversationProcessResources {
   readonly searchBackendAvailable?: () => boolean;
   readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
@@ -170,10 +176,14 @@ export async function prepareConversationMessageContext(
   if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
     throw new Error('MAR_AGENT_MODEL_DISABLED');
   const preparedExecution = prepareConversationRuntimeResources(runtime);
-  const [instructions, intelligentUi] = await Promise.all([
+  const [environment, git, instructions, intelligentUi] = await Promise.all([
+    input.personalEnvironment?.(actor.userId),
+    input.git && prepareGitExecutionContext(input.git, actor.userId),
     input.conversationInstructions?.(actor.userId),
     input.intelligentUiEnabled?.(actor.userId)
   ]);
+  if (environment) preparedExecution.environment = environment;
+  if (git?.gitConfiguration) preparedExecution.gitConfiguration = git.gitConfiguration;
   if (instructions) preparedExecution.personalInstructions = instructions;
   if (intelligentUi !== undefined) {
     preparedExecution.dispatchHints = {

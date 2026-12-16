@@ -1,4 +1,9 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { once } from 'node:events';
+import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
+import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
+import { acquireSandboxGit } from '../../src/service/sandbox-git.js';
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { PersonalGitRuntime } from '../../../packages/protocol/src/git-identity.js';
@@ -16,6 +21,145 @@ import {
 vi.setConfig({ testTimeout: 30_000 });
 
 describe('GitExecutionService real Git integration', () => {
+  it.runIf(process.platform === 'linux')(
+    'removes hosted resources when credential preparation fails',
+    async () => {
+      const root = await temporaryDirectory();
+      try {
+        await expect(acquireSandboxGit(12, { credentials: 'invalid' }, {}, root)).rejects.toThrow(
+          'GIT_CONFIGURATION_INVALID'
+        );
+        expect(await readdir(root)).toEqual([]);
+      } finally {
+        await removeDirectory(root);
+      }
+    }
+  );
+
+  it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
+    'uses personal HTTPS and encrypted SSH credentials inside a hosted sandbox and retires the mount',
+    async () => {
+      const root = await temporaryDirectory();
+      const secret = randomSecret();
+      const https = await GitHttpTestServer.createHttps([{ username: 'fixture', secret }]);
+      const ssh = await GitSshTestServer.create();
+      try {
+        const httpsRemote = await https.createRepository('team/one');
+        const sshRemote = await ssh.createRepository('team/two');
+        const key = await ssh.createKey('hosted', randomSecret());
+        const config = runtime(
+          'Hosted Fixture',
+          'hosted@example.invalid',
+          httpsCredential('fixture', secret, https, ''),
+          sshCredential('hosted', ssh, key.privateKey, key.passphrase)
+        );
+        const workspaceDirectory = join(root, 'template');
+        const inboxDirectory = join(root, 'inbox');
+        const outputDirectory = join(root, 'output');
+        const temporaryDirectoryPath = join(root, 'tmp');
+        for (const directory of [
+          workspaceDirectory,
+          inboxDirectory,
+          outputDirectory,
+          temporaryDirectoryPath
+        ])
+          await mkdir(directory);
+        for (const name of ['inbox', 'output']) await mkdir(join(workspaceDirectory, name));
+        if (!https.certificateAuthority) throw new Error('Missing test CA');
+        await copyFile(https.certificateAuthority, join(inboxDirectory, 'ca.pem'));
+        const trust = (await readFile(ssh.knownHosts, 'utf8')).trim();
+        await writeFile(
+          ssh.knownHosts,
+          trust.replace(' ', ',alias.invalid ') +
+            ' private-comment\n' +
+            trust.replace(/^\S+/u, 'unrelated.invalid') +
+            '\n'
+        );
+        const run = async (
+          git: Awaited<ReturnType<typeof acquireSandboxGit>>,
+          networkMode: 'UNRESTRICTED' | 'NONE',
+          script: string
+        ) => {
+          const executor = new BubblewrapSandboxExecutor({
+            profile: conversationSandboxProfile({
+              workspaceDirectory,
+              inboxDirectory,
+              outputDirectory,
+              temporaryDirectory: temporaryDirectoryPath,
+              networkMode,
+              git: git.profile
+            })
+          });
+          const child = await executor.spawn({
+            cwd: workspaceDirectory,
+            command: '/bin/bash',
+            args: ['-ec', script],
+            environment: git.environment,
+            environmentKeys: Object.keys(git.environment),
+            detached: false
+          });
+          child.stdin.end();
+          child.stdout.resume();
+          let errors = '';
+          child.stderr.on('data', (chunk) => (errors += String(chunk)));
+          const [code] = await once(child, 'close');
+          return { code, errors };
+        };
+        const git = await acquireSandboxGit(
+          12,
+          config,
+          { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/inbox/ca.pem' },
+          root,
+          ssh.knownHosts
+        );
+        try {
+          assertNoSecretInEnvironment(git.environment, [secret, key.privateKey, key.passphrase!]);
+          await writeFile(ssh.knownHosts, '');
+          const online = await run(
+            git,
+            'UNRESTRICTED',
+            `test "$DEMO" = personal
+          git clone ${httpsRemote} /workspace/output/one
+          git clone ${sshRemote} /workspace/output/two`
+          );
+          expect(online.code, online.errors).toBe(0);
+          const trustFiles = (await readdir(git.profile.mount.source, { recursive: true })).filter(
+            (name) => name.endsWith('.hosts')
+          );
+          expect(trustFiles).toHaveLength(1);
+          expect(await readFile(join(git.profile.mount.source, trustFiles[0]!), 'utf8')).toBe(
+            trust + '\n'
+          );
+          expect(existsSync(join(git.profile.mount.source, 'known_hosts'))).toBe(false);
+          const offline = await run(
+            git,
+            'NONE',
+            `test "$(git -C /workspace/output/one config user.name)" = 'Hosted Fixture'
+          test "$(git -C /workspace/output/two config user.email)" = hosted@example.invalid`
+          );
+          expect(offline.code, offline.errors).toBe(0);
+        } finally {
+          await git.close();
+        }
+        expect(existsSync(git.profile.mount.source)).toBe(false);
+        // The next Run must not reuse the previous trust snapshot, even for the same user.
+        for (const record of ['', trust + '\n@revoked ' + trust + '\n']) {
+          await writeFile(ssh.knownHosts, record);
+          const next = await acquireSandboxGit(12, config, {}, root, ssh.knownHosts);
+          try {
+            const denied = await run(next, 'UNRESTRICTED', `git ls-remote ${sshRemote}`);
+            expect(denied.code).toBe(128);
+            expect(denied.errors).toContain('Host key verification failed');
+          } finally {
+            await next.close();
+          }
+        }
+        expect((await readdir(root)).filter((name) => name.startsWith('git-'))).toEqual([]);
+      } finally {
+        await Promise.all([ssh.close(), https.close(), removeDirectory(root)]);
+      }
+    }
+  );
   it('isolates HTTPS credentials per user while cloning, fetching, pushing, and injecting commit identity', async () => {
     const secretA = randomSecret();
     const secretB = randomSecret();

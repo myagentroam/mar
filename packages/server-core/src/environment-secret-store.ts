@@ -4,6 +4,7 @@ import {
   discardMysqlAudits,
   resourceAuditEvent
 } from './audit.js';
+import { secretEnvironment } from './secret-environment.js';
 import type { AuditObserver } from './audit.js';
 import type { ResourceOwnership } from '@myagentroam/protocol';
 
@@ -21,6 +22,17 @@ const MAX_VALUE_BYTES = 16 * 1024;
 const MAX_SCOPE_SECRETS = 128;
 export abstract class EnvironmentSecretStore {
   constructor(protected readonly database: { readonly raw: Pool } & Partial<AuditObserver>) {}
+  /** Hosted users have template access, not implicit access to the source Node's secrets. */
+  async resolvePersonal(userId: number): Promise<Readonly<Record<string, string>>> {
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      "SELECT name,secret_value FROM environment_secrets WHERE scope='PERSONAL' AND owner_user_id=?",
+      [userId]
+    );
+    return secretEnvironment(
+      rows.map((row) => [String(row.name), String(row.secret_value)] as const)
+    );
+  }
+
   protected abstract assertWrite(
     user: Actor,
     scope: EnvironmentSecretScope,

@@ -976,6 +976,8 @@ export async function composeServerApplication(
       registerConversationRoutes({
         prepareMemory: (user, target) => memoryRuntime.prepare(user, target),
         directory: conversationDirectory,
+        personalEnvironment: (userId) => environmentSecrets.resolvePersonal(userId),
+        git: personalGit,
         conversationInstructions: (userId) => personalInstructions.forConversation(userId),
         ...searchProjection,
         intelligentUiEnabled,

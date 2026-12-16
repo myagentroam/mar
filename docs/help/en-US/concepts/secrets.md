@@ -14,7 +14,9 @@ Environment secrets pass API keys, tokens, and other sensitive values to Agents 
 | Node         | Values limited to one Node                                    | Node details        |
 | Organization | Shared enterprise values, optionally inherited by descendants | Environment Secrets |
 
-Organization values merge from distant to nearest ancestors, with the nearest effective value taking priority. Node, Workspace, and personal values then override in the order shown above. Community Edition has no organization environment secrets.
+**Chat uses only your personal environment secrets.** Each new run reads the latest values, without inheriting secrets from the organization, Node, Workspace, or template author. The sandbox protects system variables such as `PATH` and `HOME`. Programs can read injected values and use your [Git credentials](../workbench/terminal.md#personal-git-identity-and-credentials). Use only trusted templates and code.
+
+In Work mode, organization values merge from distant to nearest ancestors, with the nearest effective value taking priority. Node, Workspace, and personal values then override in the order shown above. Community Edition has no organization environment secrets.
 
 Workspace secrets are available only to runs, scheduled executions, MCP configuration, and Workspace terminals for that Workspace—not other Workspaces on the Node, Node-level terminals, or conversations. Only users who can manage the Workspace can view or change its secrets; permission to use a Workspace is not enough. Removing a Workspace deletes its secrets.
 

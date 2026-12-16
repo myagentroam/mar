@@ -15,7 +15,7 @@ import {
   withConversationFileSource
 } from './conversation-file-reader.js';
 import { ConversationUploads } from './conversation-uploads.js';
-import { ConversationRuns } from './conversation-runs.js';
+import { ConversationRuns, type HostedProcessResources } from './conversation-runs.js';
 import { ConversationFileOperations } from './conversation-file-operations.js';
 import type { ConversationRuntimeEvent, ConversationRuntime } from './runtime-contracts.js';
 export type {
@@ -1327,6 +1327,7 @@ interface SnapshotContext {
 
 interface ConversationRequestPayload extends SnapshotContext {
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+  readonly processResources?: HostedProcessResources;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
@@ -1356,6 +1357,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentConnectors,
     __searchBackendAvailable,
     __memory,
+    __hostedProcess,
     __intelligentUi,
     personalInstructions,
     __workspaceWatchSessionHash,
@@ -1391,6 +1393,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   return {
     data,
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
+    ...(__hostedProcess ? { processResources: __hostedProcess as HostedProcessResources } : {}),
     ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),

@@ -412,6 +412,74 @@ describe('Node hosted conversation watch', () => {
       f.database.close();
     }
   });
+  it.runIf(process.platform === 'linux')(
+    'keeps the native handle cancellable and retires hosted Git after interruption',
+    async () => {
+      const f = await watchFixture();
+      const done = Promise.withResolvers<{ status: 'INTERRUPTED'; completedAt: number }>();
+      class Handle {
+        readonly run = {
+          id: 'native',
+          status: 'RUNNING' as const,
+          startedAt: 2000,
+          completedAt: null
+        };
+        readonly completion = done.promise;
+        cancel() {
+          done.resolve({ status: 'INTERRUPTED', completedAt: 2300 });
+          return true;
+        }
+      }
+      try {
+        const conversationId = await createConversation(f);
+        const temporary = f.store.pathsForConversation(7, conversationId).temporaryRootDirectory;
+        const directories = async () =>
+          (await readdir(temporary)).filter((name) => name.startsWith('git-'));
+        f.runtime.startRun.mockResolvedValueOnce(new Handle());
+        await f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId: 'git-message',
+          prompt: 'hello',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model],
+          __hostedProcess: {
+            gitConfiguration: {
+              credentials: [
+                {
+                  id: 'fixture',
+                  name: 'fixture',
+                  protocol: 'HTTPS',
+                  host: 'git.example.test',
+                  port: 443,
+                  pathPrefix: 'team/demo',
+                  username: 'fixture',
+                  commitName: '',
+                  commitEmail: '',
+                  secret: 'test-only'
+                }
+              ]
+            }
+          }
+        });
+        expect(await directories()).toHaveLength(1);
+        const interrupted = await f.service.operations()['conversation.runtime.interrupt']!({
+          conversationId,
+          __requestUserId: 7
+        });
+        expect(interrupted).toEqual({ interrupted: true });
+        await vi.waitFor(() =>
+          expect(f.store.findMessage(7, conversationId, 'git-message')?.status).toBe('INTERRUPTED')
+        );
+        expect(await directories()).toEqual([]);
+      } finally {
+        done.resolve({ status: 'INTERRUPTED', completedAt: 2300 });
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
+
   it('releases the admission after a runtime start failure so a later message can start', async () => {
     const f = await watchFixture();
     try {

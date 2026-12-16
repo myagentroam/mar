@@ -46,7 +46,9 @@ lastUpdated: 2026-12-16
 
 远程地址可以填写 `https://git.example.com/team/project.git` 或 `git@git.example.com:team/project.git`；系统按其中的协议、主机、端口和完整仓库路径精确选择当前用户凭据。若同一 SSH 私钥适用于某主机下的全部仓库，可以填写 `git@git.example.com`；完整仓库规则优先于同一主机规则。HTTPS 默认端口为 443，SSH 为 22。同一规则不能保存两套账号。对已有仓库执行 Git 时，提交身份随当前分支上游、或 `origin` 匹配到的凭据注入；命中完整身份时，`git config user.name` 与 `git config user.email` 显示当前有效身份，但不会写入全局 Git 配置或 `.git/config`。没有匹配规则、没有远程或未填写完整提交身份时，保留当前环境／仓库原有身份和认证。命中规则后认证失败不会尝试其他个人账号。
 
-保存后创建新终端，照常执行 `git clone https://git.example.com/team/project.git` 或 `git clone git@git.example.com:team/project.git`，无需额外的账号选择命令。克隆只创建目录，不自动登记工作区。Agent 从普通工作区执行的 Git 命令同样使用发起者配置；对话不应用此设置。
+保存后创建新终端，照常执行 `git clone https://git.example.com/team/project.git` 或 `git clone git@git.example.com:team/project.git`，无需额外的账号选择命令。克隆只创建目录，不自动登记工作区。Agent 从普通工作区执行的 Git 命令同样使用发起者配置。
+
+**对话模式**每轮新运行使用你的个人 Git 配置，不继承模板来源工作区的设置。运行中的追加消息不会切换凭据。只有允许联网的模板才能访问远程仓库；如 SSH 主机校验失败，请联系节点管理员核实主机密钥。对话中的程序可以使用这些凭据，请只运行可信代码。
 
 登记工作区时可以勾选“不覆盖 Git 参数”，工作区详情中也可由管理者修改；该选项影响工作区所有用户。已有工作区升级后默认保留原配置，新登记默认启用个人配置。普通使用者可查看策略但不能修改。勾选后保留节点／仓库原有身份与认证，不修改全局 Git 或 `.git/config`。低于当前业务基线的节点需先[升级](../deployment/upgrade.md)，不能用于工作区操作。
 

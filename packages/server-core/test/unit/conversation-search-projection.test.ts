@@ -48,11 +48,23 @@ describe('hosted execution search projection', () => {
       .fn()
       .mockResolvedValueOnce('Discuss options')
       .mockResolvedValueOnce('');
+    const personalEnvironment = vi
+      .fn()
+      .mockResolvedValueOnce({ DEMO: 'fixture' })
+      .mockResolvedValueOnce({});
+    const git = {
+      getRuntime: vi
+        .fn()
+        .mockResolvedValueOnce({ credentials: [{ id: 'fixture' }] })
+        .mockResolvedValueOnce({ credentials: [] })
+    };
     const intelligentUiEnabled = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const assertCanUse = vi.fn(async () => snapshot.template);
     const deps: Parameters<typeof prepareConversationMessageContext>[0] = {
       intelligentUiEnabled,
       conversationInstructions,
+      personalEnvironment,
+      git,
       searchBackendAvailable: () => false,
       templates: { assertCanUse, runtimeContext: vi.fn(), publishedConnectorIds: vi.fn() },
       models: { runtimeConfigurationsForUser: vi.fn(async () => []), runtimeForUser: vi.fn() },
@@ -61,6 +73,10 @@ describe('hosted execution search projection', () => {
     const actor = { userId: 7 } as CurrentUserSession;
     for (const enabled of [true, false]) {
       const context = await prepareConversationMessageContext(deps, actor, identifiers, undefined);
+      expect(context.preparedExecution.environment).toEqual(enabled ? { DEMO: 'fixture' } : {});
+      expect(context.preparedExecution.gitConfiguration).toEqual(
+        enabled ? { credentials: [{ id: 'fixture' }] } : undefined
+      );
       expect(context.preparedExecution.personalInstructions).toBe(
         enabled ? 'Discuss options' : undefined
       );
@@ -77,6 +93,8 @@ describe('hosted execution search projection', () => {
     await expect(
       prepareConversationMessageContext(deps, actor, identifiers, undefined)
     ).rejects.toThrow('CONVERSATION_TEMPLATE_NOT_AUTHORIZED');
+    expect(personalEnvironment.mock.calls).toEqual([[7], [7]]);
+    expect(git.getRuntime.mock.calls).toEqual([[7], [7]]);
     expect(conversationInstructions.mock.calls).toEqual([[7], [7]]);
     expect(intelligentUiEnabled.mock.calls).toEqual([[7], [7]]);
   });

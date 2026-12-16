@@ -1,3 +1,5 @@
+import { acquireSandboxGit } from '../service/sandbox-git.js';
+import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import { openRegularFile } from './conversation-file-identity.js';
 import { readBoundedFileBytes } from '../util/bounded-file-read.js';
 import {
@@ -77,6 +79,11 @@ class HostedRunEvents {
   }
 }
 
+export type HostedProcessResources = Pick<
+  import('@myagentroam/protocol').PreparedExecution,
+  'environment' | 'gitConfiguration'
+>;
+
 interface ConversationRunsOptions {
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
 
@@ -132,6 +139,7 @@ export class ConversationRuns {
     readonly conversation: ConversationManifest;
     readonly clientMessageId: string;
     readonly handle: ConversationRuntimeHandle;
+    readonly settlementResult: ConversationRuntimeHandle['completion'];
     readonly events: HostedRunEvents;
   }): void {
     const { conversation, handle, userId } = input;
@@ -156,10 +164,7 @@ export class ConversationRuns {
       .catch(() => undefined);
     const settlement = Promise.resolve().then(async () => {
       try {
-        const completion = await handle.completion.catch(() => ({
-          status: 'FAILED' as const,
-          completedAt: this.options.now()
-        }));
+        const completion = await input.settlementResult;
         await this.waitForNativeAdmission(handle);
         await this.finishRun(userId, conversation.id, handle.run, completion, unprojectedTitle, [
           ...(input.memory
@@ -193,6 +198,7 @@ export class ConversationRuns {
       readonly compact?: unknown;
       readonly searchBackendAvailable?: boolean;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+      readonly processResources?: HostedProcessResources;
       readonly personalInstructions?: string;
       readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
@@ -299,14 +305,25 @@ export class ConversationRuns {
       generatedImagesLogicalPath,
       temporaryDirectory
     );
-    if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-    // Preparation can yield to deletion; do not start after the delete path checks for a Run.
-    assertRuntimeAdmission();
     const runtimeEvents = this.runtimeEvents(conversation.id);
     let handle: ConversationRuntimeHandle;
     const startup: StartingRun = { controller: new AbortController() };
+    const environment = parseSecretEnvironment(payload.processResources?.environment);
+    const git =
+      payload.processResources?.gitConfiguration === undefined
+        ? undefined
+        : await acquireSandboxGit(
+            payload.userId,
+            payload.processResources.gitConfiguration,
+            environment,
+            paths.temporaryRootDirectory
+          );
     try {
+      // Preparation can yield to deletion; check once after all resources are ready.
+      if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+      assertRuntimeAdmission();
       const runInput: ConversationRuntimeRunInput = {
+        executionEnvironment: git?.environment ?? environment,
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}
           : { onModelUsage: (usage) => this.options.modelUsage!(payload.usageGrant!, usage) }),
@@ -349,7 +366,8 @@ export class ConversationRuns {
           generatedImagesDirectory,
           generatedImagesLogicalPath,
           connectorMounts,
-          packageRuntime
+          packageRuntime,
+          git?.profile
         ),
         webAccess: version.draft.networkMode !== 'NONE',
         onEvent: runtimeEvents.emit
@@ -360,6 +378,7 @@ export class ConversationRuns {
       handle = await this.options.runtime.startRun(runInput);
       startup.handle = handle;
     } catch (error) {
+      await git?.close();
       if (this.startingRuns.delete(conversation.id))
         this.publishActivity(payload.userId, conversation, 'IDLE', this.options.now());
       startup.controller.signal.throwIfAborted();
@@ -376,6 +395,13 @@ export class ConversationRuns {
     }
     const startedAt = handle.run.startedAt;
     let messageCreated = false;
+    // Keep the native handle intact. Both acceptance paths wait for the same resource cleanup.
+    const settlementResult = handle.completion
+      .catch(() => ({
+        status: 'FAILED' as const,
+        completedAt: this.options.now()
+      }))
+      .finally(git?.close);
     let accepted: {
       readonly conversation: ConversationManifest;
     };
@@ -420,10 +446,7 @@ export class ConversationRuns {
       } catch {
         // Preserve the original persistence failure.
       }
-      const completion = await handle.completion.catch(() => ({
-        status: 'FAILED' as const,
-        completedAt: this.options.now()
-      }));
+      const completion = await settlementResult;
       if (messageCreated)
         try {
           this.options.store.finishMessage(
@@ -467,6 +490,7 @@ export class ConversationRuns {
       conversation,
       clientMessageId: input.clientMessageId,
       handle,
+      settlementResult,
       events: runtimeEvents
     });
     this.startingRuns.delete(conversation.id);

@@ -549,7 +549,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         : undefined;
     let host: AgentHost;
     let models: MarAgentRuntimeModel[] = [];
-    const runInput = 'connectors' in input ? input : undefined;
+    const runInput = 'clientMessageId' in input ? input : undefined;
     let connectorExecution: LoadedConnectorExecution | undefined;
     let connectorResourcesTransferred = false;
     const compact = 'compact' in input ? input.compact : undefined;
@@ -635,14 +635,11 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       );
       const extensions = {
         ...combinedExtensions,
-        ...(connectorExecution === undefined
-          ? {}
-          : {
-              environment: {
-                ...combinedExtensions.environment,
-                ...connectorExecution.environment
-              }
-            })
+        environment: {
+          ...runInput?.executionEnvironment,
+          ...combinedExtensions.environment,
+          ...connectorExecution?.environment
+        }
       };
       host = this.#createHost({
         ...(this.#publishModelResource === undefined

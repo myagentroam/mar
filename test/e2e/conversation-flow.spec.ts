@@ -450,6 +450,44 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         writeFile(join(homeDirectory, 'sdk-home-marker.txt'), 'sdk home marker must stay private\n')
       )
     );
+    const { secret: personal } = await writeJson<{ secret: { id: string } }>(
+      admin,
+      'POST',
+      '/api/environment-secrets',
+      { scope: 'PERSONAL', name: 'HOSTED_PERSONAL', value: 'fixture-private-value' },
+      201
+    );
+    await writeJson(
+      member,
+      'POST',
+      '/api/environment-secrets',
+      { scope: 'PERSONAL', name: 'HOSTED_OTHER', value: 'other-user-value' },
+      201
+    );
+    await writeJson(
+      admin,
+      'POST',
+      '/api/environment-secrets',
+      { scope: 'NODE', nodeId, name: 'HOSTED_NODE_ONLY', value: 'node-private-value' },
+      201
+    );
+    await writeJson(
+      admin,
+      'POST',
+      '/api/personal-git/credentials',
+      {
+        name: 'Hosted fixture',
+        protocol: 'HTTPS',
+        host: 'git.example.test',
+        port: 443,
+        pathPrefix: 'team/demo',
+        username: 'fixture',
+        commitName: 'Hosted User',
+        commitEmail: 'hosted@example.test',
+        secret: 'fixture-git-password'
+      },
+      201
+    );
     const prefsPath = join(adminDiskSession.homeDirectory, '..', 'data', 'inbox', 'AGENTS.md');
     await writeFile(prefsPath, 'PRIVATE_INBOX_ONE');
     for (const [scope, content] of [
@@ -594,6 +632,10 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     if (!sandboxOutput || !('blocks' in sandboxOutput)) throw new Error('HOSTED_OUTPUT_MISSING');
     const sandboxStdout = sandboxOutput.blocks.find((block) => block.channel === 'STDOUT')?.text;
     expect(sandboxStdout).toContain('SDK_SESSION_HOME_MARKER=hidden');
+    expect(JSON.stringify([firstSnapshot, modelRequests])).not.toMatch(
+      /fixture-private-value|fixture-git-password/
+    );
+    await writeNoContent(admin, 'DELETE', `/api/environment-secrets/${personal.id}`, {});
     expect(sandboxStdout).toContain('HOSTED_ALIAS_GUIDE=template version one');
     expect(sandboxStdout).toContain('HOSTED_TEMPLATE_TOOL=template tool');
     expect(sandboxStdout).toMatch(

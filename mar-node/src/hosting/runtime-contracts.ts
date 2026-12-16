@@ -100,6 +100,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly systemInstruction: string;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+  readonly executionEnvironment?: Readonly<Record<string, string>>;
   readonly personalInstructions?: string;
   readonly conversationPreferences?: string;
   readonly intelligentUi?: boolean;
