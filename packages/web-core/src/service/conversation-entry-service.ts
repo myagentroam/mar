@@ -3,6 +3,7 @@ import {
   conversationModelOptionsSchema,
   conversationSnapshotSchema,
   type ConversationTemplateSummary,
+  type MarAgentReasoningEffort,
   type ConversationModelOptions,
   type ConversationSnapshot,
   type ConversationUpload
@@ -46,6 +47,7 @@ interface FirstMessageSubmission {
       readonly attachmentIds: readonly string[];
       readonly clientMessageId: string;
       readonly modelId?: string;
+      readonly reasoningEffort?: MarAgentReasoningEffort;
     }): Promise<unknown>;
   };
   readonly select: (snapshot: ConversationSnapshot) => Promise<void>;
@@ -64,6 +66,7 @@ export interface ConversationEntryService {
   readonly modelOptionsLoaded: Readonly<Ref<boolean>>;
   readonly modelOptionsReadState: Readonly<Ref<ModelOptionsReadState>>;
   readonly selectedModelId: Ref<string | undefined>;
+  readonly selectedEffort: Ref<MarAgentReasoningEffort | undefined>;
   readonly prompt: Ref<string>;
   readonly attachments: Ref<ConversationAttachment[]>;
   readonly submitting: Ref<boolean>;
@@ -82,7 +85,7 @@ export interface ConversationEntryService {
   addFiles(files: Iterable<File>): void;
   removeAttachment(id: string): void;
   retryAttachment(id: string): Promise<void>;
-  submit(): Promise<boolean>;
+  submit(reasoningEffort?: MarAgentReasoningEffort): Promise<boolean>;
   suspend(): void;
   resume(): void;
   dispose(): void;
@@ -110,6 +113,8 @@ export function createConversationEntryService(
   const modelOptionsLoaded = ref(false);
   const modelOptionsReadState = ref<ModelOptionsReadState>('idle');
   const selectedModelId = ref<string>();
+  // This belongs to the resumable draft, not the lifetime of its mounted Composer.
+  const selectedEffort = ref<MarAgentReasoningEffort>();
 
   function resetModelOptions(): void {
     modelLoadSequence += 1;
@@ -117,6 +122,7 @@ export function createConversationEntryService(
     modelOptionsLoaded.value = false;
     modelOptionsReadState.value = 'idle';
     selectedModelId.value = undefined;
+    selectedEffort.value = undefined;
   }
   const prompt = ref('');
   const attachments = ref<ConversationAttachment[]>([]);
@@ -245,7 +251,7 @@ export function createConversationEntryService(
     }
   }
 
-  async function submit(): Promise<boolean> {
+  async function submit(reasoningEffort?: MarAgentReasoningEffort): Promise<boolean> {
     if (
       submitting.value ||
       disposed ||
@@ -286,6 +292,7 @@ export function createConversationEntryService(
         attachmentIds: attachments.value.flatMap((attachment) =>
           attachment.fileId === undefined ? [] : [attachment.fileId]
         ),
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
         modelId: current.conversation.modelId
       };
       const fingerprint = JSON.stringify(input);
@@ -300,6 +307,7 @@ export function createConversationEntryService(
       releaseAttachments();
       messageIntent = undefined;
       target.value = undefined;
+      selectedEffort.value = undefined;
       return active && expectedGeneration === generation;
     } catch (error) {
       if (
@@ -386,6 +394,7 @@ export function createConversationEntryService(
         ? currentModelId
         : (response.defaultModelId ?? undefined);
       if (currentModelId !== undefined && nextModelId !== currentModelId) resetCreationIntent();
+      if (nextModelId !== currentModelId) selectedEffort.value = undefined;
       models.value = response.models;
       selectedModelId.value = nextModelId;
       modelOptionsLoaded.value = true;
@@ -411,7 +420,10 @@ export function createConversationEntryService(
   function selectModel(modelId: string): void {
     if (!models.value.some((model) => model.id === modelId))
       throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
-    if (selectedModelId.value !== modelId) resetCreationIntent();
+    if (selectedModelId.value !== modelId) {
+      selectedEffort.value = undefined;
+      resetCreationIntent();
+    }
     selectedModelId.value = modelId;
   }
 
@@ -478,6 +490,7 @@ export function createConversationEntryService(
     modelOptionsLoaded,
     modelOptionsReadState,
     selectedModelId,
+    selectedEffort,
     prompt,
     attachments,
     submitting,

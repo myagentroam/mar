@@ -1,6 +1,6 @@
 ---
 title: Troubleshoot by Symptom
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="quick-diagnosis"></a>
@@ -20,7 +20,7 @@ Start where the problem appears. If the console opens, check your account and mo
 | No Agent or model available                   | Check supported Agents on the Node, model access, or external CLI sign-in                                     | [Agent troubleshooting](../runners/runner-troubleshooting.md)                          |
 | Session stalls or a message doesn't run       | Look for permission requests, tool cards, and queued messages                                                 | [Sessions and sending](session-run.md)                                                 |
 | Terminal won't open or disconnects            | Check the reconnect message on the original page and the terminal count. Don't resend commands yet            | [Terminal connections](terminal.md)                                                    |
-| No templates or past conversations            | Clear the title filter. Ask the administrator to verify template access and Node availability                 | [Start a conversation](../workbench/hosted-conversations.md)                           |
+| No environments or past conversations         | Clear the title filter. Ask the administrator to verify environment access and Node availability              | [Start a conversation](../workbench/hosted-conversations.md)                           |
 | Can't publish a template                      | Check preflight results, source directory, models, connectors, and storage                                    | [Manage conversation templates](../administration/conversation-templates.md)           |
 | Skill or MCP installation fails               | Check the target Node or Workspace, permissions, network, and secret references                               | [Skills and MCP](../workbench/skills.md)                                               |
 

@@ -317,6 +317,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (area === 'templates' || area === 'mail' || area === 'node-versions') {
     const response = await fetch(path, init);
     if (!response.ok) throw new Error(`Management request failed: ${response.status}`);
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
   const body = typeof init?.body === 'string' ? init.body : undefined;

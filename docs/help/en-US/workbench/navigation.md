@@ -5,7 +5,7 @@ lastUpdated: 2026-12-16
 
 # Work Mode, Nodes, and Workspaces
 
-To work on a project, open **Work**, expand a Node in the left sidebar, and select a registered Workspace you can access. Selecting a Node name only expands or collapses the group. It doesn't switch Workspaces. To start from a template, use [Chat](hosted-conversations.md).
+To work on a project, open **Work**, expand a Node in the left sidebar, and select a registered Workspace you can access. Selecting a Node name only expands or collapses the group. It doesn't switch Workspaces. To start with a preset environment, use [Chat](hosted-conversations.md).
 
 **Choose an entry by task:** select a Workspace from the Work resource tree; open a session in that Workspace to continue work; use **Sessions & notifications** for recent sessions and notifications; or open the calendar icon beside **Work** for schedules and execution records. In **My automations**, **Task scope** switches between **Only mine** and **All visible** (limited to tasks you can access). When creating an automation, choose its run target explicitly; the active Workspace is not assumed.
 

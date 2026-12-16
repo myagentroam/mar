@@ -34,6 +34,12 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 If validation fails, check the path in the error. The root `AGENTS.template.md` must be a regular file. Fix broken links and links outside the allowed paths, remove unsupported files, and test again. [Check the file layout](template-workspace-maintenance.md#recommended-layout) if a published file is missing.
 
+## Set the order of environments
+
+In **Admin → Chat Templates**, select **Adjust order**. Drag a row number or use **Move up** and **Move down**, then select **Save order**. The list includes active templates across all pages. If the list changes, cancel and reopen it before trying again.
+
+In Chat, users see only the published environments they can access, in the saved order. New templates follow those already sorted. Saving does not publish a draft or change a user’s last selection.
+
 ## Published versions, template status, and access
 
 After you confirm **Disable version**, **Archive**, or **Delete**, the dialog stays open until the result is known. If the operation fails, you can retry or cancel. If the result is unclear or the list fails to refresh, reload the list and check the template before repeating the action.
@@ -48,4 +54,4 @@ After you confirm **Disable version**, **Archive**, or **Delete**, the dialog st
 
 Maintain the source directory: [Maintain a Conversation Template Workspace](template-workspace-maintenance.md).
 
-Next: [Start a conversation from a template](../workbench/hosted-conversations.md).
+Next: [Choose an environment and start a chat](../workbench/hosted-conversations.md).

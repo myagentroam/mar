@@ -3551,6 +3551,7 @@ export const conversationMessageInputSchema = z
     prompt: z.string().max(100_000),
     attachmentIds: z.array(protocolIdSchema).max(32).default([]),
     modelId: protocolIdSchema.optional(),
+    reasoningEffort: marAgentReasoningEffortSchema.optional(),
     deliveryIntent: z.literal('REPLACE_CURRENT').optional()
   })
   .strict()

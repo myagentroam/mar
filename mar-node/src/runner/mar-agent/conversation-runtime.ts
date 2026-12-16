@@ -300,6 +300,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         ...(input.prompt === input.userPrompt ? {} : { modelText: input.prompt }),
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
+        ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         permissionMode: 'full-access',
         images: input.images ?? []
       });

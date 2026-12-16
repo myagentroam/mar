@@ -1,24 +1,24 @@
 ---
-title: Start a Conversation from a Template
+title: Choose an Environment and Start a Chat
 lastUpdated: 2026-12-16
 ---
 
-# Start a Conversation from a Template
+# Choose an Environment and Start a Chat
 
-Use **Chat** to work on documents or analyze attachments with a published template. You don't need to select a Node or register a Workspace. To edit project files directly, use Git, or open a terminal, switch to [Work](navigation.md). Template access doesn't grant those permissions.
+Use **Chat** to work on documents or analyze attachments with a published environment. You don't need to select a Node or register a Workspace. To edit project files directly, use Git, or open a terminal, switch to [Work](navigation.md). Environment access doesn't grant those permissions.
 
 ## Create a conversation
 
 1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
-2. Check the template and model below the message box. Your browser remembers your last template, and the only available template may already be selected. If you don't specify a model, Chat uses the template's default conversation model. If it's unavailable or now reserved for auxiliary tasks, Chat picks the first conversation model you can use in the template's order. If your data requires a specific model, select it before sending.
+2. Check the environment on the right below the message box, then select the model and reasoning effort to its left. Your browser remembers your last environment, and the only available environment may already be selected. If you don't specify a model, Chat uses the environment's default conversation model. If it's unavailable or now reserved for auxiliary tasks, Chat picks the first conversation model you can use in the environment's order. If your data requires a specific model, select it before sending.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
 
-If no template is available, ask the administrator to check publication and access. In Community Edition, the administrator uses their own templates. In Enterprise Edition, you can use templates granted to your organization or an ancestor organization. Opening the page or selecting a template doesn't create a conversation.
+If no environment is available, ask the administrator to check publication and access. In Community Edition, the administrator uses their own environments. In Enterprise Edition, you can use environments granted to your organization or an ancestor organization. Opening the page or selecting an environment doesn't create a conversation.
 
 ## Send messages and attachments
 
-Chat uses MAR Agent with the model's default reasoning effort. You can choose a model you have access to within the template's allowed set. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
+Chat uses MAR Agent. Open the model menu to select a supported reasoning effort. If you leave it unchanged, Chat uses the model’s default. Check the setting again after switching models or environments. You can choose a model you have access to within the environment's allowed set. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
 
 - **Send files with a message.** Use the paperclip, paste files, or drop them into the message box and confirm the upload. In an existing conversation, selecting or pasting files starts the upload immediately. Attach up to 32 files per message. Compress folders first. Wait for uploads to finish; retry or remove individual files that fail.
 - **Add instructions during a task.** If supported, press `Ctrl+Enter` on desktop or tap **Steer** on mobile. Your instructions appear as a separate message and may take effect after the current reply and tool calls finish. If the Agent can't accept them directly, or you change settings such as the model, sending may stop the current task first. Regular messages don't queue in Chat.
@@ -37,25 +37,25 @@ On mobile, you can also slide up from **Send** or **Steer** and release inside t
 
 **File deletion can't be undone.** Use the delete action beside an upload or output. Uploads and deletions are possible while a task runs. If the Agent is editing the same file, wait for it to finish. If the file changed or is missing, check the refreshed list before trying again.
 
-## Switch an existing conversation's template
+## Switch environments in a conversation
 
-**The new template can read the conversation's existing messages and files.** Start a new conversation if you want to keep them separate. Switching changes the instructions, template files, connectors, and network settings. Old links to template files may stop working.
+**The new environment can read the conversation's existing messages and files.** Start a new conversation if you want to keep them separate. Switching changes the instructions, environment files, connectors, and network settings. Old links to environment files may stop working.
 
-1. Wait for any run, send, upload, or rollback to finish. Select the template name near the message box.
-2. Choose another published template you can use on the same Node and confirm. Wait until the page is ready before sending. History, uploads, outputs, and your unsent draft stay in place. The next run uses the new template.
-3. Check the model. The current model stays selected if allowed; otherwise the new template's available default takes priority. No available model, insufficient quota, or a confirmed failure leaves the original template in place. If the connection drops, wait for the page to confirm the selection instead of submitting again.
+1. Wait for any run, send, upload, or rollback to finish. Select the environment name near the message box.
+2. Choose another published environment you can use on the same Node and confirm. Wait until the page is ready before sending. History, uploads, outputs, and your unsent draft stay in place. The next run uses the new environment.
+3. Check the model. The current model stays selected if allowed; otherwise the new environment's available default takes priority. No available model, insufficient quota, or a confirmed failure leaves the original environment in place. If the connection drops, wait for the page to confirm the selection instead of submitting again.
 
-Switching doesn't move your conversation or change the template preference for new conversations. Draft edits by an administrator have no effect. Publishing doesn't interrupt a running task. An update takes effect only once the next run starts successfully and accepts the message. Selecting the same template again won't force an update.
+Switching doesn't move your conversation or change the environment preference for new conversations. Draft edits by an administrator have no effect. Publishing doesn't interrupt a running task. An update takes effect only once the next run starts successfully and accepts the message. Selecting the same environment again won't force an update.
 
 ## Automatically maintain conversation requirements
 
 **For all your conversations:** Open **Settings → Personal Instructions → Chat**, enter a preference such as “Give a concrete example when explaining a concept,” and select **Save**. It applies from your next run. **Clear** removes this default. Conversations don't use **Common** or the **MAR Agent** tab.
 
-**For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `inbox/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and template rules take priority.
+**For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `inbox/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and environment rules take priority.
 
 Each run automatically loads this file. You can view, download, or delete it in **Related files**. It counts toward your storage quota. Clearing or deleting the file removes these preferences from the next run. Download a copy before deleting it, then restate any preferences you want to keep. Uploading an attachment named `AGENTS.md` saves it under a different name; it won't replace your preferences.
 
-One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using a template, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
+One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using an environment, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
 
 ## Roll back conversation history
 
@@ -95,18 +95,18 @@ Your first text message may appear as a temporary title. If you send only attach
 
 ## Workspace and network
 
-- Template files are read-only. The Agent can read and write this conversation's files in `/workspace/inbox` and `/workspace/output` inside an isolated environment, not change the source template. The temporary directory `/tmp` can be cleared at any time. It isn't listed in **Related files** or counted against persistent storage.
-- **No network** disables network access for programs in the conversation and turns off web tools. **Unrestricted** allows access to networks the Node can reach. Check the template's network scope before using sensitive data. Connectors must be associated with the template and available to your account. If a dependency is missing, tell the Node administrator which program or library is needed.
+- Environment files are read-only. The Agent can read and write this conversation's files in `/workspace/inbox` and `/workspace/output` inside an isolated environment, not change the source environment. The temporary directory `/tmp` can be cleared at any time. It isn't listed in **Related files** or counted against persistent storage.
+- **No network** disables network access for programs in the conversation and turns off web tools. **Unrestricted** allows access to networks the Node can reach. Check the environment's network scope before using sensitive data. Connectors must be associated with the environment and available to your account. If a dependency is missing, tell the Node administrator which program or library is needed.
 
 ## Realtime and availability states
 
-- **First send interrupted:** Check history and the messages first. If the conversation exists but the first message hasn't been sent, the draft and attachments remain available. Send manually after reconnecting. On the same page, select **New chat** to return to an unfinished first draft. If creation is uncertain, avoid switching templates or models, which could cause a retry to create another conversation.
+- **First send interrupted:** Check history and the messages first. If the conversation exists but the first message hasn't been sent, the draft and attachments remain available. Send manually after reconnecting. On the same page, select **New chat** to return to an unfinished first draft. If creation is uncertain, avoid switching environments or models, which could cause a retry to create another conversation.
 - **Node offline:** You can still rename, pin, and move conversations. If a conversation fails to load, retry in the message pane once the Node reconnects.
 - **Reconnecting or read-only:** You can still read loaded messages. The page tries to reconnect. If **Failed to load. Retry** appears, select it in the conversation. Switching conversations or leaving the page doesn't cancel submitted actions. Check the result before resending.
-- **Template update failed or model unavailable:** A failed upgrade preserves history and the previous version. The next send tries the update again. If the model is unavailable, check the available models or switch templates. Disabling, archiving, or deleting a template prevents new conversations with it, but doesn't delete existing ones.
-- **Upload interrupted:** Reopen the conversation and check **Related files** before retrying to avoid uploading a duplicate. An unfinished upload can temporarily prevent template switching. After an hour of inactivity, the Node removes the temporary file without affecting completed uploads. If you still need the file, select it again and upload it.
+- **Environment update failed or model unavailable:** A failed upgrade preserves history and the previous version. The next send tries the update again. If the model is unavailable, check the available models or switch environments. Disabling, archiving, or deleting an environment prevents new conversations with it, but doesn't delete existing ones.
+- **Upload interrupted:** Reopen the conversation and check **Related files** before retrying to avoid uploading a duplicate. An unfinished upload can temporarily prevent environment switching. After an hour of inactivity, the Node removes the temporary file without affecting completed uploads. If you still need the file, select it again and upload it.
 - **Files aren't updating:** Reopen the conversation. If the issue persists, share [redacted diagnostics](../troubleshooting/quick-diagnosis.md).
 
 ## Availability
 
-At 95% filesystem usage on the hosting Node, new conversations are blocked. This restriction alone doesn't prevent using existing conversations. Uploads still depend on available space and template quotas. If the Node is offline, incompatible, out of space, or unable to provide isolation, ask an administrator to check it.
+At 95% filesystem usage on the hosting Node, new conversations are blocked. This restriction alone doesn't prevent using existing conversations. Uploads still depend on available space and environment quotas. If the Node is offline, incompatible, out of space, or unable to provide isolation, ask an administrator to check it.

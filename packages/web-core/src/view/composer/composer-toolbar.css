@@ -215,3 +215,26 @@
     font-size: var(--mar-ui-action-icon-size, 18px);
   }
 }
+
+.mar-composer-toolbar .composer-select-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mar-composer-toolbar .composer-select-slot::before {
+  content: attr(data-label);
+  box-sizing: border-box;
+  grid-area: 1 / 1;
+  min-height: var(--mar-compact-control-size);
+  width: max-content;
+  max-width: 100%;
+  visibility: hidden;
+  overflow: hidden;
+  padding-inline-start: var(--composer-dropdown-trigger-padding);
+  padding-inline-end: calc(
+    var(--composer-dropdown-trigger-padding) + var(--composer-dropdown-trigger-gap) +
+      var(--composer-dropdown-trigger-icon-size)
+  );
+  font-size: var(--mar-font-size-control);
+  white-space: nowrap;
+}

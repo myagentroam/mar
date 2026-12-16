@@ -1,6 +1,6 @@
 ---
 title: What Is MyAgentRoam?
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # What Is MyAgentRoam?
@@ -9,11 +9,11 @@ MyAgentRoam is a self-hosted workspace for using AI Agents from a browser. Sign 
 
 ## Fastest path to success
 
-| What you want to do                             | Where to start                                                                                                                                                                           |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use a project that your team has already set up | Open **Work**, choose a Node and Workspace, and [start a session](first-agent-session.md). You can review files, inspect Git changes, and use the terminal on that host.                 |
-| Work from a template or analyze attachments     | Open **Chat** and [select a template](../workbench/hosted-conversations.md). You don't need Workspace access. An administrator must have set up hosting on a Linux Node with Bubblewrap. |
-| Install your own instance                       | Use [npm Quick Start](npm-quick-start.md) for a local installation or [prepare a deployment](prerequisites.md) with Docker Compose.                                                      |
+| What you want to do                                 | Where to start                                                                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use a project that your team has already set up     | Open **Work**, choose a Node and Workspace, and [start a session](first-agent-session.md). You can review files, inspect Git changes, and use the terminal on that host.                     |
+| Work in a preset environment or analyze attachments | Open **Chat** and [select an environment](../workbench/hosted-conversations.md). You don't need Workspace access. An administrator must have set up hosting on a Linux Node with Bubblewrap. |
+| Install your own instance                           | Use [npm Quick Start](npm-quick-start.md) for a local installation or [prepare a deployment](prerequisites.md) with Docker Compose.                                                          |
 
 If you're setting up **Work** for the first time:
 

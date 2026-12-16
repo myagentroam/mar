@@ -36,7 +36,7 @@ export const zhSidebar = [
       { text: '上下文用量、Compact 与 Plan', link: '/workbench/context-and-plan' },
       { text: '@ 引用文件、文件夹与附件', link: '/workbench/file-reference-and-attachment' },
       { text: '阅读对话、工具调用与通知', link: '/workbench/conversation' },
-      { text: '从模板新建对话', link: '/workbench/hosted-conversations' },
+      { text: '选择环境并新建对话', link: '/workbench/hosted-conversations' },
       { text: '浏览、搜索与管理文件', link: '/workbench/files' },
       { text: '查看 Git Changes 与 Diff', link: '/workbench/git-changes' },
       { text: '查看 Git 历史', link: '/workbench/git-history' },

@@ -228,6 +228,11 @@ export class ConversationRuns {
       );
       selected = selectModel(version, models, input.modelId ?? conversation.modelId);
     }
+    if (
+      input.reasoningEffort !== undefined &&
+      !selected.reasoningEfforts.includes(input.reasoningEffort)
+    )
+      throw new Error('CONVERSATION_INPUT_INVALID');
     // The Node may observe a new publication after Server preparation. Never widen the selected version.
     const connectors = (payload.connectors ?? []).filter((c) =>
       version.draft.connectorIds.includes(c.instanceId)
@@ -298,6 +303,7 @@ export class ConversationRuns {
         ...sources,
         access: 'full-access',
         modelId: selected.id,
+        ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         models: networkModels(allowedModels(version, models), version.draft.networkMode),
         ...(payload.searchBackendAvailable === undefined
           ? {}

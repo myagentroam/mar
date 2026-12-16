@@ -35,7 +35,7 @@ export const errorPresentationEnUS = {
     CONVERSATION_INPUT_INVALID: 'Invalid conversation request. Refresh and try again.',
     CONVERSATION_RESPONSE_INVALID: 'Invalid conversation response. Refresh and try again.',
     CONVERSATION_TEMPLATE_CONFLICT:
-      'The conversation template changed. Wait for the refresh, then select again.',
+      'The environment changed. Wait for the refresh, then select again.',
     SESSION_PAGINATION_NO_PROGRESS:
       'Could not load more sessions because the page did not advance. Retry to continue.',
     SESSION_SHARE_CREDENTIAL_INVALID:

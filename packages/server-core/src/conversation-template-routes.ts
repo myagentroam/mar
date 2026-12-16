@@ -117,6 +117,16 @@ export function registerConversationTemplateRoutes(input: {
     }
   });
 
+  app.post('/api/admin/conversation-templates/order', async (request, reply) => {
+    if (writableActor(database, request, reply, publicOrigin) === undefined) return;
+    try {
+      await templates.reorder(request.body);
+      return reply.code(204).send();
+    } catch (error) {
+      return databaseError(reply, error);
+    }
+  });
+
   app.put<{ Params: { templateId: string }; Body: unknown }>(
     '/api/admin/conversation-templates/:templateId',
     async (request, reply) => {

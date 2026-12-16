@@ -57,6 +57,7 @@ export interface ConversationTemplateRequestContext {
 export interface ConversationTemplateService {
   listAvailable(): Promise<readonly ConversationTemplateSummary[]>;
   listAdmin(): Promise<readonly AdminConversationTemplateSummary[]>;
+  saveOrder(templateIds: readonly string[]): Promise<void>;
   listAdminPage(
     page: number,
     sortBy?: string,
@@ -95,6 +96,7 @@ export interface ConversationTemplateService {
 }
 
 const ERROR_MESSAGE_KEYS: Readonly<Record<string, string>> = {
+  CONVERSATION_TEMPLATE_CONFLICT: 'conversationTemplates.orderConflict',
   CONVERSATION_TEMPLATE_INPUT_INVALID: 'conversationTemplates.errorInputInvalid',
   CONVERSATION_TEMPLATE_NAME_CONFLICT: 'conversationTemplates.errorNameConflict',
   CONVERSATION_TEMPLATE_NOT_FOUND: 'conversationTemplates.errorNotFound',
@@ -206,6 +208,13 @@ export function createConversationTemplateService(request: Request): Conversatio
       'templates'
     ]);
     return array(body['templates']).map(parseAdminSummary);
+  }
+
+  async function saveOrder(templateIds: readonly string[]) {
+    await request<void>('/api/admin/conversation-templates/order', {
+      method: 'POST',
+      body: JSON.stringify({ templateIds })
+    });
   }
 
   async function listAdminPage(
@@ -349,6 +358,7 @@ export function createConversationTemplateService(request: Request): Conversatio
     listAvailable,
     listAdmin,
     listAdminPage,
+    saveOrder,
     listModelOptions,
     listConnectorOptions,
     detail,

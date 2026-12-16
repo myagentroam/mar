@@ -970,7 +970,7 @@ test('Conversation entry aligns compact controls across languages and viewport s
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     const templateControl = page.locator('.conversation-template-trigger');
-    const modelControl = page.locator('.conversation-model-slot .conversation-model-trigger');
+    const modelControl = page.locator('.conversation-model-slot .mar-ui-select__trigger');
     const composer = page.locator('.conversation-create-panel');
     const sendButton = page.locator('.conversation-send-button');
     await expect(templateControl).toBeVisible();
@@ -983,9 +983,9 @@ test('Conversation entry aligns compact controls across languages and viewport s
     await templateControl.click();
     await page.getByRole('menuitem', { name: snapshot.template.name, exact: true }).click();
     await modelControl.click();
-    await expect(page.getByRole('menuitem', { name: 'Model Two', exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'Model Two', exact: true })).toBeVisible();
     await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
-    await page.getByRole('menuitem', { name: 'Model Two', exact: true }).click();
+    await page.getByRole('option', { name: 'Model Two', exact: true }).click();
     await expect(modelControl).toContainText('Model Two');
 
     for (const width of [1280, 390, 320]) {
@@ -2308,7 +2308,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(28);
 
   await page.getByPlaceholder('发消息...').fill('继续检查测试结果。');
-  await expect(page.getByRole('button', { name: '加载模板', exact: true })).toContainText(
+  await expect(page.getByRole('button', { name: '选择环境', exact: true })).toContainText(
     '代码审查'
   );
   await page.getByPlaceholder('发消息...').press('Control+Enter');
@@ -2578,7 +2578,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.getByRole('dialog', { name: '新建对话' })).toHaveCount(0);
   const templateSelect = page.locator('.conversation-template-trigger');
   await expect(templateSelect).toBeVisible();
-  await expect(page.getByRole('button', { name: '加载模板', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '选择环境', exact: true })).toBeVisible();
   await expect(page.locator('.create-conversation-button')).toHaveCount(0);
   await expect(page.locator('.conversation-send-button')).toBeDisabled();
   await expect(page.locator('.files-draft-empty')).toBeVisible();
@@ -2588,7 +2588,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.getByRole('menuitem', { name: '战略调研', exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: '战略调研', exact: true }).click();
   await expect(templateSelect).toContainText('战略调研');
-  await expect(page.locator('.conversation-model-slot .conversation-model-trigger')).toContainText(
+  await expect(page.locator('.conversation-model-slot .mar-ui-select__trigger')).toContainText(
     'Model One'
   );
 

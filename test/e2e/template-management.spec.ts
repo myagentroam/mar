@@ -44,7 +44,7 @@ test.beforeEach(async ({ page }) => {
     switch (pathname) {
       case path:
         return route.fulfill({
-          json: { templates: [template], page: 1, pageSize: 20, total: 1, hasMore: false }
+          json: { templates: [template], page: 1, pageSize: 20, total: 2, hasMore: false }
         });
       case `${path}/review`:
         return route.fulfill({ json: { template, draft, versions: [] } });
@@ -70,6 +70,34 @@ test.beforeEach(async ({ page }) => {
     }
   });
   await page.goto(`${fixture.url}management-page.html?area=templates&locale=en-US`);
+});
+
+test('Administrators reorder the full active directory, cancel or save', async ({ page }) => {
+  const second = { ...template, id: 'second', name: 'Another' };
+  const rows = [
+    template,
+    second,
+    { ...template, id: 'old', name: 'Old', status: 'ARCHIVED', available: false }
+  ];
+  const writes: unknown[] = [];
+  await page.route('**/api/admin/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: rows } })
+  );
+  await page.route('**/api/admin/conversation-templates/order', (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Adjust order');
+  await expect(page.getByText('Old', { exact: true })).toHaveCount(0);
+  await click('Move Another up');
+  await click('Cancel');
+  expect(writes).toEqual([]);
+  await click('Adjust order');
+  await click('Move Another up');
+  await click('Save order');
+  await expect(page.getByRole('button', { name: 'Adjust order' })).toBeVisible();
+  expect(writes).toEqual([{ templateIds: ['second', 'review'] }]);
 });
 
 test('Draft testing and saving lock the current inputs and preserve edits on retry', async ({

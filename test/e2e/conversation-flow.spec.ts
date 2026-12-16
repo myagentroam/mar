@@ -233,7 +233,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         maxOutputTokens: 4_096,
         inputCapabilities: ['TEXT'],
         outputCapabilities: ['TEXT'],
-        reasoningEfforts: ['high'],
+        reasoningEfforts: ['low', 'high'],
         defaultReasoningEffort: 'high',
         hostedWebSearch: false,
         responsesPreviousResponseId: false,
@@ -302,6 +302,29 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       await readJson<{ templates: unknown[] }>(admin.context, '/api/conversation-templates')
     ).toEqual({ templates: [] });
 
+    const orderPath = '/api/admin/conversation-templates/order';
+    const extra = await writeJson<{ template: { id: string } }>(
+      admin,
+      'POST',
+      '/api/admin/conversation-templates',
+      { ...draft, name: 'Order draft' },
+      201
+    );
+    const templateIds = [templateId, extra.template.id];
+    await writeJson(admin, 'POST', orderPath, { templateIds: [templateId, templateId] }, 400);
+    await writeJson(admin, 'POST', orderPath, { templateIds: [templateId] }, 409);
+    await writeNoContent(admin, 'POST', orderPath, { templateIds });
+    const ordered = await readJson<{ templates: Array<{ id: string }> }>(
+      admin.context,
+      '/api/admin/conversation-templates?page=1&limit=20'
+    );
+    expect(ordered.templates.map((row) => row.id)).toEqual(templateIds);
+    await writeNoContent(
+      admin,
+      'DELETE',
+      `/api/admin/conversation-templates/${extra.template.id}`,
+      {}
+    );
     const versionOne = await publishTemplate(
       admin,
       templateId,
@@ -339,6 +362,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
 
     member = await login(webUrl, 'hosted-member', memberPassword, 'HostedMemberChanged123!');
+    await writeJson(member, 'POST', orderPath, { templateIds: [templateId] }, 403);
     const memberCatalog = await readJson<{ templates: Array<{ id: string }> }>(
       member.context,
       '/api/conversation-templates'
@@ -455,6 +479,18 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       }
     );
     expect(forged.status()).toBe(400);
+    await writeJson(
+      admin,
+      'POST',
+      `/api/nodes/${nodeId}/conversations/${adminConversation.id}/messages`,
+      {
+        clientMessageId: 'unsupported-effort',
+        prompt: 'Unsupported effort',
+        modelId,
+        reasoningEffort: 'medium'
+      },
+      400
+    );
     expect(modelRequests).toHaveLength(0);
 
     await sendMessage(
@@ -463,7 +499,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       adminConversation.id,
       modelId,
       'hosted-e2e-admin-message-1',
-      '第一轮'
+      '第一轮',
+      'low'
     );
     const firstSnapshot = await waitForSnapshot(
       admin.context,
@@ -494,6 +531,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     const firstRequest = JSON.stringify(
       modelRequests.find((request) => JSON.stringify(request).includes('Use template version one.'))
     );
+    expect(JSON.parse(firstRequest).reasoning.effort).toBe('low');
     expect(firstRequest).toContain('PRIVATE_CHAT_HINT');
     expect(firstRequest).toContain('PRIVATE_INBOX_ONE');
     expect(firstRequest).not.toMatch(/WORK_ONLY_HINT|RUNNER_ONLY_HINT/);
@@ -1549,12 +1587,14 @@ async function sendMessage(
   conversationId: string,
   modelId: string,
   clientMessageId: string,
-  prompt: string
+  prompt: string,
+  reasoningEffort?: string
 ): Promise<void> {
   await writeJson(actor, 'POST', `/api/nodes/${nodeId}/conversations/${conversationId}/messages`, {
     clientMessageId,
     prompt,
     attachmentIds: [],
+    reasoningEffort,
     modelId
   });
 }

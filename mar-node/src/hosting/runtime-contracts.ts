@@ -94,6 +94,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly attachmentIds: readonly string[];
   readonly access: 'full-access';
   readonly modelId: string;
+  readonly reasoningEffort?: import('@myagentroam/protocol').MarAgentReasoningEffort;
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;

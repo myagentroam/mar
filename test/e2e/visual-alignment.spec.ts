@@ -926,8 +926,8 @@ test('Shared tooltip switches between touch, keyboard and mouse without stale in
 
 test('Hosted model labels preserve dropdown semantics and keyboard selection', async ({ page }) => {
   await page.goto(`${fixture.url}visual-alignment.html?hosted=1`);
-  const trigger = page.locator('.conversation-model-slot .conversation-model-trigger');
-  await expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+  const trigger = page.locator('.conversation-model-slot .mar-ui-select__trigger');
+  await expect(trigger).toHaveRole('combobox');
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(trigger).toHaveAccessibleDescription('Model One');
   await trigger.locator('span').first().hover();
@@ -938,7 +938,7 @@ test('Hosted model labels preserve dropdown semantics and keyboard selection', a
   await trigger.focus();
   await trigger.press('Enter');
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('menuitem', { name: 'Model Two', exact: true }).focus();
+  await trigger.press('End');
   await page.keyboard.press('Enter');
   await expect(trigger).toContainText('Model Two');
   await expect(trigger).toHaveAccessibleDescription('Model Two');
@@ -948,8 +948,10 @@ test('Hosted model labels preserve dropdown semantics and keyboard selection', a
 for (const theme of ['daylight', 'dark']) {
   test(`Hosted model selector matches workspace selector states in ${theme}`, async ({ page }) => {
     await page.goto(`${fixture.url}visual-alignment.html?hosted=1&model-options=1&theme=${theme}`);
-    const hosted = page.locator('.conversation-model-slot .conversation-model-trigger');
-    const workspace = page.locator('.composer-model-effort-select .mar-ui-select__field');
+    const hosted = page.locator('.conversation-model-slot .mar-ui-select__field');
+    const workspace = page.locator(
+      '.composer-toolbar .composer-model-effort-select .mar-ui-select__field'
+    );
     await expect(hosted).toBeEnabled();
     await expect(workspace).toBeVisible();
     await page.mouse.move(0, 0);
@@ -964,14 +966,14 @@ for (const theme of ['daylight', 'dark']) {
     await expect(workspace).toHaveCSS('background-color', hostedHover.background);
     await expect(workspace).toHaveCSS('box-shadow', hostedHover.shadow);
     await hosted.click();
-    await expect(hosted).toHaveAttribute('aria-expanded', 'true');
+    await expect(hosted.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
     await expect(hosted).toHaveCSS('background-color', hostedHover.background);
     await expect(hosted).toHaveCSS('box-shadow', 'none');
     await hosted.click();
-    await expect(hosted).toHaveAttribute('aria-expanded', 'false');
+    await expect(hosted.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     const focusColor = theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)';
     for (const [control, surface] of [
-      [hosted, hosted],
+      [hosted.getByRole('combobox'), hosted],
       [workspace.getByRole('combobox'), workspace]
     ] as const) {
       await control.focus();

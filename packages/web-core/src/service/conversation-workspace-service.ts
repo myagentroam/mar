@@ -5,6 +5,7 @@ import {
   targetKey
 } from './conversation-directory-service.js';
 import {
+  type MarAgentReasoningEffort,
   conversationFileProjectionSchema,
   conversationDeleteResultSchema,
   conversationSchema,
@@ -17,7 +18,7 @@ import {
   type ConversationSnapshot,
   type ConversationSummary
 } from '@myagentroam/protocol';
-import { computed, ref, type Ref } from 'vue';
+import { computed, ref } from 'vue';
 import type {
   ComposerDeliveryIntent,
   ConversationItem as WorkbenchConversationItem,
@@ -78,6 +79,13 @@ interface ConversationWorkspaceServiceOptions {
 
 /** Owns Conversation selection and Watch-backed message and Run projection; composes the directory, submission and file lifecycles. */
 export function createConversationWorkspaceService(options: ConversationWorkspaceServiceOptions) {
+  // Carry the first send into the mounted conversation, without a user-wide preference.
+  const effortOverride = ref<{
+    conversationId: string;
+    modelId: string;
+    templateId: string;
+    effort: MarAgentReasoningEffort;
+  }>();
   const selectedNodeId = ref<string>();
   const selectedConversationId = ref<string>();
   const snapshotMetadata = ref<Omit<ConversationSnapshot, 'turns'>>();
@@ -213,6 +221,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       return;
     }
     stopSelectedConversationWatch();
+    effortOverride.value = undefined;
     selectedConversationId.value = undefined;
     snapshotMetadata.value = undefined;
     conversationProjection.restoreWindow([], null);
@@ -604,6 +613,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     readonly attachmentIds: readonly string[];
     readonly clientMessageId: string;
     readonly modelId?: string;
+    readonly reasoningEffort?: MarAgentReasoningEffort;
     readonly deliveryIntent?: ComposerDeliveryIntent;
   }): Promise<NonNullable<ConversationSnapshot['run']>> {
     const context = requireSelectedContext();
@@ -621,6 +631,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
           prompt: input.prompt,
           attachmentIds: [...input.attachmentIds],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+          reasoningEffort: input.reasoningEffort,
           // Hosted uses omission on the wire for ordinary sends and has no FIFO intent.
           ...(input.deliveryIntent === 'REPLACE_CURRENT'
             ? { deliveryIntent: input.deliveryIntent }
@@ -631,6 +642,15 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       if (next.run === null) throw responseInvalid();
       const current = snapshot.value;
       if (sameSelectedContext(context) && current !== undefined) {
+        effortOverride.value =
+          input.reasoningEffort && input.modelId === next.conversation.modelId
+            ? {
+                conversationId: context.conversationId,
+                templateId: next.conversation.templateId,
+                modelId: input.modelId,
+                effort: input.reasoningEffort
+              }
+            : undefined;
         // A write acknowledgment can refresh metadata, not messages or execution activity.
         const conversation = mergeConversationSummary(
           { ...next.conversation, activity: current.conversation.activity },
@@ -931,6 +951,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     selectedNodeId,
     selectedConversationId,
     snapshot,
+    effortOverride,
     turns: projectedTurns,
     historyNextCursor: projectionNextCursor,
     loadingOlderHistory,

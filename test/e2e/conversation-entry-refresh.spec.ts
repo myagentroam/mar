@@ -200,6 +200,8 @@ test('Hosted history uses green dots for running and stopping, with no idle dot'
               createdAt: 1,
               updatedAt: 1,
               lastActivityAt: 1,
+              projectId: null,
+              directoryVersion: 1,
               activity: { status, version: 1, updatedAt: 1 }
             })
           )
@@ -260,15 +262,15 @@ test('Draft template and model reads display local failure and loading states', 
   await capture('templates-loading');
   await trigger.click();
   catalog.resolve();
-  await expect(page.getByText(/Unable to load templates/)).toBeVisible();
-  await expect(page.getByText(/No conversation templates/)).toHaveCount(0);
+  await expect(page.getByText(/Unable to load environments/)).toBeVisible();
+  await expect(page.getByText(/No environments/)).toHaveCount(0);
   await capture('templates-failed');
   await page.keyboard.press('Escape');
   await trigger.click();
   await expect.poll(() => models).toBe(1);
   await page.keyboard.press('Escape');
   await expect(
-    page.locator('.conversation-model-trigger [data-mar-icon="loading-action"]')
+    page.locator('.conversation-model-slot .mar-ui-select__suffix .mar-ui-select__loading')
   ).toBeVisible();
   await capture('models-loading');
   model.resolve();
@@ -278,12 +280,12 @@ test('Draft template and model reads display local failure and loading states', 
   await retry.click();
   await expect.poll(() => models).toBe(2);
   await expect(
-    page.locator('.conversation-model-trigger [data-mar-icon="loading-action"]')
+    page.locator('.conversation-model-slot .mar-ui-select__suffix .mar-ui-select__loading')
   ).toBeVisible();
   await capture('models-retrying');
   modelRetry.resolve();
   await expect(
-    page.locator('.conversation-model-trigger [data-mar-icon="loading-action"]')
+    page.locator('.conversation-model-slot .mar-ui-select__suffix .mar-ui-select__loading')
   ).toHaveCount(0);
 });
 
@@ -309,6 +311,24 @@ const entryModel = (id: string) => ({
 });
 const models = [entryModel('model-1'), entryModel('model-2')] as const;
 
+test('Model menu uses the protocol default when effort is not specified', async ({ page }) => {
+  await page.route('**/api/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: [template] } })
+  );
+  const model = {
+    ...models[0],
+    reasoningEfforts: ['low', 'medium'],
+    defaultReasoningEffort: undefined
+  };
+  await page.route('**/conversation-templates/*/model-options', (route) =>
+    route.fulfill({ json: { models: [model], defaultModelId: model.id } })
+  );
+  await page.goto(`${fixture.url}conversation-entry.html`);
+  await expect(page.locator('.conversation-model-slot [role="combobox"]')).toHaveText(
+    'Model One Medium'
+  );
+});
+
 test.describe('Mobile hosted draft', () => {
   test.use({
     hasTouch: true,
@@ -333,14 +353,16 @@ test.describe('Mobile hosted draft', () => {
     await page.goto(`${fixture.url}conversation-entry.html?workspace-page=1&theme=daylight`);
 
     const draft = page.locator('.conversation-entry-page');
-    const heading = draft.getByRole('heading', { name: 'How can I help?' });
+    const heading = draft.getByRole('heading', { name: 'New chat' });
     const hint = draft.getByText(
-      'Choose a template, then send a message or attachment to start the conversation.'
+      'Choose an environment, then send a message or attachment to start the conversation.'
     );
     await expect(heading).toBeVisible();
     await expect(hint).toBeVisible();
     await expect(draft.locator('.conversation-template-trigger')).toHaveText('Daily work');
-    await expect(draft.locator('.conversation-model-trigger')).toHaveText('Model One');
+    await expect(draft.locator('.conversation-model-slot .mar-ui-select__trigger')).toHaveText(
+      'Model One High'
+    );
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 860 });
       const area = (await draft.boundingBox())!;
@@ -445,11 +467,11 @@ async function openEntry(
     await route.abort('failed');
   });
   await page.goto(`${fixture.url}conversation-entry.html?theme=${theme}`);
-  const modelControl = page.locator('.conversation-model-slot .conversation-model-trigger');
-  await expect(modelControl).toHaveText(availableModels[0].name);
+  const modelControl = page.locator('.conversation-model-slot .mar-ui-select__trigger');
+  await expect(modelControl).toHaveText(availableModels[0].name + ' High');
   await modelControl.click();
-  await page.getByRole('menuitem', { name: availableModels[1].name, exact: true }).click();
-  await expect(modelControl).toHaveText(availableModels[1].name);
+  await page.getByRole('option', { name: availableModels[1].name, exact: true }).click();
+  await expect(modelControl).toHaveText(availableModels[1].name + ' High');
   return {
     state,
     creations,
@@ -1156,15 +1178,15 @@ for (const theme of ['daylight', 'dark']) {
     const draft = main.locator('.conversation-entry-page');
     const input = draft.locator('textarea');
     const templateControl = draft.locator('.conversation-template-trigger');
-    const modelControl = draft.locator('.conversation-model-slot .conversation-model-trigger');
+    const modelControl = draft.locator('.conversation-model-slot .mar-ui-select__trigger');
 
     await newChat.click();
-    await expect(modelControl).toHaveText('Model One');
+    await expect(modelControl).toHaveText('Model One High');
     await input.fill('Keep this draft while switching templates');
     await page.getByRole('button', { name: /Existing conversation/ }).click();
     await expect(history.getByText(historyMessage)).toBeVisible();
     await newChat.click();
-    await expect(modelControl).toHaveText('Model One');
+    await expect(modelControl).toHaveText('Model One High');
     const draftCanvas = await draft.evaluate((element) => {
       for (let parent: Element | null = element; parent; parent = parent.parentElement) {
         const color = getComputedStyle(parent).backgroundColor;
@@ -1180,26 +1202,26 @@ for (const theme of ['daylight', 'dark']) {
       await expect(alternateItem).toBeVisible();
       await expect.soft(modelControl).toBeEnabled({ timeout: 1000 });
       await expect
-        .soft(modelControl.locator('[data-mar-icon="chevron-down"]'))
+        .soft(draft.locator('.conversation-model-slot [data-mar-icon="chevron-down"]'))
         .toBeVisible({ timeout: 1000 });
-      await expect(modelControl).toHaveText('Model One');
+      await expect(modelControl).toHaveText('Model One High');
 
       await alternateItem.click();
       await expect(templateControl).toHaveText(alternate.name);
       await expect(modelControl).toBeDisabled();
-      await expect(modelControl.locator('[data-mar-icon="loading-action"]')).toBeVisible();
+      await expect(draft.locator('.mar-ui-select__suffix .mar-ui-select__loading')).toBeVisible();
       switchModels.resolve();
-      await expect(modelControl).toHaveText('Model Two');
+      await expect(modelControl).toHaveText('Model Two High');
       const refreshed = page.waitForResponse('**/conversation-templates/template-1/model-options');
       refresh.resolve();
       await refreshed;
-      await expect(modelControl).toHaveText('Model Two');
+      await expect(modelControl).toHaveText('Model Two High');
       await expect(modelControl).toBeEnabled();
 
       await templateControl.click();
       await page.getByRole('menuitem', { name: template.name, exact: true }).click();
       await expect(templateControl).toHaveText(template.name);
-      await expect(modelControl).toHaveText('Model One');
+      await expect(modelControl).toHaveText('Model One High');
       await expect(input).toHaveValue('Keep this draft while switching templates');
       await expect(history).toHaveCount(0);
     } finally {
@@ -1228,12 +1250,12 @@ test('A model refresh failure remains retryable after returning from history', a
   await openHostedSend(page);
   const newChat = page.getByRole('button', { name: 'New chat', exact: true });
   const draft = page.locator('.conversation-entry-page');
-  const model = draft.locator('.conversation-model-slot .conversation-model-trigger');
+  const model = draft.locator('.conversation-model-slot .mar-ui-select__trigger');
   const retry = draft.getByRole('button', { name: 'Could not load models. Retry' });
 
   try {
     await newChat.click();
-    await expect(model).toHaveText('Model One');
+    await expect(model).toHaveText('Model One High');
     await draft.locator('.conversation-template-trigger').click();
     await refreshStarted.promise;
     await page.keyboard.press('Escape');
@@ -1243,10 +1265,12 @@ test('A model refresh failure remains retryable after returning from history', a
     await expect(model).toBeEnabled();
     refresh.resolve();
     await expect(retry).toBeVisible();
-    await expect(model).toHaveText('Model One');
+    await expect(model).toHaveText('Model One High');
     await retry.click();
     await expect.poll(() => modelReads).toBe(3);
-    await expect(model.locator('[data-mar-icon="chevron-down"]')).toBeVisible();
+    await expect(
+      draft.locator('.conversation-model-slot [data-mar-icon="chevron-down"]')
+    ).toBeVisible();
     await expect(retry).toHaveCount(0);
   } finally {
     refresh.resolve();
@@ -1274,20 +1298,20 @@ test('A late catalog refresh loads the replacement template models after returni
   const newChat = page.getByRole('button', { name: 'New chat', exact: true });
   const draft = page.locator('.conversation-entry-page');
   const templateControl = draft.locator('.conversation-template-trigger');
-  const model = draft.locator('.conversation-model-slot .conversation-model-trigger');
+  const model = draft.locator('.conversation-model-slot .mar-ui-select__trigger');
   try {
     await newChat.click();
-    await expect(model).toHaveText('Model One');
+    await expect(model).toHaveText('Model One High');
     await templateControl.click();
     await refreshStarted.promise;
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /Existing conversation/ }).click();
     await expect(draft).toHaveCount(0);
     await newChat.click();
-    await expect(model).toHaveText('Model One');
+    await expect(model).toHaveText('Model One High');
     refresh.resolve();
     await expect(templateControl).toHaveText(alternate.name);
-    await expect(model).toHaveText('Model Two');
+    await expect(model).toHaveText('Model Two High');
     await expect(model).toBeEnabled();
   } finally {
     refresh.resolve();
@@ -1570,6 +1594,8 @@ for (const [width, theme, cached] of [
       updatedAt: 1,
       lastActivityAt: 1,
       pinnedAt: null,
+      projectId: null,
+      directoryVersion: 1,
       activity: { status: 'IDLE' as const, version: 0, updatedAt: 0 }
     };
     const snapshot = {
@@ -1767,7 +1793,8 @@ for (const [width, theme] of [
       probe.remove();
       return values;
     });
-    for (const trigger of [templateControl, modelControl]) {
+    const modelSurface = page.locator('.conversation-model-slot .mar-ui-select__field');
+    for (const trigger of [templateControl, modelSurface]) {
       await page.mouse.move(0, 0);
       await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(trigger).toHaveCSS('color', colors.label);
@@ -1782,9 +1809,9 @@ for (const [width, theme] of [
     await modelControl.click();
     await page.mouse.move(0, 0);
     await expect(modelControl).toHaveAttribute('aria-expanded', 'true');
-    await expect(modelControl).toHaveCSS('background-color', colors.hover);
-    const current = page.getByRole('menuitem', { name: currentModelName, exact: true });
-    await expect(current).toHaveAttribute('aria-current', 'true');
+    await expect(modelSurface).toHaveCSS('background-color', colors.hover);
+    const current = page.getByRole('option', { name: currentModelName, exact: true });
+    await expect(current).toHaveClass(/composer-model-effort-option-selected/);
     await expect(current).toHaveCSS('background-color', colors.selected);
     if (width < 768) {
       const triggerLabel = modelControl.locator(':scope > span');
@@ -1793,7 +1820,7 @@ for (const [width, theme] of [
       );
       expect(
         await current.getByText(currentModelName, { exact: true }).evaluate((label) => {
-          const menu = label.closest('[role="menu"]')!.getBoundingClientRect();
+          const menu = label.closest('[role="listbox"]')!.getBoundingClientRect();
           const rect = label.getBoundingClientRect();
           return (
             label.scrollWidth <= label.clientWidth &&
@@ -1811,7 +1838,7 @@ for (const [width, theme] of [
     await page.keyboard.press('Escape');
     await expect(modelControl).toHaveAttribute('aria-expanded', 'false');
     await expect(modelControl).toBeFocused();
-    await expect(modelControl).toHaveText(currentModelName);
+    await expect(modelControl).toHaveText(currentModelName + ' High');
     await templateControl.click();
     await page.mouse.move(0, 0);
     await expect(templateControl).toHaveAttribute('aria-expanded', 'true');
@@ -1823,20 +1850,22 @@ for (const [width, theme] of [
     await expect(templateControl).toBeFocused();
     // Escape returns focus after a pointer click without necessarily switching input modality.
     await page.keyboard.press('Shift+Tab');
-    for (const trigger of [templateControl, modelControl]) {
+    await page.keyboard.press('Shift+Tab');
+    for (const trigger of [modelControl, templateControl]) {
+      const surface = trigger === modelControl ? modelSurface : trigger;
       await page.keyboard.press('Tab');
       await expect(trigger).toBeFocused();
-      await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(trigger).toHaveCSS('outline-style', 'solid');
-      await expect(trigger).toHaveCSS('outline-color', colors.focus);
+      await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(surface).toHaveCSS('outline-style', 'solid');
+      await expect(surface).toHaveCSS('outline-color', colors.focus);
       await page.keyboard.press('Enter');
       await expect(trigger).toHaveAttribute('aria-expanded', 'true');
       await page.keyboard.press('Escape');
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');
       await expect(trigger).toBeFocused();
-      await expect(trigger).toHaveCSS('outline-color', colors.focus);
+      await expect(surface).toHaveCSS('outline-color', colors.focus);
     }
-    await expect(modelControl).toHaveText(currentModelName);
+    await expect(modelControl).toHaveText(currentModelName + ' High');
   });
 }
 
@@ -1950,8 +1979,14 @@ for (const width of [1280, 390]) {
       await expect(textarea).toBeEnabled();
       await textarea.fill('Keep this unsent draft');
       const selector = page.locator('.conversation-template-trigger');
-      await expect(selector.locator('[data-mar-icon="document"]')).toHaveCSS('width', '14px');
-      await expect(selector.locator('[data-mar-icon="document"]')).toHaveCSS('height', '14px');
+      await expect(selector.locator('[data-mar-icon="environment-link"]')).toHaveCSS(
+        'width',
+        '14px'
+      );
+      await expect(selector.locator('[data-mar-icon="environment-link"]')).toHaveCSS(
+        'height',
+        '14px'
+      );
       await selector.click();
       await expect(page.getByRole('menuitem', { name: 'Other host template' })).toHaveCount(0);
       await page.getByRole('menuitem', { name: target.name, exact: true }).click();
@@ -1965,13 +2000,13 @@ for (const width of [1280, 390]) {
       await expect(textarea).toHaveValue('Keep this unsent draft');
       await selector.click();
       await page.getByRole('menuitem', { name: target.name, exact: true }).click();
-      await page.getByRole('button', { name: 'Switch template', exact: true }).click();
+      await page.getByRole('button', { name: 'Switch environment', exact: true }).click();
       await expect(selector).toContainText(target.name);
       await expect(textarea).toBeEnabled();
       await expect(textarea).toHaveValue('Keep this unsent draft');
-      await expect(
-        page.locator('.conversation-model-slot .conversation-model-trigger')
-      ).toContainText('Model Two');
+      await expect(page.locator('.conversation-model-slot .mar-ui-select__trigger')).toContainText(
+        'Model Two'
+      );
       expect(writes).toEqual([{ expectedTemplateId: template.id, templateId: target.id }]);
       expect(watchCount).toBe(2);
       await expect(page.locator('.mar-message--success')).toHaveCount(0);
@@ -1985,7 +2020,7 @@ for (const width of [1280, 390]) {
       rejectSwitch = true;
       await selector.click();
       await page.getByRole('menuitem', { name: template.name, exact: true }).click();
-      await page.getByRole('button', { name: 'Switch template', exact: true }).click();
+      await page.getByRole('button', { name: 'Switch environment', exact: true }).click();
       await expect(page.locator('.mar-message--error')).toBeVisible();
       await expect(selector).toContainText(target.name);
       await expect(textarea).toHaveValue('Keep this unsent draft');
@@ -2000,7 +2035,7 @@ test('Opening the real template menu preserves the selected model and submits it
   const f = await openEntry(page);
   await refreshCatalog(page, f);
   expect(f.modelReads()).toBe(2);
-  await expect(f.modelControl).toHaveText('Model Two');
+  await expect(f.modelControl).toHaveText('Model Two High');
   await sendDraft(page, f);
   expect(f.creations[0]).toMatchObject({ templateId: template.id, modelId: 'model-2' });
 });
@@ -2013,7 +2048,7 @@ test('A failed menu catalog refresh preserves the model and unknown create ident
   f.state.failCatalog = true;
   await refreshCatalog(page, f);
   expect(f.modelReads()).toBe(1);
-  await expect(f.modelControl).toHaveText('Model Two');
+  await expect(f.modelControl).toHaveText('Model Two High');
   await expect(page.locator('.mar-message--error').last()).toContainText(
     'Hosted entry fixture request failed'
   );
@@ -2028,7 +2063,7 @@ test('Menu refresh falls back for an unavailable model and a real template switc
   await sendDraft(page, f);
   f.state.modelAvailable = false;
   await refreshCatalog(page, f);
-  await expect(f.modelControl).toHaveText('Model One');
+  await expect(f.modelControl).toHaveText('Model One High');
   await sendDraft(page, f);
   expect(f.creations[1]?.modelId).toBe('model-1');
   expect(f.creations[1]?.clientRequestId).not.toBe(f.creations[0]?.clientRequestId);
@@ -2038,12 +2073,12 @@ test('Menu refresh falls back for an unavailable model and a real template switc
   await refreshCatalog(page, f);
   await page.keyboard.press('Escape');
   await f.modelControl.click();
-  await page.getByRole('menuitem', { name: 'Model Two', exact: true }).click();
-  await expect(f.modelControl).toHaveText('Model Two');
+  await page.getByRole('option', { name: 'Model Two', exact: true }).click();
+  await expect(f.modelControl).toHaveText('Model Two High');
   await refreshCatalog(page, f);
   await page.getByRole('menuitem', { name: alternate.name, exact: true }).click();
   await expect(page.locator('.conversation-template-trigger')).toHaveText(alternate.name);
-  await expect(f.modelControl).toHaveText('Model One');
+  await expect(f.modelControl).toHaveText('Model One High');
   await sendDraft(page, f);
   expect(f.creations[2]).toMatchObject({ templateId: alternate.id, modelId: 'model-1' });
 });
@@ -2091,11 +2126,17 @@ for (const width of [1280, 390]) {
       const name = '日常办公 Office documents and research with a long template name';
       await openEntry(page, name, theme);
       const draftTemplate = page.locator('.conversation-template-trigger');
-      await expect(draftTemplate.locator('[data-mar-icon="document"]')).toBeVisible();
-      await expect(draftTemplate.locator('[data-mar-icon="document"]')).toHaveCSS('width', '14px');
-      await expect(draftTemplate.locator('[data-mar-icon="document"]')).toHaveCSS('height', '14px');
+      await expect(draftTemplate.locator('[data-mar-icon="environment-link"]')).toBeVisible();
+      await expect(draftTemplate.locator('[data-mar-icon="environment-link"]')).toHaveCSS(
+        'width',
+        '14px'
+      );
+      await expect(draftTemplate.locator('[data-mar-icon="environment-link"]')).toHaveCSS(
+        'height',
+        '14px'
+      );
       await expect(draftTemplate.locator('[data-mar-icon="chevron-down"]')).toBeVisible();
-      await expect(draftTemplate).toHaveAccessibleName('Load template');
+      await expect(draftTemplate).toHaveAccessibleName('Choose environment');
       await expect(draftTemplate).toBeEnabled();
       const draftStyle = await draftTemplate.evaluate((element) => {
         const style = getComputedStyle(element);
@@ -2116,11 +2157,13 @@ for (const width of [1280, 390]) {
           await expect(icon).toHaveCSS('height', '16px');
         }
         const templateBox = (await templateControl.boundingBox())!;
-        const model = (await toolbar.locator('.conversation-model-trigger').boundingBox())!;
+        const model = (await toolbar
+          .locator('.conversation-model-slot .mar-ui-select__trigger')
+          .boundingBox())!;
         const send = (await toolbar.locator('.conversation-send-button').boundingBox())!;
-        expect(attachment.x + attachment.width).toBeLessThanOrEqual(templateBox.x);
-        expect(templateBox.x + templateBox.width).toBeLessThanOrEqual(model.x);
-        expect(model.x + model.width).toBeLessThanOrEqual(send.x);
+        expect(attachment.x + attachment.width).toBeLessThanOrEqual(model.x);
+        expect(templateBox.x + templateBox.width).toBeLessThanOrEqual(send.x);
+        expect(model.x + model.width).toBeLessThanOrEqual(templateBox.x);
         expect(
           Math.abs(templateBox.y + templateBox.height / 2 - model.y - model.height / 2)
         ).toBeLessThan(1);
@@ -2148,7 +2191,7 @@ for (const width of [1280, 390]) {
       const savedTemplate = page.locator('.conversation-template-trigger');
       await expect(savedTemplate).toBeVisible();
       await expect(savedTemplate).toBeDisabled();
-      await expect(savedTemplate).toHaveAccessibleName('Load template');
+      await expect(savedTemplate).toHaveAccessibleName('Choose environment');
       await expect(savedTemplate).toHaveAccessibleDescription(name);
       const disabledColor = await savedTemplate.evaluate((element) => {
         const probe = document.createElement('span');
@@ -2162,11 +2205,17 @@ for (const width of [1280, 390]) {
       await expect(savedTemplate).toHaveCSS('background-color', draftStyle.background);
       await expect(savedTemplate).toHaveCSS('font-size', draftStyle.fontSize);
       expect((await savedTemplate.boundingBox())!.height).toBe(draftStyle.height);
-      await expect(savedTemplate.locator('[data-mar-icon="document"]')).toBeVisible();
-      await expect(savedTemplate.locator('[data-mar-icon="document"]')).toHaveCSS('width', '14px');
-      await expect(savedTemplate.locator('[data-mar-icon="document"]')).toHaveCSS('height', '14px');
+      await expect(savedTemplate.locator('[data-mar-icon="environment-link"]')).toBeVisible();
+      await expect(savedTemplate.locator('[data-mar-icon="environment-link"]')).toHaveCSS(
+        'width',
+        '14px'
+      );
+      await expect(savedTemplate.locator('[data-mar-icon="environment-link"]')).toHaveCSS(
+        'height',
+        '14px'
+      );
       await expect(savedTemplate.locator('[data-mar-icon="chevron-down"]')).toBeVisible();
-      for (const iconName of ['document', 'chevron-down']) {
+      for (const iconName of ['environment-link', 'chevron-down']) {
         await expect(savedTemplate.locator(`[data-mar-icon="${iconName}"]`)).toHaveCSS(
           'color',
           disabledColor
