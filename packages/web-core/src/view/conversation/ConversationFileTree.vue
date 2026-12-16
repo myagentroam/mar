@@ -75,22 +75,26 @@ function deleteLabel(node: ConversationFileTreeNode): string {
 </template>
 
 <style scoped>
-.file-directory {
+.file-directory,
+.file-open {
   display: grid;
   width: 100%;
   min-width: 0;
-  min-height: 30px;
-  grid-template-columns: var(--tree-columns);
+  min-height: var(--file-row-height);
   align-items: center;
   gap: 0;
   border: 0;
   border-radius: var(--mar-radius-selection);
   background: transparent;
   color: var(--mar-text-primary);
-  padding: 4px;
+  padding: 2px 4px;
   text-align: left;
   font-weight: 400;
   cursor: pointer;
+}
+
+.file-directory {
+  grid-template-columns: var(--tree-columns);
 }
 
 .file-directory:hover,
@@ -120,14 +124,16 @@ function deleteLabel(node: ConversationFileTreeNode): string {
 }
 
 .tree-kind {
-  font-size: 0.875rem;
+  font-size: var(--tree-icon-size);
 }
 .file-open .tree-kind {
   grid-column: 2;
 }
 
 .file-row {
-  --tree-columns: 12px 18px minmax(0, 1fr);
+  --file-row-height: 26px;
+  --tree-icon-size: 0.875rem;
+  --tree-columns: 12px max(18px, calc(var(--tree-icon-size) + 2px)) minmax(0, 1fr);
   padding-inline-start: min(calc(var(--file-depth) * 8px), 40px);
   display: grid;
   box-sizing: border-box;
@@ -141,19 +147,7 @@ function deleteLabel(node: ConversationFileTreeNode): string {
 }
 
 .file-open {
-  display: grid;
-  min-inline-size: 0;
-  width: 100%;
   grid-template-columns: var(--tree-columns) auto;
-  align-items: center;
-  gap: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  padding: 7px 4px;
-  color: var(--mar-text-primary);
-  text-align: left;
-  cursor: pointer;
 }
 
 .file-open:focus-visible {
@@ -171,8 +165,8 @@ function deleteLabel(node: ConversationFileTreeNode): string {
 .file-delete {
   --mar-ui-action-icon-size: 14px;
   display: inline-grid;
-  width: 26px;
-  height: 26px;
+  width: var(--file-row-height);
+  height: var(--file-row-height);
   place-items: center;
   border: 0;
   border-radius: var(--mar-radius-control);
@@ -189,11 +183,13 @@ function deleteLabel(node: ConversationFileTreeNode): string {
   opacity: 0.45;
 }
 
-@media (max-width: 767px) {
-  .file-directory {
-    min-height: 36px;
+@media (max-width: 767px), (pointer: coarse) {
+  .file-row {
+    --file-row-height: 28px;
   }
+}
 
+@media (max-width: 767px) {
   .file-directory > .file-name {
     white-space: normal;
     overflow-wrap: anywhere;

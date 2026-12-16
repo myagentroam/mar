@@ -2826,7 +2826,7 @@ onBeforeUnmount(() => {
 }
 
 .files-list {
-  padding: 12px;
+  padding: 6px 12px 12px;
 }
 
 .files-list p {

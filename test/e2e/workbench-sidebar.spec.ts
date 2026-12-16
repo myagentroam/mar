@@ -838,6 +838,21 @@ for (const theme of ['daylight', 'dark']) {
     await expect(assets).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(assets).toHaveCSS('color', fileNameColor);
     const rootFile = files.getByRole('button', { name: 'README.md', exact: true });
+    const expectFileDensity = async (height: number) => {
+      const rows = files.locator('.file-row');
+      const sizes = await rows.evaluateAll((elements) =>
+        elements.map((el) => el.getBoundingClientRect().height)
+      );
+      expect(new Set(sizes)).toEqual(new Set([height]));
+      const first = (await assets.boundingBox())!;
+      const target = (await upload.boundingBox())!;
+      expect(first.y - target.y - target.height).toBeCloseTo(6, 1);
+      expect((await rootFile.boundingBox())!.height).toBe(height);
+      expect((await rows.first().locator('.file-delete').boundingBox())!.height).toBe(height);
+      expect(
+        await files.locator('.files-list').evaluate((el) => el.scrollWidth <= el.clientWidth)
+      ).toBe(true);
+    };
     const iconX = async (row: typeof assets) =>
       (await row.locator('.file-type-icon').boundingBox())!.x;
     const nameX = async (row: typeof assets) => (await row.locator('.file-name').boundingBox())!.x;
@@ -870,6 +885,7 @@ for (const theme of ['daylight', 'dark']) {
       'matrix(0, 1, -1, 0, 0, 0)'
     );
     await page.mouse.move(1, 1);
+    await expectFileDensity(26);
     await files.screenshot({ path: testInfo.outputPath(`hosted-file-tree-${theme}.png`) });
     await assets.click();
     await expect(files.locator('.conversation-branch-leave-active')).toHaveAttribute('inert', '');
@@ -1148,7 +1164,20 @@ for (const theme of ['daylight', 'dark']) {
     await assets.click();
     await reports.click();
     await expect(summary).toBeVisible();
+    await expectFileDensity(28);
     await files.screenshot({ path: testInfo.outputPath(`hosted-file-tree-mobile-${theme}.png`) });
+    await page.setViewportSize({ width: 320, height: 640 });
+    const enlarged = await page.addStyleTag({ content: ':root { font-size: 200% !important; }' });
+    for (const item of [assets, summary]) {
+      const icon = (await item.locator('.file-type-icon').boundingBox())!;
+      const label = (await item.locator('.file-name').boundingBox())!;
+      expect(icon.x + icon.width).toBeLessThanOrEqual(label.x);
+      expect(label.width).toBeGreaterThan(0);
+    }
+    const list = files.locator('.files-list');
+    expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await enlarged.evaluate((style) => style.parentNode?.removeChild(style));
+    await page.setViewportSize({ width: 390, height: 844 });
     await deleteFolder.click();
     await expect(confirmFolder).toBeVisible();
     await page.screenshot({
