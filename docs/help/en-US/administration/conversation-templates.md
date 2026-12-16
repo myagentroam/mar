@@ -47,7 +47,7 @@ After you confirm **Disable version**, **Archive**, or **Delete**, the dialog st
 - **Details** lists versions newest first. Compare the file count, size, and publication time to confirm the result.
 - **Disable version** prevents new conversations and later automatic upgrades from selecting that version. Existing conversations already bound to it remain available.
 - Publishing does not interrupt active tasks. The next run switches versions only when it starts successfully and accepts the message. If the update fails, sending fails but the previous version, history, and writable files remain intact. The next send retries the update.
-- **Archive** stops future use. **Delete** removes the template from new-conversation catalogs while existing conversations retain their template-name snapshot and last active version.
+- **Archive** keeps the template in the admin list but prevents new conversations from using it. **Delete** removes it from both the admin list and the environment picker for new chats. Existing conversations keep their original template name and last active version. Deleted names remain reserved, so choose a different name for a replacement.
 - **Enterprise access:** Select **Grant**, then choose the organization that owns the hosting Node or one of its descendants. **Selecting the root makes the template available to everyone in the enterprise.** You cannot grant access to an individual. Users can start and continue their own chats without gaining access to the Node, source Workspace, files, or terminal.
 
 **Success:** the template is shown as **Published**, and an authorized user can explicitly select it from the main **Chat** entry.

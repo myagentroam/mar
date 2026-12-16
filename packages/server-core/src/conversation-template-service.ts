@@ -154,7 +154,7 @@ export class ConversationTemplateService {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       templateDirectorySql() +
         templateOrderJoin +
-        ' ORDER BY ' +
+        ` WHERE ${adminTemplatePredicate} ORDER BY ` +
         defaultTemplateOrder +
         ',template.id'
     );
@@ -189,7 +189,7 @@ export class ConversationTemplateService {
     const paging = managementPageQuery(query);
     const keyword = managementText(query, 'keyword');
     const status = managementText(query, 'status');
-    const predicates: string[] = [];
+    const predicates = [adminTemplatePredicate];
     const params: unknown[] = [];
     if (keyword) {
       predicates.push(
@@ -203,7 +203,7 @@ export class ConversationTemplateService {
       predicates.push('template.status=?');
       params.push(status);
     }
-    const where = predicates.length ? ` WHERE ${predicates.join(' AND ')}` : '';
+    const where = ` WHERE ${predicates.join(' AND ')}`;
     const order = managementOrder(
       query,
       {
@@ -685,6 +685,9 @@ export class ConversationTemplateService {
     };
   }
 }
+
+// Keep deleted versions addressable by existing conversations, but never list them for management.
+const adminTemplatePredicate = "template.status<>'DELETED'";
 
 // One global preference, independent of draft revisions and publication. Join before paging.
 const templateOrderKey = 'conversation_template_order';

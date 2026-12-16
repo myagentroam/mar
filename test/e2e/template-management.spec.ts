@@ -177,6 +177,28 @@ test('Canceling publication returns keyboard focus to the preflight trigger', as
   await expect(publish).toBeFocused();
 });
 
+test('Deleting a template refreshes the directory and removes its grant action', async ({
+  page
+}) => {
+  const row = page.getByRole('row').filter({ hasText: template.name });
+  await expect(row.getByRole('button', { name: 'Grant' })).toBeVisible();
+  await page.route(`**${path}/review`, (route) =>
+    route.request().method() === 'DELETE' ? route.fulfill({ status: 204 }) : route.fallback()
+  );
+  const remaining = { ...template, id: 'remaining', name: 'Other template' };
+  await page.route(`**${path}?*`, (route) =>
+    route.fulfill({
+      json: { templates: [remaining], page: 1, pageSize: 20, total: 1, hasMore: false }
+    })
+  );
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(
+    page.getByRole('row').filter({ hasText: remaining.name }).getByRole('button', { name: 'Grant' })
+  ).toBeVisible();
+});
+
 test('Template deletion defaults to Cancel and a pending delete prevents competing row actions', async ({
   page
 }) => {

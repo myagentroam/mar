@@ -319,12 +319,29 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       '/api/admin/conversation-templates?page=1&limit=20'
     );
     expect(ordered.templates.map((row) => row.id)).toEqual(templateIds);
-    await writeNoContent(
-      admin,
-      'DELETE',
-      `/api/admin/conversation-templates/${extra.template.id}`,
-      {}
+    const directory = '/api/admin/conversation-templates';
+    const extraPath = `${directory}/${extra.template.id}`;
+    await writeNoContent(admin, 'POST', `${extraPath}/archive`, {});
+    const archived = await readJson<{ templates: { id: string }[] }>(
+      admin.context,
+      directory + '?status=ARCHIVED'
     );
+    expect(archived.templates.map((row) => row.id)).toEqual([extra.template.id]);
+    await writeNoContent(admin, 'DELETE', extraPath, {});
+    // The picker, searches and page counts must agree even when a client requests deleted rows.
+    for (const [suffix, expectedIds] of [
+      ['', [templateId]],
+      ['?page=1&limit=1', [templateId]],
+      ['?keyword=Order%20draft', []],
+      ['?status=DELETED&page=1&limit=1', []]
+    ] as const) {
+      const result = await readJson<{ templates: { id: string }[]; total?: number }>(
+        admin.context,
+        directory + suffix
+      );
+      expect(result.templates.map((row) => row.id)).toEqual(expectedIds);
+      if (suffix.includes('page=')) expect(result.total).toBe(expectedIds.length);
+    }
     const versionOne = await publishTemplate(
       admin,
       templateId,
