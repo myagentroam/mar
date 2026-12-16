@@ -1462,6 +1462,89 @@ describe('Node hosted conversation watch', () => {
     ).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
   });
 
+  it('coalesces hosted text without crossing snapshot, phase, event or settlement boundaries', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const operations = f.service.operations();
+      const context = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+      await operations['conversation.runtime.watch']!({
+        ...context,
+        mode: 'initial',
+        workbenchConnectionId: 'snapshot-connection',
+        watchId: 'snapshot-watch',
+        __workspaceWatchSessionHash: 'session-hash'
+      });
+      await vi.waitFor(() => expect(f.frames).toHaveLength(1));
+      await operations['conversation.runtime.message']!({
+        ...context,
+        clientMessageId: 'snapshot-message',
+        prompt: 'Stream',
+        attachmentIds: [],
+        __marAgentModel: model
+      });
+      const emit = f.runtime.startRun.mock.calls[0]![0].onEvent!;
+      const delta = (sequence: number, text: string, phase = 'commentary') =>
+        emit({
+          kind: 'DELTA',
+          executionId: 'run-1',
+          sequence,
+          createdAt: 2_100 + sequence,
+          payload: { itemId: 'answer', text, phase }
+        });
+      const events = () =>
+        f.frames
+          .filter((frame) => frame.type === 'watch.conversation.event')
+          .map((frame) => frame.event as WorkbenchEvent);
+      const runtimeEvents = () =>
+        events().map((event) => (event.payload as { runtimeEvent: unknown }).runtimeEvent);
+      f.frames.length = 0;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      delta(1, 'prefix');
+      const snapshot = await operations['conversation.runtime.get']!(context);
+      expect(runtimeEvents()).toMatchObject([{ payload: { text: 'prefix' } }]);
+      expect(snapshot).toMatchObject({ snapshotSequence: events()[0]!.sequence });
+      delta(2, 'suf');
+      vi.advanceTimersByTime(199);
+      delta(3, 'fix');
+      expect(events()).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(runtimeEvents().slice(1)).toMatchObject([
+        { sequence: 3, payload: { text: 'suffix', phase: 'commentary' } }
+      ]);
+      delta(4, 'next');
+      delta(5, 'answer', 'final_answer');
+      emit({
+        kind: 'RUN',
+        executionId: 'run-1',
+        sequence: 6,
+        createdAt: 2_106,
+        payload: { status: 'RUNNING' }
+      });
+      expect(runtimeEvents().slice(2)).toMatchObject([
+        { payload: { text: 'next' } },
+        { payload: { text: 'answer', phase: 'final_answer' } },
+        { kind: 'RUN' }
+      ]);
+      vi.advanceTimersByTime(200);
+      expect(events()).toHaveLength(5);
+      delta(7, 'tail');
+      f.completeRun({ status: 'FAILED', completedAt: 2300 });
+      await vi.waitFor(
+        () =>
+          expect(events().at(-1)?.payload).toMatchObject({
+            kind: 'run',
+            run: { status: 'FAILED' }
+          }),
+        { interval: 1 }
+      );
+      expect(runtimeEvents()[5]).toMatchObject({ kind: 'DELTA', payload: { text: 'tail' } });
+    } finally {
+      vi.useRealTimers();
+      await f.service.dispose();
+    }
+  });
+
   it('keeps runtime snapshots title-free while first-message title candidates go to directory outbox', async () => {
     const fixture = await watchFixture(() => 2_000);
     const conversationId = await createConversation(fixture);

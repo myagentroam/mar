@@ -1,6 +1,8 @@
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import { openRegularFile } from './conversation-file-identity.js';
+import { TextDeltaBuffer } from '../service/text-delta-buffer.js';
+import { isPlainRecord } from '../util/records.js';
 import { readBoundedFileBytes } from '../util/bounded-file-read.js';
 import {
   isRunnerImageMime,
@@ -56,28 +58,19 @@ import type {
   ConversationRuntimeRunInput
 } from './runtime-contracts.js';
 
+/** Keep startup events private until the run has been admitted. */
 class HostedRunEvents {
   private accepted = false;
   private readonly pending: ConversationRuntimeEvent[] = [];
-  constructor(
-    private readonly conversationId: string,
-    private readonly watch: ConversationWatch
-  ) {}
+  constructor(private readonly deliver: (event: ConversationRuntimeEvent) => void) {}
   readonly emit = (event: ConversationRuntimeEvent): void => {
-    if (this.accepted) this.publish(event);
+    if (this.accepted) this.deliver(event);
     else this.pending.push(event);
   };
   accept(): void {
     this.accepted = true;
-    for (const event of this.pending) this.publish(event);
+    for (const event of this.pending) this.deliver(event);
     this.pending.length = 0;
-  }
-  private publish(event: ConversationRuntimeEvent): void {
-    this.watch.publishEvent(this.conversationId, {
-      conversationId: this.conversationId,
-      kind: 'runtime',
-      runtimeEvent: event
-    });
   }
 }
 
@@ -163,8 +156,40 @@ export class ConversationRuns {
     this.activities.delete(id);
   }
 
+  private readonly text = new TextDeltaBuffer<
+    ConversationRuntimeEvent & { payload: Record<string, unknown> }
+  >(
+    (a, b) =>
+      a.executionId === b.executionId &&
+      a.turnId === b.turnId &&
+      a.payload.itemId === b.payload.itemId &&
+      a.payload.phase === b.payload.phase,
+    (conversationId, event, text) =>
+      this.publishRuntimeEvent(conversationId, { ...event, payload: { ...event.payload, text } })
+  );
+
+  flushPendingText(conversationId: string): void {
+    this.text.flush(conversationId);
+  }
+
   runtimeEvents(conversationId: string): HostedRunEvents {
-    return new HostedRunEvents(conversationId, this.options.conversationWatch);
+    return new HostedRunEvents((event) => {
+      const { payload } = event;
+      if (event.kind === 'DELTA' && isPlainRecord(payload) && typeof payload.text === 'string') {
+        this.text.enqueue(conversationId, { ...event, payload }, payload.text);
+        return;
+      }
+      this.text.flush(conversationId);
+      this.publishRuntimeEvent(conversationId, event);
+    });
+  }
+
+  private publishRuntimeEvent(conversationId: string, event: ConversationRuntimeEvent): void {
+    this.options.conversationWatch.publishEvent(conversationId, {
+      conversationId,
+      kind: 'runtime',
+      runtimeEvent: event
+    });
   }
 
   adopt(input: HostedRunAdmission): void {
@@ -190,7 +215,9 @@ export class ConversationRuns {
       .catch(() => undefined);
     const settlement = Promise.resolve().then(async () => {
       try {
-        const completion = await input.settlementResult;
+        const completion = await input.settlementResult.finally(() =>
+          this.text.flush(conversation.id)
+        );
         await this.waitForNativeAdmission(handle);
         const memory = [
           ...(input.memory

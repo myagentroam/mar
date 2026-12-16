@@ -581,7 +581,9 @@ export class ConversationNodeService {
     }
     const paths = this.options.store.pathsForConversation(userId, conversation.id);
     // The trusted probe still validates the owner and template, but never supplies page content.
-    // Cover only events known before the read. Buffered Watch events can race the catalog.
+    // Runtime freezes live text synchronously at history entry. Cover that same prefix
+    // with the watermark so a later batch cannot replay it on top of the snapshot.
+    if (!ownerProbe) this.runs.flushPendingText(conversationId);
     const snapshotSequence = this.workbenchSequence;
     const history = ownerProbe
       ? { turns: [], nextCursor: null }

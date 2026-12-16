@@ -1,3 +1,4 @@
+import { TextDeltaBuffer } from './text-delta-buffer.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { NodeConversationTurn } from '../runtime-model.js';
 import { runConversationItemId } from '../session/runtime/conversation-projection.js';
@@ -19,9 +20,6 @@ import type {
   ExecutionTerminalInput,
   ExecutionTerminalResult
 } from './continuous-run-coordinator.js';
-
-const COALESCE_MS = 200;
-const MAX_BATCH_CHARS = 16_384;
 
 // Compare projected public content, not event arrival, revisions or bookkeeping timestamps.
 function advancesVisibleResponse(
@@ -108,10 +106,11 @@ export interface RunEventServiceOptions {
  * request ordering; this service owns text coalescing timers, never native usage or attribution.
  */
 export class RunEventService {
-  private readonly pendingText = new Map<
-    string,
-    { text: string; readonly itemId?: string; readonly timer: NodeJS.Timeout }
-  >();
+  private readonly pendingText = new TextDeltaBuffer<string | undefined>(
+    (previous, next) => previous === next,
+    (runId, itemId, text) =>
+      this.emitNow(runId, 'text.delta', { text, ...(itemId === undefined ? {} : { itemId }) })
+  );
 
   constructor(private readonly options: RunEventServiceOptions) {}
 
@@ -133,7 +132,7 @@ export class RunEventService {
       const { lastVisibleResponseAt: _ignored, ...metrics } = payload;
       const parsed = runPerformanceSchema.safeParse({ ...metrics, runId: run.id });
       if (parsed.success && this.options.runtime.updateRunPerformance(runId, parsed.data)) {
-        this.flushText(runId);
+        this.pendingText.flush(runId);
         this.options.emitWorkbench('conversation', {
           sessionId: run.sessionId,
           performance: parsed.data
@@ -147,14 +146,14 @@ export class RunEventService {
       isPlainRecord(payload) &&
       typeof payload.text === 'string'
     ) {
-      this.enqueueText(
+      this.pendingText.enqueue(
         runId,
-        payload.text,
-        typeof payload.itemId === 'string' ? payload.itemId : undefined
+        typeof payload.itemId === 'string' ? payload.itemId : undefined,
+        payload.text
       );
       return;
     }
-    this.flushText(runId);
+    this.pendingText.flush(runId);
     this.emitNow(runId, eventType, payload, status, uncommittedClientMessageId);
   }
 
@@ -196,7 +195,7 @@ export class RunEventService {
     )
       return;
     const run = this.options.runtime.getRun(id)!;
-    this.flushText(id);
+    this.pendingText.flush(id);
     this.options.emitWorkbench('conversation', {
       sessionId: run.sessionId,
       performance: { runId: run.id, usage }
@@ -204,36 +203,11 @@ export class RunEventService {
   }
 
   clear(): void {
-    for (const pending of this.pendingText.values()) clearTimeout(pending.timer);
     this.pendingText.clear();
   }
 
   flushPendingText(runId: string): void {
-    this.flushText(runId);
-  }
-
-  private enqueueText(runId: string, text: string, itemId?: string): void {
-    if (text.length === 0) return;
-    const pending = this.pendingText.get(runId);
-    if (pending !== undefined && pending.itemId === itemId) {
-      pending.text += text;
-      if (pending.text.length >= MAX_BATCH_CHARS) this.flushText(runId);
-      return;
-    }
-    if (pending !== undefined) this.flushText(runId);
-    const timer = setTimeout(() => this.flushText(runId), COALESCE_MS);
-    this.pendingText.set(runId, { text, ...(itemId === undefined ? {} : { itemId }), timer });
-  }
-
-  private flushText(runId: string): void {
-    const pending = this.pendingText.get(runId);
-    if (pending === undefined) return;
-    clearTimeout(pending.timer);
-    this.pendingText.delete(runId);
-    this.emitNow(runId, 'text.delta', {
-      text: pending.text,
-      ...(pending.itemId === undefined ? {} : { itemId: pending.itemId })
-    });
+    this.pendingText.flush(runId);
   }
 
   private emitNow(
