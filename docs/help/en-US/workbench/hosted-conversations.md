@@ -10,7 +10,7 @@ Use **Chat** to work on documents or analyze attachments with a published enviro
 ## Create a conversation
 
 1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
-2. Check the environment on the right below the message box, then select the model and reasoning effort to its left. Your browser remembers your last environment, and the only available environment may already be selected. If you don't specify a model, Chat uses the environment's default conversation model. If it's unavailable or now reserved for auxiliary tasks, Chat picks the first conversation model you can use in the environment's order. If your data requires a specific model, select it before sending.
+2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. The only available environment may already be selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
 
@@ -18,7 +18,9 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
-Chat uses MAR Agent. Open the model menu to select a supported reasoning effort. If you leave it unchanged, Chat uses the model’s default. Check the setting again after switching models or environments. You can choose a model you have access to within the environment's allowed set. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
+This browser remembers your last environment and the model and reasoning effort you chose for new chats in each environment, separately for each account. Changes in existing chats don’t affect these preferences. They don’t sync across devices. If the saved model is missing or unavailable, Chat tries the environment default, then the remaining models in environment order, then an available personal model in Enterprise. An unsupported effort resets to the model default.
+
+Chat uses MAR Agent. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
 
 **Message attachments are temporary.** They may disappear between messages and do not appear in **Related files**. For later use, upload the file there or ask the Agent to keep the attachment while it is available. Check the list before relying on it. If it is gone, attach it again.
 

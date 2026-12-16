@@ -59,6 +59,7 @@ export function composeServerModels(input: {
     hmacKey: input.runtimeCredentialHmacKey
   });
   const runtimeModels = new MarAgentRuntimeModelService({
+    allowHostedPersonal: async () => !(await input.community()),
     models,
     compact: new MarAgentCompactService(database, models),
     connectors,

@@ -173,6 +173,8 @@ export const conversationsEnUS = {
     retryAttachment: 'Retry',
     retryAttachmentNamed: 'Upload attachment “{name}” again',
     removeAttachment: 'Remove attachment “{name}”',
+    personalModels: 'Personal models',
+    organizationModels: 'Organization models',
     model: 'Model',
     modelUnavailable: 'The current environment has no available models; sending is disabled.',
     modelOptionsRetry: 'Could not load models. Retry',

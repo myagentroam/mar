@@ -336,6 +336,7 @@ describe('Server conversation routes', () => {
       undefined
     );
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -489,6 +490,7 @@ describe('Server conversation routes', () => {
     expect(fixture.templates.requireForCreate).toHaveBeenCalledExactlyOnceWith(7, 'template-1');
     expect(fixture.templates.runtimeContext).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -553,6 +555,7 @@ describe('Server conversation routes', () => {
     );
     expect(fixture.templates.runtimeContext).toHaveBeenCalledWith(7, 'template-1');
     expect(prepare).toHaveBeenCalledWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -618,12 +621,14 @@ describe('Server conversation routes', () => {
     expect(fixture.templates.requireForCreate).toHaveBeenCalledWith(7, target.id);
     expect(fixture.templates.runtimeContext).not.toHaveBeenCalledWith(7, target.id);
     expect(prepare).toHaveBeenNthCalledWith(1, {
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source'
     });
     expect(prepare).toHaveBeenCalledWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',

@@ -1122,6 +1122,44 @@ describe('Node hosted conversation watch', () => {
     };
     const operations = fixture.service.operations();
 
+    const personal = { ...modelTwo, id: 'own', hostedPersonal: true, unknownExtension: true };
+    const catalog = [
+      personal,
+      model,
+      { ...modelTwo, id: 'excluded' },
+      { ...personal, id: 'aux', conversationModel: false }
+    ];
+    const options = await operations['conversation.runtime.model-options']!({
+      templateId: template.id,
+      __requestUserId: 7,
+      __template: template,
+      __marAgentModels: catalog
+    });
+    expect(options).toMatchObject({
+      models: [{ id: 'own', hostedPersonal: true }, { id: 'model-1' }],
+      defaultModelId: 'model-1'
+    });
+    expect(JSON.stringify(options)).not.toContain('unknownExtension');
+    await expect(
+      operations['conversation.runtime.create']!({
+        templateId: template.id,
+        clientRequestId: 'create-own',
+        modelId: 'own',
+        __requestUserId: 7,
+        __template: template,
+        __marAgentModels: [personal]
+      })
+    ).resolves.toMatchObject({ conversation: { modelId: 'own' } });
+    await expect(
+      operations['conversation.runtime.create']!({
+        templateId: template.id,
+        clientRequestId: 'create-excluded',
+        modelId: 'excluded',
+        __requestUserId: 7,
+        __template: template,
+        __marAgentModels: catalog
+      })
+    ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
     await expect(
       operations['conversation.runtime.model-options']!({
         templateId: template.id,
@@ -1156,7 +1194,7 @@ describe('Node hosted conversation watch', () => {
         __marAgentModels: [model, modelTwo]
       })
     ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
-    expect(fixture.runtime.createSession).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.createSession).toHaveBeenCalledTimes(2);
   });
 
   it('uses the latest available template version for snapshot model range', async () => {

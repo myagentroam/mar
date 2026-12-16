@@ -316,7 +316,7 @@ export async function conversationRuntimeModels(input: {
       nodeId: input.nodeId,
       workspaceId: input.workspaceId,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
-      ...(input.scene === undefined ? {} : { scene: input.scene }),
+      scene: 'HOSTED',
       // Only a bound message can prepare conversation connectors. Creation, switching and Watch are catalog operations.
       connectorsEnabled: input.scene === 'HOSTED',
       ...(input.connectorIds === undefined ? {} : { connectorIds: input.connectorIds }),

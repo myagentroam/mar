@@ -311,6 +311,38 @@ const entryModel = (id: string) => ({
 });
 const models = [entryModel('model-1'), entryModel('model-2')] as const;
 
+test('Draft model menu separates personal models and restores effort after reload', async ({
+  page
+}) => {
+  await page.route('**/api/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: [template] } })
+  );
+  await page.route('**/conversation-templates/*/model-options', (route) =>
+    route.fulfill({
+      json: {
+        models: [
+          models[0],
+          { ...models[1], hostedPersonal: true, reasoningEfforts: ['low', 'high'] }
+        ],
+        defaultModelId: models[0].id
+      }
+    })
+  );
+  await page.goto(`${fixture.url}conversation-entry.html`);
+  const picker = page.locator('.conversation-model-slot [role="combobox"]');
+  await expect(picker).toHaveText('Model One High');
+  await picker.click();
+  await expect(page.getByText('Organization models', { exact: true })).toBeVisible();
+  await expect(page.getByText('Personal models', { exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'Model Two', exact: true }).click();
+  await picker.click();
+  await page.getByRole('option', { name: 'Low', exact: true }).click();
+  await expect(picker).toContainText('Model Two');
+  await page.reload();
+  await expect(picker).toContainText('Model Two');
+  await expect(picker).toContainText('Low');
+});
+
 test('Model menu uses the protocol default when effort is not specified', async ({ page }) => {
   await page.route('**/api/conversation-templates', (route) =>
     route.fulfill({ json: { templates: [template] } })

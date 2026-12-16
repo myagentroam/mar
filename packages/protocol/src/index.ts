@@ -997,6 +997,7 @@ export const marAgentNodeModelSummarySchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelSummaryShape,
+      hostedPersonal: z.literal(true).optional(),
       contextGcMode: runtimeContextGcModeSchema.optional(),
       access: z.never().optional(),
       apiKey: z.never().optional(),
@@ -1050,12 +1051,14 @@ export interface MarAgentModelSummary {
   ownership?: ResourceOwnership;
 }
 export type MarAgentNodeModelSummary = Omit<MarAgentModelSummary, 'access' | 'contextGcMode'> & {
+  hostedPersonal?: true;
   contextGcMode?: RuntimeContextGcMode;
 };
 export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelShape,
+      hostedPersonal: z.literal(true).optional(),
       contextGcMode: runtimeContextGcModeSchema.optional(),
       baseUrl: z.string().url().max(2048),
       useResourceUrl: z.boolean().default(false),

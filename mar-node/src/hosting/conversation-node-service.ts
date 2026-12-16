@@ -1075,7 +1075,9 @@ export class ConversationNodeService {
       conversation.templateId
     );
     const models = runtimeModels(payload.models);
-    const selected = selectModel(version, models, input.modelId ?? conversation.modelId);
+    const selected = selectModel(version, models, input.modelId);
+    // A fallback is valid for a stale saved preference, not for an explicit switch.
+    if (selected.id !== input.modelId) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
     const updatedAt = this.now();
     const saved = await this.options.store.updateConversation(conversation.id, (current) => ({
       ...current,
@@ -1468,6 +1470,7 @@ function modelSummary(
   index: number
 ): MarAgentNodeModelSummary {
   return {
+    ...(model.hostedPersonal ? { hostedPersonal: true as const } : {}),
     id: model.id,
     name: model.name,
     protocol: model.protocol,

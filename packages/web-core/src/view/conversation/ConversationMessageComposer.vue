@@ -310,7 +310,23 @@ const modelSelectionDisabled = computed(
 const selectedModel = computed(() =>
   models.value.find((model) => model.id === selectedModelId.value)
 );
-const modelChoices = computed(() => models.value.map(({ id, name }) => ({ id, label: name })));
+const modelChoices = computed(() => {
+  const grouped = models.value.some((model) => model.hostedPersonal);
+  return models.value
+    .map(({ id, name, hostedPersonal }) => ({
+      id,
+      label: name,
+      ...(grouped
+        ? {
+            group: translate(
+              hostedPersonal ? 'conversations.personalModels' : 'conversations.organizationModels'
+            ),
+            personal: !!hostedPersonal
+          }
+        : {})
+    }))
+    .sort((a, b) => Number(!!a.personal) - Number(!!b.personal));
+});
 const efforts = computed<readonly MarAgentReasoningEffort[]>(
   () => selectedModel.value?.reasoningEfforts ?? []
 );
@@ -351,7 +367,7 @@ function updateModelEffort(value: string) {
   const effort = efforts.value.find((item) => value === `effort:${item}`);
   if (!effort) return;
   const conversation = snapshot.value?.conversation;
-  if (props.draft && props.entry) props.entry.selectedEffort.value = effort;
+  if (props.draft && props.entry) props.entry.selectEffort(effort);
   else if (conversation)
     props.workspace.effortOverride.value = {
       conversationId: conversation.id,
@@ -390,8 +406,8 @@ const menuTemplateId = computed(() =>
   props.draft ? draftTemplateId.value : snapshot.value?.conversation.templateId
 );
 watch([menuTemplateId, selectedModelId], () => {
-  if (props.draft && props.entry) props.entry.selectedEffort.value = undefined;
-  else props.workspace.effortOverride.value = undefined;
+  if (!props.draft) props.workspace.effortOverride.value = undefined;
+  else if (snapshot.value) props.entry?.selectEffort(undefined);
 });
 const menuTemplateLabel = computed(() =>
   props.draft ? draftTemplateLabel.value : templateName.value

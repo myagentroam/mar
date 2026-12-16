@@ -42,6 +42,36 @@ function model(
 }
 
 describe('Server MAR Agent runtime model service', () => {
+  it('only marks personal chat models for enterprise hosted contexts', async () => {
+    let enterprise = false;
+    const modelConfig = model('own', { type: 'INLINE_API_KEY', value: 'key' });
+    const service = new MarAgentRuntimeModelService({
+      allowHostedPersonal: async () => enterprise,
+      models: {
+        storedConfigurationsForUser: async (_userId, include) => [
+          include ? { ...modelConfig, hostedPersonal: true as const } : modelConfig
+        ]
+      },
+      tickets: { issue: vi.fn() },
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1'],
+        responsesHttpContinuation: true,
+        contextGcWithThought: true
+      })
+    });
+    const context = { userId: 7, nodeId: 'n', workspaceId: 'w', scene: 'HOSTED' as const };
+    expect((await service.prepare(context)).models[0]).not.toHaveProperty('hostedPersonal');
+    enterprise = true;
+    expect((await service.prepare(context)).models[0]).toMatchObject({
+      id: 'own',
+      hostedPersonal: true
+    });
+    expect((await service.prepare({ ...context, scene: 'RUN' })).models[0]).not.toHaveProperty(
+      'hostedPersonal'
+    );
+  });
   it('does not issue an incompatible catalog to an older Node', async () => {
     const plain = model('plain', { type: 'INLINE_API_KEY', value: 'k' });
     const video = { ...plain, id: 'video', inputCapabilities: ['TEXT', 'VIDEO', 'AUDIO'] as const };

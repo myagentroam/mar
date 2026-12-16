@@ -828,8 +828,9 @@ export class MarAgentModelService {
   }
 
   async storedConfigurationsForUser(
-    userId: number
-  ): Promise<readonly MarAgentStoredModelConfiguration[]> {
+    userId: number,
+    includeHostedPersonal = false
+  ): Promise<readonly (MarAgentStoredModelConfiguration & { hostedPersonal?: true })[]> {
     const candidates = await this.#candidateRows(true, false);
     const visible =
       this.access === undefined
@@ -846,7 +847,19 @@ export class MarAgentModelService {
       `SELECT model.*,model_settings.setting_value AS model_settings FROM mar_agent_models model LEFT JOIN system_settings model_settings ON model_settings.setting_key=CONCAT('mar_agent_model_config:',model.id) WHERE model.enabled=1 AND model.id IN (${visible.map(() => '?').join(',')}) ORDER BY model.sort_order,model.normalized_name,model.id`,
       visible.map((row) => String(row.id))
     );
-    return this.#storedConfigurations(rows);
+    const configurations = await this.#storedConfigurations(rows);
+    if (!includeHostedPersonal) return configurations;
+    // Use ownership from the authorized configuration rows, never a submitted model hint.
+    const personalIds = new Set(
+      rows
+        .filter((row) => row.owner_type === 'PERSONAL' && Number(row.owner_user_id) === userId)
+        .map((row) => String(row.id))
+    );
+    return configurations.map((model) =>
+      model.conversationModel !== false && personalIds.has(model.id)
+        ? { ...model, hostedPersonal: true as const }
+        : model
+    );
   }
 
   async runtimeForUser(userId: number, modelId: string) {

@@ -215,31 +215,32 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     const workspaceId = workspaceResult.workspace.id;
 
+    const hostedModel = {
+      name: 'Hosted E2E',
+      ownership: {
+        ownerType: 'ORGANIZATION',
+        ownerOrganizationId: rootOrganizationId
+      },
+      protocol: 'OPENAI_RESPONSES',
+      baseUrl: 'https://models.example.test/v1',
+      apiKey: 'hosted-e2e-key',
+      modelId: 'hosted-e2e-model',
+      contextWindowTokens: 128_000,
+      maxOutputTokens: 4_096,
+      inputCapabilities: ['TEXT'],
+      outputCapabilities: ['TEXT'],
+      reasoningEfforts: ['low', 'high'],
+      defaultReasoningEffort: 'high',
+      hostedWebSearch: false,
+      responsesPreviousResponseId: false,
+      enabled: true,
+      sortOrder: 0
+    };
     const modelResult = await writeJson<{ model: { id: string } }>(
       admin,
       'POST',
       '/api/admin/mar-agent/models',
-      {
-        name: 'Hosted E2E',
-        ownership: {
-          ownerType: 'ORGANIZATION',
-          ownerOrganizationId: rootOrganizationId
-        },
-        protocol: 'OPENAI_RESPONSES',
-        baseUrl: 'https://models.example.test/v1',
-        apiKey: 'hosted-e2e-key',
-        modelId: 'hosted-e2e-model',
-        contextWindowTokens: 128_000,
-        maxOutputTokens: 4_096,
-        inputCapabilities: ['TEXT'],
-        outputCapabilities: ['TEXT'],
-        reasoningEfforts: ['low', 'high'],
-        defaultReasoningEffort: 'high',
-        hostedWebSearch: false,
-        responsesPreviousResponseId: false,
-        enabled: true,
-        sortOrder: 0
-      },
+      hostedModel,
       201
     );
     const modelId = modelResult.model.id;
@@ -390,6 +391,29 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       '/api/conversation-templates'
     );
     expect(memberCatalog.templates.map((template) => template.id)).toEqual([templateId]);
+
+    const ownModel = await writeJson<{ model: { id: string } }>(
+      admin,
+      'POST',
+      '/api/admin/mar-agent/models',
+      {
+        ...hostedModel,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: adminUserId },
+        name: 'Personal E2E'
+      },
+      201
+    );
+    const optionsPath = `/api/nodes/${nodeId}/conversation-templates/${templateId}/model-options`;
+    const mine = await readJson<{
+      models: Array<{ id: string; hostedPersonal?: boolean }>;
+      defaultModelId: string;
+    }>(admin.context, optionsPath);
+    expect(mine.defaultModelId).toBe(modelId);
+    expect(mine.models).toContainEqual(
+      expect.objectContaining({ id: ownModel.model.id, hostedPersonal: true })
+    );
+    const theirs = await readJson<{ models: Array<{ id: string }> }>(member.context, optionsPath);
+    expect(theirs.models.map((model) => model.id)).toEqual([modelId]);
 
     const project = await writeJson<{ id: string }>(
       admin,

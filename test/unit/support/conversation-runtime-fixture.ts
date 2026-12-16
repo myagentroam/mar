@@ -154,6 +154,13 @@ export async function runtimeFixture(
       turns: [],
       nextCursor: null
     })),
+    pruneSessionHistory: vi.fn<ConversationRuntime['pruneSessionHistory']>(async () => ({
+      pruned: false,
+      previousBytes: 0,
+      retainedBytes: 0,
+      removedResourceCount: 0,
+      reason: 'below_threshold'
+    })),
     rollback: vi.fn<ConversationRuntime['rollback']>(async () => ({
       lastActivityAt: 1_500
     })),

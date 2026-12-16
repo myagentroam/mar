@@ -257,7 +257,12 @@ export function allowedModels(
   models: readonly MarAgentRuntimeModelConfiguration[]
 ): readonly MarAgentRuntimeModelConfiguration[] {
   const allowed = new Set(version.modelPolicy.allowedIds);
-  return models.filter((model) => model.enabled && allowed.has(model.id));
+  return models.filter(
+    (model) =>
+      model.enabled &&
+      (allowed.has(model.id) ||
+        (model.hostedPersonal === true && model.conversationModel !== false))
+  );
 }
 
 export function selectModel(
@@ -283,9 +288,11 @@ export function selectModel(
     (candidate) => candidate.id === version.modelPolicy.defaultId
   );
   if (defaultModel !== undefined) return defaultModel;
-  const model = version.modelPolicy.allowedIds
-    .map((allowedId) => available.find((candidate) => candidate.id === allowedId))
-    .find((candidate) => candidate !== undefined);
+  const model =
+    version.modelPolicy.allowedIds
+      .map((allowedId) => available.find((candidate) => candidate.id === allowedId))
+      .find((candidate) => candidate !== undefined) ??
+    available.find((candidate) => candidate.hostedPersonal);
   if (model === undefined) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
   return model;
 }

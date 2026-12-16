@@ -159,6 +159,8 @@ export const conversationsZhCN = {
     retryAttachment: '重试',
     retryAttachmentNamed: '重新上传附件“{name}”',
     removeAttachment: '移除附件“{name}”',
+    personalModels: '个人模型',
+    organizationModels: '组织模型',
     model: '模型',
     modelUnavailable: '当前环境没有可用模型，无法发送消息。',
     modelOptionsRetry: '模型加载失败，点击重试',
