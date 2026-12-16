@@ -107,6 +107,8 @@ interface ConversationRunsOptions {
     | undefined;
 }
 
+type InterruptionCause = 'interrupt' | 'replace' | 'shutdown';
+
 interface StartingRun {
   readonly controller: AbortController;
   handle?: ConversationRuntimeHandle;
@@ -506,15 +508,7 @@ export class ConversationRuns {
           error: null
         }
       });
-    this.options.recentRuns?.projectConversation({
-      userId: payload.userId,
-      nodeId: this.options.nodeId(),
-      conversationId: conversation.id,
-      runId: handle.run.id,
-      startedAt: handle.run.startedAt,
-      status: this.expectsInterruption(conversation.id, handle.run.id) ? 'CANCELLING' : 'RUNNING',
-      userMessage: input.prompt
-    });
+    this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
     this.adopt({
       ...(payload.memory ? { memory: payload.memory } : {}),
       userId: payload.userId,
@@ -529,6 +523,24 @@ export class ConversationRuns {
       conversation: this.summary(conversation),
       run: handle.run
     };
+  }
+
+  private projectActiveRun(
+    userId: number,
+    conversationId: string,
+    handle: ConversationRuntimeHandle,
+    userMessage?: string
+  ): void {
+    const { id: runId, startedAt } = handle.run;
+    this.options.recentRuns?.projectConversation({
+      userId,
+      nodeId: this.options.nodeId(),
+      conversationId,
+      runId,
+      startedAt,
+      status: this.expectsInterruption(conversationId, runId) ? 'CANCELLING' : 'RUNNING',
+      ...(userMessage === undefined ? {} : { userMessage })
+    });
   }
 
   private publishUpgradeFailure(
@@ -559,7 +571,7 @@ export class ConversationRuns {
   private readonly activeRuns = new Map<string, ConversationRuntimeHandle>();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
-  private readonly expectedInterruptions = new Map<string, 'interrupt' | 'shutdown'>();
+  private readonly expectedInterruptions = new Map<string, InterruptionCause>();
   private closed = false;
 
   // Only admitted uploads can become inline images. Oversized files remain available by path.
@@ -670,17 +682,7 @@ export class ConversationRuns {
             activityAt: now
           });
           if (result.status === 'accepted')
-            this.options.recentRuns?.projectConversation({
-              userId: payload.userId,
-              nodeId: this.options.nodeId(),
-              conversationId: conversation.id,
-              runId: handle.run.id,
-              startedAt: handle.run.startedAt,
-              status: this.expectsInterruption(conversation.id, handle.run.id)
-                ? 'CANCELLING'
-                : 'RUNNING',
-              userMessage: input.prompt
-            });
+            this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
           if (result.status === 'accepted' && payload.memory) {
             const entries = this.steeredMemory.get(handle) ?? [];
             entries.push({
@@ -697,7 +699,7 @@ export class ConversationRuns {
         this.endNativeAdmission(handle);
       }
     }
-    if (!this.interruptActiveRun(payload.userId, conversation, handle))
+    if (!this.interruptActiveRun(payload.userId, conversation, handle, 'replace'))
       throw new Error('CONVERSATION_RUN_ACTIVE');
     await this.settlement(conversation.id)?.catch(() => undefined);
     return start(steerPrompt);
@@ -808,7 +810,7 @@ export class ConversationRuns {
   markInterruption(
     conversationId: string,
     runId: string,
-    reason: 'interrupt' | 'shutdown' = 'interrupt'
+    reason: InterruptionCause = 'interrupt'
   ): void {
     this.expectedInterruptions.set(`${conversationId}\0${runId}`, reason);
   }
@@ -835,26 +837,19 @@ export class ConversationRuns {
     userId: number,
     conversation: ConversationManifest,
     handle: ConversationRuntimeHandle,
-    reason: 'interrupt' | 'shutdown' = 'interrupt'
+    reason: InterruptionCause = 'interrupt'
   ): boolean {
     // A pending steer cannot use the caller's earlier Stop to start a replacement.
     if (this.expectsInterruption(conversation.id, handle.run.id)) return false;
     this.markInterruption(conversation.id, handle.run.id, reason);
     try {
-      const interrupted = handle.cancel(reason);
+      const interrupted = handle.cancel(reason === 'shutdown' ? 'shutdown' : 'interrupt');
       if (!interrupted) {
         this.clearInterruption(conversation.id, handle.run.id);
         return false;
       }
       if (this.activeRuns.has(conversation.id))
-        this.options.recentRuns?.projectConversation({
-          userId,
-          nodeId: this.options.nodeId(),
-          conversationId: conversation.id,
-          runId: handle.run.id,
-          startedAt: handle.run.startedAt,
-          status: 'CANCELLING'
-        });
+        this.projectActiveRun(userId, conversation.id, handle);
       if (this.activity(conversation.id).status !== 'CANCELLING')
         this.publishActivity(userId, conversation, 'CANCELLING', this.options.now());
       return true;

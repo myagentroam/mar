@@ -1876,6 +1876,19 @@ export class NodeConnector {
         if (code === 4003) void this.terminalManager.closeAll();
       }
     });
+    // Both registration and authentication must first win the current socket's
+    // readiness check. Only then can we negotiate features and replay state.
+    const onControlReady = (payload: unknown) => {
+      this.recentRunProjectionService.connected(payload);
+      this.scheduledRunAuthorization.setFeatures(payload);
+      this.notificationChannelControl.setFeatures(payload);
+      this.marctlExecutionCredentials.setFeatures(payload);
+      this.browserUse.setFeatures(payload);
+      this.upgradeCredentials.setFeatures(payload);
+      this.usageOutbox?.connected(payload);
+      for (const change of this.pendingSessionGroups.values())
+        this.send('session.group.changed', change);
+    };
     this.controlMessages = new NodeControlMessageService({
       config: () => this.config,
       register: async (nodeId, credential, payload) => {
@@ -1885,18 +1898,7 @@ export class NodeConnector {
           this.connectionLifecycle.register(
             nodeId,
             credential,
-            () => {
-              this.recentRunProjectionService.setFeatures(payload);
-              this.recentRunProjectionService.publishSnapshot();
-              this.scheduledRunAuthorization.setFeatures(payload);
-              this.notificationChannelControl.setFeatures(payload);
-              this.marctlExecutionCredentials.setFeatures(payload);
-              this.browserUse.setFeatures(payload);
-              this.upgradeCredentials.setFeatures(payload);
-              this.usageOutbox?.connected(payload);
-              for (const change of this.pendingSessionGroups.values())
-                this.send('session.group.changed', change);
-            },
+            () => onControlReady(payload),
             connection
           )
         );
@@ -1926,20 +1928,8 @@ export class NodeConnector {
         if (runner)
           this.modelUsage.bind(payload.runId, payload.usageGrant, payload.sessionId, runner);
       },
-      connected: (payload) => {
-        this.usageOutbox?.connected(payload);
-        this.connectionLifecycle.connected(undefined, () => {
-          this.recentRunProjectionService.setFeatures(payload);
-          this.recentRunProjectionService.publishSnapshot();
-        });
-        this.scheduledRunAuthorization.setFeatures(payload);
-        for (const change of this.pendingSessionGroups.values())
-          this.send('session.group.changed', change);
-        this.notificationChannelControl.setFeatures(payload);
-        this.marctlExecutionCredentials.setFeatures(payload);
-        this.browserUse.setFeatures(payload);
-        this.upgradeCredentials.setFeatures(payload);
-      },
+      connected: (payload) =>
+        this.connectionLifecycle.connected(undefined, () => onControlReady(payload)),
       dataBindingAck: (requestId, bindings) => {
         // A second socket can reach the Server before the capability report on control.
         if (!this.controlChannel.acceptCapabilitiesAck(requestId)) return;

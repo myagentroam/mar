@@ -30,12 +30,16 @@ export class RecentRunProjectionService {
 
   private hostedEnabled = false;
 
-  setFeatures(payload: unknown): void {
+  connected(payload: unknown): void {
     this.hostedEnabled =
       typeof payload === 'object' &&
       payload !== null &&
       'conversationRecentRuns' in payload &&
       payload.conversationRecentRuns === true;
+    this.emit({
+      kind: 'SNAPSHOT',
+      runs: this.snapshot().filter((run) => this.canPublish(run))
+    });
   }
 
   projectConversation(input: {
@@ -78,9 +82,7 @@ export class RecentRunProjectionService {
       updatedAt: input.completedAt ?? this.now(),
       version
     };
-    this.runsBySession.set(key, { projection, runVersion: version });
-    this.cleanup();
-    if (this.hostedEnabled) this.emit({ kind: 'UPDATE', run: projection });
+    this.publish(key, projection, version);
   }
 
   forgetConversation(userId: number, conversationId: string): void {
@@ -146,9 +148,17 @@ export class RecentRunProjectionService {
       version: sameRun ? Math.max(run.version, existing.version + 1) : run.version,
       userId: run.initiatedByUserId
     };
-    this.runsBySession.set(key, { projection, runVersion: run.version });
+    this.publish(key, projection, run.version);
+  }
+
+  private canPublish(run: RecentRunProjection): boolean {
+    return this.hostedEnabled || run.targetType !== 'CONVERSATION';
+  }
+
+  private publish(key: string, projection: RecentRunProjection, runVersion: number): void {
+    this.runsBySession.set(key, { projection, runVersion });
     this.cleanup();
-    this.emit({ kind: 'UPDATE', run: projection });
+    if (this.canPublish(projection)) this.emit({ kind: 'UPDATE', run: projection });
   }
 
   snapshot(): readonly RecentRunProjection[] {
@@ -165,13 +175,6 @@ export class RecentRunProjectionService {
           ...entry,
           projection: { ...entry.projection, sessionGroup: 'MAIN' }
         });
-  }
-
-  publishSnapshot(): void {
-    this.emit({
-      kind: 'SNAPSHOT',
-      runs: this.snapshot().filter((run) => this.hostedEnabled || run.targetType !== 'CONVERSATION')
-    });
   }
 
   dispose(): void {

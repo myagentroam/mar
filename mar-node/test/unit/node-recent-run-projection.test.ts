@@ -101,7 +101,7 @@ describe('Node recent Run lightweight projection', () => {
       expect(awaitingApproval.version).toBeGreaterThan(running.version);
       answerEvent(1, 'PENDING');
       expect(snapshot().pendingAttention).toBe('BOTH');
-      service.publishSnapshot();
+      service.connected({});
       expect(emit).toHaveBeenLastCalledWith({ kind: 'SNAPSHOT', runs: [snapshot()] });
 
       now = 201;
@@ -477,7 +477,7 @@ describe('Node recent Run lightweight projection', () => {
       expect(service.snapshot()[0]).toMatchObject({ sessionGroup: 'CHILD' });
 
       service.clearSessionParent('workspace-1', 'session-1');
-      service.publishSnapshot();
+      service.connected({});
 
       expect(service.snapshot()[0]).toMatchObject({ sessionGroup: 'MAIN' });
       expect(emit).toHaveBeenLastCalledWith({
@@ -535,9 +535,9 @@ it('keeps a hosted Run through reconnect, gates old peers and drops deleted targ
   try {
     const target = { nodeId: 'node-1', userId: 7, conversationId: 'c', runId: 'r', startedAt: 100 };
     service.projectConversation({ ...target, status: 'RUNNING', userMessage: 'first' });
-    service.publishSnapshot();
+    service.connected({});
     expect(emit.mock.calls).toEqual([[{ kind: 'SNAPSHOT', runs: [] }]]);
-    service.setFeatures({ conversationRecentRuns: true });
+    service.connected({ conversationRecentRuns: true });
     service.projectConversation({ ...target, status: 'RUNNING', userMessage: 'next  line' });
     service.projectConversation({
       ...target,
@@ -545,7 +545,7 @@ it('keeps a hosted Run through reconnect, gates old peers and drops deleted targ
       completedAt: 150,
       userStop: true
     });
-    service.publishSnapshot();
+    service.connected({ conversationRecentRuns: true });
     expect(emit).toHaveBeenLastCalledWith({
       kind: 'SNAPSHOT',
       runs: [
@@ -558,14 +558,12 @@ it('keeps a hosted Run through reconnect, gates old peers and drops deleted targ
       ]
     });
     service.record(run('RUNNING', 1, 100), session());
-    service.setFeatures({});
-    service.publishSnapshot();
+    service.connected({});
     expect(emit).toHaveBeenLastCalledWith({
       kind: 'SNAPSHOT',
       runs: [expect.objectContaining({ sessionId: 'session-1' })]
     });
-    service.setFeatures({ conversationRecentRuns: true });
-    service.publishSnapshot();
+    service.connected({ conversationRecentRuns: true });
     expect(emit).toHaveBeenLastCalledWith({
       kind: 'SNAPSHOT',
       runs: expect.arrayContaining([

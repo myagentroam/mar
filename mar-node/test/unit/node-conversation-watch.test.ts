@@ -1540,6 +1540,9 @@ describe('Node hosted conversation watch', () => {
     });
 
     await expect(replacement).resolves.toMatchObject({ run: { id: 'run-replacement' } });
+    expect(fixture.recentRuns.projectConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: 'run-replaced', status: 'INTERRUPTED', userStop: false })
+    );
     expect(fixture.runtime.startRun).toHaveBeenCalledTimes(2);
     expect(fixture.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
       prompt: 'Initial Run.',

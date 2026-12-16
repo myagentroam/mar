@@ -276,6 +276,26 @@ describe('Server recent-run in-memory index', () => {
     }
   });
 
+  it('never republishes expired terminal records from a delayed update or reconnect', async () => {
+    const ttl = 12 * 60 * 60_000;
+    let now = ttl + 120;
+    const push = vi.fn();
+    const service = createRecentRunService(database(), push, () => now);
+    try {
+      const expired = projection({ status: 'SUCCEEDED', sortAt: 110 });
+      await service.consume('node-1', { kind: 'SNAPSHOT', runs: [expired.run] });
+      await service.consume('node-1', expired);
+      expect(push).not.toHaveBeenCalled();
+      expect(await service.list(7)).toEqual([]);
+      await service.consume('node-1', projection({ status: 'SUCCEEDED', sortAt: 111 }));
+      expect(await service.list(7)).toHaveLength(1);
+      now++;
+      expect(await service.list(7)).toEqual([]);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('retains a newly finished long task ahead of earlier completions', async () => {
     const service = createRecentRunService(database(), vi.fn(), () => 1000);
     try {
@@ -333,6 +353,34 @@ describe('Server recent-run in-memory index', () => {
       expect((await service.list(7)).map(({ runId }) => runId)).toEqual(
         runs.map(({ runId }) => runId).sort((left, right) => right.localeCompare(left))
       );
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('emits only removal if the task expires while reclassification is authorized', async () => {
+    let now = 1000;
+    const db = database();
+    const push = vi.fn();
+    const service = createRecentRunService(db, push, () => now);
+    try {
+      await service.consume('node-1', projection({ status: 'SUCCEEDED', sessionGroup: 'CHILD' }));
+      push.mockClear();
+      db.userCanRequestNode.mockImplementationOnce(async () => {
+        now += 12 * 60 * 60_000;
+        return true;
+      });
+      await service.reclassify({
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        sessionId: 'session-1',
+        sessionGroup: 'MAIN'
+      });
+      expect(push).toHaveBeenCalledExactlyOnceWith(7, {
+        type: 'recent-run.removed',
+        nodeId: 'node-1',
+        runId: 'run-1'
+      });
     } finally {
       service.dispose();
     }

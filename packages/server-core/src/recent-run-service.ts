@@ -15,7 +15,7 @@ type StoredRecentRun = RecentRun & { readonly userId: number };
 
 /** Owns the in-memory recent-run projection, its retention, and user-scoped deltas. */
 export class RecentRunService {
-  private lastCleanupAt = Number.NEGATIVE_INFINITY;
+  private nextCleanupAt = Number.NEGATIVE_INFINITY;
   private readonly cleanupTimer: NodeJS.Timeout;
   private readonly nodeQueues = new Map<string, Promise<unknown>>();
   private readonly runsBySession = new Map<string, StoredRecentRun>();
@@ -65,6 +65,7 @@ export class RecentRunService {
     title: string | null
   ): Promise<void> {
     await this.enqueue(nodeId, async () => {
+      this.cleanup();
       const key = hostedKey(userId, nodeId, conversationId);
       const run = this.runsBySession.get(key);
       if (run?.targetType !== 'CONVERSATION' || title === run.sessionTitle) return;
@@ -73,9 +74,7 @@ export class RecentRunService {
         this.pushRemoval(run);
         return;
       }
-      const updated = { ...run, sessionTitle: title };
-      this.storeRun(key, updated);
-      this.push(userId, { type: 'recent-run.updated', run: publicRun(updated) });
+      this.publish(key, { ...run, sessionTitle: title });
     });
   }
 
@@ -111,9 +110,7 @@ export class RecentRunService {
           continue;
         // Another Node can evict this run while authorization is pending.
         if (this.runsBySession.get(key) !== run) continue;
-        const next = { ...run, sessionGroup: change.sessionGroup };
-        this.storeRun(key, next);
-        this.push(run.userId, { type: 'recent-run.updated', run: publicRun(next) });
+        this.publish(key, { ...run, sessionGroup: change.sessionGroup });
       }
     });
   }
@@ -167,18 +164,32 @@ export class RecentRunService {
           : await this.workspaceName(nodeId, run.workspaceId))
       };
     }
-    // The workspace lookup may yield to a write from another Node.
-    const previous = this.runsBySession.get(key);
-    const evicted = this.storeRun(key, stored);
-    if (previous !== undefined && (previous.runId !== run.runId || evicted === stored))
-      this.pushRemoval(previous);
-    if (evicted !== undefined && evicted !== stored) this.pushRemoval(evicted);
-    if (evicted !== stored)
-      this.push(run.userId, { type: 'recent-run.updated', run: publicRun(stored) });
+    this.publish(key, stored);
     return true;
   }
 
+  // All writes, including directory and group changes, must honor eviction before notifying clients.
+  private publish(key: string, stored: StoredRecentRun): void {
+    const previous = this.runsBySession.get(key);
+    const evicted = this.storeRun(key, stored);
+    if (previous !== undefined && (previous.runId !== stored.runId || evicted === stored))
+      this.pushRemoval(previous);
+    if (evicted !== undefined && evicted !== stored) this.pushRemoval(evicted);
+    if (evicted !== stored)
+      this.push(stored.userId, { type: 'recent-run.updated', run: publicRun(stored) });
+  }
+
   private storeRun(key: string, run: StoredRecentRun): StoredRecentRun | undefined {
+    // A delayed snapshot can already be expired when it arrives. Treat it as
+    // immediately evicted, including removal of any superseded active entry.
+    if (run.completedAt !== null) {
+      const expiresAt = run.completedAt + TTL_MS;
+      if (expiresAt <= this.now()) {
+        this.deleteRun(key, run);
+        return run;
+      }
+      this.nextCleanupAt = Math.min(this.nextCleanupAt, expiresAt);
+    }
     this.runsBySession.set(key, run);
     if (!TERMINAL.has(run.status)) {
       this.untrackTerminal(key, run.userId);
@@ -240,14 +251,16 @@ export class RecentRunService {
 
   private cleanup(): void {
     const timestamp = this.now();
-    if (timestamp - this.lastCleanupAt < CLEANUP_INTERVAL_MS) return;
-    const cutoff = timestamp - TTL_MS;
-    for (const [key, run] of this.runsBySession)
-      if (run.completedAt !== null && run.completedAt <= cutoff) {
+    if (timestamp < this.nextCleanupAt) return;
+    this.nextCleanupAt = timestamp + CLEANUP_INTERVAL_MS;
+    for (const [key, run] of this.runsBySession) {
+      if (run.completedAt === null) continue;
+      const expiresAt = run.completedAt + TTL_MS;
+      if (expiresAt <= timestamp) {
         this.deleteRun(key, run);
         this.pushRemoval(run);
-      }
-    this.lastCleanupAt = timestamp;
+      } else this.nextCleanupAt = Math.min(this.nextCleanupAt, expiresAt);
+    }
   }
 
   private async enqueue<T>(nodeId: string, task: () => Promise<T>): Promise<T> {
