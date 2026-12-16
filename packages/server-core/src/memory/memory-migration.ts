@@ -70,3 +70,25 @@ export const memoryMigration: MysqlMigration = {
     await validateMysqlSchema(connection, { model_usage_records: usageWithServer });
   }
 };
+
+const preferenceSql =
+  "ALTER TABLE conversation_memory ADD COLUMN enabled tinyint(1) NOT NULL DEFAULT '1'";
+export const personalMemoryTable = memoryTables.conversation_memory.replace(
+  '  PRIMARY KEY',
+  "  `enabled` tinyint(1) NOT NULL DEFAULT '1',\n  PRIMARY KEY"
+);
+export const memoryPreferenceMigration: MysqlMigration = {
+  version: 58,
+  name: 'personal_memory_enabled',
+  checksum: createHash('sha256').update(preferenceSql).digest('hex'),
+  async up(connection) {
+    const [rows] = await connection.query('SHOW CREATE TABLE conversation_memory');
+    const ddl = (rows as { 'Create Table': string }[])[0]!['Create Table'];
+    if (
+      normalizeMysqlTableDefinition(ddl) ===
+      normalizeMysqlTableDefinition(memoryTables.conversation_memory)
+    )
+      await connection.query(preferenceSql);
+    await validateMysqlSchema(connection, { conversation_memory: personalMemoryTable });
+  }
+};

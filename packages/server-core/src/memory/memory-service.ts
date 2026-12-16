@@ -38,6 +38,7 @@ type MemoryRouteOptions = {
 export class MemoryService {
   readonly store: MemoryStore;
   readonly dream: MemoryDreaming;
+  private readonly personal = new Map<number, AbortController>();
   private controller = new AbortController();
   constructor(
     private readonly pool: Pool,
@@ -52,6 +53,32 @@ export class MemoryService {
   }
   stop() {
     this.controller.abort();
+    this.personal.clear();
+  }
+  userSignal(user: number) {
+    let controller = this.personal.get(user);
+    if (!controller) {
+      controller = new AbortController();
+      this.personal.set(user, controller);
+    }
+    return AbortSignal.any([this.signal, controller.signal]);
+  }
+  async setPersonal(user: number, enabled: boolean) {
+    await this.store.setPersonal(user, enabled);
+    if (!enabled) {
+      this.personal.get(user)?.abort();
+      this.personal.delete(user);
+    }
+  }
+  async snapshot(user: number) {
+    const signal = this.userSignal(user);
+    const [data, cfg] = await Promise.all([this.store.read(user), this.configuration()]);
+    signal.throwIfAborted();
+    return {
+      ...data,
+      systemEnabled: cfg.enabled,
+      summary: cfg.enabled && data.personalEnabled ? data.summary : ''
+    };
   }
   async configuration() {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
@@ -75,10 +102,11 @@ export class MemoryService {
     this.controller = new AbortController();
   }
   async revise(user: number, revision: number, request: string) {
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(90000)]);
+    const signal = AbortSignal.any([this.userSignal(user), AbortSignal.timeout(90000)]);
     const cfg = await this.configuration();
     if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');
     const before = await this.store.read(user);
+    if (!before.personalEnabled) throw new MemoryError('MEMORY_DISABLED');
     if (before.revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
     const next = await this.dream.revise(
       user,
@@ -170,7 +198,19 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
     const user = actor(req, res);
     if (!user) return;
     try {
-      return await memory.store.read(user.userId);
+      return await memory.snapshot(user.userId);
+    } catch (e) {
+      return failure(res, e);
+    }
+  });
+  app.put('/api/memory', async (req, res) => {
+    const user = actor(req, res);
+    if (!user) return;
+    const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(req.body);
+    if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
+    try {
+      await memory.setPersonal(user.userId, parsed.data.enabled);
+      return await memory.snapshot(user.userId);
     } catch (e) {
       return failure(res, e);
     }
@@ -181,7 +221,10 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
     const parsed = change.safeParse(req.body);
     if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
     try {
-      return await memory.revise(user.userId, parsed.data.revision, parsed.data.request);
+      return {
+        ...(await memory.revise(user.userId, parsed.data.revision, parsed.data.request)),
+        systemEnabled: true
+      };
     } catch (e) {
       return failure(res, e);
     }

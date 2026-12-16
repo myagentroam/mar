@@ -1,4 +1,10 @@
-import { memoryMigration, memoryTables, usageWithServer } from './memory/memory-migration.js';
+import {
+  memoryPreferenceMigration,
+  personalMemoryTable,
+  memoryMigration,
+  memoryTables,
+  usageWithServer
+} from './memory/memory-migration.js';
 import apiSchema from './mysql-user-api-keys-schema-v10.json' with { type: 'json' };
 import { AUTOMATION_WEBHOOK_SECRETS_SQL } from './automation-webhook-store.js';
 import { AUTOMATION_SCHEMA, AUTOMATION_SCHEMA_MIGRATION } from './automation-schema.js';
@@ -346,6 +352,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   users: USERS_SCHEMA_V50,
   model_usage_records: usageWithServer,
   ...memoryTables,
+  conversation_memory: personalMemoryTable,
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
   ...MYSQL_WEB_PUSH_SCHEMA,
   ...MYSQL_SESSION_SHARES_CURRENT_SCHEMA,
@@ -1218,5 +1225,6 @@ export const CORE_MYSQL_MIGRATIONS = [
     }
   },
   CONVERSATION_DIRECTORY_MIGRATION,
-  memoryMigration
+  memoryMigration,
+  memoryPreferenceMigration
 ] as const;

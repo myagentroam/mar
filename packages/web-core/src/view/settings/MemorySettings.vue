@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, useId } from 'vue';
+import { MarSwitch } from '@myagentroam/mar-ui/switch';
+import { computed, onMounted, onBeforeUnmount, ref, useId } from 'vue';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
 import '../composer/composer-toolbar.css';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -8,7 +9,15 @@ import { translate as t } from '../../service/locale-preference-service.js';
 import { ApiError } from '../../util/api-error.js';
 
 const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
-type Snapshot = { revision: number; summary: string };
+type Snapshot = {
+  systemEnabled: boolean;
+  personalEnabled: boolean;
+  revision: number;
+  summary: string;
+};
+const titleId = useId();
+const switchId = useId();
+const hintId = useId();
 const inputId = useId();
 const feedbackId = useId();
 function onKey(event: KeyboardEvent) {
@@ -25,6 +34,8 @@ function onKey(event: KeyboardEvent) {
   if (!event.repeat) void send();
 }
 const data = ref<Snapshot>();
+const active = computed(() => data.value?.systemEnabled && data.value.personalEnabled);
+const changing = ref(false);
 const draft = ref('');
 const busy = ref(false);
 const message = ref('');
@@ -46,8 +57,30 @@ async function load() {
   }
 }
 onMounted(load);
+async function toggle(enabled: boolean) {
+  if (!data.value?.systemEnabled || busy.value || changing.value) return;
+  changing.value = true;
+  message.value = '';
+  failed.value = false;
+  try {
+    data.value = await props.request<Snapshot>('/api/memory', {
+      method: 'PUT',
+      signal: lifetime.signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+  } catch {
+    await load();
+    if (data.value) {
+      failed.value = true;
+      message.value = t('memory.toggleError');
+    }
+  } finally {
+    changing.value = false;
+  }
+}
 async function send() {
-  if (!data.value || busy.value || !draft.value.trim()) return;
+  if (!data.value || !active.value || changing.value || busy.value || !draft.value.trim()) return;
   busy.value = true;
   failed.value = false;
   message.value = '';
@@ -63,19 +96,17 @@ async function send() {
     message.value = t(data.value.revision === revision ? 'memory.unchanged' : 'memory.updated');
   } catch (error) {
     const code = error instanceof ApiError ? error.code : '';
-    if (code === 'MEMORY_CONFLICT') {
+    if (code === 'MEMORY_CONFLICT' || code === 'MEMORY_DISABLED') {
       await load();
       if (!data.value) return;
-      message.value = t('memory.conflict');
+      message.value = t(code === 'MEMORY_CONFLICT' ? 'memory.conflict' : 'memory.disabled');
     } else
       message.value = t(
         code === 'MEMORY_UNAVAILABLE'
           ? 'memory.unavailable'
-          : code === 'MEMORY_DISABLED'
-            ? 'memory.disabled'
-            : code === 'MEMORY_MODEL_FORBIDDEN'
-              ? 'memory.forbidden'
-              : 'memory.error'
+          : code === 'MEMORY_MODEL_FORBIDDEN'
+            ? 'memory.forbidden'
+            : 'memory.error'
       );
     failed.value = true;
   } finally {
@@ -84,10 +115,38 @@ async function send() {
 }
 </script>
 <template>
-  <section class="full memory-settings">
-    <div class="memory-column">
-      <h2>{{ t('memory.summary') }}</h2>
-      <div v-if="data" class="memory-body" :class="{ empty: !data.summary }">
+  <section class="full mar-settings-grouped-page memory-settings" :aria-labelledby="titleId">
+    <header>
+      <h1 :id="titleId" class="mar-settings-page-title">{{ t('memory.title') }}</h1>
+    </header>
+    <div v-if="data" class="memory-preference">
+      <div>
+        <label :for="switchId">{{ t('memory.personal') }}</label>
+        <p :id="hintId" class="mar-settings-group-help">
+          {{
+            t(
+              !data.systemEnabled
+                ? 'memory.systemOff'
+                : data.personalEnabled
+                  ? 'memory.personalOn'
+                  : 'memory.personalOff'
+            )
+          }}
+        </p>
+      </div>
+      <MarSwitch
+        :id="switchId"
+        :aria-label="t('memory.personal')"
+        :aria-describedby="hintId"
+        :model-value="data.personalEnabled"
+        :loading="changing"
+        :disabled="busy || !data.systemEnabled"
+        @change="toggle"
+      />
+    </div>
+    <div v-if="active && data" class="memory-details">
+      <h2 class="mar-settings-group-heading">{{ t('memory.summary') }}</h2>
+      <div class="memory-body" :class="{ empty: !data.summary }">
         <p v-for="(paragraph, i) in (data.summary || t('memory.empty')).split(/\n{2,}/u)" :key="i">
           {{ paragraph }}
         </p>
@@ -102,52 +161,52 @@ async function send() {
           :rows="2"
           :maxlength="4000"
           :placeholder="t('memory.placeholder')"
-          :disabled="busy || !data"
+          :disabled="busy || changing"
           :aria-describedby="feedbackId"
           @keydown="onKey"
         />
         <div class="memory-actions mar-composer-toolbar">
           <span :id="feedbackId" role="status" :class="{ failed }">{{ message }}</span>
-          <MarButton
-            v-if="!data && !busy"
-            circle
-            icon="refresh"
-            :aria-label="t('memory.retry')"
-            @click="load"
-          />
           <!-- There is no running turn to steer in personal settings. -->
           <ComposerSendButton
-            v-else
             class="mar-composer-action"
             :mobile-viewport="false"
             :can-steer="false"
             context-key="memory"
             :label="t('memory.send')"
             :submitting="busy"
-            :disabled="!data || !draft.trim()"
+            :disabled="changing || !draft.trim()"
             @send="send"
           />
         </div>
       </form>
     </div>
+    <div v-else-if="message" class="memory-feedback">
+      <span role="status" :class="{ failed }">{{ message }}</span>
+      <MarButton
+        v-if="!data && !busy"
+        circle
+        icon="refresh"
+        :aria-label="t('memory.retry')"
+        @click="load"
+      />
+    </div>
   </section>
 </template>
 <style scoped>
-.memory-column {
-  width: min(100%, 46rem);
-  margin: clamp(1rem, 5vh, 4rem) auto 0;
-  min-width: 0;
+.memory-settings {
+  grid-template-columns: minmax(0, 46rem);
+  align-content: start;
 }
-.memory-column h2 {
-  font-size: 1.25rem;
-  line-height: 1.4;
-  font-weight: 600;
-  margin: 0 0 1.25rem;
+.memory-details {
+  border-block-start: 1px solid var(--mar-border-subtle);
+  padding-block-start: 12px;
 }
 .memory-body {
+  margin-block-start: 0.5rem;
   overflow-wrap: anywhere;
-  font-size: 1rem;
-  line-height: 1.8;
+  font-size: var(--mar-font-size-body);
+  line-height: 1.6;
   max-height: 49dvh;
   overflow: auto;
 }
@@ -157,6 +216,15 @@ async function send() {
 }
 .memory-body p + p {
   margin-top: 0.85rem;
+}
+.memory-preference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+.memory-preference label {
+  font-size: var(--mar-font-size-body);
 }
 .memory-request {
   margin-top: 1.75rem;
@@ -197,7 +265,13 @@ async function send() {
 .empty {
   color: var(--mar-text-secondary);
 }
-.memory-actions .failed {
+.memory-feedback {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.failed {
   color: var(--mar-color-danger-text);
 }
 </style>

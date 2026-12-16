@@ -49,7 +49,9 @@ Switching doesn't move your conversation or change the environment preference fo
 
 ## Review and update personal memory
 
-When an administrator enables memory, the server sends new conversation text and existing memory to the configured model. Automatic processing is scheduled after five minutes without another completed reply in that conversation. To update the summary sooner, follow the manual steps below.
+In **Settings → Memory**, **Use personal memory** is at the top and is on by default. Changes save automatically. Turning it off hides the summary and input field without deleting your summary or notes. New requests won’t use memory. When you turn it back on, only new messages are processed. If an administrator disables memory, your switch is unavailable but retains your choice.
+
+When both switches are on, the server sends new conversation text and existing memory to the configured model. Automatic processing is scheduled after five minutes without another completed reply in that conversation. To update the summary sooner, follow the manual steps below.
 
 Each batch uses one call to extract notes and a second only if the summary needs review. A manual change uses one call. Each call counts toward **Usage statistics → Memory processing**. The server encrypts summaries and retrieval notes at rest, but stores search terms in plain text. Keep passwords and keys out of your messages.
 
@@ -57,7 +59,7 @@ Conversations under the same account can use the summary across projects, enviro
 
 Open **Settings → Memory**, read the summary, enter a request such as “Forget my previous travel plans,” and select the paper plane. Check the updated summary. This changes only the summary, not existing retrieval notes or the original conversations. If the summary changed in the meantime, review it before sending again. If the model is unavailable or access is denied, the summary stays intact. Contact your administrator. If the outcome is uncertain, reopen the page to check before retrying.
 
-Administrators can open **MAR Agent Models → Advanced → Memory processing**, select a model reachable from the server and a reasoning effort, enable memory, and save. Users need access to that model. Disabling memory leaves summaries readable but stops further processing and use in new requests.
+Administrators can open **MAR Agent Models → Advanced → Memory processing**, select a model reachable from the server and a reasoning effort, enable memory, and save. Users need access to that model. Disabling memory hides the summary and input field and stops further processing and use in new requests.
 
 ## Automatically maintain conversation requirements
 

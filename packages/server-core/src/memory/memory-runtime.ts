@@ -45,9 +45,10 @@ export class MemoryRuntime {
     await this.running;
   }
   async prepare(userId: number, s: { nodeId: string; conversationId: string }) {
-    const signal = this.memory.signal;
-    if (!(await this.memory.configuration()).enabled) return undefined;
-    const { summary } = await this.memory.store.read(userId);
+    const signal = this.memory.userSignal(userId);
+    if (!(await this.memory.configuration()).enabled || signal.aborted) return undefined;
+    const { summary, personalEnabled } = await this.memory.store.read(userId);
+    if (!personalEnabled || signal.aborted) return undefined;
     const progressId = await this.memory.store.prepareSource(userId, s);
     if (!progressId || signal.aborted) return undefined;
     const recallId = randomUUID();
@@ -174,6 +175,10 @@ export class MemoryRuntime {
     signal: AbortSignal,
     effort: import('@myagentroam/protocol').MemoryConfiguration['reasoningEffort']
   ) {
+    signal = AbortSignal.any([signal, this.memory.userSignal(s.userId)]);
+    const before = await this.memory.store.read(s.userId);
+    if (!before.personalEnabled) return;
+    signal.throwIfAborted();
     const page = memoryPageSchema.parse(
       await this.history.read(s, {
         kind: 'learn',
@@ -182,8 +187,8 @@ export class MemoryRuntime {
         upper: s.upper
       })
     );
+    signal.throwIfAborted();
     if (!page.position || page.position === s.position) throw new Error('MEMORY_POSITION_INVALID');
-    const before = await this.memory.store.read(s.userId);
     // Only the first record can continue a split message from the preceding page.
     const part = /^#part:(\d+):(.+)$/u.exec(s.position);
     const messages = page.messages.map((msg, i) =>
@@ -191,6 +196,7 @@ export class MemoryRuntime {
     );
     const users = messages.filter((m) => m.role === 'user');
     const items = users.length ? await this.memory.store.index(s.userId) : [];
+    signal.throwIfAborted();
     const candidates = await this.memory.store.bodies(
       s.userId,
       reviewCandidates(items, users.map((m) => m.text).join(' '))

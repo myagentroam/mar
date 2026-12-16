@@ -1,5 +1,10 @@
 export const personalSettingsZhCN = {
   memory: {
+    personal: '使用个人记忆',
+    personalOn: '在对话中使用记忆，自动整理新偏好。',
+    personalOff: '已保留现有记忆，不再使用或更新。',
+    systemOff: '管理员已关闭系统记忆。',
+    toggleError: '未能确认开关变更，请核对当前状态。',
     unavailable: '记忆整理服务或模型不可用。请联系管理员检查配置后重试。',
     title: '记忆',
     summary: '记忆摘要',
