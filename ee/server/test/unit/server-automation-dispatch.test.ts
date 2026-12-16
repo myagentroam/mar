@@ -68,9 +68,11 @@ test('Server automation dispatch requires fresh Node capability and a live admis
           toolCalls.push({ nodeId: id, ...request });
           return { items: [] };
         },
-        authorizeHostedConversation: async () => false,
+        authorizeConversation: async () => false,
         notification: async () => false,
-        hostedConversationActivity: async () => false,
+        readConversationItem: async () => null,
+        conversationChange: async () => undefined,
+        conversationActivity: async () => false,
         recentRuns: async () => true,
         recentRunDisconnected: async () => undefined,
         sessionGroupChanged: async () => undefined,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  hostedConversationImageReadInputSchema,
+  conversationImageReadInputSchema,
   imagePreviewOptionsSchema,
   runImageReadInputSchema
 } from '../../src/index.js';
@@ -8,9 +8,9 @@ import {
 describe('image preview protocol', () => {
   it('accepts optional bounded dimensions on ordinary and Hosted image reads', () => {
     const runImage = { runId: 'run-1', imageIndex: 0 };
-    const hostedImage = {
+    const conversationImage = {
       conversationId: 'conversation-1',
-      runId: 'native-history:hosted:conversation-1',
+      runId: 'native-history:conversation:conversation-1',
       imageRef: 'file:session%3Agenerated.png'
     };
     const preview = { maxWidth: 2560, maxHeight: 2560 };
@@ -20,8 +20,8 @@ describe('image preview protocol', () => {
       ...runImage,
       preview
     });
-    expect(hostedConversationImageReadInputSchema.parse({ ...hostedImage, preview })).toEqual({
-      ...hostedImage,
+    expect(conversationImageReadInputSchema.parse({ ...conversationImage, preview })).toEqual({
+      ...conversationImage,
       preview
     });
 
@@ -43,8 +43,8 @@ describe('image preview protocol', () => {
         runImageReadInputSchema.safeParse({ ...runImage, preview: invalidPreview }).success
       ).toBe(false);
       expect(
-        hostedConversationImageReadInputSchema.safeParse({
-          ...hostedImage,
+        conversationImageReadInputSchema.safeParse({
+          ...conversationImage,
           preview: invalidPreview
         }).success
       ).toBe(false);

@@ -135,13 +135,13 @@ describe('single shared Web implementation', () => {
     );
   });
 
-  it('shares the Hosted client while keeping template management and Server admission private', () => {
+  it('shares the Conversation client while keeping template management and Server admission private', () => {
     const manifest = JSON.parse(read(`${root}/package.json`));
     for (const [file, entry] of [
-      ['hosted-conversation-entry-service', 'hosted-conversation-entry'],
-      ['hosted-conversation-workspace-service', 'hosted-conversation-workspace'],
-      ['hosted-conversation-file-preview-service', 'hosted-conversation-file-preview'],
-      ['hosted-conversation-file-tree-service', 'hosted-conversation-file-tree'],
+      ['conversation-entry-service', 'conversation-entry'],
+      ['conversation-workspace-service', 'conversation-workspace'],
+      ['conversation-file-preview-service', 'conversation-file-preview'],
+      ['conversation-file-tree-service', 'conversation-file-tree'],
       ['workbench-clock-service', 'workbench-clock']
     ]) {
       expect(manifest.exports[`./${entry}`]).toBe(`./src/service/${file}.ts`);
@@ -151,9 +151,9 @@ describe('single shared Web implementation', () => {
       );
     }
     for (const name of [
-      'HostedConversationComposer',
-      'HostedConversationEntryPage',
-      'HostedConversationWorkspacePage'
+      'ConversationMessageComposer',
+      'ConversationEntryPage',
+      'ConversationWorkspacePage'
     ]) {
       expect(manifest.exports[`./${name}.vue`]).toBe(`./src/view/conversation/${name}.vue`);
       expect(existsSync(`ee/web/src/view/conversation/${name}.vue`)).toBe(false);
@@ -171,12 +171,12 @@ describe('single shared Web implementation', () => {
     expect(commonTemplateManagement).toContain('/api/admin/conversation-templates');
     expect(commonTemplateManagement).not.toContain('/api/resource-grants');
     expect(read('packages/web-core/src/view/workbench/WorkbenchSurface.vue')).toContain(
-      '../../view/conversation/HostedConversationWorkspacePage.vue'
+      '../../view/conversation/ConversationWorkspacePage.vue'
     );
     const nodeFeatures = read(`${root}/src/util/node-features.ts`);
     expect(nodeFeatures).toContain("export const FEATURE_DEMO = '__feature-demo__';");
     expect(nodeFeatures).toContain("[FEATURE_DEMO]: { introducedIn: '0.9.119' }");
-    expect(nodeFeatures).not.toContain("'hosted-conversation-rollback'");
+    expect(nodeFeatures).not.toContain("'conversation-rollback'");
   });
 
   it('shares Conversation views, rendering and scroll/image state without private implementation copies', () => {
@@ -214,7 +214,7 @@ describe('single shared Web implementation', () => {
     }
     for (const [file, prefix] of [
       ['packages/web-core/src/view/workbench/WorkspaceSessionPane.vue', '../conversation/'],
-      [`${root}/src/view/conversation/HostedConversationWorkspacePage.vue`, './']
+      [`${root}/src/view/conversation/ConversationWorkspacePage.vue`, './']
     ]) {
       expect(read(file!)).toContain(`${prefix}ConversationTimeline.vue`);
       expect(read(file!)).toContain(`${prefix}ConversationScroll.vue`);
@@ -239,7 +239,7 @@ describe('single shared Web implementation', () => {
     ]) {
       expect(surface).toContain(name);
       expect(read(`${root}/src/view/workspace/${name}.vue`)).not.toMatch(
-        /from ['"]@\/|@myagentroam-enterprise|HostedConversation|new WebSocket|createWorkspaceWatchService|createSessionWatchService/u
+        /from ['"]@\/|@myagentroam-enterprise|Conversation(?:Directory|Workspace|Project(?!ion)|Snapshot\b)|new WebSocket|createWorkspaceWatchService|createSessionWatchService/u
       );
     }
     expectSharedEntry('ee/web/src/util/trailing-task.ts', 'trailing-task');
@@ -261,7 +261,7 @@ describe('single shared Web implementation', () => {
       expect(existsSync(`ee/web/src/view/workspace/${name}.vue`)).toBe(false);
       expect(manifest.exports[`./${name}.vue`]).toBe(`./src/view/workspace/${name}.vue`);
       expect(read(`${root}/src/view/workspace/${name}.vue`)).not.toMatch(
-        /from ['"]@\/|enterprise-web|HostedConversation|\/api\/hosted-conversations/u
+        /from ['"]@\/|enterprise-web|Conversation(?:Directory|Workspace|Project(?!ion)|Snapshot\b)|\/api\/conversations/u
       );
     }
     expect(read('ee/web/src/bootstrap.ts')).toContain(
@@ -273,7 +273,7 @@ describe('single shared Web implementation', () => {
         "import WorkspaceTextFilePage from './WorkspaceTextFilePage.vue';"
       ],
       [
-        `${root}/src/view/conversation/HostedConversationWorkspacePage.vue`,
+        `${root}/src/view/conversation/ConversationWorkspacePage.vue`,
         "import WorkspaceTextFilePage from '../workspace/WorkspaceTextFilePage.vue';"
       ]
     ]) {
@@ -330,7 +330,7 @@ describe('single shared Web implementation', () => {
     expect(read(`${root}/vite.config.mts`)).toContain('thirdPartyNoticesPlugin');
   });
 
-  it('composes the same public Composer views in ordinary and hosted conversations', () => {
+  it('composes the same public Composer views in Workspace sessions and Conversations', () => {
     const components = [
       'ConversationComposer',
       'ComposerToolbar',
@@ -349,7 +349,7 @@ describe('single shared Web implementation', () => {
       const source = read(`${root}/src/view/composer/${name}.vue`);
       expect(source).not.toMatch(/PageController|fetch\(|new WebSocket|from ['"]@\//u);
     }
-    expect(read(`${root}/src/view/conversation/HostedConversationComposer.vue`)).toContain(
+    expect(read(`${root}/src/view/conversation/ConversationMessageComposer.vue`)).toContain(
       '../composer/ConversationComposer.vue'
     );
   });
@@ -597,14 +597,14 @@ describe('single shared Web implementation', () => {
     );
   });
 
-  it('shares the Hosted lifecycle adapter without duplicating the generic Watch coordinator', () => {
+  it('shares the Conversation lifecycle adapter without duplicating the generic Watch coordinator', () => {
     const common = read(`${root}/src/service/workbench-watch-coordinator.ts`);
     expect(common).not.toMatch(/hosted|Hosted|conversation-templates|\/api\//u);
-    const adapter = read(`${root}/src/service/hosted-conversation-watch-coordinator.ts`);
+    const adapter = read(`${root}/src/service/conversation-watch-coordinator.ts`);
     expect(adapter).toContain("from './workbench-watch-coordinator.js'");
     expectSharedEntry(
       'ee/web/src/service/workbench-watch-coordinator.ts',
-      'hosted-watch-coordinator'
+      'conversation-watch-coordinator'
     );
   });
 
@@ -653,7 +653,7 @@ describe('single shared Web implementation', () => {
     ]) {
       expectSharedEntry(`ee/web/src/service/${file}.ts`, entry!);
       expect(read(`${root}/src/service/${file}.ts`)).not.toMatch(
-        /HostedConversation|\/api\/|ownerOrganizationId/u
+        /Conversation(?:Directory|Workspace|Project(?!ion)|Snapshot\b)|\/api\/|ownerOrganizationId/u
       );
     }
     expectSharedEntry('ee/web/src/util/conversation-history.ts', 'conversation-history');
@@ -698,13 +698,13 @@ describe('single shared Web implementation', () => {
 
   it('keeps neutral selection recovery separate from public routes and private management identifiers', () => {
     const privateManagement = /['"](?:organizations|users|oauth|audit|conversation-templates)['"]/u;
-    const hostedDependency = /['"][^'"\s]*\/hosted-conversation[^'"\s]*['"]/u;
+    const conversationDependency = /['"][^'"\s]*\/conversation[^'"\s]*['"]/u;
     const routeDependency =
       /['"][^'"\s]*\/(?:workbench-route(?:-service)?|route-service)(?:\.[jt]s)?['"]/u;
     const navigation = read(`${root}/src/service/workbench-navigation-service.ts`);
-    // Public navigation can present the Hosted page without owning its domain or parsing routes.
+    // Public navigation can present the Conversation page without owning its domain or parsing routes.
     expect(navigation).not.toMatch(privateManagement);
-    expect(navigation).not.toMatch(hostedDependency);
+    expect(navigation).not.toMatch(conversationDependency);
     expect(navigation).not.toMatch(/parseWorkbenchRoute/u);
 
     for (const file of [
@@ -713,10 +713,10 @@ describe('single shared Web implementation', () => {
     ]) {
       const neutral = read(`${root}/src/service/${file}.ts`);
       expect(neutral, file).not.toMatch(privateManagement);
-      expect(neutral, file).not.toMatch(hostedDependency);
+      expect(neutral, file).not.toMatch(conversationDependency);
       expect(neutral, file).not.toMatch(routeDependency);
       expect(neutral, file).not.toMatch(
-        /HostedConversation|hostedConversation|['"]conversations['"]|parseWorkbenchRoute/u
+        /Conversation|conversation|['"]conversations['"]|parseWorkbenchRoute/u
       );
     }
     expectSharedEntry('ee/web/src/service/workbench-route-service.ts', 'route-service');
@@ -796,7 +796,7 @@ describe('single shared Web implementation', () => {
     }
   });
 
-  it('composes ordinary and hosted foreground state publicly while the host supplies navigation', () => {
+  it('composes Workspace and Conversation foreground state publicly while the host supplies navigation', () => {
     const common = read('packages/web-core/src/service/workbench-base-state-service.ts');
     expect(common).not.toMatch(/createWorkbenchNavigation|enterprise|@\//u);
     expect(existsSync('ee/web/src/service/workbench-base-state-service.ts')).toBe(false);
@@ -818,7 +818,7 @@ describe('single shared Web implementation', () => {
     ]) {
       expectSharedEntry(`ee/web/src/service/${name}.ts`, entry!);
       expect(read(`packages/web-core/src/service/${name}.ts`)).not.toMatch(
-        /enterprise|HostedConversation|hostedConversation|organizationId|@\//u
+        /enterprise|Conversation(?:Directory|Workspace|Project(?!ion)|Snapshot\b)|conversation-(?:workspace|directory)|organizationId|@\//u
       );
     }
     expect(read(`${root}/src/util/conversation-presentation.ts`)).toContain(
@@ -834,7 +834,7 @@ describe('single shared Web implementation', () => {
     expectSharedEntry('ee/web/src/service/workbench-run-control-service.ts', 'run-control');
     expectSharedEntry('ee/web/src/service/workbench-submission-service.ts', 'submission');
     expect(read('packages/web-core/src/service/workbench-submission-service.ts')).not.toMatch(
-      /enterprise|HostedConversation|@\//u
+      /enterprise|Conversation|@\//u
     );
   });
 
@@ -847,7 +847,7 @@ describe('single shared Web implementation', () => {
     ]) {
       expectSharedEntry(`ee/web/src/service/${file}.ts`, entry!);
       expect(read(`packages/web-core/src/service/${file}.ts`)).not.toMatch(
-        /enterprise|hostedConversation|HostedConversation|@\//u
+        /enterprise|conversation|Conversation|@\//u
       );
     }
     expect(read(`${root}/src/util/workbench-presentation.ts`)).toContain('./error-presentation.js');

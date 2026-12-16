@@ -5,8 +5,8 @@ import { createWorkbenchNavigationWatchService } from './workbench-navigation-wa
 interface WorkbenchViewWatchCoordinator {
   stopWorkspace(): void;
   stopSession(): void;
-  beginHostedConversation(): Promise<void>;
-  stopHostedConversation(): void;
+  beginConversation(): Promise<void>;
+  stopConversation(): void;
   startWorkspace(workspaceId: string): Promise<void>;
   beginSession(sessionId: string): void;
 }
@@ -16,7 +16,7 @@ export function createWorkbenchViewWatchService(options: {
   readonly currentView: () => WorkbenchView;
   readonly workspaceTarget: () => WorkspaceTarget | undefined;
   readonly selectedSessionId: () => string | undefined;
-  readonly selectedHostedConversationId: () => string | undefined;
+  readonly selectedConversationId: () => string | undefined;
 }) {
   const surface = (view: WorkbenchView) =>
     view === 'nodes' ? 'workbench' : view === 'conversations' ? 'extension' : 'other';
@@ -29,14 +29,14 @@ export function createWorkbenchViewWatchService(options: {
         stopSession: () => coordinator.stopSession(),
         startWorkspace: (workspaceId) => coordinator.startWorkspace(workspaceId),
         beginSession: (sessionId) => coordinator.beginSession(sessionId),
-        beginExtension: () => coordinator.beginHostedConversation(),
-        stopExtension: () => coordinator.stopHostedConversation()
+        beginExtension: () => coordinator.beginConversation(),
+        stopExtension: () => coordinator.stopConversation()
       };
     },
     currentSurface: () => surface(options.currentView()),
     workspaceTarget: options.workspaceTarget,
     selectedSessionId: options.selectedSessionId,
-    hasSelectedExtensionTarget: () => options.selectedHostedConversationId() !== undefined
+    hasSelectedExtensionTarget: () => options.selectedConversationId() !== undefined
   });
   return {
     requestSessionWatch: service.requestSessionWatch,

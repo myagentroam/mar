@@ -498,7 +498,7 @@ export function registerRunControlRoutes(input: {
     const admin = protectedAdmin(database, request, reply);
     if (admin === undefined) return;
     if (typeof request.query.nodeId !== 'string') return sendError(reply, 400, 'NODE_ID_REQUIRED');
-    if (request.params.runId.startsWith('native-history:hosted:'))
+    if (request.params.runId.startsWith('native-history:conversation:'))
       return sendError(reply, 400, 'RUN_IMAGE_INVALID');
     const native = request.params.runId.startsWith('native-history:');
     if (native) reply.header('cache-control', 'private, no-store');

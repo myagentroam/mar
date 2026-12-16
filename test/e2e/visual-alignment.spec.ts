@@ -926,7 +926,7 @@ test('Shared tooltip switches between touch, keyboard and mouse without stale in
 
 test('Hosted model labels preserve dropdown semantics and keyboard selection', async ({ page }) => {
   await page.goto(`${fixture.url}visual-alignment.html?hosted=1`);
-  const trigger = page.locator('.hosted-model-slot .hosted-model-trigger');
+  const trigger = page.locator('.conversation-model-slot .conversation-model-trigger');
   await expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(trigger).toHaveAccessibleDescription('Model One');
@@ -948,7 +948,7 @@ test('Hosted model labels preserve dropdown semantics and keyboard selection', a
 for (const theme of ['daylight', 'dark']) {
   test(`Hosted model selector matches workspace selector states in ${theme}`, async ({ page }) => {
     await page.goto(`${fixture.url}visual-alignment.html?hosted=1&model-options=1&theme=${theme}`);
-    const hosted = page.locator('.hosted-model-slot .hosted-model-trigger');
+    const hosted = page.locator('.conversation-model-slot .conversation-model-trigger');
     const workspace = page.locator('.composer-model-effort-select .mar-ui-select__field');
     await expect(hosted).toBeEnabled();
     await expect(workspace).toBeVisible();

@@ -9,7 +9,7 @@ import { CODEX_CREDENTIAL_MAINTENANCE_INTERVAL_MS } from '../../packages/server-
 import { RuntimeCredentialService } from '../../packages/server-core/src/runtime-credential-service.js';
 import * as sessions from '../../ee/server/src/route/session-run-routes.js';
 import * as runs from '../../ee/server/src/route/run-control-routes.js';
-import * as hosted from '../../ee/server/src/route/hosted-conversation-routes.js';
+import * as hosted from '../../ee/server/src/route/conversation-routes.js';
 import * as credentials from '../../ee/server/src/route/codex-credential-routes.js';
 
 // Keep the real app, services, route registrations and filesystem. Fake the MySQL boundary.
@@ -85,7 +85,7 @@ describe('Server Codex runtime app wiring', () => {
     const activate = vi.spyOn(RuntimeCredentialService.prototype, 'activateNodeConnection');
     const sessionRoutes = vi.spyOn(sessions, 'registerSessionRunRoutes');
     const runRoutes = vi.spyOn(runs, 'registerRunControlRoutes');
-    const hostedRoutes = vi.spyOn(hosted, 'registerHostedConversationRoutes');
+    const conversationRoutes = vi.spyOn(hosted, 'registerConversationRoutes');
     const credentialRoutes = vi.spyOn(credentials, 'registerCodexCredentialRoutes');
     const closeLogins = vi.spyOn(CodexCredentialService.prototype, 'closeChatgptLogins');
     const maintain = vi
@@ -103,11 +103,11 @@ describe('Server Codex runtime app wiring', () => {
     expect(runtime.keyDirectories).toEqual([directory]);
     expect(sessionRoutes).toHaveBeenCalledOnce();
     expect(runRoutes).toHaveBeenCalledOnce();
-    expect(hostedRoutes).toHaveBeenCalledOnce();
+    expect(conversationRoutes).toHaveBeenCalledOnce();
     const models = sessionRoutes.mock.calls[0]![0].marAgentRuntimeModels;
     expect(models).toBeDefined();
     expect(runRoutes.mock.calls[0]![0].marAgentRuntimeModels).toBe(models);
-    expect(hostedRoutes.mock.calls[0]![0].marAgentRuntimeModels).toBe(models);
+    expect(conversationRoutes.mock.calls[0]![0].marAgentRuntimeModels).toBe(models);
     expect(credentialRoutes).toHaveBeenCalledOnce();
     expect(maintain).toHaveBeenCalledExactlyOnceWith('STARTUP');
     expect(maintain.mock.contexts[0]).toBe(credentialRoutes.mock.calls[0]![0].credentials);

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, request, type APIResponse } from '@playwright/test';
 import { createPlaywrightTestLicenseDocument } from './playwright-test-license.js';
-import { makeWritable, startResponsesServer } from './hosted-conversation-flow-fixture.js';
+import { makeWritable, startResponsesServer } from './conversation-flow-fixture.js';
 import { decodeByteFrame } from '../../../packages/protocol/src/byte-frame.js';
 
 /** Terminal frames are binary byte frames: JSON metadata header plus an optional raw payload. */
@@ -195,7 +195,7 @@ export async function createReleaseSmokeFixture(baseURL: string) {
             registrationToken: registration.token,
             conversationHosting: {
               enabled: hosting,
-              storeDirectory: 'hosted-conversations'
+              storeDirectory: 'conversations'
             }
           })
         );

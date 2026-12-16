@@ -9,7 +9,7 @@ import { workbenchShellEnUS } from '@myagentroam/web-core/workbench-shell-messag
 import { workbenchCompositionEnUS } from '@myagentroam/web-core/workbench-composition-messages';
 import { notificationsEnUS } from '@myagentroam/web-core/notification-messages';
 import { personalSettingsEnUS } from '@myagentroam/web-core/settings-messages';
-import { hostedConversationsEnUS } from '@myagentroam/web-core/hosted-conversation-messages';
+import { conversationsEnUS } from '@myagentroam/web-core/conversation-directory-messages';
 import { conversationUiEnUS } from '@myagentroam/web-core/conversation-ui-messages';
 import { workspaceInspectorEnUS } from '@myagentroam/web-core/workspace-inspector-messages';
 import { filePreviewEnUS } from '@myagentroam/web-core/file-preview-messages';
@@ -75,10 +75,9 @@ export const enUS = {
     ENTERPRISE_LICENSE_REQUIRED: 'This feature requires a valid enterprise license.',
     NODE_OWNERSHIP_WORKSPACE_INCOMPATIBLE:
       'The Node cannot be moved because it has Workspaces outside the selected organization and its descendants. Move those Workspaces first, then retry.',
-    CONVERSATION_HOSTING_STORAGE_FULL:
-      hostedConversationsEnUS.errors.CONVERSATION_HOSTING_STORAGE_FULL,
+    CONVERSATION_HOSTING_STORAGE_FULL: conversationsEnUS.errors.CONVERSATION_HOSTING_STORAGE_FULL,
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
-      hostedConversationsEnUS.errors.CONVERSATION_HOSTING_STORAGE_UNAVAILABLE,
+      conversationsEnUS.errors.CONVERSATION_HOSTING_STORAGE_UNAVAILABLE,
     CONVERSATION_HOSTING_CLEANUP_INPUT_INVALID:
       'Choose an inactivity threshold from 1 to 365 days.',
     CONVERSATION_HOSTING_MAINTENANCE_RESPONSE_INVALID:
@@ -351,7 +350,7 @@ export const enUS = {
     httpBasic: 'HTTP Basic',
     postBody: 'POST Body',
     jsonBody: 'JSON Body',
-    workingElapsed: hostedConversationsEnUS.common.workingElapsed,
+    workingElapsed: conversationsEnUS.common.workingElapsed,
     unableToPinSession: workbenchCompositionEnUS.common.unableToPinSession,
     unableToUnpinSession: workbenchCompositionEnUS.common.unableToUnpinSession,
     webReady: workbenchPageEnUS.common.webReady,
@@ -658,7 +657,7 @@ export const enUS = {
     errorWorkspaceNotFound: templateManagementEnUS.errorWorkspaceNotFound,
     errorAdminRequired: 'Only enterprise administrators can manage template access.'
   },
-  hostedConversations: hostedConversationsEnUS.hostedConversations,
+  conversations: conversationsEnUS.conversations,
   conversationHostingEnablement: hostingManagementEnUS.conversationHostingEnablement,
   conversationHostingMaintenance: hostingManagementEnUS.conversationHostingMaintenance,
   marAgentModels: {
@@ -926,7 +925,7 @@ export const enUS = {
   connectors: modelManagementEnUS.connectors,
   passwordGate: authenticationEnUS.passwordGate,
   workbench: {
-    sending: hostedConversationsEnUS.workbench.sending,
+    sending: conversationsEnUS.workbench.sending,
     oauthFailure: 'The OAuth operation failed. Try again or contact an administrator.',
     recoverUpload: workbenchPageEnUS.workbench.recoverUpload,
     closeSidebar: workbenchPageEnUS.workbench.closeSidebar,
@@ -945,7 +944,7 @@ export const enUS = {
     loginWith: 'Sign in with {provider}'
   },
   presentation: {
-    lastActivity: hostedConversationsEnUS.presentation.lastActivity,
+    lastActivity: conversationsEnUS.presentation.lastActivity,
     detail: conversationUiEnUS.presentation.detail,
     input: conversationUiEnUS.presentation.input,
     output: conversationUiEnUS.presentation.output,

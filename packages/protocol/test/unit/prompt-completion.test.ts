@@ -63,7 +63,7 @@ describe('Prompt completion wire contract', () => {
   it('rejects hosted targets at the wire boundary', () => {
     expect(
       promptCompletionTargetSchema.safeParse({
-        kind: 'HOSTED_CONVERSATION',
+        kind: 'CONVERSATION',
         conversationId: 'conversation'
       }).success
     ).toBe(false);

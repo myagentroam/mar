@@ -53,7 +53,8 @@ export function createNodeControl(
         constructed.push(() => requestBroker.close());
         const workbenchRelay = new WorkbenchRelayService({
           authorizeNodeRequest: authorize,
-          authorizeHostedConversation: consumers.authorizeHostedConversation,
+          authorizeConversation: consumers.authorizeConversation,
+          readConversationItem: consumers.readConversationItem,
           ...(traffic === undefined ? {} : { traffic })
         });
         constructed.push(() => workbenchRelay.close());
@@ -276,8 +277,9 @@ export function createNodeControl(
           sessionGroupChanged: (change) => consumers.sessionGroupChanged(change),
           relay: workbenchRelay,
           notification: (nodeId, payload) => consumers.notification(nodeId, payload),
-          hostedConversationActivity: (nodeId, payload) =>
-            consumers.hostedConversationActivity(nodeId, payload),
+          conversationChange: consumers.conversationChange,
+          conversationActivity: (nodeId, payload) =>
+            consumers.conversationActivity(nodeId, payload),
           recentRuns: (nodeId, payload) => consumers.recentRuns(nodeId, payload),
           sendWatchEvent: (connectionId, message) =>
             workbenchRelay.sendConnection(connectionId, { type: 'watch.event', event: message }),

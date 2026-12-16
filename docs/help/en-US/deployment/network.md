@@ -1,6 +1,6 @@
 ---
 title: Network, TLS, and WebSocket
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Network, TLS, and WebSocket
@@ -11,7 +11,7 @@ Server serves Web, help, API, and WebSocket traffic on one HTTP listener. Expose
 
 Keep the TCP connection between Server and MySQL on a private network. Do not expose MySQL to the public Internet.
 
-Nodes initiate outbound HTTP/WS or HTTPS/WSS connections and need no public inbound port. Authorized ordinary Workspace files, Git, and terminals may use a LAN connection when supported; hosted conversations do not. When direct transfer is enabled, the Node selects one UDP port from `directTransfer.udpPortRangeBegin..udpPortRangeEnd` (default `49152-49215`), reused by ICE UDP Mux. Allow this range only from the browser's LAN, never from the public Internet. For a single firewall port, set the range start and end to the same value. Use different ports for multiple Nodes on one host. If direct transfer is blocked, the Server relay remains available, but an in-progress transfer may fail and need a retry.
+Nodes initiate outbound HTTP/WS or HTTPS/WSS connections and need no public inbound port. Authorized ordinary Workspace files, Git, and terminals may use a LAN connection when supported; conversations do not. When direct transfer is enabled, the Node selects one UDP port from `directTransfer.udpPortRangeBegin..udpPortRangeEnd` (default `49152-49215`), reused by ICE UDP Mux. Allow this range only from the browser's LAN, never from the public Internet. For a single firewall port, set the range start and end to the same value. Use different ports for multiple Nodes on one host. If direct transfer is blocked, the Server relay remains available, but an in-progress transfer may fail and need a retry.
 
 **Check the connection:** After signing in, confirm that status updates appear, the Node stays online, and the terminal connects and can reconnect after a brief interruption.
 

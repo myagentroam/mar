@@ -715,7 +715,7 @@ export class MarAgentManagedRunController {
               ...(input.searchBackendAvailable === undefined
                 ? {}
                 : { searchBackendAvailable: input.searchBackendAvailable }),
-              hostedSearchModelIds: executionModels
+              conversationSearchModelIds: executionModels
                 .filter((model) => model.hostedWebSearch)
                 .map((model) => model.id),
               hostedWebSearch:

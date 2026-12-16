@@ -247,7 +247,7 @@ describe('workspace direct transfer protocol', () => {
         uploadId,
         sha256: '0'.repeat(64),
         resource: {
-          kind: 'HOSTED_CONVERSATION_FILE',
+          kind: 'CONVERSATION_FILE',
           conversationId: 'conversation-1',
           path: 'large.bin'
         },

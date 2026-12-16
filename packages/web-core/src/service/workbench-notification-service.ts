@@ -74,7 +74,7 @@ type ActiveNotificationTarget =
       'targetType' | 'nodeId' | 'workspaceId' | 'sessionId'
     >
   | Pick<
-      Extract<NotificationTarget, { targetType: 'HOSTED_CONVERSATION' }>,
+      Extract<NotificationTarget, { targetType: 'CONVERSATION' }>,
       'targetType' | 'nodeId' | 'conversationId'
     >;
 
@@ -268,8 +268,8 @@ export function createWorkbenchNotificationService(
         const { nodeId, workspaceId, sessionId } = target;
         add(['workspace', nodeId, workspaceId], { ...entry, sessionId });
         add(['session', nodeId, workspaceId, sessionId], entry);
-      } else if (target?.targetType === 'HOSTED_CONVERSATION') {
-        add(['hosted', target.nodeId, target.conversationId], entry);
+      } else if (target?.targetType === 'CONVERSATION') {
+        add(['conversation', target.nodeId, target.conversationId], entry);
       }
     }
     return index;
@@ -733,7 +733,7 @@ export function createWorkbenchNotificationService(
           ? target.targetType === 'WORKSPACE_SESSION' &&
               target.workspaceId === message.workspaceId &&
               target.sessionId === message.sessionId
-          : target.targetType === 'HOSTED_CONVERSATION' &&
+          : target.targetType === 'CONVERSATION' &&
               target.conversationId === message.conversationId;
       });
       return true;
@@ -815,9 +815,9 @@ export function createWorkbenchNotificationService(
   function isActiveTarget(target: WorkbenchNotificationTarget | ActiveNotificationTarget): boolean {
     if (target.targetType === undefined || target.targetType === 'SCHEDULED_TASK') return false;
     return (options.activeTargets?.() ?? []).some((active) => {
-      if (target.targetType === 'HOSTED_CONVERSATION')
+      if (target.targetType === 'CONVERSATION')
         return (
-          active.targetType === 'HOSTED_CONVERSATION' &&
+          active.targetType === 'CONVERSATION' &&
           active.nodeId === target.nodeId &&
           active.conversationId === target.conversationId
         );
@@ -956,7 +956,7 @@ export function createWorkbenchNotificationService(
     nodeId: string,
     conversationId: string
   ): NotificationUnreadKind | undefined {
-    return leadingUnread(['hosted', nodeId, conversationId])?.kind;
+    return leadingUnread(['conversation', nodeId, conversationId])?.kind;
   }
 
   function hasUnreadConversation(nodeId: string, conversationId: string): boolean {
@@ -964,7 +964,7 @@ export function createWorkbenchNotificationService(
   }
 
   function markConversationRead(nodeId: string, conversationId: string): void {
-    void readTarget({ targetType: 'HOSTED_CONVERSATION', nodeId, conversationId });
+    void readTarget({ targetType: 'CONVERSATION', nodeId, conversationId });
   }
 
   function readTarget(
@@ -1004,7 +1004,7 @@ export function createWorkbenchNotificationService(
             ? current.targetType === 'WORKSPACE_SESSION' &&
               current.workspaceId === target.workspaceId &&
               current.sessionId === target.sessionId
-            : current.targetType === 'HOSTED_CONVERSATION' &&
+            : current.targetType === 'CONVERSATION' &&
               current.conversationId === target.conversationId);
         return matches ? [[notification.id, notification.updatedAt] as const] : [];
       })

@@ -396,7 +396,7 @@ function runBlankMenuCommand(command: string): void {
           </span>
         </button>
         <span
-          v-if="mobileViewport && item.id === 'conversations'"
+          v-if="item.id === 'automations' || (mobileViewport && item.id === 'conversations')"
           class="activity-rail-divider"
           aria-hidden="true"
         />

@@ -17,7 +17,7 @@ import { workbenchNotesZhCN } from './workbench-notes.zh-CN.js';
 import { workbenchCompositionEnUS, workbenchCompositionZhCN } from './workbench-composition.js';
 import { notificationsEnUS, notificationsZhCN } from './notifications.js';
 import { personalSettingsEnUS, personalSettingsZhCN } from './personal-settings.js';
-import { hostedConversationsEnUS, hostedConversationsZhCN } from './hosted-conversations.js';
+import { conversationsEnUS, conversationsZhCN } from './conversations.js';
 import { conversationUiEnUS, conversationUiZhCN } from './conversation-ui.js';
 import { workspaceInspectorEnUS, workspaceInspectorZhCN } from './workspace-inspector.js';
 import { filePreviewEnUS, filePreviewZhCN } from './file-preview.js';
@@ -80,9 +80,9 @@ export const commonMessages = {
     inlineFind: filePreviewEnUS.inlineFind,
     gitDiffViewer: filePreviewEnUS.gitDiffViewer,
     filePreviewDialog: filePreviewEnUS.filePreviewDialog,
-    errors: { ...errorPresentationEnUS.errors, ...hostedConversationsEnUS.errors },
-    hostedConversations: hostedConversationsEnUS.hostedConversations,
-    workbench: { ...hostedConversationsEnUS.workbench, ...workbenchPageEnUS.workbench },
+    errors: { ...errorPresentationEnUS.errors, ...conversationsEnUS.errors },
+    conversations: conversationsEnUS.conversations,
+    workbench: { ...conversationsEnUS.workbench, ...workbenchPageEnUS.workbench },
     goal: composerEnUS.goal,
     quickPrompts: { ...composerEnUS.quickPrompts, ...personalSettingsEnUS.quickPrompts },
     personalInstructions: personalSettingsEnUS.personalInstructions,
@@ -111,7 +111,7 @@ export const commonMessages = {
     conversationEmpty: conversationUiEnUS.conversationEmpty,
     presentation: {
       ...conversationUiEnUS.presentation,
-      ...hostedConversationsEnUS.presentation
+      ...conversationsEnUS.presentation
     },
     common: {
       ...skillConfigurationEnUS.common,
@@ -122,7 +122,7 @@ export const commonMessages = {
       ...authenticationEnUS.common,
       ...workbenchShellEnUS.common,
       ...personalSettingsEnUS.common,
-      ...hostedConversationsEnUS.common,
+      ...conversationsEnUS.common,
       ...systemInformationEnUS.common,
       ...errorPresentationEnUS.common,
       ...composerEnUS.common,
@@ -213,9 +213,9 @@ export const commonMessages = {
     inlineFind: filePreviewZhCN.inlineFind,
     gitDiffViewer: filePreviewZhCN.gitDiffViewer,
     filePreviewDialog: filePreviewZhCN.filePreviewDialog,
-    errors: { ...errorPresentationZhCN.errors, ...hostedConversationsZhCN.errors },
-    hostedConversations: hostedConversationsZhCN.hostedConversations,
-    workbench: { ...hostedConversationsZhCN.workbench, ...workbenchPageZhCN.workbench },
+    errors: { ...errorPresentationZhCN.errors, ...conversationsZhCN.errors },
+    conversations: conversationsZhCN.conversations,
+    workbench: { ...conversationsZhCN.workbench, ...workbenchPageZhCN.workbench },
     goal: composerZhCN.goal,
     quickPrompts: { ...composerZhCN.quickPrompts, ...personalSettingsZhCN.quickPrompts },
     personalInstructions: personalSettingsZhCN.personalInstructions,
@@ -244,7 +244,7 @@ export const commonMessages = {
     conversationEmpty: conversationUiZhCN.conversationEmpty,
     presentation: {
       ...conversationUiZhCN.presentation,
-      ...hostedConversationsZhCN.presentation
+      ...conversationsZhCN.presentation
     },
     common: {
       ...skillConfigurationZhCN.common,
@@ -255,7 +255,7 @@ export const commonMessages = {
       ...authenticationZhCN.common,
       ...workbenchShellZhCN.common,
       ...personalSettingsZhCN.common,
-      ...hostedConversationsZhCN.common,
+      ...conversationsZhCN.common,
       ...systemInformationZhCN.common,
       ...errorPresentationZhCN.common,
       ...composerZhCN.common,

@@ -9,7 +9,7 @@ Use **Chat** to work on documents or analyze attachments with a published templa
 
 ## Create a conversation
 
-1. Open **Chat**. If you're reading a conversation, select **New chat** below the history search field.
+1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
 2. Check the template and model below the message box. Your browser remembers your last template, and the only available template may already be selected. If you don't specify a model, Chat uses the template's default conversation model. If it's unavailable or now reserved for auxiliary tasks, Chat picks the first conversation model you can use in the template's order. If your data requires a specific model, select it before sending.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
@@ -67,9 +67,25 @@ When the conversation is idle and the Node supports rollback, use the rollback a
 
 On desktop, history is on the left, messages in the center, and related files on the right. Collapse the left pane for more reading space and expand it to return to history. On mobile, tap **Chat** again at the top for history or **Files** at the upper right for related files.
 
-- **Find a conversation.** History lists only conversations you own. Pinned items come first, with the most recent activity first in each group. Search matches loaded titles only. Clear the filter and scroll down for more results. Retry at the bottom if loading fails. A conversation may disappear temporarily when its Node is offline. That doesn't mean it was deleted.
+- **Find a conversation.** History shows your own conversations. Search matches titles you’ve already loaded, including those in collapsed projects. If a title is missing, clear the filter, expand the relevant project, and scroll down to load more. Retry a failed page where it stopped.
 - **Read earlier messages.** Scroll up for older messages and return to the latest to jump back down. A green dot in history means a task is running or stopping.
 - **Check completion notices.** Notifications for success, failure, and unexpected interruptions remain available for 24 hours. Selecting one opens the conversation and clears its unread markers. Stopping or deleting a conversation doesn't generate a completion notice. Look in **Chat**, not **Recent Sessions**.
+
+## Organize conversations in projects
+
+A project is a private group that syncs across your devices. Conversations in it don’t share messages, files, or instructions. A conversation can belong to one project at a time.
+
+1. Select **New project** (board with a plus) beside **Projects**. Enter a name and select **Create**. New projects start collapsed. Select a project name to expand it.
+2. Hover over the project row or focus it with the keyboard to reveal **New chat** and **…**. Both are always visible on touchscreens. Select the **New chat** bubble with a plus on the project row to start a conversation there. The **New chat** button beside **Chats** starts one outside any project. In both cases, send the first message to create the conversation.
+3. To file an existing conversation, use **… → Move to project**. Choose **Remove from project** to return it to the list below the projects. On desktop, you can also drag it to another project.
+
+When no chat is selected, the newest chat opens, whether it belongs to a project or not. Its project stays collapsed.
+
+Projects come first. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. Most recently pinned items come first, followed by other items in creation order, newest first. Replies don’t change that order.
+
+**Delete project** removes the group only. Its conversations return to the list below the projects and keep their pins.
+
+If the project is deleted during the first send, look under **Chats** for the conversation. If prompted to choose another project, keep your draft and select a different project or remove it from the project before sending again.
 
 ## Titles, pinning, and deletion
 
@@ -84,7 +100,8 @@ Your first text message may appear as a temporary title. If you send only attach
 
 ## Realtime and availability states
 
-- **First send interrupted:** Check history and the messages first. If the conversation exists but the first message hasn't been sent, the draft and attachments remain available. Send manually after reconnecting. On the same page, select **New chat** to return to an unfinished first draft. If creation is uncertain, avoid switching templates or models or reloading the catalog, which could cause a retry to create another conversation.
+- **First send interrupted:** Check history and the messages first. If the conversation exists but the first message hasn't been sent, the draft and attachments remain available. Send manually after reconnecting. On the same page, select **New chat** to return to an unfinished first draft. If creation is uncertain, avoid switching templates or models, which could cause a retry to create another conversation.
+- **Node offline:** You can still rename, pin, and move conversations. If a conversation fails to load, retry in the message pane once the Node reconnects.
 - **Reconnecting or read-only:** You can still read loaded messages. The page tries to reconnect. If **Failed to load. Retry** appears, select it in the conversation. Switching conversations or leaving the page doesn't cancel submitted actions. Check the result before resending.
 - **Template update failed or model unavailable:** A failed upgrade preserves history and the previous version. The next send tries the update again. If the model is unavailable, check the available models or switch templates. Disabling, archiving, or deleting a template prevents new conversations with it, but doesn't delete existing ones.
 - **Upload interrupted:** Reopen the conversation and check **Related files** before retrying to avoid uploading a duplicate. An unfinished upload can temporarily prevent template switching. After an hour of inactivity, the Node removes the temporary file without affecting completed uploads. If you still need the file, select it again and upload it.

@@ -166,7 +166,7 @@ export class NodeUpgradeCoordinator {
       operation === 'terminal.command.open' ||
       operation === 'terminal.copy.open' ||
       operation === 'computer.use.open' ||
-      operation === 'conversation.hosted.message'
+      operation === 'conversation.runtime.message'
     );
   }
 

@@ -213,7 +213,8 @@ describe('Node SQLite session records', () => {
       { version: 25 },
       { version: 26 },
       { version: 27 },
-      { version: 28 }
+      { version: 28 },
+      { version: 29 }
     ]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     expect(database.raw.prepare('PRAGMA table_info(agent_sessions)').all()).toEqual(
@@ -233,28 +234,32 @@ describe('Node SQLite session records', () => {
     expect(
       database.raw
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('conversation_template_versions','conversation_template_publish_jobs','hosted_conversations','conversation_files') ORDER BY name"
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('conversation_directory_changes','conversation_directory_state','conversation_template_versions','conversation_template_publish_jobs','hosted_conversations','conversation_files') ORDER BY name"
         )
         .all()
     ).toEqual([
+      { name: 'conversation_directory_changes' },
+      { name: 'conversation_directory_state' },
       { name: 'conversation_files' },
       { name: 'conversation_template_publish_jobs' },
       { name: 'conversation_template_versions' },
       { name: 'hosted_conversations' }
     ]);
-    expect(database.raw.prepare('PRAGMA table_info(hosted_conversations)').all()).toEqual(
+    expect(database.raw.prepare('PRAGMA table_info(hosted_conversations)').all()).not.toEqual(
       expect.arrayContaining([
+        expect.objectContaining({ name: 'title' }),
+        expect.objectContaining({ name: 'title_source' }),
         expect.objectContaining({ name: 'pinned_at' }),
-        expect.objectContaining({ name: 'title_source', dflt_value: "'CUSTOM'" })
+        expect.objectContaining({ name: 'recoverable_until' })
       ])
     );
-    const hostedConversationTable = database.raw
-      .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='hosted_conversations'")
-      .get() as { readonly sql: string };
-    expect(hostedConversationTable.sql).toContain("title_source IN ('DEFAULT','AUTO','CUSTOM')");
-    expect(database.raw.prepare('PRAGMA table_info(hosted_conversations)').all()).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: 'recoverable_until' })])
-    );
+    expect(
+      database.raw
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='conversation_directory_changes' AND name='conversation_directory_changes_queue'"
+        )
+        .get()
+    ).toBeUndefined();
     expect(database.raw.prepare('PRAGMA table_info(hosted_conversation_messages)').all()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'user_text_present', dflt_value: '1' })
@@ -303,6 +308,126 @@ describe('Node SQLite session records', () => {
     database.close();
   });
 
+  it('migrates existing conversations without importing them into directory sync state', () => {
+    const database = new DatabaseSync(':memory:', { enableForeignKeyConstraints: true });
+    migrate(
+      database,
+      NODE_SCHEMA_MIGRATIONS.filter(({ version }) => version <= 28)
+    );
+    const hash = '0'.repeat(64);
+    database
+      .prepare(
+        `INSERT INTO conversation_template_versions
+         (id,template_id,version_number,draft_revision,status,storage_key,manifest,
+          content_hash,manifest_hash,file_count,total_bytes,host_policy_version,
+          published_by_user_id,published_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        'version-1',
+        'template-1',
+        1,
+        1,
+        'AVAILABLE',
+        'storage-1',
+        '{}',
+        hash,
+        hash,
+        0,
+        0,
+        1,
+        1,
+        1
+      );
+    database
+      .prepare(
+        `INSERT INTO hosted_conversations
+         (id,user_storage_key,conversation_storage_key,client_request_id,node_id,session_id,
+          template_id,template_name,active_version_id,title,status,model_id,template_deleted,
+          used_bytes,max_bytes,created_at,updated_at,last_activity_at,pinned_at,title_source)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        'conversation-1',
+        'user-1',
+        'conversation-1',
+        'request-1',
+        'node-1',
+        'hosted-session-1',
+        'template-1',
+        'Research',
+        'version-1',
+        'Legacy title',
+        'ACTIVE',
+        'model-1',
+        0,
+        0,
+        1024,
+        1,
+        1,
+        1,
+        1,
+        'CUSTOM'
+      );
+    database
+      .prepare(
+        `INSERT INTO hosted_conversation_messages
+         (conversation_id,client_message_id,run_id,status,created_at,updated_at)
+         VALUES (?,?,?,?,?,?)`
+      )
+      .run('conversation-1', 'message-1', 'run-1', 'SUCCEEDED', 1, 1);
+    database
+      .prepare(
+        `INSERT INTO conversation_files
+         (id,conversation_id,category,relative_path,display_name,mime_type,size,source,
+          turn_id,item_id,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        'file-1',
+        'conversation-1',
+        'OUTPUT',
+        'result.txt',
+        'result.txt',
+        'text/plain',
+        1,
+        'AGENT',
+        null,
+        null,
+        1,
+        1
+      );
+
+    migrate(database, NODE_SCHEMA_MIGRATIONS);
+
+    expect(database.prepare('SELECT id,session_id FROM hosted_conversations').get()).toEqual({
+      id: 'conversation-1',
+      session_id: 'hosted-session-1'
+    });
+    expect(database.prepare('SELECT * FROM conversation_directory_state').all()).toEqual([]);
+    expect(database.prepare('SELECT * FROM conversation_directory_changes').all()).toEqual([]);
+    expect(database.prepare('SELECT * FROM hosted_conversation_messages').all()).toHaveLength(1);
+    expect(database.prepare('SELECT * FROM conversation_files').all()).toHaveLength(1);
+    expect(database.prepare('PRAGMA table_info(hosted_conversations)').all()).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'title' }),
+        expect.objectContaining({ name: 'title_source' }),
+        expect.objectContaining({ name: 'pinned_at' })
+      ])
+    );
+    expect(
+      database
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='conversation_directory_changes' AND name='conversation_directory_changes_queue'"
+        )
+        .get()
+    ).toBeUndefined();
+    expect(
+      database.prepare('SELECT max(version) AS version FROM node_schema_migrations').get()
+    ).toEqual({ version: 29 });
+    database.close();
+  });
+
   it('reopens the current database after a Node restart', async () => {
     const { path } = await databasePath('current-reopen');
     const first = new NodeDatabase(path, 'node-a');
@@ -332,7 +457,8 @@ describe('Node SQLite session records', () => {
       { version: 25 },
       { version: 26 },
       { version: 27 },
-      { version: 28 }
+      { version: 28 },
+      { version: 29 }
     ]);
     expect(foreignKeyList(reopened.raw)).toEqual([]);
     expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/reopen-workspace' });
@@ -387,7 +513,8 @@ describe('Node SQLite session records', () => {
       { version: 25 },
       { version: 26 },
       { version: 27 },
-      { version: 28 }
+      { version: 28 },
+      { version: 29 }
     ]);
     expect(upgraded.getNativeSessionMetadata('codex', 'legacy-thread', workspace.id)).toMatchObject(
       {
@@ -451,7 +578,8 @@ describe('Node SQLite session records', () => {
       { version: 25 },
       { version: 26 },
       { version: 27 },
-      { version: 28 }
+      { version: 28 },
+      { version: 29 }
     ]);
     expect(restored.getWorkspace('kept')).toMatchObject({ path: '/kept' });
     expect(
@@ -750,7 +878,8 @@ describe('Node SQLite session records', () => {
       { version: 25 },
       { version: 26 },
       { version: 27 },
-      { version: 28 }
+      { version: 28 },
+      { version: 29 }
     ]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     database.close();
@@ -946,7 +1075,8 @@ describe('Node SQLite session records', () => {
         { version: 25 },
         { version: 26 },
         { version: 27 },
-        { version: 28 }
+        { version: 28 },
+        { version: 29 }
       ]);
       expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/legacy-workspace' });
       reopened.close();
@@ -991,7 +1121,8 @@ describe('Node SQLite session records', () => {
         { version: 25 },
         { version: 26 },
         { version: 27 },
-        { version: 28 }
+        { version: 28 },
+        { version: 29 }
       ]);
       expect(upgraded.getWorkspace('w')?.path).toBe('/legacy');
       expect(

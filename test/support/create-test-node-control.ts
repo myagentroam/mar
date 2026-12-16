@@ -29,9 +29,11 @@ export function createTestNodeControl(
   >
 ): NodeControl {
   const consumers: MutableConsumers = {
-    authorizeHostedConversation: async () => false,
+    readConversationItem: async () => null,
+    conversationChange: async () => undefined,
+    authorizeConversation: async () => false,
     notification: async () => false,
-    hostedConversationActivity: async () => false,
+    conversationActivity: async () => false,
     recentRuns: async () => false,
     recentRunDisconnected: async () => {},
     sessionGroupChanged: async () => {},
@@ -60,9 +62,11 @@ export function createTestNodeControl(
     database,
     authorize,
     {
-      authorizeHostedConversation: (...args) => consumers.authorizeHostedConversation(...args),
+      readConversationItem: (...args) => consumers.readConversationItem(...args),
+      conversationChange: (...args) => consumers.conversationChange(...args),
+      authorizeConversation: (...args) => consumers.authorizeConversation(...args),
       notification: (...args) => consumers.notification(...args),
-      hostedConversationActivity: (...args) => consumers.hostedConversationActivity(...args),
+      conversationActivity: (...args) => consumers.conversationActivity(...args),
       recentRuns: (...args) => consumers.recentRuns(...args),
       recentRunDisconnected: (...args) => consumers.recentRunDisconnected(...args),
       sessionGroupChanged: (...args) => consumers.sessionGroupChanged(...args),

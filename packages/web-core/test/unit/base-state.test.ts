@@ -60,7 +60,7 @@ describe('shared Workbench state composition', () => {
     const b = createWorkbenchBaseStateService(options());
     const firstWorkspace = createWorkbenchWorkspaceSelectionState();
     const secondWorkspace = createWorkbenchWorkspaceSelectionState();
-    expect(a).not.toHaveProperty('hostedSelection');
+    expect(a).not.toHaveProperty('conversationSelection');
     expect(a).not.toHaveProperty('navigation');
     expect(a).not.toHaveProperty('notifications');
     expect(a.admin.admin.value.authenticated).toBe(false);

@@ -92,7 +92,7 @@ export function createPlaywrightTestLicenseDocument(now = Date.now()): string {
   return createLicenseDocument(
     {
       formatVersion: 1,
-      licenseId: 'playwright-hosted-conversation',
+      licenseId: 'playwright-conversation',
       enterpriseName: 'Playwright Enterprise',
       issuedAt: now - 60_000,
       expiresAt: now + 24 * 60 * 60 * 1000,

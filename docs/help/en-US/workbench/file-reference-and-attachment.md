@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-16
 ---
 
 # References, Folders, and Attachments
@@ -10,7 +10,7 @@ lastUpdated: 2026-12-13
 ## Add a file, folder, or session reference
 
 1. At the start of the message or after a space, type `@` followed immediately by part of a file name or path, such as `@src`. Select a file or folder from the results. Typing `@` alone does not search files. The picker shows a limited number of results; if it reports a limit, narrow your search. Before referencing a folder, make sure its scope is needed for the task.
-2. In regular work mode, the same picker can search registered main Sessions in the current Node and Workspace. Matching Sessions appear before files. Type `@session` or `@session keyword` to search only Sessions. The current and child Sessions are excluded. Hosted conversations and shared-session entries do not provide the ordinary Session directory.
+2. In regular work mode, the same picker can search registered main Sessions in the current Node and Workspace. Matching Sessions appear before files. Type `@session` or `@session keyword` to search only Sessions. The current and child Sessions are excluded. Conversations and shared-session entries do not provide the ordinary Session directory.
 3. Selected items appear as removable tags, not message text. Up to 128 file, folder, and Session references can be selected together and restored with the current Workspace draft. Review the tags before sending. Select a tag to remove it, or press Backspace with an empty body to remove the last one.
 
 A Session reference retains the Session ID and name as they were when selected, and is sent with file references as a resource input. It does not import history, send collaboration messages, or automatically read the source Session. Any read still depends on the Agent's existing tools and permissions. A Session cannot be added twice; Sessions with the same name are distinguished by ID. Editing the body of a queued message keeps its references.
@@ -21,7 +21,7 @@ Use the attachment action for files outside the Workspace, images, or standalone
 
 When pasted text reaches 100 lines or 10,000 characters, Composer automatically adds it as a TXT attachment and leaves the existing message body unchanged.
 
-In regular Workspaces and hosted conversations, BMP images are converted to PNG in the browser without changing their resolution. The attachment name changes to `.png`; the local original is unchanged. Both the source and converted file must be no larger than 5 MiB, and the image must not exceed 16 megapixels. Images are not resized automatically. If conversion fails or exceeds a limit, save a smaller PNG and try again. PNG, JPEG, GIF, and WebP are not converted.
+In regular Workspaces and conversations, BMP images are converted to PNG in the browser without changing their resolution. The attachment name changes to `.png`; the local original is unchanged. Both the source and converted file must be no larger than 5 MiB, and the image must not exceed 16 megapixels. Images are not resized automatically. If conversion fails or exceeds a limit, save a smaller PNG and try again. PNG, JPEG, GIF, and WebP are not converted.
 
 ## Quote a selected excerpt
 

@@ -24,7 +24,7 @@ function fixture() {
     showConversations: vi.fn(),
     synchronizeSessions,
     openSession,
-    openHostedConversation: vi.fn(async () => undefined)
+    openConversation: vi.fn(async () => undefined)
   };
   return { workspaceTarget, activateWorkspace, synchronizeSessions, openSession, options };
 }
@@ -67,7 +67,7 @@ describe('Workspace notification navigation', () => {
         syncStarted.resolve();
         return syncFinished.promise;
       }),
-      openHostedConversationTarget: vi.fn(),
+      openConversationTarget: vi.fn(),
       openLinkedSchedule: vi.fn(),
       discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
       selection: () => ({
@@ -118,7 +118,7 @@ describe('Workspace notification navigation', () => {
       closeMobileSidebar: vi.fn(),
       selectWorkspace: vi.fn(),
       syncWorkspaceSessions: vi.fn(async () => undefined),
-      openHostedConversationTarget: vi.fn(),
+      openConversationTarget: vi.fn(),
       openLinkedSchedule,
       discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
       selection: () => ({
@@ -256,11 +256,11 @@ describe('Workspace notification navigation', () => {
     expect(f.workspaceTarget.value).toBeUndefined();
     expect(f.activateWorkspace).not.toHaveBeenCalled();
   });
-  it('keeps hosted-conversation navigation independent', async () => {
+  it('keeps conversation navigation independent', async () => {
     const f = fixture();
     await navigateWorkbenchNotification(
       {
-        targetType: 'HOSTED_CONVERSATION',
+        targetType: 'CONVERSATION',
         nodeId: 'node-2',
         conversationId: 'conversation-2',
         conversationName: 'Research'
@@ -268,7 +268,7 @@ describe('Workspace notification navigation', () => {
       f.options
     );
     expect(f.options.showConversations).toHaveBeenCalledOnce();
-    expect(f.options.openHostedConversation).toHaveBeenCalledWith('node-2', 'conversation-2');
+    expect(f.options.openConversation).toHaveBeenCalledWith('node-2', 'conversation-2');
     expect(f.activateWorkspace).not.toHaveBeenCalled();
   });
 });

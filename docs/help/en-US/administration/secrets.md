@@ -1,6 +1,6 @@
 ---
 title: Manage Environment Secrets
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Manage Environment Secrets
@@ -18,7 +18,7 @@ You need permission to manage secrets for the target. Choose the narrowest scope
 | Several projects on one host          | Node secrets in Node details. Node managers can also edit the same Node secrets from Workspace details.                                                                                                                 |
 | An organization in Enterprise Edition | In **Admin → Environment Secrets**, an `ADMIN` or `ORG_ADMIN` can select an organization they manage. Only that organization gets the value by default. Make it public to allow descendant organizations to inherit it. |
 
-For duplicate names, **personal overrides Workspace, then Node, then the nearest applicable organization**. Workspace secrets aren't passed to Node-level terminals or hosted conversations. Unregistering the Workspace deletes its secrets.
+For duplicate names, **personal overrides Workspace, then Node, then the nearest applicable organization**. Workspace secrets aren't passed to Node-level terminals or conversations. Unregistering the Workspace deletes its secrets.
 
 ## Add or update a secret
 

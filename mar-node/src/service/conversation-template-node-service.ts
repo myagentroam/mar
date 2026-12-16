@@ -43,11 +43,11 @@ import {
   type TemplateManifestFile,
   type TemplateManifestSymlink
 } from './conversation-template-manifest.js';
-import type { HostedConversationStore } from '../hosting/hosted-conversation-store.js';
+import type { ConversationStore } from '../hosting/conversation-store.js';
 
 interface ConversationTemplateNodeServiceOptions {
   readonly database: NodeDatabase;
-  readonly store: HostedConversationStore;
+  readonly store: ConversationStore;
   readonly nodeId: () => string;
   readonly sourceWorkspacePath?: (physicalWorkspacePath: string) => string;
   readonly now?: () => number;
@@ -404,7 +404,9 @@ export class ConversationTemplateNodeService {
     const directories = new Set<string>();
     const entries = new Map<string, PublishedEntry>();
     let totalBytes = 0;
-    const availableBytes = await hostedFilesystemAvailableBytes(this.options.store.rootDirectory);
+    const availableBytes = await conversationFilesystemAvailableBytes(
+      this.options.store.rootDirectory
+    );
     await walkWorkspace(root, '', {
       directory: (relativePath) => {
         directories.add(relativePath);
@@ -994,7 +996,7 @@ async function publishedSymlink(
   };
 }
 
-async function hostedFilesystemAvailableBytes(path: string): Promise<number> {
+async function conversationFilesystemAvailableBytes(path: string): Promise<number> {
   try {
     const filesystem = await statfs(path);
     const available = Number(filesystem.bavail) * Number(filesystem.bsize);

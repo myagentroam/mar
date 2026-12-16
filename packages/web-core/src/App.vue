@@ -45,7 +45,8 @@ const standaloneFencePreview =
 const renderedFilePreview =
   query.get('markdownPreview') === '1' || query.get('htmlPreview') === '1';
 const standaloneFilePreview =
-  query.get('standaloneFile') === '1' && (renderedFilePreview || query.get('source') === 'hosted');
+  query.get('standaloneFile') === '1' &&
+  (renderedFilePreview || query.get('source') === 'conversation');
 document.documentElement.classList.toggle('console-ui', true);
 themePreferenceService();
 const localeService = localePreferenceService();

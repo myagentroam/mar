@@ -4,11 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { WorkbenchRelayService } from '../../src/workbench-relay-service.js';
 
 function fixture(
-  authorizeHostedConversation?: (
-    userId: number,
-    nodeId: string,
-    templateId: string
-  ) => Promise<boolean>
+  authorizeConversation?: (userId: number, nodeId: string, templateId: string) => Promise<boolean>
 ) {
   const database = {
     userOwnsNode: vi.fn(async () => true),
@@ -16,7 +12,7 @@ function fixture(
   };
   const relay = new WorkbenchRelayService({
     authorizeNodeRequest: database.userCanRequestNode,
-    ...(authorizeHostedConversation === undefined ? {} : { authorizeHostedConversation })
+    ...(authorizeConversation === undefined ? {} : { authorizeConversation })
   });
   const attach = (sessionHash = 'session-one', resume = {}) => {
     const socket = new Socket();
@@ -364,7 +360,7 @@ describe('public page-level Workbench relay', () => {
       database.userCanRequestNode.mockResolvedValue(false);
       database.userOwnsNode.mockResolvedValue(false);
       const event = {
-        type: 'watch.hosted-conversation.snapshot',
+        type: 'watch.conversation.snapshot',
         nodeId: 'node-1',
         templateId: 'template-1',
         conversationId: 'conversation-1'
@@ -425,7 +421,7 @@ describe('public page-level Workbench relay', () => {
         await relay.sendConnection(id, {
           type: 'watch.event',
           event: {
-            type: 'watch.hosted-conversation.snapshot',
+            type: 'watch.conversation.snapshot',
             nodeId: 'node-1',
             templateId: 'template-1'
           }

@@ -31,7 +31,7 @@ export function registerRealtimeRoutes(input: {
     readonly credentials: Pick<MarctlUserCredentials, 'authenticateContext'>;
     readonly canUseNode: (userId: number, nodeId: string) => Promise<boolean>;
     readonly canAccessNodeContainer: (userId: number, nodeId: string) => Promise<boolean>;
-    readonly canAccessHostedConversation?: (
+    readonly canAccessConversation?: (
       user: UserNodeAuthorization,
       nodeId: string,
       conversationId: string
@@ -120,7 +120,7 @@ export function registerRealtimeRoutes(input: {
     );
     const relayAccess = input.relayAccess;
     if (relayAccess !== undefined)
-      routes.get<{ Params: { nodeId: string }; Querystring: { hostedConversationId?: string } }>(
+      routes.get<{ Params: { nodeId: string }; Querystring: { conversationId?: string } }>(
         '/api/relay/:nodeId',
         {
           websocket: true,
@@ -155,14 +155,14 @@ export function registerRealtimeRoutes(input: {
             const admit =
               header === undefined ? relayAccess.canAccessNodeContainer : relayAccess.canUseNode;
             const normalAccess = await admit(user.userId, nodeId);
-            const conversationId = request.query.hostedConversationId;
-            // Hosted access can admit the carrier; each OPEN still needs current operation access.
+            const conversationId = request.query.conversationId;
+            // Conversation access can admit the carrier; each OPEN still needs current operation access.
             if (
               !normalAccess &&
               !(
                 header === undefined &&
                 typeof conversationId === 'string' &&
-                (await relayAccess.canAccessHostedConversation?.(user, nodeId, conversationId))
+                (await relayAccess.canAccessConversation?.(user, nodeId, conversationId))
               )
             ) {
               socket.close(1008, 'NODE_RELAY_AUTH_INVALID');

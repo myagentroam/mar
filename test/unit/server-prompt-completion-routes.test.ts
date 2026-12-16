@@ -180,7 +180,7 @@ describe('Server prompt completion routes', () => {
     expect(missingCsrf.statusCode).toBe(403);
     expect(invalidCsrf.statusCode).toBe(403);
     expect(f.nodeControl.requestNode).not.toHaveBeenCalled();
-    expect(f.nodeControl.requestHostedConversationNode).not.toHaveBeenCalled();
+    expect(f.nodeControl.requestConversationNode).not.toHaveBeenCalled();
   });
 
   it('rejects client-injected runtime and history fields before authorization or relay', async () => {
@@ -228,7 +228,7 @@ describe('Server prompt completion routes', () => {
     expect(f.resources.assertCanUseWorkspace).not.toHaveBeenCalled();
     expect(f.runtimeModels.preparePromptCompletion).not.toHaveBeenCalled();
     expect(f.nodeControl.requestNode).not.toHaveBeenCalled();
-    expect(f.nodeControl.requestHostedConversationNode).not.toHaveBeenCalled();
+    expect(f.nodeControl.requestConversationNode).not.toHaveBeenCalled();
   });
 
   it('uses the capability rather than a historical per-feature version gate', async () => {
@@ -276,7 +276,7 @@ describe('Server prompt completion routes', () => {
       payload: workspaceBody
     });
     const hostedBody = generateInput({
-      target: { kind: 'HOSTED_CONVERSATION', conversationId: 'conversation-1' },
+      target: { kind: 'CONVERSATION', conversationId: 'conversation-1' },
       request: { pageEpoch: 'hosted-page', requestId: 'hosted-request' }
     });
     const hostedResponse = await f.app.inject({
@@ -306,7 +306,7 @@ describe('Server prompt completion routes', () => {
 
     expect(hostedResponse.statusCode).toBe(400);
     expect(hostedResponse.json()).toMatchObject({ error: { code: 'MESSAGE_INVALID' } });
-    expect(f.nodeControl.requestHostedConversationNode).not.toHaveBeenCalled();
+    expect(f.nodeControl.requestConversationNode).not.toHaveBeenCalled();
     expect(f.nodeControl.requestNode).toHaveBeenCalledTimes(1);
     expect(f.resources.assertCanUseWorkspace).toHaveBeenCalledTimes(3);
     expect(f.resources.assertCanUseWorkspace).toHaveBeenNthCalledWith(
@@ -375,7 +375,7 @@ describe('Server prompt completion routes', () => {
     );
     expect(f.nodeControl.listNodes).not.toHaveBeenCalled();
     expect(f.resources.assertCanUseWorkspace).not.toHaveBeenCalled();
-    expect(f.nodeControl.requestHostedConversationNode).not.toHaveBeenCalled();
+    expect(f.nodeControl.requestConversationNode).not.toHaveBeenCalled();
   });
 });
 
@@ -440,12 +440,12 @@ function fixture() {
     async (_nodeId: string, operation: string, data: unknown): Promise<unknown> =>
       relayResult(operation, data)
   );
-  const requestHostedConversationNode = vi.fn();
+  const requestConversationNode = vi.fn();
   const nodeControl = {
     listNodes: vi.fn(async () => nodes),
     ownsWorkbenchConnection: vi.fn(() => true),
     requestNode,
-    requestHostedConversationNode
+    requestConversationNode
   };
   const resources = { assertCanUseWorkspace: vi.fn(async () => undefined) };
   const runtimeModels = {
@@ -519,8 +519,7 @@ function promptRequest(overrides: { requestId?: string; pageEpoch?: string } = {
 function generateInput(
   overrides: {
     target?:
-      | { kind: 'WORKSPACE'; workspaceId: string }
-      | { kind: 'HOSTED_CONVERSATION'; conversationId: string };
+      { kind: 'WORKSPACE'; workspaceId: string } | { kind: 'CONVERSATION'; conversationId: string };
     request?: { requestId?: string; pageEpoch?: string };
   } = {}
 ) {

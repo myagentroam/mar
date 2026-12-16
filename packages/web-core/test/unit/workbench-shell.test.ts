@@ -43,8 +43,8 @@ async function renderOfflineSurface() {
     layout: { mobileViewport: false, sidebarCollapsed: true },
     browser: { destination: undefined },
     registration: { workspaceRegistrationNodeId: undefined },
-    hosted: {
-      hostedConversationWorkspace: {
+    conversation: {
+      conversationWorkspace: {
         snapshot: ref({ conversation: undefined }),
         conversations: ref([] as { nodeId: string; id: string }[]),
         selectedNodeId: ref(undefined as string | undefined),
@@ -130,16 +130,16 @@ describe('Shared workbench shell', () => {
     expect(commonMessages[locale].navigation.conversationTemplates).toBe(
       locale === 'en-US' ? 'Chat Templates' : '对话模板'
     );
-    expect(commonMessages[locale].hostedConversations.historyTitle).toBe(
+    expect(commonMessages[locale].conversations.historyTitle).toBe(
       locale === 'en-US' ? 'Chat history' : '对话历史'
     );
-    expect(commonMessages[locale].hostedConversations.create).toBe(
+    expect(commonMessages[locale].conversations.create).toBe(
       locale === 'en-US' ? 'New chat' : '新建对话'
     );
-    expect(commonMessages[locale].hostedConversations.start).toBe(
+    expect(commonMessages[locale].conversations.start).toBe(
       locale === 'en-US' ? 'Start chat' : '开始对话'
     );
-    expect(commonMessages[locale].hostedConversations.temporaryTitle).toBe(
+    expect(commonMessages[locale].conversations.temporaryTitle).toBe(
       locale === 'en-US' ? 'New conversation' : '新建对话'
     );
     expect(commonMessages[locale].navigation).not.toHaveProperty('docs');

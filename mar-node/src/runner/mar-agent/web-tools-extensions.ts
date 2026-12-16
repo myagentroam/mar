@@ -51,7 +51,7 @@ export function createWebToolsExtensions(input: {
   /** The execution has a configured search backend, not a successful health check. */
   searchBackendAvailable?: boolean;
   hostedWebSearch?: boolean;
-  hostedSearchModelIds?: readonly string[];
+  conversationSearchModelIds?: readonly string[];
   webSearch?: (
     input: { query: string; maxResults: number; maxTokens?: number },
     signal: AbortSignal
@@ -61,7 +61,7 @@ export function createWebToolsExtensions(input: {
   const tools = input.enabled
     ? [
         ...(input.searchBackendAvailable !== false &&
-        (input.hostedSearchModelIds !== undefined || !input.hostedWebSearch) &&
+        (input.conversationSearchModelIds !== undefined || !input.hostedWebSearch) &&
         input.webSearch
           ? [webSearchToolDefinition]
           : []),
@@ -74,9 +74,9 @@ export function createWebToolsExtensions(input: {
   ) =>
     tools.some((tool) => tool.name === name) &&
     (name !== 'web_search' ||
-      !(context.modelId === undefined || input.hostedSearchModelIds === undefined
+      !(context.modelId === undefined || input.conversationSearchModelIds === undefined
         ? input.hostedWebSearch
-        : input.hostedSearchModelIds.includes(context.modelId)));
+        : input.conversationSearchModelIds.includes(context.modelId)));
   return {
     tools,
     isToolAvailable,

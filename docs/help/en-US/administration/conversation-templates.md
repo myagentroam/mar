@@ -9,7 +9,7 @@ Create a template to give users a read-only set of files and instructions in **C
 
 ## Edition scope
 
-In the Community state, the fixed Admin can create, test, and publish templates on an owned personal Linux Node and use hosted conversations without an enterprise License or organization grants. The Enterprise state requires organization-owned Nodes for shared templates; the organization ownership and grant steps below apply only to the Enterprise state. In either license state, enable hosting in [Node details](nodes-workspaces.md) and confirm that it is available first.
+In the Community state, the fixed Admin can create, test, and publish templates on an owned personal Linux Node and use conversations without an enterprise License or organization grants. The Enterprise state requires organization-owned Nodes for shared templates; the organization ownership and grant steps below apply only to the Enterprise state. In either license state, enable hosting in [Node details](nodes-workspaces.md) and confirm that it is available first.
 
 ## Prerequisites
 

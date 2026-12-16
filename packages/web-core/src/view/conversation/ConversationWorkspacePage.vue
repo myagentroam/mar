@@ -1,0 +1,2736 @@
+<script setup lang="ts">
+import { type NotificationUnreadKind } from '../../util/notification-unread.js';
+import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
+import '../session/session-directory.css';
+import './conversation-history.css';
+import '../session/session-markers.css';
+import { vMarLoading } from '@myagentroam/mar-ui/loading';
+import { MarAlert } from '@myagentroam/mar-ui/alert';
+import { MarInput } from '@myagentroam/mar-ui/input';
+import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import { MarButton } from '@myagentroam/mar-ui/button';
+// Owns conversation workspace presentation, local upload batches and preview lifetimes.
+// Domain state, requests and Watch ownership stay with the workspace services.
+import { createUuid } from '../../util/uuid.js';
+import {
+  ACCOUNT_STORAGE_KEY,
+  unboundAccountStorage
+} from '../../service/account-storage-service.js';
+import {
+  conversationDirectoryScopeKey,
+  type ConversationDirectoryRange,
+  type ConversationDirectoryScope
+} from '../../service/conversation-directory-service.js';
+import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
+import { showMessage } from '../../service/message-feedback-service.js';
+
+import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import WorkbenchSidebarPanel from '../workbench/WorkbenchSidebarPanel.vue';
+import { marIcon } from '@myagentroam/mar-ui/icons';
+import type {
+  Conversation,
+  ConversationFileProjection,
+  ConversationProject,
+  ConversationSnapshot,
+  ConversationSummary
+} from '@myagentroam/protocol';
+import { MarMessageBox } from '../../service/message-box-service.js';
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch
+} from 'vue';
+import { createConversationImageService } from '../../service/conversation-image-service.js';
+import { createConversationScrollService } from '../../service/conversation-scroll-service.js';
+import { buildConversationFileTree } from '../../service/conversation-file-tree-service.js';
+import { createConversationFilePreviewService } from '../../service/conversation-file-preview-service.js';
+import { projectedFilePath } from '../../service/conversation-file-preview-service.js';
+import { createStandaloneFileWindowService } from '../../service/standalone-file-window-service.js';
+import { useConversationWaterfall } from '../../service/conversation-waterfall.js';
+import { translate } from '../../service/locale-preference-service.js';
+import {
+  conversationFileForPath,
+  type createConversationWorkspaceService
+} from '../../service/conversation-workspace-service.js';
+import { errorCode } from '../../util/api-error.js';
+import type { ConversationItem, ConversationTurn } from '../../model/workbench.js';
+import { conversationItemText } from '../../util/conversation-presentation.js';
+import { absoluteSessionTime } from '../../util/time-presentation.js';
+import '../session/session-list-title.css';
+import { errorMessage, filePreviewErrorSummary } from '../../util/error-presentation.js';
+import { isMarkdownFile } from '../../util/file-preview.js';
+import { conversationTitle } from '../../util/conversation-title.js';
+import ConversationScroll from './ConversationScroll.vue';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
+import ConversationTimeline from './ConversationTimeline.vue';
+import ToolChangeReviewWindow from '../workspace/ToolChangeReviewWindow.vue';
+import { createToolChangeReviewService } from '../../service/tool-change-review-service.js';
+import type { FileChangeEntry } from '../../util/conversation-presentation.js';
+import ConversationMessageComposer from '../../view/conversation/ConversationMessageComposer.vue';
+import ConversationEntryPage from '../../view/conversation/ConversationEntryPage.vue';
+import ConversationFileTree from './ConversationFileTree.vue';
+import { createConversationEntryService } from '../../service/conversation-entry-service.js';
+import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
+import WorkspaceTextFilePage from '../workspace/WorkspaceTextFilePage.vue';
+import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
+import FilePreviewSurface from '../workspace/FilePreviewSurface.vue';
+
+const props = defineProps<{
+  readonly connected?: boolean;
+  readonly workspace: ReturnType<typeof createConversationWorkspaceService>;
+  readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
+  readonly mobileViewport: boolean;
+  readonly mobileHistoryOpen: boolean;
+  readonly sidebarCollapsed: boolean;
+  readonly selectConversation: (
+    conversation: Pick<ConversationSummary, 'nodeId' | 'id'>,
+    initialSnapshot?: ConversationSnapshot
+  ) => Promise<void>;
+  readonly restoringRoute: boolean;
+  readonly clearConversation: () => void;
+  readonly conversationUnreadKind: (
+    nodeId: string,
+    conversationId: string
+  ) => NotificationUnreadKind | undefined;
+}>();
+const standaloneFileWindow = createStandaloneFileWindowService();
+const toolReview = createToolChangeReviewService(props.request);
+const toolChangeEnabled = computed(() => interactionReady.value);
+function openFileChange(entry: FileChangeEntry): void {
+  const nodeId = props.workspace.selectedNodeId.value;
+  const sessionId = props.workspace.selectedConversationId.value;
+  if (!nodeId || !sessionId || !toolChangeEnabled.value) return;
+  toolReview.open(entry, { nodeId, sessionId, workspaceId: '', scope: 'CONVERSATION' });
+}
+async function openChangeSourceFile(path: string): Promise<void> {
+  const file = conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
+  if (!file) {
+    showMessage(translate('presentation.currentFileUnavailable'), 'error');
+    return;
+  }
+  await filePreview.openFile(file);
+  if (filePreview.visible.value) toolReview.clear();
+}
+const emit = defineEmits<{
+  closeMobileHistory: [];
+}>();
+interface ConversationHistorySection {
+  readonly key: string;
+  readonly scope: ConversationDirectoryScope;
+  readonly project?: ConversationProject;
+  readonly items: readonly Conversation[];
+  readonly expanded: boolean;
+  readonly range?: ConversationDirectoryRange;
+}
+
+const filter = ref('');
+const loadingDirectory = ref(false);
+const historyList = ref<HTMLElement>();
+const ungroupedScope: ConversationDirectoryScope = { kind: 'ungrouped' };
+const expandedProjectsStorageKey = 'mar.conversations.expanded-project-ids.v1';
+const projectDirectoryExpandedStorageKey = 'mar.conversations.project-directory-expanded.v1';
+const ungroupedExpandedStorageKey = 'mar.conversations.ungrouped-expanded.v1';
+const projectPreferenceStorage = inject(
+  ACCOUNT_STORAGE_KEY,
+  shallowRef(unboundAccountStorage)
+).value;
+function readExpandedPreference(key: string, fallback: boolean): boolean {
+  try {
+    const value = projectPreferenceStorage.getItem(key);
+    return value === null ? fallback : value === 'true';
+  } catch {
+    return fallback;
+  }
+}
+function readExpandedProjects(): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(
+      projectPreferenceStorage.getItem(expandedProjectsStorageKey) ?? '[]'
+    );
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((value): value is string => typeof value === 'string'))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+const expandedProjectIds = ref(readExpandedProjects());
+const projectDirectoryExpanded = ref(
+  readExpandedPreference(projectDirectoryExpandedStorageKey, true)
+);
+const ungroupedExpanded = ref(readExpandedPreference(ungroupedExpandedStorageKey, true));
+const dropTargetProjectId = ref<string | null>();
+watch(expandedProjectIds, (ids) => {
+  try {
+    projectPreferenceStorage.setItem(expandedProjectsStorageKey, JSON.stringify([...ids]));
+  } catch {
+    // Expanded groups are an account-local convenience only.
+  }
+});
+watch(
+  () => [...expandedProjectIds.value].filter((id) => props.workspace.isProjectDeleted(id)),
+  (deleted) => {
+    if (!deleted.length) return;
+    const next = new Set(expandedProjectIds.value);
+    for (const id of deleted) next.delete(id);
+    expandedProjectIds.value = next;
+  },
+  { immediate: true }
+);
+watch(projectDirectoryExpanded, (expanded) => {
+  try {
+    projectPreferenceStorage.setItem(projectDirectoryExpandedStorageKey, String(expanded));
+  } catch {
+    // Expanded groups are an account-local convenience only.
+  }
+});
+watch(ungroupedExpanded, (expanded) => {
+  try {
+    projectPreferenceStorage.setItem(ungroupedExpandedStorageKey, String(expanded));
+  } catch {
+    // Expanded groups are an account-local convenience only.
+  }
+});
+function projectScope(projectId: string): ConversationDirectoryScope {
+  return { kind: 'project', projectId };
+}
+function projectExpanded(projectId: string): boolean {
+  return expandedProjectIds.value.has(projectId);
+}
+function setProjectExpanded(projectId: string, expanded: boolean): void {
+  const next = new Set(expandedProjectIds.value);
+  if (expanded) next.add(projectId);
+  else next.delete(projectId);
+  expandedProjectIds.value = next;
+}
+function startConversationDrag(event: DragEvent, conversation: Conversation): void {
+  if (!event.dataTransfer) return;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData(
+    'application/x-myagentroam-conversation',
+    JSON.stringify({ nodeId: conversation.nodeId, conversationId: conversation.id })
+  );
+}
+function clearProjectDropTarget(event: DragEvent): void {
+  const current = event.currentTarget;
+  if (
+    current instanceof HTMLElement &&
+    event.relatedTarget instanceof Node &&
+    current.contains(event.relatedTarget)
+  )
+    return;
+  dropTargetProjectId.value = undefined;
+}
+function dropConversationOnProject(event: DragEvent, projectId: string | null): void {
+  event.preventDefault();
+  const payload = event.dataTransfer?.getData('application/x-myagentroam-conversation');
+  dropTargetProjectId.value = undefined;
+  if (!payload) return;
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      !('nodeId' in parsed) ||
+      typeof parsed.nodeId !== 'string' ||
+      !('conversationId' in parsed) ||
+      typeof parsed.conversationId !== 'string'
+    )
+      return;
+    const conversation = props.workspace.findConversation(parsed.nodeId, parsed.conversationId);
+    if (conversation !== undefined) void moveConversationToProject(conversation, projectId);
+  } catch {
+    // Ignore malformed browser drag data.
+  }
+}
+const { setWaterfallMarker, retryWaterfallMarker, advanceVisibleWaterfall } =
+  useConversationWaterfall(
+    historyList,
+    props.workspace,
+    () =>
+      !loadingDirectory.value &&
+      filter.value.trim() === '' &&
+      (props.mobileViewport ? props.mobileHistoryOpen : !props.sidebarCollapsed)
+  );
+function toggleProject(projectId: string): void {
+  const expanded = !projectExpanded(projectId);
+  setProjectExpanded(projectId, expanded);
+  void nextTick(advanceVisibleWaterfall);
+}
+function toggleProjectDirectory(): void {
+  projectDirectoryExpanded.value = !projectDirectoryExpanded.value;
+  void nextTick(advanceVisibleWaterfall);
+}
+function toggleUngrouped(): void {
+  ungroupedExpanded.value = !ungroupedExpanded.value;
+  void nextTick(advanceVisibleWaterfall);
+}
+const openingConversationKey = ref<string>();
+const openingFailure = shallowRef<{ readonly key: string; readonly error: unknown }>();
+let openingConversationSequence = 0;
+const waitingForSnapshot = computed(
+  () =>
+    props.connected !== false &&
+    (props.workspace.watchLoading.value ||
+      (props.workspace.watchFailureCode.value === undefined &&
+        (openingConversationKey.value !== undefined || props.restoringRoute)))
+);
+const conversationLoadFailed = computed(
+  () =>
+    props.workspace.watchFailureCode.value !== undefined ||
+    (!props.workspace.watchReady.value &&
+      openingFailure.value?.key === selectedConversationKey.value)
+);
+const conversationLoadError = computed(() => {
+  const failure =
+    props.workspace.watchFailure.value ??
+    (openingFailure.value?.key === selectedConversationKey.value
+      ? openingFailure.value.error
+      : undefined);
+  if (failure !== undefined) return conversationErrorMessage(failure);
+  const code = props.workspace.watchFailureCode.value;
+  return code === undefined ? undefined : conversationErrorMessage(new Error(code));
+});
+const mutatingConversationKey = ref<string>();
+const actionConversationKey = ref<string>();
+const actionMenuVisible = ref(false);
+const hoveredConversationKey = ref<string>();
+const focusedConversationKey = ref<string>();
+const draftingNewConversation = ref(false);
+const entry = createConversationEntryService(props.request, {
+  storage: projectPreferenceStorage,
+  submission: {
+    workspace: props.workspace,
+    onProjectFallback: () => showMessage(translate('conversations.projectFallback'), 'warning'),
+    select: (snapshot) => props.selectConversation(snapshot.conversation, snapshot)
+  }
+});
+const mobileFilesOpen = defineModel<boolean>('mobileFilesOpen', { default: false });
+const filesDragging = ref(false);
+const uploadingDroppedFiles = ref(false);
+const relatedFilesInput = ref<HTMLInputElement>();
+const relatedFilesUploadController = new AbortController();
+const deletingFileId = ref<string>();
+const rollbackPending = ref(false);
+const composer = ref<{
+  restoreMessage(text: string): void;
+  readonly quoteTarget: import('../../model/composer-quote.js').ComposerQuoteTarget;
+}>();
+const expandedFileDirectories = ref<ReadonlySet<string>>(new Set());
+let directorySequence = 0;
+let conversationResizeObserver: ResizeObserver | undefined;
+
+const ungroupedRange = computed(() =>
+  props.workspace.ranges.value.get(conversationDirectoryScopeKey(ungroupedScope))
+);
+const showUngrouped = computed(
+  () =>
+    !projectDirectoryExpanded.value ||
+    (props.workspace.projectsLoaded.value && props.workspace.projectsCursor.value === null)
+);
+const historySections = computed<readonly ConversationHistorySection[]>(() => {
+  const query = filter.value.trim().toLocaleLowerCase();
+  if (query !== '') {
+    const order = new Map(
+      props.workspace.projects.value.map((project, index) => [project.id, index])
+    );
+    const rank = (scope: ConversationDirectoryScope) =>
+      scope.kind === 'ungrouped' ? order.size + 1 : (order.get(scope.projectId) ?? order.size);
+    const loadedRanges = [...props.workspace.ranges.value.values()].filter(
+      (range) => range.loaded && !range.stale
+    );
+    loadedRanges.sort((left, right) => rank(left.scope) - rank(right.scope));
+    return loadedRanges.flatMap((range): ConversationHistorySection[] => {
+      const { scope } = range;
+      const project =
+        scope.kind === 'project' ? props.workspace.findProject(scope.projectId) : undefined;
+      const items = props.workspace
+        .directoryItems(scope)
+        .filter((conversation) =>
+          conversationTitle(conversation).toLocaleLowerCase().includes(query)
+        );
+      return items.length === 0
+        ? []
+        : [
+            {
+              key: conversationDirectoryScopeKey(scope),
+              scope,
+              ...(project === undefined ? {} : { project }),
+              items,
+              expanded: true,
+              range
+            }
+          ];
+    });
+  }
+  const sections: ConversationHistorySection[] = [];
+  if (projectDirectoryExpanded.value)
+    for (const project of props.workspace.projects.value) {
+      const expanded = projectExpanded(project.id);
+      const scope = projectScope(project.id);
+      const range = expanded
+        ? props.workspace.getRange(scope)
+        : props.workspace.ranges.value.get(conversationDirectoryScopeKey(scope));
+      sections.push({
+        key: conversationDirectoryScopeKey(scope),
+        scope,
+        project,
+        items: expanded && range ? props.workspace.directoryItems(scope) : [],
+        expanded,
+        ...(range === undefined ? {} : { range })
+      });
+    }
+  if (showUngrouped.value) {
+    const expanded = ungroupedExpanded.value;
+    const range = expanded
+      ? (ungroupedRange.value ?? props.workspace.getRange(ungroupedScope))
+      : ungroupedRange.value;
+    sections.push({
+      key: conversationDirectoryScopeKey(ungroupedScope),
+      scope: ungroupedScope,
+      items: expanded && range ? props.workspace.directoryItems(ungroupedScope) : [],
+      expanded,
+      ...(range === undefined ? {} : { range })
+    });
+  }
+  return sections;
+});
+const projectPageNeedsMarker = computed(
+  () =>
+    filter.value.trim() === '' &&
+    projectDirectoryExpanded.value &&
+    (!props.workspace.projectsLoaded.value ||
+      props.workspace.projectsStale.value ||
+      props.workspace.projectsCursor.value !== null ||
+      props.workspace.projectsError.value !== undefined)
+);
+const historyHasUngroupedSection = computed(() =>
+  historySections.value.some((section) => section.scope.kind === 'ungrouped')
+);
+const directoryFirstRead = computed(
+  () =>
+    loadingDirectory.value && !props.workspace.projectsLoaded.value && !ungroupedRange.value?.loaded
+);
+const selectedSummary = computed(
+  () =>
+    props.workspace.snapshot.value?.conversation ??
+    (props.workspace.selectedNodeId.value === undefined ||
+    props.workspace.selectedConversationId.value === undefined
+      ? undefined
+      : props.workspace.findConversation(
+          props.workspace.selectedNodeId.value,
+          props.workspace.selectedConversationId.value
+        ))
+);
+const draftProject = computed(() => {
+  const projectId = entry.projectId.value;
+  return projectId === null ? undefined : props.workspace.findProject(projectId);
+});
+const draftProjectName = computed(() => draftProject.value?.name ?? entry.projectId.value ?? '');
+const draftProjectUnavailable = computed(() => {
+  const projectId = entry.projectId.value;
+  return (
+    entry.projectTargetUnavailable.value ||
+    (projectId !== null && props.workspace.isProjectDeleted(projectId))
+  );
+});
+const interactionReady = computed(() => {
+  const conversation = props.workspace.snapshot.value?.conversation;
+  return (
+    props.workspace.watchFailureCode.value === undefined &&
+    conversation !== undefined &&
+    conversation.status === 'ACTIVE'
+  );
+});
+const rollbackEnabled = computed(
+  () =>
+    interactionReady.value &&
+    props.workspace.snapshot.value?.conversation.activity.status === 'IDLE' &&
+    props.workspace.snapshot.value !== undefined
+);
+const filesWritable = computed(
+  () => interactionReady.value && !props.workspace.templateChanging.value
+);
+const filesDropActive = computed(
+  () => filesDragging.value && filesWritable.value && !uploadingDroppedFiles.value
+);
+const readonlyVisible = computed(() => {
+  if (props.workspace.selectedConversationId.value === undefined || draftingNewConversation.value)
+    return false;
+  if (props.workspace.watchFailureCode.value !== undefined) return true;
+  return props.workspace.snapshot.value !== undefined && !interactionReady.value;
+});
+const readonlyReason = computed(() => {
+  if (props.workspace.watchFailureCode.value !== undefined) {
+    if (!props.workspace.snapshot.value)
+      return translate('conversations.initialLoadFailed', {
+        reason:
+          props.workspace.watchFailureCode.value === 'NODE_OFFLINE'
+            ? translate('conversations.nodeOffline')
+            : (conversationLoadError.value ?? translate('conversations.watchFailed'))
+      });
+    return translate('conversations.watchUnavailableReadonly');
+  }
+  return translate('conversations.readonly');
+});
+const filesByCategory = computed(() => {
+  const groups = new Map<ConversationFileProjection['category'], ConversationFileProjection[]>([
+    ['UPLOAD', []],
+    ['OUTPUT', []]
+  ]);
+  for (const file of props.workspace.snapshot.value?.files ?? [])
+    groups.get(file.category)!.push(file);
+  return [...groups.entries()].map(([category, files]) => ({
+    category,
+    nodes: buildConversationFileTree(files)
+  }));
+});
+const timelineTurns = computed(() => props.workspace.turns.value);
+const selectedConversationKey = computed(
+  () =>
+    `${props.workspace.selectedNodeId.value ?? ''}:${props.workspace.selectedConversationId.value ?? ''}`
+);
+const conversationScrollService = createConversationScrollService();
+const conversationImages = createConversationImageService(props.workspace.selectedNodeId, {
+  sourceUrl: ({ nodeId, runId, imageSelector }) => {
+    const conversationId = props.workspace.selectedConversationId.value;
+    if (conversationId === undefined) return undefined;
+    return `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}`;
+  }
+});
+const filePage = ref<{ focus(): void }>();
+const fileSurface = ref<InstanceType<typeof FilePreviewSurface>>();
+let closingFileSurface = false;
+const filePreview = createConversationFilePreviewService({
+  source: props.workspace,
+  onDownloadError: (failure) => showMessage(conversationErrorMessage(failure), 'error', failure)
+});
+watch(
+  filePreview.file,
+  (file) => {
+    if (file && closingFileSurface) fileSurface.value?.cancelClose();
+  },
+  { flush: 'sync' }
+);
+const filePreviewError = computed(() =>
+  filePreview.error.value === undefined
+    ? undefined
+    : filePreviewErrorSummary(filePreview.error.value, filePreview.file.value?.relativePath ?? '')
+);
+
+function closeMobileHistory(): void {
+  emit('closeMobileHistory');
+}
+
+function closeMobilePanels(): void {
+  mobileFilesOpen.value = false;
+  closeMobileHistory();
+}
+
+function openMobileFiles(): void {
+  closeMobileHistory();
+  mobileFilesOpen.value = true;
+}
+
+function fileDirectoryKey(category: ConversationFileProjection['category'], path: string): string {
+  return `${category}:${path}`;
+}
+
+function fileDirectoryExpanded(
+  category: ConversationFileProjection['category'],
+  path: string
+): boolean {
+  return expandedFileDirectories.value.has(fileDirectoryKey(category, path));
+}
+
+function toggleFileDirectory(category: ConversationFileProjection['category'], path: string): void {
+  const key = fileDirectoryKey(category, path);
+  const next = new Set(expandedFileDirectories.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  expandedFileDirectories.value = next;
+}
+
+function fileDirectoryActionLabel(
+  category: ConversationFileProjection['category'],
+  path: string
+): string {
+  return translate(
+    fileDirectoryExpanded(category, path)
+      ? 'conversations.collapseFileDirectory'
+      : 'conversations.expandFileDirectory',
+    { category: categoryLabel(category), path }
+  );
+}
+
+function handleConversationScroll(): void {
+  conversationScrollService.handleScroll(() => {
+    if (props.workspace.olderHistoryError.value === undefined) void loadOlderConversationHistory();
+  });
+}
+
+function setConversationScrollElement(element: HTMLElement | undefined): void {
+  conversationResizeObserver?.disconnect();
+  conversationScrollService.setElement(element);
+  if (element === undefined) return;
+  conversationResizeObserver = new ResizeObserver(() => conversationScrollService.handleResize());
+  conversationResizeObserver.observe(element);
+  if (conversationScrollService.following.value)
+    void conversationScrollService.scrollToLatestAfterLayout();
+}
+
+async function loadOlderConversationHistory(): Promise<void> {
+  const restoreAnchor = conversationScrollService.capturePrependAnchor();
+  const target = selectedConversationKey.value;
+  await props.workspace.loadOlderHistory();
+  await nextTick();
+  if (
+    target === selectedConversationKey.value &&
+    props.workspace.olderHistoryError.value === undefined
+  )
+    restoreAnchor();
+}
+
+async function loadDirectory(): Promise<void> {
+  const sequence = ++directorySequence;
+  loadingDirectory.value = true;
+  try {
+    await props.workspace.loadProjects();
+    if (sequence !== directorySequence) return;
+    if (ungroupedExpanded.value && showUngrouped.value)
+      await props.workspace.loadDirectoryPage(ungroupedScope);
+  } catch (error) {
+    if (sequence === directorySequence)
+      showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (sequence === directorySequence) loadingDirectory.value = false;
+  }
+  // A failed range has its own retry. It does not determine whether a chat exists.
+  if (sequence === directorySequence) await selectLatestIfNeeded();
+}
+
+// The initial URL is not a permanent selection. Once restoration ends, only a
+// live target or a draft can suppress fallback after a confirmed removal.
+async function selectLatestIfNeeded(): Promise<void> {
+  const canSelect = () =>
+    !props.restoringRoute &&
+    !draftingNewConversation.value &&
+    props.workspace.selectedConversationId.value === undefined;
+  if (!canSelect()) return;
+  if (
+    entry.prompt.value ||
+    entry.attachments.value.length ||
+    entry.target.value ||
+    entry.projectTargetLocked.value
+  ) {
+    entry.resume();
+    draftingNewConversation.value = true;
+    return;
+  }
+  const sequence = directorySequence;
+  let initial: Conversation | undefined;
+  try {
+    initial = await props.workspace.loadLatestConversation();
+  } catch (error) {
+    if (sequence === directorySequence && canSelect())
+      showMessage(conversationErrorMessage(error), 'error', error);
+    return;
+  }
+  if (sequence !== directorySequence || !canSelect()) return;
+  if (initial) await openConversation(initial, false);
+  else {
+    entry.resume();
+    entry.setProjectTarget(null);
+    draftingNewConversation.value = true;
+  }
+}
+
+function scheduleVisibleDirectoryRefresh(): void {
+  void nextTick(advanceVisibleWaterfall);
+}
+
+async function openConversation(
+  conversation: Pick<ConversationSummary, 'nodeId' | 'id'>,
+  closePanels = true
+): Promise<void> {
+  const key = conversationKey(conversation);
+  if (openingConversationKey.value === key) return;
+  const sequence = ++openingConversationSequence;
+  openingConversationKey.value = key;
+  openingFailure.value = undefined;
+  entry.suspend();
+  draftingNewConversation.value = false;
+  if (closePanels) closeMobilePanels();
+  try {
+    await props.selectConversation(conversation);
+  } catch (error) {
+    if (sequence === openingConversationSequence)
+      openingFailure.value = { key: `${conversation.nodeId}:${conversation.id}`, error };
+  } finally {
+    if (sequence === openingConversationSequence) openingConversationKey.value = undefined;
+  }
+}
+
+function retryConversation(): void {
+  const nodeId = props.workspace.selectedNodeId.value;
+  const id = props.workspace.selectedConversationId.value;
+  if (!nodeId || !id || waitingForSnapshot.value || props.connected === false) return;
+  void openConversation({ nodeId, id }, false);
+}
+
+function beginNewConversation(projectId: string | null = null): void {
+  // The general entry also resumes a paused first send, even after its project disappears.
+  const resumePending =
+    projectId === null && (entry.target.value || entry.projectTargetLocked.value);
+  try {
+    if (!resumePending) entry.setProjectTarget(projectId);
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+    return;
+  }
+  if (projectId !== null) {
+    projectDirectoryExpanded.value = true;
+    setProjectExpanded(projectId, true);
+  }
+  entry.resume();
+  draftingNewConversation.value = true;
+  props.clearConversation();
+  closeMobilePanels();
+}
+
+function firstMessageStarted(): void {
+  draftingNewConversation.value = false;
+  closeMobilePanels();
+  scheduleVisibleDirectoryRefresh();
+}
+
+async function setDraftProjectTarget(projectId: string | null): Promise<void> {
+  try {
+    entry.setProjectTarget(projectId);
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+    return;
+  }
+  if (projectId !== null) {
+    projectDirectoryExpanded.value = true;
+    setProjectExpanded(projectId, true);
+  }
+}
+
+async function promptProjectName(
+  prompt: string,
+  title: string,
+  initialValue = ''
+): Promise<string | undefined> {
+  try {
+    const value = (
+      await MarMessageBox.prompt(prompt, title, {
+        inputValue: initialValue,
+        inputPlaceholder: translate('conversations.projectName'),
+        inputAriaLabel: translate('conversations.projectName'),
+        inputValidator: (candidate) => {
+          const length = candidate.trim().length;
+          if (length === 0) return translate('conversations.projectNameRequired');
+          return length <= 128 || translate('conversations.projectNameTooLong');
+        },
+        confirmButtonText: translate(
+          initialValue.length === 0 ? 'conversations.createProject' : 'common.save'
+        ),
+        cancelButtonText: translate('conversations.cancel')
+      })
+    ).value.trim();
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+async function createProjectFromHistory(
+  conversation?: Conversation
+): Promise<ConversationProject | undefined> {
+  if (mutatingConversationKey.value !== undefined) return undefined;
+  const name = await promptProjectName(
+    translate('conversations.projectNamePrompt'),
+    translate('conversations.newProject')
+  );
+  if (name === undefined) return undefined;
+  try {
+    const project = await props.workspace.createProject(name);
+    projectDirectoryExpanded.value = true;
+    if (conversation !== undefined) await moveConversationToProject(conversation, project.id);
+    scheduleVisibleDirectoryRefresh();
+    return project;
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+    return undefined;
+  }
+}
+
+async function createProjectForDraft(): Promise<void> {
+  const project = await createProjectFromHistory();
+  if (project !== undefined) await setDraftProjectTarget(project.id);
+}
+
+async function moveConversationToProject(
+  conversation: Conversation,
+  projectId: string | null
+): Promise<void> {
+  if (mutatingConversationKey.value !== undefined || conversation.projectId === projectId) return;
+  const key = conversationKey(conversation);
+  mutatingConversationKey.value = key;
+  try {
+    await props.workspace.updateMetadata({ projectId }, conversation.nodeId, conversation.id);
+    if (projectId === null) ungroupedExpanded.value = true;
+    else if (!props.workspace.isProjectDeleted(projectId)) {
+      projectDirectoryExpanded.value = true;
+      setProjectExpanded(projectId, true);
+    }
+    scheduleVisibleDirectoryRefresh();
+    showMessage(translate('conversations.movedToProject'), 'success');
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (mutatingConversationKey.value === key) mutatingConversationKey.value = undefined;
+  }
+}
+
+async function renameProject(project: ConversationProject): Promise<void> {
+  const name = await promptProjectName(
+    translate('conversations.projectNamePrompt'),
+    translate('conversations.renameProject'),
+    project.name
+  );
+  if (name === undefined || name === project.name) return;
+  try {
+    await props.workspace.updateProject(project.id, { name });
+    scheduleVisibleDirectoryRefresh();
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  }
+}
+
+async function setProjectPinned(project: ConversationProject, pinned: boolean): Promise<void> {
+  try {
+    await props.workspace.updateProject(project.id, { pinned });
+    scheduleVisibleDirectoryRefresh();
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  }
+}
+
+async function deleteProject(project: ConversationProject): Promise<void> {
+  try {
+    await MarMessageBox.confirm(
+      translate('conversations.deleteProjectConfirmation', { name: project.name }),
+      translate('conversations.deleteProjectTitle'),
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        confirmButtonText: translate('conversations.deleteProject'),
+        cancelButtonText: translate('conversations.cancel')
+      }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await props.workspace.deleteProject(project.id);
+    setProjectExpanded(project.id, false);
+    scheduleVisibleDirectoryRefresh();
+    showMessage(translate('conversations.projectDeleted'), 'success');
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  }
+}
+
+async function editConversationTitle(conversation: Conversation): Promise<void> {
+  if (mutatingConversationKey.value !== undefined) return;
+  let title: string;
+  try {
+    title = (
+      await MarMessageBox.prompt(
+        translate('conversations.titlePrompt'),
+        translate('conversations.editTitle'),
+        {
+          inputValue: conversationTitle(conversation),
+          inputPlaceholder: translate('conversations.titlePlaceholder'),
+          inputValidator: (candidate) => {
+            const length = candidate.trim().length;
+            if (length === 0) return translate('conversations.titleRequired');
+            return length <= 160 || translate('conversations.titleTooLong');
+          },
+          confirmButtonText: translate('common.save'),
+          cancelButtonText: translate('common.cancel')
+        }
+      )
+    ).value;
+  } catch {
+    return;
+  }
+  const key = conversationKey(conversation);
+  mutatingConversationKey.value = key;
+  try {
+    await props.workspace.updateMetadata(
+      { title: title.trim() },
+      conversation.nodeId,
+      conversation.id
+    );
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (mutatingConversationKey.value === key) mutatingConversationKey.value = undefined;
+  }
+}
+
+async function setConversationPinned(conversation: Conversation, pinned: boolean): Promise<void> {
+  if (mutatingConversationKey.value !== undefined) return;
+  const key = conversationKey(conversation);
+  mutatingConversationKey.value = key;
+  try {
+    await props.workspace.updateMetadata({ pinned }, conversation.nodeId, conversation.id);
+    scheduleVisibleDirectoryRefresh();
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (mutatingConversationKey.value === key) mutatingConversationKey.value = undefined;
+  }
+}
+
+async function deleteConversation(conversation: Conversation): Promise<void> {
+  if (mutatingConversationKey.value !== undefined) return;
+  try {
+    await MarMessageBox.confirm(
+      translate('conversations.deleteConfirmation', {
+        title: conversationTitle(conversation)
+      }),
+      translate('conversations.deleteTitle'),
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        confirmButtonText: translate('conversations.delete'),
+        cancelButtonText: translate('conversations.cancel')
+      }
+    );
+  } catch {
+    return;
+  }
+  const key = conversationKey(conversation);
+  mutatingConversationKey.value = key;
+  try {
+    await props.workspace.deleteConversation(conversation.nodeId, conversation.id);
+    scheduleVisibleDirectoryRefresh();
+    showMessage(translate('conversations.deleted'), 'success');
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (mutatingConversationKey.value === key) mutatingConversationKey.value = undefined;
+  }
+}
+
+function conversationKey(conversation: Pick<ConversationSummary, 'nodeId' | 'id'>): string {
+  return `${conversation.nodeId}\0${conversation.id}`;
+}
+
+function historyActivityLabel(status: Conversation['activity']['status']): string | undefined {
+  return status === 'IDLE'
+    ? undefined
+    : translate(`workbenchNotificationCenter.runStatus.${status}`);
+}
+
+const contextMenus = useRowContextMenu();
+
+function conversationActionsVisible(key: string): boolean {
+  return (
+    props.mobileViewport ||
+    contextMenus.isPending(key) ||
+    hoveredConversationKey.value === key ||
+    focusedConversationKey.value === key ||
+    (actionMenuVisible.value && actionConversationKey.value === key)
+  );
+}
+
+function clearConversationFocus(event: FocusEvent): void {
+  const target = event.currentTarget;
+  if (
+    target instanceof HTMLElement &&
+    event.relatedTarget instanceof Node &&
+    target.contains(event.relatedTarget)
+  )
+    return;
+  focusedConversationKey.value = undefined;
+}
+
+function openConversationFromList(conversation: Conversation): void {
+  void openConversation(conversation);
+}
+
+function setConversationActionMenuVisible(visible: boolean, key: string): void {
+  if (visible) {
+    actionConversationKey.value = key;
+    actionMenuVisible.value = true;
+  } else if (actionConversationKey.value === key) {
+    actionMenuVisible.value = false;
+    actionConversationKey.value = undefined;
+  }
+}
+
+function categoryLabel(category: ConversationFileProjection['category']): string {
+  switch (category) {
+    case 'UPLOAD':
+      return translate('conversations.fileCategoryUPLOAD');
+    case 'OUTPUT':
+      return translate('conversations.fileCategoryOUTPUT');
+  }
+}
+
+async function copyMessage(text: string, onSuccess: () => void): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText === undefined) throw new Error('CLIPBOARD_UNAVAILABLE');
+    await navigator.clipboard.writeText(text);
+    onSuccess();
+  } catch {
+    showMessage(translate('generated.conversationTimeline.copyMessageFailed'), 'error');
+  }
+}
+
+async function rollbackConversation(turn: ConversationTurn, item: ConversationItem): Promise<void> {
+  if (
+    rollbackPending.value ||
+    !rollbackEnabled.value ||
+    item.kind !== 'user_message' ||
+    item.status !== 'COMPLETED' ||
+    !['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(turn.status) ||
+    turn.rewind === undefined
+  )
+    return;
+  const text = conversationItemText(item.kind, item.payload);
+  const boundary = turn.rewind.before;
+  const conversationKeyAtConfirmation = selectedConversationKey.value;
+  try {
+    await MarMessageBox.confirm(
+      translate('conversations.rollbackConfirmation'),
+      translate('conversations.rollbackTitle'),
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        confirmButtonText: translate('conversations.rollback'),
+        cancelButtonText: translate('common.cancel')
+      }
+    );
+  } catch {
+    return;
+  }
+  const currentTurn = timelineTurns.value.find((candidate) => candidate.id === turn.id);
+  const currentItem = currentTurn?.items.find((candidate) => candidate.id === item.id);
+  if (
+    rollbackPending.value ||
+    !rollbackEnabled.value ||
+    selectedConversationKey.value !== conversationKeyAtConfirmation ||
+    currentTurn?.rewind?.before !== boundary ||
+    currentItem?.kind !== 'user_message' ||
+    currentItem.status !== 'COMPLETED'
+  )
+    return;
+  rollbackPending.value = true;
+  try {
+    await props.workspace.rollback(turn.id, boundary, item.id);
+    if (selectedConversationKey.value === conversationKeyAtConfirmation)
+      composer.value?.restoreMessage(text);
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    rollbackPending.value = false;
+  }
+}
+
+function updateFilesDropTarget(event: DragEvent): void {
+  filesDragging.value =
+    filesWritable.value && !uploadingDroppedFiles.value && dragContainsFiles(event);
+  if (event.dataTransfer !== null)
+    event.dataTransfer.dropEffect = filesDragging.value ? 'copy' : 'none';
+}
+
+function handleFilesDragLeave(event: DragEvent): void {
+  const pane = event.currentTarget as HTMLElement;
+  if (event.relatedTarget instanceof Node && pane.contains(event.relatedTarget)) return;
+  filesDragging.value = false;
+}
+
+async function handleFilesDrop(event: DragEvent): Promise<void> {
+  filesDragging.value = false;
+  if (!filesWritable.value || uploadingDroppedFiles.value) return;
+  await uploadRelatedFiles(event.dataTransfer?.files ?? []);
+}
+
+function chooseRelatedFiles(): void {
+  if (!filesWritable.value || uploadingDroppedFiles.value) return;
+  relatedFilesInput.value?.click();
+}
+
+function handleRelatedFilesSelected(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  void uploadRelatedFiles(files);
+}
+
+async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> {
+  if (!filesWritable.value || uploadingDroppedFiles.value) return;
+  const files = Array.from(selectedFiles);
+  if (files.length === 0) return;
+  uploadingDroppedFiles.value = true;
+  let uploaded = 0;
+  try {
+    for (const file of files) {
+      if (relatedFilesUploadController.signal.aborted) break;
+      try {
+        await props.workspace.uploadFile(
+          file,
+          createUuid(),
+          undefined,
+          relatedFilesUploadController.signal
+        );
+        uploaded += 1;
+      } catch (error) {
+        if (relatedFilesUploadController.signal.aborted) break;
+        showMessage(
+          translate('conversations.fileUploadFailed', {
+            name: file.name,
+            message: conversationErrorMessage(error)
+          }),
+          'error',
+          error
+        );
+      }
+    }
+  } finally {
+    uploadingDroppedFiles.value = false;
+  }
+  if (uploaded > 0 && !relatedFilesUploadController.signal.aborted)
+    showMessage(
+      translate('conversations.filesUploaded', {
+        count: uploaded
+      }),
+      'success'
+    );
+}
+
+function dragContainsFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+}
+
+async function deleteProjectedFile(file: ConversationFileProjection): Promise<void> {
+  if (!filesWritable.value || deletingFileId.value !== undefined) return;
+  try {
+    await MarMessageBox.confirm(
+      translate('conversations.fileDeleteConfirmation', { name: file.displayName }),
+      translate('conversations.fileDeleteTitle'),
+      {
+        icon: marIcon('warning'),
+        type: 'warning',
+        confirmButtonText: translate('conversations.fileDelete'),
+        cancelButtonText: translate('common.cancel')
+      }
+    );
+  } catch {
+    return;
+  }
+  deletingFileId.value = file.id;
+  try {
+    await props.workspace.deleteFile(file.id);
+    if (filePreview.file.value?.id === file.id) filePreview.close();
+    showMessage(
+      translate('conversations.fileDeleted', {
+        name: file.displayName
+      }),
+      'success'
+    );
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (deletingFileId.value === file.id) deletingFileId.value = undefined;
+  }
+}
+
+function openLinkedFile(
+  path: string,
+  line: number | undefined,
+  column: number | undefined,
+  external: boolean
+): void {
+  const file = conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
+  if (file === undefined) return;
+  if (external) {
+    const nodeId = props.workspace.selectedNodeId.value;
+    const conversationId = props.workspace.selectedConversationId.value;
+    if (nodeId === undefined || conversationId === undefined) return;
+    const parameters = new URLSearchParams({
+      standaloneFile: '1',
+      source: 'conversation',
+      nodeId,
+      workspaceId: conversationId,
+      conversationId,
+      fileId: file.id,
+      path: projectedFilePath(file),
+      mimeType: file.mimeType,
+      size: String(file.size)
+    });
+    if (line !== undefined) parameters.set('line', String(line));
+    if (column !== undefined) parameters.set('column', String(column));
+    standaloneFileWindow.open(`/console?${parameters.toString()}`);
+    return;
+  }
+  void filePreview.openFile(file, line, column);
+}
+
+function markdownResourceUrl(path: string): string {
+  const file = conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
+  return file === undefined
+    ? ''
+    : `${props.workspace.contentUrl(file)}?revision=${file.updatedAt}-${file.size}`;
+}
+
+function closePreview(): void {
+  filePreview.close();
+  conversationImages.previewOpen.value = false;
+  conversationImages.preview.value = undefined;
+}
+
+async function dismissFilePreview(): Promise<void> {
+  const surface = fileSurface.value;
+  if (!surface || closingFileSurface) return;
+  closingFileSurface = true;
+  try {
+    if ((await surface.close()) && fileSurface.value === surface) filePreview.close();
+  } finally {
+    closingFileSurface = false;
+  }
+}
+
+function conversationErrorMessage(error: unknown): string {
+  const structured =
+    typeof error === 'object' && error !== null && !Array.isArray(error)
+      ? (error as Record<string, unknown>)
+      : undefined;
+  const code =
+    errorCode(error) ?? (typeof structured?.code === 'string' ? structured.code : undefined);
+  let summary: string | undefined;
+  switch (code) {
+    case 'CONVERSATION_HOSTING_STORAGE_FULL':
+      summary = translate('conversations.storageFull');
+      break;
+    case 'CONVERSATION_FILE_RECONCILE_FAILED':
+      summary = translate('conversations.fileProjectionFailed');
+      break;
+    case 'CONVERSATION_FILE_NOT_FOUND':
+      summary = translate('conversations.fileNotFound');
+      break;
+    case 'CONVERSATION_FILE_CONFLICT':
+    case 'CONVERSATION_FILE_INVALID':
+      summary = translate('conversations.fileConflict');
+      break;
+    case 'CONVERSATION_UPGRADE_FAILED':
+      summary = translate('conversations.upgradeFailed');
+      break;
+    case 'CONVERSATION_NOT_FOUND':
+      summary = translate('conversations.notFound');
+      break;
+    case 'CONVERSATION_RUN_ACTIVE':
+      summary = translate('conversations.runActive');
+      break;
+    case 'CONVERSATION_STATE_INVALID':
+      summary = translate('conversations.stateInvalid');
+      break;
+    case 'CONVERSATION_ROLLBACK_TARGET_INVALID':
+      summary = translate('conversations.rollbackTargetInvalid');
+      break;
+    case 'CONVERSATION_RESPONSE_INVALID':
+      summary = translate('conversations.responseInvalid');
+      break;
+    case 'CONVERSATION_WATCH_INITIAL_FAILED':
+    case 'CONVERSATION_WATCH_FAILED':
+      summary = translate('conversations.watchFailed');
+      break;
+    default:
+      summary =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : typeof structured?.message === 'string' && structured.message.trim().length > 0
+            ? structured.message.trim()
+            : translate('conversations.operationFailed');
+  }
+  return errorMessage(error, summary);
+}
+
+watch(
+  () => props.restoringRoute,
+  (restoring, wasRestoring) => {
+    if (!restoring && wasRestoring) void loadDirectory();
+  }
+);
+watch(
+  () => props.workspace.selectedConversationId.value,
+  (id, previous) => {
+    if (
+      id !== undefined ||
+      previous === undefined ||
+      props.restoringRoute ||
+      draftingNewConversation.value
+    )
+      return;
+    props.clearConversation();
+    void selectLatestIfNeeded();
+  }
+);
+watch(selectedConversationKey, closePreview);
+watch(selectedConversationKey, toolReview.clear);
+watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
+watch(selectedConversationKey, () => {
+  expandedFileDirectories.value = new Set();
+  conversationScrollService.following.value = true;
+  void conversationScrollService.scrollToLatestAfterLayout();
+});
+watch(
+  () => props.workspace.snapshot.value,
+  () => {
+    if (conversationScrollService.following.value)
+      void conversationScrollService.scrollToLatestAfterLayout();
+  },
+  { flush: 'post' }
+);
+watch(
+  () => props.mobileHistoryOpen,
+  (open) => {
+    if (open) mobileFilesOpen.value = false;
+  }
+);
+watch(
+  () => props.mobileViewport,
+  (mobile) => {
+    if (!mobile) {
+      closeMobilePanels();
+      return;
+    }
+    if (conversationScrollService.following.value)
+      void conversationScrollService.scrollToLatestAfterLayout();
+  }
+);
+
+const mobileFocus = createMobileSurfaceFocusService({
+  isOpen: () => props.mobileViewport && (props.mobileHistoryOpen || mobileFilesOpen.value),
+  regions: () => [
+    document.getElementById(
+      props.mobileHistoryOpen ? 'conversation-pane-history' : 'conversation-pane-files'
+    ),
+    document.querySelector<HTMLElement>('.workbench-brand'),
+    document.querySelector<HTMLElement>('.activity-rail')
+  ],
+  close: closeMobilePanels
+});
+onBeforeUnmount(mobileFocus.dispose);
+onBeforeUnmount(entry.dispose);
+
+onMounted(loadDirectory);
+onBeforeUnmount(() => {
+  directorySequence++;
+  relatedFilesUploadController.abort();
+  conversationResizeObserver?.disconnect();
+  filePreview.dispose();
+});
+</script>
+
+<template>
+  <section :class="['conversation-workspace', { 'history-collapsed': sidebarCollapsed }]">
+    <Transition name="mobile-surface-scrim">
+      <button
+        v-if="mobileViewport && (mobileHistoryOpen || mobileFilesOpen)"
+        class="conversation-scrim"
+        type="button"
+        :aria-label="
+          mobileHistoryOpen
+            ? translate('conversations.closeHistory')
+            : translate('conversations.closeFiles')
+        "
+        @click="closeMobilePanels"
+      ></button>
+    </Transition>
+
+    <WorkbenchSidebarPanel
+      id="conversation-pane-history"
+      :collapsed="sidebarCollapsed"
+      tabindex="-1"
+      class="conversation-history mar-session-directory"
+      :class="{ 'mobile-open': mobileViewport && mobileHistoryOpen }"
+      :inert="mobileViewport ? !mobileHistoryOpen : sidebarCollapsed"
+      :aria-label="translate('conversations.historyTitle')"
+    >
+      <header class="mar-sidebar-heading session-heading history-header">
+        <div class="session-heading-meta">
+          <h2>{{ translate('conversations.historyTitle') }}</h2>
+        </div>
+      </header>
+      <div class="history-controls">
+        <div class="history-search-row mar-session-control-row">
+          <MarInput
+            v-model="filter"
+            prefix-icon="search"
+            clearable
+            class="mar-quick-filter"
+            :placeholder="translate('conversations.searchHistory')"
+            :aria-label="translate('conversations.searchHistory')"
+            :clear-icon="marIcon('clear-input')"
+          />
+          <MarButton
+            v-tooltip="translate('conversations.refreshHistory')"
+            class="history-refresh-button mar-icon-action mar-workbench-action"
+            :aria-label="translate('conversations.refreshHistory')"
+            :disabled="loadingDirectory"
+            :loading="workspace.loadingProjects.value || ungroupedRange?.loading === true"
+            :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
+            :icon="marIcon('refresh')"
+            text
+            @click="loadDirectory"
+          />
+        </div>
+      </div>
+      <div
+        ref="historyList"
+        class="history-list"
+        role="region"
+        tabindex="0"
+        :aria-label="translate('conversations.historyList')"
+        :class="{ 'is-first-read': directoryFirstRead }"
+        :aria-busy="directoryFirstRead || undefined"
+      >
+        <MarRegionStatus
+          v-if="directoryFirstRead"
+          placement="center"
+          role="status"
+          :aria-label="translate('common.loading')"
+        >
+          <MarBusyIndicator class="mar-read-loading-indicator" />
+        </MarRegionStatus>
+        <section class="conversation-project-directory">
+          <header class="conversation-project-directory-heading">
+            <button
+              v-if="!filter.trim()"
+              class="conversation-project-directory-toggle"
+              type="button"
+              :aria-expanded="projectDirectoryExpanded"
+              @click="toggleProjectDirectory"
+            >
+              <MarIcon :name="projectDirectoryExpanded ? 'chevron-down' : 'chevron-right'" />
+              <strong>{{ translate('conversations.projectsTitle') }}</strong>
+            </button>
+            <h3 v-else>{{ translate('conversations.projectsTitle') }}</h3>
+            <button
+              type="button"
+              class="mar-icon-action conversation-section-add"
+              v-tooltip="translate('conversations.newProject')"
+              :aria-label="translate('conversations.newProject')"
+              @click="createProjectFromHistory()"
+            >
+              <MarIcon name="project-add" :size="19" />
+            </button>
+          </header>
+          <p
+            v-if="
+              projectDirectoryExpanded &&
+              workspace.projectsLoaded.value &&
+              !workspace.projectsStale.value &&
+              !workspace.projectsError.value &&
+              workspace.projects.value.length === 0 &&
+              !filter.trim()
+            "
+            class="history-empty-text"
+          >
+            {{ translate('conversations.noProjects') }}
+          </p>
+        </section>
+        <template v-for="section in historySections" :key="section.key">
+          <div
+            v-if="section.scope.kind === 'ungrouped' && projectPageNeedsMarker"
+            :ref="
+              (element) => setWaterfallMarker('projects', 'projects', element as Element | null)
+            "
+            class="mar-list-append-state conversation-project-append-state"
+            :aria-busy="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
+          >
+            <span
+              v-if="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
+              role="status"
+              :aria-label="translate('common.loading')"
+              ><MarBusyIndicator class="mar-read-loading-indicator"
+            /></span>
+            <MarButton
+              v-if="
+                workspace.projectsError.value &&
+                !workspace.loadingProjects.value &&
+                !workspace.loadingMoreProjects.value
+              "
+              link
+              @click="retryWaterfallMarker('projects')"
+              >{{ translate('common.loadFailedRetry') }}</MarButton
+            >
+          </div>
+          <section
+            class="conversation-directory-section"
+            :class="
+              section.scope.kind === 'project'
+                ? 'conversation-project-group'
+                : 'conversation-ungrouped-group'
+            "
+          >
+            <header class="conversation-directory-heading">
+              <template v-if="section.scope.kind === 'project'">
+                <button
+                  v-if="!filter.trim()"
+                  class="conversation-project-toggle"
+                  type="button"
+                  :aria-label="
+                    translate('conversations.projectRow', {
+                      name: section.project?.name ?? section.scope.projectId
+                    })
+                  "
+                  :aria-expanded="section.expanded"
+                  :class="{ 'is-drop-target': dropTargetProjectId === section.scope.projectId }"
+                  @click="toggleProject(section.scope.projectId)"
+                  @dragover.prevent="dropTargetProjectId = section.scope.projectId"
+                  @dragleave="clearProjectDropTarget"
+                  @drop="dropConversationOnProject($event, section.scope.projectId)"
+                >
+                  <MarIcon :name="section.expanded ? 'chevron-down' : 'chevron-right'" />
+                  <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
+                  <MarIcon
+                    v-if="
+                      section.project?.pinnedAt !== null && section.project?.pinnedAt !== undefined
+                    "
+                    name="pin"
+                    class="conversation-project-pin"
+                    role="img"
+                    aria-hidden="false"
+                    :aria-label="translate('conversations.pinnedLabel')"
+                  />
+                </button>
+                <h3 v-else>{{ section.project?.name ?? section.scope.projectId }}</h3>
+                <button
+                  v-if="section.project"
+                  class="conversation-project-start mar-icon-action"
+                  type="button"
+                  v-tooltip="translate('conversations.create')"
+                  :aria-label="
+                    translate('conversations.newChatInProject', { name: section.project.name })
+                  "
+                  @click="beginNewConversation(section.project.id)"
+                >
+                  <MarIcon name="session-add" :size="18" />
+                </button>
+                <MarDropdown
+                  v-if="section.project"
+                  class="conversation-project-actions"
+                  placement="bottom-end"
+                  popper-class="conversation-project-action-menu"
+                  trigger="click"
+                >
+                  <button
+                    class="conversation-project-more-button mar-icon-action mar-icon-action--inline"
+                    type="button"
+                    :aria-label="
+                      translate('conversations.projectMoreActions', { name: section.project.name })
+                    "
+                  >
+                    <MarIcon name="more" />
+                  </button>
+                  <template #dropdown>
+                    <MarDropdownMenu>
+                      <MarDropdownItem
+                        @click="
+                          setProjectPinned(section.project!, section.project!.pinnedAt === null)
+                        "
+                      >
+                        <MarIcon :name="section.project.pinnedAt === null ? 'pin' : 'pin-off'" />
+                        {{
+                          translate(
+                            section.project.pinnedAt === null
+                              ? 'conversations.pinProject'
+                              : 'conversations.unpinProject'
+                          )
+                        }}
+                      </MarDropdownItem>
+                      <MarDropdownItem @click="renameProject(section.project!)">
+                        <MarIcon name="edit" />{{ translate('conversations.renameProject') }}
+                      </MarDropdownItem>
+                      <MarDropdownItem divided @click="deleteProject(section.project!)">
+                        <MarIcon name="delete" />{{
+                          translate('conversations.deleteProjectAction')
+                        }}
+                      </MarDropdownItem>
+                    </MarDropdownMenu>
+                  </template>
+                </MarDropdown>
+              </template>
+              <button
+                v-else-if="!filter.trim()"
+                class="conversation-ungrouped-toggle"
+                type="button"
+                :aria-expanded="section.expanded"
+                :class="{ 'is-drop-target': dropTargetProjectId === null }"
+                @dragover.prevent="dropTargetProjectId = null"
+                @dragleave="clearProjectDropTarget"
+                @drop="dropConversationOnProject($event, null)"
+                @click="toggleUngrouped"
+              >
+                <MarIcon :name="section.expanded ? 'chevron-down' : 'chevron-right'" />
+                <strong>{{ translate('conversations.ungroupedTitle') }}</strong>
+              </button>
+              <h3 v-else>{{ translate('conversations.ungroupedTitle') }}</h3>
+              <button
+                v-if="section.scope.kind === 'ungrouped'"
+                type="button"
+                class="mar-icon-action conversation-section-add"
+                v-tooltip="translate('conversations.create')"
+                :aria-label="translate('conversations.create')"
+                @click="beginNewConversation(null)"
+              >
+                <MarIcon name="session-add" :size="19" />
+              </button>
+            </header>
+            <div v-if="section.expanded" class="conversation-directory-items">
+              <p
+                v-if="
+                  section.range?.loaded &&
+                  !section.range.stale &&
+                  !section.range.loading &&
+                  !section.range.error &&
+                  section.items.length === 0 &&
+                  !filter.trim()
+                "
+                class="history-empty-text"
+              >
+                {{ translate('conversations.noHistory') }}
+              </p>
+              <article
+                v-for="conversation in section.items"
+                :key="conversationKey(conversation)"
+                class="mar-session-reorder-item conversation-history-row"
+                :class="{
+                  selected:
+                    conversation.nodeId === workspace.selectedNodeId.value &&
+                    conversation.id === workspace.selectedConversationId.value
+                }"
+                draggable="true"
+                @dragstart="startConversationDrag($event, conversation)"
+                @dragend="dropTargetProjectId = undefined"
+                @mouseenter="hoveredConversationKey = conversationKey(conversation)"
+                @mouseleave="hoveredConversationKey = undefined"
+                @focusin="focusedConversationKey = conversationKey(conversation)"
+                @focusout="clearConversationFocus"
+                @contextmenu="
+                  mutatingConversationKey === undefined &&
+                  contextMenus.open(conversationKey(conversation), $event)
+                "
+                @keydown="
+                  mutatingConversationKey === undefined &&
+                  contextMenus.open(conversationKey(conversation), $event)
+                "
+              >
+                <button
+                  class="history-open"
+                  type="button"
+                  :aria-label="conversationTitle(conversation)"
+                  :aria-current="
+                    conversation.nodeId === workspace.selectedNodeId.value &&
+                    conversation.id === workspace.selectedConversationId.value
+                      ? 'page'
+                      : undefined
+                  "
+                  :aria-description="historyActivityLabel(conversation.activity.status)"
+                  @click="openConversationFromList(conversation)"
+                >
+                  <span class="history-title-row mar-session-list-title">
+                    <MarIcon
+                      v-if="conversation.pinnedAt !== null"
+                      name="pin"
+                      class="history-pin-indicator"
+                      role="img"
+                      aria-hidden="false"
+                      :aria-label="translate('conversations.pinnedLabel')"
+                    />
+                    <span
+                      v-if="workspace.conversationHasActiveRun(conversation)"
+                      v-tooltip="historyActivityLabel(conversation.activity.status)"
+                      class="history-run-indicator mar-session-activity running"
+                      aria-hidden="true"
+                      ><i
+                    /></span>
+                    <NotificationUnreadBadge
+                      class="history-unread-label"
+                      :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
+                    />
+                    <strong>{{ conversationTitle(conversation) }}</strong>
+                  </span>
+                  <time
+                    class="mar-session-list-meta"
+                    :datetime="new Date(conversation.lastActivityAt).toISOString()"
+                    >{{
+                      translate('presentation.lastActivity', {
+                        value: absoluteSessionTime(conversation.lastActivityAt)
+                      })
+                    }}</time
+                  >
+                </button>
+                <MarDropdown
+                  v-if="conversationActionsVisible(conversationKey(conversation))"
+                  :ref="contextMenus.bind(conversationKey(conversation))"
+                  :disabled="mutatingConversationKey !== undefined"
+                  class="history-row-actions"
+                  placement="bottom-end"
+                  popper-class="session-action-menu"
+                  trigger="click"
+                  @visible-change="
+                    setConversationActionMenuVisible($event, conversationKey(conversation))
+                  "
+                >
+                  <button
+                    v-tooltip="
+                      translate('conversations.moreActions', {
+                        title: conversationTitle(conversation)
+                      })
+                    "
+                    class="history-more-button mar-icon-action mar-icon-action--inline"
+                    type="button"
+                    :aria-label="
+                      translate('conversations.moreActions', {
+                        title: conversationTitle(conversation)
+                      })
+                    "
+                  >
+                    <MarIcon name="more" />
+                  </button>
+                  <template #dropdown>
+                    <MarDropdownMenu>
+                      <MarDropdownItem
+                        @click="setConversationPinned(conversation, conversation.pinnedAt === null)"
+                      >
+                        <MarIcon :name="conversation.pinnedAt === null ? 'pin' : 'pin-off'" />
+                        {{
+                          translate(
+                            conversation.pinnedAt === null
+                              ? 'conversations.pin'
+                              : 'conversations.unpin'
+                          )
+                        }}
+                      </MarDropdownItem>
+                      <MarDropdownItem @click="editConversationTitle(conversation)"
+                        ><MarIcon name="edit" />{{
+                          translate('conversations.editTitle')
+                        }}</MarDropdownItem
+                      >
+                      <MarDropdownItem
+                        v-if="conversation.projectId !== null"
+                        @click="moveConversationToProject(conversation, null)"
+                      >
+                        <MarIcon name="folder" />{{ translate('conversations.moveToUngrouped') }}
+                      </MarDropdownItem>
+                      <div role="group" :aria-label="translate('conversations.moveToProject')">
+                        <div class="conversation-move-heading" aria-hidden="true">
+                          {{ translate('conversations.moveToProject') }}
+                        </div>
+                        <MarDropdownItem
+                          v-for="project in workspace.projects.value.filter(
+                            (candidate) => candidate.id !== conversation.projectId
+                          )"
+                          :key="project.id"
+                          @click="moveConversationToProject(conversation, project.id)"
+                          ><span class="conversation-move-target">{{
+                            project.name
+                          }}</span></MarDropdownItem
+                        >
+                        <MarDropdownItem @click="createProjectFromHistory(conversation)">
+                          <MarIcon name="project-add" />{{ translate('conversations.newProject') }}
+                        </MarDropdownItem>
+                      </div>
+                      <MarDropdownItem divided @click="deleteConversation(conversation)"
+                        ><MarIcon name="delete" />{{
+                          translate('conversations.delete')
+                        }}</MarDropdownItem
+                      >
+                    </MarDropdownMenu>
+                  </template>
+                </MarDropdown>
+              </article>
+              <div
+                v-if="
+                  section.scope.kind === 'project' &&
+                  !filter.trim() &&
+                  section.range &&
+                  (!section.range.loaded ||
+                    section.range.stale ||
+                    section.range.nextCursor !== null ||
+                    section.range.error !== undefined)
+                "
+                :ref="
+                  (element) =>
+                    setWaterfallMarker(
+                      section.key,
+                      'directory',
+                      element as Element | null,
+                      section.scope
+                    )
+                "
+                class="mar-list-append-state conversation-range-append-state"
+                :aria-busy="section.range.loading"
+              >
+                <span
+                  v-if="section.range.loading"
+                  role="status"
+                  :aria-label="translate('common.loading')"
+                  ><MarBusyIndicator class="mar-read-loading-indicator"
+                /></span>
+                <MarButton
+                  v-if="section.range.error !== undefined && !section.range.loading"
+                  link
+                  @click="retryWaterfallMarker(section.key)"
+                  >{{ translate('common.loadFailedRetry') }}</MarButton
+                >
+              </div>
+            </div>
+          </section>
+          <div
+            v-if="
+              section.scope.kind === 'ungrouped' &&
+              section.expanded &&
+              !filter.trim() &&
+              section.range
+            "
+            :ref="
+              (element) =>
+                setWaterfallMarker(
+                  section.key,
+                  'directory',
+                  element as Element | null,
+                  section.scope
+                )
+            "
+            class="mar-list-append-state conversation-range-append-state"
+            :aria-busy="section.range.loading"
+          >
+            <span
+              v-if="section.range.loading"
+              role="status"
+              :aria-label="translate('common.loading')"
+              ><MarBusyIndicator class="mar-read-loading-indicator"
+            /></span>
+            <MarButton
+              v-if="section.range.error !== undefined && !section.range.loading"
+              link
+              @click="retryWaterfallMarker(section.key)"
+              >{{ translate('common.loadFailedRetry') }}</MarButton
+            >
+          </div>
+        </template>
+        <div
+          v-if="projectPageNeedsMarker && !historyHasUngroupedSection"
+          :ref="(element) => setWaterfallMarker('projects', 'projects', element as Element | null)"
+          class="mar-list-append-state conversation-project-append-state"
+          :aria-busy="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
+        >
+          <span
+            v-if="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
+            role="status"
+            :aria-label="translate('common.loading')"
+            ><MarBusyIndicator class="mar-read-loading-indicator"
+          /></span>
+          <MarButton
+            v-if="
+              workspace.projectsError.value &&
+              !workspace.loadingProjects.value &&
+              !workspace.loadingMoreProjects.value
+            "
+            link
+            @click="retryWaterfallMarker('projects')"
+            >{{ translate('common.loadFailedRetry') }}</MarButton
+          >
+        </div>
+        <div v-if="filter.trim() && historySections.length === 0" class="history-empty-text">
+          {{ translate('conversations.noLoadedHistoryMatches') }}
+        </div>
+        <p v-if="filter.trim()" class="history-filter-note">
+          {{ translate('conversations.filterLoadedOnly') }}
+        </p>
+      </div>
+    </WorkbenchSidebarPanel>
+
+    <main
+      id="conversation-pane-conversation"
+      class="conversation-main"
+      :inert="mobileViewport && (mobileHistoryOpen || mobileFilesOpen)"
+    >
+      <button
+        v-tooltip="translate('conversations.mobileFiles')"
+        v-if="mobileViewport"
+        class="conversation-mobile-files-button"
+        type="button"
+        :aria-label="translate('conversations.mobileFiles')"
+        @click="openMobileFiles"
+      >
+        <MarIcon name="folder-open" />
+      </button>
+      <MarAlert
+        v-if="workspace.snapshot.value?.error"
+        class="snapshot-error-alert"
+        :closable="false"
+        show-icon
+        type="error"
+        :title="conversationErrorMessage(workspace.snapshot.value.error)"
+        ><template #icon><MarIcon name="error" /></template
+      ></MarAlert>
+      <MarAlert
+        v-if="readonlyVisible"
+        class="readonly-alert"
+        :closable="false"
+        show-icon
+        type="warning"
+        :title="readonlyReason"
+        ><template #icon><MarIcon name="warning" /></template
+      ></MarAlert>
+      <section v-if="draftingNewConversation" class="conversation-draft">
+        <div v-if="!entry.target.value" class="conversation-draft-project-controls">
+          <p class="conversation-draft-project-label">
+            <MarIcon name="folder-open" aria-hidden="true" />
+            {{
+              entry.projectId.value === null
+                ? translate('conversations.draftProjectUngrouped')
+                : translate('conversations.draftProjectInProject', { name: draftProjectName })
+            }}
+          </p>
+          <MarAlert
+            v-if="draftProjectUnavailable"
+            class="conversation-draft-project-alert"
+            :closable="false"
+            show-icon
+            type="warning"
+            :title="translate('conversations.projectTargetUnavailable')"
+          >
+            <p>
+              {{
+                entry.projectTargetLocked.value
+                  ? translate('conversations.projectTargetPending')
+                  : translate('conversations.projectTargetChooseAgain')
+              }}
+            </p>
+            <MarButton
+              :disabled="entry.projectTargetLocked.value"
+              @click="setDraftProjectTarget(null)"
+              >{{ translate('conversations.moveToUngrouped') }}</MarButton
+            >
+          </MarAlert>
+          <MarAlert
+            v-else-if="entry.projectTargetLocked.value"
+            class="conversation-draft-project-alert"
+            :closable="false"
+            type="info"
+            :title="translate('conversations.projectTargetPending')"
+          />
+          <MarDropdown
+            class="conversation-draft-project-picker"
+            placement="bottom-start"
+            popper-class="conversation-project-action-menu"
+            trigger="click"
+            :disabled="entry.projectTargetLocked.value"
+          >
+            <button
+              class="conversation-draft-project-picker-button"
+              type="button"
+              :disabled="entry.projectTargetLocked.value"
+              :aria-label="translate('conversations.chooseProject')"
+            >
+              {{ translate('conversations.chooseProject') }}
+            </button>
+            <template #dropdown>
+              <MarDropdownMenu>
+                <MarDropdownItem @click="setDraftProjectTarget(null)">
+                  {{ translate('conversations.ungroupedTitle') }}
+                </MarDropdownItem>
+                <MarDropdownItem
+                  v-for="project in workspace.projects.value"
+                  :key="project.id"
+                  @click="setDraftProjectTarget(project.id)"
+                  ><span class="conversation-move-target">{{ project.name }}</span></MarDropdownItem
+                >
+                <MarDropdownItem divided @click="createProjectForDraft">
+                  <MarIcon name="project-add" />{{ translate('conversations.newProject') }}
+                </MarDropdownItem>
+              </MarDropdownMenu>
+            </template>
+          </MarDropdown>
+        </div>
+        <ConversationEntryPage
+          :request="request"
+          :workspace="workspace"
+          :mobile-viewport="mobileViewport"
+          :connected="connected"
+          :entry="entry"
+          :project-name="entry.target.value ? undefined : draftProject?.name"
+          @started="firstMessageStarted"
+        />
+      </section>
+      <template v-else-if="workspace.selectedConversationId.value !== undefined">
+        <ConversationScroll
+          class="conversation-timeline-scroll"
+          :context-key="selectedConversationKey"
+          :has-older="workspace.historyNextCursor.value !== null"
+          :loading-initial="waitingForSnapshot"
+          :initial-sync-pending="waitingForSnapshot"
+          :initial-load-failed="conversationLoadFailed"
+          :initial-error="conversationLoadError"
+          :loading-older="workspace.loadingOlderHistory.value"
+          :older-error="
+            workspace.olderHistoryError.value === undefined
+              ? ''
+              : conversationErrorMessage(workspace.olderHistoryError.value)
+          "
+          :has-turns="timelineTurns.length > 0"
+          :following="conversationScrollService.following.value"
+          :empty-prompt="
+            interactionReady && !workspace.snapshot.value?.run ? 'conversation' : undefined
+          "
+          @scroll-element="setConversationScrollElement"
+          @scroll="handleConversationScroll"
+          @scroll-intent="conversationScrollService.stopFollowing"
+          @load-older="loadOlderConversationHistory"
+          @reload="retryConversation"
+          @latest="conversationScrollService.jumpToLatest"
+        >
+          <ConversationTimeline
+            :quote-target="composer?.quoteTarget"
+            v-if="workspace.snapshot.value !== undefined"
+            :runs="workspace.snapshot.value?.run ? [workspace.snapshot.value.run] : []"
+            :turns="timelineTurns"
+            :workspace-root="undefined"
+            :loading="rollbackPending"
+            :initializing="openingConversationKey !== undefined"
+            :initial-render-version="0"
+            :capture-render-anchor="conversationScrollService.captureRenderAnchor"
+            :image-attachments="conversationImages.attachments"
+            :image-resource-url="markdownResourceUrl"
+            :user-input-questions="() => []"
+            :user-input-answer="() => ''"
+            :user-input-submitted="() => false"
+            :plan-continuation="undefined"
+            :node-ready="interactionReady"
+            :synchronized="connected !== false && workspace.watchReady.value"
+            :tool-change-enabled="toolChangeEnabled"
+            :rewind-enabled="false"
+            :rollback-enabled="rollbackEnabled"
+            @copy="copyMessage"
+            @rollback="rollbackConversation"
+            @open-image="conversationImages.open"
+            @image-unavailable="conversationImages.markUnavailable"
+            @open-file="openLinkedFile"
+            @open-file-change="openFileChange"
+          />
+        </ConversationScroll>
+        <ConversationMessageComposer
+          v-if="workspace.snapshot.value !== undefined"
+          :connected="connected"
+          ref="composer"
+          :key="selectedConversationKey"
+          :workspace="workspace"
+          :mobile-viewport="mobileViewport"
+          :readonly="!interactionReady || rollbackPending"
+          :readonly-reason="readonlyReason"
+          :template-change-blocked="rollbackPending || uploadingDroppedFiles"
+        />
+      </template>
+    </main>
+
+    <aside
+      id="conversation-pane-files"
+      tabindex="-1"
+      :inert="mobileViewport && !mobileFilesOpen"
+      class="conversation-files"
+      :class="{ 'mobile-open': mobileViewport && mobileFilesOpen }"
+      :aria-label="translate('conversations.filesTitle')"
+      @dragenter.prevent="updateFilesDropTarget"
+      @dragover.prevent="updateFilesDropTarget"
+      @dragleave="handleFilesDragLeave"
+      @drop.prevent="handleFilesDrop"
+    >
+      <header class="pane-header files-header">
+        <h2>{{ translate('conversations.filesTitle') }}</h2>
+      </header>
+      <template v-if="selectedSummary !== undefined">
+        <input
+          ref="relatedFilesInput"
+          class="related-files-input"
+          type="file"
+          multiple
+          :disabled="!filesWritable || uploadingDroppedFiles"
+          @change="handleRelatedFilesSelected"
+        />
+        <button
+          class="files-drop-target"
+          :class="{ active: filesDropActive, disabled: !filesWritable }"
+          :aria-disabled="!filesWritable"
+          type="button"
+          :disabled="!filesWritable || uploadingDroppedFiles"
+          @click="chooseRelatedFiles"
+        >
+          <MarIcon name="upload" />
+          <span>
+            {{
+              filesDropActive
+                ? translate('conversations.filesDropNow')
+                : translate('conversations.filesDropHint')
+            }}
+          </span>
+        </button>
+        <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
+          <section v-for="group in filesByCategory" :key="group.category">
+            <h3>{{ categoryLabel(group.category) }}</h3>
+            <p v-if="group.nodes.length === 0">{{ translate('conversations.noFiles') }}</p>
+            <ConversationFileTree
+              v-else
+              :key="selectedConversationKey"
+              :nodes="group.nodes"
+              :directory-expanded="(path) => fileDirectoryExpanded(group.category, path)"
+              :directory-label="(path) => fileDirectoryActionLabel(group.category, path)"
+              :toggle-directory="(path) => toggleFileDirectory(group.category, path)"
+              :open-file="filePreview.openFile"
+              :delete-file="deleteProjectedFile"
+              :delete-disabled="!filesWritable || deletingFileId !== undefined"
+            />
+          </section>
+        </div>
+      </template>
+      <div v-else class="files-draft-empty">
+        <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
+      </div>
+    </aside>
+
+    <Teleport to="body">
+      <ToolChangeReviewWindow
+        :quote-target="composer?.quoteTarget"
+        :review="toolReview"
+        @open-source="openChangeSourceFile"
+        @error="showMessage(conversationErrorMessage($event), 'error', $event)"
+      />
+      <ImagePreviewDialogs
+        :attachment-open="false"
+        :attachment="undefined"
+        :conversation-open="conversationImages.previewOpen.value"
+        :conversation="conversationImages.preview.value"
+        @update:conversation-open="conversationImages.previewOpen.value = $event"
+        @clear-conversation="conversationImages.preview.value = undefined"
+      />
+      <FilePreviewSurface
+        v-if="filePreview.visible.value && filePreview.content.value"
+        ref="fileSurface"
+        :overlay="true"
+        :label="
+          translate('generated.filePreviewDialog.filePreview', {
+            value0: filePreview.content.value.path
+          })
+        "
+        @focus="filePage?.focus()"
+        @close="dismissFilePreview"
+      >
+        <WorkspaceTextFilePage
+          :quote-target="composer?.quoteTarget"
+          ref="filePage"
+          v-if="
+            filePreview.visible.value &&
+            filePreview.content.value &&
+            filePreview.kind.value === 'text'
+          "
+          :downloading="filePreview.downloading.value"
+          :file="filePreview.content.value"
+          :loading="filePreview.loading.value"
+          :load-error="filePreviewError"
+          @reload="filePreview.retry"
+          :fullscreen="true"
+          :contained="true"
+          :kind="filePreview.kind.value"
+          :markdown="
+            filePreview.content.value.encoding === 'utf-8' &&
+            isMarkdownFile(filePreview.content.value.path)
+          "
+          :render-markdown="true"
+          :markdown-resource-url="markdownResourceUrl"
+          :target-line="filePreview.targetLine.value"
+          :target-column="filePreview.targetColumn.value"
+          :write-enabled="false"
+          @close="dismissFilePreview"
+          @quoted="dismissFilePreview"
+          @download="filePreview.download"
+          @open-markdown-file="
+            (path, external) => openLinkedFile(path, undefined, undefined, external)
+          "
+        />
+        <WorkspaceFormatFilePage
+          ref="filePage"
+          v-else-if="filePreview.visible.value && filePreview.content.value"
+          :content-url="filePreview.contentUrl.value"
+          :downloading="filePreview.downloading.value"
+          :file="filePreview.content.value"
+          :loading="filePreview.loading.value"
+          :load-error="filePreviewError"
+          @reload="filePreview.retry"
+          :fullscreen="true"
+          :contained="true"
+          :kind="filePreview.kind.value"
+          @close="dismissFilePreview"
+          @download="filePreview.download"
+        />
+      </FilePreviewSurface>
+    </Teleport>
+  </section>
+</template>
+
+<style scoped>
+.conversation-workspace {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(420px, 1fr) minmax(260px, 318px);
+  overflow: hidden;
+  background: var(--mar-bg-page);
+}
+
+.conversation-history,
+.conversation-main,
+.conversation-files {
+  min-width: 0;
+  min-height: 0;
+}
+
+.conversation-history,
+.conversation-files {
+  display: flex;
+  flex-direction: column;
+  background: var(--mar-bg-panel);
+}
+
+.conversation-history[hidden],
+.conversation-files[hidden] {
+  display: none;
+}
+
+.conversation-files {
+  border-left: 1px solid var(--mar-workbench-divider);
+}
+
+.pane-header {
+  display: flex;
+  min-height: 68px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--mar-border-subtle);
+  padding: 12px 16px;
+}
+
+.pane-header span {
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pane-header h1,
+.pane-header h2 {
+  margin: 3px 0 0;
+  overflow: hidden;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-header {
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+
+.history-controls {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 3px;
+}
+
+.history-list,
+.files-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+.history-list {
+  padding: 8px;
+}
+
+.history-list.is-first-read {
+  display: flex;
+  flex-direction: column;
+}
+
+.history-filter-note {
+  margin: 0;
+  padding: 0.5rem;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+}
+
+.history-empty-text {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.history-list article {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  margin: 2px 0;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.history-list article:hover {
+  background: var(--mar-fill-row-hover);
+}
+
+.history-list article.selected {
+  background: var(--mar-fill-selection);
+}
+
+.history-open:focus-visible {
+  outline-offset: -2px;
+}
+
+.history-open {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 9px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.history-title-row strong {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-open time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-pin-indicator {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.history-row-actions {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  transform: translateY(-50%);
+}
+
+.history-more-button {
+  --mar-ui-action-icon-size: 14px;
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--mar-radius-control);
+  background: transparent;
+  color: var(--mar-text-secondary);
+  cursor: pointer;
+}
+
+.history-more-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+:global(.session-action-menu .mar-ui-dropdown-item) {
+  gap: 0.4rem;
+}
+
+.conversation-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--mar-conversation-canvas);
+}
+
+.conversation-draft {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+.conversation-draft :deep(.conversation-entry-page) {
+  min-height: 0;
+}
+
+.conversation-draft-project-controls {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--mar-border-subtle);
+  background: var(--mar-surface-raised);
+}
+
+.conversation-draft-project-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  border: 1px solid var(--mar-border-subtle);
+  border-radius: 999px;
+  background: var(--mar-fill-soft);
+  padding: 6px 11px;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-meta);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.conversation-draft-project-label :deep(.mar-icon) {
+  flex: 0 0 auto;
+  color: var(--mar-text-secondary);
+}
+
+.conversation-draft-project-picker {
+  flex: 0 0 auto;
+}
+
+.conversation-draft-project-picker-button {
+  min-height: 32px;
+  border: 1px solid var(--mar-border-medium);
+  border-radius: 6px;
+  background: transparent;
+  padding: 0 10px;
+  color: var(--mar-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.conversation-draft-project-picker-button:hover:not(:disabled) {
+  border-color: var(--mar-border-strong);
+  background: var(--mar-action-hover-overlay);
+}
+
+.conversation-draft-project-picker-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.conversation-draft-project-alert {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.readonly-alert,
+.snapshot-error-alert {
+  margin: 10px 14px 0;
+}
+
+.conversation-timeline-scroll {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.conversation-timeline-scroll :deep(.conversation-scroll) {
+  padding-block: 0;
+}
+
+.conversation-timeline-scroll :deep(.conversation-history-control),
+.conversation-timeline-scroll :deep(.conversation-reload:not(.is-centered)),
+.conversation-timeline-scroll :deep(.conversation-loading-initial:not(.is-centered)) {
+  margin-block-start: 0.75rem;
+}
+
+.conversation-timeline-scroll :deep(.conversation-timeline) {
+  padding-block: 18px 30px;
+}
+
+.conversation-empty {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--mar-text-secondary);
+  text-align: center;
+}
+
+.conversation-empty > .mar-icon {
+  color: var(--mar-text-secondary);
+  font-size: 34px;
+}
+
+.conversation-empty h2,
+.conversation-empty p {
+  margin: 0;
+}
+
+.conversation-empty p {
+  max-width: 420px;
+  line-height: 1.6;
+}
+
+.conversation-files .pane-header h2 {
+  margin: 0;
+}
+
+.files-header {
+  box-sizing: border-box;
+  min-height: 44px;
+  flex: 0 0 44px;
+  justify-content: flex-start;
+  padding: 8px 14px;
+}
+
+.related-files-input {
+  display: none;
+}
+
+.files-draft-empty {
+  padding: 20px;
+  color: var(--mar-text-secondary);
+  text-align: center;
+}
+
+.files-draft-empty p {
+  max-width: 220px;
+  margin: 0;
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.6;
+}
+
+.files-drop-target {
+  display: flex;
+  width: calc(100% - 24px);
+  min-height: 54px;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 12px 0;
+  border: 1px dashed var(--mar-border-medium);
+  border-radius: 8px;
+  background: transparent;
+  padding: 10px 12px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.files-drop-target > .mar-icon {
+  flex: none;
+  font-size: 18px;
+}
+
+.files-drop-target:hover:not(:disabled):not(.active) {
+  border-color: var(--mar-border-strong);
+  background: var(--mar-action-hover-overlay);
+  color: var(--mar-text-primary);
+}
+
+.files-drop-target.active {
+  border-color: var(--mar-drop-indicator);
+  background: var(--mar-fill-soft);
+  color: var(--mar-text-primary);
+}
+
+.files-drop-target.disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.files-list {
+  padding: 12px;
+}
+
+.files-list section + section {
+  margin-top: 18px;
+}
+
+.files-list h3 {
+  margin: 0 0 6px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.files-list p {
+  margin: 0;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+}
+
+.conversation-scrim,
+.conversation-mobile-files-button {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .conversation-workspace {
+    grid-template-columns: minmax(360px, 1fr) 250px;
+  }
+}
+
+@media (max-width: 767px) {
+  .conversation-workspace {
+    display: flex;
+  }
+
+  .conversation-scrim {
+    position: fixed;
+    z-index: 11;
+    inset: var(--mar-sidebar-header-height) 0 0;
+    display: block;
+    border: 0;
+    background: var(--mar-overlay-scrim);
+    cursor: pointer;
+  }
+
+  .conversation-mobile-files-button {
+    position: absolute;
+    z-index: 4;
+    top: 8px;
+    right: 10px;
+    display: inline-grid;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    border: 1px solid var(--mar-border-medium);
+    border-radius: 8px;
+    background: var(--mar-bg-panel);
+    color: var(--mar-text-secondary);
+    box-shadow: 0 2px 8px var(--mar-shadow-soft);
+    cursor: pointer;
+  }
+
+  .conversation-main {
+    width: 100%;
+    flex: 1 1 auto;
+    border: 0;
+  }
+
+  .conversation-history,
+  .conversation-files {
+    position: fixed;
+    z-index: 12;
+    inset: var(--mar-sidebar-header-height) auto 0 0;
+    width: min(300px, calc(100vw - 48px));
+    flex: none;
+    border: 0;
+    border-right: 1px solid var(--mar-border-subtle);
+    box-shadow: 0 8px 24px var(--mar-shadow-medium);
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform 0.16s ease,
+      visibility 0.16s step-end;
+  }
+
+  .conversation-history.mobile-open,
+  .conversation-files.mobile-open {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 0.16s ease,
+      visibility 0s;
+  }
+
+  .conversation-timeline-scroll :deep(.conversation-scroll) {
+    padding-block-start: 50px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-history,
+  .conversation-files {
+    transition: none;
+  }
+}
+</style>
+
+<style scoped>
+@media (max-width: 767px) {
+  .conversation-scrim {
+    transition: opacity var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
+  }
+  .mobile-surface-scrim-enter-from,
+  .mobile-surface-scrim-leave-to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-history,
+  .conversation-files,
+  .conversation-scrim {
+    transition: none;
+  }
+}
+</style>

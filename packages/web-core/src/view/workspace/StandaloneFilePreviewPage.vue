@@ -22,7 +22,7 @@ import { markdownPreviewPreferenceService } from '../../service/markdown-preview
 import { translate } from '../../service/locale-preference-service.js';
 import { createStandaloneWorkspaceDirectTransferService } from '../../service/standalone-workspace-direct-transfer-service.js';
 import { createWorkbenchNodeConnectionService } from '../../service/workbench-node-connection-service.js';
-import { createHostedFileDownloadService } from '../../service/hosted-file-download-service.js';
+import { createConversationFileDownloadService } from '../../service/conversation-file-download-service.js';
 import { usePwaApplicationService } from '../../service/pwa-application-service.js';
 import { createStandaloneFileWindowService } from '../../service/standalone-file-window-service.js';
 import { directFileContentRevision } from '../../service/workspace-direct-file-read-service.js';
@@ -95,7 +95,7 @@ const standaloneWindows = createStandaloneFileWindowService(
 const markdownPreviewMode = !query.has('repositoryPath') && query.get('markdownPreview') === '1';
 const htmlPreviewMode = !query.has('repositoryPath') && query.get('htmlPreview') === '1';
 const renderedPreviewMode = markdownPreviewMode || htmlPreviewMode;
-const hostedMode = query.get('source') === 'hosted';
+const conversationMode = query.get('source') === 'conversation';
 const storageScope =
   shareAccess === undefined ? '' : `:share:${shareAccess.session.value!.share.id}`;
 const STANDALONE_TABS_KEY = 'mar.standalone-file-tabs.v1' + storageScope;
@@ -129,17 +129,17 @@ const http =
     csrfToken: () => csrfToken.value,
     renewCsrfToken: renewCsrfToken
   });
-const hostedLifetime = new AbortController();
-const hostedConnections =
-  hostedMode && shareAccess === undefined
+const conversationLifetime = new AbortController();
+const conversationConnections =
+  conversationMode && shareAccess === undefined
     ? createWorkbenchNodeConnectionService({ http })
     : undefined;
-const hostedFiles =
-  hostedConnections === undefined
+const conversationFiles =
+  conversationConnections === undefined
     ? undefined
-    : createHostedFileDownloadService({
+    : createConversationFileDownloadService({
         http,
-        openStream: hostedConnections.openStream,
+        openStream: conversationConnections.openStream,
         activeWorker: pwaApplication.activeWorker
       });
 const htmlPreview = createHtmlPreviewService(http);
@@ -361,7 +361,7 @@ onMounted(async () => {
   }
   if (htmlPreviewMode) {
     loading.value = true;
-    if (!hostedMode && isHtmlFile(path) && Object.keys(fileTarget).length === 0) {
+    if (!conversationMode && isHtmlFile(path) && Object.keys(fileTarget).length === 0) {
       await htmlPreview.open({ nodeId, workspaceId, path });
     } else {
       errorKey.value = 'htmlPreview.unavailable';
@@ -391,8 +391,8 @@ async function loadFile(): Promise<void> {
     nextOffset: null
   };
   contentUrl.value = undefined;
-  if (hostedMode) {
-    await loadHostedFile(nodeId, path);
+  if (conversationMode) {
+    await loadConversationFile(nodeId, path);
     return;
   }
   try {
@@ -440,7 +440,7 @@ async function readFileObject(path: string) {
   return preview;
 }
 
-async function loadHostedFile(nodeId: string, path: string): Promise<void> {
+async function loadConversationFile(nodeId: string, path: string): Promise<void> {
   const conversationId = query.get('conversationId');
   const fileId = query.get('fileId');
   const mimeType = query.get('mimeType') ?? '';
@@ -456,7 +456,7 @@ async function loadHostedFile(nodeId: string, path: string): Promise<void> {
     loading.value = false;
     return;
   }
-  const url = `/api/nodes/${encodeURIComponent(nodeId)}/hosted-conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/content`;
+  const url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/content`;
   const textPreview = shouldReadTextFilePreview(path, mimeType);
   file.value = {
     path,
@@ -472,19 +472,19 @@ async function loadHostedFile(nodeId: string, path: string): Promise<void> {
     return;
   }
   try {
-    if (hostedFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
-    const signal = hostedLifetime.signal;
-    const snapshot = await hostedFiles.describe({ nodeId, conversationId, fileId }, signal);
+    if (conversationFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
+    const signal = conversationLifetime.signal;
+    const snapshot = await conversationFiles.describe({ nodeId, conversationId, fileId }, signal);
     signal.throwIfAborted();
     const revision = `${snapshot.updatedAt}-${snapshot.size}`;
     if (!textPreview) {
       file.value = { ...file.value, size: snapshot.size, revision };
-      objectUrl.value = await hostedFiles.objectUrl(nodeId, snapshot, signal);
+      objectUrl.value = await conversationFiles.objectUrl(nodeId, snapshot, signal);
       contentUrl.value = objectUrl.value;
       return;
     }
     file.value = await readFilePreview(async (limit): Promise<FileRead> => {
-      const bytes = await hostedFiles.readRange(nodeId, snapshot, 0, limit, signal);
+      const bytes = await conversationFiles.readRange(nodeId, snapshot, 0, limit, signal);
       const readSize = snapshot.size;
       const decoded = decodeFilePreviewContent(bytes, path, bytes.byteLength >= readSize, mimeType);
       return {
@@ -549,8 +549,8 @@ async function saveFile(content: string, expectedRevision: string): Promise<stri
 }
 
 onBeforeUnmount(() => {
-  hostedLifetime.abort();
-  hostedConnections?.reset();
+  conversationLifetime.abort();
+  conversationConnections?.reset();
   htmlPreview.release();
   if (renderedPreviewMode) windowInteraction.dispose();
   else window.removeEventListener('mar-before-standalone-navigation', captureDirtyDrafts);
@@ -569,12 +569,15 @@ async function download(): Promise<void> {
     const workspaceId = query.get('workspaceId');
     const path = query.get('path');
     if (nodeId === null || workspaceId === null || path === null) return;
-    if (hostedMode) {
+    if (conversationMode) {
       const conversationId = query.get('conversationId');
       const fileId = query.get('fileId');
       if (conversationId === null || fileId === null) return;
-      if (hostedFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
-      await hostedFiles.download({ nodeId, conversationId, fileId }, hostedLifetime.signal);
+      if (conversationFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
+      await conversationFiles.download(
+        { nodeId, conversationId, fileId },
+        conversationLifetime.signal
+      );
       return;
     }
     await workspaceTransfer().download(path);

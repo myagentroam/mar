@@ -1,0 +1,481 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import mysql, { type Pool } from 'mysql2/promise';
+import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
+import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
+import {
+  createPlaywrightTestDatabase,
+  dropPlaywrightTestDatabase,
+  resolvePlaywrightTestDatabase
+} from './support/playwright-test-database.js';
+
+type ConversationDirectoryChange = Parameters<ConversationDirectoryService['applyNodeChange']>[1];
+type ConversationCreatedChange = Extract<ConversationDirectoryChange, { kind: 'created' }>;
+
+async function withIsolatedDatabase(run: (pool: Pool) => Promise<void>): Promise<void> {
+  const runId = process.env['MAR_TEST_RUN_ID'];
+  if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
+  const database = resolvePlaywrightTestDatabase(`conversation-directory-${runId}-${randomUUID()}`);
+  await createPlaywrightTestDatabase(database);
+  const pool = mysql.createPool(database.databaseUrl);
+  try {
+    await run(pool);
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(database);
+  }
+}
+
+function created(
+  conversationId: string,
+  clientRequestId: string,
+  templateId: string,
+  createdAt: number
+): ConversationCreatedChange {
+  return {
+    kind: 'created',
+    userId: 71,
+    conversationId,
+    version: 1,
+    templateId,
+    clientRequestId,
+    templateName: templateId,
+    createdAt
+  };
+}
+
+test('Core v56 persists scoped conversation projects and applies ordered directory changes', async () => {
+  await withIsolatedDatabase(async (pool) => {
+    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 56);
+    expect(migration).toBeDefined();
+    const connection = await pool.getConnection();
+    try {
+      await migration!.up(connection);
+      await migration!.up(connection);
+    } finally {
+      connection.release();
+    }
+
+    const pushes: { readonly userId: number; readonly message: object }[] = [];
+    let authorizationPause: (() => Promise<void>) | undefined;
+    const allowed = async (userId: number, nodeId: string, templateId: string) => {
+      const pause = authorizationPause;
+      authorizationPause = undefined;
+      await pause?.();
+      return userId === 71 && nodeId === 'Node-A' && templateId !== 'template-denied';
+    };
+    let clock = 100;
+    const directory = new ConversationDirectoryService(
+      pool,
+      allowed,
+      (userId, message) => pushes.push({ userId, message }),
+      () => ++clock
+    );
+    const actor = { userId: 71 };
+
+    const abandoned = await directory.createProject(actor, { name: '  Temporary  ' });
+    expect(abandoned.name).toBe('Temporary');
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-A',
+      templateId: 'template-a',
+      projectId: abandoned.id
+    });
+    await directory.deleteProject(actor, abandoned.id);
+    // An admitted request retains its original target after project deletion.
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-A',
+      templateId: 'template-a',
+      projectId: abandoned.id
+    });
+    await expect(
+      directory.prepareCreate(actor, 'Node-A', {
+        clientRequestId: 'Request-A',
+        templateId: 'template-b',
+        projectId: abandoned.id
+      })
+    ).rejects.toThrow('CONVERSATION_CREATE_INTENT_CONFLICT');
+
+    const project = await directory.createProject(actor, { name: 'Work' });
+    const archive = await directory.createProject(actor, { name: 'Archive' });
+    const pinnedArchive = await directory.updateProject(actor, archive.id, { pinned: true });
+    expect(pinnedArchive.pinnedAt).not.toBeNull();
+    expect(await directory.updateProject(actor, archive.id, { pinned: true })).toMatchObject({
+      pinnedAt: pinnedArchive.pinnedAt
+    });
+    await expect(directory.createProject(actor, { name: 'Work' })).rejects.toThrow(
+      'CONVERSATION_PROJECT_NAME_CONFLICT'
+    );
+
+    const conversationA = created('Conversation-A', 'Request-A', 'template-a', 10);
+    await expect(directory.applyNodeChange('node-a', conversationA)).rejects.toThrow(
+      'CONVERSATION_NOT_AUTHORIZED'
+    );
+    await expect(
+      directory.applyNodeChange('Node-A', {
+        ...conversationA,
+        clientRequestId: 'request-a'
+      })
+    ).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
+    const itemA = await directory.applyNodeChange('Node-A', conversationA);
+    expect(itemA).toMatchObject({
+      id: 'Conversation-A',
+      projectId: null,
+      title: 'New conversation',
+      titleSource: 'DEFAULT',
+      directoryVersion: 1,
+      activity: { status: 'IDLE', version: 0, updatedAt: 0 }
+    });
+    const afterCreatePushCount = pushes.length;
+    await expect(
+      directory.applyNodeChange('Node-A', {
+        ...conversationA,
+        conversationId: 'conversation-a'
+      })
+    ).rejects.toThrow('CONVERSATION_CREATE_INTENT_CONFLICT');
+    const replayedCreate = await directory.applyNodeChange('Node-A', conversationA);
+    expect(replayedCreate?.id).toBe('Conversation-A');
+    expect(replayedCreate?.directoryVersion).toBe(1);
+    expect(pushes).toHaveLength(afterCreatePushCount);
+
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-B',
+      templateId: 'template-a',
+      projectId: project.id
+    });
+    const conversationB = created('Conversation-B', 'Request-B', 'template-a', 11);
+    await directory.applyNodeChange('Node-A', conversationB);
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-C',
+      templateId: 'template-a',
+      projectId: project.id
+    });
+    const conversationC = created('Conversation-C', 'Request-C', 'template-a', 12);
+    await directory.applyNodeChange('Node-A', conversationC);
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-D',
+      templateId: 'template-denied',
+      projectId: project.id
+    });
+    await directory.applyNodeChange(
+      'Node-A',
+      created('Conversation-D', 'Request-D', 'template-denied', 13)
+    );
+
+    await directory.updateConversation(actor, 'Node-A', 'Conversation-A', {
+      projectId: project.id
+    });
+
+    const firstProjectPage = await directory.listProjects(actor, { limit: 1 });
+    expect(firstProjectPage.items[0]?.id).toBe(archive.id);
+    expect(firstProjectPage.nextCursor).not.toBeNull();
+    await expect(
+      directory.listProjects(actor, { limit: 2, cursor: firstProjectPage.nextCursor! })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    await expect(
+      directory.listProjects({ userId: 72 }, { limit: 1, cursor: firstProjectPage.nextCursor! })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    const secondProjectPage = await directory.listProjects(actor, {
+      limit: 1,
+      cursor: firstProjectPage.nextCursor!
+    });
+    expect(secondProjectPage.items[0]?.id).toBe(project.id);
+    expect(secondProjectPage.nextCursor).toBeNull();
+    await expect(directory.listProjects({ userId: 72 }, { limit: 10 })).resolves.toMatchObject({
+      items: [],
+      nextCursor: null
+    });
+    await expect(directory.deleteProject({ userId: 72 }, project.id)).rejects.toThrow(
+      'CONVERSATION_PROJECT_NOT_FOUND'
+    );
+
+    const firstDirectoryPage = await directory.list(actor, {
+      limit: 2,
+      scope: 'project',
+      projectId: project.id
+    });
+    expect(firstDirectoryPage.items).toHaveLength(2);
+    expect(firstDirectoryPage.items.every((item) => item.templateId === 'template-a')).toBe(true);
+    expect(firstDirectoryPage.nextCursor).not.toBeNull();
+    await expect(
+      directory.list(actor, {
+        limit: 1,
+        scope: 'project',
+        projectId: project.id,
+        cursor: firstDirectoryPage.nextCursor!
+      })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    await expect(
+      directory.list(actor, {
+        limit: 2,
+        scope: 'ungrouped',
+        cursor: firstDirectoryPage.nextCursor!
+      })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    await expect(
+      directory.list({ userId: 72 }, { limit: 2, cursor: firstDirectoryPage.nextCursor! })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    const secondDirectoryPage = await directory.list(actor, {
+      limit: 2,
+      scope: 'project',
+      projectId: project.id,
+      cursor: firstDirectoryPage.nextCursor!
+    });
+    expect(secondDirectoryPage.items.map((item) => item.id)).toEqual(['Conversation-A']);
+    expect(secondDirectoryPage.nextCursor).toBeNull();
+    await expect(directory.list({ userId: 72 }, { limit: 10 })).resolves.toMatchObject({
+      items: [],
+      nextCursor: null
+    });
+    await expect(directory.getLocation({ userId: 72 }, 'Node-A', 'Conversation-A')).rejects.toThrow(
+      'CONVERSATION_NOT_FOUND'
+    );
+
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-E',
+      templateId: 'template-a',
+      projectId: project.id
+    });
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-F',
+      templateId: 'template-a',
+      projectId: project.id
+    });
+    await directory.cancelCreate(actor, 'Node-A', 'Request-E');
+    await expect(
+      directory.applyNodeChange('Node-A', created('Conversation-E', 'Request-E', 'template-a', 14))
+    ).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
+    const conversationF = await directory.applyNodeChange(
+      'Node-A',
+      created('Conversation-F', 'Request-F', 'template-a', 15)
+    );
+    expect(conversationF?.id).toBe('Conversation-F');
+    expect(conversationF?.projectId).toBe(project.id);
+    await directory.cancelCreate(actor, 'Node-A', 'Request-F');
+    await expect(
+      directory.prepareCreate(actor, 'Node-A', {
+        clientRequestId: 'Request-F',
+        templateId: 'template-b',
+        projectId: project.id
+      })
+    ).rejects.toThrow('CONVERSATION_CREATE_INTENT_CONFLICT');
+    await directory.removeConversation(actor, 'Node-A', 'Conversation-F');
+
+    // One rejected retry must not erase an earlier attempt whose outcome is unknown.
+    const retry = {
+      clientRequestId: 'Request-Retry',
+      templateId: 'template-a',
+      projectId: project.id
+    };
+    await directory.prepareCreate(actor, 'Node-A', retry);
+    await directory.prepareCreate(actor, 'Node-A', retry);
+    await directory.cancelCreate(actor, 'Node-A', retry.clientRequestId);
+    const recovered = await directory.applyNodeChange(
+      'Node-A',
+      created('Conversation-Retry', retry.clientRequestId, retry.templateId, 16)
+    );
+    expect(recovered?.projectId).toBe(project.id);
+    await directory.removeConversation(actor, 'Node-A', 'Conversation-Retry');
+
+    const failed = { ...retry, clientRequestId: 'Request-Failed' };
+    await directory.prepareCreate(actor, 'Node-A', failed);
+    await directory.prepareCreate(actor, 'Node-A', failed);
+    await Promise.all([
+      directory.cancelCreate(actor, 'Node-A', failed.clientRequestId),
+      directory.cancelCreate(actor, 'Node-A', failed.clientRequestId)
+    ]);
+    await expect(
+      directory.applyNodeChange(
+        'Node-A',
+        created('Conversation-Failed', failed.clientRequestId, failed.templateId, 17)
+      )
+    ).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
+
+    const version2: ConversationDirectoryChange = {
+      userId: 71,
+      conversationId: 'Conversation-A',
+      version: 2,
+      templateId: 'template-a',
+      kind: 'title',
+      title: 'Temporary title',
+      final: false
+    };
+    await expect(
+      directory.applyNodeChange('Node-A', { ...version2, templateId: 'template-b' })
+    ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+    await expect(directory.applyNodeChange('Node-A', { ...version2, version: 3 })).rejects.toThrow(
+      'CONVERSATION_CHANGE_VERSION_GAP'
+    );
+    await directory.applyNodeChange('Node-A', version2);
+    await directory.applyNodeChange('Node-A', {
+      ...version2,
+      version: 3,
+      title: 'Final title',
+      final: true
+    });
+    await directory.applyNodeChange('Node-A', {
+      ...version2,
+      version: 4,
+      title: 'Late temporary title',
+      final: false
+    });
+    const manuallyUpdated = await directory.updateConversation(actor, 'Node-A', 'Conversation-A', {
+      title: 'Manual title',
+      pinned: true,
+      projectId: project.id
+    });
+    expect(manuallyUpdated).toMatchObject({
+      title: 'Manual title',
+      titleSource: 'CUSTOM',
+      projectId: project.id,
+      pinnedAt: expect.any(Number)
+    });
+    // The newest denied item and the older pin cannot become the initial selection.
+    await expect(directory.list(actor, { scope: 'latest', limit: 1 })).resolves.toMatchObject({
+      items: [{ id: 'Conversation-C', projectId: project.id }],
+      nextCursor: null
+    });
+    await expect(directory.list(actor, { scope: 'latest', limit: 2 })).rejects.toThrow(
+      'CONVERSATION_INPUT_INVALID'
+    );
+    const location = await directory.getLocation(actor, 'Node-A', 'Conversation-A');
+    expect(location.project?.id).toBe(project.id);
+    await directory.applyNodeChange('Node-A', {
+      ...version2,
+      version: 5,
+      title: 'Node cannot replace custom title',
+      final: true
+    });
+    await directory.applyNodeChange('Node-A', {
+      userId: 71,
+      conversationId: 'Conversation-A',
+      version: 6,
+      templateId: 'template-a',
+      kind: 'activity',
+      lastActivityAt: 50
+    });
+    const switched = await directory.applyNodeChange('Node-A', {
+      userId: 71,
+      conversationId: 'Conversation-A',
+      version: 7,
+      templateId: 'template-b',
+      kind: 'template',
+      previousTemplateId: 'template-a',
+      templateName: 'Template B'
+    });
+    expect(switched).toMatchObject({
+      templateId: 'template-b',
+      title: 'Manual title',
+      lastActivityAt: 50
+    });
+    await expect(
+      directory.applyNodeChange('Node-A', {
+        ...version2,
+        version: 8,
+        templateId: 'template-a',
+        title: 'Stale template title'
+      })
+    ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+    await expect(
+      directory.applyNodeChange('Node-A', {
+        userId: 71,
+        conversationId: 'Conversation-A',
+        version: 8,
+        templateId: 'template-a',
+        kind: 'deleted'
+      })
+    ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+
+    await directory.removeConversation(actor, 'Node-A', 'Conversation-A');
+    const afterUserDelete = pushes.length;
+    await directory.removeConversation(actor, 'Node-A', 'Conversation-A');
+    expect(pushes).toHaveLength(afterUserDelete);
+    expect(pushes.at(-1)?.message).toMatchObject({ type: 'conversation.directory', item: null });
+    await expect(
+      directory.applyNodeChange('Node-A', {
+        userId: 71,
+        conversationId: 'Conversation-A',
+        version: 9,
+        templateId: 'template-b',
+        kind: 'activity',
+        lastActivityAt: 100
+      })
+    ).rejects.toThrow('CONVERSATION_CHANGE_VERSION_GAP');
+    expect(
+      await directory.applyNodeChange('Node-A', {
+        userId: 71,
+        conversationId: 'Conversation-A',
+        version: 8,
+        templateId: 'template-b',
+        kind: 'deleted'
+      })
+    ).toBeNull();
+    expect(await directory.applyNodeChange('Node-A', conversationA)).toBeNull();
+
+    const expiringProjectPage = await directory.listProjects(actor, { limit: 1 });
+    const expiringDirectoryPage = await directory.list(actor, { limit: 1 });
+    expect(expiringProjectPage.nextCursor).not.toBeNull();
+    expect(expiringDirectoryPage.nextCursor).not.toBeNull();
+    clock += 24 * 60 * 60 * 1000;
+    await expect(
+      directory.listProjects(actor, { limit: 1, cursor: expiringProjectPage.nextCursor! })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    await expect(
+      directory.list(actor, {
+        limit: 1,
+        cursor: expiringDirectoryPage.nextCursor!
+      })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+
+    const raceProject = await directory.createProject(actor, { name: 'Location race' });
+    await directory.prepareCreate(actor, 'Node-A', {
+      clientRequestId: 'Request-Race',
+      templateId: 'template-a',
+      projectId: raceProject.id
+    });
+    await directory.applyNodeChange(
+      'Node-A',
+      created('Conversation-Race', 'Request-Race', 'template-a', 16)
+    );
+    let signalAuthorizationStarted!: () => void;
+    const authorizationStarted = new Promise<void>((resolve) => {
+      signalAuthorizationStarted = resolve;
+    });
+    let releaseAuthorization!: () => void;
+    const authorizationGate = new Promise<void>((resolve) => {
+      releaseAuthorization = resolve;
+    });
+    authorizationPause = async () => {
+      signalAuthorizationStarted();
+      await authorizationGate;
+    };
+    const locationRead = directory.getLocation(actor, 'Node-A', 'Conversation-Race');
+    try {
+      await authorizationStarted;
+      await directory.deleteProject(actor, raceProject.id);
+    } finally {
+      authorizationPause = undefined;
+      releaseAuthorization();
+    }
+    const racedLocation = await locationRead;
+    expect(racedLocation.conversation.projectId).toBe(raceProject.id);
+    expect(racedLocation.project?.id).toBe(raceProject.id);
+    await directory.removeConversation(actor, 'Node-A', 'Conversation-Race');
+
+    const directoryPushCount = pushes.filter(
+      ({ message }) => (message as { type?: string }).type === 'conversation.directory'
+    ).length;
+    await directory.deleteProject(actor, project.id);
+    expect(
+      pushes.filter(
+        ({ message }) => (message as { type?: string }).type === 'conversation.directory'
+      )
+    ).toHaveLength(directoryPushCount);
+    expect(pushes.at(-1)?.message).toMatchObject({
+      type: 'conversation.project',
+      projectId: project.id,
+      operation: 'deleted'
+    });
+    const ungrouped = await directory.list(actor, { limit: 10, scope: 'ungrouped' });
+    expect(ungrouped.items.map((item) => item.id)).toEqual(['Conversation-C', 'Conversation-B']);
+  });
+});

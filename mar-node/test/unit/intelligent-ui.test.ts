@@ -6,7 +6,7 @@ import { intelligentUiReplyGuidance, withIntelligentUi } from '../../src/runner/
 describe('Intelligent UI prompt extension', () => {
   const guidance = intelligentUiReplyGuidance.replace(/\s+/g, ' ');
 
-  it.each(['session.start', 'session.message', 'conversation.hosted.message'])(
+  it.each(['session.start', 'session.message', 'conversation.runtime.message'])(
     'only projects the Server decision for %s',
     (operation) => {
       const body = { __intelligentUi: true, content: 'unchanged' };
@@ -31,7 +31,7 @@ describe('Intelligent UI prompt extension', () => {
   it('does not project guidance for commands, Watch or agent-network callers', () => {
     for (const operation of [
       'session.command.execute',
-      'conversation.hosted.watch',
+      'conversation.runtime.watch',
       'agent.network'
     ]) {
       const input = projectPreparedExecution(

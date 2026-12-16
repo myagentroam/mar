@@ -1,0 +1,649 @@
+import { expect, test, type Page } from '@playwright/test';
+import { conversationSnapshotSchema } from '../../packages/protocol/src/index.js';
+import { fulfillMockConversationWatch, json, mockConsoleApi } from './support/web-console-api.js';
+import {
+  makeConversation,
+  makeConversationDirectoryPage,
+  makeConversationProject,
+  makeConversationProjectPage
+} from './support/conversation-directory-fixture.js';
+
+const template = {
+  id: 'template-projects',
+  nodeId: 'node-1',
+  name: 'Planning template',
+  description: '',
+  status: 'ACTIVE',
+  currentVersionId: 'version-projects',
+  available: true,
+  createdAt: 1,
+  updatedAt: 1
+} as const;
+
+const model = {
+  id: 'model-projects',
+  name: 'Planning model',
+  protocol: 'OPENAI_RESPONSES',
+  baseUrl: 'https://models.example.test/v1',
+  modelId: 'planning-model',
+  contextWindowTokens: 100_000,
+  maxOutputTokens: 4096,
+  inputCapabilities: ['TEXT'],
+  outputCapabilities: ['TEXT'],
+  reasoningEfforts: ['high'],
+  hostedWebSearch: false,
+  responsesPreviousResponseId: false,
+  enabled: true,
+  sortOrder: 0
+} as const;
+
+const projectConversationSnapshot = conversationSnapshotSchema.parse({
+  conversation: {
+    id: 'project-conversation',
+    nodeId: 'node-1',
+    sessionId: 'project-session',
+    templateId: template.id,
+    templateName: template.name,
+    activeVersionId: template.currentVersionId,
+    title: 'New conversation',
+    titleSource: 'DEFAULT',
+    pinnedAt: null,
+    status: 'ACTIVE',
+    modelId: model.id,
+    activity: { status: 'IDLE', version: 0, updatedAt: 0 },
+    createdAt: 10,
+    updatedAt: 10,
+    lastActivityAt: 10,
+    projectId: 'project-alpha',
+    directoryVersion: 1
+  },
+  template,
+  run: null,
+  turns: [],
+  historyNextCursor: null,
+  files: [],
+  models: [model],
+  error: null,
+  snapshotSequence: 1
+});
+
+function conversationSummary(
+  id: string,
+  title: string,
+  projectId: string | null = null,
+  createdAt = 1
+) {
+  return {
+    id,
+    nodeId: 'node-1',
+    templateId: template.id,
+    templateName: template.name,
+    title,
+    titleSource: 'CUSTOM' as const,
+    pinnedAt: null,
+    createdAt,
+    updatedAt: createdAt,
+    lastActivityAt: createdAt,
+    projectId,
+    directoryVersion: 1
+  };
+}
+
+function makeConversationSnapshot(
+  conversation: ReturnType<typeof conversationSummary>,
+  sessionId: string
+) {
+  return conversationSnapshotSchema.parse({
+    ...projectConversationSnapshot,
+    conversation: {
+      ...projectConversationSnapshot.conversation,
+      ...conversation,
+      sessionId
+    }
+  });
+}
+
+async function openConversationHistory(page: Page, expectedConversationId: string): Promise<void> {
+  await page.route('**/api/conversation-templates', (route) =>
+    json(route, { templates: [template] })
+  );
+  await page.route('**/api/nodes/node-1/conversation-templates/*/model-options*', (route) =>
+    json(route, { models: [model], defaultModelId: model.id })
+  );
+  page.on('pageerror', (error) => {
+    console.error(`[conversation-projects pageerror] ${error.stack ?? error.message}`);
+  });
+  page.on('console', (message) => {
+    if (message.type() === 'error')
+      console.error(`[conversation-projects console.error] ${message.text()}`);
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await expect(page.getByRole('region', { name: '对话历史列表' })).toBeVisible();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get('conversation'))
+    .toBe(expectedConversationId);
+}
+
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+test.describe('Conversation project directory', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('Conversation project creation keeps the group empty and binds a new chat only after its first message', async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const writes: {
+      readonly url: string;
+      readonly csrf: string | undefined;
+      readonly body: string;
+    }[] = [];
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
+
+    const project = makeConversationProject({
+      id: 'project-alpha',
+      name: 'Release planning',
+      pinnedAt: null,
+      createdAt: 5
+    });
+    const ungrouped = conversationSummary('ungrouped-conversation', 'Unassigned notes', null, 2);
+    const ungroupedSnapshot = makeConversationSnapshot(ungrouped, 'ungrouped-session');
+    let projects: (typeof project)[] = [];
+    let ungroupedMoved = false;
+    let chatCreated = false;
+    const projectCreates: Record<string, unknown>[] = [];
+    const conversationCreates: Record<string, unknown>[] = [];
+    const conversationMoves: Record<string, unknown>[] = [];
+    const projectPageIds: string[][] = [];
+    const ungroupedPageIds: string[][] = [];
+
+    await page.route(/\/api\/conversation-projects(?:\?.*)?$/, async (route) => {
+      if (route.request().method() === 'GET')
+        return json(route, makeConversationProjectPage(projects));
+      if (route.request().method() === 'POST') {
+        projectCreates.push(route.request().postDataJSON() as Record<string, unknown>);
+        projects = [project];
+        return json(route, project);
+      }
+      return route.fallback();
+    });
+    await page.route(/\/api\/conversations(?:\?.*)?$/, (route) => {
+      const url = new URL(route.request().url());
+      const scope = url.searchParams.get('scope');
+      if (scope === 'latest') return json(route, makeConversationDirectoryPage([ungrouped]));
+      if (scope === 'project' && url.searchParams.get('projectId') === project.id) {
+        const items = [
+          ...(ungroupedMoved
+            ? [
+                makeConversation(ungrouped, {
+                  projectId: project.id,
+                  directoryVersion: 2
+                })
+              ]
+            : []),
+          ...(chatCreated ? [makeConversation(projectConversationSnapshot.conversation)] : [])
+        ];
+        projectPageIds.push(items.map((item) => item.id));
+        return json(route, makeConversationDirectoryPage(items));
+      }
+      if (scope === 'ungrouped') {
+        const items = ungroupedMoved ? [] : [ungrouped];
+        ungroupedPageIds.push(items.map((item) => item.id));
+        return json(route, makeConversationDirectoryPage(items));
+      }
+      return json(route, makeConversationDirectoryPage(ungroupedMoved ? [] : [ungrouped]));
+    });
+    await page.route('**/api/conversation-templates', (route) =>
+      json(route, { templates: [template] })
+    );
+    await page.route('**/api/conversations/node-1/ungrouped-conversation*', (route) =>
+      json(route, { conversation: ungrouped, project: null })
+    );
+    await page.route('**/api/nodes/node-1/conversations/ungrouped-conversation/watch*', (route) =>
+      fulfillMockConversationWatch(page, route, ungrouped.id, ungroupedSnapshot)
+    );
+    await page.route('**/api/nodes/node-1/conversations', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      conversationCreates.push(route.request().postDataJSON() as Record<string, unknown>);
+      chatCreated = true;
+      return json(route, projectConversationSnapshot);
+    });
+    await page.route('**/api/nodes/node-1/conversations/ungrouped-conversation', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      conversationMoves.push(body);
+      ungroupedMoved = body['projectId'] === project.id;
+      return json(
+        route,
+        makeConversation(ungrouped, {
+          projectId: project.id,
+          directoryVersion: 2
+        })
+      );
+    });
+    await page.route('**/api/nodes/node-1/conversations/project-conversation/watch', (route) =>
+      fulfillMockConversationWatch(page, route, 'project-conversation', projectConversationSnapshot)
+    );
+    await page.route('**/api/nodes/node-1/conversations/project-conversation/messages', (route) =>
+      json(route, {
+        conversation: {
+          ...projectConversationSnapshot.conversation,
+          title: 'Deploy the release',
+          directoryVersion: 2,
+          titleSource: 'AUTO',
+          updatedAt: 11,
+          lastActivityAt: 11
+        },
+        run: { id: 'project-run', status: 'RUNNING', startedAt: 11, completedAt: null }
+      })
+    );
+
+    await openConversationHistory(page, ungrouped.id);
+    await page.locator('html').evaluate((element) => {
+      element.dataset.theme = 'dark';
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const history = page.getByRole('region', { name: '对话历史列表' });
+    await expect(history.getByRole('button', { name: '新建对话', exact: true })).toBeVisible();
+    const createProjectButton = page.getByRole('button', { name: '新建项目', exact: true });
+    await expect(createProjectButton).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('conversation-history-desktop-dark-initial.png')
+    });
+    await createProjectButton.click();
+    const dialog = page.getByRole('dialog', { name: '新建项目' });
+    await expect(dialog.getByRole('textbox', { name: '项目名称', exact: true })).toBeVisible();
+    await dialog.getByRole('textbox', { name: '项目名称', exact: true }).fill(project.name);
+    await page.screenshot({ path: testInfo.outputPath('conversation-project-create-dialog.png') });
+    await dialog.getByRole('button', { name: '创建', exact: true }).click();
+
+    const projectRow = history.getByRole('button', { name: `项目：${project.name}`, exact: true });
+    await expect(projectRow).toHaveAttribute('aria-expanded', 'false');
+    await projectRow.click();
+    await expect(projectRow).toHaveAttribute('aria-expanded', 'true');
+    await expect(projectCreates).toEqual([{ name: project.name }]);
+    await expect(conversationCreates).toHaveLength(0);
+    await expect(history.getByRole('button', { name: '对话', exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('conversation-history-desktop-dark.png') });
+
+    const ungroupedRow = history.getByRole('button', { name: ungrouped.title, exact: true });
+    await expect(ungroupedRow).toBeVisible();
+    await ungroupedRow.hover();
+    await history
+      .getByRole('button', { name: `“${ungrouped.title}”的更多操作`, exact: true })
+      .click();
+    const conversationMenu = page.getByRole('menu').last();
+    const moveGroup = conversationMenu.getByRole('group', { name: '移动到项目' });
+    await expect(
+      moveGroup.getByRole('menuitem', { name: project.name, exact: true })
+    ).toBeVisible();
+    await expect(moveGroup.getByRole('menuitem', { name: '新建项目', exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('conversation-move-menu.png') });
+    await moveGroup.getByRole('menuitem', { name: project.name, exact: true }).click();
+    await expect(conversationMoves).toEqual([{ projectId: project.id }]);
+    await expect.poll(() => ungroupedPageIds.at(-1)?.length).toBe(0);
+    await expect.poll(() => projectPageIds.at(-1)?.includes(ungrouped.id)).toBe(true);
+    await expect(history.getByRole('button', { name: ungrouped.title, exact: true })).toHaveCount(
+      1
+    );
+
+    await projectRow.hover();
+    await history
+      .getByRole('button', { name: `在“${project.name}”中新建对话`, exact: true })
+      .click();
+    const composer = page.getByRole('textbox', { name: '输入消息', exact: true });
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveAttribute('placeholder', `在“${project.name}”中新建聊天`);
+    expect(conversationCreates).toHaveLength(0);
+    await composer.fill('Deploy the release');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await expect.poll(() => conversationCreates.length).toBe(1);
+    expect(conversationCreates[0]).toMatchObject({ projectId: project.id });
+    await expect(
+      page.getByLabel('当前位置').getByText('Deploy the release', { exact: true })
+    ).toBeVisible();
+    await expect(
+      history.getByRole('button', { name: 'Deploy the release', exact: true })
+    ).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (!(await history.isVisible()))
+      await page.getByRole('button', { name: '对话', exact: true }).click();
+    await expect(history).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('conversation-history-mobile.png') });
+  });
+
+  test('Conversation history paginates projects before ungrouped chats in one scroll region and expands multiple groups', async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+
+    const projects = Array.from({ length: 22 }, (_, index) =>
+      makeConversationProject({
+        id: `project-${String(index + 1).padStart(2, '0')}`,
+        name: `Project ${String(index + 1).padStart(2, '0')}`,
+        createdAt: index + 1,
+        pinnedAt: null
+      })
+    );
+    const latestConversation = conversationSummary(
+      'project-01-chat-1',
+      'project-01 conversation 1',
+      'project-01',
+      100
+    );
+    const latestSnapshot = makeConversationSnapshot(latestConversation, 'project-01-session');
+    const latestProject = projects[0]!;
+    const firstProjects = projects.slice(0, 20);
+    const remainingProjects = projects.slice(20);
+    const projectPageGate = gate();
+    let projectContinuationStarted = false;
+    let ungroupedReads = 0;
+    let latestReads = 0;
+    const requestOrder: string[] = [];
+
+    await page.route(/\/api\/conversation-projects(?:\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const cursor = new URL(route.request().url()).searchParams.get('cursor');
+      requestOrder.push(cursor === null ? 'projects:first' : 'projects:next');
+      if (cursor === null)
+        return json(route, makeConversationProjectPage(firstProjects, 'projects-next'));
+      projectContinuationStarted = true;
+      await projectPageGate.promise;
+      return json(route, makeConversationProjectPage(remainingProjects));
+    });
+    await page.route(/\/api\/conversations(?:\?.*)?$/, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const scope = query.get('scope');
+      if (scope === 'latest') {
+        latestReads += 1;
+        return json(route, makeConversationDirectoryPage([latestConversation]));
+      }
+      if (scope === 'project') {
+        const projectId = query.get('projectId');
+        const index = Number(projectId?.slice('project-'.length)) || 0;
+        requestOrder.push(`project:${projectId}`);
+        if (index > 0 && index <= 2) {
+          const firstConversation =
+            index === 1
+              ? latestConversation
+              : conversationSummary(
+                  `${projectId}-chat-1`,
+                  `${projectId} conversation 1`,
+                  projectId,
+                  100
+                );
+          return json(
+            route,
+            makeConversationDirectoryPage([
+              firstConversation,
+              conversationSummary(
+                `${projectId}-chat-2`,
+                `${projectId} conversation 2`,
+                projectId,
+                99
+              )
+            ])
+          );
+        }
+        return json(route, makeConversationDirectoryPage([]));
+      }
+      if (scope === 'ungrouped') {
+        ungroupedReads += 1;
+        requestOrder.push('ungrouped');
+        return json(
+          route,
+          makeConversationDirectoryPage([
+            conversationSummary('ungrouped-1', 'Unassigned conversation 1', null, 50),
+            conversationSummary('ungrouped-2', 'Unassigned conversation 2', null, 49)
+          ])
+        );
+      }
+      return json(route, makeConversationDirectoryPage([]));
+    });
+    await page.route('**/api/conversations/node-1/project-01-chat-1*', (route) =>
+      json(route, { conversation: latestConversation, project: latestProject })
+    );
+    await page.route('**/api/nodes/node-1/conversations/project-01-chat-1/watch*', (route) =>
+      fulfillMockConversationWatch(page, route, latestConversation.id, latestSnapshot)
+    );
+
+    await openConversationHistory(page, latestConversation.id);
+    await page.locator('html').evaluate((element) => {
+      element.dataset.theme = 'dark';
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const history = page.getByRole('region', { name: '对话历史列表' });
+    const projectOne = history.getByRole('button', { name: '项目：Project 01', exact: true });
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'false');
+    expect(latestReads).toBeGreaterThan(0);
+    const finalFirstPageProject = history.getByRole('button', {
+      name: '项目：Project 20',
+      exact: true
+    });
+    await expect(finalFirstPageProject).toBeVisible();
+    await history.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await expect.poll(() => projectContinuationStarted).toBe(true);
+    expect(ungroupedReads).toBe(0);
+    projectPageGate.release();
+    await expect(
+      history.getByRole('button', { name: '项目：Project 22', exact: true })
+    ).toBeVisible();
+    await expect.poll(() => ungroupedReads).toBe(1);
+    expect(requestOrder.indexOf('projects:next')).toBeLessThan(requestOrder.indexOf('ungrouped'));
+
+    const projectTwo = history.getByRole('button', { name: '项目：Project 02', exact: true });
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'false');
+    await expect(projectTwo).toHaveAttribute('aria-expanded', 'false');
+    await projectOne.click();
+    await expect(
+      history.getByRole('button', { name: 'project-01 conversation 1', exact: true })
+    ).toBeVisible();
+    await projectTwo.click();
+    await expect(
+      history.getByRole('button', { name: 'project-02 conversation 1', exact: true })
+    ).toBeVisible();
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'true');
+    await expect(projectTwo).toHaveAttribute('aria-expanded', 'true');
+
+    await expect(history.getByRole('button', { name: '对话', exact: true })).toBeVisible();
+    await expect(
+      history.getByRole('button', { name: 'Unassigned conversation 1', exact: true })
+    ).toBeVisible();
+    const nestedScrollAreas = await history.evaluate(
+      (region) =>
+        [...region.querySelectorAll<HTMLElement>('*')].filter((element) => {
+          const style = getComputedStyle(element);
+          return (
+            (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+            element.scrollHeight > element.clientHeight + 1
+          );
+        }).length
+    );
+    await expect
+      .poll(() => history.evaluate((element) => element.scrollHeight > element.clientHeight))
+      .toBe(true);
+    expect(nestedScrollAreas).toBe(0);
+
+    await history.evaluate((element) => element.scrollTo(0, 0));
+    await page.screenshot({
+      path: testInfo.outputPath('conversation-history-desktop-waterfall.png')
+    });
+    await projectOne.click();
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'false');
+    await expect(
+      history.getByRole('button', { name: 'project-01 conversation 1', exact: true })
+    ).toBeHidden();
+    await expect(
+      history.getByRole('button', { name: 'project-02 conversation 1', exact: true })
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (!(await history.isVisible()))
+      await page.getByRole('button', { name: '对话', exact: true }).click();
+    await expect(history).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('conversation-history-mobile-waterfall.png')
+    });
+  });
+
+  test('Collapsing unavailable projects loads ungrouped chats and preserves project retry', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+    const chat = conversationSummary('unassigned', 'Independent chat', null, 1);
+    const snapshot = makeConversationSnapshot(chat, 'independent-session');
+    let projects = 0;
+    let ungrouped = 0;
+    await page.route(/\/api\/conversation-projects(?:\?.*)?$/, (route) =>
+      ++projects === 1
+        ? json(
+            route,
+            {
+              error: {
+                code: 'SERVICE_UNAVAILABLE',
+                message: 'Projects unavailable',
+                requestId: 'projects'
+              }
+            },
+            503
+          )
+        : json(route, makeConversationProjectPage([]))
+    );
+    await page.route(/\/api\/conversations(?:\?.*)?$/, (route) => {
+      if (new URL(route.request().url()).searchParams.get('scope') === 'ungrouped') ungrouped++;
+      return json(route, makeConversationDirectoryPage([chat]));
+    });
+    await page.route('**/api/conversations/node-1/unassigned*', (route) =>
+      json(route, { conversation: chat, project: null })
+    );
+    await page.route('**/api/nodes/node-1/conversations/unassigned/watch*', (route) =>
+      fulfillMockConversationWatch(page, route, chat.id, snapshot)
+    );
+    await openConversationHistory(page, chat.id);
+    const history = page.getByRole('region', { name: '对话历史列表' });
+    const toggle = history.getByRole('button', { name: '项目', exact: true });
+    const retry = history.getByRole('button', { name: '加载失败，点击重试', exact: true });
+    await expect(retry).toBeVisible();
+    expect(ungrouped).toBe(0);
+    await toggle.click();
+    const row = history.getByRole('button', { name: chat.title, exact: true });
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    await toggle.click();
+    await expect(retry).toBeVisible();
+    expect(projects).toBe(1);
+    await retry.click();
+    await expect(history.getByText('暂无项目', { exact: true })).toBeVisible();
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    expect(ungrouped).toBe(1);
+  });
+
+  test('Conversation directory stays visible and retryable while its Node is offline', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await mockConsoleApi(
+      page,
+      'MANAGED',
+      ['history.read', 'turn.start'],
+      [],
+      'GIT_WORKSPACE',
+      false
+    );
+    const project = makeConversationProject({
+      id: 'offline-project',
+      name: 'Offline project',
+      pinnedAt: null,
+      createdAt: 1
+    });
+    const offlineConversation = conversationSummary(
+      'offline-conversation',
+      'Conversation while offline',
+      project.id,
+      1
+    );
+    let watchReads = 0;
+    const nodeCollectionReads: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (/^\/api\/nodes\/node-1\/conversations(?:\?.*)?$/u.test(url.pathname + url.search))
+        nodeCollectionReads.push(`${request.method()} ${url.pathname}${url.search}`);
+    });
+    await page.route(/\/api\/conversation-projects(?:\?.*)?$/, (route) =>
+      json(route, makeConversationProjectPage([project]))
+    );
+    await page.route(/\/api\/conversations(?:\?.*)?$/, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get('scope') === 'latest')
+        return json(route, makeConversationDirectoryPage([offlineConversation]));
+      return query.get('scope') === 'project'
+        ? json(route, makeConversationDirectoryPage([offlineConversation]))
+        : json(route, makeConversationDirectoryPage([]));
+    });
+    await page.route('**/api/conversations/node-1/offline-conversation*', (route) =>
+      json(route, { conversation: offlineConversation, project })
+    );
+    await page.route('**/api/nodes/node-1/conversations/offline-conversation', (route) =>
+      json(
+        route,
+        {
+          error: {
+            code: 'NODE_OFFLINE',
+            message: 'Node is offline.',
+            details: 'Reconnect the Node.',
+            requestId: 'conversation-offline-snapshot'
+          }
+        },
+        503
+      )
+    );
+    await page.route('**/api/nodes/node-1/conversations/offline-conversation/watch', (route) => {
+      if (route.request().method() === 'DELETE') return json(route, {});
+      watchReads += 1;
+      return json(
+        route,
+        {
+          error: {
+            code: 'NODE_OFFLINE',
+            message: 'Node is offline.',
+            details: 'Reconnect the Node.',
+            requestId: 'conversation-offline-request'
+          }
+        },
+        503
+      );
+    });
+
+    await openConversationHistory(page, offlineConversation.id);
+    await expect.poll(() => watchReads).toBe(1);
+    const history = page.getByRole('region', { name: '对话历史列表' });
+    const projectRow = history.getByRole('button', { name: `项目：${project.name}`, exact: true });
+    await expect(projectRow).toBeVisible();
+    await expect(projectRow).toHaveAttribute('aria-expanded', 'false');
+    await projectRow.click();
+    await expect(projectRow).toHaveAttribute('aria-expanded', 'true');
+    const conversationRow = history.getByRole('button', {
+      name: offlineConversation.title,
+      exact: true
+    });
+    await expect(conversationRow).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('对话加载失败：承载 Node 当前离线。');
+    const retryButton = page.getByRole('button', { name: '加载失败，点击重试', exact: true });
+    await expect(retryButton).toBeVisible();
+    await expect(conversationRow).toBeVisible();
+    await expect(projectRow).toBeVisible();
+    expect(nodeCollectionReads).toEqual([]);
+    await retryButton.click();
+    await expect.poll(() => watchReads).toBe(2);
+    await expect(conversationRow).toBeVisible();
+  });
+});

@@ -9,7 +9,7 @@ import { workbenchShellZhCN } from '@myagentroam/web-core/workbench-shell-messag
 import { workbenchCompositionZhCN } from '@myagentroam/web-core/workbench-composition-messages';
 import { notificationsZhCN } from '@myagentroam/web-core/notification-messages';
 import { personalSettingsZhCN } from '@myagentroam/web-core/settings-messages';
-import { hostedConversationsZhCN } from '@myagentroam/web-core/hosted-conversation-messages';
+import { conversationsZhCN } from '@myagentroam/web-core/conversation-directory-messages';
 import { conversationUiZhCN } from '@myagentroam/web-core/conversation-ui-messages';
 import { workspaceInspectorZhCN } from '@myagentroam/web-core/workspace-inspector-messages';
 import { filePreviewZhCN } from '@myagentroam/web-core/file-preview-messages';
@@ -74,10 +74,9 @@ export const zhCN = {
     ENTERPRISE_LICENSE_REQUIRED: '此功能需要有效的企业许可证。',
     NODE_OWNERSHIP_WORKSPACE_INCOMPATIBLE:
       '无法修改节点归属：该节点下存在不属于所选组织或其子组织的工作区。请先将这些工作区迁移至所选组织或其子组织，再重试。',
-    CONVERSATION_HOSTING_STORAGE_FULL:
-      hostedConversationsZhCN.errors.CONVERSATION_HOSTING_STORAGE_FULL,
+    CONVERSATION_HOSTING_STORAGE_FULL: conversationsZhCN.errors.CONVERSATION_HOSTING_STORAGE_FULL,
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
-      hostedConversationsZhCN.errors.CONVERSATION_HOSTING_STORAGE_UNAVAILABLE,
+      conversationsZhCN.errors.CONVERSATION_HOSTING_STORAGE_UNAVAILABLE,
     CONVERSATION_HOSTING_CLEANUP_INPUT_INVALID: '非活跃阈值必须是 1–365 天。',
     CONVERSATION_HOSTING_MAINTENANCE_RESPONSE_INVALID: 'Node 返回了无效的对话存储维护响应。'
   },
@@ -348,7 +347,7 @@ export const zhCN = {
     httpBasic: 'HTTP Basic',
     postBody: 'POST 请求体',
     jsonBody: 'JSON 请求体',
-    workingElapsed: hostedConversationsZhCN.common.workingElapsed,
+    workingElapsed: conversationsZhCN.common.workingElapsed,
     unableToPinSession: workbenchCompositionZhCN.common.unableToPinSession,
     unableToUnpinSession: workbenchCompositionZhCN.common.unableToUnpinSession,
     webReady: workbenchPageZhCN.common.webReady,
@@ -653,7 +652,7 @@ export const zhCN = {
     errorWorkspaceNotFound: templateManagementZhCN.errorWorkspaceNotFound,
     errorAdminRequired: '只有企业管理员可以管理模板授权。'
   },
-  hostedConversations: hostedConversationsZhCN.hostedConversations,
+  conversations: conversationsZhCN.conversations,
   conversationHostingEnablement: hostingManagementZhCN.conversationHostingEnablement,
   conversationHostingMaintenance: hostingManagementZhCN.conversationHostingMaintenance,
   marAgentModels: {
@@ -917,7 +916,7 @@ export const zhCN = {
   connectors: modelManagementZhCN.connectors,
   passwordGate: authenticationZhCN.passwordGate,
   workbench: {
-    sending: hostedConversationsZhCN.workbench.sending,
+    sending: conversationsZhCN.workbench.sending,
     oauthFailure: 'OAuth 操作失败，请重试或联系管理员。',
     recoverUpload: workbenchPageZhCN.workbench.recoverUpload,
     closeSidebar: workbenchPageZhCN.workbench.closeSidebar,
@@ -936,7 +935,7 @@ export const zhCN = {
     loginWith: '使用 {provider} 登录'
   },
   presentation: {
-    lastActivity: hostedConversationsZhCN.presentation.lastActivity,
+    lastActivity: conversationsZhCN.presentation.lastActivity,
     detail: conversationUiZhCN.presentation.detail,
     input: conversationUiZhCN.presentation.input,
     output: conversationUiZhCN.presentation.output,

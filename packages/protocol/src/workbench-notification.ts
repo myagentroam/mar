@@ -50,7 +50,7 @@ export const notificationTargetSchema = z.discriminatedUnion('targetType', [
     .strict(),
   z
     .object({
-      targetType: z.literal('HOSTED_CONVERSATION'),
+      targetType: z.literal('CONVERSATION'),
       nodeId: identity,
       conversationId: identity,
       conversationName: z.string()

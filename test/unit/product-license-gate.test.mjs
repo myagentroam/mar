@@ -103,7 +103,7 @@ test('source licensing preserves the core boundary and enterprise activation is 
   assert.match(license, /Enterprise Features require a valid Enterprise License/);
   assert.match(license, /An Enterprise License does not grant redistribution/);
   assert.match(license, /Independent Apache-2\.0 components/);
-  assert.match(license, /HostedConversation/);
+  assert.match(license, /Conversation/);
   assert.match(license, /Licensor and contact: aCHAOS \(achaosxyz@gmail\.com\)/);
   assert.match(license, /ordinary choice-of-law rules/);
   assert.match(scope, /LicenseRef-MAR-ESAL-1\.0/);

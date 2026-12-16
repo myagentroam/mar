@@ -1,6 +1,6 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # Configuration Reference
@@ -22,7 +22,7 @@ Use the **Owner** column to find where to change each setting. If a service need
 | `serverUrl`, `allowedRoots`, `dataDirectory`                                      | Node private JSON        | Server connection, permitted Workspace roots and private storage; restart Node after changes.                                                                                |
 | `directTransfer.udpPortRangeBegin`, `directTransfer.udpPortRangeEnd`              | Node private JSON        | UDP range for authorized LAN direct connections; restart Node after changes.                                                                                                 |
 | `conversationHosting.enabled`, `computerUse.enabled`                              | Node private JSON        | Security-sensitive capabilities managed from Node details; supported changes apply without a manual restart. Computer Use uses the managed Cua Driver and is off by default. |
-| `conversationHosting.storeDirectory`, `conversationHosting.inactiveRetentionDays` | Node private JSON        | Hosted conversation storage and permanent inactivity retention; stop Node and back up before changing, then restart.                                                         |
+| `conversationHosting.storeDirectory`, `conversationHosting.inactiveRetentionDays` | Node private JSON        | Conversation storage and permanent inactivity retention; stop Node and back up before changing, then restart.                                                                |
 | `MAR_CLAUDE_CONTEXT_WINDOW_TOKENS`                                                | Node service environment | Claude Code context-window display limit; restart Node after changes.                                                                                                        |
 | `MAR_AGENT_WEB_FETCH_ALLOW_UNTRUSTED_TLS`                                         | Node service environment | Security-sensitive certificate-validation setting; restart Node after changes.                                                                                               |
 
@@ -36,7 +36,7 @@ Under **System Configuration > HTML preview origin**, an administrator can set a
 
 Authorized ordinary Workspace file, Git, and terminal direct connections share the UDP port pool `49152-49215` by default. At startup, each Node process obtains one free port from its configured range and uses ICE UDP Mux so every Probe, file-transfer, and terminal connection in that process reuses the same port. Override the pool with both `directTransfer.udpPortRangeBegin` and `directTransfer.udpPortRangeEnd`; values must be within `1024..65535`, ordered, and span no more than 256 ports. Set both values to the same port for a fixed single-port deployment, or assign non-overlapping ports or ranges when multiple Nodes require isolation. Permit the configured range only from the actual browser LAN. Exhausted or blocked ranges do not prevent Node connectivity; supported file and terminal operations can use Server relay, while an interrupted operation may need retrying.
 
-On a supported online Linux Node, a system administrator can enable Bubblewrap-hosted conversations from Node details. The Node writes `conversationHosting.enabled` to its private configuration and initializes hosting immediately. Existing directory and retention settings are preserved; when absent, the Node uses `hosted-conversations` and `60` days. `conversationHosting.storeDirectory` must be a non-empty relative directory inside `dataDirectory`; absolute paths, `.` and `..` segments, and paths that escape the private data directory are rejected. `conversationHosting.inactiveRetentionDays` accepts `1` through `365`.
+On a supported online Linux Node, a system administrator can enable conversation hosting with Bubblewrap from Node details. The Node writes `conversationHosting.enabled` to its private configuration and initializes hosting immediately. Existing directory and retention settings are preserved; when absent, the Node uses `hosted-conversations` and `60` days. `conversationHosting.storeDirectory` must be a non-empty relative directory inside `dataDirectory`; absolute paths, `.` and `..` segments, and paths that escape the private data directory are rejected. `conversationHosting.inactiveRetentionDays` accepts `1` through `365`.
 
 Node details can also disable hosting. Disable preserves the hosted directory, SQLite index, and conversation history, but Node rejects the request while a hosted Run is active or starting; it never cancels that Run. Stop Node and back up the private data before changing the directory or retention setting. Automatic inactivity cleanup permanently deletes threshold-qualified conversations. A user-confirmed conversation deletion is also immediately permanent and has no recovery window.
 

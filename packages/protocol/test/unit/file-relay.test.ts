@@ -58,6 +58,6 @@ describe('binary file relay', () => {
     expect(isFileRelayOperation('browser.download', command('stream'))).toBe(false);
     expect(isFileRelayOperation('browser.download', command('workspace'))).toBe(false);
     expect(isFileRelayOperation('workspace.file.content.read', { preview: {} })).toBe(false);
-    expect(isFileRelayOperation('conversation.hosted.files.upload.complete', {})).toBe(false);
+    expect(isFileRelayOperation('conversation.runtime.files.upload.complete', {})).toBe(false);
   });
 });

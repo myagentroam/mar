@@ -14,7 +14,7 @@ import type { WorkbenchFilesView } from '../service/workspace-file-tools-control
 import type { WorkbenchAsideView } from '../service/workbench-aside-service.js';
 import type { WorkbenchSelectionView } from '../service/workbench-session-selection-service.js';
 import type { WorkbenchSessionListView } from '../service/workspace-session-service.js';
-import type { WorkbenchHostedView } from '../service/hosted-conversation-workspace-service.js';
+import type { WorkbenchConversationView } from '../service/conversation-workspace-service.js';
 import type { WorkbenchTerminalView } from '../service/terminal-service.js';
 import type { WorkbenchTreeView } from '../service/workbench-workspace-tree-controller.js';
 import type { WorkbenchLayoutView } from '../service/workbench-layout-service.js';
@@ -34,7 +34,7 @@ export interface WorkbenchShellView<
 > {
   readonly application: WorkbenchApplicationView<ManagementSection>;
   readonly files: WorkbenchFilesView;
-  readonly hosted: WorkbenchHostedView;
+  readonly conversation: WorkbenchConversationView;
   readonly identity: WorkbenchIdentityView;
   readonly interactions: WorkbenchInteractionsView;
   readonly layout: WorkbenchLayoutView;
@@ -60,7 +60,7 @@ export interface WorkbenchSurfaceView<
   readonly browserConnectionReady: () => boolean;
   readonly browserQuoteTarget: () => ComposerQuoteTarget | undefined;
   readonly files: WorkbenchFilesView;
-  readonly hosted: WorkbenchHostedView;
+  readonly conversation: WorkbenchConversationView;
   readonly identity: WorkbenchIdentityView;
   readonly interactions: WorkbenchInteractionsView;
   readonly layout: WorkbenchLayoutView;

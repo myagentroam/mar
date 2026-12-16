@@ -7,26 +7,26 @@ import type { NodeConfig } from '../../src/config.js';
 import { ConversationHostingLifecycleService } from '../../src/service/conversation-hosting-lifecycle-service.js';
 import { ConversationHostingMaintenanceService } from '../../src/service/conversation-hosting-maintenance-service.js';
 import { ConversationTemplateNodeService } from '../../src/service/conversation-template-node-service.js';
-import { HostedConversationNodeService } from '../../src/hosting/hosted-conversation-node-service.js';
-import { HostedConversationStore } from '../../src/hosting/hosted-conversation-store.js';
-import { MarAgentHostedConversationRuntime } from '../../src/runner/mar-agent/hosted-conversation-runtime.js';
+import { ConversationNodeService } from '../../src/hosting/conversation-node-service.js';
+import { ConversationStore } from '../../src/hosting/conversation-store.js';
+import { MarAgentConversationRuntime } from '../../src/runner/mar-agent/conversation-runtime.js';
 
-vi.mock('../../src/hosting/hosted-conversation-store.js', () => ({
-  HostedConversationStore: vi.fn(function HostedConversationStoreMock() {})
+vi.mock('../../src/hosting/conversation-store.js', () => ({
+  ConversationStore: vi.fn(function ConversationStoreMock() {})
 }));
 vi.mock('../../src/service/conversation-template-node-service.js', () => ({
   ConversationTemplateNodeService: vi.fn(function ConversationTemplateNodeServiceMock() {})
 }));
-vi.mock('../../src/hosting/hosted-conversation-node-service.js', () => ({
-  HostedConversationNodeService: vi.fn(function HostedConversationNodeServiceMock() {})
+vi.mock('../../src/hosting/conversation-node-service.js', () => ({
+  ConversationNodeService: vi.fn(function ConversationNodeServiceMock() {})
 }));
 vi.mock('../../src/service/conversation-hosting-maintenance-service.js', () => ({
   ConversationHostingMaintenanceService: vi.fn(
     function ConversationHostingMaintenanceServiceMock() {}
   )
 }));
-vi.mock('../../src/runner/mar-agent/hosted-conversation-runtime.js', () => ({
-  MarAgentHostedConversationRuntime: vi.fn(function MarAgentHostedConversationRuntimeMock() {})
+vi.mock('../../src/runner/mar-agent/conversation-runtime.js', () => ({
+  MarAgentConversationRuntime: vi.fn(function MarAgentConversationRuntimeMock() {})
 }));
 
 const directories: string[] = [];
@@ -62,7 +62,7 @@ describe('ConversationHostingLifecycleService', () => {
       gate.resolve();
       await closing;
       expect(generation.runtimeDispose).toHaveBeenCalledOnce();
-      expect(fixture.lifecycle.handler('conversation.hosted.list')).toBeUndefined();
+      expect(fixture.lifecycle.handler('conversation.runtime.list')).toBeUndefined();
     }
   );
 
@@ -100,9 +100,10 @@ describe('ConversationHostingLifecycleService', () => {
     expect(fixture.lifecycle.handler('conversation.template.source.inspect')).toBe(
       fixture.generations[0]!.templateHandler
     );
-    expect(fixture.lifecycle.handler('conversation.hosted.list')).toBe(
-      fixture.generations[0]!.hostedHandler
+    expect(fixture.lifecycle.handler('conversation.runtime.get')).toBe(
+      fixture.generations[0]!.conversationHandler
     );
+    expect(fixture.lifecycle.handler('conversation.runtime.list')).toBeUndefined();
     expect(fixture.lifecycle.handler('conversation.hosting.storage.inspect')).toBe(
       fixture.generations[0]!.maintenanceHandler
     );
@@ -119,14 +120,14 @@ describe('ConversationHostingLifecycleService', () => {
   it('keeps partial initialization private and releases it when maintenance startup fails', async () => {
     const fixture = await lifecycleFixture([{}, { failMaintenanceStart: true }]);
     await fixture.lifecycle.initialize();
-    const previousHandler = fixture.lifecycle.handler('conversation.hosted.list');
+    const previousHandler = fixture.lifecycle.handler('conversation.runtime.get');
     expect(previousHandler).toBeDefined();
 
     await fixture.lifecycle.initialize();
 
-    expect(fixture.lifecycle.handler('conversation.hosted.list')).not.toBe(previousHandler);
+    expect(fixture.lifecycle.handler('conversation.runtime.get')).not.toBe(previousHandler);
     expect(fixture.lifecycle.handler('conversation.template.source.inspect')).toBeUndefined();
-    expect(fixture.lifecycle.handler('conversation.hosted.list')).toBeUndefined();
+    expect(fixture.lifecycle.handler('conversation.runtime.list')).toBeUndefined();
     expect(fixture.lifecycle.handler('conversation.hosting.storage.inspect')).toBeUndefined();
     await expect(fixture.lifecycle.project(fixture.capabilities)).resolves.toMatchObject({
       conversationHosting: { state: 'UNAVAILABLE', acceptsNewConversations: false }
@@ -142,14 +143,14 @@ describe('ConversationHostingLifecycleService', () => {
   it('replaces disabled resources on reinitialization and keeps resume bound to its original handler', async () => {
     const fixture = await lifecycleFixture();
     await fixture.lifecycle.initialize();
-    const originalHandler = fixture.lifecycle.handler('conversation.hosted.list');
+    const originalHandler = fixture.lifecycle.handler('conversation.runtime.get');
     const resumeOriginal = fixture.lifecycle.prepareForDisable();
 
     await fixture.lifecycle.initialize();
-    const replacementHandler = fixture.lifecycle.handler('conversation.hosted.list');
+    const replacementHandler = fixture.lifecycle.handler('conversation.runtime.get');
     const resumeReplacement = fixture.lifecycle.prepareForDisable();
 
-    expect(replacementHandler).toBe(fixture.generations[1]!.hostedHandler);
+    expect(replacementHandler).toBe(fixture.generations[1]!.conversationHandler);
     expect(replacementHandler).not.toBe(originalHandler);
     expect(fixture.generations[0]!.maintenanceDispose).toHaveBeenCalledOnce();
     resumeOriginal?.();
@@ -170,13 +171,13 @@ describe('ConversationHostingLifecycleService', () => {
     });
     await Promise.resolve();
     expect(disposed).toBe(false);
-    expect(fixture.lifecycle.handler('conversation.hosted.list')).toBeUndefined();
+    expect(fixture.lifecycle.handler('conversation.runtime.list')).toBeUndefined();
 
     startGate.resolve();
     await Promise.all([initialization, disposal]);
 
     expect(fixture.lifecycle.handler('conversation.template.source.inspect')).toBeUndefined();
-    expect(fixture.lifecycle.handler('conversation.hosted.list')).toBeUndefined();
+    expect(fixture.lifecycle.handler('conversation.runtime.list')).toBeUndefined();
     expect(fixture.lifecycle.handler('conversation.hosting.storage.inspect')).toBeUndefined();
     expect(fixture.generations[0]!.maintenanceDispose).toHaveBeenCalledOnce();
     expect(fixture.generations[0]!.hostedDispose).toHaveBeenCalledOnce();
@@ -215,7 +216,7 @@ interface GenerationPlan {
 
 interface Generation {
   readonly templateHandler: () => Promise<string>;
-  readonly hostedHandler: () => Promise<string>;
+  readonly conversationHandler: () => Promise<string>;
   readonly maintenanceHandler: () => Promise<string>;
   readonly maintenanceStart: ReturnType<typeof vi.fn>;
   readonly storageCapacity: ReturnType<typeof vi.fn>;
@@ -233,7 +234,7 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
   let constructing: Generation | undefined;
   const storeInstances: object[] = [];
 
-  vi.mocked(HostedConversationStore).mockImplementation(function createStore() {
+  vi.mocked(ConversationStore).mockImplementation(function createStore() {
     const generation = createGeneration();
     const store = {
       initialize: vi.fn(async () => undefined),
@@ -259,12 +260,12 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
     } as never
   );
 
-  vi.mocked(MarAgentHostedConversationRuntime).mockImplementation(function createRuntime() {
+  vi.mocked(MarAgentConversationRuntime).mockImplementation(function createRuntime() {
     if (!constructing) throw new Error('TEST_GENERATION_NOT_FOUND');
     return { dispose: constructing.runtimeDispose } as never;
   } as never);
 
-  vi.mocked(HostedConversationNodeService).mockImplementation(function createHostedService(input: {
+  vi.mocked(ConversationNodeService).mockImplementation(function createHostedService(input: {
     store: object;
   }) {
     const generation = generationByStore.get(input.store);
@@ -277,7 +278,7 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
           generation.accepting = true;
         };
       }),
-      operations: vi.fn(() => ({ 'conversation.hosted.list': generation.hostedHandler }))
+      operations: vi.fn(() => ({ 'conversation.runtime.get': generation.conversationHandler }))
     } as never;
   } as never);
 
@@ -310,7 +311,7 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
     allowedRoots: [],
     dataDirectory: join(directory, 'data'),
     nodeId: 'node-1',
-    conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' }
+    conversationHosting: { enabled: true, storeDirectory: 'conversations' }
   };
   const capabilities = {
     platform: 'linux',
@@ -324,7 +325,10 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
     capabilities: () => capabilities,
     probe: async () => ({ available: true, version: 'test' }),
     runtime: {} as never,
-    host: {} as never
+    host: {
+      controlConnected: vi.fn(() => false),
+      sendConversationDirectoryChange: vi.fn(() => undefined)
+    } as never
   });
   return { lifecycle, generations, capabilities };
 }
@@ -332,7 +336,7 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
 function createGeneration(): Generation {
   return {
     templateHandler: vi.fn(async () => 'template'),
-    hostedHandler: vi.fn(async () => 'hosted'),
+    conversationHandler: vi.fn(async () => 'hosted'),
     maintenanceHandler: vi.fn(async () => 'maintenance'),
     maintenanceStart: vi.fn(),
     storageCapacity: vi.fn(),

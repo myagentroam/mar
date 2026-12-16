@@ -1,6 +1,6 @@
 ---
 title: 网络、TLS 与 WebSocket
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # 网络、TLS 与 WebSocket
@@ -16,7 +16,7 @@ lastUpdated: 2026-12-12
 
 Server 由同一个 HTTP listener 提供 Web、帮助、API 和 WebSocket。可直接使用 HTTP，也可由反向代理终止 TLS；代理必须转发 WebSocket Upgrade，并为 Agent 运行等长连接设置足够的超时。页面、API 和 WebSocket 应使用同一公开入口；HTTPS 页面不能连接明文 HTTP API 或 WS。Cookie 的 `Secure` 属性按公开入口协议选择。不要缓存需鉴权的 API 响应或已升级的连接。HTTP 不加密传输，在不可信网络中建议使用 HTTPS。
 
-节点只主动连接 Server，不提供浏览器 HTTP API，也不需要公网入站端口。普通工作区的文件、Git 和终端可在能力与授权允许时使用局域网直连；托管对话不走此路径。启用直连后，节点从私有配置 `directTransfer.udpPortRangeBegin..udpPortRangeEnd` 中选择一个 UDP 端口（默认 `49152-49215`），并通过 ICE UDP Mux 复用。防火墙仅允许浏览器所在局域网访问该范围，不能向公网开放。若需精确防火墙规则，将起止值设为同一固定端口；同一主机上的多个节点应使用不同端口。端口不可达时，连接可经 Server 中继，但已开始的传输仍可能失败，需要重试。
+节点只主动连接 Server，不提供浏览器 HTTP API，也不需要公网入站端口。普通工作区的文件、Git 和终端可在能力与授权允许时使用局域网直连；对话不走此路径。启用直连后，节点从私有配置 `directTransfer.udpPortRangeBegin..udpPortRangeEnd` 中选择一个 UDP 端口（默认 `49152-49215`），并通过 ICE UDP Mux 复用。防火墙仅允许浏览器所在局域网访问该范围，不能向公网开放。若需精确防火墙规则，将起止值设为同一固定端口；同一主机上的多个节点应使用不同端口。端口不可达时，连接可经 Server 中继，但已开始的传输仍可能失败，需要重试。
 
 **成功标志：** 登录后实时状态会更新，节点在线，终端可以连接并在短暂断网后重连。
 

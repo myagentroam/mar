@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
-import type { HostedConversationSnapshot } from '../../packages/protocol/src/index.js';
+import type { ConversationSnapshot } from '../../packages/protocol/src/index.js';
 import {
   decodeTerminalMessage,
   encodeTerminalMessage
@@ -16,7 +16,7 @@ import {
 import WsClient from '../../ee/server/node_modules/ws/wrapper.mjs';
 import { responseJson, terminalOutput } from './support/release-smoke-fixture.js';
 import { expectWorkspaceRun, startWorkspaceRun, test } from './support/release-artifact-test.js';
-import { templateDraft } from './support/hosted-conversation-flow-fixture.js';
+import { templateDraft } from './support/conversation-flow-fixture.js';
 import { testRelayPath } from './support/node-relay-fixture.js';
 
 test('Release Node continues a model session, reads and writes files, and relays a Terminal', async ({
@@ -192,11 +192,11 @@ test(
       )
       .toBe('SUCCEEDED');
     const result = await smoke.write<{ conversation: { id: string } }>(
-      `/api/nodes/${nodeId}/hosted-conversations`,
+      `/api/nodes/${nodeId}/conversations`,
       { templateId, clientRequestId: 'release-smoke-conversation' },
       201
     );
-    const path = `/api/nodes/${nodeId}/hosted-conversations/${result.conversation.id}`;
+    const path = `/api/nodes/${nodeId}/conversations/${result.conversation.id}`;
     await smoke.write(
       `${path}/messages`,
       {
@@ -210,9 +210,7 @@ test(
     await expect
       .poll(
         async () => {
-          const snapshot = await responseJson<HostedConversationSnapshot>(
-            await smoke.api.get(path)
-          );
+          const snapshot = await responseJson<ConversationSnapshot>(await smoke.api.get(path));
           return {
             status: snapshot.turns.at(-1)?.status,
             activeRun: snapshot.run,
@@ -233,7 +231,7 @@ test(
         error: null,
         replies: ['Hosted conversation']
       });
-    const snapshot = await responseJson<HostedConversationSnapshot>(await smoke.api.get(path));
+    const snapshot = await responseJson<ConversationSnapshot>(await smoke.api.get(path));
     expect(snapshot.turns.flatMap((turn) => turn.items)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

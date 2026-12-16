@@ -173,7 +173,7 @@ for (const scenario of [
     });
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
     if (scenario === 'navigation') {
-      await page.route('**/api/hosted-conversations?limit=20', (route) =>
+      await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
         json(route, { items: [], nextCursor: null })
       );
       await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));

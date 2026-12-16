@@ -41,7 +41,7 @@ function pageFixture(
     selection: {},
     notifications: {},
     uploads: {},
-    hosted: {},
+    conversation: {},
     resources: { nodes: [], nodeLabel: () => '' },
     interactions: {},
     sessionList: { sessions: [] }

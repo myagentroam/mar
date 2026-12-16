@@ -1,6 +1,6 @@
 ---
 title: npm Quick Start
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # npm Quick Start
@@ -38,7 +38,7 @@ The managed Node in Windows Quick Start uses IPv4 for direct connections. When o
 
 ## Sign in and start work
 
-Follow [First Sign-in and Password Change](first-login.md). Change the initial administrator password immediately. Wait for the local Node to report online, then [register a Workspace](register-workspace.md) under the deployment's `workspace` directory. By default, only directories within this location can be registered as Workspaces; hosted conversations are not enabled automatically. Configure a model and credentials before [starting a session](first-agent-session.md); an online Node or `/health` alone does not prove an Agent can execute.
+Follow [First Sign-in and Password Change](first-login.md). Change the initial administrator password immediately. Wait for the local Node to report online, then [register a Workspace](register-workspace.md) under the deployment's `workspace` directory. By default, only directories within this location can be registered as Workspaces; conversations are not enabled automatically. Configure a model and credentials before [starting a session](first-agent-session.md); an online Node or `/health` alone does not prove an Agent can execute.
 
 The local Node initially allows only this deployment's `workspace/` directory. To use other projects, stop run and edit only the `allowedRoots` array in `node-data/node.json` under the deployment data directory. Supply one or more absolute paths, then start run again. For example, use `"allowedRoots": ["/home/alice/project", "/srv/work"]` on Unix or `"allowedRoots": ["C:\\Projects", "D:\\Work"]` on Windows. Do not replace the whole file or remove identity fields such as `nodeId`, credentials, or `serverUrl`. Allowed roots do not grant operating-system permissions; the account still needs access to those files. The npm program directory is separate from the deployment data directory, which defaults to `~/.myagentroam/quick-start/` and can be selected with `--config`.
 

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { openRegularFile } from './hosted-conversation-file-identity.js';
+import { openRegularFile } from './conversation-file-identity.js';
 
 /** Read the complete file once per Run using the same file access as other hosted inputs. */
 export async function readConversationPreferences(inbox: string): Promise<string | undefined> {

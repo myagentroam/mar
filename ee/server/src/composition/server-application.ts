@@ -103,10 +103,11 @@ import {
 import { ConversationTemplateService } from '../service/conversation-template-service.js';
 import { registerConversationTemplateRoutes } from '../route/conversation-template-routes.js';
 import {
-  authorizeHostedRelayTarget,
-  registerHostedConversationRoutes
-} from '../route/hosted-conversation-routes.js';
-import { HostedConversationActivityService } from '../service/hosted-conversation-activity-service.js';
+  authorizeConversationRelayTarget,
+  registerConversationRoutes
+} from '../route/conversation-routes.js';
+import { ConversationDirectoryService } from '@myagentroam/server-core/conversation-directory-service';
+import { ConversationActivityService } from '../service/conversation-activity-service.js';
 import { NodeUpgradeProgress } from '@myagentroam/server-core/node-upgrade-progress';
 import { NodeIdleUpgradeConfiguration } from '@myagentroam/server-core/node-idle-upgrade-configuration';
 import { NodeIdleUpgradeScheduler } from '@myagentroam/server-core/node-idle-upgrade-scheduler';
@@ -328,8 +329,8 @@ export async function composeServerApplication(
       {
         nodeUpgradeProgress,
         nodeIdleUpgradeConsider: (nodeId) => nodeIdleUpgradeScheduler.consider(nodeId),
-        authorizeHostedConversation: (userId, nodeId, templateId) =>
-          authorizeHostedConversation(userId, nodeId, templateId),
+        authorizeConversation: (userId, nodeId, templateId) =>
+          authorizeConversation(userId, nodeId, templateId),
         modelUsage,
         notificationChannels: { send: (...args) => notificationChannels.send(...args) },
         automationDispatch,
@@ -391,8 +392,11 @@ export async function composeServerApplication(
           deactivateNodeConnection: (nodeId) => runtimeCredentials.deactivateNodeConnection(nodeId),
           resolve: (nodeId, payload) => runtimeCredentials.resolve(nodeId, payload)
         },
-        hostedConversationActivity: (nodeId, payload) =>
-          hostedConversationActivity.consume(nodeId, payload),
+        readConversationItem: (userId, nodeId, id) =>
+          conversationDirectory.readItem(userId, nodeId, id),
+        conversationChange: (nodeId, change) =>
+          conversationDirectory.applyNodeChange(nodeId, change),
+        conversationActivity: (nodeId, payload) => conversationActivity.consume(nodeId, payload),
         recentRuns: (nodeId, payload) => recentRuns.consume(nodeId, payload),
         recentRunDisconnected: (nodeId) => recentRuns.disconnected(nodeId),
         sessionGroupChanged: async (change) => {
@@ -514,7 +518,7 @@ export async function composeServerApplication(
       undefined,
       connectors
     );
-    const authorizeHostedConversation = async (
+    const authorizeConversation = async (
       userId: number,
       nodeId: string,
       templateId: string
@@ -525,6 +529,12 @@ export async function composeServerApplication(
         return false;
       }
     };
+    const conversationDirectory = new ConversationDirectoryService(
+      mysqlPool,
+      authorizeConversation,
+      (userId, message) => nodeControl.pushUserWorkbench(userId, message),
+      now
+    );
     const smtp = new MailSmtpService(database, runtimeCredentialHmacKey);
     const mailTemplates = new MailTemplateService(database);
     const {
@@ -540,7 +550,11 @@ export async function composeServerApplication(
       smtp,
       mailTemplates,
       authorize: authorizeNodeRequest,
-      authorizeHosted: authorizeHostedConversation,
+      authorizeConversation: authorizeConversation,
+      conversationTitle: async (userId, nodeId, id, templateId) => {
+        const item = await conversationDirectory.readItem(userId, nodeId, id);
+        return item?.templateId === templateId ? item.title : undefined;
+      },
       runtimeCredentialHmacKey,
       publicOrigin,
       now,
@@ -548,7 +562,7 @@ export async function composeServerApplication(
       webPushSubject:
         options.webPushSubject ?? (process.env['MAR_WEB_PUSH_SUBJECT'] || publicOrigin)
     }));
-    const hostedConversationActivity = new HostedConversationActivityService(
+    const conversationActivity = new ConversationActivityService(
       conversationTemplates,
       (userId, message) => nodeControl.pushUserWorkbench(userId, message)
     );
@@ -737,11 +751,15 @@ export async function composeServerApplication(
         canUseNode: (userId, nodeId) => resources.canUseNode(userId, nodeId),
         canAccessNodeContainer: (userId, nodeId) =>
           resources.canAccessNodeContainer(userId, nodeId),
-        canAccessHostedConversation: (user, nodeId, conversationId) =>
-          authorizeHostedRelayTarget({ templates: conversationTemplates, nodeControl }, user, {
-            nodeId,
-            conversationId
-          }).then(
+        canAccessConversation: (user, nodeId, conversationId) =>
+          authorizeConversationRelayTarget(
+            { templates: conversationTemplates, nodeControl },
+            user,
+            {
+              nodeId,
+              conversationId
+            }
+          ).then(
             () => true,
             () => false
           )
@@ -915,7 +933,8 @@ export async function composeServerApplication(
       });
     }
     {
-      registerHostedConversationRoutes({
+      registerConversationRoutes({
+        directory: conversationDirectory,
         conversationInstructions: (userId) => personalInstructions.forConversation(userId),
         ...searchProjection,
         intelligentUiEnabled,
@@ -925,7 +944,7 @@ export async function composeServerApplication(
         models: marAgentModels,
         marAgentRuntimeModels,
         nodeControl,
-        issueFileStreamTicket: (ticket) => nodeControl.createHostedFileStreamTicket(ticket),
+        issueFileStreamTicket: (ticket) => nodeControl.createConversationFileStreamTicket(ticket),
         publicOrigin
       });
     }

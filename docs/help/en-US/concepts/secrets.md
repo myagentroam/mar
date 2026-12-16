@@ -1,6 +1,6 @@
 ---
 title: Environment Secrets and Injection Order
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Environment Secrets and Injection Order
@@ -16,7 +16,7 @@ Environment secrets pass API keys, tokens, and other sensitive values to Agents 
 
 Organization values merge from distant to nearest ancestors, with the nearest effective value taking priority. Node, Workspace, and personal values then override in the order shown above. Community Edition has no organization environment secrets.
 
-Workspace secrets are available only to runs, scheduled executions, MCP configuration, and Workspace terminals for that Workspace—not other Workspaces on the Node, Node-level terminals, or hosted conversations. Only users who can manage the Workspace can view or change its secrets; permission to use a Workspace is not enough. Removing a Workspace deletes its secrets.
+Workspace secrets are available only to runs, scheduled executions, MCP configuration, and Workspace terminals for that Workspace—not other Workspaces on the Node, Node-level terminals, or conversations. Only users who can manage the Workspace can view or change its secrets; permission to use a Workspace is not enough. Removing a Workspace deletes its secrets.
 
 **Changing or deleting a secret does not update running Agents or open terminals.** Start a new run or reopen the terminal to use a changed value. Managers of the scope can view the value, and processes can read their environment. Grant access narrowly and never echo secrets in output, screenshots, or commits.
 

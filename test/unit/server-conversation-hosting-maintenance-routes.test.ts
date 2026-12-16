@@ -498,7 +498,7 @@ describe('Server conversation hosting maintenance routes', () => {
         acceptsNewConversations: true,
         automaticCleanupInactiveDays: 60,
         measuredAt: 1_000,
-        physicalPath: '/private/hosted-conversations'
+        physicalPath: '/private/conversations'
       }
     });
     const app = Fastify();

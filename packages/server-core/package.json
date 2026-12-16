@@ -650,35 +650,35 @@
       "types": "./dist/mcp-routes.d.ts",
       "import": "./dist/mcp-routes.js"
     },
-    "./hosted-http-support": {
-      "development": "./src/hosted-http-support.ts",
-      "types": "./dist/hosted-http-support.d.ts",
-      "import": "./dist/hosted-http-support.js"
+    "./conversation-http-support": {
+      "development": "./src/conversation-http-support.ts",
+      "types": "./dist/conversation-http-support.d.ts",
+      "import": "./dist/conversation-http-support.js"
     },
     "./conversation-template-service": {
       "development": "./src/conversation-template-service.ts",
       "types": "./dist/conversation-template-service.d.ts",
       "import": "./dist/conversation-template-service.js"
     },
-    "./hosted-conversation-directory-service": {
-      "development": "./src/hosted-conversation-directory-service.ts",
-      "types": "./dist/hosted-conversation-directory-service.d.ts",
-      "import": "./dist/hosted-conversation-directory-service.js"
+    "./conversation-directory-service": {
+      "development": "./src/conversation-directory-service.ts",
+      "types": "./dist/conversation-directory-service.d.ts",
+      "import": "./dist/conversation-directory-service.js"
     },
-    "./hosted-conversation-activity-service": {
-      "development": "./src/hosted-conversation-activity-service.ts",
-      "types": "./dist/hosted-conversation-activity-service.d.ts",
-      "import": "./dist/hosted-conversation-activity-service.js"
+    "./conversation-activity-service": {
+      "development": "./src/conversation-activity-service.ts",
+      "types": "./dist/conversation-activity-service.d.ts",
+      "import": "./dist/conversation-activity-service.js"
     },
     "./conversation-template-routes": {
       "development": "./src/conversation-template-routes.ts",
       "types": "./dist/conversation-template-routes.d.ts",
       "import": "./dist/conversation-template-routes.js"
     },
-    "./hosted-conversation-routes": {
-      "development": "./src/hosted-conversation-routes.ts",
-      "types": "./dist/hosted-conversation-routes.d.ts",
-      "import": "./dist/hosted-conversation-routes.js"
+    "./conversation-routes": {
+      "development": "./src/conversation-routes.ts",
+      "types": "./dist/conversation-routes.d.ts",
+      "import": "./dist/conversation-routes.js"
     },
     "./conversation-hosting-routes": {
       "development": "./src/conversation-hosting-routes.ts",

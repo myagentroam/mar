@@ -200,13 +200,13 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
   } = navigationService;
   const managementComposition = input.management;
   const admin = input.admin;
-  const hostedConversationMobileHistoryOpen = ref(false);
-  const hostedConversationMobileFilesOpen = ref(false);
+  const conversationMobileHistoryOpen = ref(false);
+  const conversationMobileFilesOpen = ref(false);
 
   watch(mobileViewport, (mobile) => {
     if (!mobile) {
-      hostedConversationMobileHistoryOpen.value = false;
-      hostedConversationMobileFilesOpen.value = false;
+      conversationMobileHistoryOpen.value = false;
+      conversationMobileFilesOpen.value = false;
     }
   });
 
@@ -258,7 +258,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     const previousView = view.value;
     const isSessionView = nextView === 'nodes' || nextView === 'conversations';
     const repeatsCurrentView = previousView === nextView;
-    hostedConversationMobileFilesOpen.value = false;
+    conversationMobileFilesOpen.value = false;
     if (nextView === 'automations' && repeatsCurrentView) {
       if (mobileViewport.value) {
         selectMobileUtilityPanel(
@@ -273,14 +273,14 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       mobileSidebarOpen.value &&
       mobileUtilityPanel.value === undefined;
     if (mobileViewport.value && nextView === 'conversations') {
-      const historyWasOpen = hostedConversationMobileHistoryOpen.value;
-      hostedConversationMobileHistoryOpen.value = repeatsCurrentView && !historyWasOpen;
+      const historyWasOpen = conversationMobileHistoryOpen.value;
+      conversationMobileHistoryOpen.value = repeatsCurrentView && !historyWasOpen;
       if (repeatsCurrentView) {
         closeMobileSidebar();
         closeMobileWorkspaceSurface();
         return;
       }
-    } else hostedConversationMobileHistoryOpen.value = false;
+    } else conversationMobileHistoryOpen.value = false;
     if (
       nextView === 'management' &&
       !managementItems.value.some((item) => item.id === managementSection.value)
@@ -297,18 +297,18 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       void input.recoverNotifications().catch(() => undefined);
   }
 
-  function closeHostedConversationMobileHistory(): void {
-    hostedConversationMobileHistoryOpen.value = false;
+  function closeConversationMobileHistory(): void {
+    conversationMobileHistoryOpen.value = false;
   }
-  function closeHostedConversationMobileFiles(): void {
-    hostedConversationMobileFilesOpen.value = false;
+  function closeConversationMobileFiles(): void {
+    conversationMobileFilesOpen.value = false;
   }
 
   function selectMobileUtilityPanel(panel: typeof mobileUtilityPanel.value): void {
     if (!mobileViewport.value) return;
     if (panel !== undefined) {
-      closeHostedConversationMobileHistory();
-      closeHostedConversationMobileFiles();
+      closeConversationMobileHistory();
+      closeConversationMobileFiles();
     }
     navigationService.selectMobileUtilityPanel(panel);
   }
@@ -319,10 +319,10 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     managementItems,
     selectNavigation,
     selectMobileUtilityPanel,
-    hostedConversationMobileFilesOpen,
-    hostedConversationMobileHistoryOpen,
-    closeHostedConversationMobileHistory,
-    closeHostedConversationMobileFiles,
+    conversationMobileFilesOpen,
+    conversationMobileHistoryOpen,
+    closeConversationMobileHistory,
+    closeConversationMobileFiles,
     layoutView: proxyRefs({
       mobileViewport,
       mobileSidebarOpen,

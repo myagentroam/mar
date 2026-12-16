@@ -1046,11 +1046,11 @@ describe('Workbench event delivery decisions', () => {
       payload: { sequence: 2, category: 'conversation', payload: notification }
     });
 
-    const hosted = service.next('hosted-conversation', { conversationId: 'hosted' })!;
+    const hosted = service.next('conversation', { conversationId: 'hosted' })!;
     service.publish(hosted);
     expect(hosted).toEqual({
       sequence: 3,
-      category: 'hosted-conversation',
+      category: 'conversation',
       payload: { conversationId: 'hosted' }
     });
     expect(service.snapshotSequence()).toBe(3);

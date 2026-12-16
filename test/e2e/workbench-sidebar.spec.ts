@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+import { makeConversationDirectoryPage } from './support/conversation-directory-fixture.js';
 
 // @test-covers packages/web-core/src/view/workbench/WorkbenchNavigation.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchActivityCenter.vue
@@ -464,18 +465,22 @@ for (const theme of ['daylight', 'dark']) {
       templateName: template.name,
       activeVersionId: template.currentVersionId,
       title,
-      titleSource: 'AUTO',
+      titleSource: 'AUTO' as const,
       pinnedAt: timestamp - index,
       status: 'ACTIVE',
       modelId: 'model-1',
       createdAt: timestamp,
       updatedAt: timestamp - index,
-      lastActivityAt: timestamp - index
+      lastActivityAt: timestamp - index,
+      projectId: null,
+      directoryVersion: 1
     }));
     await page.route('**/api/**', (route) => {
       const path = new URL(route.request().url()).pathname;
-      if (path === '/api/hosted-conversations')
-        return route.fulfill({ json: { items: chats, nextCursor: null } });
+      if (path === '/api/conversations')
+        return route.fulfill({ json: makeConversationDirectoryPage(chats) });
+      if (path === '/api/conversation-projects')
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       if (path === '/api/conversation-templates')
         return route.fulfill({ json: { templates: [template] } });
       if (path.endsWith('/model-options'))
@@ -522,8 +527,8 @@ for (const theme of ['daylight', 'dark']) {
         });
       return route.fulfill({ json: {} });
     });
-    await page.goto(`${fixture.url}hosted-entry.html?existing&workspace-page&theme=${theme}`);
-    const history = page.locator('.hosted-conversation-history');
+    await page.goto(`${fixture.url}conversation-entry.html?existing&workspace-page&theme=${theme}`);
+    const history = page.getByRole('region', { name: '对话历史列表' });
     await expect(history).toBeVisible();
     expect(await sidebarGeometry(history)).toEqual(geometry);
     const header = (await history.locator('.history-header').boundingBox())!;
@@ -551,12 +556,13 @@ for (const theme of ['daylight', 'dark']) {
       );
       expect(primary).toBe(selectedWorkspaceColor);
       expect(secondary).toBe(otherWorkspaceColor);
-      const current = history.locator('.history-open[aria-current="page"]');
+      const current = history.getByRole('button', { name: 'Current chat', exact: true });
+      await expect(current).toHaveAttribute('aria-current', 'page');
       await expect(current).toContainText('Current chat');
       await expect(current.locator('time')).toHaveCSS('color', muted);
       for (const title of ['Current chat', 'Another chat']) {
         const selected = title === 'Current chat';
-        const row = history.locator('article').filter({ hasText: title });
+        const row = history.getByRole('button', { name: title, exact: true });
         const text = row.getByText(title, { exact: true });
         const pin = row.getByRole('img', { name: 'Pinned', exact: true });
         await expect(text).toHaveCSS('color', selected ? primary : secondary);
@@ -565,8 +571,16 @@ for (const theme of ['daylight', 'dark']) {
         await expect(pin).toBeVisible();
         await expect(pin).toHaveAttribute('data-mar-icon', 'pin');
         await expect(pin).toHaveCSS('color', selected ? primary : secondary);
-        if (selected) await expect(row).toHaveCSS('background-color', selection);
-        else await expect(row).not.toHaveCSS('background-color', selection);
+        const rowUsesSelectionFill = await row.evaluate((button, color) => {
+          const region = button.closest('[role="region"]');
+          let current: Element | null = button;
+          while (current !== null && current !== region) {
+            if (getComputedStyle(current).backgroundColor === color) return true;
+            current = current.parentElement;
+          }
+          return false;
+        }, selection);
+        expect(rowUsesSelectionFill).toBe(selected);
       }
     };
     await expectHistoryTitles();
@@ -667,7 +681,7 @@ for (const theme of ['daylight', 'dark']) {
     await page.keyboard.press('Tab');
     await expect(create).toBeFocused();
 
-    const files = page.locator('.hosted-conversation-files');
+    const files = page.locator('.conversation-files');
     const assets = files.getByRole('button', { name: /folder “assets”$/u });
     const reports = files.getByRole('button', { name: /folder “assets\/reports”$/u });
     const summary = files.getByRole('button', { name: 'assets/reports/summary.txt', exact: true });
@@ -701,11 +715,13 @@ for (const theme of ['daylight', 'dark']) {
     await expect(summary).toHaveCount(0);
 
     await page.goto(
-      `${fixture.url}hosted-entry.html?workspace-page&sidebar-collapsed&theme=${theme}`
+      `${fixture.url}conversation-entry.html?workspace-page&sidebar-collapsed&theme=${theme}`
     );
     await expect(history).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${fixture.url}hosted-entry.html?workspace-page&history-open&theme=${theme}`);
+    await page.goto(
+      `${fixture.url}conversation-entry.html?workspace-page&history-open&theme=${theme}`
+    );
     await expect(history).toBeVisible();
     const mobile = await sidebarGeometry(history);
     expect(mobile.left).toBe(0);
@@ -720,8 +736,8 @@ for (const theme of ['daylight', 'dark']) {
     await page.screenshot({ path: testInfo.outputPath(`hosted-history-mobile-${theme}.png`) });
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${fixture.url}hosted-entry.html?existing&workspace-page&theme=${theme}`);
-    await page.locator('.hosted-mobile-files-button').click();
+    await page.goto(`${fixture.url}conversation-entry.html?existing&workspace-page&theme=${theme}`);
+    await page.locator('.conversation-mobile-files-button').click();
     await expect(assets.locator('.file-directory-chevron')).toHaveCSS('transition-duration', '0s');
     await assets.click();
     await reports.click();

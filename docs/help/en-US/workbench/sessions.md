@@ -61,7 +61,7 @@ Working sessions hide Delete. If a session starts working during deletion confir
 
 On supported Nodes, choose **Session Prompt** from an existing session's More menu to save multiline instructions of up to 20,000 characters. Leave it blank and save to clear it. The setting belongs only to that session and survives reopening or a Node restart. It is appended after the sender's shared and Agent-specific personal instructions, without replacing account settings or appearing as an ordinary message.
 
-Changes do not interrupt the current execution. They apply from the next execution, including queued messages, Goal continuation, and messages sent to that session through marctl. You can also [read, set, or clear the prompt with marctl](../operations/marctl.md#persistent-instructions-and-approvals). Clearing stops future injection; it does not remove old instructions already in the Agent's conversation history. Start a new session if you need to isolate old instructions completely. Hosted conversations do not offer this setting.
+Changes do not interrupt the current execution. They apply from the next execution, including queued messages, Goal continuation, and messages sent to that session through marctl. You can also [read, set, or clear the prompt with marctl](../operations/marctl.md#persistent-instructions-and-approvals). Clearing stops future injection; it does not remove old instructions already in the Agent's conversation history. Start a new session if you need to isolate old instructions completely. Conversations do not offer this setting.
 
 Sessions discovered from an external Agent appear normally. Their first message automatically validates and activates a safe continuation path; if validation fails, no Run is created.
 
@@ -101,7 +101,7 @@ In regular Workspaces, MAR Agent can continue after Node receives `SIGTERM` or `
 
 Ordinary runs show a “System restart continuation” history entry, not a message attributed to manual user input. An active Goal gets one Goal continuation without an additional ordinary continuation. The prompt asks the Agent to inspect the current state after a system restart before continuing. Old tool processes, terminals, approvals, questions, and background cells are not restored, and external actions are not guaranteed to happen exactly once. Queued inputs are prepared again in their original order, including their attachments; old attachment preview URLs are not guaranteed to remain valid.
 
-Unexpected exits, forced kills, power loss, failed handoffs, other Agents, hosted conversations, and administrator-controlled upgrades are excluded. Lost access, unavailable models, or inputs that cannot be rebuilt never bypass validation; check Node diagnostics and take over manually. A handoff is consumed once, not retried on every startup.
+Unexpected exits, forced kills, power loss, failed handoffs, other Agents, conversations, and administrator-controlled upgrades are excluded. Lost access, unavailable models, or inputs that cannot be rebuilt never bypass validation; check Node diagnostics and take over manually. A handoff is consumed once, not retried on every startup.
 
 ## Navigation
 
@@ -117,7 +117,7 @@ Select the calendar-with-lightning icon beside **Work** to open **Automations**,
 
 In the session list, the calendar-with-lightning icon marks a session with an automation, even if the automation is Webhook-only, paused, or has no upcoming run. **Session automations** shows the current session name even if it has no tasks. Select **Back to My automations** to return to the global list with **All visible** selected. New automations created here are locked to this node, Workspace, and session. Opening a conversation notification leaves the Automations page and shows the target conversation.
 
-1. Select **New automation**, then choose an online node, a Workspace, and a run target. Hosted conversations do not support automations.
+1. Select **New automation**, then choose an online node, a Workspace, and a run target. Conversations do not support automations.
    - **Existing session**: In **Session**, type part of the title to search the current Workspace or scroll down to load more sessions. The task uses the selected session’s settings at trigger time.
    - **Create a session each time**: Choose an Agent and a fixed model. Selecting a model sets its default reasoning effort, which you can change if the model supports it.
 2. Enter a name and a task prompt. In **Schedule**, optionally add one row for each clock time. Set it to **Once**, **Daily**, **Weekly**, or **Monthly**. For **Once**, the node suggests the next date for that time; you can change it. Weekly and monthly schedules can select multiple weekdays or days of the month. If a month has no day 31, that date is skipped. Overlapping times within one task trigger only once. Create separate tasks if different times need different prompts.

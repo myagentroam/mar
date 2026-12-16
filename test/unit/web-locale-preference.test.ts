@@ -13,7 +13,7 @@ import {
   absoluteMessageTime,
   absoluteSessionTime,
   errorMessage,
-  hostedConversationTitle
+  conversationTitle
 } from '@myagentroam/web-core/workbench-presentation';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,18 +61,18 @@ describe('Web locale preference', () => {
     }
   });
 
-  it('localizes only the fixed default hosted-conversation title', () => {
+  it('localizes only the fixed default conversation title', () => {
     const defaultTitle = { title: 'New conversation', titleSource: 'DEFAULT' } as const;
     const automaticTitle = { title: 'Generated title', titleSource: 'AUTO' } as const;
     const customTitle = { title: '用户标题', titleSource: 'CUSTOM' } as const;
 
     localePreferenceService().setLocale('zh-CN');
-    expect(hostedConversationTitle(defaultTitle)).toBe('新建对话');
-    expect(hostedConversationTitle(automaticTitle)).toBe('Generated title');
-    expect(hostedConversationTitle(customTitle)).toBe('用户标题');
+    expect(conversationTitle(defaultTitle)).toBe('新建对话');
+    expect(conversationTitle(automaticTitle)).toBe('Generated title');
+    expect(conversationTitle(customTitle)).toBe('用户标题');
 
     localePreferenceService().setLocale('en-US');
-    expect(hostedConversationTitle(defaultTitle)).toBe('New conversation');
+    expect(conversationTitle(defaultTitle)).toBe('New conversation');
   });
 
   it('formats conversation message timestamps with a locale-neutral numeric date and time', () => {

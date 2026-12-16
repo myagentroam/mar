@@ -37,7 +37,7 @@ import {
   shallowRef,
   watch
 } from 'vue';
-import { createHostedConversationSelectionService } from '@myagentroam/web-core/hosted-selection';
+import { createConversationSelectionService } from '@myagentroam/web-core/conversation-selection';
 import { createAdminAuthService } from './admin-auth-service.js';
 import { createNodeRegistrationService } from './node-registration-service.js';
 import { createRunnerUsageService } from './runner-usage-service.js';
@@ -62,7 +62,7 @@ import { createWorkbenchEntityService } from './workbench-entity-service.js';
 import { parseNodeUpgradeProgress } from '../model/node-upgrade.js';
 import { createWorkspaceUploadService } from './workspace-upload-service.js';
 import { createWorkspaceFileStreamClient } from './workspace-file-stream-client.js';
-import { createHostedFileDownloadService } from './hosted-file-download-service.js';
+import { createConversationFileDownloadService } from './conversation-file-download-service.js';
 import { createWorkbenchLiveService } from './workbench-live-service.js';
 import { createWorkbenchBrowserService } from './workbench-browser-service.js';
 import { createWorkbenchDirectTransportCoordinator } from './workbench-direct-transport-coordinator.js';
@@ -98,9 +98,9 @@ import { createWorkspaceWatchProjection } from './workspace-watch-projection.js'
 import { createWorkbenchWorkspaceContext } from './workspace-context-service.js';
 import { createWorkbenchViewWatchService as createWorkbenchNavigationWatchService } from './workbench-view-watch-service.js';
 import {
-  createHostedConversationWatchCoordinator,
-  createHostedConversationWatchRecovery
-} from './hosted-conversation-watch-coordinator.js';
+  createConversationWatchCoordinator,
+  createConversationWatchRecovery
+} from './conversation-watch-coordinator.js';
 import { createWorkspaceFileToolsController } from './workspace-file-tools-controller.js';
 import {
   createWorkspaceSessionHistorySearchService,
@@ -155,7 +155,7 @@ import { installWorkbenchPageLifecycle } from './workbench-page-lifecycle-servic
 import { createComposerSkillService } from './composer-skill-service.js';
 import { createQuickPromptService, QUICK_PROMPT_WRITES } from './quick-prompt-service.js';
 
-import { createHostedConversationWorkspaceService } from './hosted-conversation-workspace-service.js';
+import { createConversationWorkspaceService } from './conversation-workspace-service.js';
 import { sendFileUploadBody } from './workspace-upload-stream.js';
 import { promptCompletionPreferenceService } from './prompt-completion-preference-service.js';
 import { PromptCompletionClientService } from './prompt-completion-client-service.js';
@@ -222,12 +222,12 @@ export function createWorkbenchPageController<
     onWorkspaceRunCompleted: refreshCurrentVisibleTool,
     onNotificationClick: openWorkbenchNotification,
     visibleWorkspaceTargets: () => visibleWorkspaceNotificationTargets(),
-    visibleHostedTarget
+    visibleConversationTarget
   });
 
-  function visibleHostedTarget(): { nodeId: string; conversationId: string } | undefined {
+  function visibleConversationTarget(): { nodeId: string; conversationId: string } | undefined {
     // A cancelled or ineligible Watch can settle without delivering the selected conversation.
-    const conversation = hostedConversationWorkspace.snapshot.value?.conversation;
+    const conversation = conversationWorkspace.snapshot.value?.conversation;
     return conversation && { nodeId: conversation.nodeId, conversationId: conversation.id };
   }
 
@@ -353,11 +353,11 @@ export function createWorkbenchPageController<
   );
   const workbenchConnectionId = ref<string>();
   const watchCoordinator: {
-    current?: ReturnType<typeof createHostedConversationWatchCoordinator>;
+    current?: ReturnType<typeof createConversationWatchCoordinator>;
   } = {};
-  const hostedConversationWorkspace = createHostedConversationWorkspaceService({
+  const conversationWorkspace = createConversationWorkspaceService({
     request,
-    downloads: createHostedFileDownloadService({
+    downloads: createConversationFileDownloadService({
       http: workbenchHttpService,
       openStream: (nodeId, target, signal) => nodeConnections.openStream(nodeId, target, signal),
       ...(options.pwaApplication === undefined
@@ -368,7 +368,7 @@ export function createWorkbenchPageController<
       sendFileUploadBody(
         await nodeConnections.openStream(
           nodeId,
-          { kind: 'hosted-file-upload', conversationId, uploadId },
+          { kind: 'conversation-file-upload', conversationId, uploadId },
           signal
         ),
         file,
@@ -380,10 +380,10 @@ export function createWorkbenchPageController<
     requestTimeoutMs: SESSION_WATCH_REQUEST_TIMEOUT_MS,
     confirmationTimeoutMs: SESSION_WATCH_CONFIRMATION_TIMEOUT_MS
   });
-  const hostedWatchRecovery = createHostedConversationWatchRecovery({
+  const conversationWatchRecovery = createConversationWatchRecovery({
     isActive: () => view.value === 'conversations',
-    selectedConversationId: () => hostedConversationWorkspace.selectedConversationId.value,
-    selectedNodeId: () => hostedConversationWorkspace.selectedNodeId.value,
+    selectedConversationId: () => conversationWorkspace.selectedConversationId.value,
+    selectedNodeId: () => conversationWorkspace.selectedNodeId.value,
     coordinator: () => watchCoordinator.current
   });
 
@@ -414,12 +414,13 @@ export function createWorkbenchPageController<
     },
     onNotificationMessage: (message) =>
       workbenchNotificationService.projectServerMessage(message) ||
-      hostedConversationWorkspace.projectActivityMessage(message),
+      conversationWorkspace.applyDirectoryMessage(message),
     onResyncRequired: handleWorkbenchResync,
     onNodeConnection: (nodeId, connected) => {
       scheduleInvalidation.value = { nodeId, verify: true, connectionOnly: true };
       updateNodeConnection(nodeId, connected);
       if (!connected) {
+        conversationWorkspace.clearActivity(nodeId);
         directTransport.nodeInvalidated(nodeId);
         nodeConnections.closeNode(nodeId);
       } else void refreshNodes().then(() => directTransport.refresh(nodeId, true));
@@ -430,6 +431,7 @@ export function createWorkbenchPageController<
       workbenchCapabilityService.applyUpgrade(nodeId, progress);
     },
     onNodeReplaced: (nodeId) => {
+      conversationWorkspace.clearActivity(nodeId);
       directTransport.nodeInvalidated(nodeId);
       nodeConnections.closeNode(nodeId);
       if (nodeId !== workspaceNodeId.value) return;
@@ -439,7 +441,7 @@ export function createWorkbenchPageController<
       );
     },
     onReconnect: () => {
-      hostedWatchRecovery.restoreConnection('restart');
+      conversationWatchRecovery.restoreConnection('restart');
       if (view.value !== 'nodes') return;
       if (activeWorkspaceId.value !== undefined)
         void watchCoordinator.current?.restartWorkspace(activeWorkspaceId.value);
@@ -474,7 +476,7 @@ export function createWorkbenchPageController<
       directTransport.connectionReady(connectionId, resumed);
       browser.controlReady();
       if (resumed) return;
-      hostedWatchRecovery.restoreConnection('begin');
+      conversationWatchRecovery.restoreConnection('begin');
       if (view.value !== 'nodes') return;
       if (activeWorkspaceId.value !== undefined)
         void watchCoordinator.current?.startWorkspace(activeWorkspaceId.value);
@@ -767,17 +769,17 @@ export function createWorkbenchPageController<
     settingsItems,
     managementItems,
     selectNavigation,
-    hostedConversationMobileFilesOpen,
-    hostedConversationMobileHistoryOpen,
-    closeHostedConversationMobileHistory,
-    closeHostedConversationMobileFiles
+    conversationMobileFilesOpen,
+    conversationMobileHistoryOpen,
+    closeConversationMobileHistory,
+    closeConversationMobileFiles
   } = navigationPresentation;
 
   function setScheduleLocation(location: typeof scheduleLocation.value): void {
     closeMobileSidebar();
     closeMobileWorkspaceSurface();
-    closeHostedConversationMobileHistory();
-    closeHostedConversationMobileFiles();
+    closeConversationMobileHistory();
+    closeConversationMobileFiles();
     scheduleLocation.value = location;
   }
 
@@ -1219,8 +1221,8 @@ export function createWorkbenchPageController<
       if (view.value !== target) {
         closeMobileSidebar();
         closeMobileWorkspaceSurface();
-        closeHostedConversationMobileHistory();
-        closeHostedConversationMobileFiles();
+        closeConversationMobileHistory();
+        closeConversationMobileFiles();
       }
       navigationService.selectView(target, 'preserve-layout');
     },
@@ -1229,7 +1231,7 @@ export function createWorkbenchPageController<
     selectWorkspace,
     syncWorkspaceSessions: (workspaceId, isCurrent) =>
       workspaceSessionDiscovery.synchronize(workspaceId, { reportFailure: isCurrent }),
-    openHostedConversationTarget: (...args) => openHostedConversationTarget(...args),
+    openConversationTarget: (...args) => openConversationTarget(...args),
     openLinkedSchedule: (link) => {
       setScheduleLocation({
         section: link.reference.kind === 'occurrence' ? 'history' : 'mine',
@@ -1317,13 +1319,13 @@ export function createWorkbenchPageController<
     currentView: () => view.value,
     workspaceTarget: () => workspaceTarget.value,
     selectedSessionId: () => selectedSessionId.value,
-    selectedHostedConversationId: () => hostedConversationWorkspace.selectedConversationId.value
+    selectedConversationId: () => conversationWorkspace.selectedConversationId.value
   });
 
-  const hostedConversationSelection = createHostedConversationSelectionService({
-    workspace: hostedConversationWorkspace,
+  const conversationSelection = createConversationSelectionService({
+    workspace: conversationWorkspace,
     markRead: (nodeId, conversationId) => {
-      const target = visibleHostedTarget();
+      const target = visibleConversationTarget();
       if (
         view.value === 'conversations' &&
         target?.nodeId === nodeId &&
@@ -1333,26 +1335,24 @@ export function createWorkbenchPageController<
     },
     coordinator: () => watchCoordinator.current
   });
-  const selectHostedConversation = hostedConversationSelection.select;
-  const openHostedConversationTarget = hostedConversationSelection.openTarget;
-  const clearHostedConversation = hostedConversationSelection.clear;
+  const selectConversation = conversationSelection.select;
+  const openConversationTarget = conversationSelection.openTarget;
+  const clearConversation = conversationSelection.clear;
 
-  async function restoreHostedConversationRoute(generation: number): Promise<void> {
-    const target = hostedConversationRoute;
-    const selectionRevision = hostedConversationSelection.revision();
+  async function restoreConversationRoute(generation: number): Promise<void> {
+    const target = conversationRoute;
+    const selectionRevision = conversationSelection.revision();
     try {
       const shouldRestore = () =>
         generation === authenticationRestoreGeneration &&
-        restoringHostedConversationRoute.value &&
+        restoringConversationRoute.value &&
         view.value === 'conversations' &&
-        hostedConversationSelection.revision() === selectionRevision &&
-        hostedConversationWorkspace.selectedConversationId.value === undefined;
+        conversationSelection.revision() === selectionRevision &&
+        conversationWorkspace.selectedConversationId.value === undefined;
       if (target === undefined || !shouldRestore()) return;
-      if (!(await workbenchLiveConnection.waitForReady()) || !shouldRestore()) return;
-      await hostedConversationSelection.restoreTarget(target, syncWorkbenchRoute);
+      await conversationSelection.restoreTarget(target, syncWorkbenchRoute);
     } finally {
-      if (generation === authenticationRestoreGeneration)
-        restoringHostedConversationRoute.value = false;
+      if (generation === authenticationRestoreGeneration) restoringConversationRoute.value = false;
     }
   }
 
@@ -1522,13 +1522,13 @@ export function createWorkbenchPageController<
     const generation = ++authenticationRestoreGeneration;
     startWebVersionUpdateCheck();
     void refreshServerCapabilities();
-    // The Work inventory and hosted route have independent readiness requirements.
+    // The Work inventory and conversation route have independent readiness requirements.
     const workspaceRestore = restoreAuthenticatedWorkspace(generation);
     connectWorkbenchLive();
     await Promise.all([
       startWorkbenchNotifications(),
       workspaceRestore,
-      restoreHostedConversationRoute(generation)
+      restoreConversationRoute(generation)
     ]);
     if (generation !== authenticationRestoreGeneration) return;
     const openedSystemNotification =
@@ -1569,9 +1569,9 @@ export function createWorkbenchPageController<
     workbenchNotificationService.bindStorage(unboundAccountStorage);
     webUpdates.stop();
     watchCoordinator.current?.dispose();
-    clearHostedConversation();
-    hostedConversationWorkspace.clear();
-    restoringHostedConversationRoute.value = false;
+    clearConversation();
+    conversationWorkspace.clear();
+    restoringConversationRoute.value = false;
     asidePane.clearSelection();
     directTransport.reset();
     nodeConnections.reset();
@@ -1605,8 +1605,8 @@ export function createWorkbenchPageController<
     workspaceUploadService.bindStorage(session);
     workbenchNotificationService.bindStorage(local, local.physicalKey);
     restoreWorkbenchState();
-    restoringHostedConversationRoute.value =
-      hostedConversationRoute !== undefined && view.value === 'conversations';
+    restoringConversationRoute.value =
+      conversationRoute !== undefined && view.value === 'conversations';
     restoreWorkspaceUploads();
   }
 
@@ -1997,8 +1997,8 @@ export function createWorkbenchPageController<
     workspaceTarget,
     selectedSessionId,
     draftInput: mainPane.draft.input,
-    selectedHostedNodeId: hostedConversationWorkspace.selectedNodeId,
-    selectedHostedConversationId: hostedConversationWorkspace.selectedConversationId,
+    selectedConversationNodeId: conversationWorkspace.selectedNodeId,
+    selectedConversationId: conversationWorkspace.selectedConversationId,
     view,
     managementSection,
     activateWorkspace: (target) => selectWorkspace(target, false),
@@ -2021,7 +2021,7 @@ export function createWorkbenchPageController<
   const {
     restore: restoreWorkbenchRoute,
     sync: syncWorkbenchRoute,
-    hostedConversationRoute
+    conversationRoute
   } = workbenchRouteService;
   watch([view, nodeListConfirmed], ([currentView, confirmed], [previousView]) => {
     if (
@@ -2039,18 +2039,18 @@ export function createWorkbenchPageController<
     isOpen: () =>
       mobileViewport.value &&
       (mobileSidebarOpen.value ||
-        hostedConversationMobileHistoryOpen.value ||
-        hostedConversationMobileFilesOpen.value ||
+        conversationMobileHistoryOpen.value ||
+        conversationMobileFilesOpen.value ||
         mobileWorkspaceSurface.value !== 'conversation'),
     close: () => {
       closeMobileSidebar();
-      closeHostedConversationMobileHistory();
-      closeHostedConversationMobileFiles();
+      closeConversationMobileHistory();
+      closeConversationMobileFiles();
       closeMobileWorkspaceSurface();
     },
     syncRoute: syncWorkbenchRoute
   });
-  const restoringHostedConversationRoute = ref(hostedConversationRoute !== undefined);
+  const restoringConversationRoute = ref(conversationRoute !== undefined);
 
   const { renameSession, setSessionPinned, movePinnedSession, movePinnedSessionTo, deleteSession } =
     createWorkbenchEntityController({
@@ -2193,11 +2193,11 @@ export function createWorkbenchPageController<
   }
 
   const sessionWatchController = mainPaneController.watch;
-  watchCoordinator.current = createHostedConversationWatchCoordinator({
+  watchCoordinator.current = createConversationWatchCoordinator({
     workspace: workspaceWatchService,
     session: sessionWatchController,
     secondary: asidePaneController.watch,
-    hosted: hostedConversationWorkspace
+    conversation: conversationWorkspace
   });
   mainPaneOwner.connectWatchCoordinator(watchCoordinator.current);
   asidePaneOwner.connectWatchCoordinator(watchCoordinator.current);
@@ -2343,12 +2343,12 @@ export function createWorkbenchPageController<
   });
   function handleNodeConnected(nodeId: string, restartWatch = true): void {
     watchRecovery.connected(nodeId, restartWatch);
-    if (restartWatch) hostedWatchRecovery.resyncNode(nodeId);
+    if (restartWatch) conversationWatchRecovery.resyncNode(nodeId);
   }
   function handleWorkbenchResync(nodeId: string): void {
     scheduleInvalidation.value = { nodeId, verify: true };
     watchRecovery.resync(nodeId);
-    hostedWatchRecovery.resyncNode(nodeId);
+    conversationWatchRecovery.resyncNode(nodeId);
   }
 
   const workPromptCompletion = mainPaneController.completion;
@@ -2377,8 +2377,8 @@ export function createWorkbenchPageController<
       activeWorkspaceId,
       selectedSessionId,
       () => selectedSession.value?.externalSessionId,
-      hostedConversationWorkspace.selectedNodeId,
-      hostedConversationWorkspace.selectedConversationId
+      conversationWorkspace.selectedNodeId,
+      conversationWorkspace.selectedConversationId
     ],
     newSessionRunner,
     newSessionModel,
@@ -2496,15 +2496,14 @@ export function createWorkbenchPageController<
       openNodeStream: nodeConnections.openStream,
       terminalReady
     }),
-    hosted: proxyRefs({
-      clearHostedConversation,
-      closeHostedConversationMobileHistory,
-      hostedConversationMobileHistoryOpen,
-      hostedConversationMobileFilesOpen,
-      hostedConversationRoute,
-      hostedConversationWorkspace,
-      restoringHostedConversationRoute,
-      selectHostedConversation
+    conversation: proxyRefs({
+      clearConversation,
+      closeConversationMobileHistory,
+      conversationMobileHistoryOpen,
+      conversationMobileFilesOpen,
+      conversationWorkspace,
+      restoringConversationRoute,
+      selectConversation
     }),
     sessionList: proxyRefs({
       quickOpenSessionSearchReady: computed(

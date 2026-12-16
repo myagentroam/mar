@@ -330,7 +330,7 @@ describe('Server Workbench notification service', () => {
       if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
-    const authorizeHostedTarget = vi.fn(async () => true);
+    const authorizeConversationTarget = vi.fn(async () => true);
     const userCanRequestNode = vi.fn(async () => false);
     const push = vi.fn();
     const database = transactionalDatabase(execute, userCanRequestNode);
@@ -339,25 +339,26 @@ describe('Server Workbench notification service', () => {
       database.userCanRequestNode,
       push,
       () => 1_000,
-      authorizeHostedTarget
+      authorizeConversationTarget,
+      undefined,
+      async () => (locale === 'en-US' ? 'Hosted research' : '托管研究')
     );
 
     expect(
       await service.consume('node-1', {
-        targetType: 'HOSTED_CONVERSATION',
+        targetType: 'CONVERSATION',
         userId: 7,
         templateId: 'template-1',
         notificationId: 'run:node-1:conversation-1:run-1',
         kind: 'RUN_TERMINAL',
         conversationId: 'conversation-1',
-        conversationTitle: '托管研究',
         runId: 'run-1',
         occurredAt: 900,
         outcome: 'FAILED'
       })
     ).toBe(true);
 
-    expect(authorizeHostedTarget).toHaveBeenCalledWith(7, 'node-1', 'template-1');
+    expect(authorizeConversationTarget).toHaveBeenCalledWith(7, 'node-1', 'template-1');
     expect(userCanRequestNode).not.toHaveBeenCalled();
     expect(inserted).toMatchObject({
       title: '托管研究',
@@ -372,7 +373,7 @@ describe('Server Workbench notification service', () => {
       type: 'notification.created',
       notification: expect.objectContaining({
         target: {
-          targetType: 'HOSTED_CONVERSATION',
+          targetType: 'CONVERSATION',
           nodeId: 'node-1',
           conversationId: 'conversation-1',
           conversationName: '托管研究'
@@ -382,13 +383,12 @@ describe('Server Workbench notification service', () => {
 
     locale = 'en-US';
     await service.consume('node-1', {
-      targetType: 'HOSTED_CONVERSATION',
+      targetType: 'CONVERSATION',
       userId: 7,
       templateId: 'template-1',
       notificationId: 'run:node-1:conversation-1:run-2',
       kind: 'RUN_TERMINAL',
       conversationId: 'conversation-1',
-      conversationTitle: 'Hosted research',
       runId: 'run-2',
       occurredAt: 950,
       outcome: 'SUCCEEDED'
@@ -416,13 +416,12 @@ describe('Server Workbench notification service', () => {
 
     expect(
       await service.consume('node-1', {
-        targetType: 'HOSTED_CONVERSATION',
+        targetType: 'CONVERSATION',
         userId: 7,
         templateId: 'template-1',
         notificationId: 'run:node-1:conversation-1:run-1',
         kind: 'RUN_TERMINAL',
         conversationId: 'conversation-1',
-        conversationTitle: 'Hosted',
         runId: 'run-1',
         occurredAt: 900,
         outcome: 'SUCCEEDED'

@@ -15,7 +15,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 type FileOperation =
   | 'workspace.file.content.read'
   | 'workspace.git.commit.file.content.read'
-  | 'conversation.hosted.file.read';
+  | 'conversation.runtime.file.read';
 
 /** Only bulk file chunks use this channel, not control actions or generated image resources. */
 export function isFileRelayOperation(
@@ -26,7 +26,7 @@ export function isFileRelayOperation(
     case 'workspace.git.commit.file.content.read':
       return true;
     case 'workspace.file.content.read':
-    case 'conversation.hosted.file.read':
+    case 'conversation.runtime.file.read':
       return record(data)?.preview === undefined;
     default:
       return false;
@@ -48,7 +48,7 @@ function bodyPath(envelope: NodeEnvelope, operation: FileOperation): readonly st
     operation === 'workspace.git.commit.file.content.read'
   )
     return ['result', 'file'];
-  if (operation === 'conversation.hosted.file.read') return ['result'];
+  if (operation === 'conversation.runtime.file.read') return ['result'];
   return [];
 }
 

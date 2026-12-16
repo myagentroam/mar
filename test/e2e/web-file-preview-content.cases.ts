@@ -105,7 +105,7 @@ for (const [label, content, declaredSize] of [
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
     const bytes = Buffer.from(content);
     const reads: Array<{ method: string; range: string | undefined }> = [];
-    await page.route('**/hosted-conversations/conversation-1/files/file-1/content', (route) => {
+    await page.route('**/conversations/conversation-1/files/file-1/content', (route) => {
       const range = route.request().headers()['range'];
       const method = route.request().method();
       reads.push({ method, range });

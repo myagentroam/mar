@@ -45,6 +45,10 @@ import {
   MODEL_CONTEXT_GC_MODE_MIGRATION,
   MODEL_SETTINGS_MIGRATION
 } from './model-settings-migration.js';
+import {
+  CONVERSATION_DIRECTORY_MIGRATION,
+  CONVERSATION_DIRECTORY_SCHEMA
+} from './conversation-directory-migration.js';
 
 // Core v9 freezes the complete common installation schema. New changes must use Core v10+.
 export const CORE_MYSQL_BASELINE_VERSION = 9;
@@ -351,7 +355,8 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...apiSchema,
   conversation_template_publish_jobs: CORE_MYSQL_SCHEMA_V19[
     'conversation_template_publish_jobs'
-  ]!.replace('  PRIMARY KEY', '  `connector_ids` json DEFAULT NULL,\n  PRIMARY KEY')
+  ]!.replace('  PRIMARY KEY', '  `connector_ids` json DEFAULT NULL,\n  PRIMARY KEY'),
+  ...CONVERSATION_DIRECTORY_SCHEMA
 });
 
 export async function validateCoreMysqlBaseline(
@@ -1210,5 +1215,6 @@ export const CORE_MYSQL_MIGRATIONS = [
         user_personal_instructions: CORE_MYSQL_SCHEMA['user_personal_instructions']!
       });
     }
-  }
+  },
+  CONVERSATION_DIRECTORY_MIGRATION
 ] as const;

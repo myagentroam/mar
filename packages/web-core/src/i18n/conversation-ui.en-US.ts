@@ -6,7 +6,7 @@ export const conversationUiEnUS = {
       createWithAgent: 'Start a new session with {agent}',
       changeAgent: 'Switch Agent (current: {agent})'
     },
-    hosted: {
+    conversation: {
       title: 'How can I help?',
       description: 'Send a message or add an attachment to start the conversation.'
     }

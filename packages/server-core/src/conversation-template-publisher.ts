@@ -15,7 +15,7 @@ import {
   lockMysqlTemplate,
   lockMysqlTemplateVersion
 } from './mysql-reference-store.js';
-import type { TemplateStore, TemplateResourcePolicy } from './hosted-contracts.js';
+import type { TemplateStore, TemplateResourcePolicy } from './conversation-contracts.js';
 
 export type PublishConversationTemplateDraft = (
   draft: ConversationTemplateDraft,

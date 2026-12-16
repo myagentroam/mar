@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SessionWatchSlotCoordinator } from '../../src/service/session-watch-slot-coordinator.js';
 import type { NodeAgentSession } from '../../src/database.js';
 import { createTestSessionWatch } from './support/conversation-watch.js';
-import { HostedConversationWatch } from '../../src/hosting/hosted-conversation-watch.js';
+import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 
 describe('Session Watch connection slots', () => {
   it('keeps ordinary positions independent and makes hosted observation exclusive', () => {
@@ -19,7 +19,7 @@ describe('Session Watch connection slots', () => {
     expect(primaryRelease).not.toHaveBeenCalled();
     slots.release('owner', secondary);
     expect(slots.owns('owner', replacement)).toBe(true);
-    const hosted = slots.replace('owner', 'hosted-conversation', hostedRelease);
+    const hosted = slots.replace('owner', 'conversation', hostedRelease);
     expect(primaryRelease).toHaveBeenCalledOnce();
     expect(slots.owns('owner', replacement)).toBe(false);
     expect(slots.owns('owner', hosted)).toBe(true);
@@ -136,7 +136,7 @@ describe('Session Watch connection slots', () => {
       emitPage: vi.fn(),
       emitWatchEvent: vi.fn()
     });
-    const hosted = new HostedConversationWatch({
+    const hosted = new ConversationWatch({
       slots,
       nodeId: () => 'node',
       nodeGeneration: () => 'generation',

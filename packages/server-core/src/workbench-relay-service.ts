@@ -1,4 +1,5 @@
 import type { NodeRequestAuthorization, UserNodeAuthorization } from './node-access-contracts.js';
+import { presentConversationWatch, type ReadConversationItem } from './conversation-title.js';
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
@@ -53,7 +54,8 @@ export interface WorkbenchRelayOptions {
     record(channel: 'workbench', direction: 'in' | 'out', bytes: number): void;
     backpressure(channel: 'workbench', bytes: number): void;
   };
-  readonly authorizeHostedConversation?: (
+  readonly readConversationItem?: ReadConversationItem;
+  readonly authorizeConversation?: (
     userId: number,
     nodeId: string,
     templateId: string
@@ -115,7 +117,7 @@ export class WorkbenchRelayService {
   private readonly directedTails = new Map<string, Promise<void>>();
   private scheduled = false;
   private readonly listeners = new Set<(event: RelayedWorkbenchEvent) => void>();
-  private readonly authorizeHostedConversation:
+  private readonly authorizeConversation:
     ((userId: number, nodeId: string, templateId: string) => Promise<boolean>) | undefined;
   private directTransferHandler: WorkbenchDirectTransferHandler | undefined;
   private terminalDirectHandler: WorkbenchTerminalDirectHandler | undefined;
@@ -124,7 +126,7 @@ export class WorkbenchRelayService {
   private browserHandler: WorkbenchBrowserHandler | undefined;
 
   constructor(private readonly options: WorkbenchRelayOptions) {
-    this.authorizeHostedConversation = options.authorizeHostedConversation;
+    this.authorizeConversation = options.authorizeConversation;
   }
 
   setDirectTransferHandler(handler: WorkbenchDirectTransferHandler): void {
@@ -259,9 +261,9 @@ export class WorkbenchRelayService {
         return 'authorization-revoked';
       }
     }
-    const hosted = hostedConversationWatchTarget(message);
+    const conversationTarget = conversationWatchTarget(message);
     const allowed =
-      hosted === undefined
+      conversationTarget === undefined
         ? await this.options.authorizeNodeRequest(
             connection.user.userId,
             nodeId,
@@ -269,15 +271,21 @@ export class WorkbenchRelayService {
             message,
             messageWorkspaceId(message)
           )
-        : hosted === null
+        : conversationTarget === null
           ? false
-          : this.authorizeHostedConversation !== undefined &&
-            (await this.authorizeHostedConversation(
+          : this.authorizeConversation !== undefined &&
+            (await this.authorizeConversation(
               connection.user.userId,
               nodeId,
-              hosted.templateId
+              conversationTarget.templateId
             ));
     if (!allowed) return 'authorization-revoked';
+    if (conversationTarget && this.options.readConversationItem)
+      message = await presentConversationWatch(
+        this.options.readConversationItem,
+        connection.user.userId,
+        message
+      );
     const currentSocket = this.connections.get(connectionId)?.socket;
     if (currentSocket === undefined || currentSocket.readyState !== currentSocket.OPEN)
       return 'unavailable';
@@ -799,17 +807,17 @@ function messageWorkspaceOperation(message: object): string {
     : 'workbench.event.receive';
 }
 
-function hostedConversationWatchTarget(
+function conversationWatchTarget(
   message: object
 ): { readonly templateId: string } | null | undefined {
   if (!record(message) || message.type !== 'watch.event' || !record(message.event))
     return undefined;
   const event = message.event;
-  const hosted =
-    event.type === 'watch.hosted-conversation.snapshot' ||
-    event.type === 'watch.hosted-conversation.event' ||
-    (event.type === 'watch.failed' && event.watchType === 'hosted-conversation');
-  if (!hosted) return undefined;
+  const conversationTarget =
+    event.type === 'watch.conversation.snapshot' ||
+    event.type === 'watch.conversation.event' ||
+    (event.type === 'watch.failed' && event.watchType === 'conversation');
+  if (!conversationTarget) return undefined;
   return typeof event.templateId === 'string' && event.templateId.length > 0
     ? { templateId: event.templateId }
     : null;

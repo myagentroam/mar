@@ -307,7 +307,7 @@ describe('Node Session message FIFO', () => {
 
     await expect(
       service.operations()['run.image.read']?.({
-        runId: 'native-history:hosted:conversation-1',
+        runId: 'native-history:conversation:conversation-1',
         imageIndex: 0
       })
     ).rejects.toThrow('RUN_IMAGE_INVALID');

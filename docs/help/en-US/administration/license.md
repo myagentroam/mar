@@ -1,6 +1,6 @@
 ---
 title: Community and Enterprise Licenses
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Community and Enterprise Licenses
@@ -11,7 +11,7 @@ The fixed Community administrator can also manage deployment settings under **Ad
 
 For formal deployments, a System Administrator opens **Admin → System Information**, copies the request code, and sends it privately to the issuer. Paste the complete returned License document into **License Authorization**, import it, and verify enterprise name and expiry before creating enterprise resources. Linux Quick Start uses the administrator APIs below instead of displaying activation controls.
 
-An expired or invalid License enters the frozen state. Existing configured sign-ins, Node reconnections, registered Workspaces, Agent sessions, files, Git, terminals, hosted conversations, and audit remain available. Management writes for users, organizations, roles, resource ownership and sharing, SSO, Node or Workspace registration, and system settings are blocked. Import a valid License to restore management. Keep request codes and License documents private.
+An expired or invalid License enters the frozen state. Existing configured sign-ins, Node reconnections, registered Workspaces, Agent sessions, files, Git, terminals, conversations, and audit remain available. Management writes for users, organizations, roles, resource ownership and sharing, SSO, Node or Workspace registration, and system settings are blocked. Import a valid License to restore management. Keep request codes and License documents private.
 
 Formal deployments use the same program and image set; activation does not replace the installation. Both formal license states require the real host UUID; containers must mount it read-only, and startup fails if it is unavailable or invalid. License capabilities do not replace user and resource authorization.
 
@@ -54,4 +54,4 @@ The EE author and licensor is **aCHAOS (achaosxyz@gmail.com)**. `ee/LICENSE` con
 
 Community features are free for internal use, including a company's own commercial work and deployment on cloud infrastructure it controls. Enterprise features include organization and multi-user administration, enterprise roles and organizational permissions, shared-resource authorization, SSO, enterprise operation auditing and associated governance. Production use requires an Enterprise license, except for the limited frozen-state continuation specified in the terms; isolated non-production development and testing are also permitted.
 
-An Enterprise license activates features, not redistribution, resale, third-party hosting, SaaS/API operation, OEM or white-label rights. Unactivated or activated status, free third-party access and source modifications do not create exceptions; there is no separate commercial or hosting authorization to purchase. Internal hosted conversations are not third-party hosting services. Your own independent code and output are not subject to the EE license merely because You use MAR. The full scope, exceptions and contribution terms are in `ee/LICENSE`.
+An Enterprise license activates features, not redistribution, resale, third-party hosting, SaaS/API operation, OEM or white-label rights. Unactivated or activated status, free third-party access and source modifications do not create exceptions; there is no separate commercial or hosting authorization to purchase. Internal use of Chat does not constitute third-party hosting services. Your own independent code and output are not subject to the EE license merely because You use MAR. The full scope, exceptions and contribution terms are in `ee/LICENSE`.

@@ -85,7 +85,7 @@ describe('Workbench default resource details wiring', () => {
       selection: { workspaceTabs: [] },
       sessionList: { sessions: [] },
       files: {},
-      hosted: {},
+      conversation: {},
       uploads: {},
       interactions: {},
       registration: { openNodeRegistrationFromTree: vi.fn() },

@@ -53,7 +53,7 @@ describe('Node Workbench Manifest and command control', () => {
     readImage.mockClear();
     for (const invalid of [
       { runId: 'native-history:session', imageIndex: 0 },
-      { runId: 'native-history:hosted:conversation', imageRef: 'file:image.png' },
+      { runId: 'native-history:conversation:conversation', imageRef: 'file:image.png' },
       { runId: 'run-1', imageRef: 'file:image.png' },
       { runId: 'native-history:session', imageRef: '/arbitrary/path.png' },
       { runId: 'run-1', imageIndex: 0, imageRef: 'file:image.png' }

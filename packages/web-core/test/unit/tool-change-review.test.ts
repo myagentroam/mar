@@ -106,7 +106,7 @@ describe('tool change review', () => {
     service.open(entry, scope);
     expect(service.tabs.tabs.value).toHaveLength(1);
     service.open({ ...entry, changeId: 'ee171bba-0822-4e0f-b4c8-84e652a7f145' }, scope);
-    service.open(entry, { ...scope, scope: 'HOSTED' });
+    service.open(entry, { ...scope, scope: 'CONVERSATION' });
     expect(service.tabs.tabs.value).toHaveLength(3);
     service.clear();
     expect(service.tabs.tabs.value).toHaveLength(0);
@@ -119,10 +119,13 @@ describe('tool change review', () => {
       `/api/agent-sessions/session/tool-resources/${diff.resourceRef}?`
     );
     expect(request.mock.calls[0]![0]).toContain('workspaceId=workspace');
-    const hosted = { ...tab(), toolChange: { ...tab().toolChange!, scope: 'HOSTED' as const } };
-    await loadToolChangeDiff(hosted, request);
+    const conversation = {
+      ...tab(),
+      toolChange: { ...tab().toolChange!, scope: 'CONVERSATION' as const }
+    };
+    await loadToolChangeDiff(conversation, request);
     expect(request.mock.calls[1]![0]).toContain(
-      '/api/nodes/node/hosted-conversations/session/tool-resources/'
+      '/api/nodes/node/conversations/session/tool-resources/'
     );
   });
 

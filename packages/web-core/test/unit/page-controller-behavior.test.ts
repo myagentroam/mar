@@ -12,7 +12,7 @@ import * as fileStreamClient from '../../src/service/workspace-file-stream-clien
 import * as draftOwner from '../../src/service/session-draft-service.js';
 import { createAccountStorage } from '../../src/service/account-storage-service.js';
 import * as attachmentOwner from '../../src/service/composer-attachment-service.js';
-import * as hostedSelectionOwner from '../../src/service/hosted-conversation-selection-service.js';
+import * as conversationSelectionOwner from '../../src/service/conversation-selection-service.js';
 import { createWorkbenchNavigationService } from '../../src/service/workbench-navigation-service.js';
 import { createWorkspaceFileTabService } from '../../src/service/workspace-file-tab-service.js';
 import type { WorkbenchView } from '../../src/util/workbench-route.js';
@@ -381,15 +381,15 @@ vi.mock('../../src/service/workbench-page-lifecycle-service.js', () => ({
     captured.lifecycle = options;
   }
 }));
-vi.mock('../../src/service/hosted-conversation-watch-coordinator.js', async (original) => {
+vi.mock('../../src/service/conversation-watch-coordinator.js', async (original) => {
   const actual =
-    await original<typeof import('../../src/service/hosted-conversation-watch-coordinator.js')>();
+    await original<typeof import('../../src/service/conversation-watch-coordinator.js')>();
   return {
     ...actual,
-    createHostedConversationWatchCoordinator: (
-      ...args: Parameters<typeof actual.createHostedConversationWatchCoordinator>
+    createConversationWatchCoordinator: (
+      ...args: Parameters<typeof actual.createConversationWatchCoordinator>
     ) => {
-      const coordinator = actual.createHostedConversationWatchCoordinator(...args);
+      const coordinator = actual.createConversationWatchCoordinator(...args);
       return captured.useRealWatches
         ? coordinator
         : {
@@ -529,36 +529,62 @@ describe('Workbench controller composition behavior', () => {
     const restoring = captured.authenticated!();
     await flushComponent();
     expect(captured.connectLive).toHaveBeenCalledOnce();
-    expect(page.hosted.hostedConversationWorkspace.selectedConversationId.value).toBe(
+    expect(page.conversation.conversationWorkspace.selectedConversationId.value).toBe(
       'old-conversation'
     );
-    expect(page.hosted.restoringHostedConversationRoute).toBe(false);
+    expect(page.conversation.restoringConversationRoute).toBe(false);
     finishNodes(new Response(JSON.stringify({ nodes: [] })));
     await restoring;
   });
 
-  it.each([true, false])(
-    'does not let a late hosted deep link replace a newer selection (ready=%s)',
-    async (ready) => {
-      window.location.search = '?view=conversations&node=host-node&conversation=old-conversation';
-      let finishLive!: (ready: boolean) => void;
-      captured.waitForReady.mockReturnValue(new Promise((resolve) => (finishLive = resolve)));
-      const { page } = controller(undefined, 'conversations');
-      const restoring = captured.authenticated!();
-      await flushComponent();
-      expect(captured.waitForReady).toHaveBeenCalledOnce();
-      await page.hosted.selectHostedConversation({
-        nodeId: 'host-node',
-        id: 'new-conversation'
-      } as Parameters<typeof page.hosted.selectHostedConversation>[0]);
-      finishLive(ready);
-      await restoring;
-      expect(page.hosted.hostedConversationWorkspace.selectedConversationId.value).toBe(
-        'new-conversation'
-      );
-      expect(page.hosted.restoringHostedConversationRoute).toBe(false);
-    }
-  );
+  it('does not let a late directory lookup replace a newer selection while live is unavailable', async () => {
+    window.location.search = '?view=conversations&node=host-node&conversation=old-conversation';
+    let finishLocation!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      if (String(input).includes('/api/conversations/host-node/old-conversation'))
+        return new Promise<Response>((resolve) => (finishLocation = resolve));
+      return new Response(JSON.stringify({ nodes: [], notifications: [], recentRuns: [] }));
+    });
+    captured.waitForReady.mockReturnValue(new Promise(() => {}));
+    const { page } = controller(undefined, 'conversations');
+    const restoring = captured.authenticated!();
+    await flushComponent();
+
+    expect(captured.waitForReady).not.toHaveBeenCalled();
+    expect(finishLocation).toBeTypeOf('function');
+    await page.conversation.selectConversation({
+      nodeId: 'host-node',
+      id: 'new-conversation'
+    } as Parameters<typeof page.conversation.selectConversation>[0]);
+
+    finishLocation(
+      new Response(
+        JSON.stringify({
+          conversation: {
+            id: 'old-conversation',
+            nodeId: 'host-node',
+            templateId: 'template',
+            templateName: 'Template',
+            createdAt: 1,
+            lastActivityAt: 1,
+            updatedAt: 1,
+            activity: { status: 'IDLE', updatedAt: 1, version: 1 },
+            title: 'Old conversation',
+            titleSource: 'CUSTOM',
+            pinnedAt: null,
+            projectId: null,
+            directoryVersion: 1
+          },
+          project: null
+        })
+      )
+    );
+    await restoring;
+    expect(page.conversation.conversationWorkspace.selectedConversationId.value).toBe(
+      'new-conversation'
+    );
+    expect(page.conversation.restoringConversationRoute).toBe(false);
+  });
 
   it('does not queue a hidden mobile Work drawer during startup or failure', async () => {
     const { page } = controller();
@@ -591,11 +617,11 @@ describe('Workbench controller composition behavior', () => {
     captured.waitForReady.mockReturnValue(new Promise((resolve) => (finishLive = resolve)));
     const { page } = controller(undefined, 'conversations');
     const restoring = captured.authenticated!();
-    page.hosted.clearHostedConversation();
+    page.conversation.clearConversation();
     finishLive(true);
     await restoring;
-    expect(page.hosted.hostedConversationWorkspace.selectedConversationId.value).toBeUndefined();
-    expect(page.hosted.restoringHostedConversationRoute).toBe(false);
+    expect(page.conversation.conversationWorkspace.selectedConversationId.value).toBeUndefined();
+    expect(page.conversation.restoringConversationRoute).toBe(false);
   });
 
   it('restores the cached Workspace without waiting for realtime readiness', async () => {
@@ -621,6 +647,13 @@ describe('Workbench controller composition behavior', () => {
     expect(page.selection.workspaceStartupStatus).toBe('ready');
     expect(page.selection.workspaceTarget).toEqual(workspace);
     expect(captured.waitForReady).not.toHaveBeenCalled();
+  });
+
+  it('clears conversation activity when the same Node reconnects without an offline frame', () => {
+    const { page } = controller(undefined, 'conversations');
+    const clear = vi.spyOn(page.conversation.conversationWorkspace, 'clearActivity');
+    captured.live!.onNodeReplaced(node.id);
+    expect(clear).toHaveBeenCalledExactlyOnceWith(node.id);
   });
 
   it.each([false, true])(
@@ -662,8 +695,8 @@ describe('Workbench controller composition behavior', () => {
       await captured.seedNodes!([node]);
       captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
       captured.setTarget!(workspace);
-      const hosted = page.hosted.hostedConversationWorkspace;
-      hosted.selectConversation(node.id, 'conversation-a');
+      const conversationWorkspace = page.conversation.conversationWorkspace;
+      conversationWorkspace.selectConversation(node.id, 'conversation-a');
       const operations: Array<{
         path: string;
         method: string;
@@ -696,7 +729,7 @@ describe('Workbench controller composition behavior', () => {
       const watchPath =
         view === 'nodes'
           ? '/api/workspaces/workspace-a/watch'
-          : '/api/nodes/node-a/hosted-conversations/conversation-a/watch';
+          : '/api/nodes/node-a/conversations/conversation-a/watch';
       const expectInitials = (connections: string[]) => {
         expect(initials().map(({ path, body }) => [path, body.workbenchConnectionId])).toEqual(
           connections.map((connection) => [watchPath, connection])
@@ -728,7 +761,7 @@ describe('Workbench controller composition behavior', () => {
                 }
               : {
                   ...identity,
-                  type: 'watch.hosted-conversation.snapshot',
+                  type: 'watch.conversation.snapshot',
                   conversationId: 'conversation-a',
                   snapshotSequence: 1,
                   expiresAt: Date.now() + 30_000,
@@ -743,6 +776,8 @@ describe('Workbench controller composition behavior', () => {
                       title: 'Conversation',
                       titleSource: 'CUSTOM',
                       pinnedAt: null,
+                      projectId: null,
+                      directoryVersion: 1,
                       status: 'ACTIVE',
                       modelId: 'model-a',
                       createdAt: 1,
@@ -774,7 +809,7 @@ describe('Workbench controller composition behavior', () => {
       const watchReady = () =>
         view === 'nodes'
           ? page.application.workspaceWatchTopicStatus.sessions === 'ready'
-          : hosted.watchReady.value;
+          : conversationWorkspace.watchReady.value;
       const confirm = async (socket: FakeSocket, index: number) => {
         expect(watchReady()).toBe(false);
         if (index > 0) {
@@ -787,7 +822,7 @@ describe('Workbench controller composition behavior', () => {
         expect(watchReady()).toBe(true);
         if (view === 'conversations')
           expect(captured.notificationOptions?.activeTargets?.()).toEqual([
-            { targetType: 'HOSTED_CONVERSATION', nodeId: node.id, conversationId: 'conversation-a' }
+            { targetType: 'CONVERSATION', nodeId: node.id, conversationId: 'conversation-a' }
           ]);
       };
 
@@ -845,11 +880,11 @@ describe('Workbench controller composition behavior', () => {
   it('does not read a hosted selection without a snapshot when the Watch cannot start', async () => {
     const { page } = controller(undefined, 'conversations');
     const mark = vi.spyOn(captured.notificationService!, 'markConversationRead');
-    await page.hosted.selectHostedConversation({
+    await page.conversation.selectConversation({
       nodeId: 'host-node',
       id: 'not-loaded'
-    } as Parameters<typeof page.hosted.selectHostedConversation>[0]);
-    expect(page.hosted.hostedConversationWorkspace.snapshot.value).toBeUndefined();
+    } as Parameters<typeof page.conversation.selectConversation>[0]);
+    expect(page.conversation.conversationWorkspace.snapshot.value).toBeUndefined();
     expect(captured.notificationOptions?.activeTargets?.()).toEqual([]);
     expect(mark).not.toHaveBeenCalled();
   });
@@ -857,12 +892,12 @@ describe('Workbench controller composition behavior', () => {
   it('finishes hosted route restoration when navigation leaves conversations before readiness', async () => {
     window.location.search = '?view=conversations&node=host-node&conversation=old-conversation';
     const { page, navigation } = controller(undefined, 'conversations');
-    expect(page.hosted.restoringHostedConversationRoute).toBe(true);
+    expect(page.conversation.restoringConversationRoute).toBe(true);
     navigation.selectView('settings');
     await captured.authenticated!();
-    expect(page.hosted.restoringHostedConversationRoute).toBe(false);
+    expect(page.conversation.restoringConversationRoute).toBe(false);
     navigation.selectView('conversations');
-    expect(page.hosted.restoringHostedConversationRoute).toBe(false);
+    expect(page.conversation.restoringConversationRoute).toBe(false);
   });
 
   it('restarts hosted route restoration for a new account and ignores the previous settlement', async () => {
@@ -877,8 +912,8 @@ describe('Workbench controller composition behavior', () => {
     });
     const restoreTarget = vi.fn().mockReturnValueOnce(previous).mockReturnValueOnce(current);
     const clear = vi.fn();
-    const createSelection = hostedSelectionOwner.createHostedConversationSelectionService;
-    vi.spyOn(hostedSelectionOwner, 'createHostedConversationSelectionService').mockImplementation(
+    const createSelection = conversationSelectionOwner.createConversationSelectionService;
+    vi.spyOn(conversationSelectionOwner, 'createConversationSelectionService').mockImplementation(
       (options) => {
         const owner = createSelection(options);
         clear.mockImplementation(owner.clear);
@@ -891,17 +926,17 @@ describe('Workbench controller composition behavior', () => {
     captured.signedOut!();
     captured.accountChanged!(2);
     expect(clear).toHaveBeenCalledOnce();
-    expect(page.hosted.restoringHostedConversationRoute).toBe(true);
+    expect(page.conversation.restoringConversationRoute).toBe(true);
     const currentRestoration = captured.authenticated!();
     await vi.waitFor(() => expect(restoreTarget).toHaveBeenCalledTimes(2));
     finishPrevious();
     await previousRestoration;
-    expect(page.hosted.restoringHostedConversationRoute).toBe(true);
+    expect(page.conversation.restoringConversationRoute).toBe(true);
     finishCurrent();
     await currentRestoration;
-    expect(page.hosted.restoringHostedConversationRoute).toBe(false);
+    expect(page.conversation.restoringConversationRoute).toBe(false);
     captured.accountChanged!(2);
-    expect(page.hosted.restoringHostedConversationRoute).toBe(false);
+    expect(page.conversation.restoringConversationRoute).toBe(false);
   });
 
   it('reloads before handing the same Node and Workspace to the next account without drafts, attachments or late upload side effects', async () => {
@@ -3698,13 +3733,13 @@ describe('Workbench controller composition behavior', () => {
       expect(page.layout.mobileSidebarOpen).toBe(false);
     }
     page.application.selectNavigation('conversations');
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(false);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
     page.application.selectNavigation('conversations');
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(true);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
     page.application.selectNavigation('conversations');
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(false);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
     page.application.selectNavigation('conversations');
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(true);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
   });
 
   it.each(['nodes', 'conversations'] as const)(
@@ -3718,17 +3753,17 @@ describe('Workbench controller composition behavior', () => {
       page.application.selectNavigation(view);
       expect(page.application.view).toBe(view);
       expect(page.layout.mobileSidebarOpen).toBe(false);
-      expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(false);
+      expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
       expect(page.layout.mobileUtilityPanel).toBeUndefined();
       expect(page.layout.mobileWorkspaceSurface).toBe('conversation');
 
       page.application.selectNavigation(view);
       expect(page.layout.mobileSidebarOpen).toBe(view === 'nodes');
-      expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(view === 'conversations');
+      expect(page.conversation.conversationMobileHistoryOpen).toBe(view === 'conversations');
       page.layout.selectMobileUtilityPanel('activity');
       page.application.selectNavigation(view === 'nodes' ? 'conversations' : 'nodes');
       expect(page.layout.mobileSidebarOpen).toBe(false);
-      expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(false);
+      expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
       expect(page.layout.mobileUtilityPanel).toBeUndefined();
     }
   );
@@ -3738,13 +3773,13 @@ describe('Workbench controller composition behavior', () => {
     page.layout.mobileViewport = true;
     page.application.selectNavigation('conversations');
     page.application.selectNavigation('conversations');
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(true);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
     page.layout.selectMobileUtilityPanel('activity');
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(false);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
     expect(page.layout.mobileUtilityPanel).toBe('activity');
     page.application.selectNavigation('conversations');
     expect(page.layout.mobileUtilityPanel).toBeUndefined();
-    expect(page.hosted.hostedConversationMobileHistoryOpen).toBe(true);
+    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
     page.layout.selectMobileUtilityPanel('activity');
     page.application.selectNavigation('settings');
     expect(page.layout.mobileUtilityPanel).toBeUndefined();
@@ -3755,13 +3790,13 @@ describe('Workbench controller composition behavior', () => {
     const { page } = controller();
     page.layout.mobileViewport = true;
     page.application.selectNavigation('conversations');
-    page.hosted.hostedConversationMobileFilesOpen = true;
+    page.conversation.conversationMobileFilesOpen = true;
     page.layout.selectMobileUtilityPanel('activity');
-    expect(page.hosted.hostedConversationMobileFilesOpen).toBe(false);
+    expect(page.conversation.conversationMobileFilesOpen).toBe(false);
     expect(page.layout.mobileUtilityPanel).toBe('activity');
-    page.hosted.hostedConversationMobileFilesOpen = true;
+    page.conversation.conversationMobileFilesOpen = true;
     page.application.selectNavigation('nodes');
-    expect(page.hosted.hostedConversationMobileFilesOpen).toBe(false);
+    expect(page.conversation.conversationMobileFilesOpen).toBe(false);
     expect(page.layout.mobileSidebarOpen).toBe(false);
   });
 

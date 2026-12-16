@@ -19,8 +19,7 @@ export function filePreviewErrorSummary(error: unknown, path: string): string {
     (isComposerAttachmentResourcePath(path) || path.startsWith('.mar/temp-files/'))
   )
     return translate('errors.attachmentExpired');
-  if (code === 'HOSTED_CONVERSATION_FILE_NOT_FOUND')
-    return translate('hostedConversations.fileNotFound');
+  if (code === 'CONVERSATION_FILE_NOT_FOUND') return translate('conversations.fileNotFound');
   return localizedErrorSummary(error) ?? translate('filePreview.loadFailed');
 }
 

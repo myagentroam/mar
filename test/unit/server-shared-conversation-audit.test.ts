@@ -361,7 +361,20 @@ describe('Server shared conversation audit', () => {
     await app.close();
   });
 
-  it('audits organization writes and controls but excludes reads and hosted conversations', () => {
+  it('excludes conversation runtime operations from management audit', () => {
+    const runtimeOperations = [
+      'conversation.runtime.get',
+      'conversation.runtime.history',
+      'conversation.runtime.message',
+      'conversation.runtime.config.update',
+      'conversation.runtime.files.list',
+      'conversation.runtime.file.delete'
+    ];
+    for (const operation of runtimeOperations)
+      expect(auditedRelayOperation(operation), operation).toBe(false);
+  });
+
+  it('audits organization writes and controls but excludes reads and ordinary messages', () => {
     const auditedWrites = [
       'node.upgrade.request',
       'session.interrupt',
@@ -425,14 +438,6 @@ describe('Server shared conversation audit', () => {
       'conversation.template.source.inspect',
       'conversation.template.publish.status'
     ];
-    const excludedHosted = [
-      'conversation.hosted.get',
-      'conversation.hosted.history',
-      'conversation.hosted.message',
-      'conversation.hosted.config.update',
-      'conversation.hosted.files.list',
-      'conversation.hosted.file.delete'
-    ];
     const excludedConversation = [
       'session.start',
       'session.message',
@@ -444,7 +449,7 @@ describe('Server shared conversation audit', () => {
 
     for (const operation of auditedWrites)
       expect(auditedRelayOperation(operation), operation).toBe(true);
-    for (const operation of [...excludedReads, ...excludedHosted, ...excludedConversation])
+    for (const operation of [...excludedReads, ...excludedConversation])
       expect(auditedRelayOperation(operation), operation).toBe(false);
   });
 
@@ -493,7 +498,7 @@ describe('Server shared conversation audit', () => {
     });
 
     expect(response.statusCode).toBe(404);
-    expect(auditedRelayOperation('conversation.hosted.message')).toBe(false);
+    expect(auditedRelayOperation('conversation.runtime.message')).toBe(false);
     expect(sharedConversationFailureResult('NODE_REQUEST_TIMEOUT')).toBe('FAILED');
     await app.close();
   });

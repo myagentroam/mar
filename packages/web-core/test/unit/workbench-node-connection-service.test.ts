@@ -62,7 +62,7 @@ function fixture(options?: Partial<Parameters<typeof createWorkbenchNodeConnecti
     service.openStream(
       'node',
       {
-        kind: 'hosted-file-upload',
+        kind: 'conversation-file-upload',
         conversationId,
         uploadId: 'upload'
       },
@@ -356,12 +356,12 @@ it('keeps separate cold admission scopes and reuses the admitted Node carrier', 
   try {
     const rejected = expect(open('revoked')).rejects.toThrow('RESOURCE_DENIED');
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    expect(sockets[0]!.url.searchParams.get('hostedConversationId')).toBe('revoked');
+    expect(sockets[0]!.url.searchParams.get('conversationId')).toBe('revoked');
     const accepted = open('allowed');
     sockets[0]!.close(1008);
 
     await vi.waitFor(() => expect(sockets).toHaveLength(2));
-    expect(sockets[1]!.url.searchParams.get('hostedConversationId')).toBe('allowed');
+    expect(sockets[1]!.url.searchParams.get('conversationId')).toBe('allowed');
     sockets[1]!.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
     await rejected;
     (await accepted).close();

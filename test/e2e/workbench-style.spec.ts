@@ -1,6 +1,10 @@
 import { grantClipboardPermissions } from './support/clipboard.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { hostedConversationSnapshotSchema } from '../../packages/protocol/src/index.js';
+import { conversationSnapshotSchema } from '../../packages/protocol/src/index.js';
+import {
+  makeConversation,
+  makeConversationDirectoryPage
+} from './support/conversation-directory-fixture.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import {
   fulfillMockSessionWatch,
@@ -12,12 +16,17 @@ let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture([
     'test/e2e/support/workbench-style.html',
-    'test/e2e/support/hosted-entry.html',
+    'test/e2e/support/conversation-entry.html',
     'test/e2e/support/visual-alignment.html'
   ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
+});
+test.beforeEach(async ({ page }) => {
+  await page.route(/\/api\/conversation-projects(?:\?.*)?$/, (route) =>
+    route.fulfill({ json: { items: [], nextCursor: null } })
+  );
 });
 
 test('Git Changes combines file states and confirms restore to HEAD', async ({
@@ -909,9 +918,11 @@ for (const [theme, width] of [
       modelId: 'model',
       createdAt: at,
       updatedAt: at,
-      lastActivityAt: at
+      lastActivityAt: at,
+      projectId: null,
+      directoryVersion: 1
     };
-    const snapshot = hostedConversationSnapshotSchema.parse({
+    const snapshot = conversationSnapshotSchema.parse({
       conversation,
       template: {
         id: 'template',
@@ -935,18 +946,14 @@ for (const [theme, width] of [
     await page.route('**/api/hosted-template-fixture/current', (route) =>
       route.fulfill({ json: snapshot })
     );
-    await page.route('**/api/hosted-conversations?limit=*', (route) =>
-      route.fulfill({
-        json: {
-          items: [
-            snapshot.conversation,
-            { ...snapshot.conversation, id: 'other', title: 'Other conversation' }
-          ],
-          nextCursor: null
-        }
-      })
+    let other = makeConversation(snapshot.conversation, {
+      id: 'other',
+      title: 'Other conversation'
+    });
+    await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
+      route.fulfill({ json: makeConversationDirectoryPage([snapshot.conversation, other]) })
     );
-    await page.route('**/hosted-conversations/current/watch', (route) => {
+    await page.route('**/conversations/current/watch', (route) => {
       if (route.request().method() === 'DELETE') return route.fulfill({ json: {} });
       return route.fulfill({
         json: {
@@ -958,7 +965,7 @@ for (const [theme, width] of [
       });
     });
     await page.goto(
-      `${fixture.url}hosted-entry.html?existing=1&workspace-page=1&history-open=1&theme=${theme}`
+      `${fixture.url}conversation-entry.html?existing=1&workspace-page=1&history-open=1&theme=${theme}`
     );
     const historyFilter = page.locator('.history-search-row .mar-ui-input');
     await historyFilter.screenshot({ path: testInfo.outputPath('hosted-history-filter.png') });
@@ -969,19 +976,20 @@ for (const [theme, width] of [
       'height',
       width < 768 ? '32px' : '30px'
     );
-    await expect(page.locator('.history-create-button')).toHaveCSS(
+    await expect(page.locator('.conversation-ungrouped-group .conversation-section-add')).toHaveCSS(
       'height',
-      width < 768 ? '32px' : '30px'
+      (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) ? '40px' : '32px'
     );
     await expect(textbox).toHaveCSS('font-size', font);
     expect(await textbox.evaluate((el) => getComputedStyle(el, '::placeholder').fontSize)).toBe(
       font
     );
-    const list = page.locator('.hosted-conversation-history .history-list');
-    const selected = list.locator('button[aria-current="page"]');
-    const idle = list.locator('.history-open:not([aria-current])');
-    await expect(selected.locator('strong')).toHaveText('Current conversation');
-    await expect(idle.locator('strong')).toHaveText('Other conversation');
+    const list = page.getByRole('region', { name: 'Chat history list', exact: true });
+    const selected = list.getByRole('button', { name: 'Current conversation', exact: true });
+    const idle = list.getByRole('button', { name: 'Other conversation', exact: true });
+    await expect(selected).toHaveAttribute('aria-current', 'page');
+    await expect(selected.getByText('Current conversation', { exact: true })).toBeVisible();
+    await expect(idle.getByText('Other conversation', { exact: true })).toBeVisible();
     await selected.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
@@ -995,14 +1003,15 @@ for (const [theme, width] of [
     await expect(selected).toHaveCSS('outline-offset', '-2px');
     await selected.blur();
     const { primary, secondary, meta, fontSize } = await sessionListColors(list);
-    for (const [row, color] of [
-      [selected, primary],
-      [idle, secondary]
+    for (const [row, title, color] of [
+      [selected, 'Current conversation', primary],
+      [idle, 'Other conversation', secondary]
     ] as const) {
-      await expect(row.locator('strong')).toHaveCSS('color', color);
-      await expect(row.locator('strong')).toHaveCSS('font-size', fontSize);
-      await expect(row.locator('strong')).toHaveCSS('font-weight', '400');
-      await expect(row.locator('svg[data-mar-icon="pin"]')).toHaveCSS('color', color);
+      const rowTitle = row.getByText(title, { exact: true });
+      await expect(rowTitle).toHaveCSS('color', color);
+      await expect(rowTitle).toHaveCSS('font-size', fontSize);
+      await expect(rowTitle).toHaveCSS('font-weight', '400');
+      await expect(row.getByRole('img', { name: 'Pinned', exact: true })).toHaveCSS('color', color);
       await expect(row.locator('time')).toHaveCSS('color', meta);
     }
     if (width >= 768) {
@@ -1013,32 +1022,27 @@ for (const [theme, width] of [
       expect(
         Math.abs((await menu.boundingBox())!.x - (await idle.boundingBox())!.x - 32)
       ).toBeLessThan(2);
-      await expect(selected.locator('strong')).toHaveText('Current conversation');
+      await expect(selected.getByText('Current conversation', { exact: true })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(menu).toBeHidden();
       await expect(idle).toBeFocused();
       await idle.hover();
-      await expect(idle.locator('svg[data-mar-icon="pin"]')).toHaveCSS('color', secondary);
+      await expect(idle.getByRole('img', { name: 'Pinned', exact: true })).toHaveCSS(
+        'color',
+        secondary
+      );
       await page.mouse.move(0, 0);
     }
     await list.screenshot({ path: testInfo.outputPath('hosted-history-colors.png') });
-    await page.locator('.hosted-conversation-history').screenshot({
+    await page.locator('.conversation-history').screenshot({
       path: testInfo.outputPath('hosted-history-compact.png')
     });
     if (theme === 'daylight' && width === 1280) {
       const mutation = Promise.withResolvers<void>();
-      await page.route('**/api/nodes/node/hosted-conversations/other', async (route) => {
+      await page.route('**/api/nodes/node/conversations/other', async (route) => {
         await mutation.promise;
-        await route.fulfill({
-          json: {
-            conversation: {
-              ...snapshot.conversation,
-              id: 'other',
-              title: 'Other conversation',
-              pinnedAt: null
-            }
-          }
-        });
+        other = { ...other, pinnedAt: null, directoryVersion: 2 };
+        await route.fulfill({ json: other });
       });
       const menu = page.getByRole('menu');
       try {
@@ -1055,6 +1059,8 @@ for (const [theme, width] of [
         await expect(menu).toBeHidden();
         mutation.resolve();
         await expect(more).toBeEnabled();
+        await expect(idle).toBeVisible();
+        await expect(idle.getByRole('img', { name: 'Pinned' })).toHaveCount(0);
       } finally {
         mutation.resolve();
       }

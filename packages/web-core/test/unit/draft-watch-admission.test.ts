@@ -1,5 +1,5 @@
 import { createWorkbenchMessageReceiptProjection } from '../../src/service/workbench-message-receipt-projection.js';
-import { unusedHostedFileDownloads } from '../support/hosted-file-downloads.js';
+import { unusedConversationFileDownloads } from '../support/conversation-file-downloads.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computed, effectScope, ref } from 'vue';
 import type { Session, WorkspaceTarget } from '../../src/model/workbench.js';
@@ -8,8 +8,8 @@ import type { WorkbenchView } from '../../src/util/workbench-route.js';
 import { createWorkbenchSessionMessageService } from '../../src/service/workbench-session-message-service.js';
 import { createWorkbenchSubmissionService } from '../../src/service/workbench-submission-service.js';
 import { createWorkbenchViewWatchService } from '../../src/service/workbench-view-watch-service.js';
-import { createHostedConversationWatchCoordinator } from '../../src/service/hosted-conversation-watch-coordinator.js';
-import { createHostedConversationWorkspaceService } from '../../src/service/hosted-conversation-workspace-service.js';
+import { createConversationWatchCoordinator } from '../../src/service/conversation-watch-coordinator.js';
+import { createConversationWorkspaceService } from '../../src/service/conversation-workspace-service.js';
 import { createWorkbenchSessionWatchController } from '../../src/service/workbench-session-watch-controller.js';
 import { createWorkspaceWatchService } from '../../src/service/workspace-watch-service.js';
 
@@ -44,29 +44,31 @@ function fixture() {
     writes.push({ path, method: init?.method ?? 'GET', body });
     if (path === '/api/agent-sessions/start') return (await creation) as T;
     if (init?.method === 'POST' && body.mode === 'initial') {
-      if (path.includes('hosted-conversations')) {
+      if (path.includes('conversations')) {
         queueMicrotask(() =>
           coordinator.handleEvent({
-            type: 'watch.hosted-conversation.snapshot',
+            type: 'watch.conversation.snapshot',
             workbenchConnectionId: connectionId.value,
             watchId: body.watchId,
             nodeGeneration: 'generation-1',
             nodeId: 'node-1',
-            conversationId: 'hosted-1',
+            conversationId: 'conversation-1',
             revision: 1,
             snapshotSequence: 1,
             expiresAt: Date.now() + 45_000,
             payload: {
               conversation: {
-                id: 'hosted-1',
+                id: 'conversation-1',
                 nodeId: 'node-1',
-                sessionId: 'hosted-session',
+                sessionId: 'conversation-session',
                 templateId: 'template-1',
                 templateName: 'Review',
                 activeVersionId: 'version-1',
                 title: 'Review',
                 titleSource: 'CUSTOM',
                 pinnedAt: null,
+                projectId: null,
+                directoryVersion: 1,
                 status: 'ACTIVE',
                 modelId: 'model-1',
                 createdAt: 1,
@@ -131,8 +133,8 @@ function fixture() {
     refreshSnapshot: vi.fn(),
     openSession: async () => {}
   });
-  const hosted = createHostedConversationWorkspaceService({
-    downloads: unusedHostedFileDownloads,
+  const conversation = createConversationWorkspaceService({
+    downloads: unusedConversationFileDownloads,
     sendUploadBody: async () => {
       throw new Error('Unexpected Hosted upload');
     },
@@ -140,8 +142,8 @@ function fixture() {
     workbenchConnectionId: () => connectionId.value,
     ...timing
   });
-  hosted.selectConversation('node-1', 'hosted-1');
-  const coordinator = createHostedConversationWatchCoordinator({
+  conversation.selectConversation('node-1', 'conversation-1');
+  const coordinator = createConversationWatchCoordinator({
     workspace: createWorkspaceWatchService({
       workspaceTarget,
       workspaces: ref([workspace]),
@@ -151,14 +153,14 @@ function fixture() {
       onSnapshot: vi.fn()
     }),
     session: sessionWatch,
-    hosted
+    conversation
   });
   const navigation = createWorkbenchViewWatchService({
     coordinator: () => coordinator,
     currentView: () => view.value,
     workspaceTarget: () => workspaceTarget.value,
     selectedSessionId: () => selectedSessionId.value,
-    selectedHostedConversationId: () => hosted.selectedConversationId.value
+    selectedConversationId: () => conversation.selectedConversationId.value
   });
   const selectedSession = computed(() =>
     sessions.value.find((s) => s.id === selectedSessionId.value)
@@ -293,13 +295,11 @@ describe('Draft creation Watch admission through the page services', () => {
           expect.objectContaining({ id: 'native-created' })
         );
         expect(f.initials()).toHaveLength(0);
-        expect(
-          f.writes.slice(before).filter((w) => w.path.includes('hosted-conversations'))
-        ).toEqual([]);
+        expect(f.writes.slice(before).filter((w) => w.path.includes('conversations'))).toEqual([]);
         if (view === 'conversations') {
           await vi.advanceTimersByTimeAsync(15_000);
           expect(f.writes.at(-1)).toMatchObject({ method: 'POST', body: { mode: 'renew' } });
-          expect(f.writes.at(-1)?.path).toContain('hosted-conversations');
+          expect(f.writes.at(-1)?.path).toContain('conversations');
         }
         f.select('nodes');
         await vi.advanceTimersByTimeAsync(0);

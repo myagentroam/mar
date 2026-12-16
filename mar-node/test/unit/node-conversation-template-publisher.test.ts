@@ -22,12 +22,12 @@ import {
   type ConversationTemplateVersion
 } from '../../../packages/protocol/src/index.js';
 import { NodeDatabase } from '../../src/database.js';
-import { HostedConversationStore } from '../../src/hosting/hosted-conversation-store.js';
+import { ConversationStore } from '../../src/hosting/conversation-store.js';
 import { ConversationTemplateNodeService } from '../../src/service/conversation-template-node-service.js';
 import {
-  HostedConversationNodeService,
-  type HostedConversationRuntime
-} from '../../src/hosting/hosted-conversation-node-service.js';
+  ConversationNodeService,
+  type ConversationRuntime
+} from '../../src/hosting/conversation-node-service.js';
 
 const directories: string[] = [];
 
@@ -110,7 +110,7 @@ describe('Node conversation template publication', () => {
     await hosted.service.dispose();
     fixture.database.close();
     const recoveredDatabase = new NodeDatabase(fixture.databasePath, 'node-1');
-    const recoveredStore = new HostedConversationStore({
+    const recoveredStore = new ConversationStore({
       dataDirectory: fixture.dataDirectory,
       rootDirectory: fixture.store.rootDirectory,
       nodeId: 'node-1',
@@ -122,10 +122,10 @@ describe('Node conversation template publication', () => {
       completed.version.id
     );
     await expect(
-      recovered.service.operations()['conversation.hosted.get']!({
+      recovered.service.operations()['conversation.runtime.get']!({
         conversationId: created.conversation.id,
         __requestUserId: 7,
-        __marAgentModels: [hostedModel]
+        __marAgentModels: [conversationModel]
       })
     ).resolves.toMatchObject({ conversation: created.conversation });
     expect(recovered.runtime.createSession).not.toHaveBeenCalled();
@@ -803,9 +803,6 @@ describe('Node conversation template publication', () => {
       templateId: 'template-1',
       templateName: 'Research',
       activeVersionId: 'existing-version-1',
-      title: 'Research chat',
-      titleSource: 'AUTO',
-      pinnedAt: null,
       status: 'ACTIVE',
       modelId: 'model-1',
       createdAt: 1_000,
@@ -1101,7 +1098,7 @@ async function publisherFixture(sourceWorkspacePathOverride?: string) {
     enabled: true,
     configuration: {}
   });
-  const store = new HostedConversationStore({
+  const store = new ConversationStore({
     dataDirectory: join(directory, 'data'),
     rootDirectory: storeRoot,
     nodeId: 'node-1',
@@ -1187,7 +1184,7 @@ async function rewritePublishedManifest(
     .run(manifest, createHash('sha256').update(manifest).digest('hex'), fixture.versionId);
 }
 
-const hostedModel = {
+const conversationModel = {
   id: 'model-1',
   name: 'Model One',
   protocol: 'OPENAI_RESPONSES',
@@ -1209,18 +1206,18 @@ function hostedPublisherConsumer(
   versionId: string
 ) {
   const runtime = {
-    createSession: vi.fn<HostedConversationRuntime['createSession']>(async () => ({
+    createSession: vi.fn<ConversationRuntime['createSession']>(async () => ({
       sessionId: 'published-session'
     })),
-    history: vi.fn<HostedConversationRuntime['history']>(async () => ({
+    history: vi.fn<ConversationRuntime['history']>(async () => ({
       turns: [],
       nextCursor: null
     })),
-    rollback: vi.fn<HostedConversationRuntime['rollback']>(async () => ({ lastActivityAt: 2_000 })),
-    startRun: vi.fn<HostedConversationRuntime['startRun']>(),
-    releaseSession: vi.fn<HostedConversationRuntime['releaseSession']>(async () => undefined)
-  } satisfies HostedConversationRuntime;
-  const service = new HostedConversationNodeService({
+    rollback: vi.fn<ConversationRuntime['rollback']>(async () => ({ lastActivityAt: 2_000 })),
+    startRun: vi.fn<ConversationRuntime['startRun']>(),
+    releaseSession: vi.fn<ConversationRuntime['releaseSession']>(async () => undefined)
+  } satisfies ConversationRuntime;
+  const service = new ConversationNodeService({
     database: fixture.database,
     store: fixture.store,
     runtime,
@@ -1232,7 +1229,7 @@ function hostedPublisherConsumer(
     service,
     runtime,
     create: () =>
-      service.operations()['conversation.hosted.create']!({
+      service.operations()['conversation.runtime.create']!({
         templateId: 'template-1',
         clientRequestId: 'published-create',
         __requestUserId: 7,
@@ -1247,7 +1244,7 @@ function hostedPublisherConsumer(
           createdAt: 1_000,
           updatedAt: 2_000
         },
-        __marAgentModels: [hostedModel]
+        __marAgentModels: [conversationModel]
       })
   };
 }

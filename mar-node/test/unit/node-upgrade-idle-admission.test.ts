@@ -155,7 +155,7 @@ describe('idle auto-upgrade ordering', () => {
     expect(upgrade.blocks('session.message')).toBe(true);
     expect(upgrade.blocks('terminal.command.open')).toBe(true);
     expect(upgrade.blocks('computer.use.open')).toBe(true);
-    expect(upgrade.blocks('conversation.hosted.message')).toBe(true);
+    expect(upgrade.blocks('conversation.runtime.message')).toBe(true);
     // Read-only and administrative operations keep working during the wait.
     expect(upgrade.blocks('workspace.list')).toBe(false);
     expect(upgrade.blocks('session.history')).toBe(false);

@@ -15,7 +15,7 @@ export const workbenchNotificationMessages = {
       failed: '运行失败',
       cancelled: '运行已取消',
       interrupted: '运行已中断',
-      hostedDetail: '点击查看对话。',
+      conversationDetail: '点击查看对话。',
       sessionDetail: '点击查看相关会话。',
       separator: '，'
     },
@@ -37,7 +37,7 @@ export const workbenchNotificationMessages = {
       failed: 'Run failed',
       cancelled: 'Run cancelled',
       interrupted: 'Run interrupted',
-      hostedDetail: 'Open the conversation.',
+      conversationDetail: 'Open the conversation.',
       sessionDetail: 'Open the related session.',
       separator: '. '
     },

@@ -1,0 +1,204 @@
+import type { Pool } from 'mysql2/promise';
+import { withMysqlTransaction } from './mysql-reference-store.js';
+import {
+  asSafeNumber,
+  deleteDirectoryRow,
+  lockDirectory,
+  lockProject,
+  lockTombstone,
+  readLockedItem,
+  requireNextVersion,
+  type ConversationDirectoryChange,
+  type Conversation,
+  type DirectoryMutation,
+  type IntentRow
+} from './conversation-directory-store-common.js';
+
+/** Applies the ordered Node change stream and retains minimal deletion version tombstones. */
+export class ConversationChangeStore {
+  constructor(private readonly pool: Pool) {}
+
+  async applyNodeChange(
+    nodeId: string,
+    change: ConversationDirectoryChange,
+    now: number
+  ): Promise<DirectoryMutation> {
+    return withMysqlTransaction(this.pool, async (connection) => {
+      const userId = change.userId;
+      const current = await lockDirectory(connection, userId, nodeId, change.conversationId);
+      const tombstone = await lockTombstone(connection, userId, nodeId, change.conversationId);
+      if (tombstone !== null) {
+        const sourceVersion = asSafeNumber(tombstone.source_version);
+        if (change.version <= sourceVersion)
+          return {
+            changed: false,
+            item: null,
+            userId,
+            nodeId,
+            conversationId: change.conversationId,
+            directoryVersion: asSafeNumber(tombstone.directory_version)
+          };
+        requireNextVersion(sourceVersion, change.version);
+        await connection.execute(
+          `UPDATE conversation_directory_tombstones SET source_version=?
+           WHERE user_id=? AND node_id=? AND conversation_id=?`,
+          [change.version, userId, nodeId, change.conversationId]
+        );
+        return {
+          changed: false,
+          item: null,
+          userId,
+          nodeId,
+          conversationId: change.conversationId,
+          directoryVersion: asSafeNumber(tombstone.directory_version)
+        };
+      }
+
+      if (current === null) {
+        if (change.kind !== 'created' || change.version !== 1)
+          throw new Error(
+            change.version > 1 ? 'CONVERSATION_CHANGE_VERSION_GAP' : 'CONVERSATION_NOT_FOUND'
+          );
+        const [intents] = await connection.execute<IntentRow[]>(
+          `SELECT template_id,project_id,conversation_id FROM conversation_create_intents
+           WHERE user_id=? AND node_id=? AND client_request_id=? FOR UPDATE`,
+          [userId, nodeId, change.clientRequestId]
+        );
+        const intent = intents[0];
+        if (intent === undefined || intent.template_id !== change.templateId)
+          throw new Error('CONVERSATION_NOT_AUTHORIZED');
+        if (intent.conversation_id !== null && intent.conversation_id !== change.conversationId)
+          throw new Error('CONVERSATION_CREATE_INTENT_CONFLICT');
+        const projectId =
+          intent.project_id !== null &&
+          (await lockProject(connection, userId, intent.project_id, 'SHARE')) !== null
+            ? intent.project_id
+            : null;
+        await connection.execute(
+          `INSERT INTO conversation_directory
+           (user_id,node_id,conversation_id,template_id,template_name,title,title_source,title_final,
+            pinned_at,created_at,last_activity_at,updated_at,project_id,source_version,directory_version)
+           VALUES (?,?,?,?,?,'New conversation','DEFAULT',0,NULL,?,?,?, ?,1,1)`,
+          [
+            userId,
+            nodeId,
+            change.conversationId,
+            change.templateId,
+            change.templateName,
+            change.createdAt,
+            change.createdAt,
+            now,
+            projectId
+          ]
+        );
+        await connection.execute(
+          `UPDATE conversation_create_intents SET conversation_id=?,pending_attempts=0
+           WHERE user_id=? AND node_id=? AND client_request_id=?`,
+          [change.conversationId, userId, nodeId, change.clientRequestId]
+        );
+        const item = await readLockedItem(connection, userId, nodeId, change.conversationId);
+        return {
+          changed: true,
+          item,
+          userId,
+          nodeId,
+          conversationId: change.conversationId,
+          directoryVersion: 1
+        };
+      }
+
+      if (change.version <= current.sourceVersion)
+        return {
+          changed: false,
+          item: current.item,
+          userId,
+          nodeId,
+          conversationId: change.conversationId,
+          directoryVersion: current.directoryVersion
+        };
+      requireNextVersion(current.sourceVersion, change.version);
+
+      if (change.kind === 'created') throw new Error('CONVERSATION_CREATE_INTENT_CONFLICT');
+      if (change.kind !== 'template' && change.templateId !== current.item.templateId)
+        throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+
+      if (change.kind === 'deleted') {
+        const directoryVersion = current.directoryVersion + 1;
+        await deleteDirectoryRow(connection, {
+          userId,
+          nodeId,
+          conversationId: change.conversationId,
+          sourceVersion: change.version,
+          directoryVersion
+        });
+        return {
+          changed: true,
+          item: null,
+          userId,
+          nodeId,
+          conversationId: change.conversationId,
+          directoryVersion
+        };
+      }
+
+      let title = current.item.title;
+      let titleSource = current.item.titleSource;
+      let titleFinal = current.titleFinal;
+      let templateId = current.item.templateId;
+      let templateName = current.item.templateName;
+      let lastActivityAt = current.item.lastActivityAt;
+      if (change.kind === 'title') {
+        if (titleSource !== 'CUSTOM' && !titleFinal) {
+          title = change.title;
+          titleSource = 'AUTO';
+          titleFinal = change.final;
+        }
+      } else if (change.kind === 'activity') {
+        lastActivityAt = Math.max(lastActivityAt, change.lastActivityAt);
+      } else if (change.kind === 'template') {
+        if (change.previousTemplateId !== templateId)
+          throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+        templateId = change.templateId;
+        templateName = change.templateName;
+      }
+      const directoryVersion = current.directoryVersion + 1;
+      await connection.execute(
+        `UPDATE conversation_directory SET template_id=?,template_name=?,title=?,title_source=?,
+         title_final=?,last_activity_at=?,updated_at=?,source_version=?,directory_version=?
+         WHERE user_id=? AND node_id=? AND conversation_id=?`,
+        [
+          templateId,
+          templateName,
+          title,
+          titleSource,
+          titleFinal ? 1 : 0,
+          lastActivityAt,
+          now,
+          change.version,
+          directoryVersion,
+          userId,
+          nodeId,
+          change.conversationId
+        ]
+      );
+      const item: Conversation = {
+        ...current.item,
+        templateId,
+        templateName,
+        title,
+        titleSource,
+        lastActivityAt,
+        updatedAt: now,
+        directoryVersion
+      };
+      return {
+        changed: true,
+        item,
+        userId,
+        nodeId,
+        conversationId: change.conversationId,
+        directoryVersion
+      };
+    });
+  }
+}

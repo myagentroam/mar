@@ -268,11 +268,11 @@ describe('PromptCompletionNodeService', () => {
     f.readPage.mockClear();
     const packet = {
       ...f.request(identity),
-      target: { kind: 'HOSTED_CONVERSATION', conversationId: 'conversation' }
+      target: { kind: 'CONVERSATION', conversationId: 'conversation' }
     };
     await expect(f.call('prompt-completion.generate', packet)).rejects.toThrow();
     expect(
-      f.service.operations()['conversation.hosted.prompt-completion.generate']
+      f.service.operations()['conversation.runtime.prompt-completion.generate']
     ).toBeUndefined();
     expect(f.readPage).not.toHaveBeenCalled();
     expect(f.references).not.toHaveBeenCalled();

@@ -1,13 +1,13 @@
 ---
 title: 在 macOS 上用 launchd 启动节点
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="macos-node-与-launchd"></a>
 
 # 在 macOS 上用 launchd 启动节点
 
-先按[安装并注册节点](node-installation.md)完成前台连接验证，再使用拥有 Agent 登录状态和工作区权限的固定 macOS 用户配置 launchd。macOS 节点支持工作区、Agent、文件、Git 和 POSIX PTY 终端；托管对话依赖 Bubblewrap，仅支持 Linux 节点。
+先按[安装并注册节点](node-installation.md)完成前台连接验证，再使用拥有 Agent 登录状态和工作区权限的固定 macOS 用户配置 launchd。macOS 节点支持工作区、Agent、文件、Git 和 POSIX PTY 终端；对话依赖 Bubblewrap，仅支持 Linux 节点。
 
 ## 步骤
 

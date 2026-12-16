@@ -38,11 +38,11 @@ for (const theme of ['daylight', 'dark']) {
         await page.goto(
           `${fixture.url}visual-alignment.html?hosted=1&theme=${theme}&model-options&${state}${width < 768 ? '&mobile=1' : ''}`
         );
-        const hostedToolbar = page.locator('.hosted-composer-toolbar');
+        const hostedToolbar = page.locator('.conversation-composer-toolbar');
         const workspaceToolbar = page.locator('.composer-toolbar');
         const stopping = state === 'interrupt' || state === 'cancelling';
         const hostedAction = hostedToolbar.locator(
-          stopping ? '.hosted-stop-button' : '.hosted-send-button'
+          stopping ? '.conversation-stop-button' : '.conversation-send-button'
         );
         const workspaceAction = workspaceToolbar.locator(
           stopping ? '.composer-stop-button' : '.composer-send-button'
@@ -74,12 +74,17 @@ for (const theme of ['daylight', 'dark']) {
             '.composer-model-effort-select .mar-ui-select__field'
           );
           const font = await model.evaluate((el) => getComputedStyle(el).fontSize);
-          for (const selector of ['.hosted-template-trigger', '.hosted-model-trigger']) {
+          for (const selector of [
+            '.conversation-template-trigger',
+            '.conversation-model-trigger'
+          ]) {
             await expect(hostedToolbar.locator(selector)).toHaveCSS('font-size', font);
           }
         }
         const actionBox = (await hostedAction.boundingBox())!;
-        const attachmentBox = (await hostedToolbar.locator('.hosted-icon-button').boundingBox())!;
+        const attachmentBox = (await hostedToolbar
+          .locator('.conversation-icon-button')
+          .boundingBox())!;
         expect(
           actionBox.y + actionBox.height / 2 - attachmentBox.y - attachmentBox.height / 2
         ).toBeCloseTo(0, 1);
@@ -106,7 +111,7 @@ test('Hosted Composer keeps the no-model warning and Send inside a narrow deskto
   await page.locator('.composer-shell').evaluate((shell) => {
     shell.style.width = '320px';
   });
-  const toolbar = page.locator('.hosted-composer-toolbar');
+  const toolbar = page.locator('.conversation-composer-toolbar');
   const warning = toolbar.getByText('The current template has no available models;', {
     exact: false
   });

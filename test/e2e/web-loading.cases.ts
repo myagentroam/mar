@@ -1,10 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  fulfillMockHostedConversationWatch,
-  json,
-  mockConsoleApi
-} from './support/web-console-api.js';
-import { hostedConversationSnapshotSchema } from '../../packages/protocol/src/index.js';
+import { fulfillMockConversationWatch, json, mockConsoleApi } from './support/web-console-api.js';
+import { makeConversationDirectoryPage } from './support/conversation-directory-fixture.js';
+import { conversationSnapshotSchema } from '../../packages/protocol/src/index.js';
 
 function gate() {
   let release!: () => void;
@@ -448,21 +445,23 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
     templateName: 'Loading test',
     activeVersionId: 'version-1',
     title: `History ${index}`,
-    titleSource: 'CUSTOM',
+    titleSource: 'CUSTOM' as const,
     pinnedAt: null,
     status: 'ACTIVE',
     modelId: 'model-1',
     createdAt: index,
     updatedAt: index,
-    lastActivityAt: index
+    lastActivityAt: index,
+    projectId: null,
+    directoryVersion: 1
   });
   const first = Array.from({ length: 20 }, (_, index) => conversation(index + 1));
   const next = Array.from({ length: 20 }, (_, index) => conversation(index + 21));
   const retryResponse = gate();
   let appends = 0;
-  await page.route('**/api/hosted-conversations?*', async (route) => {
+  await page.route(/\/api\/conversations(?:\?.*)?$/, async (route) => {
     if (!new URL(route.request().url()).searchParams.has('cursor')) {
-      await json(route, { items: first, nextCursor: 'second' });
+      await json(route, makeConversationDirectoryPage(first, 'second'));
       return;
     }
     appends += 1;
@@ -471,9 +470,9 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
       return;
     }
     await retryResponse.promise;
-    await json(route, { items: next, nextCursor: null });
+    await json(route, makeConversationDirectoryPage(next));
   });
-  const snapshot = hostedConversationSnapshotSchema.parse({
+  const snapshot = conversationSnapshotSchema.parse({
     snapshotSequence: 1,
     conversation: first[0],
     template: {
@@ -494,10 +493,10 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
     models: [],
     error: null
   });
-  await page.route('**/api/nodes/node-1/hosted-conversations/*/watch', (route) =>
+  await page.route('**/api/nodes/node-1/conversations/*/watch', (route) =>
     route.request().method() === 'DELETE'
       ? json(route, { released: true })
-      : fulfillMockHostedConversationWatch(
+      : fulfillMockConversationWatch(
           page,
           route,
           new URL(route.request().url()).pathname.split('/').at(-2)!,
@@ -514,16 +513,18 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
   );
   await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const list = page.locator('.history-list');
-  await expect(list.locator('article')).toHaveCount(20);
+  const history = page.getByRole('region', { name: '对话历史列表' });
+  const list = history.locator('.history-list');
+  const rows = history.getByRole('button', { name: /^History \d+$/u });
+  await expect(rows).toHaveCount(20);
   const filter = page.locator('.history-search-row input');
   await filter.fill('not in the loaded directory');
-  await expect(list.locator('article')).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
   await expect(list).toContainText('已加载的历史中没有匹配对话');
   await expect(list).toContainText('仅筛选已加载的对话');
   expect(appends).toBe(0);
   await filter.clear();
-  await expect(list.locator('article')).toHaveCount(20);
+  await expect(rows).toHaveCount(20);
   await list.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });

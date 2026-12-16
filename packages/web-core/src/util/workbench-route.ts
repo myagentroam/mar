@@ -12,10 +12,10 @@ export interface WorkbenchRoute {
   readonly workspaceId?: string;
   readonly sessionId?: string;
   readonly view?: WorkbenchView;
-  readonly hostedConversation?: HostedConversationRoute;
+  readonly conversation?: ConversationRoute;
 }
 
-export interface HostedConversationRoute {
+export interface ConversationRoute {
   readonly nodeId: string;
   readonly conversationId: string;
 }
@@ -36,7 +36,7 @@ export function parseWorkbenchRoute(location: Pick<Location, 'search'>): Workben
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(view === undefined ? {} : { view }),
     ...(view === 'conversations' && nodeId !== undefined && conversationId !== undefined
-      ? { hostedConversation: { nodeId, conversationId } }
+      ? { conversation: { nodeId, conversationId } }
       : {})
   };
 }
