@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam-enterprise/server-implementation",
-  "version": "0.16.62",
+  "version": "0.16.63",
   "private": true,
   "type": "module",
   "files": [
