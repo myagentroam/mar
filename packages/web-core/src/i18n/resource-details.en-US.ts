@@ -36,7 +36,7 @@ export const resourceDetailsEnUS = {
       targetNpmPackageUnavailable: 'Target npm Package Unavailable',
       upgradeToLimitedByTheLatestStable:
         'Upgrade to the latest published stable npm version not exceeding the current Server version: {value0}. Current runs will finish, but new runs and terminals are blocked while waiting. Restarting clears the pending queue and disconnects terminals.',
-      pushNodeUpgrade: 'Push Node Upgrade',
+      pushNodeUpgrade: 'Push Node Upgrade: {node}',
       pushUpgrade: 'Push upgrade',
       pushAllUpgrades: 'Push all',
       confirmPushAllUpgrades: 'Push all upgrades',
@@ -87,6 +87,10 @@ export const resourceDetailsEnUS = {
       status2: 'Status',
       owner: 'Owner',
       lastHeartbeat: 'Last Heartbeat',
+      upgradeNotPermitted: 'You don’t have permission to upgrade this Node.',
+      upgradeAlreadyPending:
+        'An upgrade is in progress or awaiting confirmation. Do not push again.',
+      upgradeTargetChanged: 'The Node status or target version changed. Refresh and try again.',
       upgradeVersionTag: 'Upgrade {version}',
       currentVersion: 'Current Version',
       upgradeStatus: 'Upgrade Status',

@@ -45,6 +45,7 @@ test('Node version tags show available targets only for online nodes despite upg
         failure: { step: 'INSTALLING', code: 'INSTALL_FAILED', message: 'Installation failed.' }
       }
     },
+    { id: 'read-only', manageable: false },
     { id: 'no-history' }
   ].map((node) => ({
     displayName: node.id,
@@ -58,11 +59,44 @@ test('Node version tags show available targets only for online nodes despite upg
     upgradeProgress: null,
     ...node
   }));
-  await page.route('**/api/resources?*', (route) =>
-    route.fulfill({
-      json: { nodes, workspaces: [], page: 1, pageSize: 20, total: nodes.length, hasMore: false }
-    })
+  const requests: string[] = [];
+  const pushed = Promise.withResolvers<void>();
+  await page.route('**/api/nodes', (route) => route.fulfill({ json: { nodes } }));
+  await page.route('**/api/runner-usage/status?*', (route) =>
+    route.fulfill({ json: { statuses: [] } })
   );
+  await page.route('**/api/nodes/*/upgrade', async (route) => {
+    requests.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+    await pushed.promise;
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/api/resources?*', (route) => {
+    const rows = nodes.map((node) =>
+      node.id === 'completed' && requests.length
+        ? {
+            ...node,
+            upgradeProgress: {
+              ...history,
+              state: 'WAITING_FOR_RUNS',
+              targetVersion: '0.16.62',
+              installed: false,
+              targetOnline: false,
+              requestAccepted: true
+            }
+          }
+        : node
+    );
+    return route.fulfill({
+      json: {
+        nodes: rows,
+        workspaces: [],
+        page: 1,
+        pageSize: 20,
+        total: rows.length,
+        hasMore: false
+      }
+    });
+  });
   await page.goto(`${fixture.url}management-page.html?area=node-versions&locale=zh-CN`);
   await page.evaluate(() => {
     document.documentElement.dataset.theme = 'dark';
@@ -83,6 +117,37 @@ test('Node version tags show available targets only for online nodes despite upg
   await page
     .locator('.resource-management-panel')
     .screenshot({ path: testInfo.outputPath('versions.png') });
+  const upgrade = (name: string) => row(name).getByRole('button', { name: '升级 0.16.62' });
+  await upgrade('read-only').click();
+  await expect(page.locator('.mar-message--warning')).toContainText('权限');
+  await expect(page.locator('.mar-message-box')).toHaveCount(0);
+  await upgrade('completed').click();
+  const confirmation = page.locator('.mar-message-box');
+  await expect(confirmation).toContainText('completed');
+  await expect(confirmation).toContainText('0.16.62');
+  await confirmation.getByRole('button', { name: '取消' }).click();
+  await expect(confirmation).toBeHidden();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await upgrade('completed').press('Enter');
+  await confirmation.getByRole('button', { name: '推送升级' }).click();
+  try {
+    await expect.poll(() => requests).toEqual(['POST /api/nodes/completed/upgrade']);
+    await expect(upgrade('completed')).toBeDisabled();
+    await expect(page.getByRole('button', { name: '推送全部' })).toBeDisabled();
+    await row('completed').getByRole('button', { name: 'completed', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('升级完成');
+  } finally {
+    pushed.resolve();
+  }
+  await expect(page.getByRole('dialog')).toContainText('等待运行中的任务结束');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(row('completed')).toContainText('等待');
+  await upgrade('completed').click();
+  await expect(page.locator('.mar-message--warning').filter({ hasText: '重复推送' })).toBeVisible();
+  await expect(page.locator('.mar-message-box')).toHaveCount(0);
+  expect(requests).toEqual(['POST /api/nodes/completed/upgrade']);
 });
 
 // @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue

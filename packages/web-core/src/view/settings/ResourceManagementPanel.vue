@@ -98,6 +98,7 @@ const hosting = createResourceHostingService<Row>(props.request, () => ({
 
 const http = inject(WORKBENCH_HTTP_KEY, undefined);
 const pushingAllUpgrades = ref(false);
+const pushingNodes = ref(new Set<string>());
 const detailsRefreshing = ref(false);
 let detailsRefreshRequest = 0;
 let detailsGeneration = 0;
@@ -127,7 +128,7 @@ const detailsUpgradeState = computed<NodeDetailsUpgradeState | undefined>(() => 
     label: progress
       ? `${upgradeLabel(row)} · ${translate('generated.resourceSharingPage.upgradeStartedAt', { value0: timeLabel(progress.createdAt) })} · ${translate('generated.resourceSharingPage.upgradeElapsed', { value0: Math.max(0, Math.floor(((progress.state === 'SUCCEEDED' || progress.state === 'FAILED' ? progress.updatedAt : clock.value) - progress.createdAt) / 60_000)) })} · ${translate('generated.resourceSharingPage.upgradeLastReportAt', { value0: timeLabel(progress.lastReportReceivedAt) })}`
       : upgradeLabel(row),
-    canUpgrade: canUpgrade(row),
+    canUpgrade: !singleUpgradeBlockReason(row),
     waitingForRuns:
       progress === null
         ? false
@@ -381,8 +382,8 @@ async function readResources(page: number, full = false): Promise<ManagementPage
     ? { items: rows, page: 1, pageSize: 20, total: rows.length, hasMore: false }
     : parseManagementPage({ ...raw, rows }, 'rows');
 }
-async function load(): Promise<void> {
-  await Promise.all([pagination.load(true), props.loadExtension?.()]);
+async function load(reset = true): Promise<void> {
+  await Promise.all([pagination.load(reset), props.loadExtension?.()]);
 }
 async function refresh(): Promise<void> {
   refreshLoading.value = true;
@@ -481,22 +482,21 @@ function upgradeStatusLabel(row: Row): string {
     PACKAGE_UNAVAILABLE: translate('generated.resourceSharingPage.targetNpmPackageUnavailable')
   }[row.upgradeAvailability.state];
 }
-function canUpgrade(row: Row): boolean {
+function upgradeBlockReason(row: Row) {
+  if (!props.writable || row.manageable === false)
+    return 'generated.resourceSharingPage.upgradeNotPermitted';
+  if (!row.connected || row.disabled || row.upgradeAvailability?.state !== 'AVAILABLE')
+    return 'generated.resourceSharingPage.upgradeTargetChanged';
   const progress = liveProgress(row);
-  return (
-    props.writable &&
-    row.manageable !== false &&
-    row.connected === true &&
-    row.disabled !== true &&
-    !(
-      progress?.state === 'WAITING_FOR_RUNS' ||
-      progress?.state === 'UPGRADING' ||
-      (progress?.state === 'FAILED' && progress.operationEnded !== true)
-    ) &&
-    row.metadata?.upgrade?.state !== 'WAITING_FOR_RUNS' &&
-    row.metadata?.upgrade?.state !== 'READY_TO_RESTART' &&
-    row.upgradeAvailability?.state === 'AVAILABLE'
-  );
+  if (
+    progress?.state === 'WAITING_FOR_RUNS' ||
+    progress?.state === 'UPGRADING' ||
+    (progress?.state === 'FAILED' && progress.operationEnded !== true) ||
+    row.metadata?.upgrade?.state === 'WAITING_FOR_RUNS' ||
+    row.metadata?.upgrade?.state === 'READY_TO_RESTART'
+  )
+    return 'generated.resourceSharingPage.upgradeAlreadyPending';
+  return undefined;
 }
 function requestUpgrade(row: Row): Promise<unknown> {
   return props.request(`/api/nodes/${encodeURIComponent(row.nodeId)}/upgrade`, {
@@ -504,14 +504,14 @@ function requestUpgrade(row: Row): Promise<unknown> {
   });
 }
 async function pushAllUpgrades(): Promise<void> {
-  if (pushingAllUpgrades.value || !props.writable) return;
+  if (pushingAllUpgrades.value || pushingNodes.value.size || !props.writable) return;
   // The panel owns confirmation and table updates. The confirming identity owns the batch.
   const identity = http?.authenticationSignal;
   pushingAllUpgrades.value = true;
   let candidates: readonly Row[];
   try {
     candidates = (await readResources(1, true)).items.filter(
-      (row) => row.resourceType === 'NODE' && canUpgrade(row)
+      (row) => row.resourceType === 'NODE' && !upgradeBlockReason(row)
     );
   } catch (error) {
     showMessage(errorMessage(error), 'error', error);
@@ -601,15 +601,24 @@ async function pushAllUpgrades(): Promise<void> {
     pushingAllUpgrades.value = false;
   }
 }
-async function pushUpgrade(row: Row): Promise<void> {
-  if (!canUpgrade(row) || row.upgradeAvailability === undefined) return;
+function singleUpgradeBlockReason(row: Row) {
+  if (pushingAllUpgrades.value || pushingNodes.value.has(row.nodeId))
+    return 'generated.resourceSharingPage.upgradeAlreadyPending';
+  return upgradeBlockReason(row);
+}
+async function pushUpgrade(row: Row, source: 'list' | 'details'): Promise<void> {
+  const blocked = singleUpgradeBlockReason(row);
+  if (blocked) return showMessage(translate(blocked), 'warning');
+  if (!row.upgradeAvailability) return;
   const generation = detailsGeneration;
+  const identity = http?.authenticationSignal;
+  const target = row.upgradeAvailability.targetVersion;
   try {
     await MarMessageBox.confirm(
       translate('generated.resourceSharingPage.upgradeToLimitedByTheLatestStable', {
-        value0: row.upgradeAvailability.targetVersion
+        value0: target
       }),
-      translate('generated.resourceSharingPage.pushNodeUpgrade'),
+      translate('generated.resourceSharingPage.pushNodeUpgrade', { node: row.label }),
       {
         icon: marIcon('warning'),
         signal: lifetime.signal,
@@ -618,19 +627,40 @@ async function pushUpgrade(row: Row): Promise<void> {
         cancelButtonText: translate('generated.resourceSharingPage.cancel')
       }
     );
-    if (!ownsDetails(generation, row) || !canUpgrade(row)) return;
-    const result = (await requestUpgrade(row)) as { status?: string } | undefined;
-    showMessage(
-      result?.status === 'PENDING_CONFIRMATION'
-        ? translate('generated.resourceSharingPage.upgradePendingConfirmation')
-        : translate('generated.resourceSharingPage.upgradeRequestedTheNodeWillUpgradeWhen'),
-      result?.status === 'PENDING_CONFIRMATION' ? 'warning' : 'success'
-    );
-    await load();
-    if (details.value?.nodeId === row.nodeId)
-      details.value = resources.value.find((item) => item.key === row.key);
+    // A refresh can replace the row while confirmation is open. Never switch targets silently.
+    if (lifetime.signal.aborted || identity?.aborted) return;
+    if (source === 'details' && !ownsDetails(generation, row)) return;
+    const current =
+      source === 'list' ? resources.value.find((item) => item.key === row.key) : details.value;
+    if (!current || current.upgradeAvailability?.targetVersion !== target)
+      return showMessage(
+        translate('generated.resourceSharingPage.upgradeTargetChanged'),
+        'warning'
+      );
+    const reason = singleUpgradeBlockReason(current);
+    if (reason) return showMessage(translate(reason), 'warning');
+    pushingNodes.value.add(row.nodeId);
+    try {
+      const result = (await requestUpgrade(current)) as { status?: string } | undefined;
+      if (identity?.aborted || lifetime.signal.aborted) return;
+      showMessage(
+        result?.status === 'PENDING_CONFIRMATION'
+          ? translate('generated.resourceSharingPage.upgradePendingConfirmation')
+          : translate('generated.resourceSharingPage.upgradeRequestedTheNodeWillUpgradeWhen'),
+        result?.status === 'PENDING_CONFIRMATION' ? 'warning' : 'success'
+      );
+      await load(false);
+      // Details may have opened during the POST. Supersede any pre-push snapshot.
+      if (details.value?.key === row.key && !identity?.aborted && !lifetime.signal.aborted) {
+        detailsRefreshRequest++;
+        detailsRefreshing.value = false;
+        details.value = resources.value.find((item) => item.key === row.key);
+      }
+    } finally {
+      pushingNodes.value.delete(row.nodeId);
+    }
   } catch (error) {
-    if (!lifetime.signal.aborted && error !== 'cancel')
+    if (!identity?.aborted && !lifetime.signal.aborted && error !== 'cancel')
       showMessage(errorMessage(error), 'error', error);
   }
 }
@@ -936,7 +966,7 @@ onBeforeUnmount(() => {
         v-if="resourceType === 'NODE'"
         :icon="marIcon('upload')"
         :loading="pushingAllUpgrades"
-        :disabled="!writable"
+        :disabled="!writable || pushingNodes.size > 0"
         @click="pushAllUpgrades"
         >{{ translate('generated.resourceSharingPage.pushAllUpgrades') }}</MarButton
       >
@@ -1016,17 +1046,21 @@ onBeforeUnmount(() => {
             <span>{{
               row.nodeAppVersion ?? translate('generated.nodeDetailsDialogs.unknown')
             }}</span>
-            <MarTag
+            <MarButton
               v-if="
                 row.connected && !row.disabled && row.upgradeAvailability?.state === 'AVAILABLE'
               "
-              type="warning"
-              >{{
+              link
+              class="node-upgrade"
+              :loading="pushingNodes.has(row.nodeId)"
+              @click.stop="pushUpgrade(row, 'list')"
+            >
+              <MarTag type="warning">{{
                 translate('generated.resourceSharingPage.upgradeVersionTag', {
                   version: row.upgradeAvailability.targetVersion
                 })
-              }}</MarTag
-            >
+              }}</MarTag>
+            </MarButton>
           </div>
         </template>
       </MarTableColumn>
@@ -1155,7 +1189,7 @@ onBeforeUnmount(() => {
       @idle-upgrade-changed="updateIdleUpgrade"
       @refresh-node="refreshNodeDetails()"
       @usage="showUsage"
-      @upgrade="details && pushUpgrade(details)"
+      @upgrade="details && pushUpgrade(details, 'details')"
       @cancel-upgrade="details && cancelUpgrade(details)"
     /><MarDialog
       @vue:mounted="mountMobileDialogReturn"
@@ -1252,6 +1286,10 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
+}
+
+.node-upgrade:enabled:is(:hover, :focus-visible) {
+  --mar-ui-tag-border-color: var(--mar-ui-color-warning-text);
 }
 
 .clickable-rows :deep(.mar-ui-table__row) {
