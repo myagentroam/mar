@@ -164,6 +164,7 @@ export type WorkbenchNotificationView = Pick<
   | 'recentRuns'
   | 'snapshotState'
   | 'sessionUnreadKind'
+  | 'conversationUnreadKind'
   | 'load'
   | 'markAllRead'
   | 'remove'

@@ -1795,14 +1795,36 @@ const recentRunFields = z.object({
   updatedAt: z.number().int().nonnegative(),
   version: z.number().int().nonnegative()
 });
-const recentRunAttentionValid = (run: z.infer<typeof recentRunFields>): boolean =>
-  run.pendingAttention === undefined || run.status === 'RUNNING';
-export const recentRunSchema = recentRunFields.refine(recentRunAttentionValid);
+// Hosted Runs have no public Workspace or Session identity. Only the Server owns
+// their directory titles; the Node sends runtime facts without a cached title.
+const workRecentRun = recentRunFields.extend({
+  targetType: z.literal('WORKSPACE_SESSION').optional(),
+  conversationId: z.never().optional()
+});
+const hostedRecentRun = recentRunFields.extend({
+  targetType: z.literal('CONVERSATION'),
+  conversationId: z.string().min(1).max(128),
+  runner: z.literal('mar-agent'),
+  workspaceId: z.never().optional(),
+  workspaceName: z.never().optional(),
+  sessionId: z.never().optional(),
+  sessionGroup: z.never().optional(),
+  pendingAttention: z.never().optional()
+});
+const recentRunAttentionValid = (
+  run: Pick<z.infer<typeof recentRunFields>, 'pendingAttention' | 'status'>
+): boolean => run.pendingAttention === undefined || run.status === 'RUNNING';
+export const recentRunSchema = z
+  .union([workRecentRun, hostedRecentRun])
+  .refine(recentRunAttentionValid);
 export type RecentRun = z.infer<typeof recentRunSchema>;
 
-export const recentRunProjectionSchema = recentRunFields
-  .omit({ workspaceName: true })
-  .extend({ userId: z.number().int().positive() })
+const recentRunOwner = { userId: z.number().int().positive() };
+export const recentRunProjectionSchema = z
+  .union([
+    workRecentRun.omit({ workspaceName: true }).extend(recentRunOwner),
+    hostedRecentRun.omit({ sessionTitle: true }).extend(recentRunOwner)
+  ])
   .refine(recentRunAttentionValid);
 export type RecentRunProjection = z.infer<typeof recentRunProjectionSchema>;
 

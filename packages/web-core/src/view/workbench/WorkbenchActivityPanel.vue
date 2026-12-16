@@ -105,6 +105,7 @@ function runTime(run: RecentRun): string {
             :runs="visibleRuns"
             :snapshot-state="service.snapshotState.value"
             :retry-snapshot="service.load"
+            :conversation-unread-kind="service.conversationUnreadKind"
             :session-unread-kind="service.sessionUnreadKind"
             :run-time="runTime"
             @open-recent-run="emit('openRecentRun', $event)"

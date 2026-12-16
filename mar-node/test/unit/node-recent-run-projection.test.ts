@@ -509,3 +509,63 @@ describe('Node recent Run lightweight projection', () => {
     service.dispose();
   });
 });
+
+it('keeps a hosted Run through reconnect, gates old peers and drops deleted targets', () => {
+  const emit = vi.fn();
+  const service = new RecentRunProjectionService(emit, () => 200);
+  try {
+    const target = { nodeId: 'node-1', userId: 7, conversationId: 'c', runId: 'r', startedAt: 100 };
+    service.projectConversation({ ...target, status: 'RUNNING', userMessage: 'first' });
+    service.publishSnapshot();
+    expect(emit.mock.calls).toEqual([[{ kind: 'SNAPSHOT', runs: [] }]]);
+    service.setFeatures({ conversationRecentRuns: true });
+    service.projectConversation({ ...target, status: 'RUNNING', userMessage: 'next  line' });
+    service.projectConversation({
+      ...target,
+      status: 'INTERRUPTED',
+      completedAt: 150,
+      userStop: true
+    });
+    service.publishSnapshot();
+    expect(emit).toHaveBeenLastCalledWith({
+      kind: 'SNAPSHOT',
+      runs: [
+        expect.objectContaining({
+          targetType: 'CONVERSATION',
+          userMessage: 'next line',
+          interruptionReason: 'USER_STOP',
+          version: 3
+        })
+      ]
+    });
+    service.forgetConversation(7, 'c');
+    expect(service.snapshot()).toEqual([]);
+  } finally {
+    service.dispose();
+  }
+});
+
+it('retains a newly finished long chat in a full mixed reconnect snapshot', () => {
+  const service = new RecentRunProjectionService(vi.fn(), () => 1000);
+  try {
+    const chat = {
+      userId: 7,
+      nodeId: 'node-1',
+      conversationId: 'chat',
+      runId: 'long',
+      startedAt: 20
+    };
+    service.projectConversation({ ...chat, status: 'RUNNING' });
+    for (let i = 0; i < 100; i++)
+      service.record(
+        { ...run('SUCCEEDED', 1, 300 + i), sessionId: 's' + i, id: 'r' + i },
+        session()
+      );
+    service.projectConversation({ ...chat, status: 'SUCCEEDED', completedAt: 999 });
+    const ids = service.snapshot().map((item) => item.runId);
+    expect(ids).toContain('long');
+    expect(ids).not.toContain('r0');
+  } finally {
+    service.dispose();
+  }
+});

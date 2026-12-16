@@ -28,6 +28,65 @@ export class RecentRunProjectionService {
     this.cleanupTimer.unref();
   }
 
+  private hostedEnabled = false;
+
+  setFeatures(payload: unknown): void {
+    this.hostedEnabled =
+      typeof payload === 'object' &&
+      payload !== null &&
+      'conversationRecentRuns' in payload &&
+      payload.conversationRecentRuns === true;
+  }
+
+  projectConversation(input: {
+    userId: number;
+    nodeId: string;
+    conversationId: string;
+    runId: string;
+    startedAt: number;
+    status: RecentRunProjection['status'];
+    completedAt?: number;
+    userMessage?: string;
+    userStop?: boolean;
+  }): void {
+    const { userId, nodeId, conversationId, runId, startedAt, status } = input;
+    const key = hostedKey(userId, conversationId);
+    const current = this.runsBySession.get(key)?.projection;
+    const previous = current?.runId === runId ? current : undefined;
+    if (
+      previous?.completedAt != null ||
+      (!previous && status !== 'RUNNING' && status !== 'CANCELLING')
+    )
+      return;
+    const userMessage =
+      input.userMessage === undefined ? previous?.userMessage : messagePreview(input.userMessage);
+    const version = (previous?.version ?? 0) + 1;
+    const projection: RecentRunProjection = {
+      targetType: 'CONVERSATION',
+      userId,
+      nodeId,
+      conversationId,
+      runId,
+      runner: 'mar-agent',
+      status,
+      ...(input.userStop ? { interruptionReason: 'USER_STOP' } : {}),
+      ...(userMessage ? { userMessage } : {}),
+      createdAt: startedAt,
+      startedAt,
+      sortAt: startedAt,
+      completedAt: input.completedAt ?? null,
+      updatedAt: input.completedAt ?? this.now(),
+      version
+    };
+    this.runsBySession.set(key, { projection, runVersion: version });
+    this.cleanup();
+    if (this.hostedEnabled) this.emit({ kind: 'UPDATE', run: projection });
+  }
+
+  forgetConversation(userId: number, conversationId: string): void {
+    this.runsBySession.delete(hostedKey(userId, conversationId));
+  }
+
   record(
     run: NodeAgentRun,
     session: NodeAgentSession,
@@ -39,6 +98,7 @@ export class RecentRunProjectionService {
     const key = taskKey(run.initiatedByUserId, run.sessionId);
     const previous = this.runsBySession.get(key);
     const existing = previous?.projection;
+    if (existing?.targetType === 'CONVERSATION') return;
     const sameRun = existing?.runId === run.id;
     if (sameRun && previous!.runVersion > run.version) return;
     if (!sameRun && existing !== undefined && newerThan(existing, run)) return;
@@ -108,7 +168,10 @@ export class RecentRunProjectionService {
   }
 
   publishSnapshot(): void {
-    this.emit({ kind: 'SNAPSHOT', runs: [...this.snapshot()] });
+    this.emit({
+      kind: 'SNAPSHOT',
+      runs: this.snapshot().filter((run) => this.hostedEnabled || run.targetType !== 'CONVERSATION')
+    });
   }
 
   dispose(): void {
@@ -127,9 +190,21 @@ export class RecentRunProjectionService {
       byUser.set(run.userId, values);
     }
     for (const values of byUser.values())
-      for (const run of values.sort(compareRecentRuns).slice(TERMINAL_LIMIT))
-        this.runsBySession.delete(taskKey(run.userId, run.sessionId));
+      for (const run of values.sort(compareTerminals).slice(TERMINAL_LIMIT))
+        this.runsBySession.delete(
+          run.targetType === 'CONVERSATION'
+            ? hostedKey(run.userId, run.conversationId)
+            : taskKey(run.userId, run.sessionId)
+        );
   }
+}
+
+// Retention follows completion time, not the start order used to reject stale Runs.
+function compareTerminals(left: RecentRunProjection, right: RecentRunProjection): number {
+  return (
+    (right.completedAt ?? right.updatedAt) - (left.completedAt ?? left.updatedAt) ||
+    compareRecentRuns(left, right)
+  );
 }
 
 function compareRecentRuns(left: RecentRunProjection, right: RecentRunProjection): number {
@@ -145,6 +220,10 @@ function newerThan(existing: RecentRunProjection, run: NodeAgentRun): boolean {
     existing.createdAt > run.createdAt ||
     (existing.createdAt === run.createdAt && existing.runId.localeCompare(run.id) > 0)
   );
+}
+
+function hostedKey(userId: number, id: string): string {
+  return 'conversation:' + JSON.stringify([userId, id]);
 }
 
 function taskKey(userId: number, sessionId: string): string {

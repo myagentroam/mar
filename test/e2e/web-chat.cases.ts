@@ -620,6 +620,65 @@ test('Hosted assistant replies keep Workspace session references as Markdown cod
   await expect(hosted.getByRole('button', { name: reference.title, exact: true })).toHaveCount(0);
 });
 
+test('Recent Sessions opens Chat from Work before the directory has been visited', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  const now = Date.now();
+  const target = {
+    nodeId: conversation.nodeId,
+    conversationId: conversation.id,
+    targetType: 'CONVERSATION'
+  };
+  await page.route('**/api/notifications', (route) =>
+    json(route, {
+      notifications: [],
+      recentRuns: [
+        {
+          ...target,
+          runner: 'mar-agent',
+          sessionTitle: conversation.title,
+          userMessage: 'Check the draft',
+          runId: 'r',
+          status: 'RUNNING',
+          createdAt: now,
+          startedAt: now,
+          updatedAt: now,
+          completedAt: null,
+          sortAt: now,
+          version: 1
+        }
+      ]
+    })
+  );
+  await page.route('**/api/conversation-templates', (route) =>
+    json(route, { templates: [snapshot.template] })
+  );
+  await page.route('**/api/nodes/node-1/conversation-templates/template-1/model-options', (route) =>
+    json(route, { models: snapshot.models, defaultModelId: 'model-1' })
+  );
+  const directory = makeConversationDirectoryPage([conversation]);
+  await page.route(/\/api\/conversations(?:\?.*)?$/, (route) => json(route, directory));
+  await page.route('**/api/conversations/node-1/conversation-1', (route) =>
+    json(route, { conversation: directory.items[0], project: null })
+  );
+  await page.route('**/api/nodes/node-1/conversations/conversation-1/watch', (route) =>
+    fulfillMockConversationWatch(page, route, conversation.id, snapshot)
+  );
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  const center = page.getByRole('button', { name: '会话与通知', exact: true });
+  await expect(center.locator('.activity-entry-running')).toBeVisible();
+  await center.click();
+  await expect(page.locator('.activity-running-count')).toContainText('1');
+  await page
+    .locator('.recent-sessions-list')
+    .getByText('对话：' + conversation.title)
+    .click();
+  await expect(page).toHaveURL(/view=conversations/);
+  await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
+});
+
 test('Returning to a selected conversation reconciles only its unread notifications', async ({
   page
 }) => {
@@ -701,6 +760,10 @@ test('Returning to a selected conversation reconciles only its unread notificati
     { nodeId: 'node-1', conversationId: conversation.id }
   ]);
   expect(notifications.find((entry) => entry.id === 'conversation-other')?.read).toBe(false);
+  await center.click();
+  const rows = page.locator('.workbench-notification-list > li');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'Run completed' }).last()).not.toHaveClass(/unread/);
 });
 
 test('Hosted process activity stops on disconnect and resumes after synchronization', async ({

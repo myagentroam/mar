@@ -164,6 +164,46 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it('publishes exactly one hosted completion notification even when directory bookkeeping fails', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      await f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'notify',
+        prompt: 'Finish',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      vi.spyOn(f.store, 'advanceLastActivity').mockRejectedValueOnce(
+        new Error('directory unavailable')
+      );
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() =>
+        expect(
+          f.events
+            .map((e) => e.payload)
+            .filter((p) => (p as { kind: string }).kind === 'notification')
+        ).toEqual([
+          {
+            kind: 'notification',
+            event: expect.objectContaining({
+              payload: expect.objectContaining({
+                targetType: 'CONVERSATION',
+                conversationId,
+                outcome: 'SUCCEEDED'
+              })
+            })
+          }
+        ])
+      );
+    } finally {
+      await f.service.dispose();
+    }
+  });
+
   it('clears the Run for a Watch that joins during settlement bookkeeping', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -503,6 +543,47 @@ describe('Node hosted conversation watch', () => {
       f.database.close();
     }
   });
+
+  it.each(['interrupt', 'shutdown'] as const)(
+    'distinguishes user stops from %s on the settled recent task',
+    async (reason) => {
+      const f = await watchFixture();
+      try {
+        const conversationId = await createConversation(f);
+        const cancelled = Promise.withResolvers<void>();
+        f.runtime.startRun.mockImplementationOnce(async () => ({
+          run: { id: 'run', status: 'RUNNING', startedAt: 2000, completedAt: null },
+          completion: cancelled.promise.then(() => ({
+            status: 'INTERRUPTED' as const,
+            completedAt: 2300
+          })),
+          cancel: () => {
+            cancelled.resolve();
+            return true;
+          }
+        }));
+        await f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId: 'test',
+          prompt: 'Hello',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModels: [model]
+        });
+        if (reason === 'interrupt')
+          await f.service.operations()['conversation.runtime.interrupt']!({
+            conversationId,
+            __requestUserId: 7
+          });
+        await f.service.dispose();
+        expect(f.recentRuns.projectConversation).toHaveBeenLastCalledWith(
+          expect.objectContaining({ status: 'INTERRUPTED', userStop: reason === 'interrupt' })
+        );
+      } finally {
+        await f.service.dispose();
+      }
+    }
+  );
 
   it.each(['interrupt', 'shutdown', 'late handoff', 'delete'] as const)(
     'cancels a Hosted Run during startup on %s',
@@ -2204,7 +2285,9 @@ async function watchFixture(
     emitRealtime: ordinaryDelivery
   });
   let id = 0;
+  const recentRuns = { projectConversation: vi.fn(), forgetConversation: vi.fn() };
   const service = new ConversationNodeService({
+    recentRuns,
     database,
     store,
     runtime,
@@ -2226,6 +2309,7 @@ async function watchFixture(
     frames,
     events,
     slots,
+    recentRuns,
     service,
     completeRun,
     workbench,

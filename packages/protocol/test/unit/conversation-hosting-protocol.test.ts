@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  recentRunProjectionMessageSchema,
+  recentRunSchema,
   memoryReadSchema,
   conversationFileProjectionSchema,
   conversationHostingCleanupExecuteInputSchema,
@@ -1272,4 +1274,37 @@ describe('conversation hosting protocol', () => {
       }).success
     ).toBe(false);
   });
+});
+
+it('keeps legacy Work snapshots and hosted targets distinct and strips unknown fields', () => {
+  const common = {
+    runId: 'r',
+    nodeId: 'n',
+    runner: 'mar-agent',
+    status: 'RUNNING',
+    createdAt: 1,
+    startedAt: 1,
+    updatedAt: 1,
+    completedAt: null,
+    sortAt: 1,
+    version: 1,
+    userId: 1
+  };
+  const work = { ...common, workspaceId: 'w', sessionId: 's', sessionTitle: 'Work' };
+  const hosted = { ...common, targetType: 'CONVERSATION', conversationId: 'c' };
+  expect(
+    recentRunProjectionMessageSchema.parse({
+      kind: 'SNAPSHOT',
+      runs: [work, { ...hosted, extra: true }]
+    })
+  ).toEqual({ kind: 'SNAPSHOT', runs: [work, hosted] });
+  expect(recentRunSchema.safeParse(hosted).success).toBe(false);
+  expect(recentRunSchema.parse({ ...hosted, sessionTitle: 'Chat' })).not.toHaveProperty('userId');
+  for (const run of [
+    { ...hosted, conversationId: '' },
+    { ...hosted, workspaceId: 'w' },
+    { ...work, targetType: 'OTHER' },
+    { ...hosted, status: 'FAILED', pendingAttention: 'BOTH' }
+  ])
+    expect(recentRunProjectionMessageSchema.safeParse({ kind: 'UPDATE', run }).success).toBe(false);
 });

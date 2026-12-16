@@ -11,9 +11,7 @@ const CLEANUP_INTERVAL_MS = 5 * 60_000;
 const TERMINAL_LIMIT = 100;
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED']);
 
-interface StoredRecentRun extends RecentRunProjection {
-  readonly workspaceName?: string;
-}
+type StoredRecentRun = RecentRun & { readonly userId: number };
 
 /** Owns the in-memory recent-run projection, its retention, and user-scoped deltas. */
 export class RecentRunService {
@@ -27,7 +25,12 @@ export class RecentRunService {
     private readonly database: { readonly raw: Pool },
     private readonly authorize: NodeRequestAuthorization,
     private readonly push: (userId: number, message: object) => void,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly conversationTitle?: (
+      userId: number,
+      nodeId: string,
+      conversationId: string
+    ) => Promise<string | undefined>
   ) {
     this.cleanupTimer = setInterval(() => this.cleanup(), CLEANUP_INTERVAL_MS);
     this.cleanupTimer.unref();
@@ -48,11 +51,31 @@ export class RecentRunService {
       }
       const present = new Set<string>();
       for (const run of parsed.data.runs) {
-        if (await this.upsertAuthorized(nodeId, run))
-          present.add(taskKey(run.userId, nodeId, run.sessionId));
+        if (await this.upsertAuthorized(nodeId, run)) present.add(taskKey(run));
       }
       this.removeMissingActive(nodeId, present);
       return true;
+    });
+  }
+
+  async directoryChanged(
+    userId: number,
+    nodeId: string,
+    conversationId: string,
+    title: string | null
+  ): Promise<void> {
+    await this.enqueue(nodeId, async () => {
+      const key = hostedKey(userId, nodeId, conversationId);
+      const run = this.runsBySession.get(key);
+      if (run?.targetType !== 'CONVERSATION' || title === run.sessionTitle) return;
+      if (title === null) {
+        this.deleteRun(key, run);
+        this.pushRemoval(run);
+        return;
+      }
+      const updated = { ...run, sessionTitle: title };
+      this.storeRun(key, updated);
+      this.push(userId, { type: 'recent-run.updated', run: publicRun(updated) });
     });
   }
 
@@ -100,7 +123,14 @@ export class RecentRunService {
     const runs: RecentRun[] = [];
     for (const run of [...this.runsBySession.values()].sort(compareRecentRuns)) {
       if (run.userId !== userId) continue;
-      if (await this.authorize(userId, run.nodeId, 'workbench.event.receive', run, run.workspaceId))
+      if (run.targetType === 'CONVERSATION') {
+        // The directory, not the originating Node, owns titles and current template access.
+        const title = await this.conversationTitle?.(userId, run.nodeId, run.conversationId);
+        if (title && this.runsBySession.get(taskKey(run)) === run)
+          runs.push(publicRun({ ...run, sessionTitle: title }));
+      } else if (
+        await this.authorize(userId, run.nodeId, 'workbench.event.receive', run, run.workspaceId)
+      )
         runs.push(publicRun(run));
     }
     return runs;
@@ -108,21 +138,35 @@ export class RecentRunService {
 
   private async upsertAuthorized(nodeId: string, run: RecentRunProjection): Promise<boolean> {
     if (run.nodeId !== nodeId) return false;
-    if (
-      !(await this.authorize(run.userId, nodeId, 'workbench.event.receive', run, run.workspaceId))
-    )
-      return false;
-    const key = taskKey(run.userId, nodeId, run.sessionId);
+    const key = taskKey(run);
     const existing = this.runsBySession.get(key);
     if (existing?.runId === run.runId && existing.version > run.version) return true;
     if (existing?.runId !== run.runId && existing !== undefined && newerThan(existing, run))
       return true;
-    const stored: StoredRecentRun = {
-      ...run,
-      ...(existing?.workspaceId === run.workspaceId && existing.workspaceName !== undefined
-        ? { workspaceName: existing.workspaceName }
-        : await this.workspaceName(nodeId, run.workspaceId))
-    };
+    let stored: StoredRecentRun;
+    if (run.targetType === 'CONVERSATION') {
+      const title = await this.conversationTitle?.(run.userId, nodeId, run.conversationId);
+      if (!title) {
+        // A denied terminal update must not leave the earlier active task visible.
+        if (existing && this.runsBySession.get(key) === existing) {
+          this.deleteRun(key, existing);
+          this.pushRemoval(existing);
+        }
+        return false;
+      }
+      stored = { ...run, sessionTitle: title };
+    } else {
+      if (
+        !(await this.authorize(run.userId, nodeId, 'workbench.event.receive', run, run.workspaceId))
+      )
+        return false;
+      stored = {
+        ...run,
+        ...(existing?.workspaceId === run.workspaceId && existing.workspaceName !== undefined
+          ? { workspaceName: existing.workspaceName }
+          : await this.workspaceName(nodeId, run.workspaceId))
+      };
+    }
     // The workspace lookup may yield to a write from another Node.
     const previous = this.runsBySession.get(key);
     const evicted = this.storeRun(key, stored);
@@ -149,7 +193,7 @@ export class RecentRunService {
     let oldestKey = key;
     let oldest = run;
     for (const [candidateKey, candidate] of terminals) {
-      if (compareRecentRuns(candidate, oldest) < 0) continue;
+      if (compareTerminals(candidate, oldest) < 0) continue;
       oldestKey = candidateKey;
       oldest = candidate;
     }
@@ -188,12 +232,7 @@ export class RecentRunService {
 
   private removeMissingActive(nodeId: string, present: ReadonlySet<string>): void {
     for (const [key, run] of this.runsBySession) {
-      if (
-        run.nodeId !== nodeId ||
-        TERMINAL.has(run.status) ||
-        present.has(taskKey(run.userId, nodeId, run.sessionId))
-      )
-        continue;
+      if (run.nodeId !== nodeId || TERMINAL.has(run.status) || present.has(taskKey(run))) continue;
       this.deleteRun(key, run);
       this.pushRemoval(run);
     }
@@ -223,8 +262,21 @@ export class RecentRunService {
   }
 }
 
-function taskKey(userId: number, nodeId: string, sessionId: string): string {
-  return `${userId}\0${nodeId}\0${sessionId}`;
+function taskKey(run: RecentRunProjection): string {
+  return run.targetType === 'CONVERSATION'
+    ? hostedKey(run.userId, run.nodeId, run.conversationId)
+    : JSON.stringify([run.userId, run.nodeId, run.workspaceId, run.sessionId]);
+}
+function hostedKey(userId: number, nodeId: string, id: string): string {
+  return JSON.stringify([userId, nodeId, id]);
+}
+
+// Retention follows completion time, not the start order used to reject stale Runs.
+function compareTerminals(left: RecentRunProjection, right: RecentRunProjection): number {
+  return (
+    (right.completedAt ?? right.updatedAt) - (left.completedAt ?? left.updatedAt) ||
+    compareRecentRuns(left, right)
+  );
 }
 
 function compareRecentRuns(left: RecentRunProjection, right: RecentRunProjection): number {
@@ -242,5 +294,6 @@ function newerThan(left: RecentRunProjection, right: RecentRunProjection): boole
 function publicRun(run: StoredRecentRun): RecentRun {
   const { userId: _userId, ...value } = run;
   void _userId;
+  if (value.targetType === 'CONVERSATION') return value;
   return { ...value, sessionGroup: value.sessionGroup ?? 'MAIN' };
 }

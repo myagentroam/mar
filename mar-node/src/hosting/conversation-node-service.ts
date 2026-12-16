@@ -113,6 +113,10 @@ interface ConversationNodeServiceOptions {
   readonly nodeGeneration?: () => string;
   readonly sessionWatchSlots?: SessionWatchSlotCoordinator;
   readonly emitWatchEvent?: (payload: unknown) => void;
+  readonly recentRuns?: Pick<
+    import('../service/recent-run-projection-service.js').RecentRunProjectionService,
+    'projectConversation' | 'forgetConversation'
+  >;
   readonly nextWorkbenchEvent?: (payload: unknown) => WorkbenchEvent | undefined;
   readonly emitWorkbenchEvent?: (event: WorkbenchEvent) => void;
   readonly now?: () => number;
@@ -205,6 +209,7 @@ export class ConversationNodeService {
       conversationWatch: this.conversationWatch,
       now: this.now,
       nodeId: options.nodeId,
+      ...(options.recentRuns ? { recentRuns: options.recentRuns } : {}),
       publishWorkbenchEvent: (payload) => this.publishWorkbenchEvent(payload),
       uploads: this.conversationUploads,
       runtime: options.runtime,
@@ -1274,6 +1279,7 @@ export class ConversationNodeService {
       this.conversationWatch.removeConversation(conversation.id);
       await this.options.store.permanentDeleteConversation(conversation.id);
       this.options.runtime.invalidateWebStorage?.(paths.homeDirectory);
+      this.options.recentRuns?.forgetConversation(payload.userId, conversation.id);
       this.runs.forgetActivity(conversation.id);
       this.historyVersions.delete(conversation.id);
       return conversationDeleteResultSchema.parse({

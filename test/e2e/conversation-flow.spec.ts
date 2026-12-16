@@ -582,6 +582,33 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         conversationWatchPayload(frame, adminConversation.id)?.kind === 'run' &&
         record(conversationWatchPayload(frame, adminConversation.id)?.run)?.status === 'SUCCEEDED'
     );
+    const adminContext = admin.context;
+    const activitySnapshot = () =>
+      readJson<{
+        notifications: import('../../packages/protocol/src/index.js').ServerNotification[];
+        recentRuns: import('../../packages/protocol/src/index.js').RecentRun[];
+      }>(adminContext, '/api/notifications');
+    await expect
+      .poll(async () =>
+        (await activitySnapshot()).notifications.filter(
+          ({ target }) =>
+            target.targetType === 'CONVERSATION' && target.conversationId === adminConversation.id
+        )
+      )
+      .toHaveLength(1);
+    await expect
+      .poll(async () =>
+        (await activitySnapshot()).recentRuns.filter(
+          (run) => run.conversationId === adminConversation.id
+        )
+      )
+      .toEqual([
+        expect.objectContaining({
+          targetType: 'CONVERSATION',
+          status: 'SUCCEEDED',
+          userMessage: '第一轮'
+        })
+      ]);
     expect(firstSnapshot.conversation.activeVersionId).toBe(versionOne);
     const firstRequest = JSON.stringify(
       modelRequests.find((request) => JSON.stringify(request).includes('Use template version one.'))

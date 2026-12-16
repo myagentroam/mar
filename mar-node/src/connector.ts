@@ -642,6 +642,7 @@ export class NodeConnector {
         nodeGeneration: () => this.nodeGeneration,
         sessionWatchSlots: this.sessionWatchSlots,
         emitWatchEvent: (payload) => this.send('watch.event', payload),
+        recentRuns: this.recentRunProjectionService,
         nextWorkbenchEvent: (payload) => this.workbenchEventService.next('conversation', payload),
         emitWorkbenchEvent: (event) => this.workbenchEventService.publish(event),
         memoryRecall: this.memoryChannel.recall,
@@ -1885,6 +1886,8 @@ export class NodeConnector {
             nodeId,
             credential,
             () => {
+              this.recentRunProjectionService.setFeatures(payload);
+              this.recentRunProjectionService.publishSnapshot();
               this.scheduledRunAuthorization.setFeatures(payload);
               this.notificationChannelControl.setFeatures(payload);
               this.marctlExecutionCredentials.setFeatures(payload);
@@ -1925,7 +1928,10 @@ export class NodeConnector {
       },
       connected: (payload) => {
         this.usageOutbox?.connected(payload);
-        this.connectionLifecycle.connected();
+        this.connectionLifecycle.connected(undefined, () => {
+          this.recentRunProjectionService.setFeatures(payload);
+          this.recentRunProjectionService.publishSnapshot();
+        });
         this.scheduledRunAuthorization.setFeatures(payload);
         for (const change of this.pendingSessionGroups.values())
           this.send('session.group.changed', change);
@@ -2153,7 +2159,6 @@ export class NodeConnector {
         if (!this.stopped) void this.restartHandoff.recover();
         this.notificationChannelControl.connected();
         this.marctlExecutionCredentials.connected();
-        this.recentRunProjectionService.publishSnapshot();
       },
       onHeartbeat: () => this.automationSessionRemovals.flush(true)
     });

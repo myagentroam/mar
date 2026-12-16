@@ -85,6 +85,10 @@ export type HostedProcessResources = Pick<
 >;
 
 interface ConversationRunsOptions {
+  readonly recentRuns?: Pick<
+    import('../service/recent-run-projection-service.js').RecentRunProjectionService,
+    'projectConversation'
+  >;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
 
   readonly store: ConversationStore;
@@ -502,6 +506,15 @@ export class ConversationRuns {
           error: null
         }
       });
+    this.options.recentRuns?.projectConversation({
+      userId: payload.userId,
+      nodeId: this.options.nodeId(),
+      conversationId: conversation.id,
+      runId: handle.run.id,
+      startedAt: handle.run.startedAt,
+      status: this.expectsInterruption(conversation.id, handle.run.id) ? 'CANCELLING' : 'RUNNING',
+      userMessage: input.prompt
+    });
     this.adopt({
       ...(payload.memory ? { memory: payload.memory } : {}),
       userId: payload.userId,
@@ -546,7 +559,7 @@ export class ConversationRuns {
   private readonly activeRuns = new Map<string, ConversationRuntimeHandle>();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
-  private readonly expectedInterruptions = new Set<string>();
+  private readonly expectedInterruptions = new Map<string, 'interrupt' | 'shutdown'>();
   private closed = false;
 
   // Only admitted uploads can become inline images. Oversized files remain available by path.
@@ -656,6 +669,18 @@ export class ConversationRuns {
             modelId: conversation.modelId,
             activityAt: now
           });
+          if (result.status === 'accepted')
+            this.options.recentRuns?.projectConversation({
+              userId: payload.userId,
+              nodeId: this.options.nodeId(),
+              conversationId: conversation.id,
+              runId: handle.run.id,
+              startedAt: handle.run.startedAt,
+              status: this.expectsInterruption(conversation.id, handle.run.id)
+                ? 'CANCELLING'
+                : 'RUNNING',
+              userMessage: input.prompt
+            });
           if (result.status === 'accepted' && payload.memory) {
             const entries = this.steeredMemory.get(handle) ?? [];
             entries.push({
@@ -780,8 +805,12 @@ export class ConversationRuns {
     if (this.activeRuns.get(conversationId) === handle) this.activeRuns.delete(conversationId);
   }
 
-  markInterruption(conversationId: string, runId: string): void {
-    this.expectedInterruptions.add(`${conversationId}\0${runId}`);
+  markInterruption(
+    conversationId: string,
+    runId: string,
+    reason: 'interrupt' | 'shutdown' = 'interrupt'
+  ): void {
+    this.expectedInterruptions.set(`${conversationId}\0${runId}`, reason);
   }
 
   clearInterruption(conversationId: string, runId: string): void {
@@ -810,13 +839,22 @@ export class ConversationRuns {
   ): boolean {
     // A pending steer cannot use the caller's earlier Stop to start a replacement.
     if (this.expectsInterruption(conversation.id, handle.run.id)) return false;
-    this.markInterruption(conversation.id, handle.run.id);
+    this.markInterruption(conversation.id, handle.run.id, reason);
     try {
       const interrupted = handle.cancel(reason);
       if (!interrupted) {
         this.clearInterruption(conversation.id, handle.run.id);
         return false;
       }
+      if (this.activeRuns.has(conversation.id))
+        this.options.recentRuns?.projectConversation({
+          userId,
+          nodeId: this.options.nodeId(),
+          conversationId: conversation.id,
+          runId: handle.run.id,
+          startedAt: handle.run.startedAt,
+          status: 'CANCELLING'
+        });
       if (this.activity(conversation.id).status !== 'CANCELLING')
         this.publishActivity(userId, conversation, 'CANCELLING', this.options.now());
       return true;
@@ -836,7 +874,7 @@ export class ConversationRuns {
       if (cancelled.has(handle)) continue;
       cancelled.add(handle);
       const alreadyStopping = this.expectsInterruption(conversationId, handle.run.id);
-      this.markInterruption(conversationId, handle.run.id);
+      if (!alreadyStopping) this.markInterruption(conversationId, handle.run.id, 'shutdown');
       try {
         // Shutdown may still stop title work, but a declined repeat cannot undo an earlier Stop.
         if (!handle.cancel('shutdown') && !alreadyStopping)
@@ -869,7 +907,7 @@ export class ConversationRuns {
     unprojectedTitle: Promise<string | undefined> | undefined,
     memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = []
   ): Promise<void> {
-    const expectedInterruption = this.expectsInterruption(conversationId, run.id);
+    const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
     let conversation: ConversationManifest | undefined;
     try {
       this.options.store.finishRunMessages(
@@ -921,14 +959,25 @@ export class ConversationRuns {
         } catch {
           // The conversation may have been deleted while the Run was settling.
         }
-      if (conversation !== undefined)
+      // Directory, file or memory bookkeeping failures must not suppress the
+      // independent terminal notification for an already settled execution.
+      if (conversation !== undefined) {
         this.publishActivity(userId, conversation, 'IDLE', completion.completedAt);
+        const userStop =
+          completion.status === 'INTERRUPTED' && expectedInterruption === 'interrupt';
+        if (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
+          this.publishTerminalNotification(userId, conversation, run.id, completion);
+        this.options.recentRuns?.projectConversation({
+          userId,
+          nodeId: this.options.nodeId(),
+          conversationId,
+          runId: run.id,
+          startedAt: run.startedAt,
+          ...completion,
+          userStop
+        });
+      }
     }
-    if (
-      conversation !== undefined &&
-      (completion.status !== 'INTERRUPTED' || !expectedInterruption)
-    )
-      this.publishTerminalNotification(userId, conversation, run.id, completion);
   }
 
   private async applyAutomaticTitle(

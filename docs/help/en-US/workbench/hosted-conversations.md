@@ -83,7 +83,7 @@ On desktop, history is on the left, messages in the center, and related files on
 
 - **Find a conversation.** History shows your own conversations. Search matches titles you’ve already loaded, including those in collapsed projects. If a title is missing, clear the filter, expand the relevant project, and scroll down to load more. Retry a failed page where it stopped.
 - **Read earlier messages.** Scroll up for older messages and return to the latest to jump back down. A green dot in history means a task is running or stopping.
-- **Check completion notices.** Notifications for success, failure, and unexpected interruptions remain available for 24 hours. Selecting one opens the conversation and clears its unread markers. Stopping or deleting a conversation doesn't generate a completion notice. Look in **Chat**, not **Recent Sessions**.
+- **Check completion notices.** Notifications for success, failure, and unexpected interruptions remain available for 24 hours. Selecting one opens the conversation and clears its unread markers. Stopping or deleting a conversation doesn't generate a completion notice. If you are viewing the chat, the notice may already be marked as read. Open **Sessions & notifications** and choose **Notifications** to find it, or select the chat in [Recent Sessions](conversation.md) to continue.
 
 ## Organize conversations in projects
 

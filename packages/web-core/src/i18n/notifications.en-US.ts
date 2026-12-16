@@ -56,6 +56,7 @@ export const notificationsEnUS = {
       unsupported: 'This browser does not support system notifications with a Service Worker.',
       unavailable: 'System notifications are unavailable. Reload the page and try again.'
     },
+    recentConversationTitle: 'Chat: {title}',
     recentRunTitle: '{value0}: {value1}',
     runningElapsed: 'Running for {duration} started {startedAt}',
     runAttention: {

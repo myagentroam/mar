@@ -75,7 +75,9 @@ function conversationNotification(
   };
 }
 
-function workspaceRun(status: RecentRun['status'] = 'RUNNING'): RecentRun {
+function workspaceRun(
+  status: RecentRun['status'] = 'RUNNING'
+): Exclude<RecentRun, { targetType: 'CONVERSATION' }> {
   return {
     nodeId: 'node-1',
     workspaceId: 'workspace-1',

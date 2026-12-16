@@ -41,7 +41,7 @@ test('Activity attention labels stay independent of unread notifications', async
     ['导出历史记录', '用户主动停止', 'CANCELLED'],
     ['日志归档', '连接中断', 'INTERRUPTED']
   ] as const;
-  const recentRuns: RecentRun[] = fixtures.map(
+  const recentRuns: Exclude<RecentRun, { targetType: 'CONVERSATION' }>[] = fixtures.map(
     ([sessionTitle, userMessage, status, attention], index) => ({
       runId: `run-${index}`,
       nodeId: 'node-1',

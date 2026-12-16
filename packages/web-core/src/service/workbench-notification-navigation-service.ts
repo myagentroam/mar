@@ -210,13 +210,20 @@ export function createWorkbenchTargetNavigation(input: {
     run: import('./workbench-notification-service.js').RecentRun
   ): Promise<void> {
     await navigateWorkbenchTarget(
-      {
-        targetType: 'WORKSPACE_SESSION',
-        nodeId: run.nodeId,
-        workspaceId: run.workspaceId,
-        sessionId: run.sessionId,
-        sessionName: run.sessionTitle
-      },
+      run.targetType === 'CONVERSATION'
+        ? {
+            targetType: 'CONVERSATION',
+            nodeId: run.nodeId,
+            conversationId: run.conversationId,
+            conversationName: run.sessionTitle
+          }
+        : {
+            targetType: 'WORKSPACE_SESSION',
+            nodeId: run.nodeId,
+            workspaceId: run.workspaceId,
+            sessionId: run.sessionId,
+            sessionName: run.sessionTitle
+          },
       'main'
     );
   }

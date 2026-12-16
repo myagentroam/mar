@@ -33,6 +33,7 @@ interface Options {
     | 'nodeGeneration'
     | 'sessionWatchSlots'
     | 'emitWatchEvent'
+    | 'recentRuns'
     | 'nextWorkbenchEvent'
     | 'emitWorkbenchEvent'
     | 'readImage'
