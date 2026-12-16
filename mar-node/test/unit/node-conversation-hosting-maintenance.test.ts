@@ -313,7 +313,7 @@ async function createConversation(
   lastActivityAt: number
 ) {
   const paths = await fixture.store.prepareConversationEnvironment(7, id);
-  await writeFile(join(paths.paths.outputDirectory, 'payload.txt'), `payload:${id}`);
+  await writeFile(join(paths.paths.filesDirectory, 'payload.txt'), `payload:${id}`);
   const manifest: ConversationManifest = {
     id,
     nodeId: 'node-1',

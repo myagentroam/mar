@@ -1090,6 +1090,21 @@ describe('conversation hosting protocol', () => {
         relativePath: 'output.txt'
       }).success
     ).toBe(false);
+    const uploadInput = {
+      conversationId: 'conversation-1',
+      clientRequestId: 'upload-request-1',
+      name: 'data.csv',
+      size: 8,
+      mimeType: 'text/csv'
+    };
+    for (const purpose of ['MESSAGE_ATTACHMENT', 'CONVERSATION_FILE'])
+      expect(conversationUploadCreateInputSchema.parse({ ...uploadInput, purpose }).purpose).toBe(
+        purpose
+      );
+    expect(
+      conversationUploadCreateInputSchema.safeParse({ ...uploadInput, purpose: '../outside' })
+        .success
+    ).toBe(false);
     expect(
       conversationUploadPreflightInputSchema.parse({
         conversationId: 'conversation-1',

@@ -54,19 +54,19 @@ describe('GitExecutionService real Git integration', () => {
           sshCredential('hosted', ssh, key.privateKey, key.passphrase)
         );
         const workspaceDirectory = join(root, 'template');
-        const inboxDirectory = join(root, 'inbox');
-        const outputDirectory = join(root, 'output');
+        const filesDirectory = join(root, 'files');
+        const workDirectory = join(root, 'work');
         const temporaryDirectoryPath = join(root, 'tmp');
         for (const directory of [
           workspaceDirectory,
-          inboxDirectory,
-          outputDirectory,
+          filesDirectory,
+          workDirectory,
           temporaryDirectoryPath
         ])
           await mkdir(directory);
-        for (const name of ['inbox', 'output']) await mkdir(join(workspaceDirectory, name));
+        for (const name of ['files', 'work']) await mkdir(join(workspaceDirectory, name));
         if (!https.certificateAuthority) throw new Error('Missing test CA');
-        await copyFile(https.certificateAuthority, join(inboxDirectory, 'ca.pem'));
+        await copyFile(https.certificateAuthority, join(filesDirectory, 'ca.pem'));
         const trust = (await readFile(ssh.knownHosts, 'utf8')).trim();
         await writeFile(
           ssh.knownHosts,
@@ -83,8 +83,8 @@ describe('GitExecutionService real Git integration', () => {
           const executor = new BubblewrapSandboxExecutor({
             profile: conversationSandboxProfile({
               workspaceDirectory,
-              inboxDirectory,
-              outputDirectory,
+              filesDirectory,
+              workDirectory,
               temporaryDirectory: temporaryDirectoryPath,
               networkMode,
               git: git.profile
@@ -108,7 +108,7 @@ describe('GitExecutionService real Git integration', () => {
         const git = await acquireSandboxGit(
           12,
           config,
-          { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/inbox/ca.pem' },
+          { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/files/ca.pem' },
           root,
           ssh.knownHosts
         );
@@ -119,8 +119,8 @@ describe('GitExecutionService real Git integration', () => {
             git,
             'UNRESTRICTED',
             `test "$DEMO" = personal
-          git clone ${httpsRemote} /workspace/output/one
-          git clone ${sshRemote} /workspace/output/two`
+          git clone ${httpsRemote} /workspace/work/one
+          git clone ${sshRemote} /workspace/work/two`
           );
           expect(online.code, online.errors).toBe(0);
           const trustFiles = (await readdir(git.profile.mount.source, { recursive: true })).filter(
@@ -134,8 +134,8 @@ describe('GitExecutionService real Git integration', () => {
           const offline = await run(
             git,
             'NONE',
-            `test "$(git -C /workspace/output/one config user.name)" = 'Hosted Fixture'
-          test "$(git -C /workspace/output/two config user.email)" = hosted@example.invalid`
+            `test "$(git -C /workspace/work/one config user.name)" = 'Hosted Fixture'
+          test "$(git -C /workspace/work/two config user.email)" = hosted@example.invalid`
           );
           expect(offline.code, offline.errors).toBe(0);
         } finally {

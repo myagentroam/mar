@@ -680,15 +680,13 @@ describe('Node hosted conversation watch', () => {
     const resume = Promise.withResolvers<void>();
     try {
       const conversationId = await createConversation(f);
-      const prepare = f.store.prepareConversationTemporaryDirectory.bind(f.store);
-      vi.spyOn(f.store, 'prepareConversationTemporaryDirectory').mockImplementationOnce(
-        async (...args) => {
-          const directory = await prepare(...args);
-          preparing.resolve();
-          await resume.promise;
-          return directory;
-        }
-      );
+      const prepare = f.store.prepareScratch.bind(f.store);
+      vi.spyOn(f.store, 'prepareScratch').mockImplementationOnce(async (...args) => {
+        const directory = await prepare(...args);
+        preparing.resolve();
+        await resume.promise;
+        return directory;
+      });
       const sent = Promise.resolve(
         f.service.operations()['conversation.runtime.message']!({
           conversationId,
@@ -780,11 +778,11 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
-  it('keeps account and inbox preferences out of prompts, history and Host instructions', async () => {
+  it('keeps account and conversation preferences out of prompts, history and Host instructions', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.uploadsDirectory, 'AGENTS.md'), 'Prefer short examples');
+    await writeFile(join(paths.filesDirectory, 'AGENTS.md'), 'Prefer short examples');
     const body = {
       conversationId,
       clientMessageId: 'prefs',
@@ -835,9 +833,12 @@ describe('Node hosted conversation watch', () => {
       'only when rules change',
       'Never log messages',
       'current files',
+      '/workspace/work',
+      '/tmp/attachments',
+      '/workspace/files/AGENTS.md',
       'Revise in place unless variants are requested',
-      '/workspace/output/bak',
-      '/workspace/output/assets',
+      '/workspace/files/bak',
+      '/workspace/files/assets',
       'without moving referenced files',
       'Preserve uploads and unrelated files'
     ];
@@ -1195,7 +1196,7 @@ describe('Node hosted conversation watch', () => {
     expect(runtimeConversation).not.toHaveProperty('pinnedAt');
 
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
     const completedTurn = rollbackTurn('turn-1', 'Stream this run.', null);
     const historyStarted = Promise.withResolvers<void>();
     const historyMayFinish = Promise.withResolvers<void>();
@@ -1221,9 +1222,9 @@ describe('Node hosted conversation watch', () => {
                 kind: 'files',
                 files: [
                   expect.objectContaining({
-                    category: 'OUTPUT',
+                    category: 'FILE',
                     relativePath: 'result.txt',
-                    source: 'AGENT'
+                    displayName: 'result.txt'
                   })
                 ]
               })
@@ -1849,7 +1850,7 @@ describe('Node hosted conversation watch', () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'remove.txt'), 'remove');
+    await writeFile(join(paths.filesDirectory, 'remove.txt'), 'remove');
     const [file] = await fixture.store.reconcileFiles(7, conversationId);
     await fixture.service.operations()['conversation.runtime.watch']!({
       conversationId,
@@ -2023,7 +2024,7 @@ describe('Node hosted conversation watch', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     const outside = join(fixture.store.rootDirectory, '..', 'outside-file.txt');
     await writeFile(outside, 'outside');
-    await symlink(outside, join(paths.outputDirectory, 'invalid.txt'));
+    await symlink(outside, join(paths.filesDirectory, 'invalid.txt'));
     fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2_300 });
 
     await vi.waitFor(() =>
@@ -2407,7 +2408,7 @@ async function seedUpgradeVersion(
   const storageKey = 'template_version_2';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
-    ['content', 'content/inbox', 'content/output'].map((relativePath) =>
+    ['content', 'content/files', 'content/work'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );
@@ -2470,7 +2471,7 @@ async function seedVersion(database: NodeDatabase, store: ConversationStore) {
   const storageKey = 'template_version_1';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
-    ['content', 'content/inbox', 'content/output'].map((relativePath) =>
+    ['content', 'content/files', 'content/work'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );

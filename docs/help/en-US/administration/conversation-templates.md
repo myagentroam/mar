@@ -15,7 +15,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 - Your account can manage templates. In the Enterprise state, enterprise administrator permission is required to manage template grants.
 - At least one online, enabled Linux Node supports conversation hosting, and the source Workspace is registered and readable. The Enterprise state requires an organization-owned Node and does not allow personal Nodes to host shared templates. The Community state uses a personal Node owned by Admin.
-- The source Workspace root cannot already contain `inbox/` or `output/`. Those names are reserved for each conversation's writable directories.
+- The source Workspace root cannot already contain `files/` or `work/`. Those names are reserved for each conversation's writable directories.
 
 ## Create, validate, and publish
 

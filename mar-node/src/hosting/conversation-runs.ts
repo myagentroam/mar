@@ -231,6 +231,7 @@ export class ConversationRuns {
           readonly targetVersionId: string;
         }
       | undefined;
+    const scratch = await this.options.store.prepareScratch(conversation);
     const latestVersionId = conversation.templateDeleted
       ? undefined
       : this.options.templates.latestAvailableTemplateVersionId(conversation.templateId);
@@ -243,8 +244,8 @@ export class ConversationRuns {
           conversation.templateId
         );
         selected = selectModel(version, models, input.modelId);
-        this.options.templates.pathMounts(paths, version);
-        this.options.templates.processExecutor(paths, version);
+        this.options.templates.pathMounts(paths, version, scratch);
+        this.options.templates.processExecutor(paths, version, scratch);
         upgrade = { previousVersionId, targetVersionId };
       } catch (error) {
         this.publishUpgradeFailure(conversation, previousVersionId, targetVersionId, error);
@@ -299,17 +300,13 @@ export class ConversationRuns {
     if (generatedImagesDirectory === undefined || generatedImagesLogicalPath === undefined)
       throw new Error('CONVERSATION_SESSION_INVALID');
     await mkdir(generatedImagesDirectory, { recursive: true, mode: 0o700 });
-    const temporaryDirectory = await this.options.store.prepareConversationTemporaryDirectory(
-      payload.userId,
-      conversation.id
-    );
-    const conversationPreferences = await readConversationPreferences(paths.uploadsDirectory);
+    const conversationPreferences = await readConversationPreferences(paths.filesDirectory);
     const pathMounts = this.options.templates.pathMounts(
       paths,
       version,
+      scratch,
       generatedImagesDirectory,
-      generatedImagesLogicalPath,
-      temporaryDirectory
+      generatedImagesLogicalPath
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
     let handle: ConversationRuntimeHandle;
@@ -364,12 +361,12 @@ export class ConversationRuns {
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
-        temporaryDirectory,
+        temporaryDirectory: scratch.temporaryDirectory,
         pathMounts: [...pathMounts, ...connectorMounts],
         processExecutor: this.options.templates.processExecutor(
           paths,
           version,
-          temporaryDirectory,
+          scratch,
           generatedImagesDirectory,
           generatedImagesLogicalPath,
           connectorMounts,
@@ -591,7 +588,7 @@ export class ConversationRuns {
           file.size > Math.min(remaining, MAX_COMPOSER_ATTACHMENT_BYTES)
         )
           continue;
-        const { handle } = await openRegularFile(this.options.store.filePath(userId, file));
+        const { handle } = await openRegularFile(this.options.uploads.attachmentPath(userId, file));
         try {
           const bytes = await readBoundedFileBytes(handle, file.size, 'CONVERSATION_FILE_INVALID');
           if (bytes.length !== file.size) throw new Error('CONVERSATION_FILE_INVALID');
@@ -1088,6 +1085,11 @@ export function attachmentPrompt(
   attachments: readonly ConversationFileProjection[]
 ): string {
   if (attachments.length === 0) return prompt;
-  const suffix = attachments.map((file) => `- /workspace/inbox/${file.relativePath}`).join('\n');
+  const suffix = attachments
+    .map(
+      (file) =>
+        `- ${file.category === 'ATTACHMENT' ? '/tmp/attachments' : '/workspace/files'}/${file.relativePath}`
+    )
+    .join('\n');
   return `${prompt}${prompt.trim().length === 0 ? '' : '\n\n'}Attachments:\n${suffix}`;
 }

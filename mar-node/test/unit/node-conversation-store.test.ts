@@ -59,7 +59,7 @@ describe('Node hosted conversation store', () => {
     expect(apply.mock.calls.slice(-2).map((call) => call[2])).toEqual([2_000_000, 1_000_000]);
     await fixture.store.saveConversation(next);
     apply.mockClear();
-    const sparse = join(prepared.paths.outputDirectory, 'sparse.bin');
+    const sparse = join(prepared.paths.filesDirectory, 'sparse.bin');
     await writeFile(sparse, 'ok');
     await truncate(sparse, 4_000_000);
     await fixture.store.rebuildConversationIndex();
@@ -144,6 +144,36 @@ describe('Node hosted conversation store', () => {
     fixture.database.close();
   });
 
+  it('merges legacy files once, preserving preferences and both sides of a name collision', async () => {
+    const fixture = await storeFixture();
+    seedVersion(fixture.database);
+    const { prepared, conversation } = await createActiveConversation(fixture, 'upgrade-files');
+    const { dataDirectory, filesDirectory } = prepared.paths;
+    const inbox = join(dataDirectory, 'inbox'),
+      output = join(dataDirectory, 'output');
+    await rename(filesDirectory, inbox);
+    await mkdir(output);
+    await writeFile(join(inbox, 'AGENTS.md'), 'Use clear examples');
+    await writeFile(join(inbox, 'doc.txt'), 'input');
+    await writeFile(join(output, 'doc.txt'), 'delivery');
+    await writeFile(join(output, 'other.txt'), 'other');
+    await writeFile(join(output, 'AGENTS.md'), 'not preferences');
+    await fixture.store.rebuildConversationIndex();
+    await fixture.store.rebuildConversationIndex();
+    expect(await readFile(join(filesDirectory, 'AGENTS.md'), 'utf8')).toBe('Use clear examples');
+    expect(await readFile(join(filesDirectory, 'doc.txt'), 'utf8')).toBe('input');
+    expect(await readFile(join(filesDirectory, 'previous-output', 'AGENTS.md'), 'utf8')).toBe(
+      'not preferences'
+    );
+    expect(await readFile(join(filesDirectory, 'previous-output', 'doc.txt'), 'utf8')).toBe(
+      'delivery'
+    );
+    expect(
+      (await fixture.store.reconcileFiles(42, conversation.id)).map((f) => f.relativePath).sort()
+    ).toEqual(['doc.txt', 'other.txt', 'previous-output/AGENTS.md', 'previous-output/doc.txt']);
+    fixture.database.close();
+  });
+
   it('restores a staged conversation after interruption before delete commit and removes committed garbage', async () => {
     const fixture = await storeFixture('node-1', undefined, {
       check: async () => {},
@@ -156,10 +186,10 @@ describe('Node hosted conversation store', () => {
       fixture.store.garbageDirectory,
       `${conversation.conversationStorageKey}-b43d3d8c-7ec1-43a4-afa7-ccb4422060c7`
     );
-    await writeFile(join(prepared.paths.outputDirectory, 'kept.txt'), 'kept');
+    await writeFile(join(prepared.paths.filesDirectory, 'kept.txt'), 'kept');
     await rename(dir, staged);
     await fixture.store.initialize();
-    expect(await readFile(join(prepared.paths.outputDirectory, 'kept.txt'), 'utf8')).toBe('kept');
+    expect(await readFile(join(prepared.paths.filesDirectory, 'kept.txt'), 'utf8')).toBe('kept');
     await expect(fixture.store.rebuildConversationIndex()).resolves.toHaveLength(1);
     await fixture.store.permanentDeleteConversation(conversation.id);
     await mkdir(staged);
@@ -172,7 +202,7 @@ describe('Node hosted conversation store', () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);
     const { conversation, prepared } = await createActiveConversation(fixture, 'legacy-upload');
-    const inbox = prepared.paths.uploadsDirectory;
+    const inbox = prepared.paths.filesDirectory;
     await writeFile(join(inbox, '.done.upload'), 'done');
     await writeFile(join(inbox, '.pending.upload'), 'partial');
     fixture.database.raw
@@ -198,11 +228,11 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-file-order'
     );
-    const reportsDirectory = join(prepared.paths.outputDirectory, 'reports');
-    const newestPath = join(prepared.paths.outputDirectory, 'newest.txt');
+    const reportsDirectory = join(prepared.paths.filesDirectory, 'reports');
+    const newestPath = join(prepared.paths.filesDirectory, 'newest.txt');
     const alphaPath = join(reportsDirectory, 'alpha.txt');
     const betaPath = join(reportsDirectory, 'beta.txt');
-    const zetaPath = join(prepared.paths.outputDirectory, 'zeta.txt');
+    const zetaPath = join(prepared.paths.filesDirectory, 'zeta.txt');
     await mkdir(reportsDirectory, { recursive: true });
     await Promise.all(
       [newestPath, alphaPath, betaPath, zetaPath].map((path) => writeFile(path, path))
@@ -747,7 +777,7 @@ describe('Node hosted conversation store', () => {
       templateDeleted: false,
       quota: { usedBytes: 0, maxBytes: 1_000_000 }
     });
-    await writeFile(join(prepared.paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
     const internals = fixture.store as unknown as {
       scanConversationFiles(
         manifest: unknown,
@@ -799,7 +829,7 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-file-delete-race'
     );
-    await writeFile(join(prepared.paths.outputDirectory, 'result.txt'), 'result');
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
     await fixture.store.reconcileFiles(42, conversation.id);
     const file = fixture.store.listFiles(42, conversation.id)[0]!;
     const internals = fixture.store as unknown as {
@@ -853,12 +883,12 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-file-register-race'
     );
-    const path = join(prepared.paths.uploadsDirectory, '.pending.upload');
+    const path = join(prepared.paths.filesDirectory, '.pending.upload');
     await writeFile(path, 'input');
     const file = {
       id: fixture.store.fileProjectionId(conversation.id, 'UPLOAD', 'input.txt'),
       conversationId: conversation.id,
-      category: 'UPLOAD',
+      category: 'FILE',
       relativePath: 'input.txt',
       displayName: 'input.txt',
       mimeType: 'text/plain',
@@ -939,7 +969,7 @@ describe('Node hosted conversation store', () => {
       quota: { usedBytes: 0, maxBytes: 1_000_000 }
     });
 
-    await writeFile(join(prepared.paths.outputDirectory, 'result.txt'), 'body');
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'body');
     fixture.store.createMessage({
       conversationId: 'conversation-active-delete',
       clientMessageId: 'message-active-delete',
@@ -967,9 +997,9 @@ describe('Node hosted conversation store', () => {
         .prepare('SELECT id FROM hosted_conversations WHERE id=?')
         .get('conversation-active-delete')
     ).toBeUndefined();
-    await expect(
-      readFile(join(prepared.paths.outputDirectory, 'result.txt'))
-    ).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(prepared.paths.filesDirectory, 'result.txt'))).rejects.toMatchObject(
+      { code: 'ENOENT' }
+    );
     expect(
       fixture.database.raw
         .prepare('SELECT * FROM hosted_conversation_messages WHERE conversation_id=?')
@@ -987,7 +1017,7 @@ describe('Node hosted conversation store', () => {
       fixture,
       'conversation-delete-rollback'
     );
-    await writeFile(join(prepared.paths.outputDirectory, 'result.txt'), 'body');
+    await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'body');
     fixture.store.createMessage({
       conversationId: conversation.id,
       clientMessageId: 'message-delete-rollback',
@@ -1009,7 +1039,7 @@ describe('Node hosted conversation store', () => {
         .prepare('SELECT id FROM hosted_conversations WHERE id=?')
         .get(conversation.id)
     ).toEqual({ id: conversation.id });
-    expect(await readFile(join(prepared.paths.outputDirectory, 'result.txt'), 'utf8')).toBe('body');
+    expect(await readFile(join(prepared.paths.filesDirectory, 'result.txt'), 'utf8')).toBe('body');
     expect(
       fixture.database.raw
         .prepare(

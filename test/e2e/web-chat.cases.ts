@@ -263,7 +263,7 @@ const snapshot = {
           completedAt: Date.UTC(2026, 8, 1, 1, 32),
           kind: 'assistant_message',
           payload: {
-            text: `[查看结果文件](/workspace/output/result.txt)\n\n${longConversationMessage}`,
+            text: `[查看结果文件](/workspace/files/result.txt)\n\n${longConversationMessage}`,
             format: 'markdown',
             model: 'model-1'
           }
@@ -278,7 +278,7 @@ const snapshot = {
     {
       id: 'file-1',
       conversationId: 'conversation-1',
-      category: 'OUTPUT',
+      category: 'FILE',
       relativePath: 'result.txt',
       displayName: 'result.txt',
       mimeType: 'text/plain',
@@ -292,7 +292,7 @@ const snapshot = {
     {
       id: 'file-output-summary',
       conversationId: 'conversation-1',
-      category: 'OUTPUT',
+      category: 'FILE',
       relativePath: 'reports/summary.txt',
       displayName: 'summary.txt',
       mimeType: 'text/plain',
@@ -304,7 +304,7 @@ const snapshot = {
     {
       id: 'file-output-q1',
       conversationId: 'conversation-1',
-      category: 'OUTPUT',
+      category: 'FILE',
       relativePath: 'reports/2026/q1.txt',
       displayName: 'q1.txt',
       mimeType: 'text/plain',
@@ -316,7 +316,7 @@ const snapshot = {
     {
       id: 'file-upload-source',
       conversationId: 'conversation-1',
-      category: 'UPLOAD',
+      category: 'FILE',
       relativePath: 'references/source.txt',
       displayName: 'source.txt',
       mimeType: 'text/plain',
@@ -1129,7 +1129,7 @@ test('Hosted reply images appear inline and open previews only for projected fil
     ...turn.items[1]!,
     payload: {
       text: [
-        '![Output chart](/workspace/output/chart.svg)',
+        '![Output chart](/workspace/files/chart.svg)',
         '![Relative chart](chart.svg)',
         '![Template chart](/workspace/chart.svg)',
         '![Private chart](/tmp/private.svg)'
@@ -1325,6 +1325,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     readonly url: string;
     readonly body: string;
   }> = [];
+  const temporaryUploads = new Set<string>();
   const activeUploads = new Map<
     string,
     {
@@ -1338,7 +1339,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   const uploadedFiles: Array<{
     readonly id: string;
     readonly conversationId: string;
-    readonly category: 'UPLOAD';
+    readonly category: 'FILE';
     readonly relativePath: string;
     readonly displayName: string;
     readonly mimeType: string;
@@ -1563,6 +1564,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
         size: number;
       };
       const uploadId = `drop-upload-${++uploadSequence}`;
+      if ('purpose' in input && input.purpose === 'MESSAGE_ATTACHMENT')
+        temporaryUploads.add(uploadId);
       const upload = {
         uploadId,
         name: input.name,
@@ -1647,7 +1650,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       const file = {
         id: `file-${uploadId}`,
         conversationId: conversation.id,
-        category: 'UPLOAD' as const,
+        category: 'FILE' as const,
         relativePath: upload.name,
         displayName: upload.name,
         mimeType: upload.mimeType,
@@ -1656,13 +1659,13 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
         createdAt,
         updatedAt: createdAt
       };
-      uploadedFiles.push(file);
+      if (!temporaryUploads.has(uploadId)) uploadedFiles.push(file);
       await json(route, {
         upload: {
           ...upload,
           conversationId: conversation.id,
           status: 'COMPLETED',
-          file
+          file: temporaryUploads.has(uploadId) ? { ...file, category: 'ATTACHMENT' } : file
         }
       });
     }
@@ -2044,7 +2047,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
         ((fileSizeBox?.y ?? 0) + (fileSizeBox?.height ?? 0) / 2)
     )
   ).toBeLessThanOrEqual(1);
-  await expect(page.getByRole('button', { name: '模型' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '模型与思考强度' })).toBeVisible();
   await expect(page.locator('.conversation-history time').first()).toHaveAttribute(
     'datetime',
     '2026-09-01T02:00:00.000Z'
@@ -2174,24 +2177,22 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(
     filesPane.getByRole('button', { name: 'references/source.txt', exact: true })
   ).toHaveCount(0);
-  await filesPane.getByRole('button', { name: '展开用户上传目录“references”' }).click();
+  await filesPane.getByRole('button', { name: '展开目录“references”' }).click();
   await expect(
     filesPane.getByRole('button', { name: 'references/source.txt', exact: true })
   ).toBeVisible();
-  await expect(
-    filesPane.getByRole('button', { name: '收起用户上传目录“references”' })
-  ).toBeVisible();
+  await expect(filesPane.getByRole('button', { name: '收起目录“references”' })).toBeVisible();
   await expect(
     filesPane.getByRole('button', { name: 'reports/summary.txt', exact: true })
   ).toHaveCount(0);
-  await filesPane.getByRole('button', { name: '展开输出文件目录“reports”' }).click();
+  await filesPane.getByRole('button', { name: '展开目录“reports”' }).click();
   await expect(
     filesPane.getByRole('button', { name: 'reports/summary.txt', exact: true })
   ).toBeVisible();
   await expect(
     filesPane.getByRole('button', { name: 'reports/2026/q1.txt', exact: true })
   ).toHaveCount(0);
-  await filesPane.getByRole('button', { name: '展开输出文件目录“reports/2026”' }).click();
+  await filesPane.getByRole('button', { name: '展开目录“reports/2026”' }).click();
   await expect(
     filesPane.getByRole('button', { name: 'reports/2026/q1.txt', exact: true })
   ).toBeVisible();
@@ -2275,6 +2276,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.locator('.conversation-attachments')).toHaveCount(0);
   await droppedAttachmentConfirmation.getByRole('button', { name: '上传', exact: true }).click();
   await expect(page.locator('.conversation-attachments')).toContainText('composer-drop.txt');
+  await expect.poll(() => temporaryUploads.size).toBe(1);
+  await expect(filesPane).not.toContainText('composer-drop.txt');
   if (browserName !== 'firefox') {
     await conversationComposer.evaluate((editor) => {
       const clipboardData = new DataTransfer();
@@ -2314,7 +2317,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     )
     .toBe(1);
   expect([...hostedReadTickets.values()]).toEqual([{ offset: 0, length: 6 }]);
-  const filePreview = page.getByRole('dialog', { name: 'output/result.txt 文件预览' });
+  const filePreview = page.getByRole('dialog', { name: 'files/result.txt 文件预览' });
   await expect(filePreview.locator('.cm-content')).toContainText('result');
   const downloadEvent = page.waitForEvent('download');
   await filePreview.getByRole('button', { name: '下载文件' }).click();
@@ -2331,6 +2334,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await page.getByRole('link', { name: '查看结果文件' }).click();
   await expect(filePreview.locator('.cm-content')).toContainText('result');
   await filePreview.getByRole('button', { name: '关闭预览' }).click();
+  await expect(filePreview).toBeHidden();
   await expect(latestButton).toBeVisible();
   await latestButton.click();
   await expect(latestButton).toBeHidden();
@@ -2631,7 +2635,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(0);
   await expect(mobileFiles).toHaveCSS('visibility', 'hidden');
   await expect(mobileFiles).toHaveCSS('pointer-events', 'none');
-  await expect(page.getByRole('button', { name: '模型' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '模型与思考强度' })).toBeVisible();
   await expect(page.getByText('MAR Agent · Full Access', { exact: true })).toHaveCount(0);
 
   await page.setViewportSize({ width: 1280, height: 720 });

@@ -1,4 +1,4 @@
-/** Projects the two public directory trees. The store owns authorization and commits. */
+/** Projects the persistent file tree. The store owns authorization and commits. */
 import { regularFileMetadata, withPinnedDirectory } from './conversation-file-identity.js';
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
@@ -46,28 +46,23 @@ export function projectionId(
 export async function projectConversationFiles(
   nodeId: string,
   conversationId: string,
-  paths: { readonly uploadsDirectory: string; readonly outputDirectory: string },
+  paths: { readonly filesDirectory: string },
   existing: ReadonlyMap<string, ConversationFileProjection>
 ): Promise<readonly ConversationFileProjection[]> {
   const files: ConversationFileProjection[] = [];
-  for (const [category, root] of [
-    ['UPLOAD', paths.uploadsDirectory],
-    ['OUTPUT', paths.outputDirectory]
-  ] as const)
-    await scanDirectory(category, root, root);
+  const root = paths.filesDirectory;
+  const category = 'FILE';
+  await scanDirectory(root);
   return files.sort(compareFiles);
 
-  async function scanDirectory(
-    category: ConversationFileProjection['category'],
-    root: string,
-    directory: string
-  ): Promise<void> {
+  async function scanDirectory(directory: string): Promise<void> {
     await withPinnedDirectory(directory, async (pinned) => {
       for (const entry of await readdir(pinned, { withFileTypes: true })) {
+        if (directory === root && entry.name === 'AGENTS.md') continue;
         const path = join(directory, entry.name);
         if (entry.isSymbolicLink()) throw new Error('CONVERSATION_FILE_INVALID');
         if (entry.isDirectory()) {
-          await scanDirectory(category, root, path);
+          await scanDirectory(path);
           continue;
         }
         if (!entry.isFile()) throw new Error('CONVERSATION_FILE_INVALID');
@@ -91,7 +86,6 @@ export async function projectConversationFiles(
               displayName: relativePath.split('/').at(-1) ?? relativePath,
               mimeType: previous?.mimeType ?? inferMimeType(relativePath),
               size: metadata.size,
-              source: previous?.source ?? (category === 'UPLOAD' ? 'USER' : 'AGENT'),
               ...(previous?.turnId === undefined ? {} : { turnId: previous.turnId }),
               ...(previous?.itemId === undefined ? {} : { itemId: previous.itemId }),
               createdAt,

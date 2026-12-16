@@ -3309,12 +3309,12 @@ export const conversationFileProjectionSchema = z
   .object({
     id: protocolIdSchema,
     conversationId: protocolIdSchema,
-    category: z.enum(['UPLOAD', 'OUTPUT']),
+    category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
     relativePath: conversationRelativePathSchema,
     displayName: z.string().trim().min(1).max(512),
     mimeType: z.string().trim().min(1).max(255),
     size: z.number().int().nonnegative(),
-    source: z.enum(['USER', 'AGENT', 'SYSTEM']),
+    source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
     turnId: protocolIdSchema.optional(),
     itemId: protocolIdSchema.optional(),
     createdAt: z.number().int().nonnegative(),
@@ -3788,8 +3788,12 @@ export const conversationFileReadResultSchema = z
   });
 export type ConversationFileReadResult = z.infer<typeof conversationFileReadResultSchema>;
 
+const conversationUploadPurpose = z.enum(['MESSAGE_ATTACHMENT', 'CONVERSATION_FILE']);
+export type ConversationUploadPurpose = z.infer<typeof conversationUploadPurpose>;
+
 export const conversationUploadPreflightInputSchema = conversationIdInputSchema
   .extend({
+    purpose: conversationUploadPurpose.optional(),
     files: z.array(conversationUploadFileSchema).min(1).max(32)
   })
   .strict();
@@ -3815,6 +3819,7 @@ export type ConversationUploadPreflightResult = z.infer<
 
 export const conversationUploadCreateInputSchema = conversationUploadFileSchema
   .extend({
+    purpose: conversationUploadPurpose.optional(),
     conversationId: protocolIdSchema,
     clientRequestId: protocolIdSchema
   })

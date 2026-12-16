@@ -387,8 +387,9 @@ export class ConversationNodeService {
     );
     let sessionId: string | undefined;
     try {
-      const pathMounts = this.templates.pathMounts(prepared.paths, version);
-      const processExecutor = this.templates.processExecutor(prepared.paths, version);
+      const scratch = await this.options.store.prepareScratch(prepared);
+      const pathMounts = this.templates.pathMounts(prepared.paths, version, scratch);
+      const processExecutor = this.templates.processExecutor(prepared.paths, version, scratch);
       const session = await this.options.runtime.createSession({
         conversationId,
         homeDirectory: prepared.paths.homeDirectory,
@@ -993,8 +994,9 @@ export class ConversationNodeService {
       if (!unchanged) {
         const selected = selectModel(version, models, current.modelId);
         const paths = this.options.store.pathsForConversation(payload.userId, current.id);
-        this.templates.pathMounts(paths, version);
-        this.templates.processExecutor(paths, version);
+        const scratch = await this.options.store.prepareScratch(current);
+        this.templates.pathMounts(paths, version, scratch);
+        this.templates.processExecutor(paths, version, scratch);
         if (
           !this.options.store.usesProjectQuota &&
           current.quota.usedBytes > version.draft.quotas.maxStorageBytes

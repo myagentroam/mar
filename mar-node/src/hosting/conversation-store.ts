@@ -1,3 +1,4 @@
+import { upgradeConversationFiles } from './conversation-layout-upgrade.js';
 import { withPinnedDirectory } from './conversation-file-identity.js';
 import type { ConversationQuota } from './conversation-quota.js';
 import {
@@ -36,14 +37,19 @@ interface ConversationStoreOptions {
   readonly onDirectoryChangeQueued?: () => void;
 }
 
+export interface ConversationScratch {
+  readonly root: string;
+  readonly temporaryDirectory: string;
+  readonly workDirectory: string;
+}
+
 export interface ConversationPaths {
   readonly conversationDirectory: string;
   readonly manifestDirectory: string;
   readonly manifestPath: string;
   readonly homeDirectory: string;
   readonly dataDirectory: string;
-  readonly uploadsDirectory: string;
-  readonly outputDirectory: string;
+  readonly filesDirectory: string;
   readonly temporaryRootDirectory: string;
   readonly runtimeDirectory: string;
   readonly templateBindingDirectory: string;
@@ -300,8 +306,19 @@ export class ConversationStore {
     userId: number,
     conversationId: string
   ): Promise<string> {
-    const conversation = this.requireConversation(userId, conversationId);
-    return this.prepareTemporaryDirectory(conversation);
+    return (await this.prepareScratch(this.requireConversation(userId, conversationId)))
+      .temporaryDirectory;
+  }
+
+  async prepareScratch(
+    owner: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
+  ): Promise<ConversationScratch> {
+    const root = await this.prepareTemporaryDirectory(owner);
+    const tmp = join(root, 'tmp');
+    await this.ensureDirectory(tmp, root);
+    const workDirectory = join(root, 'work');
+    await this.ensureDirectory(workDirectory, root);
+    return { root, workDirectory, temporaryDirectory: tmp };
   }
 
   acknowledgeDirectoryChange(
@@ -839,8 +856,7 @@ export class ConversationStore {
 
   filePath(userId: number, file: ConversationFileProjection): string {
     const paths = this.pathsForConversation(userId, file.conversationId);
-    const root = file.category === 'UPLOAD' ? paths.uploadsDirectory : paths.outputDirectory;
-    return safeRelativePath(root, file.relativePath);
+    return safeRelativePath(paths.filesDirectory, file.relativePath);
   }
 
   async deleteFile(
@@ -940,7 +956,7 @@ export class ConversationStore {
       const manifest = this.requireConversation(userId, input.conversationId);
       const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
       // Publish inside the same mutation as registration so no scan sees a partial commit.
-      const target = safeRelativePath(paths.uploadsDirectory, input.relativePath);
+      const target = safeRelativePath(paths.filesDirectory, input.relativePath);
       const occupied = await lstat(target).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return undefined;
         throw error;
@@ -1179,7 +1195,6 @@ export class ConversationStore {
         if (!within(actualSessions, actual)) throw new Error('CONVERSATION_STORAGE_INVALID');
         const paths = conversationPaths(directory);
         if (await this.discardInterruptedCreation(paths, user.name, conversation.name)) continue;
-        await this.assertConversationLayout(paths);
         let manifest: ConversationManifest;
         let removedDirectoryFields = false;
         try {
@@ -1207,6 +1222,7 @@ export class ConversationStore {
           manifest.conversationStorageKey !== conversation.name
         )
           throw new Error('CONVERSATION_STORAGE_INVALID');
+        await this.assertConversationLayout(paths, true);
         await this.options.projectQuota?.apply(
           user.name,
           conversation.name,
@@ -1253,10 +1269,10 @@ export class ConversationStore {
       .get(conversationId);
     if (!pending) return;
     const protectedNames = new Set<string>(JSON.parse(stringColumn(pending['protected_names'])));
-    for (const entry of await sortedEntries(paths.uploadsDirectory)) {
+    for (const entry of await sortedEntries(paths.filesDirectory)) {
       if (!/^\.[A-Za-z0-9][A-Za-z0-9._:-]{0,159}\.upload$/u.test(entry.name)) continue;
       if (!entry.isFile() || protectedNames.has(entry.name)) continue;
-      await rm(join(paths.uploadsDirectory, entry.name), { force: true });
+      await rm(join(paths.filesDirectory, entry.name), { force: true });
     }
   }
 
@@ -1317,7 +1333,9 @@ export class ConversationStore {
     return conversationPaths(this.conversationDirectory(userStorageKey, conversationStorageKey));
   }
 
-  private async prepareTemporaryDirectory(conversation: ConversationManifest): Promise<string> {
+  private async prepareTemporaryDirectory(
+    conversation: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
+  ): Promise<string> {
     await this.ensureTemporaryNodeDirectory();
     const userDirectory = childPath(this.temporaryNodeDirectory, conversation.userStorageKey);
     await this.ensureDirectory(userDirectory, this.temporaryNodeDirectory);
@@ -1361,8 +1379,7 @@ export class ConversationStore {
       paths.manifestDirectory,
       paths.homeDirectory,
       paths.dataDirectory,
-      paths.uploadsDirectory,
-      paths.outputDirectory,
+      paths.filesDirectory,
       paths.temporaryRootDirectory,
       paths.runtimeDirectory,
       paths.templateBindingDirectory
@@ -1370,7 +1387,10 @@ export class ConversationStore {
       await this.ensureDirectory(directory, paths.conversationDirectory);
   }
 
-  private async assertConversationLayout(paths: ConversationPaths): Promise<void> {
+  private async assertConversationLayout(
+    paths: ConversationPaths,
+    upgrading = false
+  ): Promise<void> {
     const metadata = await lstat(paths.conversationDirectory).catch(() => {
       throw new Error('CONVERSATION_STORAGE_INVALID');
     });
@@ -1383,12 +1403,13 @@ export class ConversationStore {
       paths.manifestDirectory,
       paths.homeDirectory,
       paths.dataDirectory,
-      paths.uploadsDirectory,
-      paths.outputDirectory,
+      paths.filesDirectory,
       paths.temporaryRootDirectory,
       paths.runtimeDirectory,
       paths.templateBindingDirectory
     ]) {
+      if (upgrading && directory === paths.filesDirectory)
+        await upgradeConversationFiles(paths.dataDirectory, paths.filesDirectory);
       const directoryMetadata = await lstat(directory).catch(() => {
         throw new Error('CONVERSATION_STORAGE_INVALID');
       });
@@ -1743,8 +1764,7 @@ function conversationPaths(conversationDirectory: string): ConversationPaths {
     manifestPath: join(manifestDirectory, 'conversation.json'),
     homeDirectory: join(conversationDirectory, 'home'),
     dataDirectory,
-    uploadsDirectory: join(dataDirectory, 'inbox'),
-    outputDirectory: join(dataDirectory, 'output'),
+    filesDirectory: join(dataDirectory, 'files'),
     temporaryRootDirectory: join(dataDirectory, 'tmp'),
     runtimeDirectory,
     templateBindingDirectory: join(runtimeDirectory, 'template-binding')

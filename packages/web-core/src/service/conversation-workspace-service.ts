@@ -54,11 +54,33 @@ export function conversationFileForPath(
     parts.shift();
   }
   const prefix = parts[0];
-  const category = prefix === 'output' ? 'OUTPUT' : prefix === 'inbox' ? 'UPLOAD' : undefined;
+  const category =
+    prefix === 'files'
+      ? 'FILE'
+      : prefix === 'output'
+        ? 'OUTPUT'
+        : prefix === 'inbox'
+          ? 'UPLOAD'
+          : undefined;
   if (category !== undefined) {
     const relativePath = parts.slice(1).join('/');
     if (relativePath.length === 0) return undefined;
-    return files.find((file) => file.category === category && file.relativePath === relativePath);
+    // A legacy output link must not open the input retained at its old relative path.
+    if (
+      category === 'OUTPUT' &&
+      files.some(
+        (file) =>
+          file.category === 'FILE' &&
+          /^previous-output(?:-\d+)?\//u.test(file.relativePath) &&
+          file.relativePath.slice(file.relativePath.indexOf('/') + 1) === relativePath
+      )
+    )
+      return undefined;
+    return files.find(
+      (file) =>
+        (file.category === category || file.category === 'FILE') &&
+        file.relativePath === relativePath
+    );
   }
   if (absolute) return undefined;
   const relativePath = parts.join('/');

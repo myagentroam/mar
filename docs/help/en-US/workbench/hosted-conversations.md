@@ -20,6 +20,8 @@ If no environment is available, ask the administrator to check publication and a
 
 Chat uses MAR Agent. Open the model menu to select a supported reasoning effort. If you leave it unchanged, Chat uses the model’s default. Check the setting again after switching models or environments. You can choose a model you have access to within the environment's allowed set. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
 
+**Message attachments are temporary.** They may disappear between messages and do not appear in **Related files**. For later use, upload the file there or ask the Agent to keep the attachment while it is available. Check the list before relying on it. If it is gone, attach it again.
+
 - **Send files with a message.** Use the paperclip, paste files, or drop them into the message box and confirm the upload. In an existing conversation, selecting or pasting files starts the upload immediately. Attach up to 32 files per message. Compress folders first. Wait for uploads to finish; retry or remove individual files that fail.
 - **Add instructions during a task.** If supported, press `Ctrl+Enter` on desktop or tap **Steer** on mobile. Your instructions appear as a separate message and may take effect after the current reply and tool calls finish. If the Agent can't accept them directly, or you change settings such as the model, sending may stop the current task first. Regular messages don't queue in Chat.
 - **Stop a task.** Select **Stop** or press `Esc` in the message box. You can stop during preparation as soon as the control is available. If the message hasn't been accepted, the draft stays in place. Wait for the task to stop before sending again.
@@ -30,10 +32,10 @@ On mobile, you can also slide up from **Send** or **Steer** and release inside t
 
 | What you want to do              | How it works                                                                                                                                                                                                                                                                             |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Upload without sending a message | Click the upload area in **Related files** or drop multiple files there. They upload to `inbox/` in sequence. One failure doesn't block later files. They aren't attached to the next message automatically.                                                                             |
-| Find uploads and results         | Expand folders under the upload and output groups. Duplicate uploads get a suffix, such as `image (1).png`. Use the name shown in the list.                                                                                                                                              |
+| Upload without sending a message | Click the upload area in **Related files** or drop multiple files there. They upload to `files/` in sequence. One failure doesn't block later files. They aren't attached to the next message automatically.                                                                             |
+| Find uploads and results         | Browse uploads and results together. Select a folder to expand it. Duplicate uploads get a suffix, such as `image (1).png`. Use the name shown in the list.                                                                                                                              |
 | Preview or download              | Select a file or a link in a reply that identifies it unambiguously. A path written as plain text isn't a link. Read-only previews support line navigation, larger images, PDFs, media, and supported Office files. For text over 512 KiB, download the file to read beyond the preview. |
-| Keep a previous version          | The Agent normally revises the same file in `output/`. It doesn't keep a copy of every edit. Download important files first or ask the Agent to keep a previous version under `output/bak/`.                                                                                             |
+| Keep a previous version          | The Agent normally revises the same file in `files/`. It doesn't keep a copy of every edit. Download important files first or ask the Agent to keep a previous version under `files/bak/`.                                                                                               |
 
 **File deletion can't be undone.** Use the delete action beside an upload or output. Uploads and deletions are possible while a task runs. If the Agent is editing the same file, wait for it to finish. If the file changed or is missing, check the refreshed list before trying again.
 
@@ -65,15 +67,15 @@ Administrators can open **MAR Agent Models → Advanced → Memory processing**,
 
 **For all your conversations:** Open **Settings → Personal Instructions → Chat**, enter a preference such as “Give a concrete example when explaining a concept,” and select **Save**. It applies from your next run. **Clear** removes this default. Conversations don't use **Common** or the **MAR Agent** tab.
 
-**For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `inbox/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and environment rules take priority.
+**For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `files/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and environment rules take priority.
 
-Each run automatically loads this file. You can view, download, or delete it in **Related files**. It counts toward your storage quota. Clearing or deleting the file removes these preferences from the next run. Download a copy before deleting it, then restate any preferences you want to keep. Uploading an attachment named `AGENTS.md` saves it under a different name; it won't replace your preferences.
+The Agent loads these preferences at the start of each task. They are hidden from **Related files**. Ask the Agent to show, change, or clear them. Uploading a file named `AGENTS.md` saves it under a different name without replacing your preferences.
 
 One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using an environment, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
 
 ## Roll back conversation history
 
-**Rolling back permanently deletes the selected user message and all later history. It does not restore any files**, including `inbox/AGENTS.md`. Save anything you need first. Rollback doesn't create a branch or a new conversation.
+**Rolling back permanently deletes the selected user message and all later history. It does not restore any files**, including `files/AGENTS.md`. Save anything you need first. Rollback doesn't create a branch or a new conversation.
 
 When the conversation is idle and the Node supports rollback, use the rollback action beside your message and confirm. The original text returns to the message box for editing and resending. Rolling back an instruction sent during a task preserves messages and activity from before that instruction. If the rollback point changed, reopen the conversation and check the history before retrying.
 
@@ -109,7 +111,7 @@ Your first text message may appear as a temporary title. If you send only attach
 
 ## Workspace and network
 
-- Environment files are read-only. The Agent can read and write this conversation's files in `/workspace/inbox` and `/workspace/output` inside an isolated environment, not change the source environment. The temporary directory `/tmp` can be cleared at any time. It isn't listed in **Related files** or counted against persistent storage.
+- The environment is read-only. The Agent can edit persistent files in `/workspace/files`. Working materials in `/workspace/work` and attachments in `/tmp/attachments` may be cleared at any time.
 - **No network** disables network access for programs in the conversation and turns off web tools. **Unrestricted** allows access to networks the Node can reach. Check the environment's network scope before using sensitive data. Connectors must be associated with the environment and available to your account. If a dependency is missing, tell the Node administrator which program or library is needed.
 
 ## Realtime and availability states
@@ -118,7 +120,7 @@ Your first text message may appear as a temporary title. If you send only attach
 - **Node offline:** You can still rename, pin, and move conversations. If a conversation fails to load, retry in the message pane once the Node reconnects.
 - **Reconnecting or read-only:** You can still read loaded messages. The page tries to reconnect. If **Failed to load. Retry** appears, select it in the conversation. Switching conversations or leaving the page doesn't cancel submitted actions. Check the result before resending.
 - **Environment update failed or model unavailable:** A failed upgrade preserves history and the previous version. The next send tries the update again. If the model is unavailable, check the available models or switch environments. Disabling, archiving, or deleting an environment prevents new conversations with it, but doesn't delete existing ones.
-- **Upload interrupted:** Reopen the conversation and check **Related files** before retrying to avoid uploading a duplicate. An unfinished upload can temporarily prevent environment switching. After an hour of inactivity, the Node removes the temporary file without affecting completed uploads. If you still need the file, select it again and upload it.
+- **Upload interrupted:** For a message attachment, check the message box and reattach a missing file. For a persistent upload, check **Related files** before retrying to avoid duplicates. An unfinished upload can temporarily prevent environment switching. After an hour of inactivity, the Node removes the temporary file without affecting completed uploads. If you still need the file, select it again and upload it.
 - **Files aren't updating:** Reopen the conversation. If the issue persists, share [redacted diagnostics](../troubleshooting/quick-diagnosis.md).
 
 ## Availability

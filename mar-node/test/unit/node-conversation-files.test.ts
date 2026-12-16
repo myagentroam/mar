@@ -250,7 +250,7 @@ describe('Node hosted conversation files', () => {
     expect(file?.relativePath).toBe('overlap.txt');
     expect(await readFile(fixture.store.filePath(7, file!), 'utf8')).toBe('abc');
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    expect(await readdir(paths.uploadsDirectory)).toEqual(['overlap.txt']);
+    expect(await readdir(paths.filesDirectory)).toEqual(['overlap.txt']);
   });
 
   it('reopens write admission after a failed permanent deletion and allows a later retry', async () => {
@@ -284,7 +284,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const operations = fixture.service.operations();
-    const { uploadsDirectory } = fixture.store.pathsForConversation(7, conversationId);
+    const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
     const create = async (name: string) => {
       const { upload } = (await operations['conversation.runtime.files.upload.create']!({
         conversationId,
@@ -328,8 +328,8 @@ describe('Node hosted conversation files', () => {
       await expect(
         operations['conversation.runtime.files.upload.complete']!(abandoned)
       ).rejects.toThrow('CONVERSATION_UPLOAD_NOT_FOUND');
-      expect(await readdir(uploadsDirectory)).toEqual(['saved.txt']);
-      expect(await readFile(join(uploadsDirectory, 'saved.txt'), 'utf8')).toBe('ab');
+      expect(await readdir(filesDirectory)).toEqual(['saved.txt']);
+      expect(await readFile(join(filesDirectory, 'saved.txt'), 'utf8')).toBe('ab');
       expect(operations['conversation.runtime.files.upload.status']!(target)).toMatchObject({
         upload: { status: 'COMPLETED' }
       });
@@ -345,7 +345,7 @@ describe('Node hosted conversation files', () => {
       const fixture = await fileFixture();
       const conversationId = await createConversation(fixture);
       const operations = fixture.service.operations();
-      const { uploadsDirectory } = fixture.store.pathsForConversation(7, conversationId);
+      const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
       const gate = Promise.withResolvers<void>();
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
@@ -382,14 +382,14 @@ describe('Node hosted conversation files', () => {
           await vi.waitFor(() =>
             expect(fixture.service.isConversationInUse(conversationId)).toBe(false)
           );
-          expect(await readdir(uploadsDirectory)).toEqual([]);
+          expect(await readdir(filesDirectory)).toEqual([]);
           expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
         } else {
           const receipt = await result;
           expect(receipt).toMatchObject({ upload: { status: 'COMPLETED' } });
           await expect(complete()).resolves.toEqual(receipt);
           expect(fixture.store.listFiles(7, conversationId)).toHaveLength(1);
-          expect(await readFile(join(uploadsDirectory, 'note.txt'), 'utf8')).toBe('ok');
+          expect(await readFile(join(filesDirectory, 'note.txt'), 'utf8')).toBe('ok');
         }
       } finally {
         gate.resolve();
@@ -521,7 +521,7 @@ describe('Node hosted conversation files', () => {
       uploadId,
       __requestUserId: 7
     })) as { upload: { file: { id: string; relativePath: string } } };
-    expect(completed.upload.file).toMatchObject({ relativePath: 'input.txt', source: 'USER' });
+    expect(completed.upload.file).toMatchObject({ relativePath: 'input.txt', category: 'FILE' });
     expect(
       fixture.database.raw
         .prepare('SELECT updated_at,last_activity_at FROM hosted_conversations WHERE id=?')
@@ -541,10 +541,9 @@ describe('Node hosted conversation files', () => {
     expect(fixture.store.listFiles(7, conversationId)).toEqual([
       expect.objectContaining({
         id: completed.upload.file.id,
-        category: 'UPLOAD',
+        category: 'FILE',
         relativePath: 'input.txt',
-        size: 6,
-        source: 'USER'
+        size: 6
       })
     ]);
     await expect(
@@ -574,65 +573,84 @@ describe('Node hosted conversation files', () => {
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
         userPrompt: 'Read the attachment.',
-        prompt: expect.stringContaining('/workspace/inbox/input.txt'),
+        prompt: expect.stringContaining('/workspace/files/input.txt'),
         attachmentIds: [completed.upload.file.id]
       })
     );
   });
 
-  it.each([true, false])('preserves mixed inbox order with image capability=%s', async (images) => {
-    const fixture = await fileFixture();
-    const conversationId = await createConversation(fixture);
-    const operations = fixture.service.operations();
-    const attachmentIds: string[] = [];
-    for (const [name, mimeType] of [
-      ['a.wav', 'audio/wav'],
-      ['x.txt', 'text/plain'],
-      ['i.png', 'image/png'],
-      ['v.mp4', 'video/mp4'],
-      ['b.wav', 'audio/wav']
-    ] as const) {
-      const context = { conversationId, __requestUserId: 7 };
-      const {
-        upload: { uploadId }
-      } = (await operations['conversation.runtime.files.upload.create']!({
-        ...context,
-        clientRequestId: 'upload-' + name,
-        name,
-        mimeType,
-        size: 1
-      })) as { upload: { uploadId: string } };
-      await sendConversationUploadBody(fixture.service, { ...context, uploadId }, Buffer.from('x'));
-      const {
-        upload: { file }
-      } = (await operations['conversation.runtime.files.upload.complete']!({
-        ...context,
-        uploadId
-      })) as { upload: { file: { id: string } } };
-      attachmentIds.push(file.id);
+  it.each([true, false])(
+    'preserves temporary attachment order with image capability=%s',
+    async (images) => {
+      const fixture = await fileFixture();
+      const conversationId = await createConversation(fixture);
+      const operations = fixture.service.operations();
+      const attachmentIds: string[] = [];
+      for (const [name, mimeType] of [
+        ['a.wav', 'audio/wav'],
+        ['x.txt', 'text/plain'],
+        ['i.png', 'image/png'],
+        ['v.mp4', 'video/mp4'],
+        ['b.wav', 'audio/wav']
+      ] as const) {
+        const context = { conversationId, __requestUserId: 7 };
+        const {
+          upload: { uploadId }
+        } = (await operations['conversation.runtime.files.upload.create']!({
+          ...context,
+          purpose: 'MESSAGE_ATTACHMENT',
+          clientRequestId: 'upload-' + name,
+          name,
+          mimeType,
+          size: 1
+        })) as { upload: { uploadId: string } };
+        await sendConversationUploadBody(
+          fixture.service,
+          { ...context, uploadId },
+          Buffer.from('x')
+        );
+        const {
+          upload: { file }
+        } = (await operations['conversation.runtime.files.upload.complete']!({
+          ...context,
+          uploadId
+        })) as { upload: { file: { id: string } } };
+        attachmentIds.push(file.id);
+      }
+      expect(await fixture.store.reconcileFiles(7, conversationId)).toEqual([]);
+      const selected = {
+        ...model,
+        inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO', ...(images ? ['IMAGE'] : [])]
+      };
+      await operations['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'mixed',
+        prompt: 'inspect',
+        attachmentIds,
+        __requestUserId: 7,
+        __marAgentModel: selected,
+        __marAgentModels: [selected]
+      });
+      const run = fixture.runtime.startRun.mock.calls[0]![0];
+      expect(run).not.toHaveProperty('media');
+      expect(run.prompt).toBe(
+        [
+          'inspect\n',
+          'Attachments:',
+          ...['a.wav', 'x.txt', 'i.png', 'v.mp4', 'b.wav'].map(
+            (name, index) => '- /tmp/attachments/' + attachmentIds[index] + '/' + name
+          )
+        ].join('\n')
+      );
+      const tmp = await fixture.store.prepareConversationTemporaryDirectory(7, conversationId);
+      expect(await readFile(join(tmp, 'attachments', attachmentIds[0]!, 'a.wav'), 'utf8')).toBe(
+        'x'
+      );
+      expect(run.images ?? []).toEqual(
+        images ? [{ name: 'i.png', mimeType: 'image/png', dataBase64: 'eA==' }] : []
+      );
     }
-    const selected = {
-      ...model,
-      inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO', ...(images ? ['IMAGE'] : [])]
-    };
-    await operations['conversation.runtime.message']!({
-      conversationId,
-      clientMessageId: 'mixed',
-      prompt: 'inspect',
-      attachmentIds,
-      __requestUserId: 7,
-      __marAgentModel: selected,
-      __marAgentModels: [selected]
-    });
-    const run = fixture.runtime.startRun.mock.calls[0]![0];
-    expect(run).not.toHaveProperty('media');
-    expect(run.prompt).toBe(
-      'inspect\n\nAttachments:\n- /workspace/inbox/a.wav\n- /workspace/inbox/x.txt\n- /workspace/inbox/i.png\n- /workspace/inbox/v.mp4\n- /workspace/inbox/b.wav'
-    );
-    expect(run.images ?? []).toEqual(
-      images ? [{ name: 'i.png', mimeType: 'image/png', dataBase64: 'eA==' }] : []
-    );
-  });
+  );
 
   it('allocates stable suffixes for repeated upload names without overwriting attachments', async () => {
     const fixture = await fileFixture();
@@ -732,7 +750,7 @@ describe('Node hosted conversation files', () => {
     });
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        prompt: expect.stringContaining('/workspace/inbox/image (1).png')
+        prompt: expect.stringContaining('/workspace/files/image (1).png')
       })
     );
   });
@@ -741,7 +759,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const path = join(paths.outputDirectory, 'download.bin');
+    const path = join(paths.filesDirectory, 'download.bin');
     const bytes = Buffer.alloc(640 * 1024);
     for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
     await writeFile(path, bytes);
@@ -814,7 +832,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const target = join(paths.outputDirectory, 'changing.txt');
+    const target = join(paths.filesDirectory, 'changing.txt');
     await writeFile(target, 'old');
     const [projected] = await fixture.store.reconcileFiles(7, conversationId);
     expect(projected).toBeDefined();
@@ -880,7 +898,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const target = join(paths.outputDirectory, 'same-size.txt');
+    const target = join(paths.filesDirectory, 'same-size.txt');
     await writeFile(target, 'before');
     const [projected] = await fixture.store.reconcileFiles(7, conversationId);
     expect(projected).toBeDefined();
@@ -948,11 +966,11 @@ describe('Node hosted conversation files', () => {
       __requestUserId: 7
     });
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'result.txt'), 'output');
+    await writeFile(join(paths.filesDirectory, 'result.txt'), 'output');
     await fixture.store.reconcileFiles(7, conversationId);
     const projected = fixture.store.listFiles(7, conversationId);
-    const upload = projected.find((file) => file.category === 'UPLOAD');
-    const output = projected.find((file) => file.category === 'OUTPUT');
+    const upload = projected.find((file) => file.relativePath === 'delete-me.txt');
+    const output = projected.find((file) => file.relativePath === 'result.txt');
     expect(upload).toBeDefined();
     expect(output).toBeDefined();
 
@@ -986,7 +1004,7 @@ describe('Node hosted conversation files', () => {
       deletedFileId: output!.id,
       files: [upload]
     });
-    await expect(lstat(join(paths.outputDirectory, 'result.txt'))).rejects.toMatchObject({
+    await expect(lstat(join(paths.filesDirectory, 'result.txt'))).rejects.toMatchObject({
       code: 'ENOENT'
     });
 
@@ -1000,7 +1018,7 @@ describe('Node hosted conversation files', () => {
       deletedFileId: upload!.id,
       files: []
     });
-    await expect(lstat(join(paths.uploadsDirectory, 'delete-me.txt'))).rejects.toMatchObject({
+    await expect(lstat(join(paths.filesDirectory, 'delete-me.txt'))).rejects.toMatchObject({
       code: 'ENOENT'
     });
     expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
@@ -1015,7 +1033,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'busy.txt'), 'busy');
+    await writeFile(join(paths.filesDirectory, 'busy.txt'), 'busy');
     const [file] = await fixture.store.reconcileFiles(7, conversationId);
     await fixture.service.operations()['conversation.runtime.message']!({
       conversationId,
@@ -1027,9 +1045,9 @@ describe('Node hosted conversation files', () => {
       __marAgentModels: [model]
     });
 
-    await writeFile(join(paths.outputDirectory, 'busy.txt'), 'late');
+    await writeFile(join(paths.filesDirectory, 'busy.txt'), 'late');
     await utimes(
-      join(paths.outputDirectory, 'busy.txt'),
+      join(paths.filesDirectory, 'busy.txt'),
       new Date(file!.updatedAt + 10_000),
       new Date(file!.updatedAt + 10_000)
     );
@@ -1057,8 +1075,8 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'first.txt'), 'first');
-    await writeFile(join(paths.outputDirectory, 'second.txt'), 'second');
+    await writeFile(join(paths.filesDirectory, 'first.txt'), 'first');
+    await writeFile(join(paths.filesDirectory, 'second.txt'), 'second');
     const files = await fixture.store.reconcileFiles(7, conversationId);
     const first = files.find((file) => file.relativePath === 'first.txt');
     const second = files.find((file) => file.relativePath === 'second.txt');
@@ -1114,7 +1132,7 @@ describe('Node hosted conversation files', () => {
     const input = { ...auth, uploadId: upload.uploadId };
     await sendConversationUploadBody(fixture.service, input, Buffer.from('ok'));
     const path = join(
-      fixture.store.pathsForConversation(7, conversationId).uploadsDirectory,
+      fixture.store.pathsForConversation(7, conversationId).filesDirectory,
       'late.txt'
     );
     await writeFile(path, 'existing');
@@ -1129,7 +1147,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const target = join(paths.outputDirectory, 'draft.txt');
+    const target = join(paths.filesDirectory, 'draft.txt');
     const list = () =>
       fixture.service.operations()['conversation.runtime.files.list']!({
         conversationId,
@@ -1197,14 +1215,14 @@ describe('Node hosted conversation files', () => {
       })
     ).rejects.toThrow('CONVERSATION_QUOTA_EXCEEDED');
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await expect(readFile(join(paths.uploadsDirectory, 'small.bin'), 'utf8')).resolves.toBe('1234');
+    await expect(readFile(join(paths.filesDirectory, 'small.bin'), 'utf8')).resolves.toBe('1234');
   });
 
   it('refuses a cached nested output after its parent is replaced by a directory link', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const nested = join(paths.outputDirectory, 'reports');
+    const nested = join(paths.filesDirectory, 'reports');
     await mkdir(nested);
     const original = join(nested, 'result.txt');
     await writeFile(original, 'inside');
@@ -1235,7 +1253,7 @@ describe('Node hosted conversation files', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     const outside = join(fixture.directory, 'outside.txt');
     await writeFile(outside, 'outside');
-    await symlink(outside, join(paths.uploadsDirectory, 'escape.txt'));
+    await symlink(outside, join(paths.filesDirectory, 'escape.txt'));
 
     await expect(
       fixture.service.operations()['conversation.runtime.files.upload.create']!({
@@ -1256,8 +1274,8 @@ describe('Node hosted conversation files', () => {
 
     const hardlinkSource = join(fixture.directory, 'hardlink-source.txt');
     await writeFile(hardlinkSource, 'shared inode');
-    const projectedPath = join(paths.outputDirectory, 'projected.txt');
-    await rm(join(paths.uploadsDirectory, 'escape.txt'));
+    const projectedPath = join(paths.filesDirectory, 'projected.txt');
+    await rm(join(paths.filesDirectory, 'escape.txt'));
     await writeFile(projectedPath, 'projected');
     const [projected] = await fixture.store.reconcileFiles(7, conversationId);
     await rm(projectedPath);
@@ -1279,7 +1297,7 @@ describe('Node hosted conversation files', () => {
       })
     ).rejects.toThrow('CONVERSATION_FILE_INVALID');
 
-    await link(hardlinkSource, join(paths.outputDirectory, 'hardlink.txt'));
+    await link(hardlinkSource, join(paths.filesDirectory, 'hardlink.txt'));
     await expect(fixture.store.reconcileFiles(7, conversationId)).rejects.toThrow(
       'CONVERSATION_FILE_INVALID'
     );
@@ -1292,7 +1310,7 @@ describe('Node hosted conversation files', () => {
     });
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'too-large.txt'), '12345');
+    await writeFile(join(paths.filesDirectory, 'too-large.txt'), '12345');
 
     await expect(fixture.store.reconcileFiles(7, conversationId)).rejects.toThrow(
       'CONVERSATION_QUOTA_EXCEEDED'
@@ -1314,12 +1332,12 @@ describe('Node hosted conversation files', () => {
       __marAgentModel: model,
       __marAgentModels: [model]
     });
-    await mkdir(join(paths.outputDirectory, 'nested'), { recursive: true });
-    await mkdir(join(paths.outputDirectory, 'tmp'), { recursive: true });
-    await writeFile(join(paths.outputDirectory, 'notes.md'), 'notes');
-    await writeFile(join(paths.outputDirectory, 'nested', 'data.json'), '{}');
-    await writeFile(join(paths.outputDirectory, 'report.txt'), 'report');
-    await writeFile(join(paths.outputDirectory, 'tmp', 'progress.txt'), 'persistent progress');
+    await mkdir(join(paths.filesDirectory, 'nested'), { recursive: true });
+    await mkdir(join(paths.filesDirectory, 'tmp'), { recursive: true });
+    await writeFile(join(paths.filesDirectory, 'notes.md'), 'notes');
+    await writeFile(join(paths.filesDirectory, 'nested', 'data.json'), '{}');
+    await writeFile(join(paths.filesDirectory, 'report.txt'), 'report');
+    await writeFile(join(paths.filesDirectory, 'tmp', 'progress.txt'), 'persistent progress');
     fixture.pending.complete({ status: 'SUCCEEDED', completedAt: 3_000 });
 
     await vi.waitFor(async () => {
@@ -1329,10 +1347,10 @@ describe('Node hosted conversation files', () => {
       })) as { files: Array<{ id: string; category: string; relativePath: string }> };
       expect(projected.files).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ category: 'OUTPUT', relativePath: 'notes.md' }),
-          expect.objectContaining({ category: 'OUTPUT', relativePath: 'nested/data.json' }),
-          expect.objectContaining({ category: 'OUTPUT', relativePath: 'report.txt' }),
-          expect.objectContaining({ category: 'OUTPUT', relativePath: 'tmp/progress.txt' })
+          expect.objectContaining({ category: 'FILE', relativePath: 'notes.md' }),
+          expect.objectContaining({ category: 'FILE', relativePath: 'nested/data.json' }),
+          expect.objectContaining({ category: 'FILE', relativePath: 'report.txt' }),
+          expect.objectContaining({ category: 'FILE', relativePath: 'tmp/progress.txt' })
         ])
       );
     });
@@ -1369,12 +1387,12 @@ describe('Node hosted conversation files', () => {
     await expect(lstat(join(paths.temporaryRootDirectory, 'run-abandoned'))).rejects.toMatchObject({
       code: 'ENOENT'
     });
-    await expect(readFile(join(paths.outputDirectory, 'report.txt'), 'utf8')).resolves.toBe(
+    await expect(readFile(join(paths.filesDirectory, 'report.txt'), 'utf8')).resolves.toBe(
       'report'
     );
-    await expect(
-      readFile(join(paths.outputDirectory, 'tmp', 'progress.txt'), 'utf8')
-    ).resolves.toBe('persistent progress');
+    await expect(readFile(join(paths.filesDirectory, 'tmp', 'progress.txt'), 'utf8')).resolves.toBe(
+      'persistent progress'
+    );
   });
 
   it('waits for terminal file reconciliation before permanently deleting an active conversation', async () => {
@@ -1486,7 +1504,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    await writeFile(join(paths.outputDirectory, 'keep.txt'), 'keep');
+    await writeFile(join(paths.filesDirectory, 'keep.txt'), 'keep');
 
     await fixture.service.operations()['conversation.runtime.message']!({
       conversationId,
@@ -1534,7 +1552,7 @@ describe('Node hosted conversation files', () => {
         __marAgentModels: [model]
       })
     ).toThrow('CONVERSATION_NOT_AUTHORIZED');
-    await expect(readFile(join(paths.outputDirectory, 'keep.txt'), 'utf8')).rejects.toMatchObject({
+    await expect(readFile(join(paths.filesDirectory, 'keep.txt'), 'utf8')).rejects.toMatchObject({
       code: 'ENOENT'
     });
   });
@@ -1595,7 +1613,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const target = join(paths.outputDirectory, 'preview.png');
+    const target = join(paths.filesDirectory, 'preview.png');
     const source = await sharp({
       create: { width: 640, height: 480, channels: 3, background: { r: 195, g: 70, b: 40 } }
     })
@@ -1634,7 +1652,7 @@ describe('Node hosted conversation files', () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
-    const target = join(paths.outputDirectory, 'animation.gif');
+    const target = join(paths.filesDirectory, 'animation.gif');
     const bytes = Buffer.from('GIF89a');
     await writeFile(target, bytes);
     const [projected] = await fixture.store.reconcileFiles(7, conversationId);
@@ -1740,7 +1758,7 @@ async function fileFixture(
   const templateDirectory = store.templateVersionDirectory(storageKey);
   await import('node:fs/promises').then(({ mkdir }) =>
     Promise.all(
-      ['content', 'content/inbox', 'content/output'].map((relativePath) =>
+      ['content', 'content/files', 'content/work'].map((relativePath) =>
         mkdir(join(templateDirectory, relativePath), { recursive: true })
       )
     )

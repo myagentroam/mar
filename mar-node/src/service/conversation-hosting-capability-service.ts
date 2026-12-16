@@ -25,17 +25,17 @@ export async function probeBubblewrap(): Promise<ConversationHostingProbeResult>
   const root = await mkdtemp(join(tmpdir(), 'mar-node-bwrap-probe-')).catch(() => undefined);
   if (root === undefined) return { available: false, reasonCode: 'SANDBOX_UNAVAILABLE' };
   const workspaceDirectory = join(root, 'workspace');
-  const inboxDirectory = join(root, 'inbox');
-  const outputDirectory = join(root, 'output');
+  const filesDirectory = join(root, 'files');
+  const workDirectory = join(root, 'work');
   const temporaryDirectory = join(root, 'tmp');
   try {
     await Promise.all(
-      [workspaceDirectory, inboxDirectory, outputDirectory, temporaryDirectory].map((path) =>
+      [workspaceDirectory, filesDirectory, workDirectory, temporaryDirectory].map((path) =>
         mkdir(path, { mode: 0o700 })
       )
     );
     await Promise.all(
-      ['inbox', 'output'].map((name) =>
+      ['files', 'work'].map((name) =>
         mkdir(join(workspaceDirectory, name), { recursive: true, mode: 0o700 })
       )
     );
@@ -43,8 +43,8 @@ export async function probeBubblewrap(): Promise<ConversationHostingProbeResult>
       profile: conversationSandboxProfile({
         workspaceDirectory,
         sourceWorkspacePath: '/home/mar-sandbox-probe/workspace',
-        inboxDirectory,
-        outputDirectory,
+        filesDirectory,
+        workDirectory,
         temporaryDirectory,
         networkMode: 'NONE'
       }),

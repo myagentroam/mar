@@ -5,6 +5,7 @@ import {
   type ConversationFileProjection,
   type ConversationFileDeleteResult,
   type ConversationFileReadResult,
+  type ConversationUploadPurpose,
   type ConversationUpload
 } from '@myagentroam/protocol';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
@@ -84,7 +85,8 @@ export function createConversationFileService(options: {
     file: File,
     clientRequestId: string,
     onProgress?: (upload: ConversationUpload) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    purpose: ConversationUploadPurpose = 'CONVERSATION_FILE'
   ): Promise<ConversationUpload> {
     const context = options.requireContext();
     const lifetime = uploads;
@@ -100,6 +102,7 @@ export function createConversationFileService(options: {
       await options.request<unknown>(`${conversationBasePath(context)}/uploads/preflight`, {
         method: 'POST',
         body: JSON.stringify({
+          purpose,
           files: [{ name: file.name, size: file.size, mimeType }]
         }),
         ...(signal === undefined ? {} : { signal })
@@ -121,6 +124,7 @@ export function createConversationFileService(options: {
       await options.request<unknown>(`${conversationBasePath(context)}/uploads`, {
         method: 'POST',
         body: JSON.stringify({
+          purpose,
           name: file.name,
           size: file.size,
           mimeType,
@@ -173,7 +177,7 @@ export function createConversationFileService(options: {
           .catch(() => undefined);
       throw error;
     }
-    options.acceptFile(context, upload.file);
+    if (purpose === 'CONVERSATION_FILE') options.acceptFile(context, upload.file);
     onProgress?.(upload);
     return upload;
   }

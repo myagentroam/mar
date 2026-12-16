@@ -18,7 +18,7 @@ describe('Node hosted conversation runtime', () => {
     const fixture = await runtimeFixture();
     const conversation = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversation.id);
-    await writeFile(join(paths.outputDirectory, 'keep-after-rollback.txt'), 'keep');
+    await writeFile(join(paths.filesDirectory, 'keep-after-rollback.txt'), 'keep');
     const [retainedFile] = await fixture.store.reconcileFiles(7, conversation.id);
     const original = fixture.store.requireConversation(7, conversation.id);
     const target = conversationTurn('turn-2', 'Rollback this message.', 'turn-1');
@@ -60,7 +60,7 @@ describe('Node hosted conversation runtime', () => {
       })
     ]);
     await expect(
-      readFile(join(paths.outputDirectory, 'keep-after-rollback.txt'), 'utf8')
+      readFile(join(paths.filesDirectory, 'keep-after-rollback.txt'), 'utf8')
     ).resolves.toBe('keep');
     expect(snapshot.conversation).toMatchObject({
       id: original.id,

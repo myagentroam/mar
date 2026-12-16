@@ -83,7 +83,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       await started;
       const steer = {
         prompt: 'next',
-        modelText: 'next /workspace/inbox/clip.mp4',
+        modelText: 'next /workspace/files/clip.mp4',
         clientMessageId: 'next'
       };
       await expect(
@@ -1126,7 +1126,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       sessionId: 'session-1',
       clientMessageId: 'message-stream',
       userPrompt: 'Stream.',
-      prompt: 'Stream.\n\nAttachments:\n- /workspace/inbox/input.txt',
+      prompt: 'Stream.\n\nAttachments:\n- /workspace/files/input.txt',
       attachmentIds: [],
       access: 'full-access',
       modelId: 'model-1',
