@@ -1993,10 +1993,20 @@ describe('Node Workbench Manifest and command control', () => {
       }
     });
     const internals = connector as unknown as {
-      marAgentClient: { clearNative(session: NodeAgentSession): Promise<number> };
+      marAgentClient: {
+        clearNative(session: NodeAgentSession): Promise<number>;
+        pruneNativeHistory(session: NodeAgentSession): Promise<{
+          pruned: boolean;
+          previousBytes: number;
+          retainedBytes: number;
+          removedResourceCount: number;
+          reason?: 'below_threshold' | 'no_eligible_boundary';
+        }>;
+      };
       nativeSessionWatchService: { invalidate(sessionId: string): void };
       workspaceSessionService: { invalidateCache(workspaceId: string): void };
       runtime: {
+        invalidateSessionTurns(sessionId: string): void;
         createAgentSession(input: Record<string, unknown>): NodeAgentSession;
         createMessageRun(input: Record<string, unknown>): { readonly run: { readonly id: string } };
         createQueueItem(input: Record<string, unknown>): unknown;
@@ -2013,6 +2023,8 @@ describe('Node Workbench Manifest and command control', () => {
         nativeControl: 'MAR_MANAGED'
       });
     const source = createSession();
+    const pruneSession = createSession();
+    const pruneNoopSession = createSession();
     const active = createSession();
     const queued = createSession();
     const terminalRun = internals.runtime.createMessageRun({
@@ -2038,6 +2050,15 @@ describe('Node Workbench Manifest and command control', () => {
           completeClear = resolve;
         })
     );
+    const dropTurns = vi.spyOn(internals.runtime, 'invalidateSessionTurns');
+    const pruneNativeHistory = vi
+      .spyOn(internals.marAgentClient, 'pruneNativeHistory')
+      .mockResolvedValue({
+        pruned: true,
+        previousBytes: 21 * 1024 * 1024,
+        retainedBytes: 10 * 1024 * 1024,
+        removedResourceCount: 2
+      });
     const invalidateHistory = vi.spyOn(internals.nativeSessionWatchService, 'invalidate');
     const invalidateWorkspace = vi.spyOn(internals.workspaceSessionService, 'invalidateCache');
 
@@ -2063,6 +2084,46 @@ describe('Node Workbench Manifest and command control', () => {
           input: '/clear'
         })
       ).rejects.toThrow('SESSION_QUEUE_NOT_EMPTY');
+
+      await expect(
+        operation(connector, 'session.command.execute', {
+          sessionId: pruneSession.id,
+          commandId: 'prune',
+          input: '/prune'
+        })
+      ).resolves.toMatchObject({
+        prune: {
+          pruned: true,
+          previousBytes: 21 * 1024 * 1024,
+          retainedBytes: 10 * 1024 * 1024,
+          removedResourceCount: 2
+        },
+        session: { id: pruneSession.id }
+      });
+      expect(pruneNativeHistory).toHaveBeenCalledOnce();
+      expect(dropTurns).toHaveBeenCalledExactlyOnceWith(pruneSession.id);
+      expect(clearNative).not.toHaveBeenCalled();
+      const invalidationsAfterPrune = {
+        history: invalidateHistory.mock.calls.length,
+        workspace: invalidateWorkspace.mock.calls.length
+      };
+      pruneNativeHistory.mockResolvedValueOnce({
+        pruned: false,
+        previousBytes: 100,
+        retainedBytes: 100,
+        removedResourceCount: 0,
+        reason: 'below_threshold'
+      });
+      await expect(
+        operation(connector, 'session.command.execute', {
+          sessionId: pruneNoopSession.id,
+          commandId: 'prune',
+          input: '/prune'
+        })
+      ).resolves.toMatchObject({ prune: { pruned: false, reason: 'below_threshold' } });
+      expect(invalidateHistory).not.toHaveBeenCalledWith(pruneNoopSession.id);
+      expect(invalidateHistory).toHaveBeenCalledTimes(invalidationsAfterPrune.history);
+      expect(invalidateWorkspace).toHaveBeenCalledTimes(invalidationsAfterPrune.workspace);
 
       const pending = operation(connector, 'session.command.execute', {
         sessionId: source.id,

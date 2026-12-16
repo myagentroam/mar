@@ -239,6 +239,7 @@ export interface ConversationSegmentPage {
   readonly readAt?: number;
   readonly latestVisibleAt?: number;
   readonly deferredOlderHistory?: boolean;
+  readonly pruned?: true;
 }
 
 export interface ConversationTurnPage {
@@ -249,6 +250,7 @@ export interface ConversationTurnPage {
   readonly readAt?: number;
   readonly latestVisibleAt?: number;
   readonly deferredOlderHistory?: boolean;
+  readonly pruned?: true;
 }
 
 export interface Approval {

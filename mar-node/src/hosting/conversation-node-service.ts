@@ -204,6 +204,7 @@ export class ConversationNodeService {
       }
     });
     this.runs = new ConversationRuns({
+      onHistoryPruned: (id) => this.advanceHistoryVersion(id),
       store: options.store,
       memoryRecall: options.memoryRecall,
       conversationWatch: this.conversationWatch,
@@ -486,6 +487,10 @@ export class ConversationNodeService {
     return conversationHistoryPageSchema.parse(page);
   }
 
+  private advanceHistoryVersion(id: string): void {
+    this.historyVersions.set(id, (this.historyVersions.get(id) ?? 0) + 1);
+  }
+
   private async snapshot(
     userId: number,
     conversationId: string,
@@ -580,6 +585,7 @@ export class ConversationNodeService {
       template: templateSummary(current, version.draft),
       run: this.runs.current(current.id)?.run ?? null,
       turns: history.turns,
+      ...('pruned' in history && history.pruned ? { pruned: true as const } : {}),
       historyNextCursor: history.nextCursor,
       historyVersion: `${this.historyEpoch}:${this.historyVersions.get(conversationId) ?? 0}`,
       files: ownerProbe ? [] : await this.options.store.filesForRead(userId, conversation.id),
@@ -911,7 +917,7 @@ export class ConversationNodeService {
         throw new Error('CONVERSATION_ROLLBACK_TARGET_INVALID', { cause: error });
       throw error;
     }
-    this.historyVersions.set(conversation.id, (this.historyVersions.get(conversation.id) ?? 0) + 1);
+    this.advanceHistoryVersion(conversation.id);
     await this.options.store.advanceLastActivity(
       conversation.id,
       Math.max(this.now(), rolledBack.lastActivityAt)
@@ -1337,6 +1343,7 @@ interface SnapshotContext {
 }
 
 interface ConversationRequestPayload extends SnapshotContext {
+  readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly processResources?: HostedProcessResources;
   readonly personalInstructions?: string;
@@ -1368,6 +1375,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentConnectors,
     __searchBackendAvailable,
     __memory,
+    __consumedMemoryVersion,
     __hostedProcess,
     __intelligentUi,
     personalInstructions,
@@ -1405,6 +1413,9 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     data,
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
     ...(__hostedProcess ? { processResources: __hostedProcess as HostedProcessResources } : {}),
+    ...(typeof __consumedMemoryVersion === 'number'
+      ? { consumedMemoryVersion: __consumedMemoryVersion }
+      : {}),
     ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),

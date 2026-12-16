@@ -51,6 +51,8 @@ export type {
   SessionResource,
   SessionStore,
   SessionStoreCompactInput,
+  SessionHistoryPruneOptions,
+  SessionHistoryPruneResult,
   SessionStoreMaintenance,
   SessionStoreSession,
   TodoItem,

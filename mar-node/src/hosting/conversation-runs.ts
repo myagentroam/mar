@@ -84,7 +84,20 @@ export type HostedProcessResources = Pick<
   'environment' | 'gitConfiguration'
 >;
 
+interface HostedRunAdmission {
+  readonly consumedMemoryVersion?: number;
+  readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+
+  readonly userId: number;
+  readonly conversation: ConversationManifest;
+  readonly clientMessageId: string;
+  readonly handle: ConversationRuntimeHandle;
+  readonly settlementResult: ConversationRuntimeHandle['completion'];
+  readonly events: HostedRunEvents;
+}
+
 interface ConversationRunsOptions {
+  readonly onHistoryPruned: (conversationId: string) => void;
   readonly recentRuns?: Pick<
     import('../service/recent-run-projection-service.js').RecentRunProjectionService,
     'projectConversation'
@@ -138,16 +151,7 @@ export class ConversationRuns {
     return new HostedRunEvents(conversationId, this.options.conversationWatch);
   }
 
-  adopt(input: {
-    readonly memory?: import('@myagentroam/protocol').PreparedMemory;
-
-    readonly userId: number;
-    readonly conversation: ConversationManifest;
-    readonly clientMessageId: string;
-    readonly handle: ConversationRuntimeHandle;
-    readonly settlementResult: ConversationRuntimeHandle['completion'];
-    readonly events: HostedRunEvents;
-  }): void {
+  adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
     this.accept(conversation.id, handle);
     this.options.conversationWatch.publishEvent(conversation.id, {
@@ -172,7 +176,7 @@ export class ConversationRuns {
       try {
         const completion = await input.settlementResult;
         await this.waitForNativeAdmission(handle);
-        await this.finishRun(userId, conversation.id, handle.run, completion, unprojectedTitle, [
+        const memory = [
           ...(input.memory
             ? [
                 {
@@ -183,7 +187,16 @@ export class ConversationRuns {
               ]
             : []),
           ...(this.steeredMemory.get(handle) ?? [])
-        ]);
+        ];
+        await this.finishRun(
+          userId,
+          conversation.id,
+          handle.run,
+          completion,
+          unprojectedTitle,
+          memory
+        );
+        await this.pruneSessionHistory(input, memory.length);
       } catch {
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
@@ -199,6 +212,7 @@ export class ConversationRuns {
 
   async startMessage(
     payload: {
+      readonly consumedMemoryVersion?: number;
       readonly userId: number;
       readonly models?: unknown;
       readonly compact?: unknown;
@@ -507,6 +521,9 @@ export class ConversationRuns {
       });
     this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
     this.adopt({
+      ...(payload.consumedMemoryVersion !== undefined
+        ? { consumedMemoryVersion: payload.consumedMemoryVersion }
+        : {}),
       ...(payload.memory ? { memory: payload.memory } : {}),
       userId: payload.userId,
       conversation,
@@ -969,6 +986,41 @@ export class ConversationRuns {
           userStop
         });
       }
+    }
+  }
+
+  private async pruneSessionHistory(
+    input: HostedRunAdmission,
+    reportedInputs: number
+  ): Promise<void> {
+    const { conversation, userId, consumedMemoryVersion } = input;
+    try {
+      // One local revision per input. Wait for the previous batch (including outbox
+      // changes), and keep this batch available to the asynchronous consumer.
+      const version = this.options.store.memoryVersion(conversation.id);
+      if (reportedInputs) {
+        if (
+          !input.memory ||
+          consumedMemoryVersion === undefined ||
+          version !== consumedMemoryVersion + reportedInputs
+        )
+          return;
+      } else if (version !== 0) {
+        // Preparation can fail independently of an earlier outstanding batch.
+        return;
+      }
+      const paths = this.options.store.pathsForConversation(userId, conversation.id);
+      const result = await this.options.runtime.pruneSessionHistory({
+        ...(reportedInputs ? { requiredClientMessageId: input.clientMessageId } : {}),
+        homeDirectory: paths.homeDirectory,
+        sessionId: conversation.sessionId
+      });
+      if (result.pruned) this.options.onHistoryPruned(conversation.id);
+    } catch (error) {
+      console.warn(
+        'HOSTED_CONVERSATION_HISTORY_PRUNE_FAILED',
+        safeErrorCode(error, 'HOSTED_CONVERSATION_HISTORY_PRUNE_FAILED')
+      );
     }
   }
 

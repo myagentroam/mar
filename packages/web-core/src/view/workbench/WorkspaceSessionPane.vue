@@ -216,6 +216,7 @@ onBeforeUnmount(() => {
       </ConversationHeader>
       <ConversationScroll
         :context-key="sessionContextKey"
+        :history-pruned="state.conversation.historyPruned.value"
         :has-older="
           readingHistory
             ? anchoredHistory.hasOlder.value

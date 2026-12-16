@@ -770,6 +770,7 @@ export function createWorkspaceSessionPaneState(options: {
         | 'loadingOlder'
         | 'capturePrependAnchor'
         | 'projection'
+        | 'onPrunedHistory'
       >
     ) =>
       createWorkbenchConversationComposition({
@@ -780,7 +781,10 @@ export function createWorkspaceSessionPaneState(options: {
         nextCursor: conversation.nextCursor,
         loadingOlder: conversation.loadingOlder,
         capturePrependAnchor: scroll.capturePrependAnchor,
-        projection: conversation.projection
+        projection: conversation.projection,
+        onPrunedHistory: (pruned) => {
+          conversation.historyPruned.value = pruned;
+        }
       }),
     draggingAttachments: ref(false),
     captureDetail,

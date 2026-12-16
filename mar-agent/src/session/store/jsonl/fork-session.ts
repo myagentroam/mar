@@ -7,7 +7,12 @@ import {
   writeToolResultResourceIndex,
   type ToolResourceLocator
 } from '../../tool-result-resources.js';
-import { isCompactCheckpoint, needsLegacyStateRecovery } from '../execution-state.js';
+import {
+  isCompactCheckpoint,
+  needsLegacyStateRecovery,
+  executionModelFromRecord,
+  prunedUserTurns
+} from '../execution-state.js';
 import type { SessionMeta, SessionRecord } from '../types.js';
 import { emptyStateLocators, type StateRecordPosition } from '../state-baseline.js';
 import { syncJsonlDirectory } from './fs-durability.js';
@@ -55,6 +60,10 @@ export async function forkSessionOperation(
     },
     segments: []
   };
+  const original = prefix[0]?.payload as { firstRetainedSequence?: number };
+  const pruned = original?.firstRetainedSequence !== undefined;
+  const retired = prunedUserTurns(prefix[0]);
+  if (pruned) target.resume!.userTurns = retired;
   const publication = await owner.begin(target);
   const targetDirectory = join(publication.directory, 'v2', generation);
   let discard = false;
@@ -75,7 +84,14 @@ export async function forkSessionOperation(
           title: target.title,
           workspace: target.workspace,
           automaticTitle: false,
-          source: target.source
+          source: target.source,
+          ...(pruned
+            ? {
+                firstRetainedSequence: 2,
+                prunedUserTurns: retired,
+                ...executionModelFromRecord(prefix[0]!)
+              }
+            : {})
         }
       }
     ];
@@ -97,6 +113,21 @@ export async function forkSessionOperation(
         (record) => record.type === 'resource.window' || record.type === 'compact.completed'
       );
     const forkIdentities = new Map<string, { recordId: string; sequence: number }>();
+    // Only the first retained checkpoint can own receipts whose original journal rows
+    // were removed. Remap those private identities without inventing visible user turns.
+    if (pruned && isCompactCheckpoint(retained[0])) {
+      const baseline = retained[0]!.payload as {
+        pendingInputs?: SessionRecord[];
+        retainedModelContext?: { inputRef?: string; metadata?: { recordId?: string } }[];
+      };
+      for (const input of baseline.pendingInputs ?? [])
+        forkIdentities.set(input.recordId, { recordId: randomUUID(), sequence: 1 });
+      for (const item of baseline.retainedModelContext ?? []) {
+        const ref = item.inputRef ?? item.metadata?.recordId;
+        if (ref && !forkIdentities.has(ref))
+          forkIdentities.set(ref, { recordId: randomUUID(), sequence: 1 });
+      }
+    }
     for (const record of retained) {
       if (
         record.type === 'context.gc.completed' ||

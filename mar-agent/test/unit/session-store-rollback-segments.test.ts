@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import type { SessionRecordInput } from '../../src/session/store/types.js';
 import { segmentedSession } from '../support/segmented-session.js';
-import { stageRollbackSegments } from '../../src/session/store/jsonl/history.js';
+import { stageRetainedSegments } from '../../src/session/store/jsonl/history.js';
 import { beginSessionStorageTransaction } from '../../src/session/store/jsonl/transaction-recovery.js';
 
 const io = vi.hoisted(() => ({
@@ -326,7 +326,7 @@ it.each([false, true])(
     const before = await stat(path(directory, 1));
     const id = randomUUID();
     const retained = records.slice(0, 4);
-    const staged = await stageRollbackSegments(directory, retained, segments, () => {});
+    const staged = await stageRetainedSegments(directory, retained, segments, () => {});
     await beginSessionStorageTransaction(directory, {
       version: 1,
       id,

@@ -765,6 +765,21 @@ it('uses persisted history for a starting Run before any local Turn exists', asy
   expect(page.turns).toEqual([old]);
 });
 
+it('carries the pruned head through managed history and only the oldest browser segment', async () => {
+  const native = [turn('keep', 10), turn('latest', 20)];
+  const { service, readOfficial } = fixture([turn('gone', 1)], native);
+  readOfficial.mockResolvedValue({ turns: native, nextCursor: null, pruned: true });
+  const segments = new ConversationSegmentService((value, input) => service.read(value, input));
+  const page = await service.read(session, {});
+  expect(page.turns.map((t) => t.id)).toEqual(['keep', 'latest']);
+  expect(segments.projectInitial(session, page, 1)).not.toHaveProperty('pruned');
+  expect(segments.projectInitial(session, page, 2)).toMatchObject({ pruned: true });
+  const recent = await segments.read(session, { limit: 1 });
+  expect(recent).not.toHaveProperty('pruned');
+  const older = await segments.read(session, { limit: 1, cursor: recent.nextCursor! });
+  expect(older).toMatchObject({ pruned: true, nextCursor: null, segments: [{ turnId: 'keep' }] });
+});
+
 it('paginates local-only failures and remote continuations without losing or repeating Turns', async () => {
   const official = [turn('old', 1), turn('remote-middle', 20), turn('remote-latest', 30)];
   const failure = failedTurn('local-only-failure', 10);

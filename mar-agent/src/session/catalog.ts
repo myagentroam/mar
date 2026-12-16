@@ -1,7 +1,11 @@
 import { AgentError } from '../error.js';
 import type { AgentEvent } from '../runtime/events.js';
 import { publicHostedToolEvents } from '../runtime/event-projection.js';
-import type { SessionStore } from './store/contracts.js';
+import type {
+  SessionStore,
+  SessionHistoryPruneOptions,
+  SessionHistoryPruneResult
+} from './store/contracts.js';
 import type { SessionListInput } from './types.js';
 import type { AgentSessionRollbackInput } from './rollback.js';
 import { appliedInputRecord } from './deferred-input.js';
@@ -32,6 +36,8 @@ export type AgentSessionHistoryEntry = (
 ) & { readonly historyRecordId?: string };
 
 export interface AgentSessionHistoryPage {
+  /** Only the page reaching the durable, shortened head carries this flag. */
+  readonly pruned?: true;
   entries: AgentSessionHistoryEntry[];
   nextCursor?: string;
 }
@@ -108,6 +114,11 @@ export interface AgentSessionCatalog {
     input: Parameters<SessionStore['forkSession']>[1]
   ): Promise<AgentSessionSummary>;
   rollback(sessionId: string, input: AgentSessionRollbackInput): Promise<AgentSessionSummary>;
+  /** Permanently remove old history up to an installed Compact checkpoint. */
+  pruneSessionHistory(
+    sessionId: string,
+    options: SessionHistoryPruneOptions
+  ): Promise<SessionHistoryPruneResult>;
   clear(sessionId: string): Promise<AgentSessionSummary>;
   delete(sessionId: string): Promise<AgentSessionDeleteResult>;
   /** Delete exactly these members after their owners have released their resources. */
@@ -134,6 +145,7 @@ export function createSessionCatalog(
     | 'readToolResultResource'
     | 'forkSession'
     | 'rollbackSession'
+    | 'pruneSessionHistory'
     | 'clearSession'
     | 'delete'
     | 'acquireSessionMaintenance'
@@ -327,6 +339,11 @@ export function createSessionCatalog(
       });
       return {
         entries,
+        ...(page.records[0]?.type === 'session.created' &&
+        isRecord(page.records[0].payload) &&
+        page.records[0].payload.prunedUserTurns !== undefined
+          ? { pruned: true as const }
+          : {}),
         ...(page.previousBeforeSequence === undefined
           ? {}
           : { nextCursor: String(page.previousBeforeSequence) })
@@ -371,6 +388,15 @@ export function createSessionCatalog(
     rollback: async (sessionId, options) => {
       assertOpen();
       return store.rollbackSession(sessionId, options);
+    },
+    pruneSessionHistory: async (sessionId, options) => {
+      assertOpen();
+      if (!store.pruneSessionHistory)
+        throw new AgentError(
+          'MAR_AGENT_SESSION_PRUNE_UNAVAILABLE',
+          'Session storage does not support pruning.'
+        );
+      return store.pruneSessionHistory(sessionId, options);
     },
     clear: async (sessionId) => {
       assertOpen();

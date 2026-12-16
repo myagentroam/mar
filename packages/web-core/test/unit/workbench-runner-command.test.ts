@@ -11,6 +11,74 @@ import { createRunService } from '../../src/service/run-service.js';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 
 describe('Workbench runner command', () => {
+  it.each([true, false])(
+    'refreshes history after prune only when history changed (%s)',
+    async (pruned) => {
+      const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
+      const selectedSessionId = ref<string | undefined>('session-1');
+      const cache = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
+      const session: Session = {
+        id: 'session-1',
+        workspaceId: 'workspace-1',
+        runner: 'codex',
+        externalSessionId: 'native'
+      };
+      const readingHistory: ConversationHistoryReadingSnapshot = {
+        window: { turns: [], beforeCursor: 'older', afterCursor: 'newer' },
+        anchor: { segmentId: 'segment-1', itemId: 'item-1' },
+        position: { scrollTop: 100 }
+      };
+      cache.activate('node-1', session.workspaceId);
+      cache.captureActive(
+        {
+          sessions: [session],
+          selectedSessionId: session.id,
+          detail: {
+            sessionId: session.id,
+            runs: [],
+            turns: [],
+            nextCursor: 'live-tail',
+            contextUsage: null,
+            lastAccessedAt: 1,
+            readingHistory
+          }
+        },
+        5
+      );
+      const resetHistory = vi.fn();
+      const service = createWorkbenchRunnerCommandService({
+        workspaceTarget,
+        selectedSessionId,
+        currentSelectionRevision: () => 1,
+        acceptRun: (run) => run,
+        captureCacheTarget: cache.captureCommandTarget,
+        request: (async () => ({
+          session,
+          prune: {
+            pruned,
+            previousBytes: 100,
+            retainedBytes: pruned ? 50 : 100,
+            removedResourceCount: pruned ? 1 : 0,
+            ...(pruned ? {} : { reason: 'below_threshold' as const })
+          }
+        })) as never,
+        sessionPathId: (id) => id,
+        acceptSession: vi.fn(),
+        configure: vi.fn(),
+        resetHistory,
+        openRun: vi.fn(),
+        notifyGoalAlreadyActive: vi.fn()
+      });
+
+      await service.execute(session, 'prune', '/prune', true);
+
+      expect(resetHistory).toHaveBeenCalledTimes(pruned ? 1 : 0);
+      expect(cache.detail('node-1', session.workspaceId, session.id)?.readingHistory).toBe(
+        readingHistory
+      );
+    }
+  );
+
   it.each(['retained', 'reopened'] as const)(
     'invalidates only the original reading snapshot after a late destructive reply (%s)',
     async (state) => {

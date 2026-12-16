@@ -87,11 +87,12 @@ export async function stageSessionSegments(
 }
 
 /** Reuse intact files in ordered v2 histories; journal only replacements and removals. */
-export async function stageRollbackSegments(
+export async function stageRetainedSegments(
   directory: string,
   prefix: readonly SessionRecord[],
   originals: NonNullable<SessionMeta['segments']>,
-  onRewrittenPosition: RecordPositionObserver
+  onRewrittenPosition: RecordPositionObserver,
+  kind: 'rollback' | 'prune' = 'rollback'
 ): Promise<StagedSessionSegments & { readonly reused: ReadonlySet<string> }> {
   const files: Array<{ path: string; temporaryPath: string }> = [];
   const segments: NonNullable<SessionMeta['segments']> = [];
@@ -103,9 +104,21 @@ export async function stageRollbackSegments(
       const start = offset;
       while (offset < prefix.length && prefix[offset]!.sequence <= original.lastSequence) offset++;
       const source = prefix.slice(start, offset);
-      if (source.length === 0) break;
-      const retained = source.filter((record) => record.type !== 'responses.continuation');
-      if (retained.length === source.length && source.at(-1)!.sequence === original.lastSequence) {
+      if (!source.length) {
+        if (offset === prefix.length) break;
+        continue;
+      }
+      // Prune changes the creation payload and one cut segment, never the continuation.
+      const retained =
+        kind === 'prune'
+          ? source
+          : source.filter((record) => record.type !== 'responses.continuation');
+      if (
+        (kind !== 'prune' || start !== 0) &&
+        source[0]!.sequence === original.firstSequence &&
+        retained.length === source.length &&
+        source.at(-1)!.sequence === original.lastSequence
+      ) {
         reused.add(`events-${String(original.number).padStart(6, '0')}.jsonl`);
         segments.push({ ...original });
       } else if (retained.length > 0) {
@@ -133,6 +146,11 @@ export async function stageRollbackSegments(
         segments.push(staged.segment);
       }
     }
+    if (offset !== prefix.length)
+      throw new AgentError(
+        'MAR_AGENT_SESSION_CORRUPT',
+        'Session tail is outside the indexed segments.'
+      );
     return { files, segments, reused };
   } catch (error) {
     await forEachTransactionFile(files, (file) =>

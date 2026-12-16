@@ -26,6 +26,7 @@ export const preparedExecutionSchema = z.object({
     .object({
       searchBackendAvailable: z.boolean().optional(),
       browserUseEnabled: z.boolean().optional(),
+      consumedMemoryVersion: z.number().int().nonnegative().optional(),
       conversationOwnerProbe: z.boolean().optional(),
       intelligentUi: z.boolean().optional()
     })

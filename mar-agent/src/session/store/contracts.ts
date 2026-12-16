@@ -294,6 +294,11 @@ export interface SessionStore {
       readonly title: string;
     }
   ): Promise<SessionStoreSession>;
+  /** Optional for stores without byte-addressable history. Never falls back to clear. */
+  pruneSessionHistory?(
+    sessionId: string,
+    options: SessionHistoryPruneOptions
+  ): Promise<SessionHistoryPruneResult>;
   rollbackSession(
     sessionId: string,
     input: AgentSessionRollbackInput
@@ -308,4 +313,19 @@ export interface SessionStore {
   ): Promise<{ readonly deleted: boolean }>;
   /** Stop using the handle and release its leases before closing it. Never preempts other owners. */
   close(): Promise<void>;
+}
+
+/** Journal bytes only; independently stored resources follow their surviving references. */
+export interface SessionHistoryPruneOptions {
+  readonly maxBytes: number;
+  readonly retainBytes: number;
+  /** Host-owned consumer still requires this input and every later record. */
+  readonly requiredClientMessageId?: string;
+}
+export interface SessionHistoryPruneResult {
+  readonly pruned: boolean;
+  readonly previousBytes: number;
+  readonly retainedBytes: number;
+  readonly removedResourceCount: number;
+  readonly reason?: 'below_threshold' | 'no_eligible_boundary';
 }

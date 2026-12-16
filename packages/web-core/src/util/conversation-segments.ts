@@ -93,7 +93,8 @@ export function parseConversationSegmentPage(
       : {}),
     ...(typeof page.readAt === 'number' ? { readAt: page.readAt } : {}),
     ...(typeof page.latestVisibleAt === 'number' ? { latestVisibleAt: page.latestVisibleAt } : {}),
-    ...(page.deferredOlderHistory === true ? { deferredOlderHistory: true } : {})
+    ...(page.deferredOlderHistory === true ? { deferredOlderHistory: true } : {}),
+    ...(page.pruned === true ? { pruned: true } : {})
   });
 }
 

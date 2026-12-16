@@ -13,7 +13,7 @@ import type { RecordPositionObserver, StateRecordPosition } from '../state-basel
 import {
   renameIfExists,
   retainedSessionTitle,
-  stageRollbackSegments,
+  stageRetainedSegments,
   stageSessionSegments,
   stageUnreferencedImages
 } from './history.js';
@@ -45,7 +45,7 @@ interface HistoryIndexBase {
 type HistoryIndexChange = HistoryIndexBase &
   (
     | {
-        readonly kind: 'rollback';
+        readonly kind: 'rollback' | 'prune';
         readonly title?: string;
         readonly state: ReturnType<typeof deriveExecutionState>;
       }
@@ -60,12 +60,13 @@ export type HistoryIndexOutcome =
   | {
       readonly status: 'committed';
       readonly meta: SessionMeta;
+      readonly removedResourceCount?: number;
       readonly error?: unknown;
       readonly recoveryRequired?: true;
     }
   | { readonly status: 'not-committed' | 'unknown'; readonly error: unknown };
 
-/** Execute one rollback/clear transaction while its caller holds maintenance. */
+/** Execute one journal replacement transaction while its caller holds maintenance. */
 export async function replaceSessionHistory(
   meta: SessionMeta,
   prefix: readonly SessionRecord[],
@@ -76,9 +77,10 @@ export async function replaceSessionHistory(
         originalSegments: SessionMeta['segments'];
         originalPositions: ReadonlyMap<number, StateRecordPosition>;
       }
+    | { kind: 'prune'; originalPaths: readonly string[] }
     | { kind: 'clear'; clearedAt: string },
   context: HistoryReplacementContext
-) {
+): Promise<HistoryIndexOutcome> {
   const retained =
     operation.kind === 'rollback'
       ? prefix.filter((record) => record.type !== 'responses.continuation')
@@ -90,13 +92,13 @@ export async function replaceSessionHistory(
   // Rollback has already listed the active generation under its writer lease. Complete the
   // remaining discovery before creating staged files: a listing failure has no journal to recover.
   const originalPaths =
-    operation.kind === 'rollback' ? operation.originalPaths : await context.segmentPaths();
+    operation.kind !== 'clear' ? operation.originalPaths : await context.segmentPaths();
   const retiredPaths = await retiredSessionPaths(
     context.sessionDirectory,
     context.directory,
     targetDirectory
   );
-  const state = operation.kind === 'rollback' ? deriveExecutionState(retained) : undefined;
+  const state = operation.kind !== 'clear' ? deriveExecutionState(retained) : undefined;
   const locators = state?.resume.state;
   const wantedPositions = new Set([
     state?.resume.compactSequence,
@@ -106,22 +108,32 @@ export async function replaceSessionHistory(
   ]);
   // Retained files keep their original byte positions. Rewritten files publish the newly
   // serialized positions so reads after rollback never have to re-scan a retained segment.
-  if (operation.kind === 'rollback' && operation.originalSegments && locators)
+  const originals =
+    operation.kind === 'prune'
+      ? meta.segments
+      : operation.kind === 'rollback'
+        ? operation.originalSegments
+        : undefined;
+  if (originals && locators)
     for (const sequence of wantedPositions) {
       if (sequence === undefined) continue;
-      const position = operation.originalPositions.get(sequence);
+      const position =
+        operation.kind === 'rollback'
+          ? operation.originalPositions.get(sequence)
+          : meta.resume?.state?.positions[sequence];
       if (position) locators.positions[sequence] = position;
     }
   const indexPosition: RecordPositionObserver = ({ sequence }, position) => {
     if (locators && wantedPositions.has(sequence)) locators.positions[sequence] = position;
   };
   const staged =
-    operation.kind === 'rollback' && operation.originalSegments
-      ? await stageRollbackSegments(
+    originals && operation.kind !== 'clear'
+      ? await stageRetainedSegments(
           targetDirectory,
           prefix,
-          operation.originalSegments,
-          indexPosition
+          originals,
+          indexPosition,
+          operation.kind
         )
       : await stageSessionSegments(
           targetDirectory,
@@ -131,19 +143,21 @@ export async function replaceSessionHistory(
         );
   const transactionId = randomUUID();
   const targetNextSequence = operation.kind === 'clear' ? 2 : (retained.at(-1)?.sequence ?? 0) + 1;
+  const journalKind = operation.kind === 'prune' ? 'rollback' : operation.kind;
   const contextualWorldStatePath = join(context.directory, CONTEXTUAL_WORLD_STATE_FILE);
-  const contextualWorldStateBackup = `${contextualWorldStatePath}.${targetNextSequence}.${transactionId}.${operation.kind}-backup`;
+  const contextualWorldStateBackup = `${contextualWorldStatePath}.${targetNextSequence}.${transactionId}.${journalKind}-backup`;
   const originalTransactionId = meta.storageTransactionId;
   const backups = originalPaths
     .filter((path) => !staged.reused?.has(basename(path)))
     .map((path) => ({
       path,
-      backup: `${path}.${transactionId}.${operation.kind}-backup`
+      backup: `${path}.${transactionId}.${journalKind}-backup`
     }));
   const transaction: SessionStorageTransaction = {
     version: 1,
     id: transactionId,
-    kind: operation.kind,
+    // Prune uses the same file swaps as rollback, but does not retire the active world sidecar.
+    kind: journalKind,
     originalSegments: backups.map((item) => basename(item.path)),
     stagedSegments: staged.files.map((item) => ({
       path: basename(item.path),
@@ -166,23 +180,24 @@ export async function replaceSessionHistory(
   try {
     await beginSessionStorageTransaction(context.directory, transaction);
     await syncJsonlDirectory(context.directory);
-    await renameIfExists(contextualWorldStatePath, contextualWorldStateBackup);
-    await stageUnreferencedImages(
+    if (operation.kind !== 'prune')
+      await renameIfExists(contextualWorldStatePath, contextualWorldStateBackup);
+    const generated = await stageUnreferencedImages(
       context.sessionDirectory,
       'generated_images',
-      operation.kind === 'rollback' ? new Set(generatedImageFileNames(retained)) : new Set(),
+      operation.kind !== 'clear' ? new Set(generatedImageFileNames(retained)) : new Set(),
       transactionId
     );
-    await stageUnreferencedImages(
+    const resources = await stageUnreferencedImages(
       context.directory,
       'resources',
-      operation.kind === 'rollback' ? resourceFiles(retained) : new Set(),
+      operation.kind !== 'clear' ? resourceFiles(retained) : new Set(),
       transactionId
     );
-    await stageUnreferencedImages(
+    const tools = await stageUnreferencedImages(
       context.directory,
       'tool_results',
-      operation.kind === 'rollback' ? toolResultResourceFiles(retained) : new Set(),
+      operation.kind !== 'clear' ? toolResultResourceFiles(retained) : new Set(),
       transactionId
     );
     for (const path of retiredPaths)
@@ -220,9 +235,9 @@ export async function replaceSessionHistory(
           ...(context.targetGeneration === undefined
             ? {}
             : { targetGeneration: context.targetGeneration }),
-          ...(operation.kind === 'rollback'
+          ...(operation.kind !== 'clear'
             ? {
-                kind: 'rollback' as const,
+                kind: operation.kind,
                 state: state!,
                 ...(title ? { title } : {})
               }
@@ -240,7 +255,12 @@ export async function replaceSessionHistory(
     committed = true;
     try {
       await recover(true);
-      return outcome;
+      if (operation.kind !== 'prune') return outcome;
+      // Count payloads, not companion metadata files or the shared lookup index.
+      let removedResourceCount = generated.length;
+      for (const file of resources) if (file.to.endsWith('.bin')) removedResourceCount++;
+      for (const file of tools) if (file.to.endsWith('.diff')) removedResourceCount++;
+      return { ...outcome, removedResourceCount };
     } catch (error) {
       uncertain = true;
       return { status: 'committed', meta: outcome.meta, error, recoveryRequired: true } as const;

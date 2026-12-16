@@ -18,6 +18,7 @@ describe('Hosted Conversation Run ownership', () => {
     });
     const store = { findMessage: vi.fn(() => undefined) };
     const runs = new ConversationRuns({
+      onHistoryPruned: vi.fn(),
       store: store as never,
       conversationWatch: {} as never,
       now: Date.now,
@@ -41,6 +42,7 @@ describe('Hosted Conversation Run ownership', () => {
   });
   it('does not release a replacement when an older settlement completes', () => {
     const runs = new ConversationRuns({
+      onHistoryPruned: vi.fn(),
       store: {} as never,
       conversationWatch: {} as never,
       now: Date.now,
@@ -70,6 +72,7 @@ describe('Hosted Conversation Run ownership', () => {
     'joins pending admissions and preserves cancellation intent by Run (already stopping: %s)',
     async (alreadyStopping) => {
       const runs = new ConversationRuns({
+        onHistoryPruned: vi.fn(),
         store: {} as never,
         conversationWatch: {} as never,
         now: Date.now,

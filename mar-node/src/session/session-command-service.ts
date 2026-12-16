@@ -10,6 +10,7 @@ import { isPlainRecord } from '../util/records.js';
 import type { NativeSessionProjectionService } from './native-session-projection-service.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import { personalInstructionsForRunner } from '../runner/personal-instructions.js';
+import { MAR_AGENT_HISTORY_PRUNE_POLICY } from '../runner/mar-agent/history-prune-policy.js';
 
 interface SessionCommandServiceOptions {
   readonly runtime: NodeRuntimeState;
@@ -133,6 +134,17 @@ export class SessionCommandService {
     if (command.interaction === 'DESTRUCTIVE_ACTION') {
       const releaseMutation = this.options.runtime.beginSessionHistoryMutation(session.id);
       try {
+        if (command.id === 'prune') {
+          if (session.runner !== 'mar-agent') throw new Error('RUNNER_COMMAND_UNAVAILABLE');
+          const prune = await runner.pruneNativeHistory(session, MAR_AGENT_HISTORY_PRUNE_POLICY);
+          if (prune.pruned) {
+            this.options.runtime.invalidateSessionTurns(session.id);
+            this.options.invalidateHistory(session.id);
+            this.options.invalidateWorkspaceSessions(session.workspaceId);
+          }
+          return { prune, session: this.options.present(session) };
+        }
+        if (command.id !== 'clear') throw new Error('RUNNER_COMMAND_UNAVAILABLE');
         const lastActivityAt = await runner.clearNative(session);
         const runtimeSession = this.options.runtime.getAgentSession(session.id);
         const cleared =

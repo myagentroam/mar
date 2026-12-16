@@ -61,11 +61,11 @@ export class MemoryRuntime {
     if (!(await this.memory.configuration()).enabled || signal.aborted) return undefined;
     const { summary, personalEnabled } = await this.memory.store.read(userId);
     if (!personalEnabled || signal.aborted) return undefined;
-    const progressId = await this.memory.store.prepareSource(userId, s);
-    if (!progressId || signal.aborted) return undefined;
+    const source = await this.memory.store.prepareSource(userId, s);
+    if (!source || signal.aborted) return undefined;
     const recallId = randomUUID();
     this.scopes.set(recallId, { ...s, userId, signal, expires: Date.now() + 86400000 });
-    return { summary, recallId, progressId };
+    return { summary, recallId, ...source };
   }
   /** Called before the durable change acknowledgement, independently of directory projection. */
   async report(node: string, change: MemoryReady) {

@@ -1226,6 +1226,13 @@ function hostedPublisherConsumer(
       turns: [],
       nextCursor: null
     })),
+    pruneSessionHistory: vi.fn<ConversationRuntime['pruneSessionHistory']>(async () => ({
+      pruned: false,
+      previousBytes: 0,
+      retainedBytes: 0,
+      removedResourceCount: 0,
+      reason: 'below_threshold'
+    })),
     rollback: vi.fn<ConversationRuntime['rollback']>(async () => ({ lastActivityAt: 2_000 })),
     startRun: vi.fn<ConversationRuntime['startRun']>(),
     releaseSession: vi.fn<ConversationRuntime['releaseSession']>(async () => undefined)

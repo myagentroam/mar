@@ -1,3 +1,4 @@
+import { historyBytes, indexedPruneSkip, selectPruneTail, skipPrune } from './history-prune.js';
 import { captureRetainedGcEvidence } from '../compact-gc-evidence.js';
 import { mapMediaBytes, type ModelMedia, type MediaAudio } from '../../../model/media.js';
 import { randomUUID } from 'node:crypto';
@@ -5,6 +6,8 @@ import type { SessionHistoryScanInput } from '../../history-search.js';
 import { rollbackBoundaryIndex, type AgentSessionRollbackInput } from '../../rollback.js';
 import type {
   SessionAppendOptions,
+  SessionHistoryPruneOptions,
+  SessionHistoryPruneResult,
   SessionStore,
   SessionStoreMaintenance,
   SessionRecordInput,
@@ -95,9 +98,11 @@ import { withSessionReadDrain, withSessionReadPin } from './read-pins.js';
 import { scanJsonlHistory } from './history-scan.js';
 import {
   deriveExecutionState,
+  indexedExecutionModel,
   executionModelFromRecord,
   isCompactCheckpoint,
   isNativeUserTurn,
+  prunedUserTurns,
   needsLegacyStateRecovery,
   sameResumeIndex,
   userMessagePreviewFromRecord
@@ -215,7 +220,7 @@ export class JsonlSessionStore implements SessionStore {
   readonly #shared: SharedStore;
   readonly #maintenance = new WeakMap<
     SessionStoreMaintenance,
-    { sessionId: string; kind: 'clear' | 'delete' }
+    { sessionId: string; kind: 'clear' | 'delete' | 'prune' }
   >();
   #leaseClosed = false;
   scanHistoryRecords?: NonNullable<SessionStore['scanHistoryRecords']>;
@@ -1087,6 +1092,61 @@ export class JsonlSessionStore implements SessionStore {
       }
     );
   }
+  async pruneSessionHistory(
+    sessionId: string,
+    options: SessionHistoryPruneOptions
+  ): Promise<SessionHistoryPruneResult> {
+    this.#assertOpen();
+    if (
+      !Number.isSafeInteger(options?.maxBytes) ||
+      !Number.isSafeInteger(options?.retainBytes) ||
+      options.retainBytes <= 0 ||
+      options.retainBytes >= options.maxBytes
+    )
+      throw new AgentError(
+        'MAR_AGENT_SESSION_INPUT_INVALID',
+        'History retention must be positive and below the byte limit.'
+      );
+    // The optimistic check may defer maintenance, never authorize deletion. Only an
+    // over-budget Session needs a physical writer and a reconciled index under its lock.
+    const find = () => {
+      const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
+      if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+      return meta;
+    };
+    await this.#refreshIndex();
+    const skip = indexedPruneSkip(find(), options.maxBytes);
+    if (skip) return skip;
+    const holding = await this.acquireSessionMaintenance(sessionId, 'prune');
+    let failed = false;
+    try {
+      const meta = find();
+      const settled = indexedPruneSkip(meta, options.maxBytes);
+      if (settled) return settled;
+      const previousBytes = historyBytes(meta);
+      const paths = await this.#segmentPaths(sessionId, meta);
+      const retained = await selectPruneTail(meta, paths, options, () =>
+        this.userTurnCount(sessionId)
+      );
+      if (!retained) return skipPrune(previousBytes, 'no_eligible_boundary');
+      const result = await this.#replaceHistory(meta, retained, {
+        kind: 'prune',
+        originalPaths: paths
+      });
+      return {
+        pruned: true,
+        previousBytes,
+        retainedBytes: historyBytes(result.meta),
+        removedResourceCount: result.removedResourceCount ?? 0
+      };
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      if (failed) await holding.release().catch(() => undefined);
+      else await holding.release();
+    }
+  }
   /** Replace history under a journal; the indexed transaction ID decides the commit side. */
   async rollbackSession(sessionId: string, input: AgentSessionRollbackInput) {
     this.#assertOpen();
@@ -1132,12 +1192,25 @@ export class JsonlSessionStore implements SessionStore {
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session history is corrupt.');
       const boundaryIndex = rollbackBoundaryIndex(records, input);
       const retained = records.slice(0, boundaryIndex + 1);
-      return await this.#replaceHistory(meta, retained, {
+      const created = records[0];
+      if (
+        boundaryIndex === 0 &&
+        isObject(created.payload) &&
+        typeof created.payload.firstRetainedSequence === 'number' &&
+        created.payload.firstRetainedSequence > 2
+      ) {
+        // The replacement suffix starts at 2 again. Keep the retired input count,
+        // but never compare new checkpoints against the discarded sequence gap.
+        retained[0] = { ...created, payload: { ...created.payload, firstRetainedSequence: 2 } };
+        reusable = false;
+      }
+      const result = await this.#replaceHistory(meta, retained, {
         kind: 'rollback',
         originalPaths,
         originalSegments: reusable ? originalSegments : undefined,
         originalPositions
       });
+      return this.#sessionSummary(result.meta);
     } catch (error) {
       failed = true;
       throw error;
@@ -1224,7 +1297,8 @@ export class JsonlSessionStore implements SessionStore {
           }
         }
       ];
-      return await this.#replaceHistory(meta, retained, { kind: 'clear', clearedAt });
+      const result = await this.#replaceHistory(meta, retained, { kind: 'clear', clearedAt });
+      return this.#sessionSummary(result.meta);
     } catch (error) {
       failed = true;
       throw error;
@@ -1236,7 +1310,7 @@ export class JsonlSessionStore implements SessionStore {
       }
     }
   }
-  /** Called only while rollback or clear holds the maintenance lease. */
+  /** Called under exclusive history maintenance. */
   async #replaceHistory(
     meta: SessionMeta,
     retained: readonly SessionRecord[],
@@ -1292,9 +1366,9 @@ export class JsonlSessionStore implements SessionStore {
               previous = structuredClone(current);
               previousRevision = shared.index.revision;
               previousSegment = shared.segments.get(sessionId);
-              if (change.kind === 'rollback') {
+              if (change.kind !== 'clear') {
                 current.title = change.title ?? current.title;
-                current.lastActivityAt = new Date().toISOString();
+                if (change.kind === 'rollback') current.lastActivityAt = new Date().toISOString();
                 current.automaticTitlePending = change.state.automaticTitlePending;
                 current.resume = change.state.resume;
                 if (needsLegacyStateRecovery(change.state.contextRecords[0], current.resume.state))
@@ -1381,14 +1455,7 @@ export class JsonlSessionStore implements SessionStore {
       }
       if (result.status !== 'committed' || result.error !== undefined) throw result.error;
       shared.migrationFailures.delete(sessionId);
-      return {
-        id: result.meta.id,
-        title: result.meta.title,
-        workspace: result.meta.workspace,
-        createdAt: result.meta.createdAt,
-        lastActivityAt: result.meta.lastActivityAt,
-        source: normalizeSessionSource(result.meta.source)
-      };
+      return result;
     });
   }
   async getSession(sessionId: string) {
@@ -2389,7 +2456,7 @@ export class JsonlSessionStore implements SessionStore {
   }
   async acquireSessionMaintenance(
     sessionId: string,
-    kind: 'clear' | 'delete',
+    kind: 'clear' | 'delete' | 'prune',
     owner?: object,
     members?: readonly string[]
   ): Promise<SessionStoreMaintenance> {
@@ -2399,7 +2466,7 @@ export class JsonlSessionStore implements SessionStore {
       ids.length === 0 ||
       !ids.includes(sessionId) ||
       new Set(ids).size !== ids.length ||
-      (kind === 'clear' && (ids.length !== 1 || ids[0] !== sessionId))
+      (kind !== 'delete' && (ids.length !== 1 || ids[0] !== sessionId))
     )
       throw new AgentError('MAR_AGENT_SESSION_INVALID', 'Invalid Session maintenance members.');
     ids.sort();
@@ -2424,14 +2491,14 @@ export class JsonlSessionStore implements SessionStore {
             (writer.maintenance ||
               owner === undefined ||
               writer.owner !== owner ||
-              (kind === 'clear' && writer.executing))
+              (kind !== 'delete' && writer.executing))
           )
             throw new AgentError('MAR_AGENT_SESSION_LOCKED', 'Session already has a writer.');
           if (!writer) {
             const release =
               kind === 'delete' && !(await sessionDirectoryExists(this.#sessionRoot(id)))
                 ? async () => {}
-                : await this.#acquireSessionLease(id, kind);
+                : await this.#acquireSessionLease(id, kind === 'prune' ? 'write' : kind);
             writer = { owner, executing: false, retained: 0, release };
             this.#shared.writerLeases.set(id, writer);
           }
@@ -2449,7 +2516,7 @@ export class JsonlSessionStore implements SessionStore {
   }
   #assertMaintenance(
     sessionId: string,
-    kind: 'clear' | 'delete',
+    kind: 'clear' | 'delete' | 'prune',
     holding: SessionStoreMaintenance
   ) {
     const current = this.#maintenance.get(holding);
@@ -2999,7 +3066,7 @@ export class JsonlSessionStore implements SessionStore {
           for (const path of paths) {
             for await (const record of readRecordsFromHead(path, encoding)) {
               lastSequence = record.sequence;
-              if (isNativeUserTurn(record)) count++;
+              count += isNativeUserTurn(record) ? 1 : prunedUserTurns(record);
             }
           }
         }
@@ -3012,7 +3079,7 @@ export class JsonlSessionStore implements SessionStore {
           count = 0;
           for (const path of await this.#segmentPaths(sessionId, current))
             for await (const record of readRecordsFromHead(path, current.storage?.encoding ?? 1))
-              if (isNativeUserTurn(record)) count++;
+              count += isNativeUserTurn(record) ? 1 : prunedUserTurns(record);
           return count;
         }
         if (
@@ -3655,16 +3722,4 @@ export class JsonlSessionStore implements SessionStore {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function indexedExecutionModel(
-  resume: SessionMeta['resume']
-): ReturnType<typeof executionModelFromRecord> {
-  if (resume?.modelId === undefined) return undefined;
-  return {
-    modelId: resume.modelId,
-    ...(resume.upstreamModelId === undefined ? {} : { upstreamModelId: resume.upstreamModelId }),
-    ...(resume.modelName === undefined ? {} : { modelName: resume.modelName }),
-    ...(resume.reasoningEffort === undefined ? {} : { reasoningEffort: resume.reasoningEffort })
-  };
 }

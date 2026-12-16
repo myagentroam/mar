@@ -132,6 +132,7 @@ export class ConversationSegmentService {
       latestVisibleAt: page.latestVisibleAt,
       unit: 'SEGMENT',
       segments,
+      ...(page.pruned && segments.length === all.length ? { pruned: true as const } : {}),
       nextCursor:
         segments.length === 0 || (segments.length === all.length && page.nextCursor === null)
           ? null
@@ -156,6 +157,7 @@ export class ConversationSegmentService {
     let oldestTurnCursor: string | null = null;
     let locatingBoundary = boundary !== undefined;
     let hasOlder = false;
+    let pruned = false;
     let metadata: Omit<ConversationSegmentPage, 'unit' | 'segments' | 'nextCursor'> | undefined;
 
     while (collected.length < limit) {
@@ -164,6 +166,7 @@ export class ConversationSegmentService {
         // Preserve the bounded live window without crossing its deferred history boundary.
         limit: boundary === undefined ? Math.min(limit, MAX_INITIAL_TURN_PAGE_SIZE) : 1
       });
+      pruned = page.pruned === true;
       const pageSegments = page.turns.flatMap(conversationSegments);
       // An empty live window is not the end of direct history. Watch projects its own snapshot.
       const deferOlderHistory =
@@ -220,6 +223,7 @@ export class ConversationSegmentService {
         latestVisibleAt: 0
       }),
       unit: 'SEGMENT',
+      ...(pruned && nextCursor === null ? { pruned: true as const } : {}),
       segments: collected,
       nextCursor
     };

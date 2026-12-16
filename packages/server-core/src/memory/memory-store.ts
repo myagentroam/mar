@@ -35,10 +35,17 @@ export class MemoryStore {
       [randomUUID(), Date.now(), ...owner]
     );
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      'SELECT progress_id FROM conversation_memory_sources WHERE user_id=? AND node_id=? AND conversation_id=?',
+      'SELECT progress_id,position,upper_bound,source_version FROM conversation_memory_sources WHERE user_id=? AND node_id=? AND conversation_id=?',
       owner
     );
-    return rows[0]?.progress_id as string | undefined;
+    const row = rows[0];
+    if (!row) return undefined;
+    // Pending is cleared before inference. Only the committed cursor proves consumption.
+    return {
+      progressId: row.progress_id as string,
+      consumedMemoryVersion:
+        row.position === row.upper_bound ? Number(row.source_version) : undefined
+    };
   }
   async reportSource(node: string, change: MemoryReady) {
     // Start a settled batch at its first new input: rollback can erase the previous

@@ -34,6 +34,29 @@ const add = { updateSummary: false, content: 'Use GC', keywords: ['GC', 'gc'], m
 const empty = { cues: [], retire: [] };
 
 describe('Personal memory', () => {
+  it.each([
+    ['next', 'next', 7],
+    ['#start:first', 'next', undefined],
+    [null, null, 0]
+  ])('guards the unconsumed source at %s / %s', async (position, upper, expected) => {
+    const { MemoryStore } = await import('../../src/memory/memory-store.js');
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        [
+          {
+            progress_id: 'source',
+            position,
+            upper_bound: upper,
+            source_version: position === null ? 0 : 7
+          }
+        ]
+      ]);
+    const store = new MemoryStore({ execute } as never, Buffer.alloc(32));
+    const revision = await store.prepareSource(1, { nodeId: 'n', conversationId: 'c' });
+    expect(revision?.consumedMemoryVersion).toBe(expected);
+  });
   it('keeps technical phrases whole and scores only matching terms once', () => {
     expect(keywords([' GC ', 'ＧＣ', 'C++', 'Prompt  Cache', '   '])).toEqual(a.keywords);
     expect(rankCues([a, b, c], ['GC', 'gc', 'c++'])).toEqual([a, b]);
@@ -401,7 +424,10 @@ it('recalls user-owned cues when the source is inaccessible without leaking its 
     modelId: 'm',
     reasoningEffort: 'low'
   });
-  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
+  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
+    progressId: 'p',
+    consumedMemoryVersion: 0
+  });
   vi.spyOn(memory.store, 'read').mockResolvedValue({
     personalEnabled: true,
     summary: '',
@@ -438,7 +464,10 @@ it('falls back to the cue for legacy long prefixes or incomplete located evidenc
     modelId: 'm',
     reasoningEffort: 'low'
   });
-  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
+  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
+    progressId: 'p',
+    consumedMemoryVersion: 0
+  });
   vi.spyOn(memory.store, 'read').mockResolvedValue({
     personalEnabled: true,
     summary: '',
@@ -535,7 +564,10 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
       summary: '',
       revision: 0
     });
-    vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
+    vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
+      progressId: 'p',
+      consumedMemoryVersion: 0
+    });
     vi.spyOn(memory.store, 'reportSource').mockResolvedValue(undefined);
     const entry = { ...a, attached: true };
     vi.spyOn(memory.store, 'index').mockImplementation(async () => {
@@ -645,7 +677,10 @@ it('shares one recall budget across distinct source messages and whole fallback 
     modelId: 'm',
     reasoningEffort: 'low'
   });
-  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
+  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
+    progressId: 'p',
+    consumedMemoryVersion: 0
+  });
   vi.spyOn(memory.store, 'read').mockResolvedValue({
     personalEnabled: true,
     summary: '',

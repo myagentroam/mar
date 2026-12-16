@@ -10,7 +10,7 @@ vi.mock('../../src/session/store/jsonl/history.js', async (original) => {
   const history = await original<typeof import('../../src/session/store/jsonl/history.js')>();
   return {
     ...history,
-    stageRollbackSegments: async (...args: Parameters<typeof history.stageRollbackSegments>) =>
+    stageRetainedSegments: async (...args: Parameters<typeof history.stageRetainedSegments>) =>
       profile.fullRewrite
         ? {
             ...(await history.stageSessionSegments(
@@ -19,7 +19,7 @@ vi.mock('../../src/session/store/jsonl/history.js', async (original) => {
             )),
             reused: new Set<string>()
           }
-        : history.stageRollbackSegments(...args)
+        : history.stageRetainedSegments(...args)
   };
 });
 vi.mock('node:fs/promises', async (original) => {

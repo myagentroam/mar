@@ -157,6 +157,8 @@ export interface RunnerProjectionTitleInput {
 export interface RunnerConversationPage {
   readonly turns: readonly NodeConversationTurn[];
   readonly nextCursor: string | null;
+  /** True when the SDK has pruned history older than this transcript. */
+  readonly pruned?: true;
   /** The canonical window is readable, but its oldest page does not exhaust the transcript. */
   readonly olderHistoryTruncated?: boolean;
 }

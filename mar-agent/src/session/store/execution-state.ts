@@ -21,7 +21,7 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
   let todoItems: TodoItem[] = [];
   let executionModel: ReturnType<typeof executionModelFromRecord>;
   let firstUserMessagePreview: string | undefined;
-  let userTurns = 0;
+  let userTurns = prunedUserTurns(records[0]);
   const state = emptyStateLocators();
   for (const record of records) {
     const compact = isCompactCheckpoint(record);
@@ -71,6 +71,13 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
   };
 }
 
+/** Only the journal head carries the count of permanently retired native inputs. */
+export function prunedUserTurns(record: SessionRecord | undefined): number {
+  if (record?.type !== 'session.created' || !isObject(record.payload)) return 0;
+  const count = record.payload.prunedUserTurns;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : 0;
+}
+
 export function isNativeUserTurn(record: SessionRecord): boolean {
   return (
     record.type === 'turn.user' &&
@@ -95,7 +102,12 @@ export function executionModelFromRecord(
 ):
   | { modelId: string; upstreamModelId?: string; modelName?: string; reasoningEffort?: string }
   | undefined {
-  if (record.type !== 'execution.header' || !isObject(record.payload)) return undefined;
+  if (
+    !isObject(record.payload) ||
+    (record.type !== 'execution.header' &&
+      !(record.type === 'session.created' && record.payload.prunedUserTurns !== undefined))
+  )
+    return undefined;
   const modelId = record.payload.modelId;
   if (typeof modelId !== 'string' || modelId.trim().length === 0) return undefined;
   const upstreamModelId = record.payload.upstreamModelId;
@@ -150,4 +162,16 @@ export function sameResumeIndex(
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function indexedExecutionModel(
+  resume: SessionMeta['resume']
+): ReturnType<typeof executionModelFromRecord> {
+  if (resume?.modelId === undefined) return undefined;
+  return {
+    modelId: resume.modelId,
+    ...(resume.upstreamModelId === undefined ? {} : { upstreamModelId: resume.upstreamModelId }),
+    ...(resume.modelName === undefined ? {} : { modelName: resume.modelName }),
+    ...(resume.reasoningEffort === undefined ? {} : { reasoningEffort: resume.reasoningEffort })
+  };
 }

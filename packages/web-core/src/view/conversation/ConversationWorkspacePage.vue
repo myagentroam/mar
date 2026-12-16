@@ -1961,6 +1961,7 @@ onBeforeUnmount(() => {
         <ConversationScroll
           class="conversation-timeline-scroll"
           :context-key="selectedConversationKey"
+          :history-pruned="workspace.historyPruned.value"
           :has-older="workspace.historyNextCursor.value !== null"
           :loading-initial="waitingForSnapshot"
           :initial-sync-pending="waitingForSnapshot"
