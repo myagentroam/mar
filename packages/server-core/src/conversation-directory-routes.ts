@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   conversationPinMoveSchema,
   conversationMetadataUpdateInputSchema,
+  personalAgentChangeSchema,
   conversationProjectSchema,
   conversationListInputSchema
 } from '@myagentroam/protocol';
@@ -14,6 +15,8 @@ import type { ConversationDirectoryService } from './conversation-directory-serv
 export type ConversationDirectory = Pick<
   ConversationDirectoryService,
   | 'list'
+  | 'personalAgent'
+  | 'setPersonalAgent'
   | 'listProjects'
   | 'createProject'
   | 'movePin'
@@ -79,6 +82,16 @@ export function registerConversationDirectoryRoutes({
       }
     };
   }
+  app.get(
+    '/api/personal-agent',
+    handle((actor) => directory.personalAgent(actor))
+  );
+  app.put(
+    '/api/personal-agent',
+    handle((actor, req) =>
+      directory.setPersonalAgent(actor, parsePublic(personalAgentChangeSchema, req.body))
+    )
+  );
   const projects = '/api/conversation-projects';
   const project = projects + '/:projectId';
   const projectId = (req: FastifyRequest) =>

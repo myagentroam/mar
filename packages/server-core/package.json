@@ -670,6 +670,11 @@
       "types": "./dist/conversation-template-service.d.ts",
       "import": "./dist/conversation-template-service.js"
     },
+    "./personal-agent-service": {
+      "development": "./src/personal-agent-service.ts",
+      "types": "./dist/personal-agent-service.d.ts",
+      "import": "./dist/personal-agent-service.js"
+    },
     "./conversation-directory-service": {
       "development": "./src/conversation-directory-service.ts",
       "types": "./dist/conversation-directory-service.d.ts",

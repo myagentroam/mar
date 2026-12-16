@@ -87,6 +87,7 @@ export type HostedProcessResources = Pick<
 >;
 
 interface HostedRunAdmission {
+  readonly personalAgentRevision: number | undefined;
   readonly automation?: ConversationAutomation;
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
@@ -106,6 +107,8 @@ export type ConversationScheduling = Pick<
 interface ConversationRunsOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly personalAgentTool?:
+    import('../runner/mar-agent/personal-agent-tools.js').PersonalAgentRelay | undefined;
   readonly automationTool?:
     | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
     | undefined;
@@ -166,7 +169,7 @@ export class ConversationRuns {
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle);
+    this.accept(conversation.id, handle, input.personalAgentRevision);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -228,6 +231,7 @@ export class ConversationRuns {
   async startMessage(
     payload: {
       readonly automation?: ConversationAutomation;
+      readonly personalAgentRevision?: number;
       readonly consumedMemoryVersion?: number;
       readonly userId: number;
       readonly models?: unknown;
@@ -358,8 +362,27 @@ export class ConversationRuns {
       // Preparation can yield to deletion; check once after all resources are ready.
       if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
       assertRuntimeAdmission();
-      const { automationTool, notify, scheduling } = this.options;
+      const { personalAgentRevision: revision } = payload;
+      const { personalAgentTool, automationTool, notify, scheduling } = this.options;
       const runInput: ConversationRuntimeRunInput = {
+        ...(revision && personalAgentTool
+          ? {
+              marpa: (command, signal) => {
+                if (payload.automation && command.action.startsWith('approval.'))
+                  throw new Error('RESOURCE_ACCESS_DENIED');
+                return personalAgentTool(
+                  {
+                    userId: payload.userId,
+                    conversationId: conversation.id,
+                    source: payload.automation ? 'SCHEDULED' : 'MANUAL',
+                    revision,
+                    command
+                  },
+                  signal
+                );
+              }
+            }
+          : {}),
         ...(notify && scheduling?.supportsNotification()
           ? {
               notify: (request) =>
@@ -592,6 +615,7 @@ export class ConversationRuns {
         startedAt
       );
     this.adopt({
+      personalAgentRevision: payload.personalAgentRevision,
       ...(payload.automation ? { automation: payload.automation } : {}),
       ...(payload.consumedMemoryVersion !== undefined
         ? { consumedMemoryVersion: payload.consumedMemoryVersion }
@@ -654,7 +678,10 @@ export class ConversationRuns {
 
   private readonly pendingMessages = new Map<string, Promise<unknown>>();
   private readonly startingRuns = new Map<string, StartingRun>();
-  private readonly activeRuns = new Map<string, ConversationRuntimeHandle>();
+  private readonly activeRuns = new Map<
+    string,
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision'>
+  >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
   private readonly expectedInterruptions = new Map<string, InterruptionCause>();
@@ -697,6 +724,7 @@ export class ConversationRuns {
 
   async replaceMessage(
     payload: {
+      readonly personalAgentRevision?: number;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly userId: number;
       readonly runtimeScopeId?: string;
@@ -712,11 +740,16 @@ export class ConversationRuns {
     conversation: ConversationManifest,
     start: (steerPrompt?: string) => Promise<unknown>
   ): Promise<unknown> {
-    const handle = this.current(conversation.id);
-    if (handle === undefined) {
+    const active = this.activeRuns.get(conversation.id);
+    if (active === undefined) {
       if (this.settlement(conversation.id)) throw new Error('CONVERSATION_RUN_ACTIVE');
       return start();
     }
+    // A native steer inherits the original tool snapshot and shares its transcript.
+    // A role switch must neither append to that Run nor silently cancel it.
+    if (active.personalAgentRevision !== payload.personalAgentRevision)
+      throw new Error('CONVERSATION_RUN_ACTIVE');
+    const { handle } = active;
     const steerPrompt = steerComposerMessage(input.prompt);
     if (handle.steer) {
       const barrier = Promise.withResolvers<void>();
@@ -825,7 +858,7 @@ export class ConversationRuns {
   }
 
   current(conversationId: string): ConversationRuntimeHandle | undefined {
-    return this.activeRuns.get(conversationId);
+    return this.activeRuns.get(conversationId)?.handle;
   }
 
   settlement(conversationId: string): Promise<void> | undefined {
@@ -862,8 +895,12 @@ export class ConversationRuns {
     await Promise.allSettled(pending);
   }
 
-  accept(conversationId: string, handle: ConversationRuntimeHandle): void {
-    this.activeRuns.set(conversationId, handle);
+  accept(
+    conversationId: string,
+    handle: ConversationRuntimeHandle,
+    personalAgentRevision?: number
+  ): void {
+    this.activeRuns.set(conversationId, { handle, personalAgentRevision });
   }
 
   trackSettlement(conversationId: string, settlement: Promise<void>): void {
@@ -890,7 +927,7 @@ export class ConversationRuns {
     this.clearInterruption(conversationId, handle.run.id);
     if (this.settlements.get(conversationId) === settlement)
       this.settlements.delete(conversationId);
-    if (this.activeRuns.get(conversationId) === handle) this.activeRuns.delete(conversationId);
+    if (this.current(conversationId) === handle) this.activeRuns.delete(conversationId);
   }
 
   markInterruption(
@@ -946,7 +983,8 @@ export class ConversationRuns {
   }
 
   cancelAll(cancelled: Set<ConversationRuntimeHandle>, errors: unknown[]): void {
-    const handles = new Map(this.activeRuns);
+    const handles = new Map<string, ConversationRuntimeHandle>();
+    for (const [id, active] of this.activeRuns) handles.set(id, active.handle);
     for (const [conversationId, startup] of this.startingRuns) {
       if (startup.handle === undefined) abortStartup(startup);
       else handles.set(conversationId, startup.handle);

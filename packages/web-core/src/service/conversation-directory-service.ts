@@ -1,5 +1,8 @@
 import { computed, reactive, ref } from 'vue';
 import {
+  personalAgentBindingSchema,
+  type PersonalAgentBinding,
+  type PersonalAgentChange,
   conversationActivityMessageSchema,
   conversationDirectoryMessageSchema,
   conversationDirectoryPageSchema,
@@ -52,6 +55,57 @@ export function createConversationDirectoryService(options: {
   const pendingActivity = new Map<string, ConversationActivity>();
   const rangeRevision = ref(0);
   let session = 0;
+  const binding = ref<PersonalAgentBinding>();
+  let bindingRequest = 0,
+    appliedBindingRequest = 0;
+  const personalAgent = computed(() => {
+    const item = binding.value?.item;
+    return item && findConversation(item.nodeId, item.id);
+  });
+  // A binding is a separate address, not an extra page or a pin mutation.
+  async function readBinding(change?: PersonalAgentChange) {
+    const epoch = session,
+      request = ++bindingRequest,
+      revision = removalRevision;
+    const value = await options.request<unknown>(
+      '/api/personal-agent',
+      change ? { method: 'PUT', body: JSON.stringify(change) } : undefined
+    );
+    if (epoch !== session) return;
+    const parsed = personalAgentBindingSchema.safeParse(value);
+    if (!parsed.success) throw responseInvalid();
+    const next = parsed.data;
+    const previous = binding.value;
+    // Access can change without a binding revision. On ties, prefer the newer request.
+    if (
+      previous &&
+      (next.revision < previous.revision ||
+        (next.revision === previous.revision && request < appliedBindingRequest))
+    )
+      return;
+    appliedBindingRequest = request;
+    if (next.item) applyDirectoryItem(next.item, revision, 'lookup');
+    binding.value = next;
+    // Only an unchanged binding identifies the now-inaccessible directory item.
+    if (next.bound && !next.item && previous?.revision === next.revision && previous.item) {
+      const { nodeId, id } = previous.item;
+      const cached = findConversation(nodeId, id);
+      if (cached) remove(nodeId, id, cached.directoryVersion);
+    }
+  }
+  function refreshBinding() {
+    void readBinding().catch(() => {
+      /* Keep the directory usable when the binding endpoint is unavailable. */
+    });
+  }
+  async function setPersonalAgent(change: PersonalAgentChange) {
+    try {
+      await readBinding(change);
+    } catch (error) {
+      refreshBinding();
+      throw error;
+    }
+  }
   // A draft or a loaded child range can outlive the page containing its project.
   const projectEntries = reactive(new Map<string, ConversationProject>());
   const projectPageIds = ref<string[]>([]);
@@ -168,6 +222,8 @@ export function createConversationDirectoryService(options: {
       previous = entries.get(key);
     if ((removed.get(key)?.version ?? -1) >= version) return;
     removed.set(key, { version, revision: ++removalRevision });
+    if (binding.value?.item && targetKey(binding.value.item.nodeId, binding.value.item.id) === key)
+      refreshBinding();
     entries.delete(key);
     pendingActivity.delete(key);
     if (previous) invalidateRange(scopeForProject(previous.projectId));
@@ -441,6 +497,9 @@ export function createConversationDirectoryService(options: {
   function applyDirectoryMessage(value: unknown): boolean {
     if (!value || typeof value !== 'object' || !('type' in value)) return false;
     switch (value.type) {
+      case 'conversation.personal-agent':
+        refreshBinding();
+        return true;
       case 'conversation.directory':
         return applyEntryMessage(value);
       case 'conversation.project':
@@ -508,6 +567,7 @@ export function createConversationDirectoryService(options: {
 
   function clear() {
     session++;
+    binding.value = undefined;
     for (const range of ranges.value.values()) range.generation++;
     ranges.value.clear();
     entries.clear();
@@ -523,6 +583,10 @@ export function createConversationDirectoryService(options: {
   return {
     clear,
     clearActivity,
+    binding,
+    personalAgent,
+    refreshBinding,
+    setPersonalAgent,
     ranges,
     projects,
     projectsCursor,

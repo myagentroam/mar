@@ -449,6 +449,8 @@ export function createWorkbenchPageController<
       asidePaneController.restoreVisibleWatch();
     },
     onConnectionRestored: () => {
+      if (conversationWorkspace.personalAgentBinding.value)
+        conversationWorkspace.refreshPersonalAgent();
       scheduleInvalidation.value = { verify: true };
       workbenchCapabilityService.clearUpgradeProgress();
       void refreshNodes();

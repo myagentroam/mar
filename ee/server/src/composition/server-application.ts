@@ -114,6 +114,7 @@ import {
   authorizeConversationRelayTarget,
   registerConversationRoutes
 } from '../route/conversation-routes.js';
+import { PersonalAgentService } from '@myagentroam/server-core/personal-agent-service';
 import { ConversationDirectoryService } from '@myagentroam/server-core/conversation-directory-service';
 import { ConversationActivityService } from '../service/conversation-activity-service.js';
 import { NodeUpgradeProgress } from '@myagentroam/server-core/node-upgrade-progress';
@@ -346,6 +347,7 @@ export async function composeServerApplication(
         modelUsage,
         notificationChannels: { send: (...args) => notificationChannels.send(...args) },
         automationDispatch,
+        personalAgentTool: (nodeId, input) => personalAgent.invoke(nodeId, input),
         automationTool: (nodeId, input) =>
           'conversationId' in input
             ? automationCommands.invokeConversation(nodeId, input)
@@ -363,7 +365,11 @@ export async function composeServerApplication(
             throw error;
           }
         },
-        canCleanConversation: (nodeId, id) => automationStore.canCleanConversation(nodeId, id),
+        allowedConversationCleanup: async (nodeId, ids) =>
+          automationStore.withoutScheduledConversations(
+            nodeId,
+            await conversationDirectory.allowedConversationCleanup(nodeId, ids)
+          ),
         automationAvailabilityChanged: (nodeId) => automationScheduler.changed(nodeId),
         checkAutomationSessionPin: (nodeId, { workspaceId, sessionId, receiptId }) =>
           automationStore.checkSessionPin({ nodeId, workspaceId }, sessionId, receiptId),
@@ -847,7 +853,30 @@ export async function composeServerApplication(
       publicOrigin,
       databaseError
     });
+    const personalAgent = new PersonalAgentService(mysqlPool, {
+      authorizeConversation,
+      requestNode: (...args) => nodeControl.requestNode(...args),
+      nodes: async (userId) => {
+        const nodes = [];
+        for (const node of await nodeControl.listNodes()) {
+          if (!node.disabled && (await resources.canAccessNodeContainer(userId, node.id)))
+            nodes.push({
+              id: node.id,
+              name: node.displayName ?? node.id,
+              connected: node.connected
+            });
+        }
+        return nodes;
+      },
+      workspaces: async (userId, nodeId) =>
+        resources.projectNodeWorkspaces(
+          userId,
+          nodeId,
+          await automationStore.registeredWorkspaces(nodeId)
+        )
+    });
     const conversationRuntime = {
+      personalAgentRevision: personalAgent.revision.bind(personalAgent),
       prepareMemory: memoryRuntime.prepare.bind(memoryRuntime),
       personalEnvironment: (userId: number) => environmentSecrets.resolvePersonal(userId),
       git: personalGit,

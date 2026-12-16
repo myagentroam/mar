@@ -462,14 +462,16 @@ export class AutomationStore {
     return this.#find(this.pool, scope, id);
   }
 
-  async canCleanConversation(nodeId: string, conversationId: string) {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT 1 FROM workspace_automations task
-      WHERE node_id=? AND session_id=? AND configuration->'$.conversation' IS NOT NULL AND enabled=1
-      AND (next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING'))) LIMIT 1`,
-      [nodeId, conversationId]
+  async withoutScheduledConversations(nodeId: string, ids: string[]) {
+    if (!ids.length) return [];
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT session_id FROM workspace_automations task
+      WHERE node_id=? AND session_id IN (?) AND configuration->'$.conversation' IS NOT NULL AND enabled=1
+      AND (next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING')))`,
+      [nodeId, ids]
     );
-    return rows.length === 0;
+    const retained = new Set(rows.map((row) => row.session_id));
+    return ids.filter((id) => !retained.has(id));
   }
 
   async conversationNodes(userId: number) {

@@ -130,7 +130,7 @@ export function sessionPendingApprovals(runtime: NodeRuntimeState, sessionId: st
   const run = runtime.activeSessionRun(sessionId);
   const executionId = run && runtime.currentExecutionId(run.id);
   const approvals =
-    run && !isTerminalRunStatus(run.status)
+    run?.status === 'RUNNING'
       ? runtime
           .listApprovals(run.id)
           .filter(
@@ -192,6 +192,50 @@ export function marctlSessionDetail(
     recentTools,
     ...sessionPendingApprovals(runtime, session.id)
   };
+}
+
+/** Never follow a submitted Run to its latest Turn: queued inputs share that Run. */
+export function retainedTurn(
+  runtime: NodeRuntimeState,
+  session: NodeAgentSession,
+  selector: { turnId: string } | { clientMessageId: string }
+) {
+  const base = {
+    view: 'turn',
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    ...selector
+  };
+  if (
+    'clientMessageId' in selector &&
+    runtime.findMessageSubmission(session.id, selector.clientMessageId)?.kind === 'queue'
+  )
+    return { ...base, status: 'QUEUED' };
+  const matches = runtime.conversationTail(session.id).filter((turn) => {
+    if ('turnId' in selector) return turn.id === selector.turnId;
+    const user = turn.items.find((item) => item.id === turn.userItemId);
+    return (
+      user?.kind === 'user_message' &&
+      isPlainRecord(user.payload) &&
+      user.payload.clientMessageId === selector.clientMessageId
+    );
+  });
+  if (matches.length !== 1) return { ...base, status: 'UNKNOWN' };
+  const turn = matches[0]!;
+  const user = turn.items.find((item) => item.id === turn.userItemId);
+  const clientMessageId = isPlainRecord(user?.payload) ? user.payload.clientMessageId : undefined;
+  const reply = turn.items.findLast(
+    (item) =>
+      item.parentItemId === null &&
+      item.kind === 'assistant_message' &&
+      isPlainRecord(item.payload) &&
+      typeof item.payload.text === 'string'
+  );
+  const text =
+    isPlainRecord(reply?.payload) && typeof reply.payload.text === 'string'
+      ? reply.payload.text
+      : '';
+  return { ...base, turnId: turn.id, clientMessageId, status: turn.status, ...clip(text, 4096) };
 }
 
 /** Agent state views omit execution identities; low-level CLI queries keep their own contract. */

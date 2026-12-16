@@ -1,10 +1,14 @@
+import { AgentError } from '@myagentroam/agent';
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import {
   createEnvelope,
   executionPrepareResponseSchema,
   executionPrepareRequestSchema,
+  personalAgentResponseSchema,
   automationPrepareSchema,
   automationBeginSchema,
   automationSessionPinCheckSchema,
+  conversationRetentionResultSchema,
   automationSessionPinStatusSchema,
   scopedAutomationToolSchema,
   automationToolResponseSchema,
@@ -13,6 +17,14 @@ import {
   type NodeEnvelope,
   type ExecutionPrepareResponse
 } from '@myagentroam/protocol';
+
+function unconfirmedDecision(requestId: string) {
+  return new AgentError(
+    'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+    'The approval decision could not be confirmed. Check work history instead of retrying.',
+    { details: { requestId } }
+  );
+}
 
 interface Pending {
   readonly generation: number;
@@ -68,6 +80,7 @@ export class RunAuthorizationControl {
     if (
       envelope.type !== 'automation.execution.prepare.response' &&
       envelope.type !== 'automation.execution.begin.response' &&
+      envelope.type !== 'personal-agent.call.response' &&
       envelope.type !== 'automation.tool.call.response' &&
       envelope.type !== 'automation.conversation.cleanup.response' &&
       envelope.type !== 'automation.session.pin.status.response' &&
@@ -114,15 +127,12 @@ export class RunAuthorizationControl {
     );
   }
 
-  canCleanConversation(conversationId: string): Promise<boolean> {
+  allowedConversationCleanup(candidates: ConversationCleanupCandidate[]): Promise<string[]> {
     return this.exchange(
       'automation.conversation.cleanup',
-      { conversationId },
+      { candidates },
       'SCHEDULE',
-      (payload) => {
-        const response = automationSessionPinStatusSchema.parse(payload);
-        return 'allowed' in response && response.allowed;
-      }
+      (payload) => conversationRetentionResultSchema.parse(payload).allowedIds
     );
   }
 
@@ -138,6 +148,46 @@ export class RunAuthorizationControl {
         if ('error' in parsed.data) throw new Error(parsed.data.error.code);
         return parsed.data.allowed;
       }
+    );
+  }
+
+  invokePersonalAgent(
+    input: import('@myagentroam/protocol').PersonalAgentRequest,
+    signal: AbortSignal
+  ) {
+    const { command } = input;
+    const writing = command.action === 'approval.decide';
+    return this.exchange(
+      'personal-agent.call',
+      input,
+      'PERSONAL_AGENT',
+      (payload, requestId) => {
+        const parsed = personalAgentResponseSchema.safeParse(payload);
+        if (!parsed.success) {
+          if (writing) throw unconfirmedDecision(requestId);
+          throw new AgentError('NODE_RESPONSE_INVALID', 'Invalid Personal Agent response.', {
+            details: { requestId }
+          });
+        }
+        if (parsed.data.error) {
+          const { code, message, ...details } = parsed.data.error;
+          throw new AgentError(code, message, { details: { ...details, requestId } });
+        }
+        const { result } = parsed.data;
+        if (!writing) return result;
+        const { sessionId, runId, approvalId } = command;
+        const decision = command.decision === 'approve' ? 'APPROVED' : 'REJECTED';
+        if (
+          result.sessionId !== sessionId ||
+          result.runId !== runId ||
+          result.approvalId !== approvalId ||
+          result.decision !== decision
+        )
+          throw unconfirmedDecision(requestId);
+        return { sessionId, runId, approvalId, decision };
+      },
+      signal,
+      writing ? unconfirmedDecision : undefined
     );
   }
 
@@ -180,8 +230,9 @@ export class RunAuthorizationControl {
     type: string,
     request: unknown,
     prefix: string,
-    decode: (payload: unknown) => T,
-    signal?: AbortSignal
+    decode: (payload: unknown, requestId: string) => T,
+    signal?: AbortSignal,
+    missingReceipt?: (requestId: string) => Error
   ): Promise<T> {
     if (!this.#connected || this.#closed)
       return Promise.reject(new Error(`${prefix}_SERVER_UNAVAILABLE`));
@@ -197,10 +248,9 @@ export class RunAuthorizationControl {
         action();
       };
       const abort = () => settle(() => reject(signal?.reason));
-      const timer = setTimeout(
-        () => settle(() => reject(new Error(`${prefix}_AUTH_TIMEOUT`))),
-        15_000
-      );
+      // Only an outstanding request may have taken effect; preflight failures remain definite.
+      const lost = (error: Error) => settle(() => reject(missingReceipt?.(envelope.id) ?? error));
+      const timer = setTimeout(() => lost(new Error(`${prefix}_AUTH_TIMEOUT`)), 15000);
       timer.unref();
       this.#pending.set(envelope.id, {
         generation: this.#generation,
@@ -210,12 +260,12 @@ export class RunAuthorizationControl {
         receive: (payload) =>
           settle(() => {
             try {
-              resolve(decode(payload));
+              resolve(decode(payload, envelope.id));
             } catch (error) {
               reject(error);
             }
           }),
-        reject: (error) => settle(() => reject(error))
+        reject: lost
       });
       signal?.addEventListener('abort', abort, { once: true });
       try {

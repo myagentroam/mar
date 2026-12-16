@@ -32,6 +32,39 @@ function fixture() {
 }
 
 describe('Personal conversation directory', () => {
+  it('does not restore a revoked assistant from a late read at the same binding revision', async () => {
+    const { request, directory } = fixture();
+    const late = Promise.withResolvers<unknown>();
+    const visible = { revision: 1, bound: true, item };
+    const hidden = { ...visible, item: null };
+    request.mockReturnValueOnce(late.promise).mockResolvedValueOnce(hidden);
+    directory.refreshBinding();
+    directory.applyDirectoryMessage({ type: 'conversation.personal-agent' });
+    await vi.waitFor(() => expect(directory.binding.value).toEqual(hidden));
+    late.resolve(visible);
+    await late.promise;
+    expect(directory.binding.value).toEqual(hidden);
+    expect(directory.findConversation('n', 'c')).toBeUndefined();
+  });
+  it('removes a revoked title from the project without deleting the binding or preventing restored access', async () => {
+    const { request, directory } = fixture();
+    const visible = { revision: 1, bound: true, item };
+    const hidden = { ...visible, item: null };
+    request
+      .mockResolvedValueOnce({ items: [item], nextCursor: null })
+      .mockResolvedValueOnce(visible)
+      .mockResolvedValueOnce(hidden)
+      .mockResolvedValueOnce(visible);
+    await directory.loadDirectoryPage(group);
+    directory.refreshBinding();
+    await vi.waitFor(() => expect(directory.personalAgent.value).toEqual(item));
+    directory.refreshBinding();
+    await vi.waitFor(() => expect(directory.binding.value).toEqual(hidden));
+    expect(directory.directoryItems(group)).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(3);
+    directory.refreshBinding();
+    await vi.waitFor(() => expect(directory.personalAgent.value).toEqual(item));
+  });
   it('rebuilds the loaded project prefix using the new cursor after a move', async () => {
     const { request, directory } = fixture();
     const [a, b, c] = ['a', 'b', 'c'].map((id, i) => ({ ...project, id, pinnedAt: 3 - i }));

@@ -1,3 +1,4 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import type { ModelUsageStore } from '@myagentroam/server-core/model-usage-store';
 import {
@@ -17,6 +18,7 @@ import type { RemoteDesktopRelaySockets } from '@myagentroam/server-core/remote-
 import type { WebSocket } from 'ws';
 import {
   MODEL_USAGE_BATCH_BYTES,
+  personalAgentRequestSchema,
   automationBeginSchema,
   automationRunFactSchema,
   automationNotificationSchema,
@@ -62,7 +64,8 @@ import { tcpForwardControlKind, tcpForwardDataKind } from '@myagentroam/protocol
 import type { ConversationFileStreamTicket } from '@myagentroam/server-core/conversation-routes';
 import { NodeRequestAdmissionError } from '@myagentroam/server-core/node-request-error';
 import type { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
-import { safeErrorCode } from '@myagentroam/server-core/http-errors';
+import { safeErrorCode, safePublicError } from '@myagentroam/server-core/http-errors';
+import { NodeRequestError } from '@myagentroam/server-core/node-request-error';
 import {
   matchesNodeOperation,
   type NodeOperationScope,
@@ -151,6 +154,10 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
   readonly automationDispatch?: Pick<AutomationDispatchBridge, 'prepare' | 'begin'>;
+  readonly personalAgentTool?: (
+    nodeId: string,
+    input: import('@myagentroam/protocol').PersonalAgentRequest
+  ) => Promise<unknown>;
   readonly automationTool?: (
     nodeId: string,
     input: AutomationToolRequest | ConversationToolRequest
@@ -163,7 +170,10 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     notification: import('@myagentroam/protocol').AutomationNotification
   ) => Promise<void>;
-  readonly canCleanConversation?: (nodeId: string, conversationId: string) => Promise<boolean>;
+  readonly allowedConversationCleanup?: (
+    nodeId: string,
+    candidates: ConversationCleanupCandidate[]
+  ) => Promise<string[]>;
   readonly automationAvailabilityChanged?: (nodeId: string) => void;
   readonly checkAutomationSessionPin?: (
     nodeId: string,
@@ -1216,13 +1226,13 @@ export class NodeControl extends NodeIdentityControl {
     if (envelope.type === 'automation.conversation.cleanup') {
       if (socket !== this.automationConnection(nodeId)) return true;
       const parsed = conversationRetentionCheckSchema.safeParse(envelope.payload);
-      const allowed =
-        parsed.success &&
-        (await this.consumers
-          .canCleanConversation?.(nodeId, parsed.data.conversationId)
-          .catch(() => false)) === true;
+      const allowedIds = parsed.success
+        ? ((await this.consumers
+            .allowedConversationCleanup?.(nodeId, parsed.data.candidates)
+            .catch(() => [])) ?? [])
+        : [];
       if (socket === this.automationConnection(nodeId))
-        this.send(socket, 'automation.conversation.cleanup.response', { allowed }, envelope.id);
+        this.send(socket, 'automation.conversation.cleanup.response', { allowedIds }, envelope.id);
       return true;
     }
     if (envelope.type === 'automation.session.pin.status') {
@@ -1255,6 +1265,29 @@ export class NodeControl extends NodeIdentityControl {
         );
         if (socket === this.automationConnection(nodeId))
           this.send(socket, 'automation.session.removed.ack', { receiptId: parsed.data.receiptId });
+      }
+      return true;
+    }
+    if (envelope.type === 'personal-agent.call') {
+      if (socket !== this.sockets.get(nodeId) || !this.allowsNodeBusiness(socket)) return true;
+      const respond = (payload: unknown) => {
+        if (socket === this.sockets.get(nodeId))
+          this.send(socket, 'personal-agent.call.response', payload, envelope.id);
+      };
+      try {
+        const parsed = personalAgentRequestSchema.safeParse(envelope.payload);
+        if (!parsed.success || !this.consumers.personalAgentTool)
+          throw new Error('RESOURCE_ACCESS_DENIED');
+        respond({ result: await this.consumers.personalAgentTool(nodeId, parsed.data) });
+      } catch (error) {
+        // Only a validated Node failure carries public relay details. Never copy raw exceptions.
+        const code = safeErrorCode(error);
+        respond({
+          error:
+            error instanceof NodeRequestError
+              ? safePublicError(error)
+              : { code, message: publicErrorMessage(code) }
+        });
       }
       return true;
     }

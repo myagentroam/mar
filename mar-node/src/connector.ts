@@ -634,9 +634,12 @@ export class NodeConnector {
           })
       },
       host: {
+        personalAgentTool: (request, signal) =>
+          this.scheduledRunAuthorization.invokePersonalAgent(request, signal),
         automationTool: (request, signal) =>
           this.scheduledRunAuthorization.invokeAutomationTool(request, signal),
-        canCleanConversation: (id) => this.scheduledRunAuthorization.canCleanConversation(id),
+        allowedConversationCleanup: (id) =>
+          this.scheduledRunAuthorization.allowedConversationCleanup(id),
         notify: (request) => this.notificationChannelControl.notification(request),
         scheduling: {
           supportsAutomation: () => this.scheduledRunAuthorization.supportsConversation(),

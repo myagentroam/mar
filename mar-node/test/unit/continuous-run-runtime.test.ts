@@ -3856,6 +3856,10 @@ describe('public Run approval decisions', () => {
       expect(() => decide({ ...input, __requestUserId: 8 })).toThrow('RUN_OWNED_BY_ANOTHER_USER');
       expect(control).not.toHaveBeenCalled();
       expect(() => decide({ ...input, runId: 'wrong-run' })).toThrow('APPROVAL_NOT_FOUND');
+      expect(() => decide({ ...input, workspaceId: 'foreign' })).toThrow('APPROVAL_NOT_FOUND');
+      expect(() => decide({ ...input, sessionId: 'foreign' })).toThrow('APPROVAL_NOT_FOUND');
+      expect(runtime.getApproval(approval.id)?.status).toBe('PENDING');
+      expect(control).not.toHaveBeenCalled();
       expect(decide(input)).toMatchObject({ approval: { id: approval.id, status: decision } });
       expect(control).toHaveBeenCalledWith('run.approval.decision', {
         runId: execution.id,

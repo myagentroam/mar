@@ -11,7 +11,11 @@ import { runConversationItemId } from '../session/runtime/conversation-projectio
 import { isTerminalRunStatus } from '../session/runtime/type-guards.js';
 import { isPlainRecord } from '../util/records.js';
 import { isConversationImageRunId } from '../runner/mar-agent/generated-images.js';
-import { assertRunOwner, assertSessionControlOwner } from './run-ownership-policy.js';
+import {
+  assertRunOwner,
+  assertSessionControlOwner,
+  requireOwnedApproval
+} from './run-ownership-policy.js';
 import { imagePreviews } from './image-preview-service.js';
 
 export interface RunWorkbenchServiceOptions {
@@ -233,17 +237,16 @@ export class RunWorkbenchService {
       (input.decision !== 'APPROVED' && input.decision !== 'REJECTED')
     )
       throw new Error('APPROVAL_DECISION_INVALID');
-    const current = this.options.runtime.getApproval(input.approvalId);
-    if (current === undefined || this.options.runtime.canonicalRunId(current.runId) !== input.runId)
-      throw new Error('APPROVAL_NOT_FOUND');
-    const run = this.options.runtime.activeSessionRun(this.requireRun(input.runId).sessionId);
-    if (
-      run?.id !== input.runId ||
-      (current.runId !== run.id &&
-        current.runId !== this.options.runtime.currentExecutionId(run.id))
-    )
-      throw new Error('APPROVAL_NOT_FOUND');
-    this.assertRunOwner(current.runId, input.__requestUserId);
+    requireOwnedApproval(
+      this.options.runtime,
+      {
+        runId: input.runId,
+        approvalId: input.approvalId,
+        workspaceId: input.workspaceId,
+        sessionId: input.sessionId
+      },
+      input.__requestUserId
+    );
     const approval = this.options.runtime.decideApproval(input.approvalId, input.decision);
     this.options.emitRun(approval.runId, 'approval.decided', {
       approvalId: approval.id,
@@ -268,10 +271,6 @@ export class RunWorkbenchService {
     const run = this.requireRun(runId);
     assertRunOwner(run, requestUserId);
     return run;
-  }
-
-  private assertRunOwner(runId: string, requestUserId: unknown): void {
-    assertRunOwner(this.requireRun(runId), requestUserId);
   }
 }
 

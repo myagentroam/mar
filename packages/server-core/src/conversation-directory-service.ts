@@ -1,3 +1,6 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
+import { changeBinding, readBinding } from './personal-agent-store.js';
+import type { PersonalAgentChange, PersonalAgentBinding } from '@myagentroam/protocol';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   ConversationPinMove,
@@ -108,6 +111,39 @@ export class ConversationDirectoryService {
     this.entries = new ConversationEntryStore(pool, cleanup);
     this.creates = new ConversationCreateStore(pool);
     this.changes = new ConversationChangeStore(pool, cleanup);
+  }
+
+  async personalAgent({ userId }: ConversationActor): Promise<PersonalAgentBinding> {
+    const { target, revision } = await readBinding(this.pool, userId);
+    const item = target ? await this.readItem(userId, target.nodeId, target.conversationId) : null;
+    return {
+      revision,
+      bound: !!target,
+      item: item && (await this.isAuthorized(userId, item.nodeId, item.templateId)) ? item : null
+    };
+  }
+
+  async setPersonalAgent(actor: ConversationActor, change: PersonalAgentChange) {
+    const { target } = change;
+    const templateId = target
+      ? (await this.getLocation(actor, target.nodeId, target.conversationId)).conversation
+          .templateId
+      : undefined;
+    if (await changeBinding(this.pool, actor.userId, change, templateId))
+      this.notify(actor.userId, { type: 'conversation.personal-agent' });
+    return this.personalAgent(actor);
+  }
+
+  /** The authenticated Node supplies local candidates; only known, unprotected entries get a permit. */
+  async allowedConversationCleanup(nodeId: string, candidates: ConversationCleanupCandidate[]) {
+    if (!candidates.length) return [];
+    const [rows] = await this.pool.query<import('mysql2/promise').RowDataPacket[]>(
+      `SELECT d.conversation_id FROM conversation_directory d
+       LEFT JOIN personal_agents p ON p.user_id=d.user_id AND p.node_id=d.node_id AND p.conversation_id=d.conversation_id
+       WHERE d.node_id=? AND (d.user_id,d.conversation_id) IN (?) AND d.pinned_at IS NULL AND p.user_id IS NULL`,
+      [nodeId, candidates.map(({ userId, conversationId }) => [userId, conversationId])]
+    );
+    return rows.map((row) => String(row.conversation_id));
   }
 
   async listProjects(

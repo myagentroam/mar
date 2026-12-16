@@ -1,3 +1,4 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { conversationQuota } from '../hosting/conversation-quota.js';
 import type { NodeCapabilities } from '@myagentroam/protocol';
 import type { NodeDatabase } from '../database.js';
@@ -28,6 +29,7 @@ interface Options {
   readonly host: Pick<
     ConstructorParameters<typeof ConversationNodeService>[0],
     | 'scheduling'
+    | 'personalAgentTool'
     | 'automationTool'
     | 'notify'
     | 'memoryRecall'
@@ -42,7 +44,9 @@ interface Options {
     | 'readImage'
     | 'assertCanStartWork'
   > & {
-    readonly canCleanConversation?: (id: string) => Promise<boolean>;
+    readonly allowedConversationCleanup?: (
+      candidates: ConversationCleanupCandidate[]
+    ) => Promise<string[]>;
     readonly sendConversationDirectoryChange: (
       type: string,
       payload: unknown
@@ -207,7 +211,7 @@ export class ConversationHostingLifecycleService {
             inactiveRetentionDays: config.conversationHosting.inactiveRetentionDays ?? 60,
             isConversationInUse: (conversationId) =>
               conversationService?.isConversationInUse(conversationId) ?? true,
-            canCleanConversation: this.options.host.canCleanConversation,
+            allowedConversationCleanup: this.options.host.allowedConversationCleanup,
             beginConversationCleanup: (conversationId) =>
               conversationService?.beginConversationCleanup(conversationId),
             releaseConversation: (conversation) => {

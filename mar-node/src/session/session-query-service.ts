@@ -1,10 +1,11 @@
+import { requireOwnedApproval } from '../service/run-ownership-policy.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import type { NodeAgentSession } from './contracts.js';
 import type { NodeWorkspace } from '../workspace/contracts.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
 import type { SessionContextService } from './session-context-service.js';
-import { marctlSessionDetail } from '../service/session-recent-activity.js';
+import { marctlSessionDetail, retainedTurn } from '../service/session-recent-activity.js';
 import { isPlainRecord } from '../util/records.js';
 import type { RunnerName } from '@myagentroam/protocol';
 import {
@@ -35,7 +36,9 @@ export interface SessionQueryServiceOptions {
     registeredOnly?: boolean
   ) => Promise<NodeAgentSession | undefined>;
   readonly similar: (sessionId: string, workspaceId: string) => string | undefined;
-  readonly present: (session: NodeAgentSession) => unknown;
+  readonly present: (session: NodeAgentSession) => {
+    readonly runtime: { readonly capabilities: readonly string[] };
+  };
   readonly queuedCount: (sessionId: string) => number;
   readonly history: (
     session: NodeAgentSession,
@@ -109,10 +112,56 @@ export class SessionQueryService {
       input.workspaceId,
       input.registeredOnly === true
     );
+    const personal = input.__personalAgentRevision !== undefined && input.view === 'marctl';
+    if (personal) {
+      if (typeof input.turnId === 'string')
+        return retainedTurn(this.options.runtime, session, { turnId: input.turnId });
+      if (typeof input.clientMessageId === 'string')
+        return retainedTurn(this.options.runtime, session, {
+          clientMessageId: input.clientMessageId
+        });
+    }
+    if (personal && typeof input.approvalId === 'string') {
+      if (!Number.isSafeInteger(input.__requestUserId)) throw new Error('RESOURCE_ACCESS_DENIED');
+      const { run, approval } = requireOwnedApproval(
+        this.options.runtime,
+        {
+          runId: input.runId,
+          approvalId: input.approvalId,
+          workspaceId: session.workspaceId,
+          sessionId: session.id
+        },
+        input.__requestUserId
+      );
+      if (approval.status !== 'PENDING') throw new Error('APPROVAL_NOT_FOUND');
+      if (!this.options.present(session).runtime.capabilities.includes('approval.respond'))
+        throw new Error('NODE_OPERATION_UNSUPPORTED');
+      const payload = isPlainRecord(approval.payload) ? approval.payload : {};
+      const { toolName, input: operation, reason, command, cwd } = payload;
+      const details = { toolName, input: operation, reason, command, cwd };
+      if (JSON.stringify(details).length > 16000) throw new Error('NODE_OPERATION_UNSUPPORTED');
+      return {
+        view: 'approval',
+        sessionId: session.id,
+        workspaceId: session.workspaceId,
+        runId: run.id,
+        approvalId: approval.id,
+        expiresAt: approval.expiresAt,
+        details
+      };
+    }
     return input.view === 'marctl'
       ? {
           view: 'marctl',
           workspaceId: session.workspaceId,
+          ...(!personal
+            ? {}
+            : {
+                activeTurnId:
+                  this.options.runtime
+                    .conversationTail(session.id)
+                    .findLast((t) => t.completedAt === null)?.id ?? null
+              }),
           session: marctlSessionDetail(
             this.options.runtime,
             session,
@@ -187,7 +236,10 @@ export class SessionQueryService {
     const input = record(data);
     if (input.view === 'marctl') {
       const parsed = marctlHistorySearchInputSchema.safeParse(input);
-      if (!parsed.success || input.__marctlCaller === undefined)
+      if (
+        !parsed.success ||
+        (input.__marctlCaller === undefined && input.__personalAgentRevision === undefined)
+      )
         throw new Error('SESSION_HISTORY_INPUT_INVALID');
       const { workspaceId, sessionId, scan } = parsed.data;
       if (this.options.workspace(workspaceId) === undefined) throw new Error('WORKSPACE_NOT_FOUND');
@@ -197,17 +249,21 @@ export class SessionQueryService {
           ? await this.requireSession(sessionId, workspaceId, true)
           : undefined;
       const query = this.options.historyQuery;
-      const page = await this.#scans.read(parsed.data, async (signal, accept) => {
-        if (sessionId !== undefined && session === undefined)
-          throw new Error('EVENT_CURSOR_INVALID');
-        return query.service.scan(
-          { workspaceId, query: parsed.data.query, signal, includeChildren: true },
-          session === undefined
-            ? await query.marctlCandidates(workspaceId)
-            : { sessions: [session], partial: false },
-          accept
-        );
-      });
+      const page = await this.#scans.read(
+        parsed.data,
+        async (signal, accept) => {
+          if (sessionId !== undefined && session === undefined)
+            throw new Error('EVENT_CURSOR_INVALID');
+          return query.service.scan(
+            { workspaceId, query: parsed.data.query, signal, includeChildren: true },
+            session === undefined
+              ? await query.marctlCandidates(workspaceId)
+              : { sessions: [session], partial: false },
+            accept
+          );
+        },
+        input.__personalAgentRevision === undefined ? 'paged' : 'single'
+      );
       return { ...page, view: 'marctl' };
     }
     const parsed = sessionHistorySearchInputSchema.safeParse(data);
@@ -239,7 +295,11 @@ export class SessionQueryService {
     const { workspaceId, sessionId } = parsed.data;
     const input = record(data);
     const marctl = input.view === 'marctl';
-    if (marctl && (input.__marctlCaller === undefined || parsed.data.cursor !== undefined))
+    if (
+      marctl &&
+      ((input.__marctlCaller === undefined && input.__personalAgentRevision === undefined) ||
+        parsed.data.cursor !== undefined)
+    )
       throw new Error('SESSION_HISTORY_INPUT_INVALID');
     const query =
       marctl && input.query !== undefined

@@ -1,3 +1,4 @@
+import { personalAgentTable, personalAgentMigration } from './personal-agent-migration.js';
 import {
   memoryPreferenceMigration,
   personalMemoryTable,
@@ -352,6 +353,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   users: USERS_SCHEMA_V50,
   model_usage_records: usageWithServer,
   ...memoryTables,
+  personal_agents: personalAgentTable,
   conversation_memory: personalMemoryTable,
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
   ...MYSQL_WEB_PUSH_SCHEMA,
@@ -1226,5 +1228,6 @@ export const CORE_MYSQL_MIGRATIONS = [
   },
   CONVERSATION_DIRECTORY_MIGRATION,
   memoryMigration,
-  memoryPreferenceMigration
+  memoryPreferenceMigration,
+  personalAgentMigration
 ] as const;

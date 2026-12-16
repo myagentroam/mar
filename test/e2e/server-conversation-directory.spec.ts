@@ -53,6 +53,7 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
     try {
       // Directory deletion also pauses tasks bound to the removed chat.
       await connection.execute(AUTOMATION_SCHEMA.workspace_automations);
+      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 59)!.up(connection);
       await migration!.up(connection);
       await migration!.up(connection);
     } finally {

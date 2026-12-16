@@ -100,6 +100,7 @@ const RECENT_HISTORY_TURN_LIMIT = 6;
 interface ConversationNodeServiceOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly personalAgentTool?: import('../runner/mar-agent/personal-agent-tools.js').PersonalAgentRelay;
   readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
   readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
@@ -216,6 +217,7 @@ export class ConversationNodeService {
     this.runs = new ConversationRuns({
       notify: options.notify,
       scheduling: options.scheduling,
+      personalAgentTool: options.personalAgentTool,
       automationTool: options.automationTool,
       onHistoryPruned: (id) => this.advanceHistoryVersion(id),
       store: options.store,
@@ -1383,6 +1385,7 @@ interface SnapshotContext {
 
 interface ConversationRequestPayload extends SnapshotContext {
   readonly automation?: ConversationAutomation;
+  readonly personalAgentRevision?: number;
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly processResources?: HostedProcessResources;
@@ -1416,6 +1419,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentConnectors,
     __searchBackendAvailable,
     __memory,
+    __personalAgentRevision,
     __consumedMemoryVersion,
     __hostedProcess,
     __intelligentUi,
@@ -1457,6 +1461,9 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
       : { automation: conversationAutomationSchema.parse(__automation) }),
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
     ...(__hostedProcess ? { processResources: __hostedProcess as HostedProcessResources } : {}),
+    ...(typeof __personalAgentRevision === 'number'
+      ? { personalAgentRevision: __personalAgentRevision }
+      : {}),
     ...(typeof __consumedMemoryVersion === 'number'
       ? { consumedMemoryVersion: __consumedMemoryVersion }
       : {}),

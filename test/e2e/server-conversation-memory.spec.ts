@@ -13,6 +13,7 @@ import {
 import { removeMemorySource } from '../../packages/server-core/src/memory/memory-store.js';
 import { ModelUsageQueryService } from '../../packages/server-core/src/model-usage-query.js';
 import { ConversationProjectStore } from '../../packages/server-core/src/conversation-project-store.js';
+import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
 import { ConversationEntryStore } from '../../packages/server-core/src/conversation-entry-store.js';
 import { ModelUsageStore } from '../../packages/server-core/src/model-usage-store.js';
 import { ModelUsageGrants } from '../../packages/server-core/src/model-usage-grant.js';
@@ -149,7 +150,69 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     await memory.configure({ enabled: true, modelId: 'model', reasoningEffort: 'low' });
     const origin = { nodeId: 'a', conversationId: 'origin', userId: 1 };
+    const directory = new ConversationDirectoryService(
+      pool,
+      async (id) => id === 1,
+      () => {}
+    );
+    const actor = { userId: 1 };
+    const targetAddress = { nodeId: 'a', conversationId: 'origin' };
+    const cleanupTargets = [
+      { userId: 1, conversationId: 'origin' },
+      { userId: 1, conversationId: 'unknown' }
+    ];
+    expect(
+      await directory.allowedConversationCleanup('a', [{ userId: 2, conversationId: 'origin' }])
+    ).toEqual([]);
+    const previous = await runtime.prepare(1, origin);
+    const bind = () => directory.setPersonalAgent(actor, { revision: 0, target: targetAddress });
+    const writes = await Promise.allSettled([bind(), bind()]);
+    expect(writes.filter((write) => write.status === 'fulfilled')).toHaveLength(1);
+    expect(writes.find((write) => write.status === 'rejected')?.reason).toMatchObject({
+      message: 'PERSONAL_AGENT_REVISION_CONFLICT'
+    });
+    const bound = await directory.personalAgent(actor);
+    const revoked = new ConversationDirectoryService(
+      pool,
+      async () => false,
+      () => {}
+    );
+    expect(await revoked.personalAgent(actor)).toEqual({ bound: true, revision: 1, item: null });
+    await expect(
+      directory.setPersonalAgent({ userId: 2 }, { revision: 0, target: targetAddress })
+    ).rejects.toThrow('CONVERSATION_NOT_FOUND');
+    expect(bound).toMatchObject({ bound: true, revision: 1, item: { id: 'origin' } });
+    await expect(directory.setPersonalAgent(actor, { revision: 0, target: null })).rejects.toThrow(
+      'PERSONAL_AGENT_REVISION_CONFLICT'
+    );
+    expect((await directory.personalAgent({ userId: 2 })).bound).toBe(false);
+    expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual([]);
+    const assistant = await runtime.prepare(1, origin);
+    expect(assistant?.progressId).not.toBe(previous?.progressId);
+    const reportAssistant = (version: number) =>
+      runtime.report('a', {
+        kind: 'memory',
+        conversationId: 'origin',
+        userId: 1,
+        templateId: 'first',
+        version,
+        memory: {
+          progressId: assistant!.progressId,
+          recallId: assistant!.recallId,
+          clientMessageId: 'not-a-source'
+        }
+      });
+    await reportAssistant(1);
+    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
+    expect((await runtime.prepare(1, origin))?.consumedMemoryVersion).toBe(1);
+    await directory.setPersonalAgent(actor, { revision: 1, target: null });
+    expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual(['origin']);
+    await entries.updateConversation(1, 'a', 'origin', { pinned: true }, 4, 'first');
+    expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual([]);
+    await entries.updateConversation(1, 'a', 'origin', { pinned: false }, 5, 'first');
     const prep = await runtime.prepare(1, origin);
+    await reportAssistant(2);
+    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
     expect(prep).toBeDefined();
     const { progressId, recallId } = prep!;
     const change = {
@@ -304,7 +367,9 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(runtime.recall('b', query)).resolves.toMatchObject({
       results: [{ nodeId: 'a', conversationId: 'origin' }]
     });
+    await directory.setPersonalAgent(actor, { revision: 2, target: targetAddress });
     await entries.removeConversation(1, 'a', 'origin');
+    expect(await directory.personalAgent(actor)).toEqual({ bound: false, revision: 4, item: null });
     const before = reads;
     await expect(runtime.recall('b', query)).resolves.toEqual({
       results: [{ cue: 'Revised cue', occurredAt: 1 }]

@@ -184,6 +184,10 @@ export async function deleteDirectoryRow(
     [userId, nodeId, conversationId, sourceVersion, directoryVersion]
   );
   await pauseConversationTasks(connection, input, true);
+  await connection.execute(
+    'UPDATE personal_agents SET revision=revision+1,node_id=NULL,conversation_id=NULL WHERE user_id=? AND node_id=? AND conversation_id=?',
+    [userId, nodeId, conversationId]
+  );
   await cleanup?.(connection, input);
   await connection.execute(
     'DELETE FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=?',

@@ -33,6 +33,65 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it.each(['ordinary', 'manual', 'scheduled'])(
+    'limits the PA command source to the prepared chat: %s',
+    async (mode) => {
+      const f = await watchFixture();
+      try {
+        const conversationId = await createConversation(f);
+        const id = randomUUID();
+        const send = f.service.operations()['conversation.runtime.message']!;
+        const data = projectPreparedExecution(
+          'conversation.runtime.message',
+          {
+            conversationId,
+            clientMessageId: id,
+            prompt: 'Check status',
+            attachmentIds: [],
+            __personalAgentRevision: 99,
+            ...(mode === 'scheduled'
+              ? { __automation: { executionId: id, notifyOnTerminal: false } }
+              : {})
+          },
+          {
+            model: { selected: model, catalog: [model] },
+            ...(mode === 'ordinary' ? {} : { dispatchHints: { personalAgentRevision: 3 } })
+          },
+          undefined
+        );
+        await send({ ...data, __requestUserId: 7 });
+        const tool = f.runtime.startRun.mock.calls[0]![0].marpa;
+        if (mode === 'ordinary') expect(tool).toBeUndefined();
+        else {
+          const signal = new AbortController().signal;
+          expect(await tool!({ action: 'nodes' }, signal)).toEqual({
+            userId: 7,
+            conversationId,
+            revision: 3,
+            source: mode === 'scheduled' ? 'SCHEDULED' : 'MANUAL',
+            command: { action: 'nodes' }
+          });
+          if (mode === 'scheduled')
+            expect(() =>
+              tool!(
+                {
+                  action: 'approval.show',
+                  nodeId: 'n',
+                  workspaceId: 'w',
+                  sessionId: 's',
+                  runId: 'r',
+                  approvalId: 'a'
+                },
+                signal
+              )
+            ).toThrow('RESOURCE_ACCESS_DENIED');
+        }
+        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      } finally {
+        await f.service.dispose();
+      }
+    }
+  );
   it('runs one scheduled input without steering, recursive tools or duplicate notifications', async () => {
     const f = await watchFixture();
     try {
@@ -500,6 +559,58 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it.each([
+    [undefined, 3],
+    [3, undefined],
+    [3, 5],
+    [3, 3]
+  ] as const)(
+    'keeps native steering inside the same assistant binding (%s to %s)',
+    async (before, after) => {
+      const f = await watchFixture();
+      const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+      try {
+        const conversationId = await createConversation(f);
+        const steer = vi.fn(async () => ({ status: 'handled' as const }));
+        const cancel = vi.fn(() => false);
+        f.runtime.startRun.mockImplementationOnce(async () => ({
+          run: { id: 'native-run', status: 'RUNNING', startedAt: 2000, completedAt: null },
+          completion: completion.promise,
+          steer,
+          cancel
+        }));
+        const send = f.service.operations()['conversation.runtime.message']!;
+        const request = {
+          conversationId,
+          __requestUserId: 7,
+          __marAgentModels: [model],
+          attachmentIds: [],
+          prompt: 'Guidance'
+        };
+        await send({ ...request, clientMessageId: 'first', __personalAgentRevision: before });
+        const next = send({
+          ...request,
+          clientMessageId: 'second',
+          __personalAgentRevision: after,
+          deliveryIntent: 'REPLACE_CURRENT'
+        });
+        if (before === after) {
+          await expect(next).resolves.toMatchObject({ run: { id: 'native-run' } });
+          expect(steer).toHaveBeenCalledOnce();
+        } else {
+          await expect(next).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+          expect(steer).not.toHaveBeenCalled();
+          expect(f.store.findMessage(7, conversationId, 'second')).toBeUndefined();
+        }
+        expect(cancel).not.toHaveBeenCalled();
+        expect(f.runtime.startRun).toHaveBeenCalledOnce();
+      } finally {
+        completion.resolve({ status: 'SUCCEEDED', completedAt: 2300 });
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
   it.each([undefined, 0, 2])(
     'keeps steering on one Run and protects outstanding memory at revision %s',
     async (consumed) => {
@@ -2539,6 +2650,7 @@ async function watchFixture(
   };
   const service = new ConversationNodeService({
     scheduling,
+    personalAgentTool: async (request) => request,
     automationTool: vi.fn(),
     recentRuns,
     database,

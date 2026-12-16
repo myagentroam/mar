@@ -33,6 +33,40 @@ const headers = {
 afterEach(cleanupConversationRuntimeFixtures);
 
 describe('Server conversation routes', () => {
+  it('binds only the logged-in user and refuses scope and revision injection', async () => {
+    const app = Fastify(),
+      fixture = routeFixture(),
+      directory = directoryFixture();
+    registerConversationRoutes({ app, ...fixture, directory, publicOrigin: undefined });
+    const url = '/api/personal-agent';
+    const payload = { revision: 0, target: { nodeId: 'node', conversationId: 'chat' } };
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({
+      bound: false,
+      item: null,
+      revision: 0
+    });
+    expect(
+      (await app.inject({ method: 'PUT', url, headers, payload: { ...payload, userId: 8 } }))
+        .statusCode
+    ).toBe(400);
+    expect((await app.inject({ method: 'PUT', url, headers, payload })).statusCode).toBe(200);
+    expect(directory.setPersonalAgent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: 7 }),
+      payload
+    );
+    expect(
+      projectPreparedExecution('session.get', { __personalAgentRevision: 3 }, undefined, undefined)
+    ).not.toHaveProperty('__personalAgentRevision');
+    expect(
+      projectPreparedExecution(
+        'session.get',
+        { __personalAgentRevision: 3 },
+        { dispatchHints: { personalAgentRevision: 4 } },
+        undefined
+      )
+    ).toHaveProperty('__personalAgentRevision', 4);
+    await app.close();
+  });
   it('serves scoped project pages and personal locations without contacting an offline Node', async () => {
     const fixture = routeFixture(),
       directory = directoryFixture(),

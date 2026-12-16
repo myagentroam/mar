@@ -22,6 +22,7 @@ export function projectPreparedExecution(
   const {
     __hostedProcess: _process,
     __memory: _memory,
+    __personalAgentRevision: _personalAgentRevision,
     __consumedMemoryVersion: _consumedMemoryVersion,
     __conversationOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
@@ -33,6 +34,17 @@ export function projectPreparedExecution(
   const workspace = isWorkspaceSessionExecution(operation);
   const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
   const network = operation === 'agent.network';
+  // Only Server-prepared PA queries may reuse the bounded public CLI projection.
+  if (
+    prepared?.dispatchHints?.personalAgentRevision &&
+    ['session.get', 'workspace.sessions.history.search', 'session.history.window'].includes(
+      operation
+    )
+  )
+    return {
+      ...operationInput,
+      __personalAgentRevision: prepared.dispatchHints.personalAgentRevision
+    };
   if (!workspace && !hosted && !network) return operationInput;
 
   // Flat resource names belong to domain inputs, never to untrusted operation data.
@@ -66,6 +78,10 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' &&
+      prepared?.dispatchHints?.personalAgentRevision
+        ? { __personalAgentRevision: prepared.dispatchHints.personalAgentRevision }
+        : {}),
       ...(operation === 'conversation.runtime.message' &&
       prepared?.dispatchHints?.consumedMemoryVersion !== undefined
         ? { __consumedMemoryVersion: prepared.dispatchHints.consumedMemoryVersion }

@@ -58,7 +58,8 @@ export class SessionHistoryScanService {
     run: (
       signal: AbortSignal,
       accept: (hit: SessionHistorySearchHit) => Promise<void>
-    ) => Promise<boolean>
+    ) => Promise<boolean>,
+    mode: 'single' | 'paged' = 'paged'
   ): Promise<SessionHistorySearchPage> {
     let job = this.#jobs.get(scan.id);
     if (
@@ -164,6 +165,8 @@ export class SessionHistoryScanService {
         await settleWithin(job.changed, Math.ceil(remaining));
         continue;
       }
+      // A single-page caller cannot resume a scan. Release its worker and replay slot now.
+      if (mode === 'single') this.#delete(scan.id, job);
       const matches = window?.matches ?? [];
       const page: ScanPage = {
         matches,
@@ -175,6 +178,7 @@ export class SessionHistoryScanService {
           ...(window?.truncated ? { truncated: true } : {})
         }
       };
+      if (mode === 'single') return page;
       // An empty heartbeat does not advance the offset and must not be cached as a batch.
       if (window || job.done) job.replay = page;
       if (window) {

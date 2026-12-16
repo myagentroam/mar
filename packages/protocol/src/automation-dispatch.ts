@@ -150,7 +150,17 @@ export const automationSessionPinCheckSchema = automationSessionAddressSchema.ex
   receiptId: executionId.optional()
 });
 export type AutomationSessionPinCheck = z.infer<typeof automationSessionPinCheckSchema>;
-export const conversationRetentionCheckSchema = z.object({ conversationId: sessionId });
+export const conversationRetentionBatchSize = 100;
+const cleanupIds = z.array(sessionId).max(conversationRetentionBatchSize);
+const cleanupCandidate = z.object({
+  userId: z.number().int().positive().safe(),
+  conversationId: sessionId
+});
+export type ConversationCleanupCandidate = z.infer<typeof cleanupCandidate>;
+export const conversationRetentionCheckSchema = z.object({
+  candidates: z.array(cleanupCandidate).min(1).max(conversationRetentionBatchSize)
+});
+export const conversationRetentionResultSchema = z.object({ allowedIds: cleanupIds });
 export const automationSessionPinStatusSchema = z.union([
   z.object({ allowed: z.boolean() }),
   z.object({ error: z.object({ code: z.string().max(128), message: z.string().max(512) }) })

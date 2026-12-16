@@ -22,6 +22,7 @@ export interface ConversationProcessResources {
   readonly git?: Pick<PersonalGitService, 'getRuntime'>;
 }
 export interface ConversationContextDependencies extends ConversationProcessResources {
+  readonly personalAgentRevision?: import('./personal-agent-service.js').PersonalAgentService['revision'];
   readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
   readonly searchBackendAvailable?: () => boolean;
   readonly conversationInstructions?: (userId: number) => Promise<string>;
@@ -192,7 +193,12 @@ export async function prepareConversationMessageContext(
       intelligentUi
     };
   }
+  // Bind last: a role change invalidates earlier memory progress, but a cursor created
+  // after unbinding must never be paired with the previous assistant's tool grant.
   const memory = await input.prepareMemory?.(actor.userId, identifiers).catch(() => undefined);
+  const personalAgentRevision = await input.personalAgentRevision?.(actor.userId, identifiers);
+  if (personalAgentRevision !== undefined)
+    preparedExecution.dispatchHints = { ...preparedExecution.dispatchHints, personalAgentRevision };
   if (memory) {
     const { consumedMemoryVersion, ...snapshot } = memory;
     preparedExecution.memory = snapshot;

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createAgentWithAdapter } from '../../../mar-agent/dist/sdk/agent.js';
+import type { ModelEvent } from '../../../mar-agent/dist/model/contracts.js';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HostDescription, AgentHost } from '../../../mar-agent/src/host.js';
@@ -1299,6 +1301,132 @@ describe('MAR Agent hosted conversation runtime', () => {
     };
     expect(delta.itemId).toBe(item.item.itemId);
   });
+
+  it.each(['APPROVED', 'REJECTED', 'INTERRUPTED', 'DIRECT'] as const)(
+    'gates the exact Personal Agent decision through hosted Auto: %s',
+    async (decision) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-hosted-pa-'));
+      const workspaceDirectory = join(root, 'workspace');
+      const target = {
+        nodeId: 'node',
+        workspaceId: 'workspace',
+        sessionId: 'work',
+        runId: 'run',
+        approvalId: 'work-approval'
+      };
+      const args = [
+        '--node',
+        target.nodeId,
+        '--workspace',
+        target.workspaceId,
+        '--session',
+        target.sessionId,
+        '--run',
+        target.runId,
+        '--approval',
+        target.approvalId
+      ];
+      const marpa = vi.fn(async () => ({ details: { command: 'pwd' } }));
+      const onApproval = vi.fn();
+      let round = 0;
+      const runtime = new MarAgentConversationRuntime({
+        generateTitle: async () => undefined,
+        createAgent: (options) =>
+          createAgentWithAdapter(options, (configuration) => ({
+            configuration,
+            async *start(): AsyncIterable<ModelEvent> {
+              const i = round++;
+              if (i < 2) {
+                yield {
+                  type: 'client_tool.call',
+                  callId: 'call-' + i,
+                  name: 'marpa',
+                  arguments:
+                    i === 0
+                      ? { argv: ['agents', 'approval', 'show', ...args] }
+                      : {
+                          argv: ['agents', 'approval', 'decide', ...args, '--decision', 'approve'],
+                          permission:
+                            decision === 'DIRECT'
+                              ? null
+                              : { action: 'ask', reason: 'Confirm the requested operation.' }
+                        }
+                };
+                yield { type: 'completed', reason: 'tool_use' };
+              } else {
+                yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+                yield { type: 'completed', reason: 'completed' };
+              }
+            }
+          }))
+      });
+      try {
+        await mkdir(workspaceDirectory);
+        const base = {
+          conversationId: 'chat',
+          workspaceDirectory,
+          homeDirectory: join(root, 'home'),
+          systemInstruction: 'Hosted.',
+          models: [{ ...model, codeMode: decision === 'DIRECT' }],
+          pathMounts: [],
+          processExecutor: { spawn: vi.fn() }
+        };
+        const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+        const handle = await runtime.startRun({
+          ...base,
+          sessionId,
+          clientMessageId: 'message',
+          prompt: 'Check the request.',
+          userPrompt: 'Check the request.',
+          attachmentIds: [],
+          access: 'auto',
+          modelId: model.id,
+          temporaryDirectory: root,
+          webAccess: false,
+          marpa,
+          onApproval
+        });
+        if (decision === 'DIRECT') {
+          await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+          expect(onApproval).not.toHaveBeenCalled();
+          expect(marpa).toHaveBeenCalledTimes(2);
+          expect(marpa).toHaveBeenLastCalledWith(
+            { ...target, action: 'approval.decide', decision: 'approve' },
+            expect.any(AbortSignal)
+          );
+          return;
+        }
+        await vi.waitFor(() => expect(onApproval).toHaveBeenCalledTimes(1), { timeout: 3000 });
+        const [runId, id] = onApproval.mock.calls[0]!;
+        expect(runId).toBe(handle.run.id);
+        expect(id).not.toBe(target.approvalId);
+        expect(marpa).toHaveBeenCalledExactlyOnceWith(
+          { ...target, action: 'approval.show' },
+          expect.any(AbortSignal)
+        );
+        if (decision === 'INTERRUPTED') {
+          expect(handle.cancel()).toBe(true);
+          await expect(handle.completion).resolves.toMatchObject({ status: 'INTERRUPTED' });
+          expect(handle.approvals!.decide(id, 'APPROVED')).toBe(false);
+          expect(marpa).toHaveBeenCalledTimes(1);
+          return;
+        }
+        expect(handle.approvals!.decide(target.approvalId, decision)).toBe(false);
+        expect(handle.approvals!.decide(id, decision)).toBe(true);
+        expect(handle.approvals!.decide(id, decision)).toBe(false);
+        await handle.completion;
+        expect(marpa).toHaveBeenCalledTimes(decision === 'APPROVED' ? 2 : 1);
+        if (decision === 'APPROVED')
+          expect(marpa).toHaveBeenLastCalledWith(
+            { ...target, action: 'approval.decide', decision: 'approve' },
+            expect.any(AbortSignal)
+          );
+      } finally {
+        await runtime.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('ignores an MCP snapshot from a legacy template without resolving or executing it', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-hosted-legacy-template-'));

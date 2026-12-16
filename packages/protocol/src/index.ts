@@ -1,3 +1,4 @@
+export * from './personal-agent.js';
 import { memorySettlementSchema } from './memory.js';
 export * from './memory.js';
 import { runtimeCredentialTicketSchema } from './runtime-credential-ticket.js';
@@ -3500,6 +3501,24 @@ export const conversationLocationSchema = z
   })
   .strict();
 export type ConversationLocation = z.infer<typeof conversationLocationSchema>;
+export const personalAgentTargetSchema = z
+  .object({ nodeId: protocolIdSchema, conversationId: protocolIdSchema })
+  .strict();
+export const personalAgentChangeSchema = z
+  .object({
+    revision: z.number().int().nonnegative().safe(),
+    target: personalAgentTargetSchema.nullable()
+  })
+  .strict();
+export const personalAgentBindingSchema = z
+  .object({
+    revision: personalAgentChangeSchema.shape.revision,
+    bound: z.boolean(),
+    item: conversationSchema.nullable()
+  })
+  .strict();
+export type PersonalAgentChange = z.infer<typeof personalAgentChangeSchema>;
+export type PersonalAgentBinding = z.infer<typeof personalAgentBindingSchema>;
 export const conversationDirectoryMessageSchema = z
   .object({
     type: z.literal('conversation.directory'),
@@ -4683,6 +4702,17 @@ export const httpErrorResponseSchema = z
   .strict();
 export type HttpErrorResponse = z.infer<typeof httpErrorResponseSchema>;
 
+// Neither branch may silently discard a conflicting acknowledgement.
+export const personalAgentResponseSchema = z.union([
+  z.object({ result: z.record(z.unknown()), error: z.never().optional() }),
+  z.object({
+    result: z.never().optional(),
+    error: publicErrorSchema
+      .strip()
+      .extend({ upstreamRequestId: z.string().min(1).max(128).optional() })
+  })
+]);
+
 const ERROR_SUBJECT_WORDS: Readonly<Record<string, string>> = {
   API: 'API',
   APP: 'app',
@@ -4981,6 +5011,7 @@ export const nodeErrorSchema = z.object({
     'CONVERSATION_PROJECT_NOT_FOUND',
     'CONVERSATION_PROJECT_NAME_CONFLICT',
     'CONVERSATION_CREATE_INTENT_CONFLICT',
+    'PERSONAL_AGENT_REVISION_CONFLICT',
     'CONVERSATION_CHANGE_VERSION_GAP',
     'CONVERSATION_NOT_AUTHORIZED',
     'CONVERSATION_UPGRADE_FAILED',

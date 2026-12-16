@@ -1,5 +1,6 @@
 import { ConversationApprovals } from './conversation-approvals.js';
 import { conversationAutomationTools } from './conversation-automation-tools.js';
+import { personalAgentTools } from './personal-agent-tools.js';
 import { memoryTools, readMemoryPage } from './memory-tools.js';
 import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
@@ -663,6 +664,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
+        ...(runInput?.marpa ? [personalAgentTools(runInput.sessionId, runInput.marpa)] : []),
         ...(runInput
           ? [
               conversationAutomationTools(

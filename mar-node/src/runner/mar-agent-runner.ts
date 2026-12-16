@@ -405,6 +405,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       'turn.queue',
       'turn.interrupt',
       'run.cancel',
+      'approval.respond',
       'user-input.respond',
       'session.rename',
       'session.remove',

@@ -14,7 +14,7 @@ afterEach(async () => {
     directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))
   );
 });
-async function fixture() {
+async function fixture(capabilities: string[] = ['approval.respond']) {
   const root = await mkdtemp(join(tmpdir(), 'mar-cli-context-'));
   directories.push(root);
   const workspaces = ['local', 'foreign'].map((id) => ({
@@ -46,7 +46,7 @@ async function fixture() {
     goal,
     resolve: async (id) => runtime.getAgentSession(id),
     similar: () => undefined,
-    present: (session) => session,
+    present: (session) => ({ ...session, runtime: { capabilities } }),
     history,
     segments,
     historyQuery: {} as never,
@@ -73,7 +73,7 @@ it('reads cold Session details and queues without loading or resuming the Sessio
     workspace: f.workspace,
     resolve,
     similar: () => undefined,
-    present: (session) => session,
+    present: (session) => ({ ...session, runtime: { capabilities: [] } }),
     goal: () => null,
     history: f.history,
     segments: f.segments,
@@ -178,6 +178,184 @@ it('rejects foreign Session reads before history, context or Goal lookup', async
   expect(goal).not.toHaveBeenCalled();
 });
 
+it('keeps B failure and public output distinct from A and C in the same Run', async () => {
+  const { runtime, sessions, queries } = await fixture();
+  const { id: sessionId, workspaceId } = sessions[0]!;
+  const read = (selection: object) =>
+    queries.operations()['session.get']!({
+      sessionId,
+      workspaceId,
+      registeredOnly: true,
+      view: 'marctl',
+      __personalAgentRevision: 1,
+      ...selection
+    });
+  const { run } = runtime.createMessageRun({ sessionId, clientMessageId: 'A', content: 'same' });
+  for (const clientMessageId of ['B', 'C'])
+    runtime.createQueueItem({ sessionId, clientMessageId, content: 'same' });
+  expect(await read({ clientMessageId: 'B' })).toMatchObject({ status: 'QUEUED' });
+  const finish = (name: string, status: 'SUCCEEDED' | 'FAILED') => {
+    const execution = runtime.createExecution(run.id);
+    runtime.appendRunEvent({
+      runId: execution.id,
+      sequence: runtime.lastRunSequence(run.id) + 1,
+      eventType: 'run.running',
+      status: 'RUNNING',
+      payload: {}
+    });
+    runtime.appendRunEvent({
+      runId: execution.id,
+      sequence: runtime.lastRunSequence(run.id) + 1,
+      eventType: 'conversation.item',
+      payload: {
+        itemId: name,
+        kind: 'assistant_message',
+        status: 'COMPLETED',
+        payload: {
+          text: name === 'A' ? '🌐'.repeat(4097) : 'reply ' + name,
+          privateField: 'hidden'
+        }
+      }
+    });
+    runtime.appendRunEvent({
+      runId: execution.id,
+      sequence: runtime.lastRunSequence(run.id) + 1,
+      eventType: status === 'FAILED' ? 'run.failed' : 'run.completed',
+      payload: {},
+      status
+    });
+  };
+  finish('A', 'SUCCEEDED');
+  expect(await read({ clientMessageId: 'A' })).toMatchObject({
+    text: '🌐'.repeat(4096),
+    truncated: true
+  });
+  const turnId = runtime.claimNextQueueItem(sessionId)!.turn.id;
+  expect(await read({})).toMatchObject({ activeTurnId: turnId });
+  finish('B', 'FAILED');
+  const b = await read({ clientMessageId: 'B' });
+  expect(b).toMatchObject({
+    view: 'turn',
+    turnId,
+    status: 'FAILED',
+    text: 'reply B',
+    truncated: false
+  });
+  expect(JSON.stringify(b)).not.toContain('hidden');
+  runtime.claimNextQueueItem(sessionId);
+  finish('C', 'SUCCEEDED');
+  runtime.finishRun(run.id, 'SUCCEEDED');
+  runtime.removeTerminalRun(run.id);
+  expect(await read({})).toMatchObject({ activeTurnId: null });
+  expect(await read({ turnId })).toEqual(b);
+  expect(await read({ clientMessageId: 'B' })).toEqual(b);
+  expect(await read({ clientMessageId: 'C' })).toMatchObject({
+    status: 'SUCCEEDED',
+    text: 'reply C'
+  });
+  expect(await read({ clientMessageId: 'missing' })).toEqual({
+    view: 'turn',
+    sessionId,
+    workspaceId,
+    status: 'UNKNOWN',
+    clientMessageId: 'missing'
+  });
+});
+
+it('exposes only the exact public approval to a prepared Personal Agent for the initiating user', async () => {
+  const capabilities: string[] = [];
+  const { runtime, sessions, queries } = await fixture(capabilities);
+  const session = sessions[0]!;
+  const run = runtime.createMessageRun({
+    sessionId: session.id,
+    clientMessageId: 'work',
+    content: 'inspect',
+    initiatedByUserId: 7
+  }).run;
+  const a = runtime.createApproval({
+    runId: run.id,
+    approvalId: 'approval-a',
+    expiresAt: Date.now() + 60000,
+    payload: { toolName: 'read', input: { path: 'report' }, privateField: 'not-public' }
+  });
+  const get = queries.operations()['session.get']!;
+  const input = {
+    sessionId: session.id,
+    workspaceId: session.workspaceId,
+    view: 'marctl',
+    runId: run.id,
+    approvalId: a.id,
+    __personalAgentRevision: 1,
+    __requestUserId: 7
+  };
+  await expect(get(input)).rejects.toThrow('NODE_OPERATION_UNSUPPORTED');
+  capabilities.push('approval.respond');
+  const result = await get(input);
+  expect(result).toMatchObject({ view: 'approval', details: { input: { path: 'report' } } });
+  expect(JSON.stringify(result)).not.toContain('not-public');
+  await expect(get({ ...input, __requestUserId: 8 })).rejects.toThrow();
+  await expect(get({ ...input, runId: 'another' })).rejects.toThrow('APPROVAL_NOT_FOUND');
+  runtime.decideApproval(a.id, 'REJECTED');
+  await expect(get(input)).rejects.toThrow('APPROVAL_NOT_FOUND');
+});
+it('does not expose or decide a pending approval once cancellation starts', async () => {
+  const { runtime, sessions, queries } = await fixture();
+  const session = sessions[0]!;
+  const run = runtime.createMessageRun({
+    sessionId: session.id,
+    clientMessageId: 'cancel',
+    content: 'work',
+    initiatedByUserId: 7
+  }).run;
+  const execution = runtime.createExecution(run.id);
+  const approval = runtime.createApproval({
+    runId: execution.id,
+    approvalId: 'pending',
+    expiresAt: Date.now() + 60000,
+    payload: { command: 'pwd' }
+  });
+  const target = {
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    runId: run.id,
+    approvalId: approval.id,
+    __requestUserId: 7
+  };
+  const read = () =>
+    queries.operations()['session.get']!({ ...target, __personalAgentRevision: 1, view: 'marctl' });
+  expect(await read()).toMatchObject({ view: 'approval', runId: run.id });
+  const control = vi.fn(),
+    emitRun = vi.fn();
+  const service = new RunWorkbenchService({
+    runtime,
+    control,
+    emitRun,
+    pauseQueue: vi.fn(),
+    readImage: vi.fn(),
+    respondUserInput: vi.fn(),
+    runInterrupted: vi.fn(),
+    markInterrupted: vi.fn()
+  });
+  const summary = () =>
+    queries.operations()['session.get']!({
+      workspaceId: session.workspaceId,
+      sessionId: session.id,
+      view: 'marctl',
+      __personalAgentRevision: 1,
+      __requestUserId: 7
+    });
+  expect(await summary()).toMatchObject({
+    session: { pendingApprovals: [{ approvalId: approval.id }] }
+  });
+  runtime.transitionRun(run.id, 'CANCELLING');
+  expect(await summary()).toMatchObject({ session: { pendingApprovals: [] } });
+  await expect(read()).rejects.toThrow('APPROVAL_NOT_FOUND');
+  expect(() =>
+    service.operations()['run.approval.decide']!({ ...target, decision: 'APPROVED' })
+  ).toThrow('APPROVAL_NOT_FOUND');
+  expect(control).not.toHaveBeenCalled();
+  expect(emitRun).not.toHaveBeenCalled();
+});
 it('rejects foreign Run cancellation before changing its state or pausing its queue', async () => {
   const { runtime, sessions } = await fixture();
   const run = runtime.createMessageRun({

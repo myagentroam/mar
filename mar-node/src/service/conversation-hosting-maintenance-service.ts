@@ -1,5 +1,7 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { statfs } from 'node:fs/promises';
 import {
+  conversationRetentionBatchSize,
   conversationHostingCleanupExecuteInputSchema,
   conversationHostingCleanupPreviewInputSchema,
   conversationHostingCleanupPreviewSchema,
@@ -27,7 +29,8 @@ interface ConversationHostingMaintenanceOptions {
   readonly now?: () => number;
   readonly filesystemCapacity?: () => Promise<FilesystemCapacity>;
   readonly isConversationInUse: (conversationId: string) => boolean;
-  readonly canCleanConversation?: ((conversationId: string) => Promise<boolean>) | undefined;
+  readonly allowedConversationCleanup?:
+    ((candidates: ConversationCleanupCandidate[]) => Promise<string[]>) | undefined;
   readonly beginConversationCleanup: (conversationId: string) => (() => void) | undefined;
   readonly releaseConversation: (conversation: ConversationManifest) => Promise<void>;
   readonly onAutomaticCleanupError?: (error: unknown) => void;
@@ -149,19 +152,37 @@ export class ConversationHostingMaintenanceService {
     return result;
   }
 
+  // Preview and deletion obtain independent, bounded permits. Missing IDs never grant deletion.
+  private async *cleanupCandidates(cutoffAt: number) {
+    const candidates = this.options.store.inactiveCleanupCandidates(cutoffAt);
+    for (let i = 0; i < candidates.length; i += conversationRetentionBatchSize) {
+      const batch = candidates.slice(i, i + conversationRetentionBatchSize);
+      const eligible = batch
+        .filter(({ manifest }) => !this.options.isConversationInUse(manifest.id))
+        .map(({ manifest, userId }) => ({ userId, conversationId: manifest.id }));
+      const allowed = new Set(
+        eligible.length
+          ? await this.options.allowedConversationCleanup?.(eligible).catch(() => [])
+          : []
+      );
+      for (const { manifest } of batch) yield allowed.has(manifest.id) ? manifest : undefined;
+    }
+  }
+
   private async preview(inactiveDays: number) {
     const measuredAt = this.now();
     const cutoffAt = cutoff(measuredAt, inactiveDays);
-    const available = this.options.store
-      .inactiveCleanupCandidates(cutoffAt)
-      .filter((conversation) => !this.options.isConversationInUse(conversation.id));
-    let reclaimableBytes = 0;
-    for (const conversation of available)
+    let reclaimableBytes = 0,
+      candidateConversationCount = 0;
+    for await (const conversation of this.cleanupCandidates(cutoffAt)) {
+      if (!conversation || this.options.isConversationInUse(conversation.id)) continue;
+      candidateConversationCount++;
       reclaimableBytes += await this.options.store.conversationStorageBytes(conversation);
+    }
     return conversationHostingCleanupPreviewSchema.parse({
       inactiveDays,
       cutoffAt,
-      candidateConversationCount: available.length,
+      candidateConversationCount,
       reclaimableBytes,
       measuredAt
     });
@@ -176,7 +197,11 @@ export class ConversationHostingMaintenanceService {
     let deletedConversationCount = 0;
     let releasedBytes = 0;
     let skippedConversationCount = 0;
-    for (const candidate of this.options.store.inactiveCleanupCandidates(cutoffAt)) {
+    for await (const candidate of this.cleanupCandidates(cutoffAt)) {
+      if (!candidate) {
+        skippedConversationCount++;
+        continue;
+      }
       const finishCleanup = this.options.beginConversationCleanup(candidate.id);
       if (finishCleanup === undefined) {
         skippedConversationCount += 1;
@@ -190,15 +215,6 @@ export class ConversationHostingMaintenanceService {
           current.status !== 'ACTIVE'
         ) {
           skippedConversationCount += 1;
-          continue;
-        }
-        // The automatic pass never evicts a scheduled target on an unknown Server answer.
-        if (
-          mode === 'automatic' &&
-          this.options.canCleanConversation &&
-          !(await this.options.canCleanConversation(current.id))
-        ) {
-          skippedConversationCount++;
           continue;
         }
         await this.options.releaseConversation(current);

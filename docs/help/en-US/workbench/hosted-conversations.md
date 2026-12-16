@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Choose an Environment and Start a Chat
@@ -63,6 +63,16 @@ If a new file is missing, select **Refresh files** beside **Related files**. Exp
 
 Switching doesn't move your conversation or change the environment preference for new conversations. Draft edits by an administrator have no effect. Publishing doesn't interrupt a running task. An update takes effect only once the next run starts successfully and accepts the message. Selecting the same environment again won't force an update.
 
+## Set up a Personal Agent
+
+**Work content can enter the chat history and be sent to the selected model.** Choose a conversation whose environment and model you trust. The assistant can read work sessions you can access and approve or reject requests from work you initiated. Approval may start an operation immediately.
+
+1. Open **… → Set as Personal Agent** and confirm. Your account has one assistant above Projects. Choosing a different chat restores the previous one to a regular chat without deleting it.
+2. Ask, for example, “Which sessions in the development workspace are waiting for approval?” If the assistant asks you to confirm, review the operation first. If the outcome is unclear, check the work session before asking again. Scheduled runs can query work but cannot decide approvals.
+3. Select **… → Remove Personal Agent** to return to a regular chat, even if the assistant is listed as **Unavailable**. This does not undo completed actions. After a role change, wait for the current reply to finish before sending another message.
+
+The assistant can read existing personal memory according to your settings. Messages sent while it is your assistant do not contribute to personal memory. Removing the role resumes learning from new messages only.
+
 ## Review and update personal memory
 
 In **Settings → Memory**, **Use personal memory** is at the top and is on by default. Changes save automatically. Turning it off hides the summary and input field without deleting your summary or notes. New requests won’t use memory. When you turn it back on, only new messages are processed. If an administrator disables memory, your switch is unavailable but retains your choice.
@@ -111,7 +121,7 @@ A project is a private group that syncs across your devices. Conversations in it
 
 When no chat is selected, the newest chat opens, whether it belongs to a project or not. Its project stays collapsed.
 
-Projects come first. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned items appear in creation order, newest first. Replies don’t change that order.
+Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned items appear in creation order, newest first. Replies don’t change that order.
 
 To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 
@@ -124,6 +134,8 @@ If the project was deleted, look under **Chats** for the conversation. If it has
 Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Use **…** beside a history entry to edit the title, pin it, or unpin it. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
 
 **Deleting a conversation stops active tasks and uploads and permanently removes history and related files. There is no recovery period.** Deletion doesn’t clear your [personal memory](#review-and-update-personal-memory) summary or retrieval notes. Download what you need before confirming **… → Delete**. Inactive conversations can also be permanently removed under the Node's cleanup policy. The default automatic cleanup threshold is 60 days. Viewing or downloading files doesn't reset it.
+
+Pinned conversations and your Personal Agent are excluded from automatic and administrator bulk cleanup. Pinning a project does not protect its conversations. You can still delete a conversation individually.
 
 ## Workspace and network
 

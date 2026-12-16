@@ -1,5 +1,7 @@
 export const conversationsEnUS = {
   errors: {
+    PERSONAL_AGENT_REVISION_CONFLICT:
+      'Your Personal Agent changed elsewhere. Refresh and try again.',
     CONVERSATION_HOSTING_STORAGE_FULL:
       'The hosting Node filesystem is at least 95% full. Delete or move data before creating another conversation.',
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
@@ -9,6 +11,16 @@ export const conversationsEnUS = {
     workingElapsed: 'Working · {duration}'
   },
   conversations: {
+    assistant: 'Personal Agent',
+    assistantUnavailable: 'Unavailable',
+    setAssistant: 'Set as Personal Agent',
+    unsetAssistant: 'Remove Personal Agent',
+    setAssistantConfirm:
+      'This chat will appear above projects. It can read work sessions you can access and decide other agents’ pending requests. Data may reach the selected model. The chat will not contribute to personal memory.',
+    replaceAssistantConfirm:
+      'The previous assistant becomes a regular chat. The new one can read work sessions you can access and decide other agents’ requests. Data may reach the selected model. This chat will not contribute to personal memory.',
+    unsetAssistantConfirm:
+      'This will be a regular chat again. Past actions will not be undone. New messages follow your memory settings.',
     switchTemplate: 'Switch environment',
     templateSwitchTitle: 'Switch environment?',
     templateSwitchConfirmation:

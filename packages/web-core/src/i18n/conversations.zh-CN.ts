@@ -1,5 +1,6 @@
 export const conversationsZhCN = {
   errors: {
+    PERSONAL_AGENT_REVISION_CONFLICT: '个人助理已在其他页面更改，请刷新后重试。',
     CONVERSATION_HOSTING_STORAGE_FULL:
       '承载 Node 所在文件系统使用率已达到 95%，请先清理或迁移数据后再新建对话。',
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
@@ -9,6 +10,15 @@ export const conversationsZhCN = {
     workingElapsed: '运行中 · {duration}'
   },
   conversations: {
+    assistant: '个人助理',
+    assistantUnavailable: '暂不可用',
+    setAssistant: '设为个人助理',
+    unsetAssistant: '取消个人助理',
+    setAssistantConfirm:
+      '此对话会固定在项目上方，可读取你有权访问的工作会话并决定其他 Agent 的待审批操作。内容可能发送给当前模型，不用于整理个人记忆。',
+    replaceAssistantConfirm:
+      '旧助理将恢复为普通对话。新助理可读取你有权访问的工作会话并决定其他 Agent 的待审批操作。内容可能发送给当前模型，不用于整理个人记忆。',
+    unsetAssistantConfirm: '此对话将恢复为普通对话。已有操作不会撤销，后续消息按个人记忆设置处理。',
     switchTemplate: '切换环境',
     templateSwitchTitle: '切换环境？',
     templateSwitchConfirmation:

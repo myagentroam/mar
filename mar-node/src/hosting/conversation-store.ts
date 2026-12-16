@@ -272,20 +272,20 @@ export class ConversationStore {
     return row === undefined ? undefined : conversationManifest(row);
   }
 
-  inactiveCleanupCandidates(cutoffAt: number): readonly ConversationManifest[] {
+  inactiveCleanupCandidates(cutoffAt: number) {
     if (!Number.isSafeInteger(cutoffAt) || cutoffAt < 0)
       throw new Error('CONVERSATION_INPUT_INVALID');
     return (
       this.options.database.raw
         .prepare(
-          `SELECT * FROM hosted_conversations
-           WHERE node_id=?
-             AND status='ACTIVE'
+          `SELECT h.*,d.user_id FROM hosted_conversations h JOIN conversation_directory_state d ON d.conversation_id=h.id AND d.deleted=0
+           WHERE h.node_id=?
+             AND h.status='ACTIVE'
              AND last_activity_at<?
            ORDER BY last_activity_at,id`
         )
         .all(this.options.nodeId, cutoffAt) as readonly SqlRow[]
-    ).map(conversationManifest);
+    ).map((row) => ({ manifest: conversationManifest(row), userId: numberColumn(row.user_id) }));
   }
 
   async conversationStorageBytes(manifest: ConversationManifest): Promise<number> {

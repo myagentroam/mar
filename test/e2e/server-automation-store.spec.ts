@@ -98,7 +98,9 @@ test('Server automation owns the cursor, revision and deletion without a Node co
         await store.get({ ...hosted, workspaceId: conversationAutomationScope(2) }, created.taskId)
       ).toBeUndefined();
       const active = (await store.get(hosted, created.taskId))!;
-      expect(await store.canCleanConversation('node', 'chat')).toBe(false);
+      expect(await store.withoutScheduledConversations('node', ['chat', 'other'])).toEqual([
+        'other'
+      ]);
       expect(await store.dueSessionPins(now)).toHaveLength(0);
       expect(await store.taskPage([hosted], { sessionId: 'chat' }, page)).toMatchObject({
         items: [{ targetKind: 'conversation' }]
@@ -116,7 +118,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
           command: { action: 'pause', taskId: active.id, expectedRevision: 1 }
         })
       ).resolves.toMatchObject({ enabled: false, nextRunAt: null });
-      expect(await store.canCleanConversation('node', 'chat')).toBe(true);
+      expect(await store.withoutScheduledConversations('node', ['chat'])).toEqual(['chat']);
       await expect(
         commandsForChat.invokeConversation('node', {
           ...chat,

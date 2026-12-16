@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { automationExecutionApiVersion, createEnvelope } from '@myagentroam/protocol';
+import { NodeRequestError } from '@myagentroam/server-core/node-request-error';
 import { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
 import type { AutomationClaim } from '@myagentroam/server-core/automation-store';
 import { createNodeControl } from '../../src/composition/node-control-factory.js';
@@ -64,6 +65,19 @@ test('Server automation dispatch requires fresh Node capability and a live admis
       () => false,
       {
         automationDispatch: bridge,
+        personalAgentTool: async (_id, input) => {
+          if (input.command.action === 'nodes') throw new Error('private diagnostic');
+          throw new NodeRequestError(
+            {
+              error: 'APPROVAL_EXPIRED',
+              message: 'The original approval expired.',
+              details: 'No decision was made.',
+              parameters: { count: 1 }
+            },
+            'relay-1',
+            'node'
+          );
+        },
         automationTool: async (id, request) => {
           toolCalls.push({ nodeId: id, ...request });
           return { items: [] };
@@ -145,8 +159,8 @@ test('Server automation dispatch requires fresh Node capability and a live admis
       )
     );
     await expect.poll(() => control!.automationConnection(nodeId)).toBeDefined();
-    const callTool = async (payload: unknown) => {
-      const call = createEnvelope('automation.tool.call', payload);
+    const callTool = async (payload: unknown, type = 'automation.tool.call') => {
+      const call = createEnvelope(type, payload);
       const response = new Promise<Record<string, unknown>>((resolve) => {
         const onMessage = (message: Buffer) => {
           const envelope = JSON.parse(message.toString());
@@ -159,6 +173,36 @@ test('Server automation dispatch requires fresh Node capability and a live admis
       old.send(JSON.stringify(call));
       return response;
     };
+    const source = { source: 'MANUAL', userId: 1, conversationId: 'chat', revision: 1 };
+    await expect(
+      callTool(
+        {
+          ...source,
+          command: {
+            action: 'approval.show',
+            nodeId,
+            workspaceId: workspace.id,
+            sessionId: 's',
+            runId: 'r',
+            approvalId: 'a'
+          }
+        },
+        'personal-agent.call'
+      )
+    ).resolves.toEqual({
+      error: {
+        code: 'APPROVAL_EXPIRED',
+        message: 'The original approval expired.',
+        details: 'No decision was made.',
+        parameters: { count: 1 },
+        upstreamRequestId: 'relay-1'
+      }
+    });
+    await expect(
+      callTool({ ...source, command: { action: 'nodes' } }, 'personal-agent.call')
+    ).resolves.toEqual({
+      error: { code: 'INTERNAL_ERROR', message: expect.not.stringContaining('private diagnostic') }
+    });
     const tool = {
       workspaceId: workspace.id,
       sessionId: 'session-1',
