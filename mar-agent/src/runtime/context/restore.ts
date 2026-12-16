@@ -83,14 +83,6 @@ export async function restoreMessages(
       notes.push({ record, value });
       summaries.set(value.cut.recordId, notes);
     }
-  const removedAliases = new Set(
-    projection.checkpoint?.replacements.flatMap((item) =>
-      item.kind === 'TOOL_CALL_INPUT' ? item.providerAliasTargets.map((t) => t.recordId) : []
-    )
-  );
-  const modelProjection = new Map(
-    projection.entries.map((entry) => [entry.record.recordId, entry.message] as const)
-  );
   let ignoredImages = 0;
   let currentTurnUserIndex: number | undefined;
   let environmentState: EnvironmentContextState | undefined;
@@ -199,8 +191,9 @@ export async function restoreMessages(
         const item = retained[i];
         if (!item || typeof item !== 'object') continue;
         const id = retainedGcId(record, i);
-        if (removedAliases.has(id)) continue;
-        const message = modelProjection.get(id) ?? restoreCompactTail(item);
+        const message = projection.byRecordId.has(id)
+          ? projection.byRecordId.get(id)
+          : restoreCompactTail(item);
         if (message) {
           if (options.includeImages && (item as Record<string, unknown>).inputRef !== undefined) {
             const input = appliedInputRecord({
@@ -237,7 +230,7 @@ export async function restoreMessages(
         content: `A previously admitted run_command (call ID ${call}; ${location}) may have run, but no tool result was committed. Verify its effects before attempting the operation again.`
       });
     } else if (record.type === 'model.context') {
-      const message = modelProjection.get(record.recordId);
+      const message = projection.byRecordId.get(record.recordId);
       if (message) {
         messages.push(message);
         if (message.role === 'tool' && message.callId !== undefined) {

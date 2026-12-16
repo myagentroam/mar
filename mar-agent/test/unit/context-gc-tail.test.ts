@@ -78,6 +78,62 @@ async function appendSuccessfulRollout(
   return { usage, completed };
 }
 describe('GC after rolling Compact', () => {
+  it('does not restore a filtered call when a later execution reuses its ID', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-gc-reused-tail-'));
+    homes.push(home);
+    const store = await JsonlSessionStore.open(home);
+    try {
+      const { id } = await store.createSession({
+        workspace: '/workspace',
+        title: 'Interrupted call'
+      });
+      const call = {
+        role: 'tool_call' as const,
+        name: 'example',
+        callId: 'reused',
+        content: '',
+        arguments: { text: 'interrupted' }
+      };
+      const alias = {
+        role: 'provider' as const,
+        provider: 'OPENAI_RESPONSES' as const,
+        content: '',
+        item: {
+          type: 'function_call',
+          id: 'old',
+          name: call.name,
+          call_id: call.callId,
+          arguments: '{}'
+        }
+      };
+      const append = (executionId: string, payload: unknown) =>
+        store.append(id, { type: 'model.context', executionId, payload });
+      const native = await append('old', alias);
+      const original = await append('old', call);
+      await store.compact(id, {
+        summary: 'Continue',
+        retainedModelContext: [alias, call, { role: 'assistant', content: 'Unaffected' }],
+        retainedGcSources: [native.sequence, original.sequence, null]
+      });
+      const current = { ...call, arguments: { text: 'current' } };
+      await append('new', current);
+      await append('new', { role: 'tool', name: call.name, callId: call.callId, content: 'done' });
+      const records = (await store.readExecutionState(id)).contextRecords;
+      const projection = buildContextProjection(records);
+      expect(projection.entries.map((e) => e.message.role)).toEqual(['tool_call', 'tool']);
+      const restored = await restoreMessages(store, id, records, {
+        includeImages: false,
+        projection
+      });
+      expect(
+        restored.messages.filter((m) => m.role === 'tool_call' || m.role === 'provider')
+      ).toEqual([current]);
+      expect(restored.messages.some((m) => m.content === 'Unaffected')).toBe(true);
+    } finally {
+      await store.close();
+    }
+  });
+
   it('ages retained observations from installation and restores the selected occurrence only', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-gc-retained-'));
     homes.push(home);
