@@ -1,4 +1,5 @@
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
+import { retainedGcMessages } from '../../session/context-gc-tail.js';
 import { restoreNativeModelContext } from '../../model/native-context.js';
 import { appliedInputRecord } from '../../session/deferred-input.js';
 import { inputMetadataFromRecord } from '../../session/record-projection.js';
@@ -29,6 +30,8 @@ export interface ContextProjectionEntry {
 
 export interface ContextProjection {
   readonly entries: readonly ContextProjectionEntry[];
+  /** A present key with no message is a retained item excluded by the projection. */
+  readonly byRecordId: ReadonlyMap<string, ModelMessage | undefined>;
   readonly checkpoint?: ContextGcCheckpointPayload;
 }
 
@@ -40,6 +43,7 @@ export function buildContextProjection(
 ): ContextProjection {
   let activeModelId: string | undefined;
   const rawEntries: ContextProjectionEntry[] = [];
+  const byRecordId = new Map<string, ModelMessage | undefined>();
   for (const record of records) {
     if (record.type === 'execution.header') {
       activeModelId = modelIdFromPayload(record.payload);
@@ -48,6 +52,20 @@ export function buildContextProjection(
     if (record.type === 'compact.completed') {
       activeModelId = modelIdFromPayload(record.payload);
       rawEntries.splice(0);
+      byRecordId.clear();
+      for (const source of retainedGcMessages(record)) {
+        // Restore must not revive an alias or an unpaired call from the raw tail.
+        byRecordId.set(source.recordId, undefined);
+        if (
+          source.type !== 'model.context' ||
+          !isRecord(source.payload) ||
+          source.payload.contextKind === 'compact_control' ||
+          (source.payload.contextKind === 'private' && source.payload.role !== 'provider')
+        )
+          continue;
+        const message = restoreModelContext(source.payload, activeModelId);
+        if (message) rawEntries.push({ record: source, message });
+      }
       continue;
     }
     if (record.type !== 'model.context' || !isRecord(record.payload)) continue;
@@ -72,11 +90,12 @@ export function buildContextProjection(
     valid?.payload.replacements ?? []
   );
   const paired = filterPairedContext(applied.messages, applied.messageSources);
-  const entries = paired.messages.map((message, index) => ({
-    message,
-    record: paired.messageSources[index]!
-  }));
-  return { entries, ...(valid ? { checkpoint: valid.payload } : {}) };
+  const entries = paired.messages.map((message, index) => {
+    const record = paired.messageSources[index]!;
+    byRecordId.set(record.recordId, message);
+    return { message, record };
+  });
+  return { entries, byRecordId, ...(valid ? { checkpoint: valid.payload } : {}) };
 }
 
 export function applyContextGcReplacementsToMessages(

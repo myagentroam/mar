@@ -17,7 +17,7 @@ import {
 } from '../../src/session/code-observation-projection.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 
-it.each(['structured', 'truncated'] as const)(
+it.each(['structured', 'truncated', 'retained', 'retained without admission'] as const)(
   'commits and restores an exec that finished before its model call was recorded (%s)',
   async (mode) => {
     const home = await mkdtemp(join(tmpdir(), 'mar-gc-early-exec-'));
@@ -48,7 +48,9 @@ it.each(['structured', 'truncated'] as const)(
         callId,
         input: { command }
       });
-      const admitted = await append('tool.early_admitted', { callId });
+      const admitted = await append('tool.early_admitted', {
+        callId: mode === 'retained without admission' ? 'unrelated' : callId
+      });
       await append('tool.completed', {
         type: 'tool.completed',
         toolName: 'run_command',
@@ -56,7 +58,7 @@ it.each(['structured', 'truncated'] as const)(
         truncated: mode === 'truncated',
         data
       });
-      await append('model.context', {
+      const call = await append('model.context', {
         role: 'tool_call',
         name: 'run_command',
         callId,
@@ -67,8 +69,19 @@ it.each(['structured', 'truncated'] as const)(
         role: 'tool',
         name: 'run_command',
         callId,
-        content: mode === 'structured' ? JSON.stringify({ ...data, stdout }) : `${stdout}…`
+        content: mode !== 'truncated' ? JSON.stringify({ ...data, stdout }) : `${stdout}…`
       });
+      const retained = mode.startsWith('retained');
+      if (retained)
+        await store.compact(id, {
+          summary: 'Retained command',
+          modelId: 'coding',
+          contextWindowTokens: 10000,
+          retainedModelContext: buildContextProjection(await store.read(id)).entries.map(
+            (entry) => entry.message
+          ),
+          retainedGcSources: [call.sequence, result.sequence]
+        });
       for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('usage.updated', { type: 'usage.updated', ...usage });
@@ -92,24 +105,33 @@ it.each(['structured', 'truncated'] as const)(
         });
       };
       const draft = plan(records)?.draft;
+      if (mode === 'retained without admission') {
+        expect(draft).toBeUndefined();
+        return;
+      }
+      const evidenceSequence = retained
+        ? buildContextProjection(records).entries.find((e) => e.message.role === 'tool')!.record
+            .sequence
+        : result.sequence;
       expect(draft?.replacements).toMatchObject([
-        { kind: 'TOOL_CALL_INPUT', callId, evidenceSequence: result.sequence },
-        { kind: 'EXEC_OUTPUT', callId, evidenceSequence: result.sequence }
+        { kind: 'TOOL_CALL_INPUT', callId, evidenceSequence },
+        { kind: 'EXEC_OUTPUT', callId, evidenceSequence }
       ]);
       const checkpoint = await store.commitContextGc(id, draft!, records);
-      for (const incompleteHistory of [
-        records.filter((record) => record.sequence !== admitted.sequence),
-        records.map((record) =>
-          record.sequence === started.sequence ? { ...record, executionId: 'other' } : record
-        ),
-        records.map((record) =>
-          record.sequence === admitted.sequence ? { ...record, turnId: 'other' } : record
-        ),
-        records.filter((record) => record.sequence !== result.sequence)
-      ]) {
-        expect(plan(incompleteHistory)).toBeUndefined();
-        expect(validateContextGcCheckpoint(incompleteHistory, checkpoint)).toBeUndefined();
-      }
+      if (!retained)
+        for (const incompleteHistory of [
+          records.filter((record) => record.sequence !== admitted.sequence),
+          records.map((record) =>
+            record.sequence === started.sequence ? { ...record, executionId: 'other' } : record
+          ),
+          records.map((record) =>
+            record.sequence === admitted.sequence ? { ...record, turnId: 'other' } : record
+          ),
+          records.filter((record) => record.sequence !== result.sequence)
+        ]) {
+          expect(plan(incompleteHistory)).toBeUndefined();
+          expect(validateContextGcCheckpoint(incompleteHistory, checkpoint)).toBeUndefined();
+        }
       await store.close();
       store = await JsonlSessionStore.open(home);
       const restored = buildContextProjection((await store.readExecutionState(id)).contextRecords);

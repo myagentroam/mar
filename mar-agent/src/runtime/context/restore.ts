@@ -14,6 +14,7 @@ import {
   compactSummaryMessage,
   historicalCompactSummary
 } from '../compaction/history.js';
+import { retainedGcId } from '../../session/context-gc-tail.js';
 import { restoreCompactTail } from '../compaction/retained-context.js';
 import { MODEL_ROLLOUT_CLOSED, retainedRolloutOffsets } from '../compaction/rollouts.js';
 import type { EnvironmentContextState } from './contracts.js';
@@ -82,9 +83,6 @@ export async function restoreMessages(
       notes.push({ record, value });
       summaries.set(value.cut.recordId, notes);
     }
-  const modelProjection = new Map(
-    projection.entries.map((entry) => [entry.record.recordId, entry.message] as const)
-  );
   let ignoredImages = 0;
   let currentTurnUserIndex: number | undefined;
   let environmentState: EnvironmentContextState | undefined;
@@ -192,7 +190,10 @@ export async function restoreMessages(
         }
         const item = retained[i];
         if (!item || typeof item !== 'object') continue;
-        const message = restoreCompactTail(item);
+        const id = retainedGcId(record, i);
+        const message = projection.byRecordId.has(id)
+          ? projection.byRecordId.get(id)
+          : restoreCompactTail(item);
         if (message) {
           if (options.includeImages && (item as Record<string, unknown>).inputRef !== undefined) {
             const input = appliedInputRecord({
@@ -229,7 +230,7 @@ export async function restoreMessages(
         content: `A previously admitted run_command (call ID ${call}; ${location}) may have run, but no tool result was committed. Verify its effects before attempting the operation again.`
       });
     } else if (record.type === 'model.context') {
-      const message = modelProjection.get(record.recordId);
+      const message = projection.byRecordId.get(record.recordId);
       if (message) {
         messages.push(message);
         if (message.role === 'tool' && message.callId !== undefined) {

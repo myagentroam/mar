@@ -11,7 +11,7 @@ import {
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
   contextGcCodePreview,
-  hasGenericContextGcPreview,
+  contextGcCodeValueReplacement,
   normalizeContextGcCodeModeInput
 } from '../../session/context-gc-replacements.js';
 
@@ -50,12 +50,17 @@ export function collectCodeModeCandidates(
     )
       continue;
     for (const observation of group.result.message.observations ?? []) {
-      if (observation.type !== 'value' || !hasGenericContextGcPreview(observation.value)) continue;
+      if (observation.type !== 'value') continue;
       const target = targetFor(group.result.record, {
         ...group.result.message,
         observationId: observation.id
       });
       if (!target || existingTargets.has(contextGcTargetKey(target))) continue;
+      const replacementContent = contextGcCodeValueReplacement(
+        observation.value,
+        observation.truncated === true
+      );
+      if (replacementContent === undefined) continue;
       const evidenceSequence = group.result.record.sequence;
       const protection = input.protection!.after(evidenceSequence);
       const candidate: ContextCandidate = {
@@ -64,10 +69,7 @@ export function collectCodeModeCandidates(
             kind: 'CODE_MODE_OUTPUT',
             callId: group.callId,
             target,
-            replacementContent: contextGcCodeModeOutputReplacement(
-              observation.value,
-              observation.truncated === true
-            ),
+            replacementContent,
             evidenceSequence
           }
         ],

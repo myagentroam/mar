@@ -1,3 +1,4 @@
+import { captureRetainedGcEvidence } from '../compact-gc-evidence.js';
 import { mapMediaBytes, type ModelMedia, type MediaAudio } from '../../../model/media.js';
 import { randomUUID } from 'node:crypto';
 import type { SessionHistoryScanInput } from '../../history-search.js';
@@ -2286,6 +2287,21 @@ export class JsonlSessionStore implements SessionStore {
           ])
         };
         options.signal?.throwIfAborted();
+        // Only the retained suffix can supply tool evidence. Do not depend on live
+        // callbacks: a retained cell can settle in another execution.
+        const retainedGcEvidence = await captureRetainedGcEvidence(
+          input,
+          (legacyRecords && contextGcBaseFromRecords(legacyRecords)) ??
+            (meta.resume?.compactSequence !== undefined && meta.resume.state?.compactRecordId
+              ? {
+                  type: 'COMPACT',
+                  sequence: meta.resume.compactSequence,
+                  recordId: meta.resume.state.compactRecordId
+                }
+              : { type: 'SESSION_START', firstSequence: 1 }),
+          this.#compactRecordsFromTail(meta, legacyRecords, options.signal)
+        );
+        options.signal?.throwIfAborted();
         const checkpoint: SessionRecordInput = {
           type: 'compact.completed',
           payload: {
@@ -2308,6 +2324,7 @@ export class JsonlSessionStore implements SessionStore {
             ...(input.retainedModelContext?.length
               ? { retainedModelContext: input.retainedModelContext }
               : {}),
+            ...(retainedGcEvidence.length ? { retainedGcEvidence } : {}),
             ...(input.retainedRolloutBoundaries?.length
               ? { retainedRolloutBoundaries: input.retainedRolloutBoundaries }
               : {}),
@@ -2882,6 +2899,27 @@ export class JsonlSessionStore implements SessionStore {
         meta.storage?.encoding ?? 1
       )
     ).find((record) => record.sequence === sequence);
+  }
+  async *#compactRecordsFromTail(
+    meta: SessionMeta,
+    legacy: readonly SessionRecord[] | undefined,
+    signal?: AbortSignal
+  ) {
+    if (legacy) {
+      for (let i = legacy.length - 1; i >= 0; i--) yield legacy[i]!;
+      return;
+    }
+    for (const segment of [...(meta.segments ?? [])].sort((a, b) => b.number - a.number)) {
+      const path = this.#segmentPath(meta.id, segment.number, meta);
+      for await (const record of readRecordsFromTail(
+        path,
+        undefined,
+        meta.storage?.encoding ?? 1
+      )) {
+        signal?.throwIfAborted();
+        yield record;
+      }
+    }
   }
   async #readFromSequence(meta: SessionMeta, sequence: number): Promise<SessionRecord[]> {
     const segments = (meta.segments ?? [])

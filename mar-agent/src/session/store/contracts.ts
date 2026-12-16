@@ -81,6 +81,8 @@ export interface SessionStoreCompactInput {
   preparedCompactId?: string;
   replacementHistory?: readonly CompactHistoryMessage[];
   retainedModelContext?: readonly ModelMessage[];
+  /** Write-only source locators for retained tools, indexed like retainedModelContext. */
+  retainedGcSources?: readonly (number | null)[];
   retainedRolloutBoundaries?: readonly number[];
   worldTail?: import('../../runtime/compaction/world-tail.js').CompactWorldTail;
   inlineMediaState?: import('../inline-media.js').InlineMediaState;
