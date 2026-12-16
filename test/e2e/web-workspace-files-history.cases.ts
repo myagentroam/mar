@@ -1625,6 +1625,47 @@ test('Reload marks uploads interrupted in notifications, permits resume or delet
   );
 });
 
+test('An unread Work notification opens from Conversations despite a failed list refresh', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));
+  const now = Date.now();
+  const row: ServerNotification = {
+    id: 'work-run',
+    kind: 'run',
+    title: '工作区：对话模式',
+    message: '运行已完成，点击查看相关会话。',
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: now + 60_000,
+    read: false,
+    target: {
+      targetType: 'WORKSPACE_SESSION',
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      sessionId: 'session-1'
+    }
+  };
+  let failRefresh = false;
+  await page.route('**/api/notifications', (route) =>
+    failRefresh ? route.fulfill({ status: 503 }) : json(route, { notifications: [row] })
+  );
+  await page.goto('/console?view=conversations');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await expect(page.locator('.activity-entry-count')).toHaveText('1');
+  await expect(page).toHaveURL(/view=conversations/);
+  failRefresh = true;
+  const failed = page.waitForResponse(
+    (r) => r.url().endsWith('/api/notifications') && r.status() === 503
+  );
+  const panel = await openNotifications(page);
+  await failed;
+  await panel.getByText(row.title).click();
+  await expect(page).not.toHaveURL(/view=conversations/);
+  await expect(page.getByText('正在同步对话', { exact: true })).toBeVisible();
+});
+
 test('Notifications use full timestamps even within the same calendar day', async ({ page }) => {
   const writes: {
     readonly url: string;

@@ -562,7 +562,13 @@ export function createWorkbenchNotificationService(
     const id = typeof input === 'string' ? input : input.id;
     openingNotificationCount += 1;
     try {
-      if (typeof input === 'string' || input.source === 'server') await load();
+      // Visible session rows already have a validated target. A slow or failed panel
+      // refresh must not block navigation; ID-only system links still need resolution.
+      if (
+        typeof input === 'string' ||
+        (input.source === 'server' && input.target.targetType === 'SCHEDULED_TASK')
+      )
+        await load();
       if (
         generation !== loadGeneration ||
         clickGeneration !== notificationClickGeneration ||
@@ -573,7 +579,7 @@ export function createWorkbenchNotificationService(
         (item) =>
           item.id === id &&
           item.expiresAt > Date.now() &&
-          (typeof input !== 'string' || item.source === 'server')
+          item.source === (typeof input === 'string' ? 'server' : input.source)
       );
       if (notification === undefined) return;
       // Session panes confirm reads after activation, never on the click itself.
