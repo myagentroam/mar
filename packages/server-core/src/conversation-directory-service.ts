@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
+  ConversationPinMove,
   ConversationDirectoryChange,
   Conversation,
   ConversationDirectoryPage,
@@ -15,11 +16,11 @@ import type { Pool } from 'mysql2/promise';
 import { ConversationChangeStore } from './conversation-change-store.js';
 import { ConversationCreateStore } from './conversation-create-store.js';
 import { ConversationEntryStore } from './conversation-entry-store.js';
+import { moveDirectoryPin, pinBindings } from './conversation-pin-store.js';
 import { ConversationProjectStore } from './conversation-project-store.js';
 import type {
   SourceCleanup,
   ConversationDirectoryCursorKey,
-  ConversationDirectoryFilter,
   ConversationProjectCursorKey,
   ConversationDirectoryPatch,
   ConversationProjectPatch
@@ -93,7 +94,7 @@ export class ConversationDirectoryService {
   private readonly cursors = new Map<string, CursorState>();
 
   constructor(
-    pool: Pool,
+    private readonly pool: Pool,
     private readonly authorize: (
       userId: number,
       nodeId: string,
@@ -258,6 +259,41 @@ export class ConversationDirectoryService {
     );
     this.pushProject(actor.userId, project.id, 'updated');
     return project;
+  }
+
+  async movePin(actor: ConversationActor, move: ConversationPinMove) {
+    const { userId } = actor;
+    const bindings = new Map<string, string>();
+    const authorized = new Set<string>();
+    if (move.kind === 'conversation') {
+      for (const { nodeId, id } of [move.source, move.target]) {
+        const item = await this.entries.getDirectoryItem(userId, nodeId, id);
+        if (!item) throw new Error('CONVERSATION_NOT_FOUND');
+        const key = nodeId + '\0' + item.templateId;
+        if (!authorized.has(key)) await this.requireAuthorized(userId, nodeId, item.templateId);
+        authorized.add(key);
+        bindings.set(nodeId + '\0' + id, item.templateId);
+      }
+      for (const { node_id, template_id } of await pinBindings(this.pool, userId, move.projectId)) {
+        const key = node_id + '\0' + template_id;
+        if (!authorized.has(key) && (await this.isAuthorized(userId, node_id, template_id)))
+          authorized.add(key);
+      }
+    }
+    const changed = await moveDirectoryPin(
+      this.pool,
+      userId,
+      move,
+      bindings,
+      authorized,
+      this.now()
+    );
+    if (move.kind === 'project') this.pushProject(userId, move.source, 'updated');
+    for (const item of changed) {
+      const { nodeId, id: conversationId, directoryVersion } = item;
+      this.pushDirectory({ userId, nodeId, conversationId, directoryVersion, item });
+    }
+    return { ok: true };
   }
 
   async deleteProject(actor: ConversationActor, projectId: string): Promise<void> {

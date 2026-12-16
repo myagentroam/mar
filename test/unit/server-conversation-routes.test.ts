@@ -78,6 +78,32 @@ describe('Server conversation routes', () => {
       directory = directoryFixture(),
       app = Fastify();
     registerConversationRoutes({ app, ...fixture, directory, publicOrigin: undefined });
+    const move = { kind: 'project', source: 'a', target: 'b', position: 'after' };
+    const endpoint = '/api/conversation-pins';
+    for (const payload of [
+      { ...move, userId: 9 },
+      { ...move, position: 'top' }
+    ])
+      expect(
+        (await app.inject({ method: 'PATCH', headers, url: endpoint, payload })).statusCode
+      ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          headers: { cookie: headers.cookie },
+          url: endpoint,
+          payload: move
+        })
+      ).statusCode
+    ).toBe(403);
+    expect(
+      (await app.inject({ method: 'PATCH', headers, url: endpoint, payload: move })).statusCode
+    ).toBe(200);
+    expect(directory.movePin).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: 7 }),
+      move
+    );
     const url = '/api/conversation-projects';
     expect(
       (

@@ -24,6 +24,7 @@ export function directoryFixture() {
     list: vi.fn(async () => ({ items: [directoryItem()], nextCursor: null })),
     listProjects: vi.fn(async () => ({ items: [project], nextCursor: null })),
     createProject: vi.fn(async () => project),
+    movePin: vi.fn(async () => ({ ok: true })),
     updateProject: vi.fn(async () => project),
     deleteProject: vi.fn(async () => {}),
     getLocation: vi.fn(async () => ({ conversation: directoryItem(), project: null })),

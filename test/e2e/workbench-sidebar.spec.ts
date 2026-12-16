@@ -538,6 +538,15 @@ for (const theme of ['daylight', 'dark']) {
       error: null,
       snapshotSequence: 1
     };
+    let pinFixture = false;
+    const pinProjects = [
+      { ...project, pinnedAt: 10 },
+      { ...project, id: 'beta', name: 'Beta', pinnedAt: 9 }
+    ];
+    const childPins = [projectChat, { ...projectChat, id: 'second', title: 'Second' }];
+    const chatPins = [...chats];
+    const moves: unknown[] = [];
+    const lastMove = Promise.withResolvers<void>();
     let failSecond = false;
     let refreshes = 0;
     await page.route('**/api/**', async (route) => {
@@ -557,6 +566,25 @@ for (const theme of ['daylight', 'dark']) {
             files: projection.filter((file) => !deleted.includes(file.id))
           }
         });
+      }
+      if (pinFixture) {
+        if (path === '/api/conversation-projects')
+          return route.fulfill({ json: { items: pinProjects, nextCursor: null } });
+        if (path === '/api/conversations')
+          return route.fulfill({
+            json: makeConversationDirectoryPage(
+              new URL(route.request().url()).searchParams.has('projectId') ? childPins : chatPins
+            )
+          });
+        if (path === '/api/conversation-pins') {
+          const move = route.request().postDataJSON();
+          moves.push(move);
+          if (moves.length === 6) await lastMove.promise;
+          if (move.kind === 'project') pinProjects.reverse();
+          else if (move.projectId === null) chatPins.reverse();
+          else childPins.reverse();
+          return route.fulfill({ json: { ok: true } });
+        }
       }
       if (path === '/api/conversations')
         return route.fulfill({
@@ -998,6 +1026,75 @@ for (const theme of ['daylight', 'dark']) {
     beforeDeleteResponse = undefined;
     deleted.length = 0;
     failSecond = true;
+    pinFixture = true;
+    await page.reload();
+    await expect(group).toHaveCount(2);
+    const drag = async (from: Locator, to: Locator, y: number) =>
+      from.dragTo(to, { targetPosition: { x: 32, y } });
+    const fromBox = (await group.nth(1).boundingBox())!,
+      toBox = (await group.first().boundingBox())!;
+    await page.mouse.move(fromBox.x + 30, fromBox.y + 14);
+    await page.mouse.down();
+    await page.mouse.move(toBox.x + 30, toBox.y + 5, { steps: 10 });
+    await page.mouse.move(toBox.x + 31, toBox.y + 4);
+    await expect(group.first()).toHaveClass(/pin-before/);
+    expect(await group.first().evaluate((el) => getComputedStyle(el, '::after').height)).toBe(
+      '2px'
+    );
+    await page.mouse.up();
+    await expect(group.first()).toContainText('Beta');
+    expect(moves[0]).toEqual({
+      kind: 'project',
+      source: 'beta',
+      target: project.id,
+      position: 'before'
+    });
+    if ((await group.nth(1).getAttribute('aria-expanded')) !== 'true') await group.nth(1).click();
+    const children = history.locator('.conversation-project-group article');
+    const loose = history.locator('.conversation-ungrouped-group article');
+    await expect(children).toHaveCount(2);
+    await drag(children.first(), loose.first(), 3);
+    await drag(children.first(), children.nth(1), 31);
+    await expect(children.first()).toContainText('Second');
+    expect(moves[1]).toMatchObject({
+      kind: 'conversation',
+      projectId: project.id,
+      position: 'after',
+      source: { id: projectChat.id },
+      target: { id: 'second' }
+    });
+    await drag(loose.nth(1), loose.first(), 3);
+    await expect(loose.first()).toContainText('Another chat');
+    expect(moves[2]).toMatchObject({ kind: 'conversation', projectId: null, position: 'before' });
+    await history.screenshot({ path: testInfo.outputPath('pin-order-' + theme + '.png') });
+    const projectMenu = history.locator('.conversation-project-more-button');
+    await projectMenu.nth(1).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Move up' }).press('Enter');
+    await expect(group.first()).toContainText(project.name);
+    await expect(projectMenu.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Move down' }).press('Enter');
+    await expect(group.first()).toContainText('Beta');
+    await expect(projectMenu.nth(1)).toBeFocused();
+    expect(moves.splice(3)).toMatchObject([
+      { kind: 'project', position: 'before' },
+      { kind: 'project', position: 'after' }
+    ]);
+    const membership = page.waitForRequest(
+      (req) => req.method() === 'PATCH' && req.url().endsWith('/nodes/node-1/conversations/chat-1')
+    );
+    await page.route('**/nodes/node-1/conversations/chat-1', (route) =>
+      route.fulfill({
+        json: makeConversationDirectoryPage([
+          { ...chats[1]!, projectId: project.id, directoryVersion: 2 }
+        ]).items[0]
+      })
+    );
+    await drag(loose.first(), group.nth(1), 8);
+    expect((await membership).postDataJSON()).toEqual({ projectId: project.id });
+    expect(moves).toHaveLength(3);
+    pinFixture = false;
     await page.goto(
       `${fixture.url}conversation-entry.html?workspace-page&sidebar-collapsed&theme=${theme}`
     );
@@ -1017,6 +1114,31 @@ for (const theme of ['daylight', 'dark']) {
     await expect(searchControl).not.toHaveCSS('background-color', hoverFill);
     await expectCreateAlignedToHeading();
     await page.screenshot({ path: testInfo.outputPath(`hosted-history-mobile-${theme}.png`) });
+    pinFixture = true;
+    chatPins.splice(0, chatPins.length, ...chats);
+    await expect(loose.first()).toHaveAttribute('draggable', 'false');
+    const trigger = loose.first().locator('.history-more-button');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Move up' })).toBeDisabled();
+    await page.getByRole('menuitem', { name: 'Move down' }).press('Enter');
+    await expect.poll(() => moves.length).toBe(4);
+    await expect(loose.first()).toContainText('Another chat');
+    await expect(loose.nth(1).locator('.history-more-button')).toBeFocused();
+    expect(moves[3]).toMatchObject({ position: 'after', projectId: null });
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Move down' })).toBeDisabled();
+    await page.getByRole('menuitem', { name: 'Move up' }).press('Enter');
+    await expect(loose.first()).toContainText('Current chat');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Move down' }).press('Enter');
+    await expect.poll(() => moves.length).toBe(6);
+    await searchInput.focus();
+    lastMove.resolve();
+    await expect(loose.first()).toContainText('Another chat');
+    await expect(searchInput).toBeFocused();
+    pinFixture = false;
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(

@@ -27,6 +27,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import { useConversationPinOrder, vPinOrderFocus } from './conversation-pin-order.js';
 import ConversationBranch from './ConversationBranch.vue';
 import WorkbenchSidebarResize from '../workbench/WorkbenchSidebarResize.vue';
 import WorkbenchSidebarPanel from '../workbench/WorkbenchSidebarPanel.vue';
@@ -223,8 +224,33 @@ function setProjectExpanded(projectId: string, expanded: boolean): void {
   else next.delete(projectId);
   expandedProjectIds.value = next;
 }
+const pins = useConversationPinOrder(
+  (pin) => {
+    if (
+      filter.value.trim() ||
+      loadingDirectory.value ||
+      mutatingConversationKey.value !== undefined
+    )
+      return false;
+    if (!('nodeId' in pin))
+      return !props.workspace.loadingProjects.value && !props.workspace.loadingMoreProjects.value;
+    const range = props.workspace.getRange(
+      pin.projectId === null ? ungroupedScope : projectScope(pin.projectId)
+    );
+    return !range.loading;
+  },
+  async (move) => {
+    try {
+      await props.workspace.movePin(move);
+      scheduleVisibleDirectoryRefresh();
+    } catch (error) {
+      showMessage(conversationErrorMessage(error), 'error', error);
+    }
+  }
+);
 function startConversationDrag(event: DragEvent, conversation: Conversation): void {
   if (!event.dataTransfer) return;
+  pins.start(event, conversation);
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData(
     'application/x-myagentroam-conversation',
@@ -239,6 +265,7 @@ function clearProjectDropTarget(event: DragEvent): void {
     current.contains(event.relatedTarget)
   )
     return;
+  pins.clear();
   dropTargetProjectId.value = undefined;
 }
 function dropConversationOnProject(event: DragEvent, projectId: string | null): void {
@@ -1462,6 +1489,7 @@ onBeforeUnmount(() => {
       </div>
       <div
         ref="historyList"
+        v-pin-order-focus="pins.saving.value"
         class="history-list"
         role="region"
         tabindex="0"
@@ -1515,7 +1543,7 @@ onBeforeUnmount(() => {
           >
             {{ translate('conversations.noProjects') }}
           </p>
-          <template v-for="section in group.sections" :key="section.key">
+          <template v-for="(section, projectIndex) in group.sections" :key="section.key">
             <section
               class="conversation-directory-section"
               :class="
@@ -1536,11 +1564,25 @@ onBeforeUnmount(() => {
                       })
                     "
                     :aria-expanded="section.expanded"
-                    :class="{ 'is-drop-target': dropTargetProjectId === section.scope.projectId }"
+                    :class="[
+                      pins.classes(section.project),
+                      { 'is-drop-target': dropTargetProjectId === section.scope.projectId }
+                    ]"
+                    :draggable="!mobileViewport && pins.canMove(section.project)"
+                    @dragstart="pins.start($event, section.project)"
+                    @dragend="pins.end"
                     @click="toggleProject(section.scope.projectId)"
-                    @dragover.prevent="dropTargetProjectId = section.scope.projectId"
+                    @dragover.prevent="
+                      pins.projectDrag()
+                        ? pins.over($event, section.project)
+                        : (dropTargetProjectId = section.scope.projectId)
+                    "
                     @dragleave="clearProjectDropTarget"
-                    @drop="dropConversationOnProject($event, section.scope.projectId)"
+                    @drop="
+                      pins.projectDrag()
+                        ? pins.drop($event, section.project)
+                        : dropConversationOnProject($event, section.scope.projectId)
+                    "
                   >
                     <MarIcon name="chevron-right" class="history-chevron" />
                     <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
@@ -1603,6 +1645,33 @@ onBeforeUnmount(() => {
                             )
                           }}
                         </MarDropdownItem>
+                        <template v-if="pins.canMove(section.project)"
+                          ><MarDropdownItem
+                            :disabled="!pins.canMove(workspace.projects.value[projectIndex - 1])"
+                            @click="
+                              pins.move(
+                                section.project,
+                                workspace.projects.value[projectIndex - 1],
+                                'before'
+                              )
+                            "
+                            ><MarIcon name="chevron-up" />{{
+                              translate('generated.workspaceSessionList.moveUp')
+                            }}</MarDropdownItem
+                          ><MarDropdownItem
+                            :disabled="!pins.canMove(workspace.projects.value[projectIndex + 1])"
+                            @click="
+                              pins.move(
+                                section.project,
+                                workspace.projects.value[projectIndex + 1],
+                                'after'
+                              )
+                            "
+                            ><MarIcon name="chevron-down" />{{
+                              translate('generated.workspaceSessionList.moveDown')
+                            }}</MarDropdownItem
+                          ></template
+                        >
                         <MarDropdownItem @click="renameProject(section.project!)">
                           <MarIcon name="edit" />{{ translate('conversations.renameProject') }}
                         </MarDropdownItem>
@@ -1621,7 +1690,7 @@ onBeforeUnmount(() => {
                   type="button"
                   :aria-expanded="section.expanded"
                   :class="{ 'is-drop-target': dropTargetProjectId === null }"
-                  @dragover.prevent="dropTargetProjectId = null"
+                  @dragover.prevent="!pins.projectDrag() && (dropTargetProjectId = null)"
                   @dragleave="clearProjectDropTarget"
                   @drop="dropConversationOnProject($event, null)"
                   @click="toggleUngrouped"
@@ -1657,17 +1726,26 @@ onBeforeUnmount(() => {
                     {{ translate('conversations.noHistory') }}
                   </p>
                   <article
-                    v-for="conversation in section.items"
+                    v-for="(conversation, chatIndex) in section.items"
                     :key="conversationKey(conversation)"
                     class="mar-session-reorder-item conversation-history-row"
-                    :class="{
-                      selected:
-                        conversation.nodeId === workspace.selectedNodeId.value &&
-                        conversation.id === workspace.selectedConversationId.value
-                    }"
-                    draggable="true"
+                    :class="[
+                      pins.classes(conversation),
+                      {
+                        selected:
+                          conversation.nodeId === workspace.selectedNodeId.value &&
+                          conversation.id === workspace.selectedConversationId.value
+                      }
+                    ]"
+                    :draggable="!mobileViewport"
+                    @dragover="pins.over($event, conversation)"
+                    @dragleave="clearProjectDropTarget"
+                    @drop="pins.drop($event, conversation)"
                     @dragstart="startConversationDrag($event, conversation)"
-                    @dragend="dropTargetProjectId = undefined"
+                    @dragend="
+                      pins.end();
+                      dropTargetProjectId = undefined;
+                    "
                     @mouseenter="hoveredConversationKey = conversationKey(conversation)"
                     @mouseleave="hoveredConversationKey = undefined"
                     @focusin="focusedConversationKey = conversationKey(conversation)"
@@ -1778,6 +1856,25 @@ onBeforeUnmount(() => {
                               )
                             }}
                           </MarDropdownItem>
+                          <template v-if="pins.canMove(conversation)"
+                            ><MarDropdownItem
+                              :disabled="!pins.canMove(section.items[chatIndex - 1])"
+                              @click="
+                                pins.move(conversation, section.items[chatIndex - 1], 'before')
+                              "
+                              ><MarIcon name="chevron-up" />{{
+                                translate('generated.workspaceSessionList.moveUp')
+                              }}</MarDropdownItem
+                            ><MarDropdownItem
+                              :disabled="!pins.canMove(section.items[chatIndex + 1])"
+                              @click="
+                                pins.move(conversation, section.items[chatIndex + 1], 'after')
+                              "
+                              ><MarIcon name="chevron-down" />{{
+                                translate('generated.workspaceSessionList.moveDown')
+                              }}</MarDropdownItem
+                            ></template
+                          >
                           <MarDropdownItem
                             @click="
                               emit('schedule', {

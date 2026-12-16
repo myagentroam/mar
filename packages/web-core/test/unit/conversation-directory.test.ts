@@ -32,6 +32,86 @@ function fixture() {
 }
 
 describe('Personal conversation directory', () => {
+  it('rebuilds the loaded project prefix using the new cursor after a move', async () => {
+    const { request, directory } = fixture();
+    const [a, b, c] = ['a', 'b', 'c'].map((id, i) => ({ ...project, id, pinnedAt: 3 - i }));
+    request
+      .mockResolvedValueOnce({ items: [a, b], nextCursor: 'old' })
+      .mockResolvedValueOnce({ items: [c], nextCursor: null })
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ items: [c, a], nextCursor: 'new' })
+      .mockImplementationOnce(async () => {
+        expect(directory.projects.value.map((p) => p.id)).toEqual(['a', 'b', 'c']);
+        return { items: [b], nextCursor: null };
+      });
+    await directory.loadProjects();
+    await directory.loadMoreProjects();
+    await directory.movePin({ kind: 'project', source: 'c', target: 'a', position: 'before' });
+    expect(request).toHaveBeenLastCalledWith('/api/conversation-projects?limit=2&cursor=new');
+    expect(directory.projects.value.map((p) => p.id)).toEqual(['c', 'a', 'b']);
+  });
+  it('keeps the complete chat prefix when a push supersedes a move mid-refresh', async () => {
+    const { request, directory } = fixture();
+    const [a, b, c] = ['a', 'b', 'c'].map((id, i) => ({ ...item, id, pinnedAt: 3 - i }));
+    const late = Promise.withResolvers<unknown>();
+    request
+      .mockResolvedValueOnce({ items: [a, b], nextCursor: 'old' })
+      .mockResolvedValueOnce({ items: [c], nextCursor: null })
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ items: [c, a], nextCursor: 'middle' })
+      .mockReturnValueOnce(late.promise);
+    await directory.loadDirectoryPage(group);
+    await directory.loadMoreDirectory(group);
+    const moving = directory.movePin({
+      kind: 'conversation',
+      projectId: 'p',
+      source: { nodeId: 'n', id: 'c' },
+      target: { nodeId: 'n', id: 'a' },
+      position: 'before'
+    });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
+    const ids = () => directory.directoryItems(group).map((i) => i.id);
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    const current = { ...c, pinnedAt: 4, directoryVersion: 2 };
+    directory.applyDirectoryMessage({
+      type: 'conversation.directory',
+      nodeId: 'n',
+      conversationId: 'c',
+      directoryVersion: 2,
+      item: current
+    });
+    late.resolve({ items: [b], nextCursor: 'obsolete' });
+    await moving;
+    expect(directory.getRange(group)).toMatchObject({ stale: true, nextCursor: null });
+    request
+      .mockResolvedValueOnce({ items: [current, a], nextCursor: 'fresh' })
+      .mockResolvedValueOnce({ items: [b], nextCursor: null });
+    await directory.loadDirectoryPage(group);
+    expect(ids()).toEqual(['c', 'a', 'b']);
+    expect(directory.getRange(group).nextCursor).toBeNull();
+  });
+  it('refreshes only the reordered range without needing a push', async () => {
+    const { request, directory } = fixture();
+    const other = { ...item, id: 'd', pinnedAt: 1 };
+    request
+      .mockResolvedValueOnce({ items: [{ ...item, pinnedAt: 2 }, other], nextCursor: 'old' })
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({
+        items: [other, { ...item, pinnedAt: 0, directoryVersion: 2 }],
+        nextCursor: null
+      });
+    await directory.loadDirectoryPage(group);
+    await directory.movePin({
+      kind: 'conversation',
+      projectId: 'p',
+      source: { nodeId: 'n', id: 'c' },
+      target: { nodeId: 'n', id: 'd' },
+      position: 'after'
+    });
+    expect(directory.directoryItems(group).map((i) => i.id)).toEqual(['d', 'c']);
+    expect(directory.getRange(group).nextCursor).toBeNull();
+    expect(directory.projectsStale.value).toBe(false);
+  });
   it('allows a fresh authorized read after access returns, not a late response or a deleted chat', async () => {
     const { request, directory } = fixture();
     const old = Promise.withResolvers<unknown>();

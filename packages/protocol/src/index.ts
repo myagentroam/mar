@@ -3452,6 +3452,29 @@ export const conversationSchema = conversationRuntimeSummarySchema
   })
   .extend(directoryFields);
 export type Conversation = z.infer<typeof conversationSchema>;
+const pinTarget = z.object({ nodeId: protocolIdSchema, id: protocolIdSchema }).strict();
+const pinPosition = z.enum(['before', 'after']);
+export const conversationPinMoveSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('project'),
+      source: protocolIdSchema,
+      target: protocolIdSchema,
+      position: pinPosition
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('conversation'),
+      projectId: directoryFields.projectId,
+      source: pinTarget,
+      target: pinTarget,
+      position: pinPosition
+    })
+    .strict()
+]);
+export type ConversationPinMove = z.infer<typeof conversationPinMoveSchema>;
+
 export const conversationProjectSchema = z
   .object({
     id: protocolIdSchema,

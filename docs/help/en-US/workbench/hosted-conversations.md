@@ -111,7 +111,9 @@ A project is a private group that syncs across your devices. Conversations in it
 
 When no chat is selected, the newest chat opens, whether it belongs to a project or not. Its project stays collapsed.
 
-Projects come first. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. Most recently pinned items come first, followed by other items in creation order, newest first. Replies don’t change that order.
+Projects come first. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned items appear in creation order, newest first. Replies don’t change that order.
+
+To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 
 **Delete project** removes the group only. Its conversations return to the list below the projects and keep their pins.
 

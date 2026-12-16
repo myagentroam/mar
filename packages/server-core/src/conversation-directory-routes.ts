@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  conversationPinMoveSchema,
   conversationMetadataUpdateInputSchema,
   conversationProjectSchema,
   conversationListInputSchema
@@ -15,6 +16,7 @@ export type ConversationDirectory = Pick<
   | 'list'
   | 'listProjects'
   | 'createProject'
+  | 'movePin'
   | 'updateProject'
   | 'deleteProject'
   | 'getLocation'
@@ -101,6 +103,12 @@ export function registerConversationDirectoryRoutes({
       parsePublic(z.object({}).strict(), req.body ?? {});
       return directory.deleteProject(actor, projectId(req));
     })
+  );
+  app.patch(
+    '/api/conversation-pins',
+    handle((actor, req) =>
+      directory.movePin(actor, parsePublic(conversationPinMoveSchema, req.body))
+    )
   );
   app.get(
     '/api/conversations',
