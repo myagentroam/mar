@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.16.61",
+  "version": "0.16.62",
   "private": true,
   "type": "module",
   "files": [
