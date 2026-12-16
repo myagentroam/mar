@@ -30,33 +30,20 @@ export class WorkspaceWatchController {
       if (active === undefined) throw new Error('WORKSPACE_WATCH_NOT_FOUND');
       return this.accepted(active);
     }
-    const topics = this.options.watch.parseTopics(input);
+    const { handoff, ...topics } = this.options.watch.parseTopics(input);
     const existing = this.options.watch.existing(workspace.id, key);
-    const groupOnly =
+    const sameResources =
       existing !== undefined &&
       existing.topics.sessions === topics.sessions &&
-      existing.topics.sessionGroup !== topics.sessionGroup &&
       existing.topics.changes === topics.changes &&
       JSON.stringify(existing.topics.files) === JSON.stringify(topics.files) &&
       (existing.prepareFiles === true) === (input.prepareFiles === true);
+    const groupOnly = sameResources && existing.topics.sessionGroup !== topics.sessionGroup;
     const navigationOnly =
-      existing !== undefined &&
-      existing.topics.sessions === topics.sessions &&
-      existing.topics.sessionGroup === topics.sessionGroup &&
-      existing.topics.changes === topics.changes &&
-      JSON.stringify(existing.topics.files) === JSON.stringify(topics.files) &&
-      !sameNavigation(existing.topics.sessionNavigation, topics.sessionNavigation) &&
-      (existing.prepareFiles === true) === (input.prepareFiles === true);
-    if (
-      existing !== undefined &&
-      existing.watchId === input.watchId &&
-      existing.topics.sessions === topics.sessions &&
-      existing.topics.sessionGroup === topics.sessionGroup &&
-      existing.topics.changes === topics.changes &&
-      JSON.stringify(existing.topics.files) === JSON.stringify(topics.files) &&
-      sameNavigation(existing.topics.sessionNavigation, topics.sessionNavigation) &&
-      (existing.prepareFiles === true) === (input.prepareFiles === true)
-    ) {
+      sameResources &&
+      !groupOnly &&
+      !sameNavigation(existing.topics.sessionNavigation, topics.sessionNavigation);
+    if (sameResources && !groupOnly && !navigationOnly && existing.watchId === input.watchId) {
       this.options.watch.renew(workspace.id, key, input.watchId as string);
       return this.accepted(existing);
     }
@@ -77,7 +64,8 @@ export class WorkspaceWatchController {
     void this.options.snapshots.initial(
       workspace,
       watch,
-      groupOnly || navigationOnly ? existing : undefined
+      groupOnly || navigationOnly ? existing : undefined,
+      navigationOnly ? handoff : undefined
     );
     if (watch.prepareFiles && !navigationOnly)
       this.options.snapshots.prewarmFiles(workspace, watch);
