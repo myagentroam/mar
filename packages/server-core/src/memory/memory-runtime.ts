@@ -1,6 +1,7 @@
 import { MemoryError } from './memory-error.js';
 import { randomUUID } from 'node:crypto';
 import {
+  safePublicError,
   memoryPageSchema,
   memoryRecallSchema,
   memorySettlementSchema,
@@ -25,13 +26,24 @@ export class MemoryRuntime {
   private running: Promise<void> | undefined;
   constructor(
     private readonly memory: MemoryService,
-    private readonly history: MemoryHistory
+    private readonly history: MemoryHistory,
+    private readonly onFailure?: (failure: {
+      stage: 'poll' | 'learn';
+      code: string;
+      nodeId?: string;
+    }) => void
   ) {}
   start() {
     this.timer = setInterval(() => {
       if (!this.running)
         this.running = this.drain()
-          .catch(() => undefined)
+          .catch((error) => {
+            if (!this.memory.signal.aborted)
+              this.onFailure?.({
+                stage: 'poll',
+                code: safePublicError(error, 'MEMORY_POLL_FAILED').code
+              });
+          })
           .finally(() => {
             this.running = undefined;
           });
@@ -164,7 +176,13 @@ export class MemoryRuntime {
       signal.throwIfAborted();
       try {
         await this.learn(s, cfg.modelId, signal, cfg.reasoningEffort);
-      } catch {
+      } catch (error) {
+        if (signal.aborted) return;
+        this.onFailure?.({
+          stage: 'learn',
+          code: safePublicError(error, 'MEMORY_LEARN_FAILED').code,
+          nodeId: s.nodeId
+        });
         await this.memory.store.deferSource(s);
       }
     }

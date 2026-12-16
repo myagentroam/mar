@@ -75,8 +75,8 @@ export class MemoryStore {
   }
   async deferSource(s: MemorySource) {
     await this.pool.execute(
-      `UPDATE conversation_memory_sources SET updated_at=? WHERE ${owner} AND progress_id=? AND pending=1`,
-      [Date.now(), ...args(s), s.progressId]
+      `UPDATE conversation_memory_sources SET updated_at=? WHERE ${owner} AND progress_id=? AND pending=1 AND position=? AND upper_bound=?`,
+      [Date.now(), ...args(s), s.progressId, s.position, s.upper]
     );
   }
   // Consume scheduling eligibility, not the read position. Failed inference is not retried until new input.

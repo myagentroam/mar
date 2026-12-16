@@ -581,6 +581,46 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
   }
 );
 
+it('reports background failures without logging source data and keeps polling', async () => {
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  const source = {
+    userId: 1,
+    nodeId: 'node',
+    conversationId: 'private-id',
+    progressId: 'progress',
+    position: 'private-cursor',
+    upper: 'upper'
+  };
+  vi.spyOn(memory, 'configuration').mockResolvedValue({
+    enabled: true,
+    modelId: 'model',
+    reasoningEffort: 'low'
+  });
+  vi.spyOn(memory.store, 'pendingSources')
+    .mockRejectedValueOnce(new Error('private database error'))
+    .mockResolvedValue([source]);
+  const defer = vi.spyOn(memory.store, 'deferSource').mockResolvedValue(undefined);
+  const report = vi.fn();
+  const runtime = new MemoryRuntime(memory, { read: vi.fn() }, report);
+  vi.spyOn(runtime, 'learn')
+    .mockRejectedValueOnce(new Error('USER_AUTHORIZATION_REQUIRED'))
+    .mockResolvedValue(undefined);
+  vi.useFakeTimers();
+  try {
+    runtime.start();
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(report.mock.calls).toEqual([
+      [{ stage: 'poll', code: 'MEMORY_POLL_FAILED' }],
+      [{ stage: 'learn', code: 'USER_AUTHORIZATION_REQUIRED', nodeId: 'node' }]
+    ]);
+    expect(defer).toHaveBeenCalledWith(source);
+    expect(runtime.learn).toHaveBeenCalledTimes(2);
+  } finally {
+    await runtime.close();
+    vi.useRealTimers();
+  }
+});
+
 it('polls every 30 seconds for sources quiet for five minutes', async () => {
   const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
   const pending = vi.spyOn(memory.store, 'pendingSources').mockResolvedValue([]);
