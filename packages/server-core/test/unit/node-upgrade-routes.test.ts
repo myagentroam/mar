@@ -93,8 +93,16 @@ describe('Node upgrade reporting endpoint', () => {
         const input = {
           method: 'POST' as const,
           url: '/api/nodes/node/upgrade',
+          payload: { targetVersion: '1.2.3' },
           headers: { cookie: 'mar_user_session=session', 'x-csrf-token': 'csrf' }
         };
+        for (const payload of [{}, { targetVersion: '1.2.2' }]) {
+          const conflict = await app.inject({ ...input, payload });
+          expect(conflict.statusCode).toBe(409);
+          expect(conflict.json().error.code).toBe('NODE_UPGRADE_TARGET_CHANGED');
+          expect(requestNode).not.toHaveBeenCalled();
+          expect(record).toBeNull();
+        }
         expect((await app.inject(input)).statusCode).toBe(409);
         const snapshot = await progress.snapshot('node');
         expect(snapshot?.state).toBe(

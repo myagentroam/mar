@@ -73,12 +73,13 @@ export function createWorkbenchEntityController(options: {
 
   async function deleteSession(session: Session): Promise<void> {
     const nodeId = options.workspaceTarget.value?.nodeId;
-    if (!(await options.actions.deleteSession(session))) return;
-    if (nodeId !== undefined) {
-      options.caches.removeSession(nodeId, session.workspaceId, session.id);
-      options.releaseSessionDraft(nodeId, session.workspaceId, session.id);
-    }
-    if (options.workspaceTarget.value?.nodeId !== nodeId) return;
+    if (nodeId === undefined) return;
+    const { workspaceId, id } = session;
+    const confirmed = await options.actions.deleteSession(session, () => {
+      options.caches.removeSession(nodeId, workspaceId, id);
+      options.releaseSessionDraft(nodeId, workspaceId, id);
+    });
+    if (!confirmed || options.workspaceTarget.value?.nodeId !== nodeId) return;
     const wasSelected = options.selectedSessionId.value === session.id;
     options.removeSessionId(session.id);
     if (wasSelected) {

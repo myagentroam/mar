@@ -89,19 +89,37 @@ export class MemoryRuntime {
     const pages = await Promise.all(
       cues.map(async (cue) => {
         // The cue is user-owned. The independently authorized source may no longer be readable.
-        if (!cue.attached) return;
+        if (!cue.attached || cue.ranges === null) return;
         const source = { conversationId: cue.conversationId, nodeId: cue.nodeId };
         const raw = await this.history
           .read(
             { userId, ...source },
-            { kind: 'recall', conversationId: cue.conversationId, refs: cue.messages }
+            {
+              kind: 'recall',
+              conversationId: cue.conversationId,
+              refs: cue.messages,
+              ranges: cue.ranges
+            }
           )
           .catch(() => undefined);
         if (raw === undefined) return;
         const { data: page } = memoryPageSchema.safeParse(raw);
         // A surviving assistant reply alone cannot substantiate a rolled-back user input.
-        if (!page || !cue.messages.every((id) => page.messages.some((m) => m.id === id))) return;
-        return page.messages.filter((m) => cue.messages.includes(m.id));
+        if (!page) return;
+        const messages = page.messages.filter((m) => cue.messages.includes(m.id));
+        // Older Nodes can return an unlocated 1,600-character prefix. Neither that
+        // prefix nor a short read of a located window substantiates the cue.
+        for (const id of cue.messages) {
+          const message = messages.find((m) => m.id === id);
+          const range = cue.ranges?.find((r) => r.id === id);
+          if (
+            !message?.text ||
+            message.text.length > 1200 ||
+            (range && message.text.length !== range.end - range.start)
+          )
+            return;
+        }
+        return messages;
       })
     );
     requireActive();
@@ -109,14 +127,15 @@ export class MemoryRuntime {
     let remaining = 12000;
     const seen = new Set<string>();
     const results = [];
-    for (const [i, { nodeId, conversationId, content, occurredAt }] of cues.entries()) {
+    for (const [i, { nodeId, conversationId, content, occurredAt, ranges }] of cues.entries()) {
       if (!remaining) break;
       const excerpts = [];
       for (const message of pages[i] ?? []) {
         if (!remaining) break;
         const key = JSON.stringify([nodeId, conversationId, message.id]);
-        if (seen.has(key)) continue;
-        let end = Math.min(1200, remaining, message.text.length);
+        // Cutting a located window again can discard the very fact it substantiates.
+        if (seen.has(key) || (ranges && message.text.length > remaining)) continue;
+        let end = Math.min(remaining, message.text.length);
         if (/[\uD800-\uDBFF]/u.test(message.text[end - 1]!)) end--;
         if (!end) continue;
         seen.add(key);
@@ -165,7 +184,12 @@ export class MemoryRuntime {
     );
     if (!page.position || page.position === s.position) throw new Error('MEMORY_POSITION_INVALID');
     const before = await this.memory.store.read(s.userId);
-    const users = page.messages.filter((m) => m.role === 'user');
+    // Only the first record can continue a split message from the preceding page.
+    const part = /^#part:(\d+):(.+)$/u.exec(s.position);
+    const messages = page.messages.map((msg, i) =>
+      i === 0 && part && part[2] === msg.id ? { ...msg, offset: Number(part[1]) } : msg
+    );
+    const users = messages.filter((m) => m.role === 'user');
     const items = users.length ? await this.memory.store.index(s.userId) : [];
     const candidates = await this.memory.store.bodies(
       s.userId,
@@ -179,7 +203,7 @@ export class MemoryRuntime {
           model,
           AbortSignal.any([signal, AbortSignal.timeout(90000)]),
           before.summary,
-          { candidates, messages: page.messages, remaining: Math.max(0, cueLimit - items.length) },
+          { candidates, messages, remaining: Math.max(0, cueLimit - items.length) },
           effort
         )
       : { summary: null, create: [], update: [], retire: [] };

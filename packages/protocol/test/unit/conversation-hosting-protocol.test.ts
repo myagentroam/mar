@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  memoryReadSchema,
   conversationFileProjectionSchema,
   conversationHostingCleanupExecuteInputSchema,
   conversationHostingDisableInputSchema,
@@ -122,6 +123,17 @@ const conversationSummary = {
 const { title, titleSource, pinnedAt, projectId, directoryVersion, ...runtimeSummary } =
   conversationSummary;
 describe('conversation hosting protocol', () => {
+  it('bounds recall windows and strips unknown extension fields', () => {
+    const range = { id: 'r', start: 25000, end: 26200 };
+    const input = { kind: 'recall', conversationId: 'c', refs: ['r'], ranges: [range] };
+    expect(
+      memoryReadSchema.parse({ ...input, extra: true, ranges: [{ ...range, extra: true }] })
+    ).toEqual(input);
+    for (const end of [25000, 26201])
+      expect(memoryReadSchema.safeParse({ ...input, ranges: [{ ...range, end }] }).success).toBe(
+        false
+      );
+  });
   it('models hosted directory activity independently from Watch and recent tasks', () => {
     expect(conversationSummarySchema.parse(conversationSummary).activity).toEqual({
       status: 'IDLE',

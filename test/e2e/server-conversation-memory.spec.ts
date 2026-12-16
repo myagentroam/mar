@@ -1,3 +1,4 @@
+import { readMemoryPage } from '../../mar-node/src/runner/mar-agent/memory-tools.js';
 import { expect, test } from '@playwright/test';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -124,12 +125,26 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     let reads = 0;
     const runtime = new MemoryRuntime(memory, {
-      read: async () => {
+      read: async (_, input) => {
         reads++;
-        return {
-          messages: [{ id: 'r', text: 'Choose BM25', time: 1, role: 'user' }],
-          position: 'end'
-        };
+        return readMemoryPage(
+          async () => ({
+            entries: [
+              {
+                kind: 'user',
+                sessionId: 's',
+                turnId: 'turn',
+                executionId: 'e',
+                sequence: 1,
+                historyRecordId: 'r',
+                clientMessageId: 'end',
+                timestamp: new Date(1).toISOString(),
+                text: 'Unrelated preface'.padEnd(27000, 'x') + 'Choose BM25'
+              }
+            ]
+          }),
+          input
+        );
       }
     });
     await memory.configure({ enabled: true, modelId: 'model', reasoningEffort: 'low' });
@@ -158,9 +173,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(await memory.store.pendingSources(cutoff)).toEqual([source]);
     expect(await memory.store.claimSource(source)).toBe(true);
     await memory.store.commit(1, await memory.store.read(1), null, memory.signal, (db) =>
-      memory.store.saveBatch(db, source, '#part:0:r', [], { create: [], update: [], retire: [] })
+      memory.store.saveBatch(db, source, '#part:24000:r', [], {
+        create: [],
+        update: [],
+        retire: []
+      })
     );
-    source.position = '#part:0:r';
+    source.position = '#part:24000:r';
     expect(await memory.store.pendingSources(cutoff - 1)).toEqual([]);
     expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([source]);
     await runtime.learn(source, 'model', memory.signal, 'low');
@@ -175,6 +194,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(runtime.recall('a', query)).rejects.toThrow();
     const result = await runtime.recall('b', query);
     expect(JSON.stringify(result)).toContain('Choose BM25');
+    expect(JSON.stringify(result)).not.toContain('Unrelated preface');
     expect(JSON.stringify(result)).not.toContain('Private cue');
     const [rows] = await pool.query<mysql.RowDataPacket[]>(
       'SELECT summary,body FROM conversation_memory JOIN conversation_memory_cues USING(user_id)'
@@ -214,12 +234,18 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     const snapshot = await memory.store.read(1);
     const ranked = await memory.store.index(1);
     const candidates = await memory.store.bodies(1, ranked);
-    const next = { ...source, position: 'end', upper: 'next' };
+    const next = { ...source, position: '#start:next', upper: 'last' };
     await runtime.report('a', {
       ...change,
       version: 3,
       memory: { ...change.memory, clientMessageId: 'next' }
     });
+    await runtime.report('a', {
+      ...change,
+      version: 4,
+      memory: { ...change.memory, clientMessageId: 'last' }
+    });
+    expect(await memory.store.pendingSources(Date.now())).toContainEqual(next);
     const run = (await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' }))!;
     const other = {
       userId: 1,

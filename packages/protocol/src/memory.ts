@@ -18,6 +18,14 @@ export const memoryRecallSchema = z
     to: z.string().datetime({ offset: true }).optional()
   })
   .strict();
+const memoryRangeSchema = z
+  .object({
+    id,
+    start: z.number().int().nonnegative(),
+    end: z.number().int().positive()
+  })
+  .refine(({ start, end }) => end > start && end - start <= 1200);
+export type MemoryRange = z.infer<typeof memoryRangeSchema>;
 export const memoryReadSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -27,9 +35,12 @@ export const memoryReadSchema = z.discriminatedUnion('kind', [
       upper: id
     })
     .strict(),
-  z
-    .object({ kind: z.literal('recall'), conversationId: id, refs: z.array(id).min(1).max(12) })
-    .strict()
+  z.object({
+    kind: z.literal('recall'),
+    conversationId: id,
+    refs: z.array(id).min(1).max(12),
+    ranges: z.array(memoryRangeSchema).max(12).optional()
+  })
 ]);
 export type MemoryRead = z.infer<typeof memoryReadSchema>;
 export const memoryPageSchema = z

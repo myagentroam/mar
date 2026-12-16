@@ -236,7 +236,7 @@ export function createWorkbenchEntityService(options: {
     }
   }
 
-  async function deleteSession(session: Session): Promise<boolean> {
+  async function deleteSession(session: Session, onDeleted?: () => void): Promise<boolean> {
     const nodeId = options.workspaceTarget.value?.nodeId;
     if (nodeId === undefined || options.canDeleteSession?.(session) === false) return false;
     try {
@@ -274,6 +274,8 @@ export function createWorkbenchEntityService(options: {
                 `/api/agent-sessions/${options.sessionPathId(session.id)}?nodeId=${encodeURIComponent(nodeId)}`,
                 { method: 'DELETE' }
               );
+              // The write can outlive the dialog deadline. Release only its original target.
+              onDeleted?.();
             } finally {
               finishSubmission();
               loading.value = false;

@@ -41,9 +41,11 @@ export class MemoryStore {
     return rows[0]?.progress_id as string | undefined;
   }
   async reportSource(node: string, change: MemoryReady) {
+    // Start a settled batch at its first new input: rollback can erase the previous
+    // upper bound. Later reports extend the batch without moving a partial cursor.
     const { progressId, clientMessageId } = change.memory;
     await this.pool.execute(
-      `UPDATE conversation_memory_sources SET position=COALESCE(position,?),upper_bound=?,pending=1,source_version=?,updated_at=? WHERE user_id=? AND node_id=? AND conversation_id=? AND progress_id=? AND source_version<?`,
+      `UPDATE conversation_memory_sources SET position=IF(position IS NULL OR position=upper_bound,?,position),upper_bound=?,pending=1,source_version=?,updated_at=? WHERE user_id=? AND node_id=? AND conversation_id=? AND progress_id=? AND source_version<?`,
       [
         '#start:' + clientMessageId,
         clientMessageId,
@@ -150,8 +152,8 @@ export class MemoryStore {
     return items.flatMap((c) => {
       const body = selected.get(c.id);
       if (!body) return [];
-      const { content, messages } = JSON.parse(this.#cipher.open(user, c.id, body));
-      return [{ ...c, content, messages }];
+      const { content, messages, ranges } = JSON.parse(this.#cipher.open(user, c.id, body));
+      return [{ ...c, content, messages, ranges }];
     });
   }
   async saveBatch(
@@ -217,7 +219,7 @@ export class MemoryStore {
       const body = this.#cipher.seal(
         s.userId,
         id,
-        JSON.stringify({ content: item.content, messages: item.messages })
+        JSON.stringify({ content: item.content, messages: item.messages, ranges: item.ranges })
       );
       await db.execute(
         'INSERT INTO conversation_memory_cues (user_id,node_id,conversation_id,id,body,occurred_at,reviewed_at,term_count) VALUES (?,?,?,?,?,?,?,?)',

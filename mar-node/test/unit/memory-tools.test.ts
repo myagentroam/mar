@@ -100,6 +100,28 @@ it('resumes from the new input when rollback removed the previous anchor', async
     readMemoryPage(read, { kind: 'learn', conversationId: 'c', position: 'c1', upper: 'missing' })
   ).rejects.toThrow('CONVERSATION_MEMORY_BOUNDARY_UNAVAILABLE');
 });
+it('keeps both new inputs across pages after rollback, excluding the retained history', async () => {
+  const page = await readMemoryPage(
+    async (cursor) =>
+      cursor
+        ? { entries: [user(1, 'old'), user(3, 'first')] }
+        : { entries: [user(4, 'second')], nextCursor: 'older' },
+    { kind: 'learn', conversationId: 'c', position: '#start:c3', upper: 'c4' }
+  );
+  expect(page.messages.map((m) => m.text)).toEqual(['first', 'second']);
+  expect(page.position).toBe('c4');
+});
+
+it('omits oversized unlocated evidence and rejects ranges outside the original message', async () => {
+  const read = async () => ({ entries: [user(1, 'x'.repeat(2000))] });
+  const query = { kind: 'recall' as const, conversationId: 'c', refs: ['rec:1'] };
+  expect((await readMemoryPage(read, query)).messages).toEqual([]);
+  expect(
+    (await readMemoryPage(read, { ...query, ranges: [{ id: 'rec:1', start: 1500, end: 2100 }] }))
+      .messages
+  ).toEqual([]);
+});
+
 it('does not expose recall to a child session', () => {
   const tools = memoryTools('root', 'key', async () => ({ results: [] }));
   for (const sessionId of ['root', 'child'])

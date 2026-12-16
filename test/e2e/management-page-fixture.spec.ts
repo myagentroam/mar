@@ -66,6 +66,7 @@ test('Node version tags show available targets only for online nodes despite upg
     route.fulfill({ json: { statuses: [] } })
   );
   await page.route('**/api/nodes/*/upgrade', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ targetVersion: '0.16.62' });
     requests.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
     await pushed.promise;
     return route.fulfill({ json: {} });
@@ -148,6 +149,22 @@ test('Node version tags show available targets only for online nodes despite upg
   await expect(page.locator('.mar-message--warning').filter({ hasText: '重复推送' })).toBeVisible();
   await expect(page.locator('.mar-message-box')).toHaveCount(0);
   expect(requests).toEqual(['POST /api/nodes/completed/upgrade']);
+
+  await page.route('**/api/nodes/no-history/upgrade', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ targetVersion: '0.16.62' });
+    await route.fulfill({ status: 409, json: { error: { code: 'NODE_UPGRADE_TARGET_CHANGED' } } });
+  });
+  await upgrade('no-history').click();
+  await confirmation.getByRole('button', { name: '推送升级' }).click();
+  await expect(
+    page.locator('.mar-message--warning').filter({ hasText: '目标版本已变化' })
+  ).toBeVisible();
+  await expect(upgrade('no-history')).toBeEnabled();
+  await page.getByRole('button', { name: '推送全部', exact: true }).click();
+  await confirmation.getByRole('button', { name: '推送全部', exact: true }).click();
+  await expect(page.locator('.bulk-upgrade-result-list')).toContainText(
+    'no-history: 节点状态或目标版本已变化'
+  );
 });
 
 // @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue

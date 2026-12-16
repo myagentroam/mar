@@ -1,3 +1,4 @@
+import type { MemoryRange } from '@myagentroam/protocol';
 import { z } from 'zod';
 
 export const cueLimit = 2000;
@@ -16,16 +17,23 @@ export interface MemoryCue {
   content: string;
   keywords: string[];
   messages: string[];
+  ranges?: MemoryRange[] | null;
   occurredAt: number;
   reviewedAt: number;
 }
 export interface MemoryCueChanges {
-  create: Pick<MemoryCue, 'content' | 'keywords' | 'messages' | 'occurredAt'>[];
+  create: Pick<MemoryCue, 'content' | 'keywords' | 'messages' | 'ranges' | 'occurredAt'>[];
   update: MemoryCue[];
   retire: string[];
 }
 export interface MemoryDreamBatch {
-  messages: readonly { id: string; role: 'user' | 'assistant'; text: string; time: number }[];
+  messages: readonly {
+    id: string;
+    role: 'user' | 'assistant';
+    text: string;
+    time: number;
+    offset?: number;
+  }[];
   candidates: readonly MemoryCue[];
   remaining: number;
 }
@@ -111,6 +119,27 @@ const dreamResult = z
   })
   .strict();
 
+// Preserve only UTF-16 coordinates within the learned page, never source text.
+// A paraphrase without a unique literal anchor is a cue, not a quotation.
+function evidenceRange(
+  { id, text, offset = 0 }: MemoryDreamBatch['messages'][number],
+  content: string,
+  terms: string[]
+): MemoryRange | null {
+  if (text.length <= 1200) return { id, start: offset, end: offset + text.length };
+  for (const term of [content, ...terms.toSorted((a, b) => b.length - a.length)]) {
+    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    const match = pattern.exec(text);
+    if (!match || pattern.exec(text)) continue;
+    let start = Math.max(0, Math.min(text.length - 1200, match.index - 350));
+    let end = start + 1200;
+    if (/[\uDC00-\uDFFF]/u.test(text[start]!)) start++;
+    if (/[\uD800-\uDBFF]/u.test(text[end - 1]!)) end--;
+    return { id, start: offset + start, end: offset + end };
+  }
+  return null;
+}
+
 /** Resolve model-local indices against immutable input; no database IDs come from the model. */
 export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
   const result = dreamResult.parse(value);
@@ -143,7 +172,17 @@ export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
         content,
         evidence: [...new Set(cue.messages)].filter((i) => batch.messages[i - 1]!.role === 'user')
       });
-    create.push({ content, keywords, messages: refs.map((m) => m.id), occurredAt: user.time });
+    // Keep the ID-only request for complete short messages, including on older Nodes.
+    const ranges = refs
+      .filter((msg) => msg.offset || msg.text.length > 1200)
+      .map((msg) => evidenceRange(msg, content, keywords));
+    create.push({
+      content,
+      keywords,
+      messages: refs.map((m) => m.id),
+      occurredAt: user.time,
+      ...(ranges.length ? { ranges: ranges.every((r) => r !== null) ? ranges : null } : {})
+    });
   }
   // A full index must not prevent an explicit preference from reaching the profile.
   const slots = batch.remaining + retire.length;

@@ -50,6 +50,28 @@ describe('Personal memory', () => {
     expect(reviewCandidates(list, 'unrelated')).toEqual(list.slice(0, 3));
     expect(reviewCandidates([...list, a], 'C++')).toEqual([a, ...list.slice(0, 2)]);
   });
+  it('uses only unique anchors within the learned chunk for long evidence', () => {
+    const locate = (text: string) =>
+      resolveDream(
+        { ...empty, cues: [{ ...add, keywords: ['C++'] }] },
+        {
+          ...batch,
+          remaining: 1,
+          messages: [{ ...batch.messages[0]!, offset: 24000, text }]
+        }
+      ).create[0]!.ranges;
+    expect(
+      resolveDream({ ...empty, cues: [add] }, { ...batch, remaining: 1 }).create[0]
+    ).not.toHaveProperty('ranges');
+    expect(locate('tail')).toEqual([{ id: 'm', start: 24000, end: 24004 }]);
+    const prefix = 'x'.repeat(3000);
+    expect(locate(prefix)).toBeNull();
+    expect(locate('C++' + prefix + 'C++')).toBeNull();
+    const text = prefix + 'C++' + 'y'.repeat(2000);
+    const [range] = locate(text)!;
+    expect(text.slice(range!.start - 24000, range!.end - 24000)).toContain('C++');
+    expect(range!.end - range!.start).toBeLessThanOrEqual(1200);
+  });
   it('resolves batch-local references without trusting model IDs or counting duplicate retirements', () => {
     expect(resolveDream({ ...empty, cues: [add], retire: [1] }, batch)).toMatchObject({
       retire: ['a'],
@@ -335,6 +357,39 @@ it('recalls user-owned cues when the source is inaccessible without leaking its 
   expect(read).toHaveBeenCalledTimes(7);
 });
 
+it('falls back to the cue for legacy long prefixes or incomplete located evidence', async () => {
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  vi.spyOn(memory, 'configuration').mockResolvedValue({
+    enabled: true,
+    modelId: 'm',
+    reasoningEffort: 'low'
+  });
+  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
+  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: '', revision: 0 });
+  const entry = { ...a, attached: true };
+  vi.spyOn(memory.store, 'index').mockResolvedValue([entry]);
+  const bodies = vi.spyOn(memory.store, 'bodies').mockResolvedValue([entry]);
+  const read = vi.fn();
+  const runtime = new MemoryRuntime(memory, { read });
+  const prep = await runtime.prepare(9, { nodeId: 'caller', conversationId: 'active' });
+  const query = { recallId: prep!.recallId, keywords: ['gc'] };
+  const page = (text: string) => ({
+    position: '',
+    messages: [{ id: 'a', role: 'user', time: 1, text }]
+  });
+  const fallback = { results: [{ cue: 'a', occurredAt: 1 }] };
+  for (const size of [1201, 1300, 1600]) {
+    read.mockResolvedValueOnce(page('x'.repeat(size)));
+    await expect(runtime.recall('caller', query)).resolves.toEqual(fallback);
+  }
+  bodies.mockResolvedValue([{ ...entry, ranges: [{ id: 'a', start: 25000, end: 25006 }] }]);
+  read.mockResolvedValueOnce(page('short'));
+  await expect(runtime.recall('caller', query)).resolves.toEqual(fallback);
+  bodies.mockResolvedValue([{ ...entry, ranges: null }]);
+  await expect(runtime.recall('caller', query)).resolves.toEqual(fallback);
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
 it('rechecks net growth after another source filled the last slot', async () => {
   const service = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
   const source = {
@@ -484,7 +539,7 @@ it('shares one recall budget across distinct source messages and whole fallback 
       position: '',
       messages:
         input.kind === 'recall'
-          ? input.refs.map((id) => ({ id, role: 'user', time: 1, text: id.padEnd(1300, 'x') }))
+          ? input.refs.map((id) => ({ id, role: 'user', time: 1, text: id.padEnd(1200, 'x') }))
           : []
     })
   });

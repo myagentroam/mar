@@ -69,13 +69,17 @@ export async function readMemoryPage(
       }
       const text = entry.kind === 'user' ? entry.text : assistant!.text;
       const time = Date.parse(entry.kind === 'user' ? entry.timestamp : assistant!.timestamp);
-      if (recall) {
-        messages.push({
-          id,
-          role: entry.kind === 'user' ? 'user' : 'assistant',
-          time,
-          text: text.slice(0, 1600)
-        });
+      if (input.kind === 'recall' && recall) {
+        // A legacy reference has no position. Never substitute a long prefix for evidence.
+        const range = input.ranges?.find((r) => r.id === id);
+        if (range ? range.end <= text.length : text.length <= 1200) {
+          messages.push({
+            id,
+            role: entry.kind === 'user' ? 'user' : 'assistant',
+            time,
+            text: range ? text.slice(range.start, range.end) : text
+          });
+        }
         recall.delete(id);
         if (!recall.size) break;
         continue;

@@ -52,6 +52,7 @@ import type {
 import ResourceManagementFilters from './ResourceManagementFilters.vue';
 import { translate } from '../../service/locale-preference-service';
 import type { RunnerUsage, RunnerUsageName } from '../../model/runner-usage';
+import { errorCode } from '../../util/api-error.js';
 import { errorMessage } from '../../util/workbench-presentation';
 import {
   createManagementPageService,
@@ -500,7 +501,8 @@ function upgradeBlockReason(row: Row) {
 }
 function requestUpgrade(row: Row): Promise<unknown> {
   return props.request(`/api/nodes/${encodeURIComponent(row.nodeId)}/upgrade`, {
-    method: 'POST'
+    method: 'POST',
+    body: JSON.stringify({ targetVersion: row.upgradeAvailability?.targetVersion })
   });
 }
 async function pushAllUpgrades(): Promise<void> {
@@ -553,7 +555,11 @@ async function pushAllUpgrades(): Promise<void> {
         else succeeded++;
       } catch (error) {
         if (error instanceof AuthenticationContextChangedError) return;
-        failures.push(`${row.label}: ${errorMessage(error)}`);
+        const summary =
+          errorCode(error) === 'NODE_UPGRADE_TARGET_CHANGED'
+            ? translate('generated.resourceSharingPage.upgradeTargetChanged')
+            : undefined;
+        failures.push(`${row.label}: ${errorMessage(error, summary)}`);
       }
     }
     if (identity?.aborted) return;
@@ -660,8 +666,13 @@ async function pushUpgrade(row: Row, source: 'list' | 'details'): Promise<void> 
       pushingNodes.value.delete(row.nodeId);
     }
   } catch (error) {
-    if (!identity?.aborted && !lifetime.signal.aborted && error !== 'cancel')
-      showMessage(errorMessage(error), 'error', error);
+    if (identity?.aborted || lifetime.signal.aborted || error === 'cancel') return;
+    if (errorCode(error) === 'NODE_UPGRADE_TARGET_CHANGED')
+      return showMessage(
+        translate('generated.resourceSharingPage.upgradeTargetChanged'),
+        'warning'
+      );
+    showMessage(errorMessage(error), 'error', error);
   }
 }
 async function cancelUpgrade(row: Row): Promise<void> {
