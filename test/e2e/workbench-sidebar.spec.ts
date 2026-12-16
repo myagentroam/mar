@@ -522,9 +522,25 @@ for (const theme of ['daylight', 'dark']) {
       createdAt: timestamp,
       updatedAt: timestamp
     }));
+    let beforeDeleteResponse: (() => Promise<unknown>) | undefined;
+    const initialSnapshot = {
+      nodeAppVersion: '0.13.47',
+      conversation: {
+        ...chats[0],
+        activity: { status: 'IDLE', version: 0, updatedAt: timestamp }
+      },
+      template,
+      turns: [],
+      historyNextCursor: null,
+      files: projection,
+      models: [],
+      run: null,
+      error: null,
+      snapshotSequence: 1
+    };
     let failSecond = false;
     let refreshes = 0;
-    await page.route('**/api/**', (route) => {
+    await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (
         route.request().method() === 'DELETE' &&
@@ -532,6 +548,7 @@ for (const theme of ['daylight', 'dark']) {
       ) {
         const id = path.split('/').at(-1)!;
         deleted.push(id);
+        await beforeDeleteResponse?.();
         if (failSecond && id === 'file-2')
           return route.fulfill({ status: 409, json: { code: 'CONVERSATION_FILE_CONFLICT' } });
         return route.fulfill({
@@ -574,23 +591,7 @@ for (const theme of ['daylight', 'dark']) {
       if (path.endsWith('/model-options'))
         return route.fulfill({ json: { models: [], defaultModelId: null } });
       if (path === '/api/hosted-template-fixture/current')
-        return route.fulfill({
-          json: {
-            nodeAppVersion: '0.13.47',
-            conversation: {
-              ...chats[0],
-              activity: { status: 'IDLE', version: 0, updatedAt: timestamp }
-            },
-            template,
-            turns: [],
-            historyNextCursor: null,
-            files: projection,
-            models: [],
-            run: null,
-            error: null,
-            snapshotSequence: 1
-          }
-        });
+        return route.fulfill({ json: initialSnapshot });
       if (path.endsWith('/watch') && route.request().method() === 'POST') {
         watchId = route.request().postDataJSON().watchId;
         return route.fulfill({
@@ -887,22 +888,24 @@ for (const theme of ['daylight', 'dark']) {
     await expect(assets).toHaveAttribute('aria-expanded', 'false');
     await deleteFolder.click();
     const changed = projection.map((file) => (file.id === 'file-2' ? { ...file, size: 14 } : file));
-    await page.evaluate(
-      (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
-      {
-        type: 'watch.conversation.event',
-        workbenchConnectionId: 'fixture-connection',
-        watchId: watchId!,
-        nodeGeneration: 'fixture-generation',
-        nodeId: chats[0]!.nodeId,
-        conversationId: chats[0]!.id,
-        event: {
-          sequence: 2,
-          category: 'conversation',
-          payload: { conversationId: chats[0]!.id, kind: 'files', files: changed, error: null }
+    const publishFiles = (sequence: number, published: typeof projection) =>
+      page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+        {
+          type: 'watch.conversation.event',
+          workbenchConnectionId: 'fixture-connection',
+          watchId: watchId!,
+          nodeGeneration: 'fixture-generation',
+          nodeId: chats[0]!.nodeId,
+          conversationId: chats[0]!.id,
+          event: {
+            sequence,
+            category: 'conversation',
+            payload: { conversationId: chats[0]!.id, kind: 'files', files: published, error: null }
+          }
         }
-      }
-    );
+      );
+    await publishFiles(2, changed);
     await confirmFolder.click();
     await expect(page.getByText(/Files deleted: 0 of 2/)).toBeVisible();
     expect(deleted).toEqual([]);
@@ -911,6 +914,88 @@ for (const theme of ['daylight', 'dark']) {
     await expect(assets).toHaveCount(0);
     expect(deleted).toEqual(['file-1', 'file-2']);
     await expect(files.getByRole('button', { name: 'Expand folder “assets-old”' })).toBeVisible();
+    // The last target changes while the first request is pending. Do not delete the middle one.
+    deleted.length = 0;
+    beforeDeleteResponse = () =>
+      publishFiles(
+        3,
+        changed
+          .filter((file) => !['file-1', 'file-2', 'file-6'].includes(file.id))
+          .map((file) => (file.id === 'file-5' ? { ...file, size: 20 } : file))
+      );
+    await files.getByRole('button', { name: 'Delete folder “mar-main”', exact: true }).click();
+    await confirmFolder.click();
+    await expect(page.getByText(/Files deleted: 1 of 3/)).toBeVisible();
+    expect(deleted).toEqual(['file-6']);
+    // Keep the first delete pending across a chat switch. Its lock belongs only to the old chat.
+    deleted.length = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    beforeDeleteResponse = () => pending;
+    let releaseNext!: () => void;
+    const nextPending = new Promise<void>((resolve) => {
+      releaseNext = resolve;
+    });
+    await page.route('**/chat-1/files/file-7', async (route) => {
+      await nextPending;
+      await route.fulfill({ json: { deletedFileId: 'file-7', files: [] } });
+    });
+    const oldResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' && response.url().endsWith('/chat-0/files/file-4')
+    );
+    try {
+      await files.getByRole('button', { name: 'Delete folder “mar-main”', exact: true }).click();
+      await confirmFolder.click();
+      await expect.poll(() => deleted).toEqual(['file-4']);
+      const nextWatch = page.waitForRequest(
+        (request) => request.method() === 'POST' && request.url().endsWith('/chat-1/watch')
+      );
+      await otherTitle.click();
+      const next = chats[1]!;
+      const request = await nextWatch;
+      await page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+        {
+          type: 'watch.conversation.snapshot',
+          workbenchConnectionId: 'fixture-connection',
+          watchId: request.postDataJSON().watchId,
+          nodeGeneration: 'fixture-generation',
+          nodeId: next.nodeId,
+          conversationId: next.id,
+          snapshotSequence: 1,
+          payload: {
+            ...initialSnapshot,
+            conversation: { ...initialSnapshot.conversation, ...next },
+            files: [{ ...projection[6], conversationId: next.id }]
+          }
+        }
+      );
+      const deleteNext = files.getByRole('button', { name: 'Delete file “README.md”' });
+      await expect(deleteNext).toBeEnabled();
+      await expect(refreshFiles).toBeEnabled();
+      await deleteNext.click();
+      const nextDelete = page.waitForRequest(
+        (request) => request.method() === 'DELETE' && request.url().endsWith('/chat-1/files/file-7')
+      );
+      await page.getByRole('button', { name: 'Delete file', exact: true }).click();
+      await nextDelete;
+      release();
+      await (await oldResponse).finished();
+      // The old completion must not release the new chat's pending delete.
+      await expect(rootFile).toBeVisible();
+      await expect(deleteNext).toBeDisabled();
+      await expect(refreshFiles).toBeDisabled();
+    } finally {
+      release();
+      releaseNext();
+    }
+    await expect(rootFile).toHaveCount(0);
+    await expect(refreshFiles).toBeEnabled();
+    expect(deleted).toEqual(['file-4']);
+    beforeDeleteResponse = undefined;
     deleted.length = 0;
     failSecond = true;
     await page.goto(

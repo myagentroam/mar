@@ -1133,18 +1133,16 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   deletingFiles.value = true;
   let deleted = 0;
   try {
-    // Recheck the entire selection before the first write, then each pending file after awaits.
-    const published = new Map(props.workspace.snapshot.value?.files.map((file) => [file.id, file]));
-    if (files.some((file) => !matchesFileRevision(file, published.get(file.id))))
-      throw new Error('CONVERSATION_FILE_CONFLICT');
     for (const file of files) {
       if (!current()) return;
       if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
+      // A Watch update during a delete can invalidate any remaining target, not just the next one.
+      const published = new Map(
+        props.workspace.snapshot.value?.files.map((item) => [item.id, item])
+      );
       if (
-        deleted > 0 &&
-        !matchesFileRevision(
-          file,
-          props.workspace.snapshot.value?.files.find((item) => item.id === file.id)
+        files.some(
+          (item, index) => index >= deleted && !matchesFileRevision(item, published.get(item.id))
         )
       )
         throw new Error('CONVERSATION_FILE_CONFLICT');
@@ -1173,7 +1171,7 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
         error
       );
   } finally {
-    deletingFiles.value = false;
+    if (current()) deletingFiles.value = false;
   }
 }
 
@@ -1316,6 +1314,7 @@ watch(
   selectedConversationKey,
   () => {
     fileSelectionEpoch++;
+    deletingFiles.value = false;
     refreshingFiles.value = false;
     closePreview();
   },
