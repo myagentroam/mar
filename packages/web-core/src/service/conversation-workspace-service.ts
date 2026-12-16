@@ -1,3 +1,4 @@
+import { createConversationDraftService } from './conversation-draft-service.js';
 import {
   createConversationDirectoryService,
   mergeConversationSummary,
@@ -207,6 +208,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     handleWatchEvent
   } = watch;
 
+  const composerDraft = createConversationDraftService();
   const messageSubmission = createWorkbenchSubmissionService();
   const templateChanges = ref(new Set<string>());
   const templateChanging = computed(() => {
@@ -964,7 +966,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   return {
+    composerDraft,
     clear: () => {
+      composerDraft.clear();
       clearSelectedConversation();
       directory.clear();
       messageSubmission.clear();

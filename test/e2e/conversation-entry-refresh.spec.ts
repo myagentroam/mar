@@ -883,6 +883,32 @@ async function openHostedSend(
   };
 }
 
+test('Hosted shared text draft follows navigation and reload until accepted', async ({ page }) => {
+  await page.route('**/api/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: [template] } })
+  );
+  await page.route('**/conversation-templates/*/model-options', (route) =>
+    route.fulfill({ json: { models, defaultModelId: 'model-1' } })
+  );
+  const f = await openHostedSend(page);
+  const text = '  Notes\nSecond line  ';
+  await f.input.fill(text);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  const draft = page.locator('.conversation-entry-page textarea');
+  await expect(draft).toHaveValue(text);
+  await draft.fill(text + 'edited');
+  await page.getByRole('button', { name: /Existing conversation/ }).click();
+  await expect(f.input).toHaveValue(text + 'edited');
+  await page.reload();
+  await expect(f.input).toHaveValue(text + 'edited');
+  await f.send.click();
+  await expect.poll(() => f.requests.length).toBe(1);
+  f.reply();
+  await expect(f.input).toHaveValue('');
+  await page.reload();
+  await expect(f.input).toHaveValue('');
+});
+
 test('Hosted timeline shows Running and recovers the final reply without reloading', async ({
   page
 }) => {

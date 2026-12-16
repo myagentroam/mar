@@ -18,6 +18,8 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
+All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
+
 This browser remembers your last environment and the model and reasoning effort you chose for new chats in each environment, separately for each account. Changes in existing chats don’t affect these preferences. They don’t sync across devices. If the saved model is missing or unavailable, Chat tries the environment default, then the remaining models in environment order, then an available personal model in Enterprise. An unsupported effort resets to the model default.
 
 Chat uses MAR Agent. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.

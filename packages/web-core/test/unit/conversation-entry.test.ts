@@ -1,3 +1,4 @@
+import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { ApiError } from '../../src/util/api-error.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
@@ -144,6 +145,7 @@ describe('Web Hosted Conversation Portal', () => {
           select: vi.fn(),
           onProjectFallback: vi.fn(),
           workspace: {
+            composerDraft: createConversationDraftService(),
             selectedNodeId: ref(template.nodeId),
             selectedConversationId: ref(created.conversation.id),
             watchReady: ref(true),

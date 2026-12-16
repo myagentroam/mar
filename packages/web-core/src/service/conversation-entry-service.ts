@@ -1,3 +1,4 @@
+import { createConversationDraftService } from './conversation-draft-service.js';
 import { createUuid } from '../util/uuid.js';
 import {
   conversationModelOptionsSchema,
@@ -29,6 +30,7 @@ export interface ConversationAttachment {
 interface FirstMessageSubmission {
   readonly onProjectFallback: () => void;
   readonly workspace: {
+    readonly composerDraft: ReturnType<typeof createConversationDraftService>;
     readonly selectedNodeId: Readonly<Ref<string | undefined>>;
     readonly selectedConversationId: Readonly<Ref<string | undefined>>;
     readonly watchReady: Readonly<Ref<boolean>>;
@@ -125,7 +127,8 @@ export function createConversationEntryService(
     selectedModelId.value = undefined;
     draftEffort.value = undefined;
   }
-  const prompt = ref('');
+  const draft = options.submission?.workspace.composerDraft ?? createConversationDraftService();
+  const prompt = draft.text;
   const attachments = ref<ConversationAttachment[]>([]);
   const submitting = ref(false);
   const target = ref<ConversationSnapshot>();
@@ -268,6 +271,9 @@ export function createConversationEntryService(
     const expectedGeneration = generation;
     requireActive(expectedGeneration);
     submitting.value = true;
+    // An earlier chat can acknowledge the shared draft during creation, Watch or upload.
+    const submittedPrompt = prompt.value;
+    const clearSubmittedText = draft.captureSubmission();
     let submittedIntent: typeof messageIntent;
     try {
       if (target.value === undefined) {
@@ -296,7 +302,7 @@ export function createConversationEntryService(
       const current = submission.workspace.snapshot.value!;
       if (current.models.length === 0) throw new Error('CONVERSATION_MODEL_REQUIRED');
       const input = {
-        prompt: prompt.value,
+        prompt: submittedPrompt,
         attachmentIds: attachments.value.flatMap((attachment) =>
           attachment.fileId === undefined ? [] : [attachment.fileId]
         ),
@@ -311,7 +317,7 @@ export function createConversationEntryService(
         ...input,
         clientMessageId: submittedIntent.clientMessageId
       });
-      prompt.value = '';
+      clearSubmittedText();
       releaseAttachments();
       messageIntent = undefined;
       target.value = undefined;

@@ -4,7 +4,7 @@ import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-
 import ComposerModelEffortSelect from '../composer/ComposerModelEffortSelect.vue';
 import { effortPresentation } from '../../util/workbench-presentation.js';
 import { createUuid } from '../../util/uuid.js';
-// Owns the current hosted Composer draft; quote callbacks bind its watch and reuse the existing submission snapshot.
+// Owns target-specific attachments and quotes; quote callbacks bind its watch and reuse the existing submission snapshot.
 import { parseComposerTags, type ComposerReference } from '@myagentroam/protocol';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { appendComposerQuote } from '../../util/composer-quote.js';
@@ -83,7 +83,7 @@ const messagePlaceholder = computed(() => {
     ? translate('conversations.projectChatPlaceholder', { name: props.draftProjectName })
     : translate('conversations.messagePlaceholder');
 });
-const input = props.draft && props.entry ? props.entry.prompt : ref('');
+const input = props.draft && props.entry ? props.entry.prompt : props.workspace.composerDraft.text;
 const references = ref<readonly ComposerReference[]>([]);
 const composer = ref<InstanceType<typeof ConversationComposer>>();
 const attachments =
@@ -672,6 +672,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   let submittedIntent: typeof messageIntent;
   try {
     if (snapshot.value === undefined) return;
+    const clearSubmittedText = props.workspace.composerDraft.captureSubmission();
     const submittedMessage = messageFingerprint();
     const submittedAttachments = attachments.value;
     const fingerprint = JSON.stringify({ intent, message: submittedMessage });
@@ -686,13 +687,17 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
       ...(effortOverride.value ? { reasoningEffort: effortOverride.value } : {}),
       deliveryIntent: intent
     });
+    if (disposed) {
+      clearSubmittedText();
+      return;
+    }
     if (
       messageIntent !== submittedIntent ||
       messageFingerprint() !== submittedMessage ||
       attachments.value !== submittedAttachments
     )
       return;
-    input.value = '';
+    clearSubmittedText();
     references.value = [];
     for (const attachment of attachments.value)
       if (attachment.previewUrl !== null) URL.revokeObjectURL(attachment.previewUrl);

@@ -1602,6 +1602,7 @@ export function createWorkbenchPageController<
     accountStorage.value = local;
     composerSendHistory.bindStorage(local);
     drafts.bindStorage(session);
+    conversationWorkspace.composerDraft.bindStorage(session);
     workbenchLayoutService.bindStorage({ local, session });
     workbenchRouteService.bindStorage(local);
     workspaceUploadService.bindStorage(session);

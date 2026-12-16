@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { ref, shallowRef } from 'vue';
 import type { ConversationActivity } from '@myagentroam/protocol';
 import ConversationMessageComposer from '../../src/view/conversation/ConversationMessageComposer.vue';
@@ -29,6 +30,7 @@ const snapshot = shallowRef({
   models: [{ id: 'model-a', name: 'Default model' }]
 });
 const workspace = {
+  composerDraft: createConversationDraftService(),
   snapshot,
   selectedNodeId: ref('node-a'),
   selectedConversationId: ref('conversation-a'),

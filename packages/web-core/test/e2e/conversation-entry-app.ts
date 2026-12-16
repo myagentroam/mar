@@ -1,3 +1,4 @@
+import { createAccountStorage } from '../../src/service/account-storage-service.js';
 import { h } from 'vue';
 import { createTooltipApp } from './tooltip-app.js';
 import ConversationEntryPage from '../../src/view/conversation/ConversationEntryPage.vue';
@@ -81,6 +82,7 @@ const workspace = createConversationWorkspaceService({
   requestTimeoutMs: 5000,
   confirmationTimeoutMs: 5000
 });
+workspace.composerDraft.bindStorage(createAccountStorage(sessionStorage, 1));
 if (new URL(location.href).searchParams.has('watch-events')) {
   window.addEventListener('fixture-hosted-watch', (event) => {
     if (event instanceof CustomEvent && !workspace.applyDirectoryMessage(event.detail))
