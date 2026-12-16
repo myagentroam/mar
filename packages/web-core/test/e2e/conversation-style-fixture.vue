@@ -518,6 +518,7 @@ if (markdownBlocksFixture) {
         },
         {
           id: 'markdown-reply',
+          startedAt: Date.parse('2026-12-11T14:30:12+08:00'),
           kind: 'assistant_message',
           status: 'COMPLETED',
           payload: {
@@ -531,6 +532,12 @@ if (markdownBlocksFixture) {
                   '2. 增加空列表和全部完成的测试。',
                   '',
                   '> 只读取任务列表，不修改任务状态。',
+                  '',
+                  '```Text',
+                  '读取任务 → 筛选未完成项 → 返回标题',
+                  '```',
+                  '',
+                  '**筛选结果保留原始顺序。**',
                   '',
                   '## 验证结果',
                   '',

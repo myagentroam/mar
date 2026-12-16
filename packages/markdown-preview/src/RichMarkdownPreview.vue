@@ -89,6 +89,7 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   const declaredLanguage = info.split(/\s+/u)[0];
   const language = declaredLanguage || props.labels.codeBlock;
   const kind = declaredLanguage?.toLowerCase() ?? '';
+  const plainText = !kind || kind === 'text' || kind === 'plaintext' || kind === 'txt';
   const previewKind =
     kind === 'mermaid' || kind === 'math'
       ? kind
@@ -110,7 +111,7 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
     props.labels.openFencePreview && (previewKind === 'mermaid' || previewKind === 'interactive')
       ? `<button type="button" class="agent-markdown-code-action mar-icon-button mar-icon-action" data-code-preview aria-label="${renderer.utils.escapeHtml(props.labels.openFencePreview)}">${playIconSvg}</button>`
       : '';
-  return `<div class="agent-markdown-code" data-code-block${previewAttrs}><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><div class="agent-markdown-code-actions">${openPreview}<button type="button" class="agent-markdown-code-copy agent-markdown-code-action mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div></div>${rendered}</div>`;
+  return `<div class="agent-markdown-code" data-code-block${plainText ? ' data-plain-text' : ''}${previewAttrs}><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><div class="agent-markdown-code-actions">${openPreview}<button type="button" class="agent-markdown-code-copy agent-markdown-code-action mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div></div>${rendered}</div>`;
 };
 
 renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
@@ -733,6 +734,19 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown :deep(strong) {
   font-weight: 700;
   font-synthesis: weight;
+}
+
+/* Accent prose only; headings and links keep their own hierarchy. */
+.agent-markdown[data-reply] :deep(:is(p, li) > strong) {
+  color: var(--mar-reply-emphasis);
+}
+
+.agent-markdown[data-reply] :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  color: var(--mar-reply-heading);
+}
+
+.agent-markdown[data-reply] :deep(.agent-markdown-code[data-plain-text]) {
+  background: var(--mar-reply-code-bg);
 }
 
 .agent-markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {

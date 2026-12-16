@@ -1308,6 +1308,7 @@ function stepDuration(item: ConversationItem): string | undefined {
               "
             >
               <AgentMarkdown
+                data-reply
                 :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
                 preview-fences
                 :interactive-fences="
@@ -2487,6 +2488,10 @@ details.conversation-record-group[open] > details:last-child {
   font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+.assistant_message .conversation-message-time {
+  color: var(--mar-reply-meta);
 }
 
 :deep(.conversation-message-action) {
