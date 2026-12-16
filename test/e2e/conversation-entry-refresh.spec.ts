@@ -696,6 +696,8 @@ async function openHostedSend(
     message,
     requests,
     emit,
+    snapshot,
+    run,
     settle(turns: ConversationSnapshot['turns']) {
       return page.evaluate(
         (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
@@ -792,6 +794,95 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
   } finally {
     f.release();
   }
+});
+
+test('Hosted long replies keep their prefix across reloads and continue exactly once after steer', async ({
+  page
+}) => {
+  const f = await openHostedSend(page);
+  const turn = conversationHistoryTurn('session-1', 'Original question');
+  const user = { ...turn.items[0]!, runId: f.run.id };
+  const steer = { ...user, id: 'steer', payload: { ...user.payload, text: 'Add a table' } };
+  const prefix = 'Opening paragraph.\n\n' + '长回复测试。'.repeat(4000) + '\n\n';
+  const table = '|Layer|Result|\n|---|---|\n|Service|Strong|';
+  const reply = page.locator('[data-quote-message-id="final-1"]');
+  const emit = (kind: 'ITEM' | 'DELTA', sequence: number, payload: object) =>
+    f.emit({
+      kind: 'runtime',
+      runtimeEvent: {
+        kind,
+        executionId: f.run.id,
+        turnId: turn.id,
+        sequence,
+        createdAt: Date.now(),
+        payload
+      }
+    });
+  const final = (text: string) => ({
+    text,
+    format: 'markdown',
+    model: null,
+    phase: 'final_answer'
+  });
+  let text = prefix;
+  let watermark = 2;
+  await page.route('**/api/hosted-template-fixture/current', (route) =>
+    route.fulfill({
+      json: conversationSnapshotSchema.parse({
+        ...f.snapshot,
+        snapshotSequence: watermark,
+        run: f.run,
+        turns: [
+          {
+            ...turn,
+            runId: f.run.id,
+            status: 'RUNNING',
+            completedAt: null,
+            items: [
+              user,
+              steer,
+              {
+                ...user,
+                id: 'final-1',
+                kind: 'assistant_message',
+                status: 'IN_PROGRESS',
+                completedAt: null,
+                payload: final(text)
+              }
+            ]
+          }
+        ]
+      })
+    })
+  );
+  await page.reload();
+  await expect(reply).toContainText('Opening paragraph.');
+  // Watch buffers events while loading the template. The snapshot already covers event 2.
+  await emit('DELTA', 2, { itemId: 'final-1', text: prefix });
+  await emit('DELTA', 3, { itemId: 'final-1', text: table });
+  await expect(reply.locator('tbody tr')).toHaveCount(1);
+  const opening = reply.getByText('Opening paragraph.', { exact: true });
+  await expect(opening).toHaveCount(1);
+  text += table;
+  watermark = 4;
+  await page.reload();
+  await expect(reply.locator('tbody tr')).toHaveCount(1);
+  await emit('DELTA', 4, { itemId: 'final-1', text: '|Service|Strong|' });
+  await emit('DELTA', 5, { itemId: 'final-1', text: '\n|History|Consistent|' });
+  await expect(reply.locator('tbody tr')).toHaveCount(2);
+  await expect(opening).toHaveCount(1);
+  await expect(reply.getByText('Strong', { exact: true })).toHaveCount(1);
+  await emit('ITEM', 6, {
+    item: {
+      itemId: 'final-1',
+      kind: 'assistant_message',
+      status: 'COMPLETED',
+      payload: final(text + '\n|History|Consistent|\n\nDone.')
+    }
+  });
+  await expect(reply).toHaveCount(1);
+  await expect(reply).toContainText('Done.');
+  await expect(reply.locator('tbody tr')).toHaveCount(2);
 });
 
 test('Hosted timeline recycles distant messages and restores both ends of a long segment', async ({
