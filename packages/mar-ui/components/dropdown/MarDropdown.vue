@@ -43,6 +43,7 @@ const props = withDefaults(
 const emit = defineEmits<{ command: [command: Command]; 'visible-change': [visible: boolean] }>();
 const slots = defineSlots<{ default?(): VNode[]; dropdown(): VNode[] }>();
 const parent = inject(dropdownContext, undefined);
+const submenuGap = () => props.offset ?? 4;
 const id = useId();
 const fallbackTriggerId = `${id}-trigger`;
 const triggerId = shallowRef<string>();
@@ -140,7 +141,7 @@ function expand(
           }
         : {
             placement: props.placement ?? (props.submenu ? 'right-start' : 'bottom'),
-            offset: props.offset ?? (props.submenu ? 0 : undefined)
+            offset: props.submenu ? submenuGap() : props.offset
           }
     );
     if (!open.value) return;
@@ -228,7 +229,11 @@ provide(dropdownContext, {
   triggerId,
   surface: popup,
   popupClass: toRef(() => props.popperClass),
-  popupStyle: toRef(() => props.popperStyle),
+  popupStyle: toRef(() =>
+    props.submenu
+      ? [props.popperStyle, { '--mar-ui-submenu-gap': `${submenuGap()}px` }]
+      : props.popperStyle
+  ),
   activate(command) {
     if (!open.value || props.disabled) return;
     // Emit before closing: visibility listeners may discard the command's target.

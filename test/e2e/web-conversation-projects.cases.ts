@@ -301,6 +301,22 @@ test.describe('Conversation project directory', () => {
     await move.hover();
     await expect(destination).toBeVisible();
     await expect(moveGroup.getByRole('menuitem', { name: '新建项目', exact: true })).toBeVisible();
+    await expect(move.locator('[data-mar-icon="chevron-right"]')).toBeVisible();
+    expect(await moveGroup.evaluate((menu) => getComputedStyle(menu, '::before').content)).toBe(
+      'none'
+    );
+    const row = (await move.boundingBox())!;
+    const panel = (await moveGroup.boundingBox())!;
+    const gap = panel.x - row.x - row.width;
+    expect(gap).toBeCloseTo(4, 0);
+    // A slow pointer must remain inside the menu while crossing the visual gap.
+    await page.mouse.move(panel.x - gap / 2, row.y + row.height / 2);
+    expect(await moveGroup.evaluate((menu) => menu.matches(':hover'))).toBe(true);
+    await destination.hover();
+    await page.getByRole('menuitem', { name: '编辑标题', exact: true }).hover();
+    await expect(moveGroup).toBeHidden();
+    await move.hover();
+    await expect(destination).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(moveGroup).toBeHidden();
     await expect(move).toBeFocused();
