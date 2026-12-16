@@ -85,6 +85,7 @@ export const resourceDetailsZhCN = {
       status2: '状态',
       owner: '归属',
       lastHeartbeat: '最近心跳',
+      upgradeVersionTag: '升级 {version}',
       currentVersion: '当前版本',
       upgradeStatus: '升级状态',
       upgradePendingConfirmation: '请求结果待确认，请勿重复推送',

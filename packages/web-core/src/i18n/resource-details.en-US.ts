@@ -87,6 +87,7 @@ export const resourceDetailsEnUS = {
       status2: 'Status',
       owner: 'Owner',
       lastHeartbeat: 'Last Heartbeat',
+      upgradeVersionTag: 'Upgrade {version}',
       currentVersion: 'Current Version',
       upgradeStatus: 'Upgrade Status',
       upgradePendingConfirmation: 'Request outcome unconfirmed; do not retry yet',

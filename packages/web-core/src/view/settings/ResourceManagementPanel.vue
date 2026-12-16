@@ -1009,11 +1009,27 @@ onBeforeUnmount(() => {
         v-if="resourceType === 'NODE'"
         prop="nodeAppVersion"
         :label="translate('generated.resourceSharingPage.currentVersion')"
-        min-width="150"
-        ><template #default="{ row }">{{
-          row.nodeAppVersion ?? translate('generated.nodeDetailsDialogs.unknown')
-        }}</template></MarTableColumn
+        min-width="174"
       >
+        <template #default="{ row }">
+          <div class="node-version">
+            <span>{{
+              row.nodeAppVersion ?? translate('generated.nodeDetailsDialogs.unknown')
+            }}</span>
+            <MarTag
+              v-if="
+                row.connected && !row.disabled && row.upgradeAvailability?.state === 'AVAILABLE'
+              "
+              type="warning"
+              >{{
+                translate('generated.resourceSharingPage.upgradeVersionTag', {
+                  version: row.upgradeAvailability.targetVersion
+                })
+              }}</MarTag
+            >
+          </div>
+        </template>
+      </MarTableColumn>
       <MarTableColumn
         v-if="resourceType === 'NODE'"
         :label="translate('generated.resourceSharingPage.upgradeStatus')"
@@ -1231,6 +1247,13 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.node-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
 .clickable-rows :deep(.mar-ui-table__row) {
   cursor: pointer;
 }

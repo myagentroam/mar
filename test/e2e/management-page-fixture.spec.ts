@@ -10,6 +10,82 @@ test.afterAll(async () => {
 });
 
 // @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue
+test('Node version tags show available targets only for online nodes despite upgrade history', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1520, height: 600 });
+  const now = Date.now();
+  const history = {
+    attemptId: 'previous',
+    targetVersion: '0.16.61',
+    state: 'SUCCEEDED',
+    installed: true,
+    targetOnline: true,
+    createdAt: now - 120_000,
+    updatedAt: now - 60_000
+  };
+  const nodes = [
+    {
+      id: 'current',
+      nodeAppVersion: '0.16.62',
+      upgradeAvailability: { state: 'CURRENT', targetVersion: '0.16.62' }
+    },
+    { id: 'disabled', disabled: true },
+    { id: 'offline', connected: false, upgradeProgress: history },
+    { id: 'completed', upgradeProgress: history },
+    {
+      id: 'failed',
+      nodeAppVersion: '0.16.60',
+      upgradeProgress: {
+        ...history,
+        state: 'FAILED',
+        installed: false,
+        targetOnline: false,
+        operationEnded: true,
+        failure: { step: 'INSTALLING', code: 'INSTALL_FAILED', message: 'Installation failed.' }
+      }
+    },
+    { id: 'no-history' }
+  ].map((node) => ({
+    displayName: node.id,
+    connected: true,
+    disabled: false,
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    ownerUsername: 'admin',
+    lastHeartbeatAt: now,
+    nodeAppVersion: '0.16.61',
+    upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.16.62' },
+    upgradeProgress: null,
+    ...node
+  }));
+  await page.route('**/api/resources?*', (route) =>
+    route.fulfill({
+      json: { nodes, workspaces: [], page: 1, pageSize: 20, total: nodes.length, hasMore: false }
+    })
+  );
+  await page.goto(`${fixture.url}management-page.html?area=node-versions&locale=zh-CN`);
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+  });
+  const row = (name: string) =>
+    page.getByRole('row').filter({ has: page.getByRole('button', { name, exact: true }) });
+  for (const name of ['current', 'disabled', 'offline']) {
+    await expect(row(name)).toBeVisible();
+    await expect(row(name)).not.toContainText('升级 0.16.62');
+  }
+  for (const name of ['completed', 'failed', 'no-history']) {
+    const version = row(name).getByRole('cell').filter({ hasText: '升级 0.16.62' });
+    await expect(version).toBeVisible();
+    await expect(version).toContainText(name === 'failed' ? '0.16.60' : '0.16.61');
+  }
+  await expect(row('completed')).toContainText('升级完成 · 0.16.61');
+  await expect(row('failed')).toContainText('INSTALL_FAILED');
+  await page
+    .locator('.resource-management-panel')
+    .screenshot({ path: testInfo.outputPath('versions.png') });
+});
+
+// @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue
 test('Node name validation on blur does not move Save out from under the pointer', async ({
   page
 }) => {

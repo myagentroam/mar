@@ -314,7 +314,7 @@ const IdleNodeFixture = defineComponent({
 });
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (area === 'templates' || area === 'mail') {
+  if (area === 'templates' || area === 'mail' || area === 'node-versions') {
     const response = await fetch(path, init);
     if (!response.ok) throw new Error(`Management request failed: ${response.status}`);
     return (await response.json()) as T;
@@ -404,6 +404,7 @@ function renderPage() {
       return h(SystemConfigurationPage, { request, writable: managementWritable.value });
     case 'idle-node':
       return h(IdleNodeFixture);
+    case 'node-versions':
     case 'idle-management':
       return h(ResourceManagementPanel, {
         request,
