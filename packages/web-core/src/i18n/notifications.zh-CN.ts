@@ -8,9 +8,9 @@ export const notificationsZhCN = {
   workbenchNotificationCenter: {
     showFullText: '展开全文',
     collapseText: '收起',
-    recentSessions: '最近会话',
-    recentSessionsShortcut: '最近会话（Ctrl/Cmd+Shift+E）',
-    noRecentSessions: '暂无最近会话',
+    recentSessions: '最近运行',
+    recentSessionsShortcut: '最近运行（Ctrl/Cmd+Shift+E）',
+    noRecentSessions: '暂无最近运行',
     recentSessionsCount: '{count} 个进行中的会话',
     webPush: {
       title: '离线推送',
@@ -51,9 +51,12 @@ export const notificationsZhCN = {
       unsupported: '当前浏览器不支持通过 Service Worker 显示系统通知。',
       unavailable: '系统通知暂不可用，请刷新页面后重试。'
     },
+    workSource: '工作',
+    chatSource: '对话',
+    completedToday: '今天 {time}',
     recentConversationTitle: '对话：{title}',
     recentRunTitle: '{value0}: {value1}',
-    runningElapsed: '运行时间 {duration} 启动于 {startedAt}',
+    runningElapsed: '已运行 {duration} · {startedAt} 启动',
     runAttention: { approval: '待审批', userInput: '待回答', both: '待处理' },
     notificationLabel: {
       approval: '审批请求',

@@ -606,9 +606,7 @@ test('Hosted assistant replies keep Workspace session references as Markdown cod
   await expect(hosted.getByRole('button', { name: reference.title, exact: true })).toHaveCount(0);
 });
 
-test('Recent Sessions opens Chat from Work before the directory has been visited', async ({
-  page
-}) => {
+test('Recent Runs opens Chat from Work before the directory has been visited', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   const now = Date.now();
   const target = {
@@ -657,10 +655,10 @@ test('Recent Sessions opens Chat from Work before the directory has been visited
   await expect(center.locator('.activity-entry-running')).toBeVisible();
   await center.click();
   await expect(page.locator('.activity-running-count')).toContainText('1');
-  await page
-    .locator('.recent-sessions-list')
-    .getByText('对话：' + conversation.title)
-    .click();
+  const recent = page.locator('.recent-sessions-list');
+  await expect(recent.locator('.recent-run-source')).toHaveText('对话');
+  await expect(recent.locator('.recent-run-workspace')).toHaveCount(0);
+  await recent.getByText(conversation.title, { exact: true }).click();
   await expect(page).toHaveURL(/view=conversations/);
   await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
 });

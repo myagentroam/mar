@@ -113,14 +113,14 @@ test('Activity attention labels stay independent of unread notifications', async
   await page.getByRole('button', { name: '进入控制台' }).click();
   const trigger = page.getByRole('button', { name: '会话与通知', exact: true });
   const panel = page.locator('.workbench-activity-panel:visible');
-  const recent = panel.getByRole('tab', { name: '最近会话', exact: true });
+  const recent = panel.getByRole('tab', { name: '最近运行', exact: true });
   const notificationTab = panel.getByRole('tab', { name: '通知', exact: true });
   const unread = panel.locator('.mar-unread-label');
   const tags = panel.locator('.mar-activity-tag');
   const popover = page.locator('.workbench-activity-popover:visible');
   await expect(trigger.locator('.activity-entry-count')).toHaveText('5');
   await trigger.click();
-  await expect(panel.getByRole('tab')).toHaveText(['通知5', '最近会话']);
+  await expect(panel.getByRole('tab')).toHaveText(['通知5', '最近运行']);
   await expect(unread.locator('.mar-unread-text')).toHaveText([
     '紧急',
     '审批请求',
@@ -1740,10 +1740,8 @@ test('Notifications use full timestamps even within the same calendar day', asyn
   );
 });
 
-test('Recent sessions show their own count, status tags and cumulative duration', async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 320, height: 740 });
+test('Recent runs show their own count, status tags and cumulative duration', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 740 });
   const writes: {
     readonly url: string;
     readonly csrf: string | undefined;
@@ -1787,20 +1785,33 @@ test('Recent sessions show their own count, status tags and cumulative duration'
     .locator('svg');
   await expect(recentSessionsIcon).toBeVisible();
   await expect(recentSessionsIcon).toHaveAttribute('aria-hidden', 'true');
+  const task = page
+    .getByRole('region', { name: '最近运行', exact: true })
+    .locator('.recent-sessions-list > li');
+  const rail = page.getByRole('navigation', { name: '主导航', exact: true }).getByRole('button');
+  for (const [index, label] of ['会话与通知', '工作', '对话', '自动化'].entries()) {
+    await expect(rail.nth(index)).toHaveAccessibleName(label);
+  }
+  await activity.click();
+  await task.locator('.recent-session-title').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('my-agent-roam: 状态展示与长标题可读性覆盖');
+  await activity.click();
+  await expect(task).toBeHidden();
+  await page.setViewportSize({ width: 320, height: 740 });
+  await expect(page.locator('.workbench-activity-center')).toHaveClass(/mobile-mode/);
   await activity.click();
   await page
     .locator('.workbench-activity-panel:visible')
-    .getByRole('tab', { name: '最近会话', exact: true })
+    .getByRole('tab', { name: '最近运行', exact: true })
     .click();
-  const task = page
-    .getByRole('region', { name: '最近会话', exact: true })
-    .locator('.recent-sessions-list > li');
-  await expect(task).toContainText('my-agent-roam: 状态展示与长标题可读性覆盖');
+  await expect(task.locator('.recent-run-source')).toHaveText('工作');
+  await expect(task.locator('.recent-session-title')).toHaveText('状态展示与长标题可读性覆盖');
+  await expect(task.locator('.recent-run-workspace')).toHaveText('my-agent-roam');
   await expect(task).toContainText('继续完成当前任务');
   const textGeometry = await task.evaluate((element) => {
     const row = element.getBoundingClientRect();
     const title = element.querySelector('.recent-session-title')!.getBoundingClientRect();
-    const status = element.querySelector('.mar-ui-tag')!.getBoundingClientRect();
+    const status = element.querySelector('.mar-activity-tag')!.getBoundingClientRect();
     const summary = element.querySelector('small')!.getBoundingClientRect();
     return {
       rowWidth: row.width,
@@ -1813,11 +1824,9 @@ test('Recent sessions show their own count, status tags and cumulative duration'
   expect(textGeometry.titleWidth).toBeGreaterThan(textGeometry.rowWidth / 2);
   expect(textGeometry.titleRight).toBeLessThanOrEqual(textGeometry.statusLeft);
   expect(textGeometry.summaryWidth).toBeGreaterThan(textGeometry.rowWidth * 0.75);
-  await task.locator('.recent-session-title').hover();
-  await expect(page.getByRole('tooltip')).toHaveText('my-agent-roam: 状态展示与长标题可读性覆盖');
-  await expect(task.locator('.mar-ui-tag')).toHaveText('运行中');
-  await expect(task.locator('.mar-ui-tag')).toHaveAttribute('data-type', 'success');
-  const runningColors = await task.locator('.mar-ui-tag').evaluate((element) => {
+  await expect(task.locator('.mar-activity-tag')).toHaveText('运行中');
+  await expect(task.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'success');
+  const runningColors = await task.locator('.mar-activity-tag').evaluate((element) => {
     const reference = document.createElement('span');
     reference.style.color = 'var(--mar-color-success-text)';
     element.append(reference);
@@ -1830,21 +1839,17 @@ test('Recent sessions show their own count, status tags and cumulative duration'
   });
   expect(runningColors.actual).toBe(runningColors.expected);
   await expect(task.locator('time')).toHaveText(
-    /^运行时间 3m 启动于 [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/
+    /^已运行 3m · (?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?[0-9]{2}:[0-9]{2}:[0-9]{2} 启动$/
   );
-  expect(
-    await page
-      .locator('.workbench-activity-center')
-      .evaluate((entry) => entry.previousElementSibling?.getAttribute('aria-label'))
-  ).toBe('对话');
   await task.getByRole('button').click();
-  await expect(page.getByRole('region', { name: '最近会话', exact: true })).toBeHidden();
+  await expect(page.getByRole('region', { name: '最近运行', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: '打开会话列表', exact: true }).click();
   await expect(page.locator('.session-link.selected')).toHaveCount(1);
 });
 
 for (const mobile of [false, true]) {
   for (const notificationCount of [0, 30]) {
-    test(`Recent sessions remain separate from notifications and fit the viewport: ${mobile ? 'mobile' : 'desktop'}-${notificationCount} notifications`, async ({
+    test(`Recent runs remain separate from notifications and fit the viewport: ${mobile ? 'mobile' : 'desktop'}-${notificationCount} notifications`, async ({
       page
     }, testInfo) => {
       const viewport = { width: mobile ? 390 : 1365, height: mobile ? 844 : 900 };
@@ -1897,17 +1902,23 @@ for (const mobile of [false, true]) {
       await expect(trigger.locator('.activity-entry-count')).toHaveCount(0);
       await expect(trigger).toHaveAccessibleDescription('活动任务：1, 0 条未读通知');
       await trigger.click();
-      const panel = page.getByRole('region', { name: '最近会话', exact: true });
+      const panel = page.getByRole('region', { name: '最近运行', exact: true });
       const tasks = panel.locator('.recent-sessions-list > li');
       await expect(tasks).toHaveCount(30);
-      await expect(tasks.first().locator('.mar-ui-tag')).toHaveAttribute('data-type', 'success');
-      await expect(tasks.nth(1).locator('.mar-ui-tag')).toHaveAttribute('data-type', 'info');
+      await expect(tasks.first().locator('.mar-activity-tag')).toHaveAttribute(
+        'data-type',
+        'success'
+      );
+      await expect(tasks.nth(1).locator('.mar-activity-tag')).toHaveAttribute('data-type', 'info');
       if (mobile) await expect(page.locator('.workbench-activity-panel.mobile-mode')).toBeVisible();
       else
         await expect(page.locator('.workbench-activity-popover:visible')).toHaveCSS('opacity', '1');
-      await expect(tasks.nth(0)).toContainText('Workspace: Task 29');
-      await expect(tasks.nth(1)).toContainText('Workspace: Task 28');
-      await expect(tasks.nth(29)).toContainText('Workspace: Task 0');
+      await expect(tasks.nth(0).locator('.recent-session-title')).toHaveText('Task 29');
+      await expect(tasks.nth(0).locator('.recent-run-workspace')).toHaveText('Workspace');
+      await expect(tasks.nth(1).locator('.recent-session-title')).toHaveText('Task 28');
+      await expect(tasks.nth(1).locator('.recent-run-workspace')).toHaveText('Workspace');
+      await expect(tasks.nth(29).locator('.recent-session-title')).toHaveText('Task 0');
+      await expect(tasks.nth(29).locator('.recent-run-workspace')).toHaveText('Workspace');
       const checkBounds = async () => {
         await expect
           .poll(() =>
@@ -1990,7 +2001,7 @@ for (const mobile of [false, true]) {
         activeStatus = status;
         await trigger.click();
         await expect(tasks).toHaveCount(1);
-        await expect(tasks.first().locator('.mar-ui-tag')).toHaveText(label);
+        await expect(tasks.first().locator('.mar-activity-tag')).toHaveText(label);
         const active = status === 'RUNNING' || status === 'CANCELLING';
         await expect(trigger).toHaveAccessibleDescription(
           `活动任务：${active ? 1 : 0}, 0 条未读通知`
@@ -1998,8 +2009,11 @@ for (const mobile of [false, true]) {
         await expect(trigger.locator('.activity-entry-running')).toHaveCount(active ? 1 : 0);
         await expect(trigger.locator('.activity-entry-count')).toHaveCount(0);
         if (status === 'SUCCEEDED') {
-          await expect(tasks.first().locator('.mar-ui-tag')).toHaveText('已完成');
-          await expect(tasks.first().locator('.mar-ui-tag')).toHaveAttribute('data-type', 'info');
+          await expect(tasks.first().locator('.mar-activity-tag')).toHaveText('已完成');
+          await expect(tasks.first().locator('.mar-activity-tag')).toHaveAttribute(
+            'data-type',
+            'info'
+          );
         }
         await trigger.click();
         await expect(panel).toBeHidden();
@@ -2007,7 +2021,7 @@ for (const mobile of [false, true]) {
       taskCount = 0;
       await trigger.click();
       await expect(tasks).toHaveCount(0);
-      await expect(panel).toContainText('暂无最近会话');
+      await expect(panel).toContainText('暂无最近运行');
       await expect(trigger.locator('.activity-entry-running')).toHaveCount(0);
       await expect(trigger.locator('.activity-entry-count')).toHaveCount(0);
       await page.keyboard.press('Escape');

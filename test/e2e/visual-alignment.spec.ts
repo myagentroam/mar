@@ -1936,7 +1936,7 @@ for (const theme of ['daylight', 'dark']) {
     const trigger = page.locator('.activity-center-trigger');
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     await trigger.click();
-    await page.getByRole('tab', { name: 'Recent Sessions', exact: true }).click();
+    await page.getByRole('tab', { name: 'Recent Runs', exact: true }).click();
     const popover = page.locator('.workbench-activity-popover');
     expect(
       await popover.evaluate((element) => {

@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-17
 ---
 
 # Keyboard Shortcuts
@@ -28,7 +28,7 @@ While typing into a page in the [Workspace browser](../workbench/browser.md), `E
 | New session                   | `Ctrl+N / Alt+N`                                            | `Control+N / Option+N`                                            | Open a new-session draft in the current Workspace                              | The Node and Workspace are ready; also in Composer; other inputs, editors, terminals, and dialogs excluded   |
 | Workspace tabs                | `Ctrl+W / Alt+W`                                            | `Ctrl+W / Option+W`                                               | Close the active unpinned Workspace tab and its terminals                      | Work, including the main Composer. Pinned tabs stay open. Aside and file windows have separate shortcuts.    |
 | Workspace tabs                | `Ctrl+Shift+W / Alt+Shift+W`                                | `Ctrl+Shift+W / Option+Shift+W`                                   | Close all unpinned Workspace tabs and their terminals                          | In Work, including the main Composer. Pinned tabs stay open. Not available in Aside.                         |
-| Global                        | `Ctrl+Shift+E`                                              | `Cmd+Shift+E`                                                     | Open or close **Sessions & notifications**                                     | Opens Notifications if there are unread items; otherwise opens Recent Sessions                               |
+| Global                        | `Ctrl+Shift+E`                                              | `Cmd+Shift+E`                                                     | Open or close **Sessions & notifications**                                     | Opens Notifications if there are unread items; otherwise opens Recent Runs                                   |
 | Workspace                     | `Ctrl+Shift+O`                                              | `Cmd+Shift+O`                                                     | Quick open a Workspace, Session, symbol, or file                               | An available Node exists in Work mode                                                                        |
 | Quick Open                    | `↑/↓`, `Enter/Esc`                                          | `↑/↓`, `Enter/Esc`                                                | Select or open a result, or close the dialog                                   | Quick Open is visible                                                                                        |
 | Quick Open                    | `Ctrl+Enter`                                                | `Cmd+Enter`                                                       | Open the selected symbol or file in a separate preview window                  | Quick Open is visible and a symbol or file can be selected                                                   |

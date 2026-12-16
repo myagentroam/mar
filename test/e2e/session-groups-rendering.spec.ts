@@ -290,7 +290,7 @@ for (const [width, theme, locale] of [
       await page.locator('.activity-center-trigger').click();
       await page
         .locator('.activity-tabs:visible')
-        .getByRole('tab', { name: locale === 'zh-CN' ? '最近会话' : 'Recent Sessions' })
+        .getByRole('tab', { name: locale === 'zh-CN' ? '最近运行' : 'Recent Runs' })
         .click();
       const recent = page.locator('.recent-sessions-panel:visible');
       await expect(recent.getByRole('radiogroup')).toHaveCount(0);
@@ -304,7 +304,7 @@ for (const [width, theme, locale] of [
         'background-color',
         await unread.evaluate((e) => getComputedStyle(e).backgroundColor)
       );
-      const statuses = recent.locator('.recent-sessions-list .mar-ui-tag');
+      const statuses = recent.locator('.recent-sessions-list .mar-activity-tag');
       await expect(statuses).toHaveText(locale === 'zh-CN' ? '运行中' : 'Running');
       await expect(statuses).toHaveCSS('color', colors.runningText);
       await recent.screenshot({
@@ -334,10 +334,10 @@ for (const [width, theme, locale] of [
       await page.locator('.activity-center-trigger').click();
       await page
         .locator('.activity-tabs:visible')
-        .getByRole('tab', { name: locale === 'zh-CN' ? '最近会话' : 'Recent Sessions' })
+        .getByRole('tab', { name: locale === 'zh-CN' ? '最近运行' : 'Recent Runs' })
         .click();
       const recent = page.locator('.recent-sessions-panel');
-      const statuses = recent.locator('.recent-sessions-list .mar-ui-tag');
+      const statuses = recent.locator('.recent-sessions-list .mar-activity-tag');
       await expect(statuses).toHaveText(
         locale === 'zh-CN' ? ['已取消', '已中断'] : ['Canceled', 'Interrupted']
       );

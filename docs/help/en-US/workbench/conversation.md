@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Conversations, Tools, and Notifications
@@ -37,7 +37,7 @@ When Composer can accept a quote, select text in an Agent reply and choose the n
 
 Approval cards require an explicit Allow or Reject action. Complete every answer in a question card before submitting. Reading or deleting a notification does not handle a pending request.
 
-Open **Sessions & notifications** from the main navigation. The panel opens on **Notifications** when unread items exist; otherwise it opens on **Recent Sessions**. Opening the panel does not mark items as read. Selecting a notification opens its target if it is still accessible. Recent Sessions shows the latest task for each main Workspace session and chat. Select **Chat: title** to go straight to that chat. The combined list includes active tasks and up to 100 finished tasks from the last 12 hours. Active tasks awaiting approval or an answer appear first. Open child sessions from the Workspace session list or their notifications. When a notification arrives for the active session or you return to it, unread status updates after confirmation from the service. If marking it read fails, the unread indicator is not cleared locally.
+Open **Sessions & notifications** from the main navigation. The panel opens on **Notifications** when unread items exist; otherwise it opens on **Recent Runs**. Opening the panel does not mark items as read. Selecting a notification opens its target if it is still accessible. Recent Runs shows the latest task for each main Workspace session and chat. The **Work** or **Chat** label before the title identifies the source. For Work, the Workspace name next to the time helps distinguish sessions with the same title. Select a row to open that session or chat. The combined list includes active tasks and up to 100 finished tasks from the last 12 hours. Active tasks awaiting approval or an answer appear first. Open child sessions from the Workspace session list or their notifications. When a notification arrives for the active session or you return to it, unread status updates after confirmation from the service. If marking it read fails, the unread indicator is not cleared locally.
 
 Notifications may report completed or failed runs, approvals, questions, plans, and uploads. Run, approval, question, and plan notifications remain on the Server for 24 hours. Upload notices are local to the current browser and do not count as unread. Selecting a Workspace notification opens its Node, Workspace, and Session if accessible; a hosted-conversation notification switches to Chat and opens that conversation. Explicitly stopping a Workspace session or a conversation does not create a completion notification. Press `Ctrl+Shift+E` (`Command+Shift+E` on macOS) to toggle the panel.
 

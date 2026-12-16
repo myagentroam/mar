@@ -131,7 +131,7 @@ export const personalSettingsEnUS = {
     queueMessage: 'Queue message',
     platformHint:
       'Keys are shown for your current platform. If the browser intercepts a new-window or close-tab shortcut, use the listed Alt or Option combination.',
-    openRecentSessions: 'Global: Open or close Recent Sessions',
+    openRecentSessions: 'Global: Open or close Sessions & notifications',
     cycleWorkspaceTabs: 'Workspace: Switch to the previous or next tab (wraps around)',
     cycleWorkspaceTabsWithCtrlTab: 'Workspace: Switch to the next or previous tab (wraps around)',
     selectWorkspaceTab: 'Workspace: Select a tab by number (0 selects the tenth)',

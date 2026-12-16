@@ -239,18 +239,24 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     if (width === 390) await openFromSession();
     await expect(page).toHaveURL(/\bview=automations\b/);
     await page.getByRole('button', { name: '会话与通知', exact: true }).click();
-    await activity.getByRole('tab', { name: '最近会话', exact: true }).click();
-    await activity.getByRole('button', { name: `project: ${title}` }).click();
-    await expect(page.getByRole('button', { name: '工作', exact: true })).toHaveAttribute(
-      'aria-current',
-      'page'
-    );
+    await activity.getByRole('tab', { name: '最近运行', exact: true }).click();
+    const run = activity.locator('.recent-sessions-list button').filter({ hasText: title });
+    await expect(run.locator('.recent-run-workspace')).toHaveText('project');
+    await run.click();
+    if (width === 390)
+      await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveText('工作');
+    else
+      await expect(page.getByRole('button', { name: '工作', exact: true })).toHaveAttribute(
+        'aria-current',
+        'page'
+      );
     await expect(page).not.toHaveURL(/\bview=automations\b/);
     await expect(mine.or(scoped)).toHaveCount(0);
     await expect(activity).toBeHidden();
     await expect(conversation).toBeVisible();
   }
 
+  await page.setViewportSize({ width: 1280, height: 860 });
   const schedules = page.getByRole('button', { name: '自动化', exact: true });
   await schedules.click();
   await schedules.click();
