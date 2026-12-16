@@ -156,6 +156,53 @@ describe('Server recent-run in-memory index', () => {
     service.dispose();
   });
 
+  it('drops deleted, expired and replaced rows when a mixed list is awaiting authorization', async () => {
+    const db = database();
+    let now = 12 * 60 * 60_000 + 119;
+    const service = new RecentRunService(
+      db as never,
+      db.userCanRequestNode,
+      vi.fn(),
+      () => now,
+      async () => 'Chat'
+    );
+    try {
+      const { workspaceId, sessionId, sessionTitle, ...base } = projection({
+        runId: 'chat',
+        sortAt: 130
+      }).run;
+      await service.consume('node-1', {
+        kind: 'SNAPSHOT',
+        runs: [
+          { ...base, targetType: 'CONVERSATION', conversationId: 'c', runner: 'mar-agent' },
+          projection({ sessionId: 'stable', runId: 'stable', sortAt: 120 }).run,
+          projection({ sessionId: 'expired', runId: 'expired', status: 'SUCCEEDED' }).run,
+          projection({ nodeId: 'node-1', sortAt: 100 }).run
+        ]
+      });
+      db.userCanRequestNode.mockClear();
+      db.userCanRequestNode
+        .mockImplementationOnce(async () => true)
+        .mockImplementationOnce(async () => true)
+        .mockImplementationOnce(async () => {
+          now++;
+          await service.directoryChanged(7, 'node-1', 'c', null);
+          await service.consume(
+            'node-1',
+            projection({ sessionId, workspaceId, runId: 'replacement', sortAt: 140 })
+          );
+          return true;
+        });
+      expect(await service.list(7)).toEqual([
+        expect.objectContaining({ runId: 'stable', sessionTitle })
+      ]);
+      expect(db.userCanRequestNode).toHaveBeenCalledTimes(4);
+      expect((await service.list(7)).map((run) => run.runId)).toEqual(['replacement', 'stable']);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('rejects unauthorized users without adding entries to the list', async () => {
     const service = createRecentRunService(database(false), vi.fn(), () => 1_000);
     await service.consume('node-1', projection({}));

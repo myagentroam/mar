@@ -117,18 +117,25 @@ export class RecentRunService {
 
   async list(userId: number): Promise<readonly RecentRun[]> {
     this.cleanup();
-    const runs: RecentRun[] = [];
+    const authorized = new Map<StoredRecentRun, string>();
     for (const run of [...this.runsBySession.values()].sort(compareRecentRuns)) {
       if (run.userId !== userId) continue;
       if (run.targetType === 'CONVERSATION') {
         // The directory, not the originating Node, owns titles and current template access.
         const title = await this.conversationTitle?.(userId, run.nodeId, run.conversationId);
-        if (title && this.runsBySession.get(taskKey(run)) === run)
-          runs.push(publicRun({ ...run, sessionTitle: title }));
+        if (title) authorized.set(run, title);
       } else if (
         await this.authorize(userId, run.nodeId, 'workbench.event.receive', run, run.workspaceId)
       )
-        runs.push(publicRun(run));
+        authorized.set(run, run.sessionTitle);
+    }
+    // Later grants can outlive previously checked rows. Only return the exact
+    // revisions authorized in this request, never their unverified replacements.
+    this.cleanup();
+    const runs: RecentRun[] = [];
+    for (const [run, sessionTitle] of authorized) {
+      if (this.runsBySession.get(taskKey(run)) === run)
+        runs.push(publicRun({ ...run, sessionTitle }));
     }
     return runs;
   }
