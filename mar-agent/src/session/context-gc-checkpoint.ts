@@ -1,3 +1,4 @@
+import { gcEvidenceRecords, reclaimedFragments } from './context-gc-tail.js';
 import { posix, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { inlineMediaGcAnchored, parseInlineMediaGc } from './inline-media.js';
@@ -26,6 +27,7 @@ import {
   contextGcApplyPatchInputReplacement,
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
+  contextGcCodeValueReplacement,
   contextGcExecInputReplacement,
   contextGcPatchResultFromCompletedPayload,
   contextGcPatchResultFromFailedPayload,
@@ -266,6 +268,7 @@ export function validateContextGcCheckpoint(
   // Later cell completion cannot retroactively authorize an earlier checkpoint.
   records = records.filter((item) => item.sequence <= payload.boundarySequence);
   if (payload.inlineMedia && !inlineMediaGcAnchored(records, payload.inlineMedia)) return undefined;
+  records = gcEvidenceRecords(records);
   const recordsBySequence = new Map(records.map((item) => [item.sequence, item]));
   if (!triggerMatchesRecords(records, recordsBySequence, payload)) return undefined;
   const summaries = payload.summaryReceipts ?? [];
@@ -319,7 +322,12 @@ export function validateContextGcCheckpoint(
   );
   for (const replacement of changed) {
     const source = recordsBySequence.get(replacement.target.sequence);
-    if (!source || !targetMatchesRecord(replacement.target, source)) return undefined;
+    if (
+      !source ||
+      !targetMatchesRecord(replacement.target, source) ||
+      reclaimedFragments(source).includes(replacement.target.observationId ?? '')
+    )
+      return undefined;
     if (replacement.kind === 'TOOL_CALL_INPUT')
       for (const target of replacement.providerAliasTargets) {
         const alias = recordsBySequence.get(target.sequence);
@@ -344,7 +352,7 @@ export function validateContextGcCheckpoint(
       evidence.some(
         (sequence) =>
           !isPositiveInteger(sequence) ||
-          sequence < baseSequence ||
+          (payload.base.type !== 'COMPACT' && sequence < baseSequence) ||
           sequence > payload.boundarySequence ||
           !recordsBySequence.has(sequence)
       )
@@ -410,9 +418,9 @@ export function validateContextGcCheckpoint(
 
 export function latestValidContextGcCheckpoint(
   records: readonly SessionRecord[],
-  boundarySequence = records.at(-1)?.sequence ?? 0
+  boundarySequence = records.at(-1)?.sequence ?? 0,
+  base = contextGcBaseFromRecords(records, boundarySequence)
 ): { readonly record: SessionRecord; readonly payload: ContextGcCheckpointPayload } | undefined {
-  const base = contextGcBaseFromRecords(records, boundarySequence);
   if (!base) return undefined;
   const baseSequence = contextGcBaseSequence(base);
   // Committed local checkpoints are trusted; historical evidence is checked at commit only.
@@ -714,7 +722,7 @@ function replacementMatchesRecords(
           toolNameForCallId(records, replacement.callId, source) ?? ''
         ) &&
         replacement.replacementContent ===
-          contextGcCodeModeOutputReplacement(observation.value, observation.truncated === true)
+          contextGcCodeValueReplacement(observation.value, observation.truncated === true)
       );
     }
     const evidence = (['run_code', 'run_code_wait'] as const)

@@ -12,10 +12,15 @@ const RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS = 256;
 const EXEC_COMMAND_PREVIEW_CHARACTERS = 256;
 const EXEC_INPUT_COMPLETE_CHARACTERS = EXEC_COMMAND_PREVIEW_CHARACTERS * 2;
 const TEXT_PREVIEW_CHARACTERS = 512;
+const CODE_VALUE_PREVIEW_CHARACTERS = 384;
 
 export function hasGenericContextGcPreview(originalContent: string): boolean {
+  return exceedsPreview(originalContent, TEXT_PREVIEW_CHARACTERS);
+}
+
+function exceedsPreview(originalContent: string, perEnd: number): boolean {
   // Each Unicode code point occupies one or two UTF-16 units. Count only ambiguous lengths.
-  const limit = TEXT_PREVIEW_CHARACTERS * 2;
+  const limit = perEnd * 2;
   if (originalContent.length <= limit) return false;
   return originalContent.length > limit * 2 || [...originalContent].length > limit;
 }
@@ -65,13 +70,29 @@ export function contextGcCodeModeOutputReplacement(
   return outputPreview('Cell output', originalContent, truncated);
 }
 
+/** Only the planner can determine whether the preview and its metadata save tokens. */
+export function contextGcCodeValueReplacement(
+  originalContent: string,
+  truncated: boolean
+): string | undefined {
+  if (!exceedsPreview(originalContent, CODE_VALUE_PREVIEW_CHARACTERS)) return undefined;
+  return outputPreview(
+    'Cell output',
+    originalContent,
+    truncated,
+    undefined,
+    CODE_VALUE_PREVIEW_CHARACTERS
+  );
+}
+
 function outputPreview(
   label: string,
   originalContent: string,
   truncated: boolean,
-  toolName?: string
+  toolName?: string,
+  previewCharacters = TEXT_PREVIEW_CHARACTERS
 ): string {
-  const preview = unicodeHeadTail(originalContent, TEXT_PREVIEW_CHARACTERS);
+  const preview = unicodeHeadTail(originalContent, previewCharacters);
   const previewComplete = !truncated && preview === originalContent;
   return JSON.stringify({
     toolName,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
+  contextGcCodeValueReplacement,
   contextGcExecInputReplacement,
   contextGcExecOutputReplacement,
   contextGcStaleReadReplacement,
@@ -216,7 +217,16 @@ describe('context GC structured records and message placeholders', () => {
     }
   });
 
-  it('keeps generic output and values intact through 1,024 Unicode characters', () => {
+  it('admits independent values only beyond two 384-character ends', () => {
+    const head = '😀'.repeat(384);
+    const tail = '界'.repeat(384);
+    expect(contextGcCodeValueReplacement(head + tail, false)).toBeUndefined();
+    const candidate = contextGcCodeValueReplacement(head + 'x' + tail, false);
+    expect(candidate).toBeDefined();
+    expect(JSON.parse(candidate!).preview).toBe(head + '\n...[middle omitted]...\n' + tail);
+  });
+
+  it('keeps generic output intact through 1,024 Unicode characters', () => {
     const original = '😀'.repeat(1024);
     expect(hasGenericContextGcPreview(original)).toBe(false);
     expect(hasGenericContextGcPreview(original + '界')).toBe(true);

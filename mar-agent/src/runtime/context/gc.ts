@@ -20,6 +20,7 @@ import {
   contextGcReclaimedTokens
 } from './gc-tokens.js';
 
+import { gcEvidenceRecords, reclaimedFragments } from '../../session/context-gc-tail.js';
 import { applyContextGcReplacementsToMessages, providerToolCallId } from './projection.js';
 
 import {
@@ -36,7 +37,12 @@ import {
   type CandidateSavings
 } from './gc-contracts.js';
 
-import { buildToolGroups, countSuccessfulNormalRollouts, isRecord } from './gc-candidates.js';
+import {
+  targetFor,
+  buildToolGroups,
+  countSuccessfulNormalRollouts,
+  isRecord
+} from './gc-candidates.js';
 
 import { collectCodeModeCandidates } from './gc-candidates-code.js';
 
@@ -112,17 +118,22 @@ function inspectTextGc(input: ContextGcPlannerInput): ContextGcInspection {
   input = {
     ...input,
     tokenCache: new Map(),
-    checkpointCache: input.checkpointCache ?? new ContextGcCheckpointCache(),
-    protection: buildContextGcProtection(input.records, input.modelId, input.contextWindowTokens)
+    checkpointCache: input.checkpointCache ?? new ContextGcCheckpointCache()
   };
   const usageRecord = latestUsageRecord(input.records, input.modelId);
   if (!usageRecord) return {};
+  const previous = input.checkpointCache!.read(input.records);
+  const records = gcEvidenceRecords(input.records);
+  input = {
+    ...input,
+    records,
+    protection: buildContextGcProtection(records, input.modelId, input.contextWindowTokens)
+  };
   const normalRolloutOrdinal = countSuccessfulNormalRollouts(
     input.records,
     input.modelId,
     input.contextWindowTokens
   );
-  const previous = input.checkpointCache!.read(input.records);
   if (input.messages.length !== input.messageSources.length) return {};
   const groups = buildToolGroups(input.records, input.messages, input.messageSources);
   const existing = previous?.payload.replacements ?? [];
@@ -135,6 +146,14 @@ function inspectTextGc(input: ContextGcPlannerInput): ContextGcInspection {
         : [])
     ])
   );
+  for (const [i, source] of input.messageSources.entries()) {
+    const ids = reclaimedFragments(source);
+    if (!ids.length) continue;
+    const target = targetFor(source, input.messages[i]!);
+    if (target)
+      for (const id of ids)
+        existingTargets.add(contextGcTargetKey(id ? { ...target, observationId: id } : target));
+  }
   const deterministic = collectDeterministicCandidates(
     input,
     groups,

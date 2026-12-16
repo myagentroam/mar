@@ -92,7 +92,16 @@ export async function commitExecutionCompaction(input: {
       {
         ...(await input.draft(translateTailAnchor, replacedPrefix)),
         inlineMediaState: input.checkpoint(retained),
-        retainedModelContext
+        retainedModelContext,
+        retainedGcSources: retained.map((message) => {
+          if (
+            message.role !== 'tool_call' &&
+            message.role !== 'tool' &&
+            !(message.role === 'provider' && message.item?.call_id)
+          )
+            return null;
+          return input.messageSources.get(message)?.sequence ?? null;
+        })
       },
       { signal: input.signal }
     );

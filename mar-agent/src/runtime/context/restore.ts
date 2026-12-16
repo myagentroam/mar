@@ -14,6 +14,7 @@ import {
   compactSummaryMessage,
   historicalCompactSummary
 } from '../compaction/history.js';
+import { retainedGcId } from '../../session/context-gc-tail.js';
 import { restoreCompactTail } from '../compaction/retained-context.js';
 import { MODEL_ROLLOUT_CLOSED, retainedRolloutOffsets } from '../compaction/rollouts.js';
 import type { EnvironmentContextState } from './contracts.js';
@@ -82,6 +83,11 @@ export async function restoreMessages(
       notes.push({ record, value });
       summaries.set(value.cut.recordId, notes);
     }
+  const removedAliases = new Set(
+    projection.checkpoint?.replacements.flatMap((item) =>
+      item.kind === 'TOOL_CALL_INPUT' ? item.providerAliasTargets.map((t) => t.recordId) : []
+    )
+  );
   const modelProjection = new Map(
     projection.entries.map((entry) => [entry.record.recordId, entry.message] as const)
   );
@@ -192,7 +198,9 @@ export async function restoreMessages(
         }
         const item = retained[i];
         if (!item || typeof item !== 'object') continue;
-        const message = restoreCompactTail(item);
+        const id = retainedGcId(record, i);
+        if (removedAliases.has(id)) continue;
+        const message = modelProjection.get(id) ?? restoreCompactTail(item);
         if (message) {
           if (options.includeImages && (item as Record<string, unknown>).inputRef !== undefined) {
             const input = appliedInputRecord({

@@ -1,4 +1,5 @@
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
+import { retainedGcMessages } from '../../session/context-gc-tail.js';
 import { restoreNativeModelContext } from '../../model/native-context.js';
 import { appliedInputRecord } from '../../session/deferred-input.js';
 import { inputMetadataFromRecord } from '../../session/record-projection.js';
@@ -48,6 +49,17 @@ export function buildContextProjection(
     if (record.type === 'compact.completed') {
       activeModelId = modelIdFromPayload(record.payload);
       rawEntries.splice(0);
+      for (const source of retainedGcMessages(record)) {
+        if (
+          source.type !== 'model.context' ||
+          !isRecord(source.payload) ||
+          source.payload.contextKind === 'compact_control' ||
+          (source.payload.contextKind === 'private' && source.payload.role !== 'provider')
+        )
+          continue;
+        const message = restoreModelContext(source.payload, activeModelId);
+        if (message) rawEntries.push({ record: source, message });
+      }
       continue;
     }
     if (record.type !== 'model.context' || !isRecord(record.payload)) continue;
