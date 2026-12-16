@@ -385,6 +385,7 @@ export function createConversationWatchService(options: {
     )
       return false;
     nodeGeneration ??= event.nodeGeneration as string;
+    watchReady.value = false;
     watchFailureCode.value = event.code;
     const failure = apiErrorFromResponse({ error: event }, 500);
     watchFailure.value = failure;

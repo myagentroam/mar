@@ -26,6 +26,7 @@ interface WatchLease {
   readonly pendingEvents: WorkbenchEvent[];
   expiresAt: number;
   ready: boolean;
+  pendingSettlement?: string;
   timer: NodeJS.Timeout;
 }
 
@@ -158,21 +159,34 @@ export class ConversationWatch {
   }
 
   async refreshReadySnapshots(conversationId: string, completedRunId: string): Promise<void> {
-    const leases = [...this.leases.values()].filter(
-      (lease) => lease.conversationId === conversationId && lease.ready
-    );
-    await Promise.allSettled(
-      leases.map(async (lease) => {
-        const snapshot = await this.options.snapshot(lease.userId, conversationId, lease.models);
-        if (
-          this.leases.get(lease.ownerKey) !== lease ||
-          !lease.ready ||
-          !this.options.mayRefresh(conversationId, completedRunId)
-        )
-          return;
+    const refreshes: Promise<void>[] = [];
+    for (const lease of this.leases.values()) {
+      if (lease.conversationId !== conversationId) continue;
+      // A fast Run can settle while the initial history read is still in flight.
+      // Drain buffered events first, then reconcile just this lease with the latest settlement.
+      lease.pendingSettlement = completedRunId;
+      if (lease.ready) refreshes.push(this.refreshSettlement(lease, completedRunId));
+    }
+    await Promise.allSettled(refreshes);
+  }
+
+  private async refreshSettlement(lease: WatchLease, completedRunId: string): Promise<void> {
+    const { conversationId } = lease;
+    // The next Run may already be idle again when an earlier read finishes. Only the
+    // current owner may publish a snapshot or surface a read failure to this Watch.
+    const current = () =>
+      this.leases.get(lease.ownerKey) === lease &&
+      lease.pendingSettlement === completedRunId &&
+      this.options.mayRefresh(conversationId, completedRunId);
+    try {
+      const snapshot = await this.options.snapshot(lease.userId, conversationId, lease.models);
+      if (current())
         this.emitSnapshot(lease, { ...(snapshot as Record<string, unknown>), run: null });
-      })
-    );
+    } catch (error) {
+      if (current()) this.fail(lease, error);
+    } finally {
+      if (lease.pendingSettlement === completedRunId) delete lease.pendingSettlement;
+    }
   }
 
   private async initialize(lease: WatchLease): Promise<void> {
@@ -183,22 +197,27 @@ export class ConversationWatch {
       lease.ready = true;
       for (const event of lease.pendingEvents) this.emitEvent(lease, event);
       lease.pendingEvents.length = 0;
+      if (lease.pendingSettlement !== undefined)
+        await this.refreshSettlement(lease, lease.pendingSettlement);
     } catch (error) {
-      if (this.leases.get(lease.ownerKey) !== lease) return;
-      this.options.emit?.({
-        type: 'watch.failed',
-        workbenchConnectionId: lease.workbenchConnectionId,
-        watchType: 'conversation',
-        watchId: lease.watchId,
-        nodeGeneration: lease.nodeGeneration,
-        nodeId: this.options.nodeId(),
-        templateId: lease.templateId,
-        conversationId: lease.conversationId,
-        code: safeErrorCode(error, 'CONVERSATION_WATCH_FAILED'),
-        message: 'Hosted conversation watch snapshot failed.'
-      });
-      this.remove(lease.ownerKey);
+      if (this.leases.get(lease.ownerKey) === lease) this.fail(lease, error);
     }
+  }
+
+  private fail(lease: WatchLease, error: unknown): void {
+    this.options.emit?.({
+      type: 'watch.failed',
+      workbenchConnectionId: lease.workbenchConnectionId,
+      watchType: 'conversation',
+      watchId: lease.watchId,
+      nodeGeneration: lease.nodeGeneration,
+      nodeId: this.options.nodeId(),
+      templateId: lease.templateId,
+      conversationId: lease.conversationId,
+      code: safeErrorCode(error, 'CONVERSATION_WATCH_FAILED'),
+      message: 'Hosted conversation watch snapshot failed.'
+    });
+    this.remove(lease.ownerKey);
   }
 
   private emitSnapshot(lease: WatchLease, payload: unknown): void {

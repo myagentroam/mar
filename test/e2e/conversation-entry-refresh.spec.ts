@@ -21,15 +21,15 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/web-core/src/view/conversation/ConversationMessageComposer.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 
-async function expectHostedReadRing(ring: ReturnType<Page['locator']>) {
+async function expectHostedReadRing(ring: ReturnType<Page['locator']>, sizeRem = 0.875) {
   await expect(ring).toBeVisible();
   const [width, height] = await ring.evaluate((element) => {
     const { width, height } = getComputedStyle(element);
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return [parseFloat(width) / rem, parseFloat(height) / rem];
   });
-  expect(width).toBeCloseTo(0.875);
-  expect(height).toBeCloseTo(0.875);
+  expect(width).toBeCloseTo(sizeRem);
+  expect(height).toBeCloseTo(sizeRem);
 }
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture([
@@ -630,26 +630,27 @@ async function openHostedSend(
   const prompt = 'Display this only from Hosted Watch.';
   const message = page.locator('.conversation-timeline-scroll').getByText(prompt, { exact: true });
 
+  async function emit(payload: object) {
+    await page.evaluate(
+      (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+      {
+        type: 'watch.conversation.event',
+        workbenchConnectionId: 'fixture-connection',
+        watchId,
+        nodeGeneration: 'fixture-generation',
+        nodeId: snapshot.conversation.nodeId,
+        conversationId: snapshot.conversation.id,
+        event: {
+          sequence: ++sequence,
+          category: 'conversation',
+          payload: { conversationId: snapshot.conversation.id, ...payload }
+        }
+      }
+    );
+  }
+
   async function emitRun(status: 'RUNNING' | 'CANCELLING' | 'SUCCEEDED' = 'RUNNING') {
     const { clientMessageId } = requests.at(-1)!;
-    async function emit(payload: object) {
-      await page.evaluate(
-        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
-        {
-          type: 'watch.conversation.event',
-          workbenchConnectionId: 'fixture-connection',
-          watchId,
-          nodeGeneration: 'fixture-generation',
-          nodeId: snapshot.conversation.nodeId,
-          conversationId: snapshot.conversation.id,
-          event: {
-            sequence: ++sequence,
-            category: 'conversation',
-            payload: { conversationId: snapshot.conversation.id, ...payload }
-          }
-        }
-      );
-    }
     await emit({
       kind: 'run',
       run: { ...run, status, completedAt: status === 'SUCCEEDED' ? Date.now() : null }
@@ -694,6 +695,23 @@ async function openHostedSend(
     prompt,
     message,
     requests,
+    emit,
+    settle(turns: ConversationSnapshot['turns']) {
+      return page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+        {
+          type: 'watch.conversation.snapshot',
+          workbenchConnectionId: 'fixture-connection',
+          watchId,
+          nodeGeneration: 'fixture-generation',
+          nodeId: snapshot.conversation.nodeId,
+          conversationId: snapshot.conversation.id,
+          snapshotSequence: 2,
+          expiresAt: Date.now() + 30_000,
+          payload: { ...snapshot, turns, snapshotSequence: sequence }
+        }
+      );
+    },
     emitRun,
     emitActivity,
     reply(failure: boolean | 'cancelled' = false) {
@@ -706,6 +724,75 @@ async function openHostedSend(
     }
   };
 }
+
+test('Hosted timeline shows Running and recovers the final reply without reloading', async ({
+  page
+}) => {
+  const f = await openHostedSend(page);
+  try {
+    await f.input.fill(f.prompt);
+    await f.send.click();
+    await expect.poll(() => f.requests.length).toBe(1);
+    await f.emitRun();
+    f.reply();
+    await expect(f.message).toBeVisible();
+    const turn = conversationHistoryTurn('session-1', f.prompt);
+    const work = {
+      ...turn.items[0]!,
+      id: 'reasoning-1',
+      kind: 'reasoning' as const,
+      processGroup: { id: 'work-1', isStart: true as const },
+      payload: { representation: 'summary' as const, sections: [{ index: 0, text: 'Checking' }] }
+    };
+    await f.emit({
+      kind: 'runtime',
+      runtimeEvent: {
+        kind: 'ITEM',
+        executionId: 'run-1',
+        turnId: turn.id,
+        sequence: 2,
+        createdAt: Date.now(),
+        payload: {
+          item: {
+            itemId: work.id,
+            kind: work.kind,
+            processGroup: work.processGroup,
+            payload: work.payload,
+            status: 'IN_PROGRESS'
+          }
+        }
+      }
+    });
+    const heading = page.locator('[data-process-id="work-1"] .process-heading');
+    await expect(heading.locator('.process-activity-indicator')).toBeVisible();
+    await expect(heading.locator('.process-activity-label')).toHaveText('Reasoning');
+    await f.emitRun('SUCCEEDED');
+    await f.settle([
+      {
+        ...turn,
+        items: [
+          ...turn.items,
+          work,
+          {
+            ...turn.items[0]!,
+            id: 'final-1',
+            kind: 'assistant_message',
+            payload: { text: 'Recovered reply.', format: 'markdown', model: null }
+          }
+        ]
+      }
+    ]);
+    await expect(
+      page.locator('.conversation-timeline-scroll').getByText('Recovered reply.', { exact: true })
+    ).toBeVisible();
+    await expect(heading).toBeVisible();
+    await expect(heading.locator('.process-activity-indicator')).toHaveCount(0);
+    await expect(heading.locator('.process-activity-label')).toHaveText('Completed');
+    await expect(f.message).toHaveCount(1);
+  } finally {
+    f.release();
+  }
+});
 
 test('Hosted timeline recycles distant messages and restores both ends of a long segment', async ({
   page
@@ -1701,7 +1788,8 @@ for (const [width, theme, cached] of [
       );
       const loading = scroll.getByRole('status', { name: 'Loading conversation history…' });
       const indicator = loading.locator('.mar-busy-indicator');
-      await expectHostedReadRing(indicator);
+      await expect(loading).toHaveClass(/mar-page-loading-state/);
+      await expectHostedReadRing(indicator, 1.25);
       const viewport = (await scroll.boundingBox())!;
       const spinner = (await indicator.boundingBox())!;
       expect(
@@ -1740,7 +1828,7 @@ for (const [width, theme, cached] of [
       await retry.click();
       await expect(retry).toHaveAttribute('aria-busy', 'true');
       await expect(retry).toBeDisabled();
-      await expect(retry.locator('.mar-busy-indicator')).toBeVisible();
+      await expectHostedReadRing(retry.locator('.mar-busy-indicator'));
       await expectRetryCentered();
       await page.screenshot({
         path: testInfo.outputPath(`hosted-watch-retrying-${width}-${theme}.png`),
@@ -1767,12 +1855,19 @@ for (const [width, theme, cached] of [
     }
     await expect(earlier).toHaveCount(0);
     const inset = await scroll.evaluate((element) => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      // Resolve the shared gutter in the same containing block, including CSS subpixel rounding.
+      const probe = document.createElement('div');
+      probe.style.paddingInline = window.matchMedia('(min-width: 768px)').matches
+        ? 'clamp(0.8rem, 4%, 2.5rem)'
+        : 'clamp(1rem, 4vw, 2.5rem)';
+      element.after(probe);
+      const workspace = parseFloat(getComputedStyle(probe).paddingInlineStart);
+      probe.remove();
       const style = getComputedStyle(element);
       return {
         start: parseFloat(style.paddingInlineStart),
         end: parseFloat(style.paddingInlineEnd),
-        workspace: Math.min(2.5 * rem, Math.max(rem, window.innerWidth * 0.04))
+        workspace
       };
     });
     expect(inset.start).toBeCloseTo(inset.workspace);

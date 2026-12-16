@@ -26,6 +26,7 @@ import type {
 } from '../model/workbench.js';
 import type { ConversationView } from '../model/conversation-view.js';
 import { limitConversationHistory } from '../util/conversation-history.js';
+import { isTerminalRunStatus, runStatusRank } from '../util/run-state.js';
 import { errorCode } from '../util/api-error.js';
 import { listAvailableConversationTemplates } from './conversation-template-client.js';
 import { createConversationProjectionState } from './conversation-projection-service.js';
@@ -77,7 +78,7 @@ interface ConversationWorkspaceServiceOptions {
   readonly onWatchExpired?: () => void;
 }
 
-/** Owns Conversation selection and Watch-backed message and Run projection; composes the directory, submission and file lifecycles. */
+/** Owns selection and Watch metadata. Adapts wire frames; the shared projection owns Turn identity, ordering and text. */
 export function createConversationWorkspaceService(options: ConversationWorkspaceServiceOptions) {
   // Carry the first send into the mounted conversation, without a user-wide preference.
   const effortOverride = ref<{
@@ -188,6 +189,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     const target = selectedTarget();
     return target !== undefined && templateChanges.value.has(target);
   });
+  // Run envelopes may precede their first Turn. Order them separately so a delayed
+  // snapshot can still supply the previous answer without clearing a newer Run.
+  let runSequence = 0;
   let historyRevision = 0;
   let historyExpanded = false;
   let historyWindowRevision = 0;
@@ -269,17 +273,23 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       readAt: Date.now()
     };
     if (replaceHistory) {
+      // Only a changed history epoch invalidates the previous sequence domain.
+      if (!conversationProjection.applySnapshot(page, historyReset ? 'reset' : 'recent').accepted)
+        return;
       historyWindowRevision += 1;
       loadingOlderHistory.value = false;
       olderHistoryError.value = undefined;
       historyExpanded = false;
-      if (historyReset) conversationProjection.resetHistory();
-      conversationProjection.replaceAuthoritative(page);
-    } else
-      conversationProjection.mergeLatest({
-        ...page,
-        nextCursor: historyExpanded ? projectionNextCursor.value : page.nextCursor
-      });
+    } else {
+      // A stale history read must not clear the active Run while keeping its newer Items.
+      const result = conversationProjection.applySnapshot(
+        { ...page, nextCursor: historyExpanded ? projectionNextCursor.value : page.nextCursor },
+        'refresh'
+      );
+      if (!result.accepted) return;
+    }
+    const keepRun = !replaceHistory && value.snapshotSequence < runSequence;
+    if (!keepRun) runSequence = value.snapshotSequence;
     const current = snapshotMetadata.value?.conversation;
     // Snapshot order and metadata order are independent. Keep snapshot activity authoritative
     // because its version can reset after a Node reconnect.
@@ -293,6 +303,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     replaceSnapshot(
       {
         ...value,
+        run: keepRun ? snapshotMetadata.value!.run : value.run,
         conversation,
         turns: projectedTurns.value,
         historyNextCursor: projectionNextCursor.value
@@ -329,8 +340,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         nextCursor: parsed.data.nextCursor
       });
       historyExpanded = true;
-      conversationProjection.restore(projectedTurns.value);
-      commitHistoryMetadata({ ...snapshot.value, historyNextCursor: parsed.data.nextCursor });
+      commitHistoryMetadata(snapshot.value);
     } catch (error) {
       if (
         sameSelectedContext(context) &&
@@ -358,13 +368,12 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         snapshot.value === undefined
       )
         return;
-      conversationProjection.replaceAuthoritative({
+      // History reads carry no event watermark. They can repair paging, not replace Watch text.
+      conversationProjection.repairRecentCursor({
         turns: projectHostedTurns(parsed.data.turns),
-        nextCursor: parsed.data.nextCursor,
-        source: 'official',
-        readAt: Date.now()
+        nextCursor: parsed.data.nextCursor
       });
-      commitHistoryMetadata({ ...snapshot.value, historyNextCursor: parsed.data.nextCursor });
+      commitHistoryMetadata(snapshot.value);
     })()
       .catch(() => undefined)
       .finally(() => {
@@ -438,10 +447,30 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       return;
     }
     if (payload.kind === 'run') {
+      if (sourceSequence <= runSequence) return;
       const run = conversationSnapshotSchema
         .innerType()
         .shape.run.safeParse(normalizeRun(payload.run, current.run));
-      if (run.success) replaceSnapshot({ ...current, run: run.data }, true);
+      if (!run.success || !run.data) return;
+      runSequence = sourceSequence;
+      const { id, status, completedAt } = run.data;
+      // A Watch may miss the runtime completion. The Run envelope can close a known
+      // Turn, but cannot invent an identity or attach to a different execution.
+      if (isTerminalRunStatus(status) && completedAt !== null) {
+        const turn = projectedTurns.value.findLast((entry) => entry.runId === id);
+        if (turn)
+          conversationProjection.applyTurnEvent(
+            {
+              sessionId: turn.sessionId,
+              turnId: turn.id,
+              runId: id,
+              sequence: sourceSequence,
+              createdAt: completedAt
+            },
+            { status }
+          );
+      }
+      replaceSnapshot({ ...current, run: run.data }, true);
     }
   }
 
@@ -466,71 +495,30 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         ? runtime.turnId
         : executionId;
     const createdAt = Math.max(0, runtime.createdAt as number);
-    ensureRuntimeTurn(current, executionId, turnId, createdAt, sourceSequence);
-    if (runtime.kind === 'ITEM') {
-      if (
-        conversationProjection.mergeItem(
-          executionId,
-          runtime.payload.item,
-          sourceSequence,
-          createdAt
-        )
-      )
-        commitHistoryMetadata(current);
-      return;
-    }
-    if (runtime.kind === 'DELTA') {
-      if (
-        conversationProjection.mergeTextDelta(
-          executionId,
-          runtime.payload,
-          sourceSequence,
-          createdAt
-        )
-      )
-        commitHistoryMetadata(current);
-      return;
-    }
-    const status = runtimeStatus(runtime.payload.status);
-    if (status === undefined) return;
-    conversationProjection.applyRuntimeRunStatus(executionId, status, {
+    const target = {
+      sessionId: current.conversation.sessionId,
       turnId,
+      runId: executionId,
       sequence: sourceSequence,
       createdAt
-    });
-    commitHistoryMetadata(current);
-  }
-
-  function ensureRuntimeTurn(
-    current: ConversationView,
-    executionId: string,
-    turnId: string,
-    createdAt: number,
-    sourceSequence: number
-  ): void {
-    if (
-      projectedTurns.value.some(
-        (turn) => turn.id === turnId || (turn.runId === executionId && turn.id === turnId)
+    };
+    const run = current.run;
+    const activeRunId = run && !isTerminalRunStatus(run.status) ? run.id : undefined;
+    const payload = runtime.payload;
+    if (runtime.kind === 'ITEM') {
+      if (
+        record(payload.item) &&
+        conversationProjection.applyTurnEvent(target, { item: payload.item }, activeRunId)
       )
-    )
-      return;
-    conversationProjection.mergeLatest({
-      turns: [
-        {
-          id: turnId,
-          sessionId: current.conversation.sessionId,
-          runId: executionId,
-          status: 'RUNNING',
-          items: [],
-          startedAt: createdAt,
-          completedAt: null
-        }
-      ],
-      nextCursor: null,
-      source: 'runtime',
-      snapshotSequence: sourceSequence,
-      readAt: createdAt
-    });
+        commitHistoryMetadata(current);
+    } else if (runtime.kind === 'DELTA') {
+      if (conversationProjection.applyTurnEvent(target, { delta: payload }, activeRunId))
+        commitHistoryMetadata(current);
+    } else {
+      const status = runtimeStatus(payload.status);
+      if (status && conversationProjection.applyTurnEvent(target, { status }))
+        commitHistoryMetadata(current);
+    }
   }
 
   function commitHistoryMetadata(current: ConversationView): void {
@@ -1011,8 +999,11 @@ function normalizeRun(
   const status = conversationRunStatus(value.status);
   if (status === undefined) return previous;
   if (previous?.id === value.id) {
-    const previousRank = conversationRunStatusRank(previous.status);
-    if (previousRank === 3 || conversationRunStatusRank(status) < previousRank) return previous;
+    if (
+      isTerminalRunStatus(previous.status) ||
+      runStatusRank(status) < runStatusRank(previous.status)
+    )
+      return previous;
   }
   const startedAt =
     value.startedAt === null ||
@@ -1025,14 +1016,6 @@ function normalizeRun(
       ? (value.completedAt as number | null)
       : (previous?.completedAt ?? null);
   return { id: value.id, status, startedAt, completedAt };
-}
-
-function conversationRunStatusRank(
-  status: NonNullable<ConversationSnapshot['run']>['status']
-): number {
-  if (status === 'RUNNING') return 1;
-  if (status === 'CANCELLING') return 2;
-  return 3;
 }
 
 function conversationRunStatus(

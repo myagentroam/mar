@@ -26,6 +26,8 @@ import {
   syncConversationRunStatus
 } from '../util/conversation-segments.js';
 
+import { isTerminalRunStatus } from '../util/run-state.js';
+
 const deltaEncoder = new TextEncoder();
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -233,6 +235,15 @@ export function createConversationProjectionService(options: {
         ];
       }
     } else merged = insertOlderPage(prior, page.turns);
+    publishOlderPage(page, merged, recoveryBoundary === undefined);
+  }
+
+  function publishOlderPage(
+    page: ConversationTurnPage,
+    merged: readonly ConversationTurn[],
+    retainCursor: boolean
+  ): void {
+    const prior = turns();
     const bounded = options.limitHistory(merged);
     discardRemovedTurnSequences(prior, bounded);
     // An older page covers only newly adopted units, not overlaps or the latest window.
@@ -243,12 +254,22 @@ export function createConversationProjectionService(options: {
     const nextCursor =
       head === page.turns[0]?.id || page.nextCursor === null
         ? page.nextCursor
-        : bounded.length === merged.length &&
-            recoveryBoundary === undefined &&
-            head === prior[0]?.id
+        : bounded.length === merged.length && retainCursor && head === prior[0]?.id
           ? cursor()
           : null;
     publish(bounded, nextCursor);
+  }
+
+  // An unversioned read can fill gaps up to its last shared Turn, but cannot
+  // replace live bodies or establish the order of two independent tails.
+  function repairRecentCursor(page: ConversationTurnPage): void {
+    const prior = turns();
+    const retained = new Map(prior.map((turn, index) => [turnKey(turn), index]));
+    const first = page.turns.find((turn) => retained.has(turnKey(turn)));
+    if (!first) return;
+    const last = page.turns.findLastIndex((turn) => retained.has(turnKey(turn)));
+    const suffix = prior.slice(retained.get(turnKey(first))!);
+    publishOlderPage(page, insertOlderPage(suffix, page.turns.slice(0, last + 1)), false);
   }
 
   function insertOlderPage(
@@ -341,47 +362,98 @@ export function createConversationProjectionService(options: {
     };
   }
 
-  function applyRunStatus(
-    runId: string,
-    status: ConversationTurn['status'],
-    execution?: { readonly turnId: string; readonly sequence: number; readonly createdAt: number }
-  ): void {
+  // Segment streams own their Item lifecycle. A Run frame updates only the latest Segment.
+  function syncRunStatus(runId: string, status: ConversationTurn['status']): void {
     commitWindow(() => {
-      const terminal = completedConversationTurnStatus(status);
-      // Compose the status with the current body after draining already admitted text.
-      // In particular, a terminal frame must not close the Turn against a pre-flush body.
-      if (terminal || execution !== undefined) flushPendingTextDeltas();
+      if (isTerminalRunStatus(status)) flushPendingTextDeltas();
       const prior = turns();
-      if (execution !== undefined) {
-        if (execution.sequence < latestSequence) return;
-        // Persisted full Turns may omit their runtime association. Bind only the exact Turn,
-        // never one already associated with a different Run.
-        const index = prior.findIndex(
-          (turn) => turn.id === execution.turnId && (turn.runId === null || turn.runId === runId)
-        );
-        const turn = prior[index];
-        if (turn === undefined || hasNewerProjection(turn, execution.sequence)) return;
-        const updated: ConversationTurn = {
-          ...turn,
-          runId,
-          status,
-          completedAt: terminal ? execution.createdAt : null,
-          items: terminal
-            ? turn.items.map((item) =>
-                item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
-                  ? { ...item, status: 'COMPLETED', completedAt: execution.createdAt }
-                  : item
-              )
-            : turn.items
-        };
-        markLive(turn, execution.sequence);
-        if (!sameProjectionValue(turn, updated))
-          publish(prior.map((candidate, position) => (position === index ? updated : candidate)));
-        return;
-      }
       const next = syncConversationRunStatus(prior, runId, status);
       if (next.some((turn, index) => turn !== prior[index])) publish(next);
     });
+  }
+
+  /** Full-Turn streams can start with an Item rather than a Segment. Admit the exact owner
+   * and its first change in one window commit; payload merging stays common to both formats. */
+  function applyTurnEvent(
+    target: {
+      sessionId: string;
+      turnId: string;
+      runId: string;
+      sequence: number;
+      createdAt: number;
+    },
+    change:
+      { status: string } | { item: Record<string, unknown> } | { delta: Record<string, unknown> },
+    activeRunId?: string
+  ): boolean {
+    const { sessionId, turnId, runId, sequence, createdAt } = target;
+    if (sequence < latestSequence) return false;
+    return commitWindow(() => {
+      const turn = turns().findLast((entry) => entry.id === turnId);
+      if (!turn) {
+        const initial: ConversationTurn = {
+          id: turnId,
+          sessionId,
+          runId,
+          status: 'RUNNING',
+          items: [],
+          startedAt: createdAt,
+          completedAt: null
+        };
+        if (!mergeLiveSegments([initial], sequence, false)) return false;
+      } else {
+        if (
+          turn.sessionId !== sessionId ||
+          turn.segmentIndex !== undefined ||
+          (turn.runId !== null && turn.runId !== runId) ||
+          coveredBySnapshot(turn, sequence)
+        )
+          return false;
+        if (turn.runId === null && !('status' in change)) {
+          if (turn.completedAt !== null || runId !== activeRunId) return false;
+          updateTurnStatus(target, 'RUNNING');
+        }
+      }
+      if ('status' in change) return updateTurnStatus(target, change.status);
+      if ('item' in change)
+        return mergeItem(runId, { ...change.item, turnId }, sequence, createdAt);
+      return mergeTextDelta(runId, { ...change.delta, turnId }, sequence, createdAt);
+    });
+  }
+
+  function updateTurnStatus(
+    target: { turnId: string; runId: string; sequence: number; createdAt: number },
+    status: ConversationTurn['status']
+  ): boolean {
+    // Drain already admitted text before closing the Turn, even if the final Item was lost.
+    flushPendingTextDeltas();
+    const { runId, turnId, sequence, createdAt } = target;
+    const prior = turns();
+    const turn = prior.findLast((entry) => entry.id === turnId);
+    if (
+      !turn ||
+      hasNewerProjection(turn, sequence) ||
+      (turn.completedAt != null && isTerminalRunStatus(turn.status))
+    )
+      return false;
+    const terminal = isTerminalRunStatus(status);
+    const updated: ConversationTurn = {
+      ...turn,
+      runId,
+      status,
+      completedAt: terminal ? createdAt : null,
+      items: terminal
+        ? turn.items.map((item) =>
+            item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
+              ? { ...item, status: 'COMPLETED', completedAt: createdAt }
+              : item
+          )
+        : turn.items
+    };
+    markLive(turn, sequence);
+    if (!sameProjectionValue(turn, updated))
+      publish(prior.map((entry) => (entry === turn ? updated : entry)));
+    return true;
   }
 
   function clearSession(sessionId: string): void {
@@ -492,7 +564,7 @@ export function createConversationProjectionService(options: {
   function streamingTarget(runId: string, payload: Record<string, unknown>, sequence?: number) {
     const turnIndex = resolveProjection(runId, payload, sequence);
     const turn = turns()[turnIndex];
-    if (turn === undefined || completedConversationTurnStatus(turn.status)) return undefined;
+    if (turn === undefined || isTerminalRunStatus(turn.status)) return undefined;
     const itemId = typeof payload.itemId === 'string' ? payload.itemId : undefined;
     const current =
       itemId === undefined
@@ -946,14 +1018,10 @@ export function createConversationProjectionService(options: {
     restore,
     restoreWindow,
     mergeOlderPage: (page: ConversationTurnPage) => mergeOlderPage(page),
+    repairRecentCursor,
     recoverWindow,
-    syncRunStatus: (runId: string, status: ConversationTurn['status']) =>
-      applyRunStatus(runId, status),
-    applyRuntimeRunStatus: (
-      runId: string,
-      status: ConversationTurn['status'],
-      execution: { readonly turnId: string; readonly sequence: number; readonly createdAt: number }
-    ) => applyRunStatus(runId, status, execution),
+    syncRunStatus,
+    applyTurnEvent,
     clearSession,
     markLive,
     mergeItem,
@@ -974,8 +1042,4 @@ function validConversationTime(value: unknown): value is number {
 
 function completedConversationStatus(status: string): boolean {
   return ['COMPLETED', 'FAILED', 'DECLINED', 'CANCELLED', 'INTERRUPTED'].includes(status);
-}
-
-function completedConversationTurnStatus(status: string): boolean {
-  return ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(status);
 }

@@ -177,6 +177,9 @@ export class ConversationRuns {
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
         this.release(conversation.id, handle, settlement);
+        // Include Watches opened during bookkeeping. Only after release do both the
+        // activity and the current Run reflect settlement in a fresh snapshot.
+        void this.options.conversationWatch.refreshReadySnapshots(conversation.id, handle.run.id);
       }
     });
     this.trackSettlement(conversation.id, settlement);
@@ -865,7 +868,6 @@ export class ConversationRuns {
       const title = await unprojectedTitle;
       if (title !== undefined)
         await this.applyAutomaticTitle(conversationId, title).catch(() => undefined);
-      void this.options.conversationWatch.refreshReadySnapshots(conversationId, run.id);
       await this.options.store.advanceLastActivity(conversationId, completion.completedAt);
       conversation = this.options.store.requireConversation(userId, conversationId);
       for (const entry of memory) this.options.store.reportMemory(conversation, entry);

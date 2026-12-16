@@ -711,11 +711,14 @@ describe('MAR Agent hosted conversation runtime', () => {
     ];
     const registerNativeImages = vi.fn(() => attachments);
     const history = vi.fn(async () => ({
-      entries: events.map((event) => ({
-        kind: 'event' as const,
-        sequence: event.sequence,
-        event
-      }))
+      entries: [
+        historyEntries(1)[0],
+        ...events.map((event) => ({
+          kind: 'event' as const,
+          sequence: event.sequence,
+          event
+        }))
+      ]
     }));
     const openCatalog = vi.fn(async () => ({
       history,
@@ -808,6 +811,12 @@ describe('MAR Agent hosted conversation runtime', () => {
       .map((turn) => conversationTurnSchema.parse(turn))
       .flatMap((turn) => turn.items)
       .find((item) => item.kind === 'tool_call');
+    expect(parsedHistoryTool?.processGroup).toMatchObject({ isStart: true });
+    for (const event of projected.filter((entry) => entry.kind === 'ITEM')) {
+      const { item } = event.payload as { item: { kind: string; processGroup?: unknown } };
+      if (item.kind === 'tool_call')
+        expect(item.processGroup).toEqual(parsedHistoryTool?.processGroup);
+    }
     expect(parsedHistoryTool?.payload).toMatchObject({
       toolCategory: 'IMAGE_GENERATION',
       attachments
@@ -892,6 +901,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       ) as never,
       createHost: (input) => host(input),
       openCatalog: vi.fn(async () => ({
+        history: async () => ({ entries: [historyEntries(1)[0]] }),
         list: vi.fn(async () => ({
           sessions: [
             {
@@ -931,6 +941,17 @@ describe('MAR Agent hosted conversation runtime', () => {
     });
     await vi.waitFor(() => expect(projected.some((event) => event.kind === 'DELTA')).toBe(true));
     expect(streamed.completed()).toBe(false);
+    const active = await runtime.history({
+      conversationId: 'conversation-1',
+      sessionId: 'session-1',
+      homeDirectory: '/private/home'
+    });
+    expect(active.turns[0]).toMatchObject({
+      id: 'turn-1',
+      runId: run.run.id,
+      status: 'RUNNING',
+      items: [{ runId: run.run.id }]
+    });
 
     const user = projected.find(
       (event) =>

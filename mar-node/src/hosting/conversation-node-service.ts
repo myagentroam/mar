@@ -552,6 +552,8 @@ export class ConversationNodeService {
     }
     const paths = this.options.store.pathsForConversation(userId, conversation.id);
     // The trusted probe still validates the owner and template, but never supplies page content.
+    // Cover only events known before the read. Buffered Watch events can race the catalog.
+    const snapshotSequence = this.workbenchSequence;
     const history = ownerProbe
       ? { turns: [], nextCursor: null }
       : await this.options.runtime.history({
@@ -576,7 +578,7 @@ export class ConversationNodeService {
       files: ownerProbe ? [] : this.options.store.listFiles(userId, conversation.id),
       models: models.map(modelSummary),
       error: null,
-      snapshotSequence: 0
+      snapshotSequence
     });
   }
 
@@ -1279,13 +1281,14 @@ export class ConversationNodeService {
   }
 
   private makeWorkbenchEvent(payload: unknown): WorkbenchEvent | undefined {
-    return (
-      this.options.nextWorkbenchEvent?.(payload) ?? {
-        sequence: ++this.workbenchSequence,
-        category: 'conversation' as const,
-        payload
-      }
-    );
+    const event = this.options.nextWorkbenchEvent?.(payload) ?? {
+      sequence: this.workbenchSequence + 1,
+      category: 'conversation' as const,
+      payload
+    };
+    // Hosted snapshots and live Items must use the same Workbench sequence domain.
+    this.workbenchSequence = event.sequence;
+    return event;
   }
 
   private publishWorkbenchEvent(payload: unknown): void {
