@@ -42,6 +42,74 @@ export const personalAgentCommandSchema = z
       value.action !== 'history' ||
       [value.messageRef, value.turnId, value.clientMessageId].filter(Boolean).length === 1
   );
+// Shared wire projections for registered work. Only explicitly public fields reach the
+// hosted model. Raw session records and Runner payloads are never part of this contract.
+const identity = {
+  id,
+  title: z.string(),
+  runner: z.string(),
+  status: z.enum(['IDLE', 'RUNNING', 'SLEEPING']),
+  runId: id.nullable()
+};
+const activity = z.object({ state: z.string(), at: z.number().nullable(), truncated: z.boolean() });
+const summary = activity.extend({ name: z.string(), summary: z.string() });
+export const personalAgentListSchema = z.object({
+  view: z.literal('marctl'),
+  sessions: z
+    .array(
+      z.object({
+        ...identity,
+        latestActivity: summary.extend({ kind: z.enum(['tool', 'message']) }).nullable()
+      })
+    )
+    .max(20),
+  nextCursor: z.string().nullable().optional()
+});
+export const personalAgentViewSchema = z.object({
+  view: z.literal('marctl'),
+  workspaceId: id,
+  activeTurnId: id.nullable().optional(),
+  session: z.object({
+    ...identity,
+    modelId: z.string().nullable(),
+    effort: z.string().nullable(),
+    queuedCount: z.number().int().nonnegative(),
+    latestMessage: activity.extend({ text: z.string(), runId: id.nullable() }).nullable(),
+    recentTools: z.array(summary.extend({ runId: id.nullable() })).max(3),
+    pendingApprovals: z
+      .array(
+        z.object({
+          runId: id,
+          approvalId: id,
+          name: z.string(),
+          summary: z.string(),
+          truncated: z.boolean()
+        })
+      )
+      .max(20)
+      .optional(),
+    pendingApprovalsTruncated: z.boolean().optional()
+  })
+});
+// Tool-specific input is the operation being reviewed. Keep it intact, not its native wrapper.
+export const personalAgentApprovalDetailsSchema = z
+  .object({
+    toolName: z.string().optional(),
+    input: z.unknown().optional(),
+    reason: z.string().nullish(),
+    command: z.string().optional(),
+    cwd: z.string().nullish()
+  })
+  .refine((details) => JSON.stringify(details).length <= 16_000);
+export const personalAgentApprovalSchema = z.object({
+  view: z.literal('approval'),
+  workspaceId: id,
+  sessionId: id,
+  runId: id,
+  approvalId: id,
+  expiresAt: z.number(),
+  details: personalAgentApprovalDetailsSchema
+});
 const turnAddress = { view: z.literal('turn'), workspaceId: id, sessionId: id };
 export const personalAgentTurnSchema = z.union([
   z.object({

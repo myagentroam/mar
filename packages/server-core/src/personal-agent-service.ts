@@ -1,6 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
-import { personalAgentTurnSchema, type PersonalAgentRequest } from '@myagentroam/protocol';
+import {
+  personalAgentViewSchema,
+  personalAgentListSchema,
+  personalAgentApprovalSchema,
+  personalAgentTurnSchema,
+  type PersonalAgentRequest
+} from '@myagentroam/protocol';
 import { z } from 'zod';
 import { NodeRequestError } from './node-request-error.js';
 import { relayHistorySearch, relayHistoryWindow } from './marctl-history.js';
@@ -20,18 +26,7 @@ interface Directory {
     actor: UserNodeAuthorization
   ): Promise<unknown>;
 }
-const list = z.object({
-  view: z.literal('marctl'),
-  sessions: z.array(z.record(z.unknown())).max(20),
-  nextCursor: z.string().nullable().optional()
-});
-const detail = z.object({
-  view: z.literal('marctl'),
-  workspaceId: z.string(),
-  activeTurnId: z.string().nullable().optional(),
-  session: z.record(z.unknown())
-});
-function readProjection<T>(schema: z.ZodType<T>, raw: unknown) {
+function readProjection<T>(schema: z.ZodType<T>, raw: unknown): T {
   const result = schema.safeParse(raw);
   if (!result.success) throw new Error('NODE_RESPONSE_INVALID');
   return result.data;
@@ -102,30 +97,38 @@ export class PersonalAgentService {
           preparedExecution: { dispatchHints: { personalAgentRevision: revision } }
         }
       );
+    const sessionView = (raw: unknown, sessionId: string) => {
+      const found = readProjection(personalAgentViewSchema, raw);
+      if (found.workspaceId !== workspaceId || found.session.id !== sessionId)
+        throw new Error('NODE_RESPONSE_INVALID');
+      return found;
+    };
+    // Only a valid ordinary view of the requested session identifies an older Node.
+    const lookup = async <T extends { workspaceId: string; sessionId: string }>(
+      schema: z.ZodType<T>,
+      address: { sessionId: string } & Record<string, unknown>
+    ) => {
+      const raw = await call('session.get', { view: 'marctl', ...address });
+      if (typeof raw === 'object' && raw !== null && 'view' in raw && raw.view === 'marctl') {
+        sessionView(raw, address.sessionId);
+        throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+      }
+      const result = readProjection(schema, raw);
+      if (result.workspaceId !== workspaceId || result.sessionId !== address.sessionId)
+        throw new Error('NODE_RESPONSE_INVALID');
+      return result;
+    };
     switch (command.action) {
       case 'approval.show':
       case 'approval.decide': {
         if (source !== 'MANUAL') throw new Error('RESOURCE_ACCESS_DENIED');
         const { sessionId, runId, approvalId } = command;
         // The registered target checks its own Runner before projecting this one approval.
-        const item = z
-          .object({
-            view: z.literal('approval'),
-            sessionId: z.literal(sessionId),
-            workspaceId: z.literal(workspaceId),
-            runId: z.literal(runId),
-            approvalId: z.literal(approvalId),
-            expiresAt: z.number(),
-            details: z.record(z.unknown())
-          })
-          .safeParse(await call('session.get', { view: 'marctl', sessionId, runId, approvalId }));
-        if (!item.success) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
-        if (command.action === 'approval.show') return item.data;
-        if (
-          command.decision === 'approve' &&
-          item.data.details.input == null &&
-          !item.data.details.command
-        )
+        const item = await lookup(personalAgentApprovalSchema, { sessionId, runId, approvalId });
+        if (item.runId !== runId || item.approvalId !== approvalId)
+          throw new Error('NODE_RESPONSE_INVALID');
+        if (command.action === 'approval.show') return item;
+        if (command.decision === 'approve' && item.details.input == null && !item.details.command)
           throw new Error('NODE_OPERATION_UNSUPPORTED');
         const decision = command.decision === 'approve' ? 'APPROVED' : 'REJECTED';
         // Transport loss after dispatch is not a rejection. Never retry this write.
@@ -158,7 +161,7 @@ export class PersonalAgentService {
       }
       case 'list':
         return readProjection(
-          list,
+          personalAgentListSchema,
           await call('session.list', {
             view: 'marctl',
             limit: 20,
@@ -166,26 +169,20 @@ export class PersonalAgentService {
             cursor: command.cursor
           })
         );
-      case 'view': {
-        const found = readProjection(
-          detail,
-          await call('session.get', { view: 'marctl', sessionId: command.sessionId })
+      case 'view':
+        return sessionView(
+          await call('session.get', { view: 'marctl', sessionId: command.sessionId }),
+          command.sessionId
         );
-        if (found.workspaceId !== workspaceId || found.session.id !== command.sessionId)
-          throw new Error('NODE_RESPONSE_INVALID');
-        return found;
-      }
       case 'history':
         if (command.messageRef === undefined) {
           const { sessionId, turnId, clientMessageId } = command;
-          const result = personalAgentTurnSchema.safeParse(
-            await call('session.get', { view: 'marctl', sessionId, turnId, clientMessageId })
-          );
-          if (!result.success) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
-          const value = result.data;
+          const value = await lookup(personalAgentTurnSchema, {
+            sessionId,
+            turnId,
+            clientMessageId
+          });
           if (
-            value.workspaceId !== workspaceId ||
-            value.sessionId !== sessionId ||
             (turnId !== undefined && (!('turnId' in value) || value.turnId !== turnId)) ||
             (clientMessageId !== undefined && value.clientMessageId !== clientMessageId)
           )

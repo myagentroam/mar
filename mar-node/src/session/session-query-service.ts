@@ -9,6 +9,7 @@ import { marctlSessionDetail, retainedTurn } from '../service/session-recent-act
 import { isPlainRecord } from '../util/records.js';
 import type { RunnerName } from '@myagentroam/protocol';
 import {
+  personalAgentApprovalDetailsSchema,
   marctlHistorySearchInputSchema,
   marctlHistoryQuerySchema,
   sessionHistorySearchInputSchema,
@@ -136,10 +137,8 @@ export class SessionQueryService {
       if (approval.status !== 'PENDING') throw new Error('APPROVAL_NOT_FOUND');
       if (!this.options.present(session).runtime.capabilities.includes('approval.respond'))
         throw new Error('NODE_OPERATION_UNSUPPORTED');
-      const payload = isPlainRecord(approval.payload) ? approval.payload : {};
-      const { toolName, input: operation, reason, command, cwd } = payload;
-      const details = { toolName, input: operation, reason, command, cwd };
-      if (JSON.stringify(details).length > 16000) throw new Error('NODE_OPERATION_UNSUPPORTED');
+      const parsed = personalAgentApprovalDetailsSchema.safeParse(approval.payload);
+      if (!parsed.success) throw new Error('NODE_OPERATION_UNSUPPORTED');
       return {
         view: 'approval',
         sessionId: session.id,
@@ -147,7 +146,7 @@ export class SessionQueryService {
         runId: run.id,
         approvalId: approval.id,
         expiresAt: approval.expiresAt,
-        details
+        details: parsed.data
       };
     }
     return input.view === 'marctl'
