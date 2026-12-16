@@ -1925,7 +1925,6 @@ export class NodeConnector {
       },
       connected: (payload) => {
         this.usageOutbox?.connected(payload);
-        this.conversationHosting.controlConnected();
         this.connectionLifecycle.connected();
         this.scheduledRunAuthorization.setFeatures(payload);
         for (const change of this.pendingSessionGroups.values())
@@ -2146,6 +2145,8 @@ export class NodeConnector {
         this.capabilities = this.projectRemoteDesktopCapability(this.capabilities);
       },
       onConnected: () => {
+        // The durable outbox checks channel readiness on both registration and reconnect.
+        this.conversationHosting.controlConnected();
         this.connectorSync.connected();
         this.runtimeCredentials.connected();
         this.scheduledRunAuthorization.connected();

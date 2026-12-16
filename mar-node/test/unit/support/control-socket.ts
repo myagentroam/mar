@@ -31,11 +31,19 @@ export function mockedWebSocket(original: typeof WebSocket): typeof WebSocket {
   return constructor as unknown as typeof WebSocket;
 }
 
-export function connectTestSocket(connector: NodeConnector, socket: CaptureSocket): void {
+export function connectTestSocket(
+  connector: NodeConnector,
+  socket: CaptureSocket,
+  handshake: 'ready' | 'manual' = 'ready'
+): EventEmitter {
   const internals = connector as unknown as {
     config: { serverUrl: string } | undefined;
     capabilities: NodeCapabilities;
-    controlChannel: { connect(): void; ready(capabilities: NodeCapabilities): void };
+    controlChannel: {
+      connect(): void;
+      ready(capabilities: NodeCapabilities): void;
+      connection(): EventEmitter;
+    };
   };
   const config = internals.config;
   if (config === undefined) internals.config = { serverUrl: 'http://127.0.0.1' };
@@ -43,7 +51,8 @@ export function connectTestSocket(connector: NodeConnector, socket: CaptureSocke
   try {
     internals.controlChannel.connect();
     if (nextSocket !== undefined) throw new Error('Test control socket was not connected');
-    internals.controlChannel.ready(internals.capabilities);
+    if (handshake === 'ready') internals.controlChannel.ready(internals.capabilities);
+    return internals.controlChannel.connection();
   } finally {
     nextSocket = undefined;
     internals.config = config;
