@@ -196,9 +196,9 @@ export class NodeControlChannel {
   sendEnvelope(envelope: NodeEnvelope): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     if (!this.authenticated) {
-      // ready() sends the latest capability snapshot; an older queued snapshot
-      // must not overwrite it after authentication.
-      if (envelope.type === 'capabilities') return false;
+      // Both snapshots are rebuilt at authentication. A queued Run delta may
+      // still use the previous peer's features, before this peer negotiates them.
+      if (envelope.type === 'capabilities' || envelope.type === 'recent-runs') return false;
       this.preauthFrames++;
       this.preauthBytes += Buffer.byteLength(JSON.stringify(envelope));
       if (this.preauthFrames > MAX_PREAUTH_FRAMES || this.preauthBytes > MAX_PREAUTH_BYTES) {

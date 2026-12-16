@@ -95,7 +95,7 @@ export class RecentRunProjectionService {
   ): void {
     if (!Number.isSafeInteger(run.initiatedByUserId) || run.initiatedByUserId === undefined) return;
     if (session.externalSessionId === null) return;
-    const key = taskKey(run.initiatedByUserId, run.sessionId);
+    const key = taskKey(run.initiatedByUserId, run.workspaceId, run.sessionId);
     const previous = this.runsBySession.get(key);
     const existing = previous?.projection;
     if (existing?.targetType === 'CONVERSATION') return;
@@ -194,7 +194,7 @@ export class RecentRunProjectionService {
         this.runsBySession.delete(
           run.targetType === 'CONVERSATION'
             ? hostedKey(run.userId, run.conversationId)
-            : taskKey(run.userId, run.sessionId)
+            : taskKey(run.userId, run.workspaceId, run.sessionId)
         );
   }
 }
@@ -226,8 +226,8 @@ function hostedKey(userId: number, id: string): string {
   return 'conversation:' + JSON.stringify([userId, id]);
 }
 
-function taskKey(userId: number, sessionId: string): string {
-  return `${userId}\0${sessionId}`;
+function taskKey(userId: number, workspaceId: string, sessionId: string): string {
+  return JSON.stringify([userId, workspaceId, sessionId]);
 }
 
 function messagePreview(value: string | undefined): string | undefined {

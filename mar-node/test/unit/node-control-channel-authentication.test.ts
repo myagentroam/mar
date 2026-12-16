@@ -232,6 +232,9 @@ describe('Node control authentication', () => {
       channel.send('heartbeat', {});
       channel.send('workbench.event', { type: 'fixture' });
       channel.send('capabilities', { ...capabilities, nodeAppVersion: '0.11.36' });
+      expect(
+        channel.send('recent-runs', { kind: 'UPDATE', run: { targetType: 'CONVERSATION' } })
+      ).toBeUndefined();
       expect(channel.connected()).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(received).toEqual(['authenticate']);
@@ -239,6 +242,8 @@ describe('Node control authentication', () => {
       await vi.waitFor(() =>
         expect(received).toEqual(['authenticate', 'capabilities', 'heartbeat', 'workbench.event'])
       );
+      expect(channel.send('recent-runs', { kind: 'SNAPSHOT', runs: [] })).toBeDefined();
+      await vi.waitFor(() => expect(received.at(-1)).toBe('recent-runs'));
       expect(channel.connected()).toBe(true);
     } finally {
       channel.stop();

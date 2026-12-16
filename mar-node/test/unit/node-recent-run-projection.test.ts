@@ -489,6 +489,25 @@ describe('Node recent Run lightweight projection', () => {
     }
   });
 
+  it('keeps Work sessions with the same local ID in separate Workspaces across reconnects', () => {
+    const service = new RecentRunProjectionService(vi.fn(), () => 1000);
+    try {
+      service.record(run('RUNNING', 1, 100), session());
+      service.record(
+        { ...run('RUNNING', 1, 200), id: 'run-2', workspaceId: 'workspace-2' },
+        { ...session(), workspaceId: 'workspace-2' }
+      );
+      expect(
+        service
+          .snapshot()
+          .map((item) => item.workspaceId)
+          .sort()
+      ).toEqual(['workspace-1', 'workspace-2']);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('keeps separate tasks for different initiating users in the same session', () => {
     const service = new RecentRunProjectionService(vi.fn(), () => 1_000);
     service.record(run('RUNNING', 1, 100), session());
@@ -538,8 +557,24 @@ it('keeps a hosted Run through reconnect, gates old peers and drops deleted targ
         })
       ]
     });
+    service.record(run('RUNNING', 1, 100), session());
+    service.setFeatures({});
+    service.publishSnapshot();
+    expect(emit).toHaveBeenLastCalledWith({
+      kind: 'SNAPSHOT',
+      runs: [expect.objectContaining({ sessionId: 'session-1' })]
+    });
+    service.setFeatures({ conversationRecentRuns: true });
+    service.publishSnapshot();
+    expect(emit).toHaveBeenLastCalledWith({
+      kind: 'SNAPSHOT',
+      runs: expect.arrayContaining([
+        expect.objectContaining({ conversationId: 'c' }),
+        expect.objectContaining({ sessionId: 'session-1' })
+      ])
+    });
     service.forgetConversation(7, 'c');
-    expect(service.snapshot()).toEqual([]);
+    expect(service.snapshot()).toEqual([expect.objectContaining({ sessionId: 'session-1' })]);
   } finally {
     service.dispose();
   }
