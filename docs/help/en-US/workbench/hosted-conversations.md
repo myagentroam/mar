@@ -49,7 +49,9 @@ Switching doesn't move your conversation or change the environment preference fo
 
 ## Review and update personal memory
 
-When an administrator enables memory, the server sends new conversation text and existing memory to the configured model. Each batch uses one call to extract notes and a second only if the summary needs review. A manual change uses one call. Each call counts toward **Usage statistics → Memory processing**. The server encrypts summaries and retrieval notes at rest, but stores search terms in plain text. Keep passwords and keys out of your messages.
+When an administrator enables memory, the server sends new conversation text and existing memory to the configured model. Automatic processing is scheduled after five minutes without another completed reply in that conversation. To update the summary sooner, follow the manual steps below.
+
+Each batch uses one call to extract notes and a second only if the summary needs review. A manual change uses one call. Each call counts toward **Usage statistics → Memory processing**. The server encrypts summaries and retrieval notes at rest, but stores search terms in plain text. Keep passwords and keys out of your messages.
 
 Conversations under the same account can use the summary across projects, environments, and Nodes. They can also reference past messages you still have permission to read. If a conversation is deleted, access changes, or a Node is offline, the Agent may still recall details from notes already saved to your account. These recollections aren’t quotations. Verify important details independently. Moving a conversation or rolling back history doesn’t reset the summary either.
 

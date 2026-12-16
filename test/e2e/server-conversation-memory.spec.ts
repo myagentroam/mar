@@ -147,6 +147,22 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     };
     await runtime.report('a', change);
     const source = { ...origin, progressId, position: '#start:end', upper: 'end' };
+    const cutoff = Date.now() - 300000;
+    expect(await memory.store.pendingSources(cutoff)).toEqual([]);
+    // An old backlog should yield to sources already eligible without waiting
+    // another quiet period. Simulate elapsed time without sleeping.
+    await pool.execute('UPDATE conversation_memory_sources SET updated_at=? WHERE progress_id=?', [
+      cutoff - 60000,
+      progressId
+    ]);
+    expect(await memory.store.pendingSources(cutoff)).toEqual([source]);
+    expect(await memory.store.claimSource(source)).toBe(true);
+    await memory.store.commit(1, await memory.store.read(1), null, memory.signal, (db) =>
+      memory.store.saveBatch(db, source, '#part:0:r', [], { create: [], update: [], retire: [] })
+    );
+    source.position = '#part:0:r';
+    expect(await memory.store.pendingSources(cutoff - 1)).toEqual([]);
+    expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([source]);
     await runtime.learn(source, 'model', memory.signal, 'low');
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
@@ -227,7 +243,22 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
           update: [{ ...candidates[0]!, content, keywords: ['bm25', 'retrieval'] }]
         })
       );
+    // A newer settlement during inference must keep its own quiet period.
+    expect(await memory.store.claimSource(other)).toBe(true);
+    await runtime.report('b', {
+      ...change,
+      version: 3,
+      conversationId: 'new',
+      templateId: 'second',
+      memory: { progressId: run.progressId, recallId: run.recallId, clientMessageId: 'later' }
+    });
     await rewrite(other, 'Revised cue');
+    expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([]);
+    expect(await memory.store.pendingSources(Date.now())).toContainEqual({
+      ...other,
+      position: 'other',
+      upper: 'later'
+    });
     await expect(rewrite(next, 'Stale cue')).rejects.toThrow('MEMORY_CONFLICT');
     expect(await memory.store.bodies(1, ranked)).toEqual([]);
     expect(await memory.store.read(1)).toEqual(snapshot);
@@ -241,7 +272,9 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     expect(reads).toBe(before);
     expect(await memory.store.index(2)).toEqual([]);
-    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
+    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([
+      { ...other, position: 'other', upper: 'later' }
+    ]);
     await memory.configure({ enabled: false, modelId: null, reasoningEffort: null });
     await expect(runtime.recall('b', query)).rejects.toThrow();
     await expect(memory.revise(1, 2, 'unavailable')).rejects.toThrow('MEMORY_DISABLED');

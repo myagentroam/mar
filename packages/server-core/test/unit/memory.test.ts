@@ -44,9 +44,11 @@ describe('Personal memory', () => {
   it('reserves space for the oldest unreviewed items even on a popular topic', () => {
     const list = [c, ...Array.from({ length: 40 }, (_, i) => cue(String(i), ['gc'], i + 10))];
     const result = reviewCandidates(list, 'GC');
-    expect(result).toHaveLength(30);
+    expect(result).toHaveLength(15);
     expect(result).toContain(c);
-    expect(new Set(result).size).toBe(30);
+    expect(new Set(result).size).toBe(15);
+    expect(reviewCandidates(list, 'unrelated')).toEqual(list.slice(0, 3));
+    expect(reviewCandidates([...list, a], 'C++')).toEqual([a, ...list.slice(0, 2)]);
   });
   it('resolves batch-local references without trusting model IDs or counting duplicate retirements', () => {
     expect(resolveDream({ ...empty, cues: [add], retire: [1] }, batch)).toMatchObject({
@@ -56,13 +58,24 @@ describe('Personal memory', () => {
     for (const invalid of [
       undefined,
       {},
-      { ...empty, cues: [add, add], retire: [1] },
+      { ...empty, cues: [{ ...add, content: 'x'.repeat(501) }] },
+      { ...empty, cues: [{ ...add, keywords: Array(11).fill('gc') }] },
+      { ...empty, cues: [{ ...add, messages: Array(6).fill(1) }] },
       { ...empty, retire: [1, 1] },
       { ...empty, retire: [3] },
       { ...empty, retire: [1], cues: [{ ...add, messages: [2] }] },
       { ...empty, retire: [1], cues: [{ candidate: 1, content: 'x', keywords: ['a'] }] }
     ])
       expect(() => resolveDream(invalid, batch)).toThrow();
+  });
+  it('fills released slots in order and keeps all profile evidence', () => {
+    const result = resolveDream(
+      { cues: [add, { ...add, content: 'profile', updateSummary: true }], retire: [1] },
+      batch
+    );
+    expect(result.create.map((c) => c.content)).toEqual(['Use GC']);
+    expect(result.profile).toEqual([{ content: 'profile', evidence: [1] }]);
+    expect(result.retire).toEqual(['a']);
   });
   it('distinguishes unchanged from an invalid result and preserves source on rewrite', () => {
     expect(resolveDream(empty, batch)).toEqual({
@@ -190,7 +203,12 @@ describe('Memory document', () => {
     expect(applyMemoryPatch('A\nB', wrap('*** Update File: memory.md\n@@\n-A\n-B\n+C'))).toBe('C');
     expect(applyMemoryPatch('A', wrap('*** Update File: memory.md\n@@\n-A'))).toBe('');
     expect(applyMemoryPatch('A', { patch: null })).toBeNull();
+    expect(
+      applyMemoryPatch('', wrap('*** Add File: memory.md\n+' + 'x'.repeat(8000)))
+    ).toHaveLength(8000);
+    expect(applyMemoryPatch('x'.repeat(16000), { patch: null })).toBeNull();
     for (const bad of [
+      wrap('*** Update File: memory.md\n@@\n-A\n+' + 'x'.repeat(8001)),
       { summary: 'replace' },
       { patch: 'replace' },
       wrap('*** Add File: memory.md\n+B'),
@@ -337,8 +355,9 @@ it('rechecks net growth after another source filled the last slot', async () => 
       update: [],
       retire: []
     })
-  ).rejects.toThrow('MEMORY_CONFLICT');
-  expect(execute).toHaveBeenCalledTimes(2);
+  ).resolves.toBeUndefined();
+  expect(execute).toHaveBeenCalledTimes(3);
+  expect(execute.mock.calls[2]![0]).toContain('SET position=');
 });
 
 it('binds a rewritten cue and its terms to a fresh identity while keeping its source', async () => {
@@ -424,3 +443,98 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
     }
   }
 );
+
+it('polls every 30 seconds for sources quiet for five minutes', async () => {
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  const pending = vi.spyOn(memory.store, 'pendingSources').mockResolvedValue([]);
+  const runtime = new MemoryRuntime(memory, { read: vi.fn() });
+  vi.useFakeTimers();
+  try {
+    runtime.start();
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(pending).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pending).toHaveBeenCalledWith(Date.now() - 300000);
+  } finally {
+    await runtime.close();
+    vi.useRealTimers();
+  }
+});
+
+it('shares one recall budget across distinct source messages and whole fallback cues', async () => {
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  vi.spyOn(memory, 'configuration').mockResolvedValue({
+    enabled: true,
+    modelId: 'm',
+    reasoningEffort: 'low'
+  });
+  vi.spyOn(memory.store, 'prepareSource').mockResolvedValue('p');
+  vi.spyOn(memory.store, 'read').mockResolvedValue({ summary: '', revision: 0 });
+  const entries = Array.from({ length: 4 }, (_, i) => ({
+    ...cue(String(i), ['gc'], 4 - i),
+    attached: true,
+    messages: Array.from({ length: 5 }, (_, j) => String(4 * i + j))
+  }));
+  const index = vi.spyOn(memory.store, 'index').mockResolvedValue(entries);
+  vi.spyOn(memory.store, 'bodies').mockImplementation(async (_, items) =>
+    items.map((item) => ({ ...entries.find((e) => e.id === item.id)!, ...item }))
+  );
+  const runtime = new MemoryRuntime(memory, {
+    read: async (_, input) => ({
+      position: '',
+      messages:
+        input.kind === 'recall'
+          ? input.refs.map((id) => ({ id, role: 'user', time: 1, text: id.padEnd(1300, 'x') }))
+          : []
+    })
+  });
+  const prep = await runtime.prepare(9, { nodeId: 'caller', conversationId: 'active' });
+  const { results } = await runtime.recall('caller', {
+    recallId: prep!.recallId,
+    keywords: ['gc']
+  });
+  const excerpts = results.flatMap((r) => ('excerpts' in r ? r.excerpts : []));
+  expect(excerpts.map((e) => e.text[0])).toEqual([...'0123456789']);
+  expect(excerpts.reduce((n, e) => n + e.text.length, 0)).toBe(12000);
+  expect(results).toHaveLength(3);
+  const query = { recallId: prep!.recallId, keywords: ['gc'] };
+  const detached = Array.from({ length: 11 }, (_, i) => ({
+    ...cue(`d${i}`, ['gc'], 100 - i),
+    attached: false
+  }));
+  entries.push(...detached);
+  index.mockResolvedValue(detached);
+  expect((await runtime.recall('caller', query)).results).toEqual(
+    detached.slice(0, 10).map((c) => ({ cue: c.content, occurredAt: c.occurredAt }))
+  );
+  index.mockResolvedValue([detached[0]!, ...entries.slice(0, 4)]);
+  const mixed = (await runtime.recall('caller', query)).results;
+  expect(mixed[0]).toEqual({ cue: 'd0', occurredAt: 100 });
+  expect(
+    mixed.reduce(
+      (n, r) =>
+        n + ('cue' in r ? r.cue.length : r.excerpts.reduce((sum, m) => sum + m.text.length, 0)),
+      0
+    )
+  ).toBe(12000);
+  // Message IDs are local to a source. Leave two characters after nine
+  // excerpts and two cues; skip the next cue rather than splitting it.
+  const parallel = {
+    ...entries[0]!,
+    id: 'parallel',
+    nodeId: 'second',
+    occurredAt: 3,
+    messages: ['0', '1', '2', '3']
+  };
+  const large = { ...detached[0]!, id: 'large', content: 'a'.repeat(798), occurredAt: 2 };
+  const legacy = { ...large, id: 'legacy', content: 'b'.repeat(400), occurredAt: 1 };
+  const tooLong = { ...legacy, id: 'long', content: 'not GC', occurredAt: 0 };
+  const small = { ...tooLong, id: 'short', content: 'ok' };
+  entries.push(parallel, large, legacy, tooLong, small);
+  index.mockResolvedValue([entries[0]!, parallel, large, legacy, tooLong, small]);
+  const bounded = (await runtime.recall('caller', query)).results;
+  expect(bounded[1]).toMatchObject({ nodeId: 'second', excerpts: expect.any(Array) });
+  expect(bounded.slice(2)).toEqual(
+    [large, legacy, small].map(({ content, occurredAt }) => ({ cue: content, occurredAt }))
+  );
+});

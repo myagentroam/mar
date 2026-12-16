@@ -9,7 +9,7 @@ import {
 } from '@myagentroam/protocol';
 import { cueLimit, rankCues, reviewCandidates } from './memory-cues.js';
 import type { MemoryService } from './memory-service.js';
-import type { MemoryOwner, MemorySource } from './memory-store.js';
+import { memoryQuietMs, type MemoryOwner, type MemorySource } from './memory-store.js';
 
 interface MemoryHistory {
   read: (s: MemoryOwner, input: MemoryRead) => Promise<unknown>;
@@ -35,7 +35,7 @@ export class MemoryRuntime {
           .finally(() => {
             this.running = undefined;
           });
-    }, 15000);
+    }, 30000);
     this.timer.unref();
   }
   async close() {
@@ -83,14 +83,13 @@ export class MemoryRuntime {
           (!data.to || c.occurredAt < Date.parse(data.to))
       ),
       data.keywords
-    ).slice(0, 5);
+    ).slice(0, 10);
     const cues = await this.memory.store.bodies(userId, hits);
     requireActive();
-    const results = await Promise.all(
+    const pages = await Promise.all(
       cues.map(async (cue) => {
         // The cue is user-owned. The independently authorized source may no longer be readable.
-        const fallback = { cue: cue.content, occurredAt: cue.occurredAt };
-        if (!cue.attached) return fallback;
+        if (!cue.attached) return;
         const source = { conversationId: cue.conversationId, nodeId: cue.nodeId };
         const raw = await this.history
           .read(
@@ -98,25 +97,46 @@ export class MemoryRuntime {
             { kind: 'recall', conversationId: cue.conversationId, refs: cue.messages }
           )
           .catch(() => undefined);
-        if (raw === undefined) return fallback;
+        if (raw === undefined) return;
         const { data: page } = memoryPageSchema.safeParse(raw);
         // A surviving assistant reply alone cannot substantiate a rolled-back user input.
-        if (!page || !cue.messages.every((id) => page.messages.some((m) => m.id === id)))
-          return fallback;
-        const excerpts = page.messages
-          .filter((m) => cue.messages.includes(m.id))
-          .map((m) => ({ role: m.role, text: m.text.slice(0, 1200) }));
-        return excerpts.length ? { ...source, occurredAt: cue.occurredAt, excerpts } : fallback;
+        if (!page || !cue.messages.every((id) => page.messages.some((m) => m.id === id))) return;
+        return page.messages.filter((m) => cue.messages.includes(m.id));
       })
     );
     requireActive();
+    // Apply one budget in BM25 order, independent of source response latency.
+    let remaining = 12000;
+    const seen = new Set<string>();
+    const results = [];
+    for (const [i, { nodeId, conversationId, content, occurredAt }] of cues.entries()) {
+      if (!remaining) break;
+      const excerpts = [];
+      for (const message of pages[i] ?? []) {
+        if (!remaining) break;
+        const key = JSON.stringify([nodeId, conversationId, message.id]);
+        if (seen.has(key)) continue;
+        let end = Math.min(1200, remaining, message.text.length);
+        if (/[\uD800-\uDBFF]/u.test(message.text[end - 1]!)) end--;
+        if (!end) continue;
+        seen.add(key);
+        excerpts.push({ role: message.role, text: message.text.slice(0, end) });
+        remaining -= end;
+      }
+      if (excerpts.length) results.push({ nodeId, conversationId, occurredAt, excerpts });
+      else if (content.length <= remaining) {
+        // A partial recollection could reverse the meaning of a preference.
+        results.push({ cue: content, occurredAt });
+        remaining -= content.length;
+      }
+    }
     return { results };
   }
   private async drain() {
     for (const [key, s] of this.scopes)
       if (s.expires <= Date.now() || s.signal.aborted) this.scopes.delete(key);
     const signal = this.memory.signal;
-    const rows = await this.memory.store.pendingSources(Date.now() - 30000);
+    const rows = await this.memory.store.pendingSources(Date.now() - memoryQuietMs);
     if (!rows.length) return;
     const cfg = await this.memory.configuration();
     if (!cfg.enabled || !cfg.modelId) return;

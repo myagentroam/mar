@@ -1,6 +1,7 @@
 import { parsePatch } from '@myagentroam/agent';
 import { z } from 'zod';
 
+export const summaryLimit = 8000;
 const response = z.object({ patch: z.string().max(65536).nullable() }).strict();
 function invalid(): never {
   throw new Error('MEMORY_INVALID_PATCH');
@@ -38,6 +39,6 @@ export function applyMemoryPatch(current: string, raw: unknown): string | null {
     output.push(...lines.slice(cursor));
   } else return invalid();
   const text = output.join('\n');
-  if (text.length > 16000) return invalid();
+  if (text.length > summaryLimit) return invalid();
   return text;
 }

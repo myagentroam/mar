@@ -8,6 +8,7 @@ import { cueLimit, type MemoryCue, type MemoryCueChanges } from './memory-cues.j
 
 export type MemoryOwner = { userId: number; nodeId: string; conversationId: string };
 export type MemorySnapshot = { revision: number; summary: string };
+export const memoryQuietMs = 5 * 60_000;
 export interface MemorySource extends MemoryOwner {
   progressId: string;
   position: string;
@@ -58,7 +59,7 @@ export class MemoryStore {
   }
   async pendingSources(before: number): Promise<MemorySource[]> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT user_id userId,node_id nodeId,conversation_id conversationId,progress_id progressId,position,upper_bound AS high FROM conversation_memory_sources WHERE pending=1 AND updated_at<? ORDER BY updated_at LIMIT 12`,
+      `SELECT user_id userId,node_id nodeId,conversation_id conversationId,progress_id progressId,position,upper_bound AS high FROM conversation_memory_sources WHERE pending=1 AND updated_at<=? ORDER BY updated_at LIMIT 12`,
       [before]
     );
     return rows.map((row) => ({
@@ -168,13 +169,15 @@ export class MemoryStore {
       throw new MemoryError('MEMORY_CONFLICT');
     // Another source may have added cues without changing the summary revision.
     // The user lock held by commit serializes this capacity check with all cue writers.
-    const growth = change.create.length - change.retire.length;
+    let additions = change.create;
+    const growth = additions.length - change.retire.length;
     if (growth > 0) {
       const [counts] = await db.execute<RowDataPacket[]>(
         'SELECT COUNT(*) AS total FROM conversation_memory_cues WHERE user_id=?',
         [s.userId]
       );
-      if (Number(counts[0]!.total) + growth > cueLimit) throw new MemoryError('MEMORY_CONFLICT');
+      const slots = Math.max(0, cueLimit - Number(counts[0]!.total) + change.retire.length);
+      additions = additions.slice(0, slots);
     }
     const now = Date.now();
     if (candidates.length) {
@@ -202,7 +205,7 @@ export class MemoryStore {
     }
     for (const item of [
       ...change.update,
-      ...change.create.map((c) => ({
+      ...additions.map((c) => ({
         ...c,
         nodeId: s.nodeId,
         conversationId: s.conversationId
@@ -233,9 +236,11 @@ export class MemoryStore {
         item.keywords.map((term) => [s.userId, term, id])
       ]);
     }
+    // Requeue continuations behind already eligible sources. Never shorten the
+    // quiet period of a newer settlement received while inference was running.
     await db.execute(
-      `UPDATE conversation_memory_sources SET position=?,pending=(upper_bound<>?),updated_at=? WHERE ${owner}`,
-      [position, position, now, ...args(s)]
+      `UPDATE conversation_memory_sources SET position=?,pending=(upper_bound<>?),updated_at=GREATEST(updated_at,?) WHERE ${owner}`,
+      [position, position, Date.now() - memoryQuietMs, ...args(s)]
     );
   }
 }

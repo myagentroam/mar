@@ -1,7 +1,14 @@
 import { z } from 'zod';
 
 export const cueLimit = 2000;
-const reviewLimit = 30;
+const rotation = 3;
+export const cueLimits = {
+  review: rotation + 12,
+  changes: 30,
+  content: 500,
+  keywords: 10,
+  messages: 5
+} as const;
 export interface MemoryCue {
   id: string;
   nodeId: string;
@@ -68,17 +75,19 @@ export function reviewCandidates<T extends Pick<MemoryCue, 'keywords' | 'reviewe
 ) {
   const text = normalize(input);
   const oldest = corpus.toSorted((a, b) => a.reviewedAt - b.reviewedAt || a.id.localeCompare(b.id));
-  const matches = oldest.filter((c) => c.keywords.some((word) => text.includes(word)));
-  return [...new Set([...oldest.slice(0, 5), ...matches, ...oldest])].slice(0, reviewLimit);
+  const matches = oldest
+    .slice(rotation)
+    .filter((c) => c.keywords.some((word) => text.includes(word)));
+  return [...oldest.slice(0, rotation), ...matches].slice(0, cueLimits.review);
 }
 
 const index = z.number().int().positive();
 const details = {
-  content: z.string().trim().min(1).max(800),
+  content: z.string().trim().min(1).max(cueLimits.content),
   keywords: z
     .array(z.string().min(1).max(96))
     .min(1)
-    .max(15)
+    .max(cueLimits.keywords)
     .transform(keywords)
     .pipe(z.array(z.string().max(96)).min(1))
 };
@@ -91,14 +100,14 @@ const dreamResult = z
             .object({
               ...details,
               updateSummary: z.boolean(),
-              messages: z.array(index).min(1).max(12)
+              messages: z.array(index).min(1).max(cueLimits.messages)
             })
             .strict(),
           z.object({ ...details, candidate: index }).strict()
         ])
       )
-      .max(reviewLimit),
-    retire: z.array(index).max(reviewLimit)
+      .max(cueLimits.changes),
+    retire: z.array(index).max(cueLimits.review)
   })
   .strict();
 
@@ -138,6 +147,5 @@ export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
   }
   // A full index must not prevent an explicit preference from reaching the profile.
   const slots = batch.remaining + retire.length;
-  if (create.length > slots && slots > 0) throw new Error('Memory capacity exceeded');
-  return { profile, create: slots === 0 ? [] : create, update, retire };
+  return { profile, create: create.slice(0, slots), update, retire };
 }
