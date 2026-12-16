@@ -125,4 +125,4 @@ Your first text message may appear as a temporary title. If you send only attach
 
 ## Availability
 
-At 95% filesystem usage on the hosting Node, new conversations are blocked. This restriction alone doesn't prevent using existing conversations. Uploads still depend on available space and environment quotas. If the Node is offline, incompatible, out of space, or unable to provide isolation, ask an administrator to check it.
+At 95% filesystem usage on the hosting Node, new conversations are blocked. This restriction alone doesn't prevent using existing conversations. Available space and per-file upload limits still apply. Only Nodes with hard limits enabled enforce a total persistent storage limit per conversation. If the Node is offline, incompatible, out of space, or unable to provide isolation, ask an administrator to check it.

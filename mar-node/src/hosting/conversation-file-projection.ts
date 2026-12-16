@@ -69,8 +69,11 @@ export async function projectConversationFiles(
         const relativePath = relative(root, path).split(sep).join('/');
         if (relativePath.trim() !== relativePath) throw new Error('CONVERSATION_FILE_INVALID');
         const metadata = await regularFileMetadata(join(pinned, entry.name));
-        const key = fileProjectionKey(category, relativePath);
-        const previous = existing.get(key);
+        const previous = existing.get(relativePath);
+        if (previous && matchesPublishedFile(previous, metadata)) {
+          files.push(previous);
+          continue;
+        }
         const modifiedAt = safeFileTimestamp(metadata.mtimeMs);
         const createdAt = Math.min(
           previous?.createdAt ?? safeFileTimestamp(metadata.birthtimeMs || metadata.ctimeMs),
@@ -83,7 +86,7 @@ export async function projectConversationFiles(
               conversationId,
               category,
               relativePath,
-              displayName: relativePath.split('/').at(-1) ?? relativePath,
+              displayName: entry.name,
               mimeType: previous?.mimeType ?? inferMimeType(relativePath),
               size: metadata.size,
               ...(previous?.turnId === undefined ? {} : { turnId: previous.turnId }),
@@ -98,13 +101,6 @@ export async function projectConversationFiles(
     });
   }
 }
-export function fileProjectionKey(
-  category: ConversationFileProjection['category'],
-  relativePath: string
-): string {
-  return `${category}:${relativePath}`;
-}
-
 export function safeFileTimestamp(value: number): number {
   if (!Number.isFinite(value) || value < 0) return 0;
   return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value));

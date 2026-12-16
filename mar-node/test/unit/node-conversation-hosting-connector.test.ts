@@ -15,6 +15,7 @@ import type {
   NodeEnvelope
 } from '../../../packages/protocol/src/index.js';
 import { createEnvelope } from '../../../packages/protocol/src/index.js';
+import { ConversationStore } from '../../src/hosting/conversation-store.js';
 import { NodeConnector } from '../../src/connector.js';
 import {
   conversationStorePath,
@@ -120,7 +121,11 @@ describe('Node conversation hosting connector integration', () => {
     }
   });
 
-  it('initializes the private store, projects capability and routes template operations', async () => {
+  it('scans storage only for explicit inspection', async ({ onTestFinished }) => {
+    const scan = vi.spyOn(ConversationStore.prototype, 'hostedStorageUsedBytes');
+    onTestFinished(() => {
+      scan.mockRestore();
+    });
     const directory = await temporaryDirectory();
     const workspace = join(directory, 'workspace');
     const dataDirectory = join(directory, 'data');
@@ -169,6 +174,7 @@ describe('Node conversation hosting connector integration', () => {
       code: 'CONVERSATION_TEMPLATE_SOURCE_INVALID'
     });
     expect(hostingLifecycle(connector).handler('conversation.runtime.list')).toBeUndefined();
+    expect(scan).not.toHaveBeenCalled();
     await expect(
       execute(connector, 'conversation.hosting.storage.inspect', {})
     ).resolves.toMatchObject({
@@ -178,6 +184,7 @@ describe('Node conversation hosting connector integration', () => {
         automaticCleanupInactiveDays: 60
       }
     });
+    expect(scan).toHaveBeenCalledOnce();
     connector.stop();
   });
 

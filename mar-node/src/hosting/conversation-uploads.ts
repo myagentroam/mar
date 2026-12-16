@@ -98,18 +98,10 @@ export class ConversationUploads {
       conversation.activeVersionId,
       conversation.templateId
     );
-    const files = await Promise.all(
-      input.files.map(async (file) => ({
-        name: file.name,
-        status: await this.uploadPreflightStatus(
-          conversation,
-          version.draft,
-          file.name,
-          file.size,
-          input.purpose === 'MESSAGE_ATTACHMENT'
-        )
-      }))
-    );
+    const files = input.files.map((file) => ({
+      name: file.name,
+      status: uploadPreflightStatus(file, version.draft.quotas.maxUploadBytes)
+    }));
     return conversationUploadPreflightResultSchema.parse({ files });
   }
 
@@ -152,15 +144,8 @@ export class ConversationUploads {
     );
     const paths = this.options.store.pathsForConversation(payload.userId, conversation.id);
     const attachment = input.purpose === 'MESSAGE_ATTACHMENT';
-    const status = await this.uploadPreflightStatus(
-      conversation,
-      version.draft,
-      input.name,
-      input.size,
-      attachment
-    );
-    if (status === 'QUOTA_EXCEEDED' || status === 'TOO_LARGE')
-      throw new Error('CONVERSATION_QUOTA_EXCEEDED');
+    const status = uploadPreflightStatus(input, version.draft.quotas.maxUploadBytes);
+    if (status === 'TOO_LARGE') throw new Error('CONVERSATION_QUOTA_EXCEEDED');
     if (status !== 'READY') throw new Error('CONVERSATION_FILE_INVALID');
     const uploadId = this.id();
     // Keep incomplete bodies outside every writable sandbox mount, on the target filesystem.
@@ -291,12 +276,7 @@ export class ConversationUploads {
       conversation.activeVersionId,
       conversation.templateId
     );
-    if (
-      upload.size > version.draft.quotas.maxUploadBytes ||
-      (!upload.attachment &&
-        !this.options.store.usesProjectQuota &&
-        conversation.quota.usedBytes + upload.size > conversation.quota.maxBytes)
-    )
+    if (upload.size > version.draft.quotas.maxUploadBytes)
       throw new Error('CONVERSATION_QUOTA_EXCEEDED');
     await assertUploadTemporaryFile(upload.temporaryPath, upload.size);
     const handle = await open(upload.temporaryPath, 'r+');
@@ -415,35 +395,17 @@ export class ConversationUploads {
     }
   }
 
-  private async uploadPreflightStatus(
-    conversation: ConversationManifest,
-    draft: Pick<ConversationTemplateDraft, 'quotas'>,
-    name: string,
-    size: number,
-    attachment: boolean
-  ): Promise<'READY' | 'INVALID_NAME' | 'TOO_LARGE' | 'QUOTA_EXCEEDED'> {
-    if (Buffer.byteLength(name) > MAX_UPLOAD_NAME_BYTES) return 'INVALID_NAME';
-    if (size > draft.quotas.maxUploadBytes) return 'TOO_LARGE';
-    if (
-      !attachment &&
-      !this.options.store.usesProjectQuota &&
-      conversation.quota.usedBytes + size > conversation.quota.maxBytes
-    )
-      return 'QUOTA_EXCEEDED';
-    return 'READY';
-  }
-
   private async allocateUploadName(
     filesDirectory: string,
     userId: number,
     conversationId: string,
     requestedName: string
   ): Promise<string> {
-    const existingNames = new Set(
-      (await this.options.store.filesForRead(userId, conversationId)).map((file) =>
-        canonicalUploadName(file.relativePath)
-      )
-    );
+    const existingNames = new Set<string>();
+    for (const file of await this.options.store.filesForRead(userId, conversationId)) {
+      if (!file.relativePath.includes('/'))
+        existingNames.add(canonicalUploadName(file.relativePath));
+    }
     // An attachment is never an instruction source, even when no preferences exist yet.
     existingNames.add(canonicalUploadName('AGENTS.md'));
     const parts = uploadNameParts(requestedName);
@@ -489,6 +451,15 @@ export class ConversationUploads {
     if (reserved.size === 0) this.uploadNameReservations.delete(conversationId);
   }
 }
+
+function uploadPreflightStatus(
+  { name, size }: { readonly name: string; readonly size: number },
+  maxUploadBytes: number
+) {
+  if (Buffer.byteLength(name) > MAX_UPLOAD_NAME_BYTES) return 'INVALID_NAME';
+  return size > maxUploadBytes ? 'TOO_LARGE' : 'READY';
+}
+
 function canonicalUploadName(name: string): string {
   return name.normalize('NFKC').toLocaleLowerCase();
 }

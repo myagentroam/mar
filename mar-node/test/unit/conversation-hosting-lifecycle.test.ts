@@ -192,7 +192,9 @@ describe('ConversationHostingLifecycleService', () => {
     ]);
     await fixture.lifecycle.initialize();
     const oldProjection = fixture.lifecycle.project(fixture.capabilities);
-    await vi.waitFor(() => expect(fixture.generations[0]!.storageCapacity).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(fixture.generations[0]!.filesystemStorageCapacity).toHaveBeenCalledOnce()
+    );
 
     await fixture.lifecycle.initialize();
     oldCapacity.resolve({ capacity: 'FULL' });
@@ -219,7 +221,7 @@ interface Generation {
   readonly conversationHandler: () => Promise<string>;
   readonly maintenanceHandler: () => Promise<string>;
   readonly maintenanceStart: ReturnType<typeof vi.fn>;
-  readonly storageCapacity: ReturnType<typeof vi.fn>;
+  readonly filesystemStorageCapacity: ReturnType<typeof vi.fn>;
   readonly maintenanceDispose: ReturnType<typeof vi.fn>;
   readonly hostedDispose: ReturnType<typeof vi.fn>;
   readonly runtimeDispose: ReturnType<typeof vi.fn>;
@@ -291,14 +293,14 @@ async function lifecycleFixture(plans: readonly GenerationPlan[] = []) {
         await plan.maintenanceStartGate;
         if (plan.failMaintenanceStart) throw new Error('MAINTENANCE_START_FAILED');
       });
-      generation.storageCapacity.mockImplementation(async () => {
+      generation.filesystemStorageCapacity.mockImplementation(async () => {
         if (plan.capacityGate) return plan.capacityGate;
         return plan.capacity ?? { capacity: 'AVAILABLE' };
       });
       return {
         start: generation.maintenanceStart,
         dispose: generation.maintenanceDispose,
-        storageCapacity: generation.storageCapacity,
+        filesystemStorageCapacity: generation.filesystemStorageCapacity,
         operations: vi.fn(() => ({
           'conversation.hosting.storage.inspect': generation.maintenanceHandler
         }))
@@ -339,7 +341,7 @@ function createGeneration(): Generation {
     conversationHandler: vi.fn(async () => 'hosted'),
     maintenanceHandler: vi.fn(async () => 'maintenance'),
     maintenanceStart: vi.fn(),
-    storageCapacity: vi.fn(),
+    filesystemStorageCapacity: vi.fn(),
     maintenanceDispose: vi.fn(async () => undefined),
     hostedDispose: vi.fn(),
     runtimeDispose: vi.fn(async () => undefined),

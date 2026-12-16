@@ -538,7 +538,8 @@ describe('Node hosted conversation files', () => {
         .get()
     ).toBeUndefined();
     await fixture.store.rebuildConversationIndex();
-    expect(fixture.store.listFiles(7, conversationId)).toEqual([
+    expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
+    expect(await fixture.store.filesForRead(7, conversationId)).toEqual([
       expect.objectContaining({
         id: completed.upload.file.id,
         category: 'FILE',
@@ -1193,7 +1194,9 @@ describe('Node hosted conversation files', () => {
     expect(first.files).toMatchObject([{ relativePath: 'draft.txt', size: 5 }]);
     const changes = () => fixture.database.raw.prepare('SELECT total_changes() AS n').get();
     const before = changes();
+    const original = fixture.store.listFiles(7, conversationId)[0];
     await expect(list()).resolves.toEqual(first);
+    expect(fixture.store.listFiles(7, conversationId)[0]).toBe(original);
     expect(changes()).toEqual(before);
     await writeFile(target, 'revised');
     await expect(list()).resolves.toMatchObject({ files: [{ id: first.files[0]!.id, size: 7 }] });
@@ -1202,7 +1205,7 @@ describe('Node hosted conversation files', () => {
     await fixture.service.dispose();
   });
 
-  it('enforces upload and environment quota without deleting existing files', async () => {
+  it('enforces the single upload limit without deleting existing files', async () => {
     const fixture = await fileFixture({ maxStorageBytes: 8, maxUploadBytes: 4 });
     const conversationId = await createConversation(fixture);
     const operations = fixture.service.operations();
@@ -1338,7 +1341,7 @@ describe('Node hosted conversation files', () => {
     );
   });
 
-  it('enforces the total storage quota for generated output', async () => {
+  it('skips total storage accounting and starts with a lazy file view without project quotas', async () => {
     const fixture = await fileFixture({
       maxStorageBytes: 4,
       maxUploadBytes: 4
@@ -1347,10 +1350,36 @@ describe('Node hosted conversation files', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.filesDirectory, 'too-large.txt'), '12345');
 
-    await expect(fixture.store.reconcileFiles(7, conversationId)).rejects.toThrow(
-      'CONVERSATION_QUOTA_EXCEEDED'
+    const scan = vi.spyOn(
+      fixture.store as unknown as { scanConversationFiles(): Promise<unknown> },
+      'scanConversationFiles'
     );
-    expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
+    await fixture.store.rebuildConversationIndex();
+    expect(scan).not.toHaveBeenCalled();
+    const [first, second] = await Promise.all([
+      fixture.store.filesForRead(7, conversationId),
+      fixture.store.filesForRead(7, conversationId)
+    ]);
+    expect(first).toMatchObject([{ relativePath: 'too-large.txt', size: 5 }]);
+    expect(second).toEqual(first);
+    expect(scan).toHaveBeenCalledOnce();
+    const operations = fixture.service.operations();
+    const context = { conversationId, __requestUserId: 7 };
+    const file = { name: 'more.txt', size: 1, mimeType: 'text/plain' };
+    await expect(
+      operations['conversation.runtime.files.upload.preflight']!({ ...context, files: [file] })
+    ).resolves.toMatchObject({ files: [{ status: 'READY' }] });
+    const { upload } = (await operations['conversation.runtime.files.upload.create']!({
+      ...context,
+      ...file,
+      clientRequestId: 'over-storage'
+    })) as { upload: { uploadId: string } };
+    const control = { ...context, uploadId: upload.uploadId };
+    await sendConversationUploadBody(fixture.service, control, Buffer.from('x'));
+    await operations['conversation.runtime.files.upload.complete']!(control);
+    expect(await readFile(join(paths.filesDirectory, file.name), 'utf8')).toBe('x');
+    expect(fixture.store.requireConversation(7, conversationId).quota.usedBytes).toBe(0);
+    expect(scan).toHaveBeenCalledTimes(1);
   });
 
   it('projects generated files and rebuilds active conversations without stale Run or upload state', async () => {
@@ -1410,7 +1439,8 @@ describe('Node hosted conversation files', () => {
     expect(restarted.findMessage(7, conversationId, 'message-restart')).toMatchObject({
       status: 'SUCCEEDED'
     });
-    const afterRestart = restarted.listFiles(7, conversationId);
+    expect(restarted.listFiles(7, conversationId)).toEqual([]);
+    const afterRestart = await restarted.filesForRead(7, conversationId);
     expect(afterRestart).toHaveLength(4);
     for (const file of afterRestart)
       expect(file.id).toBe(stableIds.get(`${file.category}:${file.relativePath}`));

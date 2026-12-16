@@ -997,11 +997,6 @@ export class ConversationNodeService {
         const scratch = await this.options.store.prepareScratch(current);
         this.templates.pathMounts(paths, version, scratch);
         this.templates.processExecutor(paths, version, scratch);
-        if (
-          !this.options.store.usesProjectQuota &&
-          current.quota.usedBytes > version.draft.quotas.maxStorageBytes
-        )
-          throw new Error('CONVERSATION_QUOTA_EXCEEDED');
         const updatedAt = this.now();
         saved = await this.options.store.updateConversation(current.id, (latest) => ({
           ...latest,

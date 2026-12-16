@@ -275,7 +275,7 @@ export class ConversationHostingLifecycleService {
     let capacity: NonNullable<NodeCapabilities['conversationHosting']>['capacity'] = 'AVAILABLE';
     if (current) {
       try {
-        capacity = (await current.maintenance.storageCapacity()).capacity;
+        capacity = (await current.maintenance.filesystemStorageCapacity()).capacity;
       } catch (error) {
         ready = false;
         failureCode = safeErrorCode(error, 'CONVERSATION_HOSTING_STORAGE_UNAVAILABLE');

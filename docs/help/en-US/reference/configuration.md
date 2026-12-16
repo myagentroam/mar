@@ -41,9 +41,7 @@ On a supported online Linux Node, a system administrator can enable conversation
 
 Node details can also disable hosting. Disable preserves the hosted directory, conversation records, and history, but Node rejects the request while a hosted Run is active or starting; it never cancels that Run. Stop Node and back up the private data before changing the directory or retention setting. Automatic inactivity cleanup permanently deletes threshold-qualified conversations. A user-confirmed conversation deletion is also immediately permanent and has no recovery window.
 
-**Per-conversation hard limits on Linux.** Without `projectQuotaSocket`, the Node checks total file sizes but cannot stop direct Agent writes. With it, each conversation's uploads, outputs and private home directory share the active template’s limit on allocated disk space. The single-file upload limit still applies. If a smaller template limit cannot accommodate the current usage, free space before switching.
-
-Before enabling this option, stop the Node and [back up the complete store and database](../deployment/backup-restore.md). Use a dedicated XFS mount with `prjquota`. The matching source release provides `conversation-quota.c` and systemd examples under `mar-node/scripts/`. Compile the helper on Linux, set the service path and mount to match your installation, and restrict the socket to the Node account. Assign each project to empty `data` and `home` directories **before** copying existing data. A directory copy alone does not restore quotas. Verify accounting and enforcement with `xfs_quota -x -c 'state -p' <mount>` and check limits with `report -pn`. Set the socket path and restart the Node. If hosting is unavailable, check the mount, socket permissions and projects before retrying. Do not point the Node at an empty directory.
+[Configure Linux conversation storage limits](#conversation-quota). Enabling hosting alone does not enable hard limits.
 
 `computerUse.enabled` defaults to `false` when omitted. Use the Node details switch to manage it. The package manager selects the exact Cua Runtime for the platform as an optional dependency when installing or upgrading Node. The switch only controls whether the feature is enabled. It does not download or install software, check the Runtime, or probe desktop permissions. If a tool call reports a missing Runtime, reinstall Node with platform optional dependencies. Cua ignores the legacy `computerUse.runtimeExecutable` setting and does not fall back to Python.
 
@@ -56,3 +54,51 @@ Skill content is stored under `MAR_DATA_DIR/skills`, Server logs under `MAR_DATA
 `MAR_AGENT_WEB_FETCH_ALLOW_UNTRUSTED_TLS` defaults to `1`, so MAR Agent Web Fetch accepts self-signed or otherwise untrusted HTTPS certificates. Set it to `0` in the Node service environment to enforce certificate verification, then restart the Node. This setting is security-sensitive.
 
 Only formal deployments require a valid real host UUID. For formal deployments in containers, mount the host's `/sys/class/dmi/id/product_uuid` read-only at `/license-host/product_uuid`; the source file must exist. Native deployments can use `MAR_LICENSE_HOST_PATH` to select the UUID file. Linux npm Quick Start uses `/etc/machine-id` and supports License activation through the administrator APIs. Windows Quick Start is fixed to Community and does not read a host identity. See [License and authorization](../administration/license.md).
+
+## Per-conversation storage limits on Linux {#conversation-quota}
+
+**Off by default.** Without `conversationHosting.projectQuotaSocket`, the Node neither totals file sizes for a conversation quota nor enforces the template’s storage limit. The per-file upload limit and low disk space protection still apply. With hard limits enabled, files and the private home directory share the [template limit](../administration/conversation-templates.md) based on allocated disk blocks. Temporary message attachments do not count until saved to the file panel. Free space before switching to a template with a limit below current usage.
+
+### Prepare the storage mount
+
+Stop the Node and [back up the entire store and database](../deployment/backup-restore.md). The example assumes systemd, a Node account named `mar-node`, `dataDirectory` set to `/srv/mar`, and a dedicated XFS filesystem mounted with `prjquota` at `/srv/mar/storage/conversations`. The Node account needs write access. Keep the existing data directory and substitute your actual paths and account throughout.
+
+**Existing conversations:** Do not mount over existing files or start against an empty replacement. Migrate offline. Assign each conversation its own project, shared by its empty `data` and `home` directories with project inheritance enabled, before copying data. Preserve the storage root’s `trusted.mar.last-project` extended attribute. Its value must cover every assigned project ID, including previously deleted projects. If the counter is missing or behind, creating new conversations can fail. Have the storage administrator verify project assignments and the counter before restarting; copying files alone is not enough.
+
+### Install the helper and configure the Node
+
+From the matching source release, check `SocketUser` in `mar-node/scripts/conversation-quota.socket` and all mount paths in `conversation-quota@.service` before installing. Restrict socket access to the Node account. Run these commands from the repository root with a C compiler and Linux development headers installed:
+
+```bash
+cd mar-node/scripts
+cc -O2 -Wall -o mar-conversation-quota conversation-quota.c
+sudo install -D -m 0755 mar-conversation-quota /usr/local/libexec/mar-conversation-quota
+sudo install -m 0644 conversation-quota.socket conversation-quota@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now conversation-quota.socket
+sudo systemctl is-active conversation-quota.socket
+```
+
+Expect `active`. Merge this section into the Node’s private JSON, preserving other settings, then restart the Node. The socket path must match `ListenStream`. This is not a Server environment variable.
+
+```json
+{
+  "conversationHosting": {
+    "enabled": true,
+    "storeDirectory": "storage/conversations",
+    "projectQuotaSocket": "/run/mar-conversation-quota.sock"
+  }
+}
+```
+
+### Verify enforcement
+
+Check that hosting is available and create a test conversation. On the host, run:
+
+```bash
+findmnt -M /srv/mar/storage/conversations -o TARGET,FSTYPE,OPTIONS
+sudo xfs_quota -x -c 'state -p' /srv/mar/storage/conversations
+sudo xfs_quota -x -c 'report -pn' /srv/mar/storage/conversations
+```
+
+Confirm the exact XFS mount, both project **Accounting** and **Enforcement** set to `ON`, and a project hard limit matching the template (the report defaults to KiB). An active socket alone does not prove enforcement. If the configured check fails, hosting becomes unavailable rather than silently dropping the limit. Check the mount, socket permissions and project assignments before restarting. Removing the JSON key does not clear limits already installed in XFS.

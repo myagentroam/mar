@@ -213,10 +213,7 @@ describe('Node hosted conversation store', () => {
     await writeFile(join(inbox, '.new.upload'), 'new');
     await fixture.store.rebuildConversationIndex();
     expect(
-      fixture.store
-        .listFiles(42, conversation.id)
-        .map((f) => f.relativePath)
-        .sort()
+      (await fixture.store.filesForRead(42, conversation.id)).map((f) => f.relativePath).sort()
     ).toEqual(['.done.upload', '.new.upload']);
     fixture.database.close();
   });
@@ -910,12 +907,7 @@ describe('Node hosted conversation store', () => {
       reportRegistrationWriteStarted = resolve;
     });
     vi.spyOn(internals, 'writeManifest').mockImplementation(async (manifestPath, manifest) => {
-      const value = manifest as {
-        readonly id?: string;
-        readonly modelId?: string;
-        readonly quota?: { readonly usedBytes?: number };
-      };
-      if (value.id === conversation.id && value.quota?.usedBytes === file.size) {
+      if (manifestPath === prepared.paths.manifestPath) {
         reportRegistrationWriteStarted();
         await registrationWriteReleased;
       }
@@ -936,10 +928,13 @@ describe('Node hosted conversation store', () => {
       fixture.database.raw
         .prepare('SELECT model_id,used_bytes FROM hosted_conversations WHERE id=?')
         .get(conversation.id)
-    ).toEqual({ model_id: 'model-2', used_bytes: file.size });
+    ).toEqual({ model_id: 'model-2', used_bytes: 0 });
+    expect(fixture.store.listFiles(42, conversation.id)).toMatchObject([
+      { relativePath: file.relativePath, size: file.size }
+    ]);
     expect(JSON.parse(await readFile(prepared.paths.manifestPath, 'utf8'))).toMatchObject({
       modelId: 'model-2',
-      quota: { usedBytes: file.size }
+      quota: { usedBytes: 0 }
     });
   });
 

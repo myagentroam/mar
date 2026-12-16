@@ -380,8 +380,8 @@ export class ConversationRuns {
       // failed start cannot spend space that the old template would not allow.
       if (
         upgrade &&
-        version.draft.quotas.maxStorageBytes < conversation.quota.maxBytes &&
-        this.options.store.usesProjectQuota
+        this.options.store.usesProjectQuota &&
+        version.draft.quotas.maxStorageBytes < conversation.quota.maxBytes
       ) {
         restoreQuota = await this.options.store.stageQuota(
           conversation,

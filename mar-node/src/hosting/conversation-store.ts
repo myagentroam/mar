@@ -5,7 +5,6 @@ import {
   compareFiles,
   fileProjection,
   matchesPublishedFile,
-  fileProjectionKey,
   projectConversationFiles,
   projectionId,
   safeFileTimestamp
@@ -63,11 +62,6 @@ export interface ConversationMessageRecord {
   readonly status: 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
   readonly createdAt: number;
   readonly updatedAt: number;
-}
-
-interface RebuiltConversation {
-  readonly manifest: ConversationManifest;
-  readonly files?: readonly ConversationFileProjection[];
 }
 
 const CREATION_MARKER = '.creating';
@@ -295,7 +289,9 @@ export class ConversationStore {
   }
 
   async conversationStorageBytes(manifest: ConversationManifest): Promise<number> {
-    return directorySize(this.pathsForManifest(manifest).conversationDirectory);
+    const paths = this.pathsForManifest(manifest);
+    await this.assertConversationLayout(paths);
+    return directorySize(paths.conversationDirectory);
   }
 
   async hostedStorageUsedBytes(): Promise<number> {
@@ -367,15 +363,20 @@ export class ConversationStore {
     }
   }
 
-  async permanentDeleteConversation(conversationId: string): Promise<{
+  async permanentDeleteConversation(
+    conversationId: string,
+    options?: { readonly measureReleasedBytes: boolean }
+  ): Promise<{
     readonly conversation: ConversationManifest;
     readonly releasedBytes: number;
   }> {
     return this.withConversationMutation(conversationId, async () => {
       const conversation = this.requireConversationById(conversationId);
-      const source = this.pathsForManifest(conversation).conversationDirectory;
-      await this.assertConversationLayout(conversationPaths(source));
-      const releasedBytes = await directorySize(source);
+      const paths = this.pathsForManifest(conversation);
+      await this.assertConversationLayout(paths);
+      const source = paths.conversationDirectory;
+      // Measure only for a requested cleanup report, under the same lock and validation as deletion.
+      const releasedBytes = options?.measureReleasedBytes ? await directorySize(source) : 0;
       const garbage = join(
         this.garbageDirectory,
         `${conversation.conversationStorageKey}-${randomUUID()}`
@@ -803,25 +804,21 @@ export class ConversationStore {
     userId: number,
     conversationId: string
   ): Promise<readonly ConversationFileProjection[]> {
-    return this.withConversationMutation(conversationId, async () => {
-      const manifest = this.requireConversation(userId, conversationId);
-      const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
-      await this.assertConversationLayout(paths);
-      const existing = this.existingFiles(conversationId);
-      const files = await this.scanConversationFiles(manifest, paths, existing);
-      // An explicit refresh is not activity. Avoid rewriting an unchanged manifest and file set.
-      if (
-        !this.usesProjectQuota &&
-        (existing.size !== files.length ||
-          files.some((file) => {
-            const prior = existing.get(fileProjectionKey(file.category, file.relativePath));
-            return prior?.size !== file.size || prior.updatedAt !== file.updatedAt;
-          }))
-      )
-        await this.replaceConversationFiles(manifest, paths, files);
-      else this.fileViews.set(conversationId, files);
-      return files;
-    });
+    return this.withConversationMutation(conversationId, () =>
+      this.refreshFilesUnlocked(this.requireConversation(userId, conversationId))
+    );
+  }
+
+  private async refreshFilesUnlocked(manifest: ConversationManifest) {
+    const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
+    await this.assertConversationLayout(paths);
+    const files = await this.scanConversationFiles(
+      manifest,
+      paths,
+      this.existingFiles(manifest.id)
+    );
+    this.fileViews.set(manifest.id, files);
+    return files;
   }
 
   listFiles(userId: number, conversationId: string): readonly ConversationFileProjection[] {
@@ -833,8 +830,12 @@ export class ConversationStore {
     userId: number,
     conversationId: string
   ): Promise<readonly ConversationFileProjection[]> {
-    if (!this.fileViews.has(conversationId)) return this.reconcileFiles(userId, conversationId);
-    return this.listFiles(userId, conversationId);
+    if (this.fileViews.has(conversationId)) return this.listFiles(userId, conversationId);
+    return this.withConversationMutation(conversationId, () => {
+      const manifest = this.requireConversation(userId, conversationId);
+      // An earlier reader may already have populated this view while we were queued.
+      return this.fileViews.get(conversationId) ?? this.refreshFilesUnlocked(manifest);
+    });
   }
 
   async requireFile(
@@ -1093,8 +1094,8 @@ export class ConversationStore {
     const rebuilt = await this.scanConversationRoot(this.usersDirectory);
     const ids = new Set<string>();
     for (const item of rebuilt) {
-      if (ids.has(item.manifest.id)) throw new Error('CONVERSATION_STORAGE_INVALID');
-      ids.add(item.manifest.id);
+      if (ids.has(item.id)) throw new Error('CONVERSATION_STORAGE_INVALID');
+      ids.add(item.id);
     }
     // A partial migration must not discard the original conversation records.
     if (this.usesProjectQuota) {
@@ -1104,8 +1105,7 @@ export class ConversationStore {
     }
     this.replaceConversationIndex(rebuilt);
     this.fileViews.clear();
-    for (const item of rebuilt) if (item.files) this.fileViews.set(item.manifest.id, item.files);
-    return rebuilt.map((item) => item.manifest);
+    return rebuilt;
   }
 
   private async recoverGarbage(): Promise<void> {
@@ -1167,8 +1167,8 @@ export class ConversationStore {
 
   private async scanConversationRoot(
     rootDirectory: string
-  ): Promise<readonly RebuiltConversation[]> {
-    const rebuilt: RebuiltConversation[] = [];
+  ): Promise<readonly ConversationManifest[]> {
+    const rebuilt: ConversationManifest[] = [];
     const root = await realpath(rootDirectory);
     for (const user of await sortedEntries(rootDirectory)) {
       if (user.isSymbolicLink() || !user.isDirectory() || !STORAGE_KEY.test(user.name))
@@ -1229,33 +1229,24 @@ export class ConversationStore {
           manifest.quota.maxBytes
         );
         await this.cleanupRestartTransients(paths, manifest.id);
-        // Kernel accounting survives restarts. Don't walk every output tree to rebuild a listing.
-        const files = this.usesProjectQuota
-          ? undefined
-          : await this.scanConversationFiles(manifest, paths, new Map());
-        const usedBytes = files === undefined ? 0 : this.assertFileQuotas(manifest, files);
+        // Legacy manifests carry a logical byte count. Never enumerate files to maintain it.
         const next =
-          usedBytes === manifest.quota.usedBytes
+          manifest.quota.usedBytes === 0
             ? manifest
-            : conversationManifestSchema.parse({
-                ...manifest,
-                quota: { ...manifest.quota, usedBytes }
-              });
+            : { ...manifest, quota: { ...manifest.quota, usedBytes: 0 } };
         if (removedDirectoryFields || next !== manifest)
           await this.writeManifest(paths.manifestPath, next);
-        rebuilt.push({ manifest: next, ...(files === undefined ? {} : { files }) });
+        rebuilt.push(next);
       }
     }
     return rebuilt;
   }
 
   private existingFiles(conversationId: string): ReadonlyMap<string, ConversationFileProjection> {
-    return new Map(
-      (this.fileViews.get(conversationId) ?? []).map((file) => [
-        fileProjectionKey(file.category, file.relativePath),
-        file
-      ])
-    );
+    const existing = new Map<string, ConversationFileProjection>();
+    for (const file of this.fileViews.get(conversationId) ?? [])
+      existing.set(file.relativePath, file);
+    return existing;
   }
 
   private async cleanupRestartTransients(
@@ -1282,13 +1273,11 @@ export class ConversationStore {
     files: readonly ConversationFileProjection[],
     activityAt = 0
   ): Promise<void> {
-    const usedBytes = this.assertFileQuotas(manifest, files);
     const latestFileAt = files[0]?.updatedAt ?? 0;
     const next = conversationManifestSchema.parse({
       ...manifest,
       updatedAt: Math.max(manifest.updatedAt, latestFileAt, activityAt),
-      lastActivityAt: Math.max(manifest.lastActivityAt, latestFileAt, activityAt),
-      quota: { ...manifest.quota, usedBytes }
+      lastActivityAt: Math.max(manifest.lastActivityAt, latestFileAt, activityAt)
     });
     await this.writeManifest(paths.manifestPath, next);
     const database = this.options.database.raw;
@@ -1309,16 +1298,6 @@ export class ConversationStore {
       await this.writeManifest(paths.manifestPath, manifest).catch(() => undefined);
       throw error;
     }
-  }
-
-  private assertFileQuotas(
-    manifest: ConversationManifest,
-    files: readonly ConversationFileProjection[]
-  ): number {
-    if (this.usesProjectQuota) return 0;
-    const usedBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (usedBytes > manifest.quota.maxBytes) throw new Error('CONVERSATION_QUOTA_EXCEEDED');
-    return usedBytes;
   }
 
   private requireConversationById(conversationId: string): ConversationManifest {
@@ -1641,7 +1620,7 @@ export class ConversationStore {
     }
   }
 
-  private replaceConversationIndex(rebuilt: readonly RebuiltConversation[]): void {
+  private replaceConversationIndex(rebuilt: readonly ConversationManifest[]): void {
     const database = this.options.database.raw;
     database.exec('BEGIN IMMEDIATE');
     try {
@@ -1651,7 +1630,7 @@ export class ConversationStore {
         database.prepare('DELETE FROM hosted_conversations').run();
       } else {
         const placeholders = rebuilt.map(() => '?').join(',');
-        const ids = rebuilt.map((item) => item.manifest.id);
+        const ids = rebuilt.map((item) => item.id);
         database
           .prepare(
             `DELETE FROM hosted_conversation_messages
@@ -1691,8 +1670,7 @@ export class ConversationStore {
       const addReference = database.prepare(
         'UPDATE conversation_template_versions SET reference_count=reference_count+1 WHERE id=?'
       );
-      for (const item of rebuilt) {
-        const manifest = item.manifest;
+      for (const manifest of rebuilt) {
         this.assertConversationVersion(manifest);
         upsert.run(
           manifest.id,
@@ -1741,8 +1719,8 @@ async function directorySize(path: string): Promise<number> {
   }
   if (!metadata.isDirectory()) throw new Error('CONVERSATION_STORAGE_INVALID');
   let total = 0;
-  for (const entry of await sortedEntries(path)) {
-    total += await directorySize(join(path, entry.name));
+  for (const name of await readdir(path)) {
+    total += await directorySize(join(path, name));
     if (!Number.isSafeInteger(total)) throw new Error('CONVERSATION_STORAGE_INVALID');
   }
   return total;

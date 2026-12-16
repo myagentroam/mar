@@ -40,9 +40,7 @@ lastUpdated: 2026-12-16
 
 对话存储目录必须是 `dataDirectory` 内的非空相对路径，不能使用绝对路径、`.`、`..` 或越界片段。支持的在线 Linux 节点可由系统管理员在节点详情启用或禁用；启用会保留既有目录和保留天数配置，缺失时使用 `hosted-conversations` 与 60 天默认值，并立即生效。禁用保留现有目录、会话历史和文件；但只要有正在启动或执行任务的对话，节点就会拒绝禁用，不会取消用户对话。变更目录或保留天数前应停止节点、完成备份并确认不会留下另一份无人管理的数据。自动非活跃清理按阈值永久删除候选会话；用户确认删除对话后也会立即永久删除，不保留恢复期。
 
-**Linux 按对话限制存储空间。** 未配置 `projectQuotaSocket` 时，节点按文件大小检查总量，不能阻止 Agent 直接写入。配置后，每个对话的上传、输出和私有主目录按实际分配的磁盘空间共用当前模板的额度，单文件上传上限仍然生效。如果目标模板的上限低于当前占用，先释放空间再切换。
-
-启用前先停止节点并[备份完整存储目录和数据库](../deployment/backup-restore.md)。使用启用 `prjquota` 的独立 XFS 挂载。对应版本源码的 `mar-node/scripts/` 提供 `conversation-quota.c` 和 systemd 示例。在 Linux 上编译配额程序，按实际安装位置修改服务路径和挂载点，套接字仅允许节点账号访问。迁移时**先给每个对话的空 `data` 和 `home` 目录分配同一个项目，再复制数据**。仅复制目录不能恢复配额。用 `xfs_quota -x -c 'state -p' <挂载点>` 确认记账和强制执行均已开启，再用 `report -pn` 核对各项目上限。设置套接字路径并重启节点。若对话托管不可用，先检查挂载、套接字权限和项目设置再重试，不要改指向空目录。
+[配置 Linux 对话存储硬配额](#conversation-quota)。仅启用对话托管不会开启硬配额。
 
 `computerUse.enabled` 缺失时按 `false` 处理，应通过节点详情开关管理。固定版本的 Cua Runtime 随节点安装或升级，由包管理器选择对应平台的可选依赖。开关只控制功能启停；不会下载或安装软件，也不执行 Runtime 或桌面权限检测。若实际工具调用报告缺少 Runtime，请重新安装节点并保留平台可选依赖。Cua 不使用旧版 `computerUse.runtimeExecutable`，也不会回退到 Python。
 
@@ -53,3 +51,51 @@ lastUpdated: 2026-12-16
 技能内容自动保存到 `MAR_DATA_DIR/skills`，Server 日志自动保存到 `MAR_DATA_DIR/logs`；节点日志自动保存到 `dataDirectory/logs`，均不单独配置路径。Server 和节点日志按天或单文件 100 MiB 滚动并保留 7 天，同时继续写入标准输出。技能缓存预计用量超过上限的 80% 时 Server 写入告警日志；超过 90% 时停止新增收藏和收藏升级，但不影响读取或安装已有缓存。
 
 只有正式部署需要有效的真实主机 UUID。正式部署中的容器须将宿主 `/sys/class/dmi/id/product_uuid` 只读挂载到 `/license-host/product_uuid`，且源文件必须存在；原生部署可用 `MAR_LICENSE_HOST_PATH` 指定真实 UUID 文件。Linux npm 快速开始使用 `/etc/machine-id`，管理员可通过 API 激活 License；Windows 快速开始固定为社区版。详见[许可证与授权](../administration/license.md)。
+
+## Linux 对话存储硬配额 {#conversation-quota}
+
+**默认不开启。** 不配置 `conversationHosting.projectQuotaSocket` 时，节点不为对话配额统计文件总量，也不执行模板的总存储上限。单文件上传上限和磁盘空间不足保护仍然生效。启用后，每个对话的持久文件和私有主目录按实际分配的磁盘块共用[模板额度](../administration/conversation-templates.md)。临时消息附件不计入，保存到相关文件后才计入。若目标模板的上限低于当前占用，先释放空间再切换。
+
+### 准备存储挂载点
+
+先停止节点并[备份完整存储目录和数据库](../deployment/backup-restore.md)。示例使用 systemd，节点账号为 `mar-node`，`dataDirectory` 为 `/srv/mar`，独立 XFS 文件系统以 `prjquota` 挂载到 `/srv/mar/storage/conversations`，节点账号须能写入。保留现有数据目录，按实际部署替换下文的账号和路径。
+
+**已有对话需离线迁移。** 不要直接覆盖挂载已有文件的目录，也不要让节点指向空目录启动。每个对话使用独立项目，先给该对话空的 `data` 和 `home` 目录分配同一个项目并开启项目继承，再复制数据。迁移时保留存储根目录的扩展属性 `trusted.mar.last-project`，其计数值不得低于已分配过的最大项目编号，包括已删除的项目。计数器缺失或落后可能导致无法新建对话。重启前请存储管理员核对项目分配和计数器，不能只复制文件。
+
+### 安装配额程序并配置节点
+
+使用对应版本源码，安装前核对 `mar-node/scripts/conversation-quota.socket` 中的 `SocketUser` 和 `conversation-quota@.service` 中的所有挂载路径。套接字仅允许节点账号访问。安装 C 编译器和 Linux 开发头文件后，在源码根目录执行：
+
+```bash
+cd mar-node/scripts
+cc -O2 -Wall -o mar-conversation-quota conversation-quota.c
+sudo install -D -m 0755 mar-conversation-quota /usr/local/libexec/mar-conversation-quota
+sudo install -m 0644 conversation-quota.socket conversation-quota@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now conversation-quota.socket
+sudo systemctl is-active conversation-quota.socket
+```
+
+最后一条命令应返回 `active`。将以下片段合并到节点私有 JSON，保留其他配置，再重启节点。套接字路径必须与 `ListenStream` 一致，不是 Server 环境变量。
+
+```json
+{
+  "conversationHosting": {
+    "enabled": true,
+    "storeDirectory": "storage/conversations",
+    "projectQuotaSocket": "/run/mar-conversation-quota.sock"
+  }
+}
+```
+
+### 验证是否生效
+
+确认节点的对话托管可用，新建一个测试对话。在节点主机上执行：
+
+```bash
+findmnt -M /srv/mar/storage/conversations -o TARGET,FSTYPE,OPTIONS
+sudo xfs_quota -x -c 'state -p' /srv/mar/storage/conversations
+sudo xfs_quota -x -c 'report -pn' /srv/mar/storage/conversations
+```
+
+核对 XFS 挂载点、项目记账（`Accounting`）和强制执行（`Enforcement`）均为 `ON`，并确认项目硬上限与模板额度一致（报表默认单位为 KiB）。仅套接字处于活动状态不足以证明限额生效。已配置但检查失败时，对话托管不可用，不会自动降级。先检查挂载、套接字权限和项目分配，再重启节点。删除 JSON 配置项不会清除 XFS 已设置的硬上限。

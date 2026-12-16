@@ -1,4 +1,15 @@
-import { lstat, mkdir, mkdtemp, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  statfs,
+  symlink,
+  writeFile
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +20,7 @@ import { ConversationStore } from '../../src/hosting/conversation-store.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, statfs: vi.fn(actual.statfs) };
+  return { ...actual, readdir: vi.fn(actual.readdir), statfs: vi.fn(actual.statfs) };
 });
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -149,8 +160,12 @@ describe('Node conversation hosting maintenance', () => {
       now - 61 * DAY_MS
     );
 
+    vi.mocked(readdir).mockClear();
     await fixture.service.start();
     try {
+      expect(vi.mocked(readdir).mock.calls.map(([path]) => path)).not.toContain(
+        expired.paths.conversationDirectory
+      );
       expect(
         fixture.database.raw
           .prepare('SELECT id FROM hosted_conversations WHERE id=?')
@@ -193,6 +208,28 @@ describe('Node conversation hosting maintenance', () => {
     expect(secondResult).toMatchObject({ result: { deletedConversationCount: 0 } });
   });
 
+  it.each(['preview', 'execute'] as const)(
+    'rejects a redirected parent before cleanup %s scans it',
+    async (action) => {
+      const now = 100 * DAY_MS;
+      const fixture = await maintenanceFixture(now);
+      const expired = await createConversation(fixture, 'redirected', now - 61 * DAY_MS);
+      const parent = join(expired.paths.conversationDirectory, '..');
+      const moved = join(fixture.directory, 'moved');
+      await rename(parent, moved);
+      await symlink(moved, parent, 'dir');
+      vi.mocked(readdir).mockClear();
+      const result = fixture.service.operations()[`conversation.hosting.cleanup.${action}`]!({
+        inactiveDays: 60
+      });
+      await expect(result).rejects.toThrow('CONVERSATION_STORAGE_INVALID');
+      expect(vi.mocked(readdir).mock.calls.map(([path]) => path)).not.toContain(
+        expired.paths.conversationDirectory
+      );
+      expect(fixture.store.findConversationById(expired.id)).toBeDefined();
+    }
+  );
+
   it('previews only inactive unused conversations and rechecks before permanent cleanup', async () => {
     const now = 100 * DAY_MS;
     const fixture = await maintenanceFixture(now);
@@ -206,6 +243,10 @@ describe('Node conversation hosting maintenance', () => {
     await createConversation(fixture, 'conversation-recent', now - DAY_MS);
     fixture.inUse.add(oldBusy.id);
 
+    const expectedBytes = await fixture.store.conversationStorageBytes(
+      fixture.store.findConversationById(oldFree.id)!
+    );
+    expect(expectedBytes).toBeGreaterThan(0);
     const preview = await fixture.service.operations()['conversation.hosting.cleanup.preview']!({
       inactiveDays: 60
     });
@@ -214,7 +255,7 @@ describe('Node conversation hosting maintenance', () => {
         inactiveDays: 60,
         cutoffAt: now - 60 * DAY_MS,
         candidateConversationCount: 1,
-        reclaimableBytes: expect.any(Number),
+        reclaimableBytes: expectedBytes,
         measuredAt: now
       }
     });
@@ -230,7 +271,7 @@ describe('Node conversation hosting maintenance', () => {
         inactiveDays: 60,
         cutoffAt: now - 60 * DAY_MS,
         deletedConversationCount: 1,
-        releasedBytes: expect.any(Number),
+        releasedBytes: expectedBytes,
         skippedConversationCount: 1,
         completedAt: now + 1_234
       }
