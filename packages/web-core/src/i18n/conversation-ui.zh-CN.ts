@@ -331,6 +331,7 @@ export const conversationUiZhCN = {
       'storage-failed': '本次修改明细未能保存'
     },
     detailLine: '{label}：{value}',
+    generating: '生成中',
     imageGeneration: '图片生成',
     fileChangeAdded: '新增',
     fileChangeModified: '修改',

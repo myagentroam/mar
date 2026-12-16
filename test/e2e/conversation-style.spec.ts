@@ -2680,13 +2680,19 @@ for (const theme of ['daylight', 'dark']) {
           await completed.evaluate((element) => getComputedStyle(element).fontSize)
         );
         const spacing = await group.evaluate((element) => {
-          const rows = Array.from(element.children).map((child) => child.getBoundingClientRect());
-          return rows.slice(1).map((row, index) => row.top - rows[index]!.bottom);
+          const rows = Array.from(element.children);
+          return rows.slice(1).map((row, index) => {
+            const gap =
+              row.getBoundingClientRect().top - rows[index]!.getBoundingClientRect().bottom;
+            // Firefox can report a 4px gap as 4.000061px when subtracting viewport coordinates.
+            return { margin: getComputedStyle(row).marginTop, gap: Number(gap.toFixed(3)) };
+          });
         });
-        for (const gap of spacing) {
+        for (const { margin, gap } of spacing) {
+          expect(margin).toBe('4px');
           expect(gap).toBeGreaterThanOrEqual(0);
           expect(gap).toBeLessThanOrEqual(4);
-          expect(gap).toBeCloseTo(spacing[0]!, 1);
+          expect(gap).toBeCloseTo(spacing[0]!.gap, 1);
         }
         const child = group.locator(':scope > details').first();
         await child.locator(':scope > summary').click();

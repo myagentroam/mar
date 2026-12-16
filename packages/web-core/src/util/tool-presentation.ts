@@ -47,6 +47,21 @@ export function toolPresentationStatus(status: string): string {
   return translate(`toolPresentation.status.${toolStatusKey(status)}`);
 }
 
+export function imageGenerationStatus(status: string, format: 'short' | 'full'): string {
+  const key = toolStatusKey(status);
+  if (key === 'cancelled') return translate('generated.conversationPresentation.stopped');
+  if (key === 'running')
+    return translate(
+      format === 'short' ? 'presentation.generating' : 'nodeMessages.generatingImage'
+    );
+  if (format === 'short') return translate(`toolPresentation.status.${key}`);
+  return translate(
+    key === 'failed'
+      ? 'nodeMessages.imageGenerationFailed'
+      : 'nodeMessages.imageGenerationCompleted'
+  );
+}
+
 /** A later success must not mask an earlier failed load or unfinished work. */
 export function skillLoadStatus(items: readonly { status: string }[]): string {
   const states = new Set(items.map((item) => toolStatusKey(item.status)));

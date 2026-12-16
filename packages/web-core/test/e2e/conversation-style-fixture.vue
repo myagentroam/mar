@@ -168,6 +168,19 @@ const items: ConversationItem[] = [
     payload: { subagentOperation: 'START', subagentId: 'child', prompt: 'Review the change' }
   }
 ];
+if (new URL(location.href).searchParams.has('static-records')) {
+  items.push(
+    {
+      id: 'static-image',
+      kind: 'tool_call',
+      status: 'IN_PROGRESS',
+      payload: { toolCategory: 'IMAGE_GENERATION' }
+    },
+    { id: 'static-files', kind: 'file_change', status: 'COMPLETED', payload: { changes: [] } },
+    { id: 'static-tasks', kind: 'todo_list', status: 'COMPLETED', payload: { items: [] } },
+    { id: 'static-plan', kind: 'plan', status: 'COMPLETED', payload: { steps: [] } }
+  );
+}
 if (detailSurfaceFixture) {
   items.push(
     {

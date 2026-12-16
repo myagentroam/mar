@@ -12,6 +12,7 @@ import ConversationQuoteMenu from './ConversationQuoteMenu.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
 import {
+  imageGenerationStatus,
   skillLoadNames,
   skillLoadStatus,
   toolPresentation,
@@ -854,29 +855,23 @@ function stepDuration(item: ConversationItem): string | undefined {
               :open="groupedItemDisclosure[displayItem.id] === true"
               @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
             >
-              <summary class="mar-disclosure-summary">
+              <summary class="mar-disclosure-summary conversation-record-heading">
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon kind="image_generation" class="conversation-record-icon" />
                 <strong>{{ translate('presentation.imageGeneration') }}</strong>
-                <span>{{
-                  conversationItemText(
-                    displayItem.item.kind,
-                    displayItem.item.payload,
-                    displayItem.item.status
-                  )
+                <span class="conversation-record-meta">{{
+                  imageGenerationStatus(displayItem.item.status, 'short')
                 }}</span>
               </summary>
               <div class="mar-conversation-detail-body conversation-content-detail">
                 <p>{{ conversationItemDetail(displayItem.item.kind, displayItem.item.payload) }}</p>
               </div>
             </details>
-            <div v-else class="conversation-item-heading">
+            <div v-else class="conversation-record-heading">
+              <ConversationRecordIcon kind="image_generation" class="conversation-record-icon" />
               <strong>{{ translate('presentation.imageGeneration') }}</strong>
-              <span>{{
-                conversationItemText(
-                  displayItem.item.kind,
-                  displayItem.item.payload,
-                  displayItem.item.status
-                )
+              <span class="conversation-record-meta">{{
+                imageGenerationStatus(displayItem.item.status, 'short')
               }}</span>
             </div>
             <div
@@ -1217,7 +1212,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                 </ul>
               </div>
             </details>
-            <div v-else class="conversation-item-heading">
+            <div v-else class="conversation-record-heading">
+              <ConversationRecordIcon kind="file_change" class="conversation-record-icon" />
               <strong>{{ conversationItemLabel('file_change') }}</strong>
             </div>
           </template>
@@ -1597,7 +1593,7 @@ function stepDuration(item: ConversationItem): string | undefined {
                 </ul>
               </div>
             </details>
-            <div v-else class="conversation-item-heading">
+            <div v-else class="conversation-record-heading">
               <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
               <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
             </div>
@@ -1636,6 +1632,7 @@ function stepDuration(item: ConversationItem): string | undefined {
             >
               <summary class="mar-disclosure-summary conversation-record-heading">
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon kind="plan" class="conversation-record-icon" />
                 <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
                 <span
                   v-if="planSteps(displayItem.item.payload).length"
@@ -1684,7 +1681,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                 </div>
               </div>
             </details>
-            <div v-else class="conversation-item-heading">
+            <div v-else class="conversation-record-heading">
+              <ConversationRecordIcon kind="plan" class="conversation-record-icon" />
               <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
             </div>
           </template>
@@ -1696,6 +1694,7 @@ function stepDuration(item: ConversationItem): string | undefined {
               "
               class="conversation-item-heading"
             >
+              <ConversationRecordIcon kind="context_compaction" class="conversation-record-icon" />
               <strong>{{
                 conversationItemText(
                   displayItem.item.kind,
@@ -1709,8 +1708,13 @@ function stepDuration(item: ConversationItem): string | undefined {
               :open="groupedItemDisclosure[displayItem.id] === true"
               @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
             >
-              <summary class="mar-disclosure-summary">
+              <summary class="mar-disclosure-summary conversation-record-heading">
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
+                <ConversationRecordIcon
+                  v-if="displayItem.item.kind === 'context_compaction'"
+                  kind="context_compaction"
+                  class="conversation-record-icon"
+                />
                 <strong>{{
                   conversationItemLabel(displayItem.item.kind, displayItem.item.payload)
                 }}</strong>
@@ -1745,6 +1749,11 @@ function stepDuration(item: ConversationItem): string | undefined {
               </div>
             </details>
             <div v-else class="conversation-item-heading">
+              <ConversationRecordIcon
+                v-if="displayItem.item.kind === 'context_compaction'"
+                kind="context_compaction"
+                class="conversation-record-icon"
+              />
               <strong>
                 {{ conversationItemLabel(displayItem.item.kind, displayItem.item.payload) }}
               </strong>
@@ -2006,7 +2015,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   .tool-group,
   .subagent-group,
   .command-group,
-  .file-change-group
+  .file-change-group:has(> details)
 ) {
   padding: 0;
 }
@@ -2152,7 +2161,24 @@ function stepDuration(item: ConversationItem): string | undefined {
   margin-inline: 0;
 }
 
-.conversation-item summary.conversation-record-heading > strong {
+.context_compaction > .conversation-item-heading {
+  align-items: center;
+  line-height: 20px;
+}
+
+/* Non-interactive records align with disclosure titles without a false toggle. */
+.conversation-item > div.conversation-record-heading {
+  padding-inline-start: calc(1em + 0.5rem);
+  line-height: 20px;
+}
+
+.conversation-item.context_compaction > .conversation-item-heading > strong,
+.conversation-item.context_compaction summary.conversation-record-heading > strong {
+  font-weight: 400;
+}
+
+.conversation-item > .conversation-item-heading > strong,
+.conversation-item .conversation-record-heading > strong {
   font-weight: 500;
 }
 
@@ -2537,6 +2563,7 @@ details.conversation-record-group[open] > details:last-child {
   border-radius: var(--mar-radius-control);
 }
 
+.conversation-item > .conversation-record-heading,
 .conversation-item details > summary {
   display: flex;
   align-items: center;
@@ -2551,8 +2578,12 @@ details.conversation-record-group[open] > details:last-child {
 }
 
 .conversation-item details > summary > strong {
-  min-width: 0;
   max-width: 45%;
+}
+
+.conversation-item > .conversation-record-heading > strong,
+.conversation-item details > summary > strong {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-inline: 0;
@@ -2570,6 +2601,7 @@ details.conversation-record-group[open] > details:last-child {
   white-space: nowrap;
 }
 
+.conversation-item > .conversation-record-heading > .conversation-record-meta,
 .conversation-item summary > .conversation-record-meta,
 .conversation-item summary.conversation-record-heading > .conversation-group-meta {
   flex: none;
