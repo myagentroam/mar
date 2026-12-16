@@ -128,7 +128,7 @@ async function fixture(
       return scheduleResults[command.action];
     }
   );
-  const instructions = { get: vi.fn(async () => ({ common: 'Account rule' })) };
+  const instructions = { forWorkspace: vi.fn(async () => ({ common: 'Account rule' })) };
   const authorizedNode = vi.fn(async () => options.authorizedNode ?? true);
   const ownsWorkbenchConnection = vi.fn(
     (_sessionHash: string, connectionId: string) =>
@@ -1741,7 +1741,7 @@ describe('Workspace-bound marctl agents', () => {
         expect.any(Object)
       );
       expect(secrets.resolve).not.toHaveBeenCalled();
-      expect(instructions.get).not.toHaveBeenCalled();
+      expect(instructions.forWorkspace).not.toHaveBeenCalled();
     }
   );
 
@@ -2231,7 +2231,7 @@ describe('Workspace-bound marctl agents', () => {
       await credentials.authenticateContext('Bearer ' + environment!.MAR_CTL_USER_TOKEN)
     ).toMatchObject({ scheduled: true, scope: { nodeId: 'node', workspaceId: 'workspace' } });
     expect(secrets.resolve).toHaveBeenCalledWith(7, 'node', 'workspace');
-    expect(instructions.get).toHaveBeenCalledWith(7);
+    expect(instructions.forWorkspace).toHaveBeenCalledWith(7);
     expect(responseBodies.join('\n')).not.toContain('not-public');
     expect(responseBodies.join('\n')).not.toContain(environment!.MAR_CTL_USER_TOKEN);
   });

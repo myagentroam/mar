@@ -17,6 +17,7 @@ import { requestHostedConversationNode } from './hosted-http-support.js';
 
 interface HostedConversationContextDependencies {
   readonly searchBackendAvailable?: () => boolean;
+  readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly templates: Pick<
     ConversationTemplateService,
@@ -167,10 +168,15 @@ export async function prepareHostedMessageContext(
   if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
     throw new Error('MAR_AGENT_MODEL_DISABLED');
   const preparedExecution = prepareHostedRuntimeResources(runtime);
-  if (input.intelligentUiEnabled !== undefined) {
+  const [instructions, intelligentUi] = await Promise.all([
+    input.conversationInstructions?.(actor.userId),
+    input.intelligentUiEnabled?.(actor.userId)
+  ]);
+  if (instructions) preparedExecution.personalInstructions = instructions;
+  if (intelligentUi !== undefined) {
     preparedExecution.dispatchHints = {
       ...preparedExecution.dispatchHints,
-      intelligentUi: await input.intelligentUiEnabled(actor.userId)
+      intelligentUi
     };
   }
   return {
@@ -326,7 +332,7 @@ export async function hostedRuntimeModels(input: {
   };
 }
 
-/** Hosted resources never carry Workspace environment, Git or personal instructions. */
+/** Hosted resources exclude Workspace settings. Only authorized messages add Chat preferences. */
 export function prepareHostedRuntimeResources(runtime: {
   readonly searchBackendAvailable?: boolean;
   readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;

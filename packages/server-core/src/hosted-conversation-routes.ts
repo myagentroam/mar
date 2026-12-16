@@ -131,6 +131,7 @@ export type HostedFileStreamTicket = {
 );
 interface HostedRouteDependencies {
   readonly searchBackendAvailable?: () => boolean;
+  readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly app: FastifyInstance;
   readonly database: SessionLookup;

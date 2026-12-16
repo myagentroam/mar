@@ -1,3 +1,4 @@
+import { readConversationPreferences } from '../../src/hosting/conversation-preferences.js';
 import { createHash } from 'node:crypto';
 import {
   chmod,
@@ -43,6 +44,30 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation files', () => {
+  it('loads the complete UTF-8 preference file on each run and clears deleted rules', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'conversation-preferences-'));
+    directories.push(dir);
+    const file = join(dir, 'AGENTS.md');
+    const read = () => readConversationPreferences(dir);
+    expect(await read()).toBeUndefined();
+    const long = '使用简体中文。'.repeat(2000) + 'Final rule';
+    await writeFile(file, long);
+    expect((await read()) === long).toBe(true);
+    await writeFile(file, 'Use examples');
+    expect(await read()).toBe('Use examples');
+    await writeFile(file, '   ');
+    expect(await read()).toBeUndefined();
+    await rm(file);
+    expect(await read()).toBeUndefined();
+    const target = join(dir, 'untrusted');
+    await writeFile(target, 'Not preferences');
+    await link(target, file);
+    expect(await read()).toBeUndefined();
+    await rm(file);
+    await symlink(target, file);
+    expect(await read()).toBeUndefined();
+  });
+
   it('closes write admission and waits for an accepted file delete on repeated disposal', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
@@ -677,6 +702,8 @@ describe('Node hosted conversation files', () => {
       'image (2).png'
     ]);
     await expect(create('image-duplicate-1')).resolves.toEqual(firstDuplicate);
+    const preferenceUpload = await create('preference-upload', 'AGENTS.md');
+    expect(preferenceUpload.upload.name).toBe('AGENTS (1).md');
     const suffixCollision = await create('image-suffix-collision', 'image (1).png');
     expect(suffixCollision.upload.name).toBe('image (3).png');
 

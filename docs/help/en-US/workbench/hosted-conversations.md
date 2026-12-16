@@ -1,6 +1,6 @@
 ---
 title: Start a Conversation from a Template
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-16
 ---
 
 # Start a Conversation from a Template
@@ -49,7 +49,11 @@ Switching doesn't move your conversation or change the template preference for n
 
 ## Automatically maintain conversation requirements
 
-Tell the Agent, “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing requirements for this conversation in `inbox/AGENTS.md` and reads them on later runs. To change a rule, explain what should replace it or ask to remove it. You can inspect, download, or delete this file in **Related files**. It counts toward your storage quota.
+**For all your conversations:** Open **Settings → Personal Instructions → Chat**, enter a preference such as “Give a concrete example when explaining a concept,” and select **Save**. It applies from your next run. **Clear** removes this default. Conversations don't use **Common** or the **MAR Agent** tab.
+
+**For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `inbox/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and template rules take priority.
+
+Each run automatically loads this file. You can view, download, or delete it in **Related files**. It counts toward your storage quota. Clearing or deleting the file removes these preferences from the next run. Download a copy before deleting it, then restate any preferences you want to keep. Uploading an attachment named `AGENTS.md` saves it under a different name; it won't replace your preferences.
 
 One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using a template, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
 

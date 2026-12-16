@@ -11,7 +11,8 @@ const initial = {
   marAgent: 'MAR saved',
   codex: 'Codex saved',
   claudeCode: '',
-  openCode: ''
+  openCode: '',
+  conversation: 'Saved chat preference'
 };
 
 const confirmed = 'confirm';
@@ -64,6 +65,26 @@ describe('Personal instruction draft ownership', () => {
     const value = () => input().props['modelValue'];
     return { view, response, request, success, error, edit, select, save, clear, value };
   }
+
+  it('saves the last conversation tab without changing the common draft', async () => {
+    const { view, edit, select, save, value, response, request } = await setup();
+    try {
+      await edit('Unsubmitted work guidance');
+      await select(5);
+      expect(value()).toBe(initial.conversation);
+      await edit('Explore alternatives');
+      response.resolve({ instructions: { ...initial, conversation: 'Explore alternatives' } });
+      await save();
+      expect(request).toHaveBeenLastCalledWith('/api/personal-instructions/CONVERSATION', {
+        method: 'PUT',
+        body: JSON.stringify({ content: 'Explore alternatives' })
+      });
+      await select(0);
+      expect(value()).toBe('Unsubmitted work guidance');
+    } finally {
+      view.unmount();
+    }
+  });
 
   it('merges only the submitted scope and retains active and inactive drafts after switching back', async () => {
     const fixture = await setup();

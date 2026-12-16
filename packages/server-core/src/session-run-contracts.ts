@@ -21,7 +21,7 @@ export interface ProcessSecretResolver {
   ): Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
 }
 export interface PersonalInstructionReader {
-  get(userId: number): Promise<unknown>;
+  forWorkspace(userId: number): Promise<unknown>;
 }
 export interface RunnerModelCatalog {
   listForUser(userId: number): Promise<readonly MarAgentModelSummary[]>;

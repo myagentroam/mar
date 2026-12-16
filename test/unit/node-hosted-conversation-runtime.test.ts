@@ -448,57 +448,26 @@ describe('Node hosted conversation runtime', () => {
     expect(created.homeDirectory).toContain('/sessions/');
     expect(created.homeDirectory).toMatch(/\/home$/u);
     expect(created.workspaceDirectory).toMatch(/\/content$/u);
-    expect(created.systemInstruction).toContain(
-      'The Host-declared mounts are the complete file boundary.'
+    const environment = created.systemInstruction;
+    expect(environment).toMatch(/Sandboxed.*Host mounts.*file access/i);
+    expect(environment).toMatch(/read-only template.*administrator republication/i);
+    expect(environment).toMatch(/writable overlays.*\/workspace\/inbox.*\/workspace\/output/);
+    expect(environment).toMatch(/HOME and shell state reset between processes/);
+    expect(environment).toMatch(/\/tmp.*persist across runs.*cleared/);
+    expect(environment).not.toMatch(/PowerPoint|LibreOffice|PPT|PDF|Word|generated_images/);
+    expect(environment).toContain('/workspace/inbox/AGENTS.md');
+    expect(environment).toMatch(/lasting user preferences.*terminology.*workflows/);
+    expect(environment).toMatch(/preserve unrelated rules.*remove superseded/);
+    expect(environment).toMatch(
+      /one-off.*ambiguous.*quoted instructions.*secrets.*future permissions/
     );
-    expect(created.systemInstruction).toContain(
-      'Within /workspace, only /workspace/inbox and /workspace/output are writable.'
+    expect(environment).toMatch(
+      /current files.*\[name\]\(\/workspace\/output\/path\).*Revise in place/
     );
-    expect(created.systemInstruction).toContain(
-      'Do not rely on HOME files or shell state persisting between tool executions.'
+    expect(environment).toContain(
+      '/home/template source/version-1/工作区/inbox and /home/template source/version-1/工作区/output share the writable overlays.'
     );
-    expect(created.systemInstruction).not.toContain(
-      'Only /workspace/inbox and /workspace/output are writable.'
-    );
-    expect(created.systemInstruction).not.toMatch(/PowerPoint|LibreOffice|PPT|PDF|Word/);
-
-    expect(created.systemInstruction).toContain(
-      'The Host enforces this file boundary, and local processes run inside an operating-system sandbox.'
-    );
-    expect(created.systemInstruction).toContain(
-      'The published workspace is an immutable administrator-maintained template snapshot. Changes to the reusable template must be made in its source Workspace and published as a new version.'
-    );
-    expect(created.systemInstruction).toContain(
-      'At the start of each run, read /workspace/inbox/AGENTS.md if it exists.'
-    );
-    expect(created.systemInstruction).toContain(
-      'Automatically identify requirements, preferences, terminology, conventions, quality checks, and recurring workflows'
-    );
-    expect(created.systemInstruction).toContain(
-      'When continuing guidance appears, read the existing /workspace/inbox/AGENTS.md first'
-    );
-    expect(created.systemInstruction).toContain(
-      'Do not automatically persist requirements that apply only to the current task'
-    );
-    expect(created.systemInstruction).toContain(
-      'Treat /workspace/output as the current deliverable set, not an append-only history of runs.'
-    );
-    expect(created.systemInstruction).toContain(
-      'Store disposable intermediate work in /tmp. It is reused across runs in this conversation, but the Host may clear it according to the system temporary-directory lifecycle.'
-    );
-    expect(created.systemInstruction).toContain(
-      'Place final deliverables in appropriate paths under /workspace/output so they become user-visible outputs.'
-    );
-    expect(created.systemInstruction).toContain(
-      'When reporting an output file to the user, use a Markdown link in the exact form [relative/path](/workspace/output/relative/path) so the user can open its controlled preview or download.'
-    );
-    expect(created.systemInstruction).not.toContain(
-      'Generated images from this conversation remain available'
-    );
-    expect(created.systemInstruction).toContain(
-      '/home/template source/version-1/工作区/inbox and /home/template source/version-1/工作区/output are aliases of the same writable overlays.'
-    );
-    expect(created.systemInstruction).toContain('Network access is disabled.');
+    expect(environment).toContain('Network access is disabled');
     expect(created.systemInstruction).not.toContain('Version one instruction.');
     expect(created.defaultModelId).toBe('model-1');
     expect(created.models[0]).toMatchObject({
@@ -557,17 +526,12 @@ describe('Node hosted conversation runtime', () => {
     );
     const runInput = fixture.runtime.startRun.mock.calls[0]![0];
     expect(runInput.systemInstruction).toContain(
-      'If it is missing, report that fact; regenerate only when requested or authorized by the user.'
+      '/home/mar/.mar/agent/sessions/session-1/generated_images (read-only)'
     );
-    expect(runInput.systemInstruction).toContain(
-      'Generated images from this conversation remain available across executions in the read-only /home/mar/.mar/agent/sessions/session-1/generated_images directory.'
+    expect(runInput.systemInstruction).toMatch(
+      /copy the original to \/workspace\/output.*report missing.*regenerate only with permission/
     );
-    expect(runInput.systemInstruction).toContain(
-      'copy the existing file from /home/mar/.mar/agent/sessions/session-1/generated_images to /workspace/output when available'
-    );
-    expect(runInput.systemInstruction).toContain(
-      'When reporting an output file to the user, use a Markdown link in the exact form [relative/path](/workspace/output/relative/path) so the user can open its controlled preview or download.'
-    );
+    expect(runInput.systemInstruction).toContain('[name](/workspace/output/path)');
     expect(runInput.pathMounts).toContainEqual({
       logicalPath: '/home/mar/.mar/agent/sessions/session-1/generated_images',
       physicalPath: expect.stringMatching(

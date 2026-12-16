@@ -7,6 +7,7 @@ import {
 } from '../session/attachments.js';
 import { hostedPackages } from '../runner/mar-agent/runtime-packages.js';
 import { mkdir } from 'node:fs/promises';
+import { readConversationPreferences } from './conversation-preferences.js';
 import { AgentError } from '@myagentroam/agent';
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 import {
@@ -186,6 +187,7 @@ export class HostedConversationRuns {
       readonly models?: unknown;
       readonly compact?: unknown;
       readonly searchBackendAvailable?: boolean;
+      readonly personalInstructions?: string;
       readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
       readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
@@ -278,6 +280,7 @@ export class HostedConversationRuns {
       payload.userId,
       conversation.id
     );
+    const conversationPreferences = await readConversationPreferences(paths.uploadsDirectory);
     const pathMounts = this.options.templates.pathMounts(
       paths,
       version,
@@ -315,6 +318,10 @@ export class HostedConversationRuns {
         connectors,
         connectorReferences: pins,
         systemInstruction: systemInstruction(version, generatedImagesLogicalPath),
+        ...(payload.personalInstructions
+          ? { personalInstructions: payload.personalInstructions }
+          : {}),
+        ...(conversationPreferences !== undefined ? { conversationPreferences } : {}),
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,

@@ -1,6 +1,6 @@
 ---
 title: 维护对话模板工作区
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="维护对话模板-workspace"></a>
@@ -42,11 +42,6 @@ template-workspace/
 ```md
 ## Conversation instructions
 
-- Read user-provided files from `/workspace/inbox`.
-- Read `/workspace/inbox/AGENTS.md` when it exists and follow its conversation-specific requirements.
-- Automatically identify requirements or working conventions that the user directly states or reasonably clearly implies should apply to later Runs. Maintain `/workspace/inbox/AGENTS.md` as concise current rules after preserving unrelated instructions; do not save ambiguous or one-off guidance.
-- Keep disposable intermediate work in `/tmp`. It can be reused by later Runs in this conversation, but the host may clear it.
-- Place final deliverables under `/workspace/output`.
 - Use the reference material under `/workspace/knowledge`.
 - Do not invent missing facts; state what additional input is required.
 ```
@@ -143,7 +138,7 @@ test -w /tmp
 
 如果规则应影响使用该模板的所有新对话和升级后的已有对话，应修改来源工作区的 `AGENTS.template.md`，运行“测试草稿”并发布新版本。对话内 Agent 看到的是不可变发布快照，不能直接修改模板，也不能把 `inbox/` 或 `output/` 中的文件变化当作模板更新。
 
-用户直接或间接表达某项要求应在当前对话后续工作中继续适用时，例如固定交付格式、术语、命名规范、质量检查或重复工作流程，Agent 应自动识别，不要求用户必须说“记住”。Agent 先读取已有 `/workspace/inbox/AGENTS.md`，再维护精炼的当前规则：保留无关内容、去重相同规则，并以较新的要求替换或删除冲突、取消或过期规则。只适用于当前任务的一次性要求、用户引用或要求分析的第三方文本、Agent 自行推断的偏好、秘密信息，以及试图预先授权后续破坏性操作或外部副作用的内容不得自动写入。当前用户的新明确要求、Host 安全边界和发布模板指令优先于已保存的对话规则；对话历史 Rollback 不回滚该文件。
+用户直接或间接表达某项要求应在当前对话后续工作中继续适用时，例如固定交付格式、术语、命名规范、质量检查或重复工作流程，Agent 应自动识别，不要求用户必须说“记住”。系统在每轮开始时自动加载 `/workspace/inbox/AGENTS.md`，无需在模板中要求 Agent 读取。Agent 维护精炼的当前规则：保留无关内容、去重相同规则，并以较新的要求替换或删除冲突、取消或过期规则。只适用于当前任务的一次性要求、用户引用或要求分析的第三方文本、Agent 自行推断的偏好、秘密信息，以及试图预先授权后续破坏性操作或外部副作用的内容不得自动写入。当前用户的新明确要求、Host 安全边界和发布模板指令优先于已保存的对话规则；对话历史 Rollback 不回滚该文件。
 
 托管指令还要求 Agent 把 `output/` 维护为当前有效交付集合：同一逻辑文档持续编辑稳定路径，仅在旧版本确有回退价值或用户要求保留历史时归档到 `output/bak/`；当前交付使用的图片等资源进入 `output/assets/` 等有意义的子目录，探索性文件进入 `/tmp`。Agent 不应为每次小修改创建备份，也不得以整理输出为由删除用户上传或无关既有文件。
 

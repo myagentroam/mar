@@ -916,6 +916,7 @@ export async function composeServerApplication(
     }
     {
       registerHostedConversationRoutes({
+        conversationInstructions: (userId) => personalInstructions.forConversation(userId),
         ...searchProjection,
         intelligentUiEnabled,
         app,

@@ -24,7 +24,7 @@ import { sendFileUploadBody } from '../../packages/web-core/src/service/workspac
 import {
   expect,
   request as playwrightRequest,
-  test,
+  test as base,
   type APIRequestContext,
   type APIResponse,
   type Browser,
@@ -83,9 +83,28 @@ interface WorkbenchWatchClient {
   readonly connectionId: string;
 }
 
+// A cold MySQL bootstrap can dominate the flow. Give the isolated fixture its own
+// lifetime so a test failure never skips server shutdown or database cleanup.
+const test = base.extend<{ server: EnterpriseTestServer }>({
+  server: [
+    // Playwright requires object destructuring even for a standalone fixture.
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const server = await createEnterpriseTestServer('hosted-conversation');
+      try {
+        await use(server);
+      } finally {
+        await server.close();
+      }
+    },
+    { timeout: 180_000 }
+  ]
+});
+
 test('Real Server and Node cover template publication, user isolation, Run-boundary upgrades, template switching, index rebuilding, and permanent deletion', async ({
   browser,
-  browserName
+  browserName,
+  server
 }, testInfo) => {
   test.skip(browserName !== 'chromium', 'Chromium-only API integration coverage');
   test.setTimeout(180_000);
@@ -100,7 +119,6 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
   const configPath = join(root, 'node.json');
   const nodeDatabasePath = join(nodeData, 'node-runtime.sqlite');
   const modelRequests: unknown[] = [];
-  let server: EnterpriseTestServer | undefined;
   let modelServer: Server | undefined;
   let node: NodeProcess | undefined;
   let database: MysqlServerDatabase | undefined;
@@ -110,7 +128,6 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
   let memberWatch: WorkbenchWatchClient | undefined;
 
   try {
-    server = await createEnterpriseTestServer('hosted-conversation');
     const webUrl = server.baseURL;
     await mkdir(knowledge, { recursive: true });
     await mkdir(join(workspace, '.venv', 'bin'), { recursive: true });
@@ -383,6 +400,19 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         writeFile(join(homeDirectory, 'sdk-home-marker.txt'), 'sdk home marker must stay private\n')
       )
     );
+    const prefsPath = join(adminDiskSession.homeDirectory, '..', 'data', 'inbox', 'AGENTS.md');
+    await writeFile(prefsPath, 'PRIVATE_INBOX_ONE');
+    for (const [scope, content] of [
+      ['COMMON', 'WORK_ONLY_HINT'],
+      ['MAR_AGENT', 'RUNNER_ONLY_HINT'],
+      ['CONVERSATION', 'PRIVATE_CHAT_HINT']
+    ]) {
+      const saved = await admin.context.put(`/api/personal-instructions/${scope}`, {
+        headers: { 'x-csrf-token': admin.csrfToken },
+        data: { content }
+      });
+      expect(saved.status()).toBe(200);
+    }
     adminWatch = await openWorkbenchWatch(browser, webUrl, admin.cookie);
     await startHostedWatch(
       admin,
@@ -451,6 +481,18 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         record(hostedWatchPayload(frame, adminConversation.id)?.run)?.status === 'SUCCEEDED'
     );
     expect(firstSnapshot.conversation.activeVersionId).toBe(versionOne);
+    const firstRequest = JSON.stringify(
+      modelRequests.find((request) => JSON.stringify(request).includes('Use template version one.'))
+    );
+    expect(firstRequest).toContain('PRIVATE_CHAT_HINT');
+    expect(firstRequest).toContain('PRIVATE_INBOX_ONE');
+    expect(firstRequest).not.toMatch(/WORK_ONLY_HINT|RUNNER_ONLY_HINT/);
+    expect(JSON.stringify(firstSnapshot.turns)).not.toMatch(/PRIVATE_INBOX_ONE|PRIVATE_CHAT_HINT/);
+    await writeFile(prefsPath, 'PRIVATE_INBOX_TWO');
+    const cleared = await admin.context.delete('/api/personal-instructions/CONVERSATION', {
+      headers: { 'x-csrf-token': admin.csrfToken }
+    });
+    expect(cleared.status()).toBe(200);
     expect(JSON.stringify(modelRequests)).toContain('cr-imagegen-imagegen');
     expect(JSON.stringify(modelRequests)).toContain('contact the Node administrator');
     expect(JSON.stringify(modelRequests)).not.toContain('Install dependencies only if');
@@ -590,6 +632,12 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       readFile(join(generatedImageSessionDirectory, 'private-session-marker.txt'), 'utf8')
     ).resolves.toBe('must stay hidden\n');
     const imageCopyRequests = modelRequests.slice(requestsBeforeImageCopy);
+    const afterEdit = JSON.stringify(
+      imageCopyRequests.find((request) => JSON.stringify(request).includes('PRIVATE_INBOX_TWO'))
+    );
+    expect(afterEdit).toContain('PRIVATE_INBOX_TWO');
+    expect(afterEdit).toMatch(/mar.node.conversation.account.{0,180}\(none\)/);
+    await rm(prefsPath);
     expect(
       imageCopyRequests.some((request) =>
         JSON.stringify(request).includes(generatedImagesLogicalPath)
@@ -666,6 +714,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(upgradedSnapshot.conversation.status).toBe('ACTIVE');
     const upgradedRequests = JSON.stringify(modelRequests.slice(requestsAfterImageCopy));
+    expect(upgradedRequests).toMatch(/mar.node.conversation.inbox.{0,180}\(none\)/);
     expect(upgradedRequests).toContain('cr-speech-tools-tts');
     expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
@@ -764,6 +813,15 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       error: { code: 'HOSTED_CONVERSATION_NOT_AUTHORIZED' }
     });
 
+    const memberPrefs = join(
+      diskSessions.get(memberConversation.id)!.homeDirectory,
+      '..',
+      'data',
+      'inbox',
+      'AGENTS.md'
+    );
+    const memberRules = 'Use concrete examples.\n'.repeat(1500) + 'MEMBER_FINAL_RULE';
+    await writeFile(memberPrefs, memberRules);
     const requestsBeforeMemberRun = modelRequests.length;
     await sendMessage(
       member,
@@ -782,6 +840,14 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         JSON.stringify(snapshot).includes('Recovered member reply')
     );
     expect(recoveredMember.conversation.status).toBe('ACTIVE');
+    expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).toContain(
+      'MEMBER_FINAL_RULE'
+    );
+    expect(await readFile(memberPrefs, 'utf8')).toBe(memberRules);
+    await rm(memberPrefs);
+    expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toMatch(
+      /PRIVATE_CHAT_HINT|PRIVATE_INBOX_/
+    );
     // Template membership does not grant either the shared script or the personal connector.
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
       'cr-speech-tools-tts'
@@ -1053,7 +1119,6 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     if (node !== undefined) await stopNodeConnector(node);
     await Promise.all([admin?.context.dispose(), member?.context.dispose()]);
     await database?.close();
-    await server?.close();
     if (modelServer !== undefined)
       await new Promise<void>((resolve, reject) =>
         modelServer!.close((error) => (error === undefined ? resolve() : reject(error)))

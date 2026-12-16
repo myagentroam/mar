@@ -97,6 +97,8 @@ export interface HostedConversationRuntimeRunInput extends HostedInputAttachment
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
+  readonly personalInstructions?: string;
+  readonly conversationPreferences?: string;
   readonly intelligentUi?: boolean;
   readonly homeDirectory: string;
   readonly workspaceDirectory: string;

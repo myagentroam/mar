@@ -897,7 +897,8 @@ test('Personalized prompts put the common option first and select it by default'
         codex: 'Codex 规则',
         claudeCode: 'Claude Code 规则',
         openCode: 'OpenCode 规则',
-        marAgent: 'MAR Agent 规则'
+        marAgent: 'MAR Agent 规则',
+        conversation: '对话规则'
       }
     });
   });
@@ -916,7 +917,14 @@ test('Personalized prompts put the common option first and select it by default'
   await expect(panel.locator(':scope > .mar-ui-loading')).toBeHidden();
 
   const scopes = page.locator('.instruction-scopes [role="tab"]');
-  await expect(scopes).toHaveText(['公共', 'MAR Agent', 'Codex', 'Claude Code', 'OpenCode']);
+  await expect(scopes).toHaveText([
+    '公共',
+    'MAR Agent',
+    'Codex',
+    'Claude Code',
+    'OpenCode',
+    '对话'
+  ]);
   await expect(scopes.first()).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('textbox', { name: '个性化提示词' })).toHaveValue('公共规则');
 });

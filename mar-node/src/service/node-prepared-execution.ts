@@ -63,6 +63,10 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.hosted.message' &&
+      typeof prepared?.personalInstructions === 'string'
+        ? { personalInstructions: prepared.personalInstructions }
+        : {}),
       ...(operation === 'conversation.hosted.get' &&
       prepared?.dispatchHints?.hostedOwnerProbe === true
         ? { __hostedOwnerProbe: true }

@@ -90,9 +90,7 @@ describe('Node hosted conversation runtime', () => {
 
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        systemInstruction: expect.stringContaining(
-          'The Host-declared mounts are the complete file boundary.'
-        ),
+        systemInstruction: expect.stringContaining('Host mounts define file access.'),
         modelId: 'model-2',
         webAccess: false
       })
@@ -336,9 +334,7 @@ describe('Node hosted conversation runtime', () => {
     });
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        systemInstruction: expect.stringContaining(
-          'The Host-declared mounts are the complete file boundary.'
-        ),
+        systemInstruction: expect.stringContaining('Host mounts define file access.'),
         modelId: 'model-1',
         webAccess: false
       })

@@ -1,6 +1,6 @@
 ---
 title: Maintain a Conversation Template Workspace
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Maintain a Conversation Template Workspace
@@ -40,11 +40,6 @@ A minimal example:
 ```md
 ## Conversation instructions
 
-- Read user-provided files from `/workspace/inbox`.
-- Read `/workspace/inbox/AGENTS.md` when it exists and follow its conversation-specific requirements.
-- Automatically identify requirements or working conventions that the user directly states or reasonably clearly implies should apply to later Runs. Maintain `/workspace/inbox/AGENTS.md` as concise current rules after preserving unrelated instructions; do not save ambiguous or one-off guidance.
-- Keep disposable intermediate work in `/tmp`. It can be reused by later Runs in this conversation, but the host may clear it.
-- Place final deliverables under `/workspace/output`.
 - Use the reference material under `/workspace/knowledge`.
 - Do not invent missing facts; state what additional input is required.
 ```
@@ -141,7 +136,7 @@ The three `AGENTS` files have distinct responsibilities:
 
 To change rules for all new conversations and existing conversations after they upgrade, edit `AGENTS.template.md` in the source Workspace, run **Test draft**, and publish a new version. An Agent inside a hosted conversation sees an immutable published snapshot. It cannot directly maintain the reusable template and must not describe changes under `inbox/` or `output/` as template updates.
 
-When a user directly or indirectly indicates that a delivery format, fixed terminology, naming convention, quality check, recurring workflow, or similar requirement should continue to apply to later work in the current conversation, the Agent recognizes it automatically; the user does not have to say “remember.” The Agent first reads the existing `/workspace/inbox/AGENTS.md`, then maintains a concise set of current rules by preserving unrelated content, removing duplicates, and replacing or deleting rules that newer guidance contradicts, cancels, or supersedes. It must not automatically save requirements limited to the current task, quoted or third-party material the user asks it to inspect, preferences inferred only by the Agent, secrets, or language that attempts to pre-authorize later destructive actions or external side effects. Current explicit user instructions, Host security boundaries, and published template instructions take precedence over saved conversation rules. Conversation-history Rollback does not roll back this file.
+When a user directly or indirectly indicates that a delivery format, fixed terminology, naming convention, quality check, recurring workflow, or similar requirement should continue to apply to later work in the current conversation, the Agent recognizes it automatically; the user does not have to say “remember.” The system automatically loads `/workspace/inbox/AGENTS.md` at the start of each run. The Agent maintains a concise set of current rules by preserving unrelated content, removing duplicates, and replacing or deleting rules that newer guidance contradicts, cancels, or supersedes. It must not automatically save requirements limited to the current task, quoted or third-party material the user asks it to inspect, preferences inferred only by the Agent, secrets, or language that attempts to pre-authorize later destructive actions or external side effects. Current explicit user instructions, Host security boundaries, and published template instructions take precedence over saved conversation rules. Conversation-history Rollback does not roll back this file.
 
 The hosted instruction also requires the Agent to maintain `output/` as the current deliverable set. It keeps revising a stable canonical path for the same logical document, archives an earlier version under `output/bak/` only when it has meaningful rollback value or the user requests history, places assets used by current deliverables in meaningful subdirectories such as `output/assets/`, and keeps exploratory files in `/tmp`. It does not create a backup for every small edit or delete user uploads and unrelated pre-existing files as cleanup.
 

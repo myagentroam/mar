@@ -46,10 +46,15 @@ describe('hosted execution search projection', () => {
       error: null,
       snapshotSequence: 0
     });
+    const conversationInstructions = vi
+      .fn()
+      .mockResolvedValueOnce('Discuss options')
+      .mockResolvedValueOnce('');
     const intelligentUiEnabled = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const assertCanUse = vi.fn(async () => snapshot.template);
     const deps: Parameters<typeof prepareHostedMessageContext>[0] = {
       intelligentUiEnabled,
+      conversationInstructions,
       searchBackendAvailable: () => false,
       templates: { assertCanUse, runtimeContext: vi.fn(), publishedConnectorIds: vi.fn() },
       models: { runtimeConfigurationsForUser: vi.fn(async () => []), runtimeForUser: vi.fn() },
@@ -58,6 +63,9 @@ describe('hosted execution search projection', () => {
     const actor = { userId: 7 } as CurrentUserSession;
     for (const enabled of [true, false]) {
       const context = await prepareHostedMessageContext(deps, actor, identifiers, undefined);
+      expect(context.preparedExecution.personalInstructions).toBe(
+        enabled ? 'Discuss options' : undefined
+      );
       expect(context.preparedExecution.dispatchHints).toEqual({
         searchBackendAvailable: false,
         intelligentUi: enabled
@@ -70,6 +78,7 @@ describe('hosted execution search projection', () => {
     await expect(prepareHostedMessageContext(deps, actor, identifiers, undefined)).rejects.toThrow(
       'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
     );
+    expect(conversationInstructions.mock.calls).toEqual([[7], [7]]);
     expect(intelligentUiEnabled.mock.calls).toEqual([[7], [7]]);
   });
 

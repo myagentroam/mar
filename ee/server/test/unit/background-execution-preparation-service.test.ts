@@ -46,7 +46,7 @@ function fixture(searchBackendAvailable?: () => boolean) {
     secrets: { resolve },
     credentials: undefined,
     serverUrl: undefined,
-    instructions: { get: getInstructions },
+    instructions: { forWorkspace: getInstructions },
     git: { getRuntime: async () => git },
     runtimeModels: { prepare: prepareModel },
     usageGrants: { issue }

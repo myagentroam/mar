@@ -430,7 +430,8 @@ export const personalSettingsEnUS = {
   personalInstructions: {
     title: 'Personal Instructions',
     scopeHelp:
-      'Configure additional guidance for later Agent runs by this account. Each run combines Common with the selected Agent guidance and does not modify AGENTS.md or CLAUDE.md on the workspace or Node.',
+      'Work combines Common with the selected Agent’s instructions. Chat uses only the instructions on the Chat tab. Changes apply to your next run.',
+    conversation: 'Chat',
     common: 'Common',
     codex: 'Codex',
     claudeCode: 'Claude Code',

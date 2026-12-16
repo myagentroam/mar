@@ -1351,6 +1351,7 @@ interface SnapshotContext {
 }
 
 interface HostedRequestPayload extends SnapshotContext {
+  readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
@@ -1379,6 +1380,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __marAgentConnectors,
     __searchBackendAvailable,
     __intelligentUi,
+    personalInstructions,
     __workspaceWatchSessionHash,
     __hostedOwnerProbe,
     __templateDeleted,
@@ -1412,6 +1414,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
   return {
     data,
     ...(__hostedOwnerProbe === true ? { ownerProbe: true } : {}),
+    ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__searchBackendAvailable === undefined
       ? {}

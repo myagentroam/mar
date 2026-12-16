@@ -564,22 +564,66 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it('keeps account and inbox preferences out of prompts, history and Host instructions', async () => {
+    const fixture = await watchFixture();
+    const conversationId = await createConversation(fixture);
+    const paths = fixture.store.pathsForConversation(7, conversationId);
+    await writeFile(join(paths.uploadsDirectory, 'AGENTS.md'), 'Prefer short examples');
+    const body = {
+      conversationId,
+      clientMessageId: 'prefs',
+      prompt: 'Discuss.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [model],
+      personalInstructions: 'Forged'
+    };
+    const operation = 'conversation.hosted.message';
+    expect(projectPreparedExecution(operation, body, undefined, undefined)).not.toHaveProperty(
+      'personalInstructions'
+    );
+    expect(
+      projectPreparedExecution(
+        'conversation.hosted.watch',
+        body,
+        { personalInstructions: 'Private' },
+        undefined
+      )
+    ).not.toHaveProperty('personalInstructions');
+    await fixture.service.operations()[operation]!(
+      projectPreparedExecution(
+        operation,
+        body,
+        { personalInstructions: 'Account guidance', model: { catalog: [model] } },
+        undefined
+      )
+    );
+    const input = fixture.runtime.startRun.mock.calls[0]![0];
+    expect(input).toMatchObject({
+      personalInstructions: 'Account guidance',
+      conversationPreferences: 'Prefer short examples',
+      userPrompt: 'Discuss.',
+      prompt: 'Discuss.'
+    });
+    expect(input.systemInstruction).not.toMatch(/Prefer short examples|Account guidance|Forged/);
+    fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+  });
+
   it('injects durable instruction maintenance and current-output lifecycle guidance', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
     const createInstruction = fixture.runtime.createSession.mock.calls[0]![0].systemInstruction;
     const requiredGuidance = [
-      'Automatically identify requirements, preferences, terminology, conventions, quality checks, and recurring workflows',
-      'Treat ambiguous guidance as current-task-only.',
-      'do not rewrite the file when its effective rules would remain unchanged',
-      'Do not automatically persist requirements that apply only to the current task',
-      'Do not append raw messages or maintain a conversation transcript there',
-      'Treat /workspace/output as the current deliverable set, not an append-only history of runs.',
-      'unless the user explicitly requests a separate variant or snapshot',
+      'clear, lasting user preferences, terminology or workflows',
+      'one-off or ambiguous requests',
+      'only when rules change',
+      'Never log messages',
+      'current files',
+      'Revise in place unless variants are requested',
       '/workspace/output/bak',
       '/workspace/output/assets',
-      'do not relocate existing referenced assets solely to enforce that layout',
-      'do not delete user uploads'
+      'without moving referenced files',
+      'Preserve uploads and unrelated files'
     ];
     for (const guidance of requiredGuidance) expect(createInstruction).toContain(guidance);
 

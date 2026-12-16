@@ -402,6 +402,8 @@ export class HostedConversationUploads {
         .filter((file) => file.category === 'UPLOAD')
         .map((file) => canonicalUploadName(file.relativePath))
     );
+    // An attachment is never an instruction source, even when no preferences exist yet.
+    existingNames.add(canonicalUploadName('AGENTS.md'));
     const parts = uploadNameParts(requestedName);
     let index = parts.index;
     for (;;) {

@@ -644,7 +644,8 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         extensions: marAgentRuntimeExtensionSource(
           compactState,
           (sessionId) =>
-            'sessionId' in input && sessionId === input.sessionId && input.intelligentUi === true
+            'sessionId' in input && sessionId === input.sessionId && input.intelligentUi === true,
+          'sessionId' in input ? input : undefined
         ),
         defaultModelId: 'defaultModelId' in input ? input.defaultModelId : input.modelId,
         workspaceMapping: {

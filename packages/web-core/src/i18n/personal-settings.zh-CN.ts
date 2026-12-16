@@ -418,7 +418,8 @@ export const personalSettingsZhCN = {
   personalInstructions: {
     title: '个性化提示词',
     scopeHelp:
-      '为当前账号配置后续 Agent 执行时的额外指引。执行时会自动合并公共提示词和当前 Agent 专属提示词，不会修改工作区或节点上的 AGENTS.md、CLAUDE.md。',
+      '工作模式合并「公共」与当前 Agent 的提示词。对话模式只使用「对话」栏，不继承工作模式的提示词。保存后从下一轮生效。',
+    conversation: '对话',
     common: '公共',
     codex: 'Codex',
     claudeCode: 'Claude Code',
