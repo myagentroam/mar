@@ -252,6 +252,7 @@ test.describe('Conversation project directory', () => {
     });
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const history = page.getByRole('region', { name: '对话历史列表' });
+    await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
     await expect(history.getByRole('button', { name: '新建对话', exact: true })).toBeVisible();
     const createProjectButton = page.getByRole('button', { name: '新建项目', exact: true });
     await expect(createProjectButton).toBeVisible();
@@ -280,14 +281,40 @@ test.describe('Conversation project directory', () => {
     await history
       .getByRole('button', { name: `“${ungrouped.title}”的更多操作`, exact: true })
       .click();
-    const conversationMenu = page.getByRole('menu').last();
-    const moveGroup = conversationMenu.getByRole('group', { name: '移动到项目' });
-    await expect(
-      moveGroup.getByRole('menuitem', { name: project.name, exact: true })
-    ).toBeVisible();
+    const move = page.getByRole('menuitem', { name: '移动到项目', exact: true });
+    const moveGroup = page.getByRole('menu', { name: '移动到项目', exact: true });
+    const destination = moveGroup.getByRole('menuitem', { name: project.name, exact: true });
+    await expect(move).toHaveAttribute('aria-haspopup', 'menu');
+    await expect(moveGroup).toBeHidden();
+    await expect(page.getByRole('menuitem', { name: project.name, exact: true })).toHaveCount(0);
+    await move.press('ArrowRight');
+    await expect(destination).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(moveGroup).toBeHidden();
+    await expect(move).toBeFocused();
+    await move.click();
+    await expect(destination).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(moveGroup).toBeHidden();
+    await expect(move).toBeFocused();
+    await page.mouse.move(700, 20);
+    await move.hover();
+    await expect(destination).toBeVisible();
     await expect(moveGroup.getByRole('menuitem', { name: '新建项目', exact: true })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath('conversation-move-menu.png') });
-    await moveGroup.getByRole('menuitem', { name: project.name, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(moveGroup).toBeHidden();
+    await expect(move).toBeFocused();
+    await move.press('Enter');
+    await expect(destination).toBeFocused();
+    await destination.hover();
+    await page.screenshot({
+      path: testInfo.outputPath('conversation-move-menu.png'),
+      animations: 'disabled',
+      clip: { x: 0, y: 0, width: 670, height: 640 }
+    });
+    await destination.click();
+    await expect(move).toBeHidden();
+    await expect(moveGroup).toBeHidden();
     await expect(conversationMoves).toEqual([{ projectId: project.id }]);
     await expect.poll(() => ungroupedPageIds.at(-1)?.length).toBe(0);
     await expect.poll(() => projectPageIds.at(-1)?.includes(ungrouped.id)).toBe(true);
@@ -295,13 +322,43 @@ test.describe('Conversation project directory', () => {
       1
     );
 
-    await projectRow.hover();
-    await history
-      .getByRole('button', { name: `在“${project.name}”中新建对话`, exact: true })
-      .click();
+    const startProjectChat = history.getByRole('button', {
+      name: `在“${project.name}”中新建对话`,
+      exact: true
+    });
+    for (const [toggle, action] of [
+      [history.getByRole('button', { name: '项目', exact: true }), createProjectButton],
+      [
+        history.getByRole('button', { name: '对话', exact: true }),
+        history.getByRole('button', { name: '新建对话', exact: true })
+      ],
+      [projectRow, startProjectChat]
+    ] as const) {
+      const heading = toggle.locator('..');
+      await toggle.hover();
+      const fill = await heading.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+      await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await action.hover();
+      await expect(heading).toHaveCSS('background-color', fill);
+      await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+    await startProjectChat.click();
     const composer = page.getByRole('textbox', { name: '输入消息', exact: true });
     await expect(composer).toBeVisible();
-    await expect(composer).toHaveAttribute('placeholder', `在“${project.name}”中新建聊天`);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(composer).toHaveAttribute('placeholder', `在“${project.name}”中新建对话`);
+      const draft = page.locator('.conversation-draft');
+      await expect(draft.getByRole('button', { name: '选择项目' })).toHaveCount(0);
+      await expect(draft.getByText(`项目：${project.name}`, { exact: true })).toHaveCount(0);
+      await expect(draft.locator('> .conversation-entry-page:first-child')).toBeVisible();
+    }
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const expandSidebar = page.getByRole('button', { name: '展开侧栏', exact: true });
+    await expect(expandSidebar).toBeVisible();
+    await expandSidebar.click();
+    await expect(history).toBeVisible();
     expect(conversationCreates).toHaveLength(0);
     await composer.fill('Deploy the release');
     await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -636,7 +693,14 @@ test.describe('Conversation project directory', () => {
       exact: true
     });
     await expect(conversationRow).toBeVisible();
-    await expect(page.getByRole('alert')).toContainText('对话加载失败：承载 Node 当前离线。');
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('对话加载失败：承载 Node 当前离线。');
+    const insets = await alert.evaluate((element) => {
+      const pane = element.closest('main')!.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return [box.left - pane.left, pane.right - box.right];
+    });
+    expect(insets).toEqual([14, 14]);
     const retryButton = page.getByRole('button', { name: '加载失败，点击重试', exact: true });
     await expect(retryButton).toBeVisible();
     await expect(conversationRow).toBeVisible();

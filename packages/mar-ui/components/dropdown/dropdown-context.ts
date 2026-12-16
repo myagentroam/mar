@@ -13,6 +13,7 @@ export interface MarDropdownInstance {
 
 export const dropdownContext: InjectionKey<{
   menuId: string;
+  open: Readonly<Ref<boolean>>;
   triggerId: Readonly<Ref<string | undefined>>;
   surface: ShallowRef<HTMLElement | null>;
   popupClass: Readonly<Ref<string | undefined>>;

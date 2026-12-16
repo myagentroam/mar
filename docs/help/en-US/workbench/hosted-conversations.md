@@ -85,7 +85,7 @@ Projects come first. Collapse the section to reach conversations outside project
 
 **Delete project** removes the group only. Its conversations return to the list below the projects and keep their pins.
 
-If the project is deleted during the first send, look under **Chats** for the conversation. If prompted to choose another project, keep your draft and select a different project or remove it from the project before sending again.
+If the project was deleted, look under **Chats** for the conversation. If it hasn’t been created yet, your draft is still available. In chat history, select **New chat** next to another project or **Chats** to continue editing. If the creation result is still unconfirmed, retry the original request first.
 
 ## Titles, pinning, and deletion
 

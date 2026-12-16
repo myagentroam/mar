@@ -299,6 +299,7 @@ const conversationLoadError = computed(() => {
   return code === undefined ? undefined : conversationErrorMessage(new Error(code));
 });
 const mutatingConversationKey = ref<string>();
+let deletingConversationKey: string | undefined;
 const actionConversationKey = ref<string>();
 const actionMenuVisible = ref(false);
 const hoveredConversationKey = ref<string>();
@@ -433,7 +434,6 @@ const draftProject = computed(() => {
   const projectId = entry.projectId.value;
   return projectId === null ? undefined : props.workspace.findProject(projectId);
 });
-const draftProjectName = computed(() => draftProject.value?.name ?? entry.projectId.value ?? '');
 const draftProjectUnavailable = computed(() => {
   const projectId = entry.projectId.value;
   return (
@@ -711,19 +711,6 @@ function firstMessageStarted(): void {
   scheduleVisibleDirectoryRefresh();
 }
 
-async function setDraftProjectTarget(projectId: string | null): Promise<void> {
-  try {
-    entry.setProjectTarget(projectId);
-  } catch (error) {
-    showMessage(conversationErrorMessage(error), 'error', error);
-    return;
-  }
-  if (projectId !== null) {
-    projectDirectoryExpanded.value = true;
-    setProjectExpanded(projectId, true);
-  }
-}
-
 async function promptProjectName(
   prompt: string,
   title: string,
@@ -752,30 +739,21 @@ async function promptProjectName(
   }
 }
 
-async function createProjectFromHistory(
-  conversation?: Conversation
-): Promise<ConversationProject | undefined> {
-  if (mutatingConversationKey.value !== undefined) return undefined;
+async function createProjectFromHistory(conversation?: Conversation): Promise<void> {
+  if (mutatingConversationKey.value !== undefined) return;
   const name = await promptProjectName(
     translate('conversations.projectNamePrompt'),
     translate('conversations.newProject')
   );
-  if (name === undefined) return undefined;
+  if (name === undefined) return;
   try {
     const project = await props.workspace.createProject(name);
     projectDirectoryExpanded.value = true;
     if (conversation !== undefined) await moveConversationToProject(conversation, project.id);
     scheduleVisibleDirectoryRefresh();
-    return project;
   } catch (error) {
     showMessage(conversationErrorMessage(error), 'error', error);
-    return undefined;
   }
-}
-
-async function createProjectForDraft(): Promise<void> {
-  const project = await createProjectFromHistory();
-  if (project !== undefined) await setDraftProjectTarget(project.id);
 }
 
 async function moveConversationToProject(
@@ -923,6 +901,7 @@ async function deleteConversation(conversation: Conversation): Promise<void> {
   }
   const key = conversationKey(conversation);
   mutatingConversationKey.value = key;
+  deletingConversationKey = key;
   try {
     await props.workspace.deleteConversation(conversation.nodeId, conversation.id);
     scheduleVisibleDirectoryRefresh();
@@ -930,6 +909,7 @@ async function deleteConversation(conversation: Conversation): Promise<void> {
   } catch (error) {
     showMessage(conversationErrorMessage(error), 'error', error);
   } finally {
+    deletingConversationKey = undefined;
     if (mutatingConversationKey.value === key) mutatingConversationKey.value = undefined;
   }
 }
@@ -1276,17 +1256,22 @@ watch(
   }
 );
 watch(
-  () => props.workspace.selectedConversationId.value,
-  (id, previous) => {
+  [props.workspace.selectedNodeId, props.workspace.selectedConversationId],
+  ([, id], [nodeId, previous]) => {
     if (
       id !== undefined ||
       previous === undefined ||
+      nodeId === undefined ||
       props.restoringRoute ||
       draftingNewConversation.value
     )
       return;
     props.clearConversation();
-    void selectLatestIfNeeded();
+    // A directory push may confirm our deletion before the HTTP response.
+    if (deletingConversationKey === conversationKey({ nodeId, id: previous })) {
+      entry.resume();
+      draftingNewConversation.value = true;
+    } else void selectLatestIfNeeded();
   }
 );
 watch(selectedConversationKey, closePreview);
@@ -1432,7 +1417,7 @@ onBeforeUnmount(() => {
             <h3 v-else>{{ translate('conversations.projectsTitle') }}</h3>
             <button
               type="button"
-              class="mar-icon-action conversation-section-add"
+              class="mar-icon-action mar-icon-action--inline conversation-section-add"
               v-tooltip="translate('conversations.newProject')"
               :aria-label="translate('conversations.newProject')"
               @click="createProjectFromHistory()"
@@ -1522,7 +1507,7 @@ onBeforeUnmount(() => {
                 <h3 v-else>{{ section.project?.name ?? section.scope.projectId }}</h3>
                 <button
                   v-if="section.project"
-                  class="conversation-project-start mar-icon-action"
+                  class="conversation-project-start mar-icon-action mar-icon-action--inline"
                   type="button"
                   v-tooltip="translate('conversations.create')"
                   :aria-label="
@@ -1594,7 +1579,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="section.scope.kind === 'ungrouped'"
                 type="button"
-                class="mar-icon-action conversation-section-add"
+                class="mar-icon-action mar-icon-action--inline conversation-section-add"
                 v-tooltip="translate('conversations.create')"
                 :aria-label="translate('conversations.create')"
                 @click="beginNewConversation(null)"
@@ -1739,24 +1724,30 @@ onBeforeUnmount(() => {
                       >
                         <MarIcon name="folder" />{{ translate('conversations.moveToUngrouped') }}
                       </MarDropdownItem>
-                      <div role="group" :aria-label="translate('conversations.moveToProject')">
-                        <div class="conversation-move-heading" aria-hidden="true">
-                          {{ translate('conversations.moveToProject') }}
-                        </div>
-                        <MarDropdownItem
-                          v-for="project in workspace.projects.value.filter(
-                            (candidate) => candidate.id !== conversation.projectId
-                          )"
-                          :key="project.id"
-                          @click="moveConversationToProject(conversation, project.id)"
-                          ><span class="conversation-move-target">{{
-                            project.name
-                          }}</span></MarDropdownItem
-                        >
-                        <MarDropdownItem @click="createProjectFromHistory(conversation)">
-                          <MarIcon name="project-add" />{{ translate('conversations.newProject') }}
-                        </MarDropdownItem>
-                      </div>
+                      <MarDropdown submenu :persistent="false">
+                        <MarDropdownItem icon="folder">{{
+                          translate('conversations.moveToProject')
+                        }}</MarDropdownItem>
+                        <template #dropdown>
+                          <MarDropdownMenu>
+                            <MarDropdownItem
+                              v-for="project in workspace.projects.value.filter(
+                                (candidate) => candidate.id !== conversation.projectId
+                              )"
+                              :key="project.id"
+                              @click="moveConversationToProject(conversation, project.id)"
+                              ><MarIcon name="folder" /><span class="conversation-move-target">{{
+                                project.name
+                              }}</span></MarDropdownItem
+                            >
+                            <MarDropdownItem @click="createProjectFromHistory(conversation)">
+                              <MarIcon name="project-add" />{{
+                                translate('conversations.newProject')
+                              }}
+                            </MarDropdownItem>
+                          </MarDropdownMenu>
+                        </template>
+                      </MarDropdown>
                       <MarDropdownItem divided @click="deleteConversation(conversation)"
                         ><MarIcon name="delete" />{{
                           translate('conversations.delete')
@@ -1902,76 +1893,28 @@ onBeforeUnmount(() => {
         ><template #icon><MarIcon name="warning" /></template
       ></MarAlert>
       <section v-if="draftingNewConversation" class="conversation-draft">
-        <div v-if="!entry.target.value" class="conversation-draft-project-controls">
-          <p class="conversation-draft-project-label">
-            <MarIcon name="folder-open" aria-hidden="true" />
-            {{
-              entry.projectId.value === null
-                ? translate('conversations.draftProjectUngrouped')
-                : translate('conversations.draftProjectInProject', { name: draftProjectName })
-            }}
-          </p>
-          <MarAlert
-            v-if="draftProjectUnavailable"
-            class="conversation-draft-project-alert"
-            :closable="false"
-            show-icon
-            type="warning"
-            :title="translate('conversations.projectTargetUnavailable')"
-          >
-            <p>
-              {{
-                entry.projectTargetLocked.value
-                  ? translate('conversations.projectTargetPending')
-                  : translate('conversations.projectTargetChooseAgain')
-              }}
-            </p>
-            <MarButton
-              :disabled="entry.projectTargetLocked.value"
-              @click="setDraftProjectTarget(null)"
-              >{{ translate('conversations.moveToUngrouped') }}</MarButton
-            >
-          </MarAlert>
-          <MarAlert
-            v-else-if="entry.projectTargetLocked.value"
-            class="conversation-draft-project-alert"
-            :closable="false"
-            type="info"
-            :title="translate('conversations.projectTargetPending')"
-          />
-          <MarDropdown
-            class="conversation-draft-project-picker"
-            placement="bottom-start"
-            popper-class="conversation-project-action-menu"
-            trigger="click"
-            :disabled="entry.projectTargetLocked.value"
-          >
-            <button
-              class="conversation-draft-project-picker-button"
-              type="button"
-              :disabled="entry.projectTargetLocked.value"
-              :aria-label="translate('conversations.chooseProject')"
-            >
-              {{ translate('conversations.chooseProject') }}
-            </button>
-            <template #dropdown>
-              <MarDropdownMenu>
-                <MarDropdownItem @click="setDraftProjectTarget(null)">
-                  {{ translate('conversations.ungroupedTitle') }}
-                </MarDropdownItem>
-                <MarDropdownItem
-                  v-for="project in workspace.projects.value"
-                  :key="project.id"
-                  @click="setDraftProjectTarget(project.id)"
-                  ><span class="conversation-move-target">{{ project.name }}</span></MarDropdownItem
-                >
-                <MarDropdownItem divided @click="createProjectForDraft">
-                  <MarIcon name="project-add" />{{ translate('conversations.newProject') }}
-                </MarDropdownItem>
-              </MarDropdownMenu>
-            </template>
-          </MarDropdown>
-        </div>
+        <MarAlert
+          v-if="!entry.target.value && draftProjectUnavailable"
+          class="conversation-draft-project-alert"
+          :closable="false"
+          show-icon
+          type="warning"
+          :title="translate('conversations.projectTargetUnavailable')"
+          :description="
+            translate(
+              entry.projectTargetLocked.value
+                ? 'conversations.projectTargetPending'
+                : 'conversations.projectTargetChooseAgain'
+            )
+          "
+        />
+        <MarAlert
+          v-else-if="entry.projectTargetLocked.value"
+          class="conversation-draft-project-alert"
+          :closable="false"
+          type="info"
+          :title="translate('conversations.projectTargetPending')"
+        />
         <ConversationEntryPage
           :request="request"
           :workspace="workspace"
@@ -2416,71 +2359,10 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-.conversation-draft-project-controls {
-  box-sizing: border-box;
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  background: var(--mar-surface-raised);
-}
-
-.conversation-draft-project-label {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  border: 1px solid var(--mar-border-subtle);
-  border-radius: 999px;
-  background: var(--mar-fill-soft);
-  padding: 6px 11px;
-  color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-meta);
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.conversation-draft-project-label :deep(.mar-icon) {
-  flex: 0 0 auto;
-  color: var(--mar-text-secondary);
-}
-
-.conversation-draft-project-picker {
-  flex: 0 0 auto;
-}
-
-.conversation-draft-project-picker-button {
-  min-height: 32px;
-  border: 1px solid var(--mar-border-medium);
-  border-radius: 6px;
-  background: transparent;
-  padding: 0 10px;
-  color: var(--mar-text-primary);
-  font: inherit;
-  cursor: pointer;
-}
-
-.conversation-draft-project-picker-button:hover:not(:disabled) {
-  border-color: var(--mar-border-strong);
-  background: var(--mar-action-hover-overlay);
-}
-
-.conversation-draft-project-picker-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.conversation-draft-project-alert {
-  flex: 1 0 100%;
-  margin: 0;
-}
-
+.conversation-draft-project-alert,
 .readonly-alert,
 .snapshot-error-alert {
+  inline-size: auto;
   margin: 10px 14px 0;
 }
 

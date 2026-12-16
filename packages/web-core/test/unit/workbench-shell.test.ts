@@ -131,7 +131,7 @@ describe('Shared workbench shell', () => {
       locale === 'en-US' ? 'Chat Templates' : '对话模板'
     );
     expect(commonMessages[locale].conversations.historyTitle).toBe(
-      locale === 'en-US' ? 'Chat history' : '对话历史'
+      locale === 'en-US' ? 'Chats' : '对话'
     );
     expect(commonMessages[locale].conversations.create).toBe(
       locale === 'en-US' ? 'New chat' : '新建对话'

@@ -6,6 +6,7 @@ import ConversationWorkspace from '../../src/view/conversation/ConversationWorks
 import { createConversationWorkspaceService } from '../../src/service/conversation-workspace-service.js';
 import { createConversationSelectionService } from '../../src/service/conversation-selection-service.js';
 import { createConversationWatchCoordinator } from '../../src/service/conversation-watch-coordinator.js';
+import { MarMessageBox } from '../../src/service/message-box-service.js';
 import { showMessage } from '../../src/service/message-feedback-service.js';
 import { localePreferenceService, translate } from '../../src/service/locale-preference-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -104,6 +105,8 @@ afterEach(() => {
 
 async function fixture(hasUnread = false, failedRead?: 'projects' | 'ungrouped') {
   const request = vi.fn(async (path: string) => {
+    if (path === `/api/nodes/${first.nodeId}/conversations/${first.id}`)
+      return { deletedConversationId: first.id };
     if (path.startsWith('/api/conversation-projects')) return { items: [], nextCursor: null };
     if (path.startsWith('/api/conversations?scope=latest&limit=1'))
       return { items: [directoryItem(second)], nextCursor: null };
@@ -276,6 +279,59 @@ describe('Hosted history selection during initial opening', () => {
         expect(f.workspace.selectedConversationId.value).toBe(second.id);
         expect(f.select).toHaveBeenCalledOnce();
       } finally {
+        f.openings[0]?.resolve();
+        f.view.unmount();
+      }
+    }
+  );
+  it.each(['response', 'push first', 'switched node'] as const)(
+    'does not auto-open another chat on local deletion (%s)',
+    async (order) => {
+      const f = await fixture();
+      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+      const latest = vi.spyOn(f.workspace, 'loadLatestConversation');
+      const gate = deferred();
+      const remove = f.workspace.deleteConversation;
+      const deleting = vi
+        .spyOn(f.workspace, 'deleteConversation')
+        .mockImplementation(async (nodeId, id) => {
+          await gate.promise;
+          return remove(nodeId, id);
+        });
+      try {
+        await trigger(f.view.findAll('article')[0]!, 'onMouseenter');
+        const item = f.view
+          .findAll('button')
+          .find(
+            (node) => node.props.role === 'menuitem' && /delete|删除/iu.test(textContent(node))
+          )!;
+        await trigger(item, 'onClick', new Event('click'));
+        await flushComponent();
+        expect(deleting).toHaveBeenCalledWith(first.nodeId, first.id);
+        if (order === 'switched node') f.workspace.selectConversation(second.nodeId, second.id);
+        if (order === 'push first') {
+          f.workspace.applyDirectoryMessage({
+            type: 'conversation.directory',
+            nodeId: first.nodeId,
+            conversationId: first.id,
+            directoryVersion: 2,
+            item: null
+          });
+          await flushComponent();
+        }
+        gate.resolve();
+        await deleting.mock.results[0]!.value;
+        await flushComponent();
+        expect(latest).not.toHaveBeenCalled();
+        expect(f.workspace.selectedNodeId.value).toBe(
+          order === 'switched node' ? second.nodeId : undefined
+        );
+        expect(
+          f.view.findAll('section').some((node) => node.props.class === 'conversation-draft')
+        ).toBe(order !== 'switched node');
+      } finally {
+        gate.resolve();
+        confirm.mockRestore();
         f.openings[0]?.resolve();
         f.view.unmount();
       }
