@@ -50,8 +50,7 @@
 }
 .conversation-project-group .conversation-directory-items {
   margin-inline-start: 9px;
-  border-inline-start: 1px solid var(--mar-border-subtle);
-  padding-inline-start: 5px;
+  padding-inline-start: 6px;
 }
 .conversation-ungrouped-group {
   margin-block-start: 12px;
