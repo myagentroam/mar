@@ -3,6 +3,26 @@ import { prepareSessionExecutionContext } from '../../src/session-execution-cont
 import { GitExecutionForwarding } from '../../src/git-execution-forwarding.js';
 
 describe('shared execution preparation', () => {
+  it('projects only workspace instructions even when the complete settings service is supplied', async () => {
+    const work = { common: 'Work rule', marAgent: 'Agent rule' };
+    const instructions = {
+      get: vi.fn(async () => ({ ...work, conversation: 'Private chat rule' })),
+      forWorkspace: vi.fn(async () => work)
+    };
+    const context = await prepareSessionExecutionContext({
+      user: { userId: 7 },
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      serverUrl: undefined,
+      credentials: undefined,
+      secrets: { resolve: () => ({}) },
+      instructions
+    });
+    expect(context.personalInstructions).toEqual(work);
+    expect(instructions.get).not.toHaveBeenCalled();
+    expect(instructions.forWorkspace).toHaveBeenCalledWith(7);
+  });
+
   it('loads current user resources and the same Git configuration as manual forwarding', async () => {
     let revision = 1;
     const getRuntime = vi.fn(async (userId: number) => ({
@@ -23,7 +43,7 @@ describe('shared execution preparation', () => {
     }));
     const resolve = vi.fn(async () => ({ RESOURCE_SECRET: `resource-${revision}` }));
     const environment = vi.fn(async () => ({ MAR_CTL_USER_TOKEN: `delegation-${revision}` }));
-    const get = vi.fn(async () => `instructions-${revision}`);
+    const forWorkspace = vi.fn(async () => `instructions-${revision}`);
     const runtimeForUser = vi.fn(async (_userId: number, modelId: string) => ({
       id: modelId,
       credential: `model-${revision}`,
@@ -36,7 +56,7 @@ describe('shared execution preparation', () => {
       serverUrl: 'https://server.example.test',
       secrets: { resolve },
       credentials: { environment } as never,
-      instructions: { get },
+      instructions: { forWorkspace },
       git: { getRuntime },
       model: {
         sessionId: 'session',
@@ -63,7 +83,7 @@ describe('shared execution preparation', () => {
       gitConfiguration: { credentials: [{ id: 'git-2', secret: 'secret-2' }] }
     });
     expect(resolve).toHaveBeenLastCalledWith(7, 'node', 'workspace');
-    expect(get).toHaveBeenLastCalledWith(7);
+    expect(forWorkspace).toHaveBeenLastCalledWith(7);
     expect(runtimeForUser).toHaveBeenLastCalledWith(7, 'selected');
     expect(environment).toHaveBeenLastCalledWith(
       { userId: 7 },
@@ -103,7 +123,7 @@ describe('shared execution preparation', () => {
     const secrets = Promise.withResolvers<Record<string, string>>();
     const instructions = Promise.withResolvers<string>();
     const credentials = Promise.withResolvers<Record<string, string>>();
-    const get = vi.fn(() => instructions.promise);
+    const forWorkspace = vi.fn(() => instructions.promise);
     const environment = vi.fn(() => credentials.promise);
     const getRuntime = vi.fn(async () => ({ credentials: [] }));
     const runtimeForUser = vi.fn(async () => ({ id: 'selected', contextGcMode: 'auto' }));
@@ -114,7 +134,7 @@ describe('shared execution preparation', () => {
       serverUrl: 'https://server.example.test',
       secrets: { resolve: () => secrets.promise },
       credentials: { environment } as never,
-      instructions: { get },
+      instructions: { forWorkspace },
       git: { getRuntime },
       model: {
         selectedModelId: 'selected',
@@ -123,13 +143,13 @@ describe('shared execution preparation', () => {
     });
     try {
       expect(environment).not.toHaveBeenCalled();
-      expect(get).not.toHaveBeenCalled();
+      expect(forWorkspace).not.toHaveBeenCalled();
       expect(getRuntime).not.toHaveBeenCalled();
       expect(runtimeForUser).not.toHaveBeenCalled();
       secrets.resolve({});
       await Promise.resolve();
       expect(environment).toHaveBeenCalledOnce();
-      expect(get).toHaveBeenCalledOnce();
+      expect(forWorkspace).toHaveBeenCalledOnce();
       expect(getRuntime).toHaveBeenCalledOnce();
       expect(runtimeForUser).toHaveBeenCalledOnce();
     } finally {

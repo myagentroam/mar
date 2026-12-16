@@ -257,9 +257,8 @@ describe('AgentMarkdown workspace images', () => {
 
   it('keeps review file line ranges in controlled previews instead of opening website routes', async () => {
     vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
-    const path =
-      'my-agent-roam/packages/web-core/src/view/conversation/HostedConversationEntryPage.vue';
-    const html = await render(`[HostedConversationEntryPage.vue](${path}#L47-L59)`);
+    const path = 'my-agent-roam/packages/web-core/src/view/conversation/ConversationEntryPage.vue';
+    const html = await render(`[ConversationEntryPage.vue](${path}#L47-L59)`);
     expect(html).toContain('href="#"');
     expect(html).toContain(`data-workspace-file="${path}"`);
     expect(html).toContain('data-workspace-line="47"');

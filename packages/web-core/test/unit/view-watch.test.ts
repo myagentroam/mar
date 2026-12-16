@@ -7,8 +7,8 @@ describe('Web Workbench Navigation Watch Convergence', () => {
     const coordinator = {
       stopWorkspace: vi.fn(),
       stopSession: vi.fn(),
-      beginHostedConversation: vi.fn().mockResolvedValue(undefined),
-      stopHostedConversation: vi.fn(),
+      beginConversation: vi.fn().mockResolvedValue(undefined),
+      stopConversation: vi.fn(),
       startWorkspace: vi.fn().mockResolvedValue(undefined),
       beginSession: vi.fn()
     };
@@ -17,18 +17,18 @@ describe('Web Workbench Navigation Watch Convergence', () => {
       currentView: () => currentView,
       workspaceTarget: () => ({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
       selectedSessionId: () => 'session-1',
-      selectedHostedConversationId: () => 'conversation-1'
+      selectedConversationId: () => 'conversation-1'
     });
 
     currentView = 'conversations';
     service.transition('nodes', currentView);
     expect(coordinator.stopWorkspace).toHaveBeenCalledOnce();
     expect(coordinator.stopSession).toHaveBeenCalledOnce();
-    expect(coordinator.beginHostedConversation).toHaveBeenCalledOnce();
+    expect(coordinator.beginConversation).toHaveBeenCalledOnce();
 
     currentView = 'settings';
     service.transition('conversations', currentView);
-    expect(coordinator.stopHostedConversation).toHaveBeenCalledOnce();
+    expect(coordinator.stopConversation).toHaveBeenCalledOnce();
     expect(coordinator.startWorkspace).not.toHaveBeenCalled();
 
     currentView = 'nodes';
@@ -46,8 +46,8 @@ describe('Web Workbench Navigation Watch Convergence', () => {
     const coordinator = {
       stopWorkspace: vi.fn(),
       stopSession: vi.fn(),
-      beginHostedConversation: vi.fn().mockResolvedValue(undefined),
-      stopHostedConversation: vi.fn(),
+      beginConversation: vi.fn().mockResolvedValue(undefined),
+      stopConversation: vi.fn(),
       startWorkspace: vi.fn().mockResolvedValue(undefined),
       beginSession: vi.fn()
     };
@@ -56,14 +56,14 @@ describe('Web Workbench Navigation Watch Convergence', () => {
       currentView: () => currentView,
       workspaceTarget: () => ({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
       selectedSessionId: () => 'session-1',
-      selectedHostedConversationId: () => 'conversation-1'
+      selectedConversationId: () => 'conversation-1'
     });
 
     currentView = 'nodes';
     service.transition('conversations', currentView);
 
     await vi.waitFor(() => expect(coordinator.startWorkspace).toHaveBeenCalledWith('workspace-1'));
-    expect(coordinator.stopHostedConversation).toHaveBeenCalledOnce();
+    expect(coordinator.stopConversation).toHaveBeenCalledOnce();
     expect(coordinator.beginSession).toHaveBeenCalledWith('session-1');
   });
 });

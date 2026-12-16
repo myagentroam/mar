@@ -63,10 +63,10 @@ it('carries only authorized file chunks on a separate binary socket and settles 
         operation: string;
         data: { full?: boolean };
       };
-      if (operation === 'conversation.hosted.file.read') {
+      if (operation === 'conversation.runtime.file.read') {
         reply(
           'node.response',
-          { error: 'HOSTED_CONVERSATION_NOT_AUTHORIZED', message: 'The file is not authorized.' },
+          { error: 'CONVERSATION_NOT_AUTHORIZED', message: 'The file is not authorized.' },
           envelope.id
         );
         return;
@@ -128,8 +128,8 @@ it('carries only authorized file chunks on a separate binary socket and settles 
       request.request('node-1', 'workspace.file.content.read', {}, user)
     ).resolves.toEqual({ file: { bytes: Buffer.from([0, 0xff, 8]) } });
     await expect(
-      request.request('node-1', 'conversation.hosted.file.read', {}, user)
-    ).rejects.toMatchObject({ code: 'HOSTED_CONVERSATION_NOT_AUTHORIZED', source: 'node' });
+      request.request('node-1', 'conversation.runtime.file.read', {}, user)
+    ).rejects.toMatchObject({ code: 'CONVERSATION_NOT_AUTHORIZED', source: 'node' });
     expect(relay.socketFor('node-1')?.extensions).toBe('permessage-deflate');
     expect(control.send).not.toHaveBeenCalled();
     const controlRequest = request.request('node-1', 'workspace.files.upload.complete', {}, user);

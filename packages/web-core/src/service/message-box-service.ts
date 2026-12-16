@@ -11,6 +11,7 @@ export interface MarMessageBoxOptions {
   inputType?: 'text' | 'password';
   inputValue?: string;
   inputPlaceholder?: string;
+  inputAriaLabel?: string;
   inputPattern?: RegExp;
   inputErrorMessage?: string;
   inputValidator?: (value: string) => boolean | string | undefined;

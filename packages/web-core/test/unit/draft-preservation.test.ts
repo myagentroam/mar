@@ -11,10 +11,10 @@ import {
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceTextFilePage from '../../src/view/workspace/WorkspaceTextFilePage.vue';
-import HostedConversationComposer from '../../src/view/conversation/HostedConversationComposer.vue';
+import ConversationMessageComposer from '../../src/view/conversation/ConversationMessageComposer.vue';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import { createWorkbenchSubmissionService } from '../../src/service/workbench-submission-service.js';
-import { hostedConversationSubmissionContext } from '../../src/service/hosted-conversation-workspace-service.js';
+import { conversationSubmissionContext } from '../../src/service/conversation-workspace-service.js';
 
 const apps: { unmount(): void }[] = [];
 
@@ -223,7 +223,7 @@ function attachment(id: string, status: 'PENDING' | 'UPLOADING' | 'COMPLETED' = 
   };
 }
 
-interface HostedBindings {
+interface ConversationBindings {
   readonly references: Ref<readonly import('@myagentroam/protocol').ComposerReference[]>;
   readonly quoteTarget: import('../../src/model/composer-quote.js').ComposerQuoteTarget;
   readonly input: Ref<string>;
@@ -237,7 +237,7 @@ interface HostedBindings {
   handleTemplateMenuVisibility(visible: boolean): Promise<void>;
 }
 
-function hostedFixture(mobileViewport = false) {
+function conversationFixture(mobileViewport = false) {
   const gate = createWorkbenchSubmissionService();
   const responses: ReturnType<typeof deferred<void>>[] = [];
   const sendMessage = vi.fn(
@@ -246,7 +246,7 @@ function hostedFixture(mobileViewport = false) {
       attachmentIds: readonly string[];
       clientMessageId: string;
     }) => {
-      const finish = gate.begin(hostedConversationSubmissionContext('node-1', 'conversation-1'));
+      const finish = gate.begin(conversationSubmissionContext('node-1', 'conversation-1'));
       if (finish === undefined) throw new Error('Submission active');
       const response = deferred<void>();
       responses.push(response);
@@ -287,7 +287,7 @@ function hostedFixture(mobileViewport = false) {
     messageSubmissionContext: gate.context,
     sendMessage
   };
-  const composer = mountBindings<HostedBindings>(HostedConversationComposer, {
+  const composer = mountBindings<ConversationBindings>(ConversationMessageComposer, {
     workspace,
     mobileViewport,
     readonly: false,
@@ -307,7 +307,7 @@ describe('hosted message draft preservation', () => {
   } as const;
 
   it('uses the same model availability for the button and both explicit submit intents', async () => {
-    const { composer, workspace, sendMessage, responses } = hostedFixture();
+    const { composer, workspace, sendMessage, responses } = conversationFixture();
     composer.input.value = 'Keep this while the model is unavailable';
     const available = workspace.snapshot.value;
     workspace.snapshot.value = { ...available, models: [] };
@@ -322,7 +322,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('sends a quote-only input through the existing message owner and clears an unchanged draft', async () => {
-    const { composer, responses, sendMessage } = hostedFixture();
+    const { composer, responses, sendMessage } = conversationFixture();
     composer.quoteTarget.capture()!(quote);
     expect(composer.input.value).toBe('');
     await nextTick();
@@ -335,7 +335,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('does not clear newly added quotes when the old send succeeds after timeout', async () => {
-    const { composer, responses } = hostedFixture();
+    const { composer, responses } = conversationFixture();
     composer.input.value = 'My opinion';
     composer.quoteTarget.capture()!(quote);
     await nextTick();
@@ -349,7 +349,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('rejects a selection captured for a replaced hosted watch', () => {
-    const { composer, workspace } = hostedFixture();
+    const { composer, workspace } = conversationFixture();
     const receive = composer.quoteTarget.capture()!;
     workspace.selectedWatchId.mockReturnValue('watch-2');
     receive(quote);
@@ -357,7 +357,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('rejects a later oversized body before sending and keeps its quote draft', async () => {
-    const { composer, sendMessage } = hostedFixture();
+    const { composer, sendMessage } = conversationFixture();
     composer.quoteTarget.capture()!(quote);
     composer.input.value = 'x'.repeat(100_000);
     await composer.send();
@@ -367,7 +367,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('allows a mobile follow-up to use the existing replacement intent without queueing', async () => {
-    const { composer, workspace, sendMessage, responses } = hostedFixture(true);
+    const { composer, workspace, sendMessage, responses } = conversationFixture(true);
     workspace.snapshot.value = {
       ...workspace.snapshot.value,
       run: { id: 'run-a', status: 'RUNNING', startedAt: Date.now() } as never
@@ -388,7 +388,7 @@ describe('hosted message draft preservation', () => {
     expect(composer.input.value).toBe('');
   });
   it('does not reuse an uncertain send identity after another client changes the template', async () => {
-    const { composer, workspace, responses, sendMessage } = hostedFixture();
+    const { composer, workspace, responses, sendMessage } = conversationFixture();
     composer.input.value = 'Unsent draft';
     await nextTick();
     const first = composer.send();
@@ -407,7 +407,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('preserves text and completed attachments after a template switch', async () => {
-    const { composer, workspace, revoke } = hostedFixture();
+    const { composer, workspace, revoke } = conversationFixture();
     composer.input.value = 'Unsent draft';
     composer.attachments.value = [attachment('first')];
     await composer.handleTemplateMenuVisibility(true);
@@ -421,7 +421,7 @@ describe('hosted message draft preservation', () => {
   it.each(['cancel', 'watch-replaced', 'binding-replaced', 'unmounted'])(
     'does not apply a stale template confirmation: %s',
     async (reason) => {
-      const { composer, workspace } = hostedFixture();
+      const { composer, workspace } = conversationFixture();
       const confirmation = deferred<Awaited<ReturnType<typeof MarMessageBox.confirm>>>();
       vi.mocked(MarMessageBox.confirm).mockReturnValueOnce(confirmation.promise);
       await composer.handleTemplateMenuVisibility(true);
@@ -445,7 +445,7 @@ describe('hosted message draft preservation', () => {
   it.each([0, 5_001, 8_001])(
     'clears an unchanged draft after success delayed by %i ms',
     async (delay) => {
-      const { composer, responses, sendMessage, revoke } = hostedFixture();
+      const { composer, responses, sendMessage, revoke } = conversationFixture();
       composer.input.value = 'submitted';
       composer.attachments.value = [attachment('first')];
       await nextTick();
@@ -464,7 +464,7 @@ describe('hosted message draft preservation', () => {
   );
 
   it('preserves text and attachments edited after a send times out', async () => {
-    const { composer, responses, revoke } = hostedFixture();
+    const { composer, responses, revoke } = conversationFixture();
     composer.input.value = 'submitted';
     composer.attachments.value = [attachment('first')];
     await nextTick();
@@ -485,7 +485,7 @@ describe('hosted message draft preservation', () => {
   it.each(['UPLOADING', 'COMPLETED'] as const)(
     'preserves a newly added %s attachment when the old send succeeds',
     async (status) => {
-      const { composer, responses, revoke } = hostedFixture();
+      const { composer, responses, revoke } = conversationFixture();
       composer.input.value = 'submitted';
       await nextTick();
       const pending = composer.send();
@@ -500,7 +500,7 @@ describe('hosted message draft preservation', () => {
   );
 
   it('keeps a newer send retry identity when an older send fails explicitly', async () => {
-    const { composer, responses, sendMessage } = hostedFixture();
+    const { composer, responses, sendMessage } = conversationFixture();
     composer.input.value = 'first';
     await nextTick();
     const first = composer.send();
@@ -523,7 +523,7 @@ describe('hosted message draft preservation', () => {
   });
 
   it('keeps a failed draft but starts a new intent after an explicit rejection', async () => {
-    const { composer, responses, sendMessage, revoke } = hostedFixture();
+    const { composer, responses, sendMessage, revoke } = conversationFixture();
     composer.input.value = 'submitted';
     composer.attachments.value = [attachment('first')];
     await nextTick();

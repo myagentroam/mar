@@ -9,7 +9,10 @@ import { NodeDatabase } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { CodexAppServerClient } from '../../src/runner/codex/codex-app-server.js';
 import { capabilities, codexProfileClientFactory, eventually } from './support/codex-connector.js';
-import { withSessionMessageOrigin } from '../../src/service/composer-message-input.js';
+import {
+  withSendDelivery,
+  withSessionMessageOrigin
+} from '../../src/service/composer-message-input.js';
 
 it('captures the actual relationship without classifying ordinary user input', () => {
   const origin = { sessionId: 'sender', name: 'Sender' };
@@ -23,6 +26,17 @@ it('captures the actual relationship without classifying ordinary user input', (
   });
   expect(withSessionMessageOrigin('user', undefined, 'sender')).toBe('user');
   expect(parse(withSessionMessageOrigin('marctl', {}, 'sender'))).toMatchObject({ payload: {} });
+});
+
+it('does not relabel a carried prompt when a user replaces an unstarted execution', () => {
+  const first = withSessionMessageOrigin('Start', {
+    sessionId: 'peer',
+    name: 'Peer',
+    sendId: crypto.randomUUID(),
+    delivery: 'start'
+  });
+  const input = `${first}\n\nUser follow-up`;
+  expect(withSendDelivery(input, 'continue', first)).toBe(input);
 });
 
 it.each(
@@ -146,12 +160,13 @@ it.each(
         params: { threadId: 'thread-origin', turn: { id: 'turn-1', status: 'completed' } }
       });
       await eventually(() => startTurn.mock.calls.length === 2);
-      expect(readOrigin(startTurn.mock.calls[1]![1])).toEqual([sendSnapshot]);
+      const continuation = { ...sendSnapshot, delivery: 'continue' };
+      expect(readOrigin(startTurn.mock.calls[1]![1])).toEqual([continuation]);
       const queuedTurn = node.runtime.conversationTurnForRun(started.run.id)!;
       const opener = conversationSegments(queuedTurn)[0]!.items[0]!;
       expect(opener.id).toBe(queuedTurn.userItemId);
-      expect(opener.processGroup).toBeUndefined();
-      expect(readOrigin((opener.payload as { text: string }).text)).toEqual([sendSnapshot]);
+      expect(opener.processGroup).toMatchObject({ isStart: true });
+      expect(readOrigin((opener.payload as { text: string }).text)).toEqual([continuation]);
       const steerId = crypto.randomUUID();
       const steered = (await node.executeNodeOperation('session.message', {
         sessionId: started.session.id,
@@ -163,7 +178,9 @@ it.each(
       expect(steered.delivery).toBe('ACCEPTED');
       await eventually(() => startTurn.mock.calls.length === 3);
       const input = startTurn.mock.calls[2]![1];
-      expect(readOrigin(input)).toEqual([{ ...snapshot, sendId: steerId, name: 'Fixer#42' }]);
+      expect(readOrigin(input)).toEqual([
+        { ...snapshot, sendId: steerId, name: 'Fixer#42', delivery: 'continue' }
+      ]);
       expect(parseComposerTags(input).some((part) => part.kind === 'mar_steer')).toBe(true);
       expect(composerVisibleText(input)).toBe('Urgent context');
       node.codexRunController.handleNotification({

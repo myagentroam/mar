@@ -12,8 +12,8 @@ import {
   conversationImageAttachmentSchema,
   runImageReadInputSchema,
   eventCursorSchema,
-  hostedConversationImageReadInputSchema,
-  hostedConversationRollbackInputSchema,
+  conversationImageReadInputSchema,
+  conversationRollbackInputSchema,
   httpErrorResponseSchema,
   nodeErrorSchema,
   nodeEnvelopeSchema,
@@ -1711,10 +1711,10 @@ describe('Workbench protocol contracts', () => {
     expect(workbenchNodeOperationSchema.safeParse('session.context.read').success).toBe(true);
     expect(workbenchNodeOperationSchema.safeParse('runner.defaults.save').success).toBe(true);
     expect(workbenchNodeOperationSchema.safeParse('run.image.read').success).toBe(true);
-    expect(workbenchNodeOperationSchema.safeParse('conversation.hosted.image.read').success).toBe(
+    expect(workbenchNodeOperationSchema.safeParse('conversation.runtime.image.read').success).toBe(
       true
     );
-    expect(workbenchNodeOperationSchema.safeParse('conversation.hosted.rollback').success).toBe(
+    expect(workbenchNodeOperationSchema.safeParse('conversation.runtime.rollback').success).toBe(
       true
     );
     expect(workbenchNodeOperationSchema.safeParse('shell.execute').success).toBe(false);
@@ -1722,23 +1722,23 @@ describe('Workbench protocol contracts', () => {
 
   it('keeps Hosted Conversation image reads owner-scoped and strict', () => {
     expect(
-      hostedConversationImageReadInputSchema.safeParse({
+      conversationImageReadInputSchema.safeParse({
         conversationId: 'conversation-1',
-        runId: 'native-history:hosted:conversation-1',
+        runId: 'native-history:conversation:conversation-1',
         imageRef: 'file:session%3Agenerated.png'
       }).success
     ).toBe(true);
     expect(
-      hostedConversationImageReadInputSchema.safeParse({
+      conversationImageReadInputSchema.safeParse({
         conversationId: 'conversation-1',
-        runId: 'native-history:hosted:conversation-1',
+        runId: 'native-history:conversation:conversation-1',
         imageIndex: -1
       }).success
     ).toBe(false);
     expect(
-      hostedConversationImageReadInputSchema.safeParse({
+      conversationImageReadInputSchema.safeParse({
         conversationId: 'conversation-1',
-        runId: 'native-history:hosted:conversation-1',
+        runId: 'native-history:conversation:conversation-1',
         imageRef: 'file:session%3Agenerated.png',
         nodeId: 'node-1'
       }).success
@@ -1773,9 +1773,9 @@ describe('Workbench protocol contracts', () => {
       }).success
     ).toBe(false);
     expect(
-      hostedConversationImageReadInputSchema.safeParse({
+      conversationImageReadInputSchema.safeParse({
         conversationId: 'conversation-1',
-        runId: 'native-history:hosted:conversation-1',
+        runId: 'native-history:conversation:conversation-1',
         imageIndex: 0
       }).success
     ).toBe(false);
@@ -1783,14 +1783,14 @@ describe('Workbench protocol contracts', () => {
 
   it('keeps Hosted Conversation rollback owner-scoped and strict', () => {
     expect(
-      hostedConversationRollbackInputSchema.safeParse({
+      conversationRollbackInputSchema.safeParse({
         conversationId: 'conversation-1',
         turnId: 'turn-2',
         boundary: 'turn-1'
       }).success
     ).toBe(true);
     expect(
-      hostedConversationRollbackInputSchema.safeParse({
+      conversationRollbackInputSchema.safeParse({
         conversationId: 'conversation-1',
         turnId: 'turn-2',
         boundary: null,

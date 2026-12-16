@@ -240,7 +240,7 @@ export async function mockConsoleApi(
             workspaceId: string;
           }
         | undefined;
-      static activeHostedWatch:
+      static activeConversationWatch:
         | {
             nodeGeneration: string;
             nodeId: string;
@@ -303,13 +303,13 @@ export async function mockConsoleApi(
         return true;
       }
 
-      static acceptHostedConversationWatch(
-        watch: NonNullable<typeof ConsoleMockWorkbenchWebSocket.activeHostedWatch>,
+      static acceptConversationWatch(
+        watch: NonNullable<typeof ConsoleMockWorkbenchWebSocket.activeConversationWatch>,
         payload: unknown
       ): void {
-        ConsoleMockWorkbenchWebSocket.activeHostedWatch = watch;
+        ConsoleMockWorkbenchWebSocket.activeConversationWatch = watch;
         ConsoleMockWorkbenchWebSocket.dispatch({
-          type: 'watch.hosted-conversation.snapshot',
+          type: 'watch.conversation.snapshot',
           workbenchConnectionId: 'mock-workbench-connection',
           ...watch,
           revision: 1,
@@ -319,17 +319,17 @@ export async function mockConsoleApi(
         });
       }
 
-      static emitHostedConversationEvent(payload: unknown): boolean {
-        const watch = ConsoleMockWorkbenchWebSocket.activeHostedWatch;
+      static emitConversationEvent(payload: unknown): boolean {
+        const watch = ConsoleMockWorkbenchWebSocket.activeConversationWatch;
         if (watch === undefined) return false;
         ConsoleMockWorkbenchWebSocket.dispatch({
-          type: 'watch.hosted-conversation.event',
+          type: 'watch.conversation.event',
           workbenchConnectionId: 'mock-workbench-connection',
           ...watch,
           expiresAt: 1_900_000_030_000,
           event: {
             sequence: ++ConsoleMockWorkbenchWebSocket.sequence,
-            category: 'hosted-conversation',
+            category: 'conversation',
             payload
           }
         });
@@ -506,6 +506,16 @@ export async function mockConsoleApi(
   await routing.route('**/api/auth/csrf', (route) => json(route, { csrfToken: 'csrf-1' }));
   await routing.route('**/api/auth/activity', (route) => route.fulfill({ status: 204 }));
   await routing.route('**/api/auth/sessions', (route) => json(route, { sessions: [] }));
+  await routing.route(/\/api\/conversation-projects(?:\?.*)?$/, (route) =>
+    route.request().method() === 'GET'
+      ? json(route, { items: [], nextCursor: null })
+      : route.fallback()
+  );
+  await routing.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
+    route.request().method() === 'GET'
+      ? json(route, { items: [], nextCursor: null })
+      : route.fallback()
+  );
   await routing.route('**/api/auth/preferences/intelligent-ui', (route) =>
     route.request().method() === 'GET' ? json(route, { enabled: true }) : route.fallback()
   );
@@ -1270,14 +1280,14 @@ export async function emitMockWorkspaceSnapshot(
   if (!emitted) throw new Error('Mock Workspace Watch is not active');
 }
 
-export async function emitMockHostedConversationEvent(page: Page, payload: unknown): Promise<void> {
+export async function emitMockConversationEvent(page: Page, payload: unknown): Promise<void> {
   await page.waitForFunction(() =>
     Boolean(
       (
         window as unknown as {
-          __consoleMockWorkbenchWebSocket?: { activeHostedWatch?: unknown };
+          __consoleMockWorkbenchWebSocket?: { activeConversationWatch?: unknown };
         }
-      ).__consoleMockWorkbenchWebSocket?.activeHostedWatch
+      ).__consoleMockWorkbenchWebSocket?.activeConversationWatch
     )
   );
   const emitted = await page.evaluate(
@@ -1285,10 +1295,10 @@ export async function emitMockHostedConversationEvent(page: Page, payload: unkno
       (
         window as unknown as {
           __consoleMockWorkbenchWebSocket?: {
-            emitHostedConversationEvent(payload: unknown): boolean;
+            emitConversationEvent(payload: unknown): boolean;
           };
         }
-      ).__consoleMockWorkbenchWebSocket?.emitHostedConversationEvent(eventPayload),
+      ).__consoleMockWorkbenchWebSocket?.emitConversationEvent(eventPayload),
     payload
   );
   if (!emitted) throw new Error('Mock Hosted Conversation Watch is not active');
@@ -1517,7 +1527,7 @@ export async function fulfillMockSessionWatch(
   }
 }
 
-export async function fulfillMockHostedConversationWatch(
+export async function fulfillMockConversationWatch(
   page: Page,
   route: Route,
   conversationId: string,
@@ -1533,7 +1543,7 @@ export async function fulfillMockHostedConversationWatch(
     workbenchConnectionId?: string;
   };
   const nodeGeneration = 'mock-node-generation';
-  const watchId = request.watchId ?? 'mock-hosted-conversation-watch';
+  const watchId = request.watchId ?? 'mock-conversation-watch';
   await json(route, {
     accepted: true,
     watchId,
@@ -1547,11 +1557,11 @@ export async function fulfillMockHostedConversationWatch(
         const socket = (
           window as unknown as {
             __consoleMockWorkbenchWebSocket?: {
-              acceptHostedConversationWatch(watch: Record<string, unknown>, payload: unknown): void;
+              acceptConversationWatch(watch: Record<string, unknown>, payload: unknown): void;
             };
           }
         ).__consoleMockWorkbenchWebSocket;
-        setTimeout(() => socket?.acceptHostedConversationWatch(watch, snapshot), 0);
+        setTimeout(() => socket?.acceptConversationWatch(watch, snapshot), 0);
       },
       {
         watch: {

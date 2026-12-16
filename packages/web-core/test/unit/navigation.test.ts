@@ -56,17 +56,17 @@ describe('Public Navigation Layout', () => {
       expect(navigation.view.value).toBe(view);
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
       expect(navigation.mobileSidebarOpen.value).toBe(false);
-      expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(false);
+      expect(presentation.conversationMobileHistoryOpen.value).toBe(false);
 
       presentation.selectNavigation(view);
       expect(navigation.mobileSidebarOpen.value).toBe(view === 'nodes');
-      expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(view === 'conversations');
+      expect(presentation.conversationMobileHistoryOpen.value).toBe(view === 'conversations');
 
       presentation.selectNavigation('automations');
       expect(navigation.view.value).toBe('automations');
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
       expect(navigation.mobileSidebarOpen.value).toBe(false);
-      expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(false);
+      expect(presentation.conversationMobileHistoryOpen.value).toBe(false);
     }
   );
 

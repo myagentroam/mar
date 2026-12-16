@@ -15,8 +15,11 @@ import { resolveNotificationCapability } from '../../src/service/notification-mc
 import { RunWorkbenchService } from '../../src/service/run-workbench-service.js';
 import { WorkspaceQueueWorkbenchService } from '../../src/workspace/workspace-queue-workbench-service.js';
 import { ConversationHistoryService } from '../../src/service/conversation-history-service.js';
-import { ConversationSegmentService } from '../../src/service/conversation-segment-service.js';
-import type { RunnerName } from '@myagentroam/protocol';
+import {
+  conversationSegments,
+  ConversationSegmentService
+} from '../../src/service/conversation-segment-service.js';
+import { serializeComposerTag, type RunnerName } from '@myagentroam/protocol';
 
 function fixture(runner: RunnerName = 'codex') {
   let now = 100;
@@ -1189,12 +1192,20 @@ describe('Node execution directory admission', () => {
       content: 'previous turn'
     }).run;
     const attachments = [{ name: 'diagram.png', mime: 'image/png', dataBase64: 'cG5n' }];
+    const source = {
+      sessionId: 'child',
+      name: 'Reviewer',
+      relation: 'child',
+      sendId: crypto.randomUUID()
+    } as const;
+    const tag = serializeComposerTag('mar_session_origin', source);
+    const opener = serializeComposerTag('mar_session_origin', { ...source, delivery: 'start' });
     const accepted = coordinator.accept(
       {
         runId: 'directory-queued',
         sessionId: session.id,
         clientMessageId: 'directory-message',
-        content: 'queued with attachment',
+        content: `${tag}\nqueued with attachment`,
         attachments
       },
       { ACCEPTED_ENVIRONMENT: 'accepted' }
@@ -1202,7 +1213,7 @@ describe('Node execution directory admission', () => {
     const item = accepted.queueItem!;
     const input = {
       ...prepared(item.id, session.id),
-      input: 'prepared queued input',
+      input: `${tag}\nprepared queued input`,
       secretEnvironment: { PREPARED_ENVIRONMENT: 'retained' }
     };
     coordinator.prepare(item.id, input);
@@ -1222,7 +1233,7 @@ describe('Node execution directory admission', () => {
       expect(resumed.clientMessageId).toBe('directory-message');
       expect(runtime.sessionQueue(session.id).itemIds).toEqual([]);
       expect(coordinator.pending(resumed.id)).toMatchObject({
-        input: 'prepared queued input',
+        input: `${opener}\nprepared queued input`,
         attachmentPaths: [],
         secretEnvironment: { PREPARED_ENVIRONMENT: 'retained' }
       });
@@ -1231,9 +1242,13 @@ describe('Node execution directory admission', () => {
       expect(starts).toHaveLength(1);
       expect(starts[0]).toMatchObject({
         runId: expect.any(String),
-        input: 'prepared queued input',
+        input: `${opener}\nprepared queued input`,
         cwd: '/workspace/validated'
       });
+      const initial = conversationSegments(runtime.conversationTurnForRun(resumed.id)!)[0]!
+        .items[0]!;
+      expect(initial.payload).toMatchObject({ text: `${opener}\nqueued with attachment` });
+      expect(initial.processGroup).toBeUndefined();
       expect(runtime.conversationTurnForRun(resumed.id)).toMatchObject({
         items: [
           expect.objectContaining({

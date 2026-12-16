@@ -64,7 +64,7 @@ describe('Authenticated Git forwarding', () => {
     expect(
       await forwarding.prepare(
         'node',
-        'conversation.hosted.message',
+        'conversation.runtime.message',
         { gitConfiguration: configuration },
         7
       )

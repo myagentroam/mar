@@ -45,7 +45,7 @@ vi.mock('../../src/view/settings/SettingsContent.vue?unit-render', async () => {
   const { defineComponent, h } = await import('vue');
   return { __esModule: true, default: defineComponent(() => () => h('settings-fixture')) };
 });
-vi.mock('../../src/view/conversation/HostedConversationWorkspacePage.vue?unit-render', async () => {
+vi.mock('../../src/view/conversation/ConversationWorkspacePage.vue?unit-render', async () => {
   const { defineComponent, h } = await import('vue');
   return { default: defineComponent(() => () => h('hosted-fixture')) };
 });
@@ -226,8 +226,8 @@ function pageFixture() {
       managementItems: []
     }),
     identity: shallowReactive({ loading: false, admin: {}, refreshAdmin: vi.fn() }),
-    hosted: {
-      hostedConversationWorkspace: {
+    conversation: {
+      conversationWorkspace: {
         snapshot: ref(undefined),
         conversations: ref([]),
         selectedNodeId: ref(undefined),

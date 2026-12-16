@@ -1,6 +1,6 @@
 ---
 title: Deploy MyAgentRoam Server and Web
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Deploy MyAgentRoam Server and Web
@@ -66,4 +66,4 @@ Next: [First Sign-in](first-login.md). See also [Network, TLS, and WebSocket](..
 
 ## Connect an independent Node
 
-This deployment's Server provides Web and API only; it does not include Node. To use Workspaces, Agents, files, terminals, or hosted conversations, [install and register Node separately](../deployment/node-installation.md). Configure hosting and browser-execution dependencies on the Node host, not in the Server image.
+This deployment's Server provides Web and API only; it does not include Node. To use Workspaces, Agents, files, terminals, or conversations, [install and register Node separately](../deployment/node-installation.md). Configure hosting and browser-execution dependencies on the Node host, not in the Server image.

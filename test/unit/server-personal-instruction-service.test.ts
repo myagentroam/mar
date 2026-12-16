@@ -20,7 +20,7 @@ function database(responses: unknown[] = []) {
 }
 
 describe('Account personalized instructions', () => {
-  it('Reads five independent account-scoped entries and saves or clears each separately', async () => {
+  it('Reads six independent account-scoped entries and saves or clears each separately', async () => {
     const service = new PersonalInstructionService(
       database([
         [
@@ -29,7 +29,8 @@ describe('Account personalized instructions', () => {
             { scope: 'CODEX', content: '先写测试' },
             { scope: 'CLAUDE_CODE', content: '保留 CLAUDE.md' },
             { scope: 'OPENCODE', content: '使用官方接口' },
-            { scope: 'MAR_AGENT', content: '使用内置工具' }
+            { scope: 'MAR_AGENT', content: '使用内置工具' },
+            { scope: 'CONVERSATION', content: 'Explore ideas' }
           ]
         ],
         [{ affectedRows: 1 }],
@@ -50,28 +51,56 @@ describe('Account personalized instructions', () => {
       codex: '先写测试',
       claudeCode: '保留 CLAUDE.md',
       openCode: '使用官方接口',
-      marAgent: '使用内置工具'
+      marAgent: '使用内置工具',
+      conversation: 'Explore ideas'
     });
     await expect(service.save(7, 'CODEX', { content: ' 专属 ' })).resolves.toEqual({
       common: '公共',
       codex: '专属',
       claudeCode: '',
       openCode: '',
-      marAgent: ''
+      marAgent: '',
+      conversation: ''
     });
     await expect(service.remove(7, 'CODEX')).resolves.toEqual({
       common: '公共',
       codex: '',
       claudeCode: '',
       openCode: '',
+      marAgent: '',
+      conversation: ''
+    });
+  });
+
+  it('never forwards the conversation setting in workspace execution resources', async () => {
+    const service = new PersonalInstructionService(
+      database([
+        [
+          [
+            { scope: 'COMMON', content: 'Work' },
+            { scope: 'CONVERSATION', content: 'Private conversation' }
+          ]
+        ],
+        [[{ content: 'Private conversation' }]],
+        [[]]
+      ])
+    );
+    expect(await service.forWorkspace(7)).toEqual({
+      common: 'Work',
+      codex: '',
+      claudeCode: '',
+      openCode: '',
       marAgent: ''
     });
+    expect(await service.forConversation(7)).toBe('Private conversation');
+    expect(await service.forConversation(8)).toBe('');
   });
 
   it('Rejects invalid scopes and blank or oversized content', async () => {
     const service = new PersonalInstructionService(database());
     expect(personalInstructionScope('COMMON')).toBe('COMMON');
     expect(personalInstructionScope('MAR_AGENT')).toBe('MAR_AGENT');
+    expect(personalInstructionScope('CONVERSATION')).toBe('CONVERSATION');
     expect(personalInstructionScope('INVALID')).toBeUndefined();
     await expect(service.save(7, 'COMMON', { content: '  ' })).rejects.toThrow(
       'PERSONAL_INSTRUCTION_INVALID'

@@ -1,6 +1,6 @@
 ---
 title: Audit Events and Export
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Audit Events and Export
@@ -23,4 +23,4 @@ The log covers authentication, organization resource settings and grants, ordina
 
 **Authorized administrators can read accepted user messages from ordinary Workspaces on organization-shared Nodes** in individual event details, including first and follow-up messages. Message text isn't included in lists or default CSV exports. The audit log excludes Agent replies, file and terminal contents, passwords, cookies, OAuth tokens, and secrets.
 
-For missing events, check your permissions, time zone, and retention period. The default is 180 days. Administrators can set 1–3650 days in system configuration. Reads, previews, downloads, exports, hosted conversations, and actions within personal resources aren't audited. Registrations, removals, and revocations affecting registration or identity trust may still be recorded. Failures, overload, disconnections, or restarts can leave gaps that aren't backfilled. **A missing record doesn't prove an action never occurred.**
+For missing events, check your permissions, time zone, and retention period. The default is 180 days. Administrators can set 1–3650 days in system configuration. Reads, previews, downloads, exports, conversations, and actions within personal resources aren't audited. Registrations, removals, and revocations affecting registration or identity trust may still be recorded. Failures, overload, disconnections, or restarts can leave gaps that aren't backfilled. **A missing record doesn't prove an action never occurred.**

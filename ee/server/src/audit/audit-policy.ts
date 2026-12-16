@@ -57,7 +57,7 @@ export async function scopedAuditEvent(
   input: AuditEvent
 ): Promise<AuditEvent | undefined> {
   if (
-    input.eventType.startsWith('conversation.hosted.') ||
+    input.eventType.startsWith('conversation.runtime.') ||
     input.eventType === 'conversation_template.tested' ||
     input.eventType === 'operation' ||
     input.eventType === 'conversation_hosting_storage_inspected' ||

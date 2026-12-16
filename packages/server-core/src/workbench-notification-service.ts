@@ -44,7 +44,7 @@ export class WorkbenchNotificationService {
     private readonly authorizeNodeRequest: NodeRequestAuthorization,
     private readonly push: (userId: number, message: object) => void,
     private readonly now: () => number = Date.now,
-    private readonly authorizeHostedTarget?: (
+    private readonly authorizeConversationTarget?: (
       userId: number,
       nodeId: string,
       templateId: string
@@ -54,7 +54,13 @@ export class WorkbenchNotificationService {
       notification: StoredWorkbenchNotification,
       authorize: () => Promise<boolean>,
       context: NotificationDeliveryContext
-    ) => void
+    ) => void,
+    private readonly conversationTitle?: (
+      userId: number,
+      nodeId: string,
+      conversationId: string,
+      templateId: string
+    ) => Promise<string | undefined>
   ) {}
 
   async consume(nodeId: string, value: unknown): Promise<boolean> {
@@ -70,8 +76,8 @@ export class WorkbenchNotificationService {
     const payload = parsePayload(value, automation);
     if (payload === undefined) return false;
     const authorize = async () =>
-      payload.targetType === 'HOSTED_CONVERSATION'
-        ? ((await this.authorizeHostedTarget?.(payload.userId, nodeId, payload.templateId)) ??
+      payload.targetType === 'CONVERSATION'
+        ? ((await this.authorizeConversationTarget?.(payload.userId, nodeId, payload.templateId)) ??
           false)
         : this.authorizeNodeRequest(
             payload.userId,
@@ -81,6 +87,16 @@ export class WorkbenchNotificationService {
             payload.workspaceId
           );
     if (!(await authorize())) return false;
+    const conversationTitle =
+      payload.targetType === 'CONVERSATION'
+        ? await this.conversationTitle?.(
+            payload.userId,
+            nodeId,
+            payload.conversationId,
+            payload.templateId
+          )
+        : undefined;
+    if (payload.targetType === 'CONVERSATION' && !conversationTitle) return false;
     const timestamp = this.now();
     const createdAt = Math.min(payload.occurredAt, timestamp);
     if (createdAt + TTL_MS <= timestamp) return true;
@@ -174,13 +190,13 @@ export class WorkbenchNotificationService {
               payload.notificationId,
               sha256(payload.notificationId),
               presentation.kind,
-              truncateText(payload.conversationTitle, 160),
+              truncateText(conversationTitle!, 160),
               message,
               nodeId,
-              payload.targetType,
+              'HOSTED_CONVERSATION',
               null,
               null,
-              payload.conversationTitle,
+              conversationTitle!,
               payload.conversationId,
               payload.runId,
               createdAt,
@@ -464,7 +480,7 @@ function mapRow(row: RowDataPacket): StoredWorkbenchNotification {
   const target: StoredWorkbenchNotificationTarget =
     row['target_type'] === 'HOSTED_CONVERSATION'
       ? {
-          targetType: 'HOSTED_CONVERSATION',
+          targetType: 'CONVERSATION',
           nodeId: String(row['node_id']),
           conversationId: String(row['conversation_id']),
           conversationName: String(row['session_title'])
@@ -569,20 +585,18 @@ function parsePayload(value: unknown, automation: boolean) {
     ...(parsedLabel?.success ? { label: parsedLabel.data } : {}),
     outcome: typeof outcome === 'string' ? outcome : undefined
   };
-  if (value.targetType === 'HOSTED_CONVERSATION') {
+  if (value.targetType === 'CONVERSATION') {
     if (
       kind !== 'RUN_TERMINAL' ||
       !bounded(value.templateId, 128) ||
-      !bounded(value.conversationId, 128) ||
-      !bounded(value.conversationTitle, 160)
+      !bounded(value.conversationId, 160)
     )
       return undefined;
     return {
       ...base,
-      targetType: 'HOSTED_CONVERSATION' as const,
+      targetType: 'CONVERSATION' as const,
       templateId: value.templateId,
-      conversationId: value.conversationId,
-      conversationTitle: value.conversationTitle
+      conversationId: value.conversationId
     };
   }
   if (value.targetType !== undefined && value.targetType !== 'WORKSPACE_SESSION') return undefined;
@@ -641,7 +655,7 @@ function present(
     kind: 'run' as const,
     title,
     detail:
-      targetType === 'HOSTED_CONVERSATION' ? messages.run.hostedDetail : messages.run.sessionDetail
+      targetType === 'CONVERSATION' ? messages.run.conversationDetail : messages.run.sessionDetail
   };
 }
 

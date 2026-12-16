@@ -1,6 +1,6 @@
 ---
 title: Versions, Capacity, and Limits
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # Versions, Capacity, and Limits
@@ -14,7 +14,7 @@ lastUpdated: 2026-12-12
 - Ordinary messages in a Workspace session queue in order. Different sessions can run concurrently. Chat does not queue regular messages.
 - Workspace registration is limited by `allowedRoots`, but an authorized user's read-only absolute-path preview can read ordinary files accessible to the Node account. See [data and security](../concepts/data-and-security.md).
 - Processes and terminals do not resume across a Node restart. Normal shutdown can conditionally continue unfinished MAR Agent work, Goals, and queues in regular Workspaces; see [session recovery](../workbench/sessions.md#automatic-continuation-after-orderly-shutdown).
-- Each local process in a hosted conversation is limited to 300 CPU seconds, 64 processes, 256 file descriptors, and a 1 GiB file-size limit.
+- Each local process in a conversation is limited to 300 CPU seconds, 64 processes, 256 file descriptors, and a 1 GiB file-size limit.
 - Mobile supports reading and common actions. Background execution, terminals, drag-and-drop, and complex Diffs are subject to browser limitations.
 
 Actual models, reasoning effort, permissions, and context depend on the Agent configuration currently discovered by the Node. Model-provider limits depend on your account or service. Other limits protect shared hosts and browser responsiveness. Reduce request scope or close unused work instead of bypassing checks. A registered Node below the current business baseline is limited to the authorized upgrade path; do not bypass version checks.

@@ -15,6 +15,7 @@ function fixture() {
     watchId: string;
     workbenchConnectionId: string;
     topic: string;
+    revision: number;
     payload: unknown;
   }> = [];
   const files = vi.fn(async () => ({ entries: [{ name: 'first.txt' }], nextCursor: null }));
@@ -86,6 +87,7 @@ function fixture() {
     snapshots,
     select,
     settled,
+    expire: () => watch.clear(workspace.id),
     markChangesStale() {
       changesRevision += 1;
     },
@@ -165,6 +167,155 @@ describe('Workspace Watch session group switching', () => {
       f.close();
     }
   });
+  it('accepts only valid handoff receipts and drops unknown fields', () => {
+    const watch = new WorkspaceWatchService(vi.fn(), vi.fn(), vi.fn());
+    const parse = (changes: unknown) =>
+      watch.parseTopics({
+        topics: {
+          changes: true,
+          handoff: {
+            changes: { watchId: 'watch-id-1', revision: changes, extra: true },
+            extra: true
+          }
+        }
+      });
+    expect(parse(1).handoff).toEqual({ changes: { watchId: 'watch-id-1', revision: 1 } });
+    expect(() => parse(-1)).toThrow('WORKSPACE_WATCH_INVALID');
+  });
+
+  it('skips acknowledged snapshots across navigation switches but delivers missed and stale changes', async () => {
+    const f = fixture();
+    try {
+      const first = await f.select('MAIN');
+      await f.settled(first);
+      const received = Object.fromEntries(
+        f.events.map(({ topic, revision, watchId }) => [topic, { watchId, revision }])
+      );
+      const switchTo = (anchor: string) =>
+        f.select(
+          'MAIN',
+          {},
+          {
+            sessionNavigation: { sessionIds: [], summaryAnchors: [anchor], limit: 20 },
+            handoff: received
+          }
+        );
+      const topics = (watchId: string) =>
+        f.events
+          .filter((e) => e.watchId === watchId)
+          .map((e) => e.topic)
+          .sort();
+      const second = await switchTo('two');
+      await vi.waitFor(() => expect(topics(second)).toEqual(['sessionNavigation']));
+      const third = await switchTo('three');
+      await vi.waitFor(() => expect(topics(third)).toEqual(['sessionNavigation']));
+      expect(f.changes).toHaveBeenCalledTimes(1);
+      received.changes!.revision = 0;
+      const fourth = await switchTo('four');
+      await vi.waitFor(() => expect(topics(fourth)).toEqual(['changes', 'sessionNavigation']));
+      expect(f.changes).toHaveBeenCalledTimes(1);
+      received.changes = {
+        watchId: fourth,
+        revision: f.events.find((e) => e.watchId === fourth && e.topic === 'changes')!.revision
+      };
+      f.markChangesStale();
+      f.changes.mockResolvedValue({ changes: [{ path: 'changed.txt' }] });
+      const fifth = await switchTo('five');
+      await vi.waitFor(() => expect(topics(fifth)).toEqual(['changes', 'sessionNavigation']));
+      expect(f.changes).toHaveBeenCalledTimes(2);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('does not acknowledge a missed initial with a reused revision after lease expiry', async () => {
+    const f = fixture();
+    try {
+      const first = await f.select('MAIN');
+      await f.settled(first);
+      const revision = f.events.find((e) => e.topic === 'changes')!.revision;
+      f.expire();
+      f.changes.mockResolvedValue({ changes: [{ path: 'new.txt' }] });
+      const missed = await f.select('MAIN');
+      await f.settled(missed);
+      expect(f.events.find((e) => e.watchId === missed && e.topic === 'changes')!.revision).toBe(
+        revision
+      );
+      const next = await f.select(
+        'MAIN',
+        {},
+        { sessionNavigation: summary, handoff: { changes: { watchId: first, revision } } }
+      );
+      await vi.waitFor(() =>
+        expect(f.events).toContainEqual(
+          expect.objectContaining({
+            watchId: next,
+            topic: 'changes',
+            payload: { changes: [{ path: 'new.txt' }] }
+          })
+        )
+      );
+    } finally {
+      f.close();
+    }
+  });
+
+  it('carries an unchanged background refresh forward without another Changes read', async () => {
+    const f = fixture();
+    try {
+      const first = await f.select('MAIN');
+      await f.settled(first);
+      const revision = f.events.find((e) => e.topic === 'changes')!.revision;
+      f.markChangesStale();
+      await f.snapshots.invalidate('workspace-1', 'changes');
+      const next = await f.select(
+        'MAIN',
+        {},
+        { sessionNavigation: summary, handoff: { changes: { watchId: first, revision } } }
+      );
+      await vi.waitFor(() =>
+        expect(f.events.some((e) => e.watchId === next && e.topic === 'sessionNavigation')).toBe(
+          true
+        )
+      );
+      expect(f.changes).toHaveBeenCalledTimes(2);
+      expect(f.events.filter((e) => e.topic === 'changes')).toHaveLength(1);
+    } finally {
+      f.close();
+    }
+  });
+
+  it.each([false, true])(
+    'hands off a pending Changes refresh and publishes only a real change (changed=%s)',
+    async (changed) => {
+      const f = fixture();
+      const { promise, resolve } = Promise.withResolvers<{ changes: { path: string }[] }>();
+      try {
+        const first = await f.select('MAIN');
+        await f.settled(first);
+        const revision = f.events.find((e) => e.topic === 'changes')!.revision;
+        f.markChangesStale();
+        f.changes.mockReturnValueOnce(promise);
+        const refresh = f.snapshots.invalidate('workspace-1', 'changes');
+        const next = await f.select(
+          'MAIN',
+          {},
+          { sessionNavigation: summary, handoff: { changes: { watchId: first, revision } } }
+        );
+        const payload = { changes: [{ path: changed ? 'new.txt' : 'first.txt' }] };
+        resolve(payload);
+        await refresh;
+        expect(f.changes).toHaveBeenCalledTimes(2);
+        expect(
+          f.events.filter((e) => e.topic === 'changes' && e.watchId === next).map((e) => e.payload)
+        ).toEqual(changed ? [payload] : []);
+      } finally {
+        resolve({ changes: [] });
+        f.close();
+      }
+    }
+  );
+
   it('passes the authenticated user to each Watch and reinitializes navigation when picking a board', async () => {
     const f = fixture();
     const graph = {

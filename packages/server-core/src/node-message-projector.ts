@@ -1,11 +1,20 @@
 import type { WebSocket } from 'ws';
-import { sessionGroupChangedSchema, type SessionGroupChanged } from '@myagentroam/protocol';
+import {
+  conversationDirectoryChangeSchema,
+  type ConversationDirectoryChange,
+  sessionGroupChangedSchema,
+  type SessionGroupChanged
+} from '@myagentroam/protocol';
 import { watchEventSchema, workbenchEventSchema, type NodeEnvelope } from '@myagentroam/protocol';
 import type { RelayedWorkbenchEvent, WorkbenchRelayService } from './workbench-relay-service.js';
 
 export interface NodeMessageConsumers {
   readonly notification: (nodeId: string, payload: unknown) => Promise<boolean>;
-  readonly hostedConversationActivity: (nodeId: string, payload: unknown) => Promise<boolean>;
+  readonly conversationChange: (
+    nodeId: string,
+    change: ConversationDirectoryChange
+  ) => Promise<unknown>;
+  readonly conversationActivity: (nodeId: string, payload: unknown) => Promise<boolean>;
   readonly recentRuns: (nodeId: string, payload: unknown) => Promise<boolean>;
   readonly sessionGroupChanged: (change: SessionGroupChanged) => Promise<void>;
 }
@@ -27,6 +36,7 @@ const PROJECTED_TYPES = new Set([
   'approval.request',
   'session.external-id',
   'recent-runs',
+  'conversation.change',
   'session.group.changed'
 ]);
 
@@ -80,6 +90,32 @@ export class NodeMessageProjector {
 
   project(nodeId: string, socket: WebSocket, envelope: NodeEnvelope): void {
     switch (envelope.type) {
+      case 'conversation.change': {
+        const parsed = conversationDirectoryChangeSchema.safeParse(envelope.payload);
+        if (!parsed.success) {
+          this.options.sendInvalid(socket, envelope.id);
+          return;
+        }
+        const { conversationId, version } = parsed.data;
+        this.trackDetachedProjection(
+          this.options.conversationChange(nodeId, parsed.data).then(
+            () =>
+              this.options.send(
+                socket,
+                'conversation.ack',
+                { conversationId, version },
+                envelope.id
+              ),
+            () =>
+              this.options.log?.('conversation.directory.commit.failed', {
+                nodeId,
+                conversationId,
+                version
+              })
+          )
+        );
+        return;
+      }
       case 'session.group.changed': {
         const parsed = sessionGroupChangedSchema.safeParse(envelope.payload);
         if (!parsed.success || parsed.data.nodeId !== nodeId) {
@@ -167,7 +203,7 @@ export class NodeMessageProjector {
       return;
     }
     if (
-      event.category === 'hosted-conversation' &&
+      event.category === 'conversation' &&
       record(event.payload) &&
       event.payload.kind === 'notification' &&
       record(event.payload.event) &&
@@ -180,13 +216,13 @@ export class NodeMessageProjector {
       return;
     }
     if (
-      event.category === 'hosted-conversation' &&
+      event.category === 'conversation' &&
       record(event.payload) &&
       event.payload.kind === 'activity'
     ) {
       const projection = { ...event.payload };
       delete projection.kind;
-      this.trackDetachedProjection(this.options.hostedConversationActivity(nodeId, projection));
+      this.trackDetachedProjection(this.options.conversationActivity(nodeId, projection));
       return;
     }
     this.options.relay.publish(event);

@@ -116,7 +116,7 @@ export function nodeDataDirectory(config: NodeConfig, configPath = nodeConfigPat
   return resolve(dirname(configPath));
 }
 
-export function hostedConversationStorePath(
+export function conversationStorePath(
   config: NodeConfig,
   configPath = nodeConfigPath()
 ): string | undefined {

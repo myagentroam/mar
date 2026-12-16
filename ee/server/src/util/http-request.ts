@@ -58,7 +58,7 @@ export function positiveId(value: string): number | undefined {
 
 /** File browsing has a smaller, closed pagination contract than event cursors. */
 
-export { requestHostedConversationNode } from '@myagentroam/server-core/hosted-http-support';
+export { requestConversationNode } from '@myagentroam/server-core/conversation-http-support';
 
 export function logCorrelation(params: unknown): Record<string, string> {
   if (params === null || typeof params !== 'object') return {};

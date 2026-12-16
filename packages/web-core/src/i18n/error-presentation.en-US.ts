@@ -19,7 +19,22 @@ export const errorPresentationEnUS = {
       'Could not convert this BMP image to PNG. Save it as PNG and try again.',
     COMPOSER_IMAGE_LIMIT_EXCEEDED:
       'BMP conversion exceeds the attachment size limit or 16 megapixels. Save a smaller PNG and try again.',
-    HOSTED_CONVERSATION_TEMPLATE_CONFLICT:
+    CONVERSATION_DIRECTORY_NOT_FOUND:
+      'This conversation is no longer in your history. Refresh and try again.',
+    CONVERSATION_PROJECT_NOT_FOUND:
+      'Project not found. Choose another project or leave the conversation ungrouped.',
+    CONVERSATION_PROJECT_NAME_CONFLICT:
+      'A project with this name already exists. Choose another name.',
+    CONVERSATION_PROJECT_NAME_INVALID: 'Enter a project name of 1 to 128 characters.',
+    CONVERSATION_PROJECT_PATCH_EMPTY: 'Choose a project setting to change.',
+    CONVERSATION_CREATE_INTENT_CONFLICT:
+      'This request does not match the original selection. Start a new conversation.',
+    CONVERSATION_CHANGE_VERSION_GAP: 'Conversation changes are still syncing. Try again later.',
+    CONVERSATION_NOT_AUTHORIZED: 'You do not have access to this conversation.',
+    CONVERSATION_NOT_FOUND: 'Conversation not found.',
+    CONVERSATION_INPUT_INVALID: 'Invalid conversation request. Refresh and try again.',
+    CONVERSATION_RESPONSE_INVALID: 'Invalid conversation response. Refresh and try again.',
+    CONVERSATION_TEMPLATE_CONFLICT:
       'The conversation template changed. Wait for the refresh, then select again.',
     SESSION_PAGINATION_NO_PROGRESS:
       'Could not load more sessions because the page did not advance. Retry to continue.',

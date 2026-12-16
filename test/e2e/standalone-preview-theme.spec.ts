@@ -94,7 +94,7 @@ test('Standalone Hosted preview and download share a Relay without HTTP file bod
 }) => {
   await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
   const bytes = Buffer.from('Hosted snapshot z\u00e9ro\n');
-  const filePath = '**/api/nodes/node/hosted-conversations/conversation/files/file';
+  const filePath = '**/api/nodes/node/conversations/conversation/files/file';
   const descriptors: Array<{ range?: { offset: number; length: number } }> = [];
   let carriers = 0;
   let oldRequests = 0;
@@ -127,7 +127,7 @@ test('Standalone Hosted preview and download share a Relay without HTTP file bod
     descriptors.push(descriptor);
     return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
   });
-  await page.routeWebSocket(/\/api\/relay\/node\?hostedConversationId=conversation$/u, (socket) => {
+  await page.routeWebSocket(/\/api\/relay\/node\?conversationId=conversation$/u, (socket) => {
     carriers++;
     const mux = new NodeStreamMux({
       maxStreams: 2,
@@ -136,7 +136,7 @@ test('Standalone Hosted preview and download share a Relay without HTTP file bod
       },
       async accept({ kind, grant }) {
         const descriptor = descriptors[Number(grant)];
-        if (kind !== 'hosted-file-download' || descriptor === undefined) return undefined;
+        if (kind !== 'conversation-file-download' || descriptor === undefined) return undefined;
         return async (stream) => {
           const { offset, length } = descriptor.range ?? { offset: 0, length: bytes.byteLength };
           await stream.write(bytes.subarray(offset, offset + length));

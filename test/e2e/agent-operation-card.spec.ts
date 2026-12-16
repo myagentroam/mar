@@ -46,6 +46,9 @@ for (const [theme, width] of [
     const lastSummary = last.locator(':scope > summary');
     await expect(firstSummary).toHaveText(/Agent collaboration\s*8 records/);
     await expect(lastSummary).toHaveText(/Agent collaboration\s*1 record/);
+    await expect(
+      page.locator('.user_message').filter({ hasText: 'The isolated build passed.' })
+    ).toHaveCount(0);
     await expect(page.getByText('Review complete.')).toBeVisible();
     await expect(page.getByText('Thanks for the review.')).toBeVisible();
     const visitor = page.locator('.user_message').filter({ hasText: 'Thanks for the review.' });

@@ -1,4 +1,8 @@
-import type { AgentExtension, ExtensionSource } from '@myagentroam/agent/extensions';
+import {
+  SESSION_CONTEXT_PROVIDER,
+  type AgentExtension,
+  type ExtensionSource
+} from '@myagentroam/agent/extensions';
 import { intelligentUiReplyGuidance } from '../intelligent-ui.js';
 import { marAgentCompactExtensionSource, type MarAgentCompactState } from './compact-extensions.js';
 
@@ -25,7 +29,8 @@ function replyPresentation(enabled: (sessionId: string) => boolean): AgentExtens
 /** Composes Node's MAR Agent extensions for workspace and hosted runtimes. */
 export function marAgentRuntimeExtensionSource(
   state: MarAgentCompactState,
-  intelligentUi: (sessionId: string) => boolean = () => false
+  intelligentUi: (sessionId: string) => boolean = () => false,
+  conversation?: ConversationContext
 ): ExtensionSource {
   const compactSource = marAgentCompactExtensionSource(state);
   const presentation = replyPresentation(intelligentUi);
@@ -59,9 +64,39 @@ export function marAgentRuntimeExtensionSource(
               );
             }
           },
-          presentation
+          presentation,
+          ...(conversation ? [conversationContext(conversation)] : [])
         ]
       };
+    }
+  };
+}
+
+interface ConversationContext {
+  readonly sessionId: string;
+  readonly personalInstructions?: string;
+  readonly conversationPreferences?: string;
+}
+
+// These are preferences, not Host instructions. Explicit empty snapshots supersede old data
+// after a clear, file removal or template change. The SDK owns deduplication and recovery.
+function conversationContext(input: ConversationContext): AgentExtension {
+  const items = [
+    { id: 'mar.node.conversation.account', content: input.personalInstructions || '(none)' },
+    {
+      id: 'mar.node.conversation.inbox',
+      content: input.conversationPreferences || '(none)'
+    }
+  ];
+  return {
+    id: 'mar.node.conversation',
+    apiVersion: '1.0',
+    attachSession(context) {
+      if (context.sessionId !== input.sessionId) return;
+      context.services.provide(SESSION_CONTEXT_PROVIDER, {
+        collect: () => [],
+        requestContext: () => ({ items })
+      });
     }
   };
 }

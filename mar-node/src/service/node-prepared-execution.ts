@@ -2,14 +2,14 @@ import { isWorkspaceSessionExecution, type PreparedExecution } from '@myagentroa
 import { PREPARED_MARCTL_CREDENTIAL } from './marctl-caller.js';
 
 const HOSTED_RUNTIME_OPERATIONS = new Set([
-  'conversation.hosted.get',
-  'conversation.hosted.watch',
-  'conversation.hosted.model-options',
-  'conversation.hosted.create',
-  'conversation.hosted.template.switch',
-  'conversation.hosted.message',
-  'conversation.hosted.rollback',
-  'conversation.hosted.config.update'
+  'conversation.runtime.get',
+  'conversation.runtime.watch',
+  'conversation.runtime.model-options',
+  'conversation.runtime.create',
+  'conversation.runtime.template.switch',
+  'conversation.runtime.message',
+  'conversation.runtime.rollback',
+  'conversation.runtime.config.update'
 ]);
 
 /** Projects only Server-authorized resources into the existing Node domain inputs. */
@@ -20,7 +20,7 @@ export function projectPreparedExecution(
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
   const {
-    __hostedOwnerProbe: _untrustedProbe,
+    __conversationOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
     connectors: _untrustedConnectors,
     marAgentConnectors: _untrustedMarAgentConnectors,
@@ -56,16 +56,20 @@ export function projectPreparedExecution(
     intelligentUi !== undefined &&
     (operation === 'session.start' ||
       operation === 'session.message' ||
-      operation === 'conversation.hosted.message')
+      operation === 'conversation.runtime.message')
       ? { __intelligentUi: intelligentUi }
       : {};
   if (hosted) {
     return {
       ...input,
       ...replyGuidance,
-      ...(operation === 'conversation.hosted.get' &&
-      prepared?.dispatchHints?.hostedOwnerProbe === true
-        ? { __hostedOwnerProbe: true }
+      ...(operation === 'conversation.runtime.message' &&
+      typeof prepared?.personalInstructions === 'string'
+        ? { personalInstructions: prepared.personalInstructions }
+        : {}),
+      ...(operation === 'conversation.runtime.get' &&
+      prepared?.dispatchHints?.conversationOwnerProbe === true
+        ? { __conversationOwnerProbe: true }
         : {}),
       ...(model?.selected === undefined ? {} : { __marAgentModel: model.selected }),
       ...(model?.catalog === undefined ? {} : { __marAgentModels: model.catalog }),
@@ -74,7 +78,7 @@ export function projectPreparedExecution(
         ? {}
         : { __marAgentRuntimeScopeId: model.runtimeScopeId }),
       ...(search === undefined ? {} : { __searchBackendAvailable: search }),
-      ...(operation !== 'conversation.hosted.message' || prepared?.connectors === undefined
+      ...(operation !== 'conversation.runtime.message' || prepared?.connectors === undefined
         ? {}
         : { __marAgentConnectors: prepared.connectors })
     };

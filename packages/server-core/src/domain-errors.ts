@@ -29,9 +29,11 @@ export function domainErrorStatus(code: string): number {
     code === 'WORKSPACE_NOT_FOUND' ||
     code === 'RUN_NOT_FOUND' ||
     code === 'APPROVAL_NOT_FOUND' ||
-    code === 'HOSTED_CONVERSATION_NOT_FOUND' ||
-    code === 'HOSTED_CONVERSATION_FILE_NOT_FOUND' ||
-    code === 'HOSTED_CONVERSATION_UPLOAD_NOT_FOUND' ||
+    code === 'CONVERSATION_DIRECTORY_NOT_FOUND' ||
+    code === 'CONVERSATION_PROJECT_NOT_FOUND' ||
+    code === 'CONVERSATION_NOT_FOUND' ||
+    code === 'CONVERSATION_FILE_NOT_FOUND' ||
+    code === 'CONVERSATION_UPLOAD_NOT_FOUND' ||
     code === 'USER_NOT_FOUND' ||
     code === 'ORGANIZATION_NOT_FOUND' ||
     code === 'CONNECTOR_INSTANCE_NOT_FOUND' ||
@@ -98,16 +100,19 @@ export function domainErrorStatus(code: string): number {
         code === 'CONVERSATION_TEMPLATE_NAME_CONFLICT' ||
         code === 'CONVERSATION_TEMPLATE_NOT_PUBLISHED' ||
         code === 'CONVERSATION_TEMPLATE_PUBLISH_FAILED' ||
-        code === 'HOSTED_CONVERSATION_UPGRADE_FAILED' ||
-        code === 'HOSTED_CONVERSATION_QUOTA_EXCEEDED' ||
-        code === 'HOSTED_CONVERSATION_STATE_INVALID' ||
-        code === 'HOSTED_CONVERSATION_TEMPLATE_CONFLICT' ||
-        code === 'HOSTED_CONVERSATION_RUN_ACTIVE' ||
-        code === 'HOSTED_CONVERSATION_START_CANCELLED' ||
-        code === 'HOSTED_CONVERSATION_ROLLBACK_TARGET_INVALID' ||
-        code === 'HOSTED_CONVERSATION_FILE_CONFLICT' ||
-        code === 'HOSTED_CONVERSATION_UPLOAD_STATE_INVALID' ||
-        code === 'HOSTED_CONVERSATION_UPLOAD_INCOMPLETE' ||
+        code === 'CONVERSATION_UPGRADE_FAILED' ||
+        code === 'CONVERSATION_QUOTA_EXCEEDED' ||
+        code === 'CONVERSATION_STATE_INVALID' ||
+        code === 'CONVERSATION_PROJECT_NAME_CONFLICT' ||
+        code === 'CONVERSATION_CREATE_INTENT_CONFLICT' ||
+        code === 'CONVERSATION_CHANGE_VERSION_GAP' ||
+        code === 'CONVERSATION_TEMPLATE_CONFLICT' ||
+        code === 'CONVERSATION_RUN_ACTIVE' ||
+        code === 'CONVERSATION_START_CANCELLED' ||
+        code === 'CONVERSATION_ROLLBACK_TARGET_INVALID' ||
+        code === 'CONVERSATION_FILE_CONFLICT' ||
+        code === 'CONVERSATION_UPLOAD_STATE_INVALID' ||
+        code === 'CONVERSATION_UPLOAD_INCOMPLETE' ||
         code === 'CODEX_CREDENTIAL_SCOPE_CONFLICT' ||
         code === 'MAIL_TEMPLATE_REVISION_CONFLICT' ||
         code === 'MAIL_TEMPLATE_DEFAULT' ||
@@ -135,7 +140,7 @@ export function domainErrorStatus(code: string): number {
             code === 'MCP_SOURCE_FORBIDDEN' ||
             code === 'TEMPLATE_RESOURCE_ADMIN_REQUIRED' ||
             code === 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED' ||
-            code === 'HOSTED_CONVERSATION_NOT_AUTHORIZED' ||
+            code === 'CONVERSATION_NOT_AUTHORIZED' ||
             code === 'CODEX_CREDENTIAL_SCOPE_FORBIDDEN' ||
             code === 'MAIL_ACCESS_DENIED'
           ? 403

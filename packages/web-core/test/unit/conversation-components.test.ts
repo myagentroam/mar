@@ -1749,7 +1749,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(idle).not.toContain('mar-session-activity');
   });
 
-  it.each(['workspace', 'hosted'] as const)(
+  it.each(['workspace', 'conversation'] as const)(
     'shows the %s welcome only for a ready empty conversation',
     async (emptyPrompt) => {
       const props = {

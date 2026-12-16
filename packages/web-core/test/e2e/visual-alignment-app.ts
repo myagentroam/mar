@@ -4,18 +4,18 @@ import {
   bilingualNotificationTitle
 } from '../support/unicode-layout-fixtures.js';
 import {
-  hostedConversationSubmissionContext,
-  type createHostedConversationWorkspaceService
-} from '../../src/service/hosted-conversation-workspace-service.js';
+  conversationSubmissionContext,
+  type createConversationWorkspaceService
+} from '../../src/service/conversation-workspace-service.js';
 import { computed, h, ref, resolveDirective, withDirectives } from 'vue';
-import type { HostedConversationActivity } from '@myagentroam/protocol';
+import type { ConversationActivity } from '@myagentroam/protocol';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import SharedTooltipFixture from './shared-tooltip-fixture.vue';
 import '../../src/styles.css';
 import ConversationComposer from '../../src/view/composer/ConversationComposer.vue';
 import ComposerToolbar from '../../src/view/composer/ComposerToolbar.vue';
-import HostedConversationComposer from '../../src/view/conversation/HostedConversationComposer.vue';
+import ConversationMessageComposer from '../../src/view/conversation/ConversationMessageComposer.vue';
 import ThemeSettings from '../../src/view/settings/ThemeSettings.vue';
 import WebPerformanceIndicator from '../../src/view/workbench/WebPerformanceIndicator.vue';
 import ConversationScroll from '../../src/view/conversation/ConversationScroll.vue';
@@ -91,7 +91,7 @@ const actionState = new URLSearchParams(location.search);
 const interrupting = actionState.has('interrupt');
 const cancelling = actionState.has('cancelling');
 const submitting = actionState.has('submitting');
-const hostedSnapshot = ref({
+const conversationSnapshot = ref({
   conversation: {
     id: 'conversation',
     nodeId: 'node',
@@ -101,8 +101,10 @@ const hostedSnapshot = ref({
       status: cancelling ? 'CANCELLING' : interrupting ? 'RUNNING' : 'IDLE',
       version: 1,
       updatedAt: 1
-    } satisfies HostedConversationActivity,
-    templateName: new URLSearchParams(location.search).get('template-name') ?? 'Template'
+    } satisfies ConversationActivity,
+    templateName: new URLSearchParams(location.search).get('template-name') ?? 'Template',
+    projectId: null,
+    directoryVersion: 1
   },
   run:
     interrupting || cancelling
@@ -115,22 +117,22 @@ const hostedSnapshot = ref({
         { id: 'two', name: 'Model Two' }
       ]
 });
-const hostedWorkspace = {
+const conversationWorkspace = {
   templateChanging: ref(false),
-  snapshot: hostedSnapshot,
+  snapshot: conversationSnapshot,
   selectedNodeId: ref('node'),
   selectedConversationId: ref('conversation'),
   messageSubmitting: ref(submitting),
   messageSubmissionContext: ref(
-    submitting ? hostedConversationSubmissionContext('node', 'conversation') : undefined
+    submitting ? conversationSubmissionContext('node', 'conversation') : undefined
   ),
   turns: ref([]),
   watchReady: ref(true),
   watchFailureCode: ref(undefined),
   updateConfiguration: async ({ modelId }: { modelId: string }) => {
-    hostedSnapshot.value.conversation.modelId = modelId;
+    conversationSnapshot.value.conversation.modelId = modelId;
   }
-} as unknown as ReturnType<typeof createHostedConversationWorkspaceService>;
+} as unknown as ReturnType<typeof createConversationWorkspaceService>;
 const modelOptions = new URLSearchParams(location.search).has('model-options');
 const selectStates = new URLSearchParams(location.search).has('select-states');
 const modelEffortSelection = ref('model:one');
@@ -271,8 +273,8 @@ const emptyConversationFixture = {
           },
           { default: () => (hasTurns.value ? h('p', 'First message') : null) }
         ),
-        h(HostedConversationComposer, {
-          workspace: hostedWorkspace,
+        h(ConversationMessageComposer, {
+          workspace: conversationWorkspace,
           connected: true,
           mobileViewport: mobile,
           readonly: false,
@@ -291,8 +293,8 @@ const app = createApp({
           ])
         : null,
       new URLSearchParams(location.search).has('hosted')
-        ? h(HostedConversationComposer, {
-            workspace: hostedWorkspace,
+        ? h(ConversationMessageComposer, {
+            workspace: conversationWorkspace,
             mobileViewport: mobile,
             readonly: false,
             readonlyReason: ''

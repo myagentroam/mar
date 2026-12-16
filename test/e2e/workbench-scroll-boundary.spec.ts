@@ -83,17 +83,24 @@ for (const { width, theme } of [
     await expect(inbox).toBeInViewport({ ratio: 1 });
     const inboxBox = (await inbox.boundingBox())!;
     const workBox = (await work.boundingBox())!;
+    const automation = navigation.getByRole('button', { name: '自动化', exact: true });
+    const conversations = navigation.getByRole('button', { name: '对话', exact: true });
+    const automationBox = (await automation.boundingBox())!;
+    const conversationsBox = (await conversations.boundingBox())!;
+    const boundaries = [
+      [inboxBox, workBox],
+      [automationBox, conversationsBox]
+    ] as const;
     if (mobile) {
-      const conversations = navigation.getByRole('button', { name: '对话', exact: true });
       const management = navigation.getByRole('button', { name: '管理', exact: true });
       const settings = navigation.getByRole('button', { name: '设置', exact: true });
       await expect(settings).toBeInViewport({ ratio: 1 });
-      await expect(dividers).toHaveCount(2);
-      const boundaries = [
-        [inboxBox, workBox],
-        [(await conversations.boundingBox())!, (await management.boundingBox())!]
+      await expect(dividers).toHaveCount(3);
+      const mobileBoundaries = [
+        ...boundaries,
+        [conversationsBox, (await management.boundingBox())!]
       ] as const;
-      for (const [index, [before, after]] of boundaries.entries()) {
+      for (const [index, [before, after]] of mobileBoundaries.entries()) {
         const divider = dividers.nth(index);
         await expect(divider).toBeVisible();
         const line = (await divider.boundingBox())!;
@@ -109,16 +116,19 @@ for (const { width, theme } of [
       }
       expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
     } else {
-      await expect(dividers).toHaveCount(1);
-      await expect(dividers).toBeVisible();
-      const line = (await dividers.boundingBox())!;
-      expect(line.height).toBe(1);
-      expect(line.width).toBeLessThan(inboxBox.width);
-      expect(line.x + line.width / 2).toBeCloseTo(inboxBox.x + inboxBox.width / 2, 0);
-      const gapAbove = line.y - (inboxBox.y + inboxBox.height);
-      const gapBelow = workBox.y - (line.y + line.height);
-      expect(gapAbove).toBeGreaterThan(0);
-      expect(gapBelow - gapAbove).toBeCloseTo(3, 0);
+      await expect(dividers).toHaveCount(2);
+      for (const [index, [before, after]] of boundaries.entries()) {
+        const divider = dividers.nth(index);
+        await expect(divider).toBeVisible();
+        const line = (await divider.boundingBox())!;
+        expect(line.height).toBe(1);
+        expect(line.width).toBeLessThan(before.width);
+        expect(line.x + line.width / 2).toBeCloseTo(before.x + before.width / 2, 0);
+        const gapAbove = line.y - (before.y + before.height);
+        const gapBelow = after.y - (line.y + line.height);
+        expect(gapAbove).toBeGreaterThan(0);
+        expect(gapBelow - gapAbove).toBeCloseTo(3, 0);
+      }
     }
     await page.screenshot({
       path: testInfo.outputPath(mobile ? `mobile-menu-${theme}.png` : `inbox-desktop-${theme}.png`),

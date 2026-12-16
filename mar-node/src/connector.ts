@@ -217,34 +217,32 @@ const CONVERSATION_TEMPLATE_OPERATIONS = [
   'conversation.template.version.inspect'
 ] as const;
 
-const HOSTED_CONVERSATION_OPERATIONS = [
-  'conversation.hosted.list',
-  'conversation.hosted.model-options',
-  'conversation.hosted.create',
-  'conversation.hosted.get',
-  'conversation.hosted.history',
-  'conversation.hosted.watch',
-  'conversation.hosted.unwatch',
-  'conversation.hosted.message',
-  'conversation.hosted.rollback',
-  'conversation.hosted.interrupt',
-  'conversation.hosted.config.update',
-  'conversation.hosted.template.switch',
-  'conversation.hosted.metadata.update',
-  'conversation.hosted.image.read',
-  'conversation.hosted.tool-resource.read',
-  'conversation.hosted.files.list',
-  'conversation.hosted.file.read',
-  'conversation.hosted.file.describe',
-  'conversation.hosted.file.stream.prepare',
-  'conversation.hosted.file.delete',
-  'conversation.hosted.files.upload.preflight',
-  'conversation.hosted.files.upload.create',
-  'conversation.hosted.files.upload.status',
-  'conversation.hosted.files.upload.stream.prepare',
-  'conversation.hosted.files.upload.complete',
-  'conversation.hosted.files.upload.cancel',
-  'conversation.hosted.delete'
+const CONVERSATION_OPERATIONS = [
+  'conversation.runtime.model-options',
+  'conversation.runtime.create',
+  'conversation.runtime.get',
+  'conversation.runtime.history',
+  'conversation.runtime.watch',
+  'conversation.runtime.unwatch',
+  'conversation.runtime.message',
+  'conversation.runtime.rollback',
+  'conversation.runtime.interrupt',
+  'conversation.runtime.config.update',
+  'conversation.runtime.template.switch',
+  'conversation.runtime.image.read',
+  'conversation.runtime.tool-resource.read',
+  'conversation.runtime.files.list',
+  'conversation.runtime.file.read',
+  'conversation.runtime.file.describe',
+  'conversation.runtime.file.stream.prepare',
+  'conversation.runtime.file.delete',
+  'conversation.runtime.files.upload.preflight',
+  'conversation.runtime.files.upload.create',
+  'conversation.runtime.files.upload.status',
+  'conversation.runtime.files.upload.stream.prepare',
+  'conversation.runtime.files.upload.complete',
+  'conversation.runtime.files.upload.cancel',
+  'conversation.runtime.delete'
 ] as const;
 const CONVERSATION_HOSTING_MAINTENANCE_OPERATIONS = [
   'conversation.hosting.storage.inspect',
@@ -639,9 +637,10 @@ export class NodeConnector {
         nodeGeneration: () => this.nodeGeneration,
         sessionWatchSlots: this.sessionWatchSlots,
         emitWatchEvent: (payload) => this.send('watch.event', payload),
-        nextWorkbenchEvent: (payload) =>
-          this.workbenchEventService.next('hosted-conversation', payload),
+        nextWorkbenchEvent: (payload) => this.workbenchEventService.next('conversation', payload),
         emitWorkbenchEvent: (event) => this.workbenchEventService.publish(event),
+        sendConversationDirectoryChange: (type, payload) => this.send(type, payload),
+        controlConnected: () => this.controlChannel.connected(),
         readImage: (runId, imageRef, gifPreview) =>
           this.runAttachmentService.readNative(runId, imageRef, gifPreview),
         assertCanStartWork: () => {
@@ -1840,6 +1839,7 @@ export class NodeConnector {
       onMessage: (raw) => this.handleMessage(raw),
       onClose: (code, reason) => {
         this.connectorSync.disconnected();
+        this.conversationHosting.controlDisconnected();
         this.nodeRequests.disconnect();
         this.promptCompletion?.disconnect();
         this.usageOutbox?.disconnected();
@@ -1892,6 +1892,8 @@ export class NodeConnector {
         );
       },
       usageAck: (payload) => this.usageOutbox?.handle(createEnvelope('usage.ack', payload)),
+      conversationDirectoryAck: (payload, replyTo) =>
+        this.conversationHosting.directoryChangeAck(payload, replyTo),
       sessionGroupAck: (payload) => {
         const parsed = sessionGroupChangedSchema.safeParse(payload);
         if (!parsed.success) return;
@@ -1916,6 +1918,7 @@ export class NodeConnector {
       },
       connected: (payload) => {
         this.usageOutbox?.connected(payload);
+        this.conversationHosting.controlConnected();
         this.connectionLifecycle.connected();
         this.scheduledRunAuthorization.setFeatures(payload);
         for (const change of this.pendingSessionGroups.values())
@@ -2003,7 +2006,7 @@ export class NodeConnector {
           ? tcpForwarding.accept({ kind, grant })
           : kind === 'terminal'
             ? this.terminalService.streams.consume(grant)
-            : kind === 'hosted-file-upload' || kind === 'hosted-file-download'
+            : kind === 'conversation-file-upload' || kind === 'conversation-file-download'
               ? this.conversationHosting.consumeFileStream(kind, grant)
               : kind === 'browser-rfb'
                 ? this.browserService?.consumePictureStream(grant, { type: 'relay' })
@@ -2315,7 +2318,7 @@ export class NodeConnector {
         if (handler === undefined) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
         return handler(data);
       });
-    for (const operation of HOSTED_CONVERSATION_OPERATIONS)
+    for (const operation of CONVERSATION_OPERATIONS)
       this.operationRouter.register(operation, (data) => {
         const handler = this.conversationHosting.handler(operation);
         if (handler === undefined) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
@@ -3016,8 +3019,8 @@ export class NodeConnector {
     return this.gitExecutionService;
   }
 
-  private send(type: string, payload: unknown, replyTo?: string): void {
-    this.controlChannel.send(type, payload, replyTo);
+  private send(type: string, payload: unknown, replyTo?: string): string | undefined {
+    return this.controlChannel.send(type, payload, replyTo);
   }
 
   private sendEnvelope(envelope: NodeEnvelope): void {

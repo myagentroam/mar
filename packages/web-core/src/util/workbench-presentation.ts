@@ -8,7 +8,7 @@ export {
   preciseElapsedDurationLabel,
   workingElapsedLabel
 } from './time-presentation.js';
-export { hostedConversationTitle } from './hosted-conversation-presentation.js';
+export { conversationTitle } from './conversation-title.js';
 export { absoluteMessageTime } from './conversation-presentation.js';
 export { currentChangesBranch, fileSizeLabel } from './file-presentation.js';
 export { errorMessage } from './error-presentation.js';

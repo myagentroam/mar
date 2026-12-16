@@ -1,4 +1,4 @@
-export type SessionWatchSlotKind = 'session' | 'hosted-conversation';
+export type SessionWatchSlotKind = 'session' | 'conversation';
 export type SessionWatchSlotToken = symbol;
 export type SessionWatchPosition = 'primary' | 'secondary';
 
@@ -25,7 +25,7 @@ export class SessionWatchSlotCoordinator {
     const previous = this.slots.get(ownerKey);
     if (previous !== undefined) {
       for (const [slotKey, slot] of previous) {
-        if (kind === 'hosted-conversation' || slotKey === 'hosted' || slotKey === key) {
+        if (kind === 'conversation' || slotKey === 'hosted' || slotKey === key) {
           previous.delete(slotKey);
           slot.release();
         }

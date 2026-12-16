@@ -3,6 +3,52 @@ import { describe, expect, it, vi } from 'vitest';
 import { createTestNodeMessageProjector } from './support/node-message-projector.js';
 
 describe('Node message projection boundaries', () => {
+  it('acknowledges directory changes only after durable acceptance and isolates malformed input', async () => {
+    const send = vi.fn(),
+      sendInvalid = vi.fn(),
+      socket = {} as never;
+    let accept!: () => void;
+    const store = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          accept = resolve;
+        })
+    );
+    const projector = createTestNodeMessageProjector({
+      relay: { publish: vi.fn() } as never,
+      send,
+      sendInvalid,
+      conversationChange: store
+    });
+    const change = {
+      userId: 7,
+      templateId: 't',
+      version: 2,
+      kind: 'title',
+      conversationId: 'c',
+      title: 'Title',
+      final: true
+    };
+    const envelope = createEnvelope('conversation.change', { ...change, nodeId: 'impostor' });
+    expect(projector.handles(envelope.type)).toBe(true);
+    projector.project('node', socket, envelope);
+    expect(store).toHaveBeenCalledExactlyOnceWith('node', change);
+    expect(send).not.toHaveBeenCalled();
+    accept();
+    await projector.drain();
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      socket,
+      'conversation.ack',
+      { conversationId: 'c', version: 2 },
+      envelope.id
+    );
+    projector.project('node', socket, { ...envelope, payload: { ...change, userId: 0 } });
+    expect(sendInvalid).toHaveBeenCalledOnce();
+    store.mockRejectedValueOnce(new Error('storage failed'));
+    projector.project('node', socket, envelope);
+    await projector.drain();
+    expect(send).toHaveBeenCalledOnce();
+  });
   it('drains admitted hosted activity and ordered session projections', async () => {
     let releaseActivity!: () => void;
     let releaseSession!: () => void;
@@ -16,7 +62,7 @@ describe('Node message projection boundaries', () => {
       relay: { publish: vi.fn() } as never,
       send: vi.fn(),
       sendInvalid: vi.fn(),
-      hostedConversationActivity: async () => {
+      conversationActivity: async () => {
         await activity;
         return true;
       }
@@ -26,7 +72,7 @@ describe('Node message projection boundaries', () => {
       { send() {} } as never,
       createEnvelope('workbench.event', {
         sequence: 1,
-        category: 'hosted-conversation',
+        category: 'conversation',
         payload: { kind: 'activity' }
       })
     );

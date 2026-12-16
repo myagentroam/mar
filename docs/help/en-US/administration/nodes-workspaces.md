@@ -38,9 +38,9 @@ If you manage an organization resource, select **Grant** beside its Node or Work
 
 ## Host conversations and manage storage
 
-In Node details, enable hosting on a supported online Linux Node. In Community Edition, Admin can use an owned personal Node. In Enterprise Edition, use an organization Node; previously enabled personal Nodes can still be disabled. Disabling preserves files and history. Wait for active tasks to finish first. See [conversation templates](conversation-templates.md).
+In Node details, enable **Conversation hosting** on a supported online Linux Node. In Community Edition, Admin can use an owned personal Node. In Enterprise Edition, use an organization Node; previously enabled personal Nodes can still be disabled. Disabling preserves files and history. Wait for active tasks to finish first. See [conversation templates](conversation-templates.md).
 
-At 85% usage on the filesystem containing the hosted-conversation directory, check available space. At 95%, new conversations are blocked, but existing conversations remain available. If storage information isn't available, check the reported cause before cleanup.
+At 85% usage on the filesystem containing the conversation storage directory, check available space. At 95%, new conversations are blocked, but existing conversations remain available. If storage information isn't available, check the reported cause before cleanup.
 
 **Cleanup permanently deletes inactive conversations and files.** Choose a threshold of 1–365 days and preview the count and estimated space before confirming. Conversations in use, including active tasks, uploads, and open conversations, are skipped. The actual count may change after preview. Automatic cleanup runs every 24 hours with a default threshold of 60 days.
 

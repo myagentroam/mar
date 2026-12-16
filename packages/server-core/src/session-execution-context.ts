@@ -43,7 +43,7 @@ export async function prepareSessionExecutionContext(input: {
       { type: 'delegation' },
       input.user.marctlExpiresAt
     ),
-    input.instructions?.get(input.user.userId),
+    input.instructions?.forWorkspace(input.user.userId),
     input.git === undefined ? undefined : prepareGitExecutionContext(input.git, input.user.userId),
     input.model === undefined
       ? undefined

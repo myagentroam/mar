@@ -714,7 +714,7 @@ describe('Node broker resource scope lifecycle', () => {
   });
 });
 
-it.each(['session.start', 'session.message', 'conversation.hosted.message'])(
+it.each(['session.start', 'session.message', 'conversation.runtime.message'])(
   'rejects %s before preparing an input for a Node without durable receipts',
   async (operation) => {
     const f = fixture(null);

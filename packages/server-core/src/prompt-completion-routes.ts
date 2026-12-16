@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { HostedNodeControl } from './hosted-contracts.js';
 import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
 import {
@@ -22,6 +21,12 @@ import {
   PromptCompletionRelayService
 } from './prompt-completion-relay-service.js';
 
+type CompletionNode = {
+  readonly id: string;
+  readonly metadata: string;
+  readonly connected: boolean;
+  readonly disabled: boolean;
+};
 const cancelInput = z
   .object({
     target: promptCompletionTargetSchema,
@@ -39,7 +44,9 @@ export function registerPromptCompletionRoutes(input: {
   readonly resources: {
     assertCanUseWorkspace(userId: number, nodeId: string, workspaceId: string): Promise<unknown>;
   };
-  readonly nodeControl: WorkspaceNodeControl & Pick<HostedNodeControl, 'listNodes'>;
+  readonly nodeControl: WorkspaceNodeControl & {
+    listNodes(): readonly CompletionNode[] | Promise<readonly CompletionNode[]>;
+  };
   readonly publicOrigin?: string;
 }): void {
   const { app, database, nodeControl, models, runtimeModels, resources } = input;

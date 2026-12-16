@@ -154,7 +154,7 @@ describe('Conversation Show Aggregation', () => {
   it('Keep localized error summaries together with details and request identifiers', () => {
     const message = errorMessage(
       new ApiError(
-        'HOSTED_CONVERSATION_ROLLBACK_TARGET_INVALID',
+        'CONVERSATION_ROLLBACK_TARGET_INVALID',
         'The rollback target is invalid.',
         {},
         'The history boundary changed.',
@@ -165,7 +165,7 @@ describe('Conversation Show Aggregation', () => {
     );
 
     expect(message).toContain('The rollback boundary changed');
-    expect(message).toContain('HOSTED_CONVERSATION_ROLLBACK_TARGET_INVALID');
+    expect(message).toContain('CONVERSATION_ROLLBACK_TARGET_INVALID');
     expect(message).toContain('The history boundary changed.');
     expect(message).toContain('server-request-1');
     expect(message).toContain('node-request-1');

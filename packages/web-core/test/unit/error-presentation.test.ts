@@ -18,7 +18,7 @@ it.each(['en-US', 'zh-CN'] as const)(
       'FILE_NOT_FOUND',
       'PERMISSION_DENIED',
       'CAPABILITY_UNAVAILABLE',
-      'HOSTED_CONVERSATION_FILE_NOT_FOUND'
+      'CONVERSATION_FILE_NOT_FOUND'
     ]) {
       const error = new ApiError(
         code,

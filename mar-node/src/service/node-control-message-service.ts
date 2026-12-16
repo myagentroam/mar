@@ -20,6 +20,7 @@ interface NodeControlMessageServiceOptions {
     bindings: { file?: string; relay?: string }
   ) => void;
   readonly usageAck?: (payload: unknown) => void;
+  readonly conversationDirectoryAck?: (payload: unknown, replyTo: string | undefined) => void;
   readonly sessionGroupAck?: (payload: unknown) => void;
   readonly automationSessionRemovalAck?: (payload: unknown) => void;
   readonly bindUsage?: (payload: unknown) => void;
@@ -117,6 +118,10 @@ export class NodeControlMessageService {
       return;
     if (envelope.type === 'usage.ack') {
       this.options.usageAck?.(envelope.payload);
+      return;
+    }
+    if (envelope.type === 'conversation.ack') {
+      this.options.conversationDirectoryAck?.(envelope.payload, envelope.replyTo);
       return;
     }
     if (envelope.type === 'ack') {

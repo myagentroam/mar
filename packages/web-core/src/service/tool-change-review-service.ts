@@ -8,7 +8,7 @@ export interface ToolChangeScope {
   readonly nodeId: string;
   readonly workspaceId: string;
   readonly sessionId: string;
-  readonly scope: 'SESSION' | 'HOSTED';
+  readonly scope: 'SESSION' | 'CONVERSATION';
 }
 
 export function toolChangeOpenIntent(
@@ -43,7 +43,7 @@ export async function loadToolChangeDiff(
   const prefix =
     source.scope === 'SESSION'
       ? `/api/agent-sessions/${encodeURIComponent(source.sessionId)}/tool-resources/${encodeURIComponent(source.diff.resourceRef)}`
-      : `/api/nodes/${encodeURIComponent(tab.nodeId)}/hosted-conversations/${encodeURIComponent(source.sessionId)}/tool-resources/${encodeURIComponent(source.diff.resourceRef)}`;
+      : `/api/nodes/${encodeURIComponent(tab.nodeId)}/conversations/${encodeURIComponent(source.sessionId)}/tool-resources/${encodeURIComponent(source.diff.resourceRef)}`;
   const chunks: string[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;

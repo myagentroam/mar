@@ -14,7 +14,7 @@ describe('Shared workbench routes', () => {
     ['?view=conversations&node=&conversation=c', undefined],
     ['?view=unknown&node=n&conversation=c', undefined]
   ])('restores only a complete Hosted target: %s', (search, expected) => {
-    expect(parseWorkbenchRoute({ search }).hostedConversation).toEqual(expected);
+    expect(parseWorkbenchRoute({ search }).conversation).toEqual(expected);
   });
 
   it('does not interpret product management identifiers', () => {
@@ -47,8 +47,8 @@ describe('Shared workbench routes', () => {
     });
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
     const view = ref<WorkbenchView>('conversations');
-    const selectedHostedNodeId = ref<string | undefined>('node / one');
-    const selectedHostedConversationId = ref<string | undefined>('conversation&two');
+    const selectedConversationNodeId = ref<string | undefined>('node / one');
+    const selectedConversationId = ref<string | undefined>('conversation&two');
     const service = createWorkbenchRouteService({
       nodes: ref([]),
       sessions: ref([]),
@@ -57,20 +57,20 @@ describe('Shared workbench routes', () => {
       draftInput: ref(''),
       view,
       managementSection: ref('custom-section'),
-      selectedHostedNodeId,
-      selectedHostedConversationId,
+      selectedConversationNodeId,
+      selectedConversationId,
       activateWorkspace: vi.fn(async () => true),
       openSession: vi.fn(async () => undefined),
       lookupSession: vi.fn(async () => undefined),
       openDraft: vi.fn(),
       notice: vi.fn()
     });
-    expect(service.hostedConversationRoute).toEqual({ nodeId: 'n', conversationId: 'c' });
+    expect(service.conversationRoute).toEqual({ nodeId: 'n', conversationId: 'c' });
     service.sync();
     expect(url.searchParams.get('node')).toBe('node / one');
     expect(url.searchParams.get('conversation')).toBe('conversation&two');
     expect(url.searchParams.has('skill')).toBe(false);
-    selectedHostedConversationId.value = undefined;
+    selectedConversationId.value = undefined;
     service.sync();
     expect(url.searchParams.has('node')).toBe(false);
     expect(url.searchParams.has('conversation')).toBe(false);

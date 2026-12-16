@@ -269,6 +269,62 @@ describe('Shared Workspace Watch', () => {
     service.stop();
   });
 
+  it('acknowledges ready snapshots across consecutive navigation switches, not restarts', async () => {
+    const target = { nodeId: 'node-1', workspaceId: 'workspace-1' };
+    let anchor = 'one';
+    const requests: Array<{
+      watchId: string;
+      workbenchConnectionId: string;
+      topics: { handoff?: unknown };
+    }> = [];
+    const service = createWorkspaceWatchService({
+      workspaceTarget: ref(target),
+      workspaces: ref([{ id: target.workspaceId, kind: 'GIT_WORKSPACE' as const }]),
+      heartbeatMs: 15_000,
+      sessionNavigation: () => ({ sessionIds: [], summaryAnchors: [anchor], limit: 100 }),
+      request: (_path, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return Promise.resolve({ accepted: true }) as never;
+      },
+      onSnapshot: vi.fn()
+    });
+    try {
+      await service.start(target.workspaceId);
+      const first = requests[0]!;
+      expect(first.topics.handoff).toBeUndefined();
+      const event = {
+        ...target,
+        type: 'watch.workspace.snapshot',
+        nodeGeneration: 'node-gen',
+        workbenchConnectionId: first.workbenchConnectionId,
+        watchId: first.watchId,
+        topic: 'changes',
+        revision: 7,
+        payload: {}
+      };
+      expect(service.handleEvent(event)).toBe(true);
+      anchor = 'two';
+      await service.start(target.workspaceId);
+      expect(requests[1]!.topics.handoff).toEqual({
+        changes: { watchId: first.watchId, revision: 7 }
+      });
+      expect(service.topicStatus.changes).toBe('ready');
+      expect(service.handleEvent({ ...event, revision: 8 })).toBe(false);
+      anchor = 'three';
+      await service.start(target.workspaceId);
+      expect(requests[2]!.topics.handoff).toEqual({
+        changes: { watchId: first.watchId, revision: 7 }
+      });
+      expect(service.handleEvent({ ...event, watchId: requests[2]!.watchId, revision: 1 })).toBe(
+        true
+      );
+      await service.restart(target.workspaceId);
+      expect(requests[3]!.topics.handoff).toBeUndefined();
+    } finally {
+      service.stop();
+    }
+  });
+
   it('replaces the navigation query without losing a lower-revision initial snapshot', async () => {
     let navigation:
       | { sessionIds: string[]; summaryAnchors: string[]; treeAnchor?: string; limit: number }

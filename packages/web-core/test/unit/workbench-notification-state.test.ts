@@ -50,11 +50,11 @@ function notification(
   };
 }
 
-function hostedNotification(
+function conversationNotification(
   id: string,
   conversationId = 'conversation-1'
 ): ServerNotification & {
-  readonly target: Extract<NotificationTarget, { targetType: 'HOSTED_CONVERSATION' }>;
+  readonly target: Extract<NotificationTarget, { targetType: 'CONVERSATION' }>;
 } {
   const now = Date.now();
   return {
@@ -67,7 +67,7 @@ function hostedNotification(
     expiresAt: now + 86_400_000,
     read: false,
     target: {
-      targetType: 'HOSTED_CONVERSATION',
+      targetType: 'CONVERSATION',
       nodeId: 'node-1',
       conversationId,
       conversationName: 'Research Conversation'
@@ -126,7 +126,7 @@ function recoveryFixture(
               current.workspaceId === target.workspaceId &&
               current.sessionId === target.sessionId
             : path === '/api/notifications/conversation/read'
-              ? current?.targetType === 'HOSTED_CONVERSATION' &&
+              ? current?.targetType === 'CONVERSATION' &&
                 current.nodeId === target.nodeId &&
                 current.conversationId === target.conversationId
               : path === `/api/notifications/${encodeURIComponent(entry.id)}/read`;
@@ -609,7 +609,7 @@ describe('Workspace session unread queries', () => {
     state.notifications.value = [
       { ...notification('read', 'read-only'), source: 'server', read: true },
       { ...notification('expired', 'expired-only'), source: 'server', expiresAt: Date.now() },
-      { ...hostedNotification('hosted', 'hosted-only'), source: 'server' },
+      { ...conversationNotification('hosted', 'hosted-only'), source: 'server' },
       {
         ...notification('local'),
         source: 'local',
@@ -770,7 +770,7 @@ describe('Web Workbench notification state', () => {
         setItem: vi.fn(),
         removeItem: vi.fn()
       });
-      const entry = kind === 'workspace' ? notification : hostedNotification;
+      const entry = kind === 'workspace' ? notification : conversationNotification;
       const current = entry('current');
       const f = recoveryFixture([current, entry('other', 'other-target')]);
       f.active.target = current.target as SessionTarget;
@@ -832,7 +832,7 @@ describe('Web Workbench notification state', () => {
   it.each(['workspace', 'hosted'] as const)(
     'reads all and only the activated %s notifications during navigation and recovery',
     async (kind) => {
-      const entry = kind === 'workspace' ? notification : hostedNotification;
+      const entry = kind === 'workspace' ? notification : conversationNotification;
       const clicked = entry('clicked');
       const f = recoveryFixture(
         [clicked, entry('same-target'), entry('other', 'another')],
@@ -1361,8 +1361,8 @@ describe('Web Workbench notification state', () => {
     }
   });
 
-  it('recovers the active HostedConversation without reading Workspace notifications', async () => {
-    const current = hostedNotification('hosted');
+  it('recovers the active Conversation without reading Workspace notifications', async () => {
+    const current = conversationNotification('hosted');
     const f = recoveryFixture([current, notification('workspace')]);
     f.active.target = current.target as SessionTarget;
     try {
@@ -1427,7 +1427,7 @@ describe('Web Workbench notification state', () => {
       }
       state.projectServerMessage({
         type: 'notification.created',
-        notification: hostedNotification('hosted')
+        notification: conversationNotification('hosted')
       });
       state.projectServerMessage({ type: 'notification.updated', notification: current });
       state.projectServerMessage({ type: 'notification.created', notification: { kind: 'run' } });
@@ -1502,7 +1502,7 @@ describe('Web Workbench notification state', () => {
         expiresAt: Date.now() + 60000,
         read: false
       },
-      { ...hostedNotification('hosted'), source: 'server' },
+      { ...conversationNotification('hosted'), source: 'server' },
       { ...notification('other-node'), source: 'server', target: { ...target, nodeId: 'node-2' } },
       {
         ...notification('other-workspace'),
@@ -1583,7 +1583,7 @@ describe('Web Workbench notification state', () => {
     const f = recoveryFixture([
       { ...notification('expired'), expiresAt: Date.now() },
       { ...notification('already-read'), read: true },
-      hostedNotification('hosted'),
+      conversationNotification('hosted'),
       { ...notification('other-node'), target: { ...notification('n').target!, nodeId: 'node-2' } },
       notification('first', 'unloaded'),
       notification('duplicate', 'unloaded'),
@@ -2298,15 +2298,15 @@ describe('Web Workbench notification state', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('preserves the hosted-conversation unread state returned by Server without a local override', async () => {
+  it('preserves the conversation unread state returned by Server without a local override', async () => {
     const request = vi.fn(async () => ({
-      notifications: [hostedNotification('hosted-current', 'conversation-current')]
+      notifications: [conversationNotification('hosted-current', 'conversation-current')]
     }));
     const state = createWorkbenchNotificationService({ value: 'admin' } as never, {
       request: request as never,
       activeTargets: () => [
         {
-          targetType: 'HOSTED_CONVERSATION',
+          targetType: 'CONVERSATION',
           nodeId: 'node-1',
           conversationId: 'conversation-current'
         }
@@ -2544,7 +2544,7 @@ describe('Web Workbench notification state', () => {
   it.each(['workspace', 'hosted'] as const)(
     'recovers only the selected %s target when returning from another view',
     async (kind) => {
-      const entry = kind === 'workspace' ? notification : hostedNotification;
+      const entry = kind === 'workspace' ? notification : conversationNotification;
       const current = entry('current');
       const f = recoveryFixture([current, entry('other', 'other-target')]);
       try {
@@ -2566,8 +2566,8 @@ describe('Web Workbench notification state', () => {
   );
 
   it('silently marks the active hosted conversation read and skips target reads without known unread', async () => {
-    const current = hostedNotification('hosted-current', 'conversation-current');
-    const background = hostedNotification('hosted-background', 'conversation-background');
+    const current = conversationNotification('hosted-current', 'conversation-current');
+    const background = conversationNotification('hosted-background', 'conversation-background');
     let serverNotifications: ServerNotification[] = [];
     const request = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === '/api/notifications/hosted-current/read' && init?.method === 'POST') {
@@ -2577,7 +2577,7 @@ describe('Web Workbench notification state', () => {
       if (path === '/api/notifications/conversation/read' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as { conversationId: string };
         serverNotifications = serverNotifications.map((item) =>
-          item.target?.targetType === 'HOSTED_CONVERSATION' &&
+          item.target?.targetType === 'CONVERSATION' &&
           item.target.conversationId === body.conversationId
             ? { ...item, read: true }
             : item
@@ -2592,7 +2592,7 @@ describe('Web Workbench notification state', () => {
       request: request as never,
       activeTargets: () => [
         {
-          targetType: 'HOSTED_CONVERSATION',
+          targetType: 'CONVERSATION',
           nodeId: 'node-1',
           conversationId: 'conversation-current'
         }

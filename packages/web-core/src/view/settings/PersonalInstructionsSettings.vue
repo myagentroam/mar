@@ -19,13 +19,14 @@ import openCodeLogo from '../../assets/runner-opencode.svg';
 import { translate } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 
-type Scope = 'COMMON' | 'CODEX' | 'CLAUDE_CODE' | 'OPENCODE' | 'MAR_AGENT';
+type Scope = 'COMMON' | 'CODEX' | 'CLAUDE_CODE' | 'OPENCODE' | 'MAR_AGENT' | 'CONVERSATION';
 interface Instructions {
   common: string;
   codex: string;
   claudeCode: string;
   openCode: string;
   marAgent: string;
+  conversation: string;
 }
 
 const props = defineProps<{
@@ -43,7 +44,8 @@ const instructions = ref<Instructions>({
   codex: '',
   claudeCode: '',
   openCode: '',
-  marAgent: ''
+  marAgent: '',
+  conversation: ''
 });
 const formState = ref({ content: '' });
 const scopeItems = [
@@ -71,6 +73,11 @@ const scopeItems = [
     label: 'personalInstructions.openCode',
     property: 'openCode' as const,
     logo: openCodeLogo
+  },
+  {
+    id: 'CONVERSATION' as const,
+    label: 'personalInstructions.conversation',
+    property: 'conversation' as const
   }
 ];
 const activeItem = computed(() => scopeItems.find((item) => item.id === activeScope.value)!);
@@ -258,7 +265,11 @@ async function clear(): Promise<void> {
         @change="select(item.id)"
         @keydown="navigateScopes($event, index)"
       >
-        <MarIcon name="document" v-if="item.logo === undefined" />
+        <MarIcon
+          v-if="item.logo === undefined"
+          :name="item.id === 'CONVERSATION' ? 'conversation' : 'document'"
+          aria-hidden="true"
+        />
         <img
           v-else
           :src="item.logo"

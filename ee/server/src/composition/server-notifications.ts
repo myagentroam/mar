@@ -28,15 +28,29 @@ export function composeServerNotifications(input: {
   smtp: MailSmtpService;
   mailTemplates: MailTemplateService;
   authorize: NodeRequestAuthorization;
-  authorizeHosted: (userId: number, nodeId: string, templateId: string) => Promise<boolean>;
+  conversationTitle: (
+    userId: number,
+    nodeId: string,
+    conversationId: string,
+    templateId: string
+  ) => Promise<string | undefined>;
+  authorizeConversation: (userId: number, nodeId: string, templateId: string) => Promise<boolean>;
   readonly runtimeCredentialHmacKey: Buffer;
   publicOrigin: string | undefined;
   webPushSubject?: string | undefined;
   now: () => number;
   transport: WebPushTransport | undefined;
 }) {
-  const { app, database, nodeControl, recentRuns, authorize, authorizeHosted, now, publicOrigin } =
-    input;
+  const {
+    app,
+    database,
+    nodeControl,
+    recentRuns,
+    authorize,
+    authorizeConversation,
+    now,
+    publicOrigin
+  } = input;
   const configuration = new WebPushConfiguration(
     database,
     input.runtimeCredentialHmacKey,
@@ -51,8 +65,9 @@ export function composeServerNotifications(input: {
     authorize,
     (userId, message) => nodeControl.pushUserWorkbench(userId, message),
     now,
-    authorizeHosted,
-    (...args) => delivery.created(...args)
+    authorizeConversation,
+    (...args) => delivery.created(...args),
+    input.conversationTitle
   );
   const dispatcher = new WebPushDispatcher({
     configuration,

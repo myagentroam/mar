@@ -34,7 +34,7 @@ export interface WorkspaceFileTab {
   readonly targetLine?: number;
   readonly targetColumn?: number;
   readonly toolChange?: {
-    readonly scope: 'SESSION' | 'HOSTED';
+    readonly scope: 'SESSION' | 'CONVERSATION';
     readonly sessionId: string;
     readonly changeId: string;
     readonly diff: Extract<import('@myagentroam/protocol').FileChangeDiff, { status: 'available' }>;

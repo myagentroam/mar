@@ -29,7 +29,7 @@ describe('Node execution web tools', () => {
         createWebToolsExtensions({
           enabled: true,
           hostedWebSearch: true,
-          hostedSearchModelIds: ['hosted'],
+          conversationSearchModelIds: ['hosted'],
           webSearch: provider,
           webFetch: provider
         })
@@ -148,7 +148,7 @@ describe('Node execution web tools', () => {
     const extension = createWebToolsExtensions({
       enabled: true,
       searchBackendAvailable: false,
-      hostedSearchModelIds: ['hosted'],
+      conversationSearchModelIds: ['hosted'],
       webSearch,
       webFetch
     });

@@ -421,7 +421,7 @@ onBeforeUnmount(() => {
 
       <dl class="storage-facts">
         <div>
-          <dt>{{ translate('conversationHostingMaintenance.hostedStorage') }}</dt>
+          <dt>{{ translate('conversationHostingMaintenance.conversationStorage') }}</dt>
           <dd>{{ formatBytes(storage.hostedStorageUsedBytes) }}</dd>
         </div>
         <div>

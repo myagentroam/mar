@@ -1,6 +1,6 @@
 ---
 title: npm 快速开始
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # npm 快速开始
@@ -38,7 +38,7 @@ Windows 一键包的本机节点使用 IPv4 直连；如果只能通过 IPv6 连
 
 ## 登录并开始工作
 
-按[首次登录与修改密码](first-login.md)立即修改初始管理员密码。等待本机节点显示在线，再在部署目录的 `workspace` 下[登记工作区](register-workspace.md)。本机节点默认只允许登记该目录范围内的工作区，不会自动启用托管对话。[开始会话](first-agent-session.md)前还需配置模型和凭据；节点在线或 `/health` 成功并不代表 Agent 已能执行。
+按[首次登录与修改密码](first-login.md)立即修改初始管理员密码。等待本机节点显示在线，再在部署目录的 `workspace` 下[登记工作区](register-workspace.md)。本机节点默认只允许登记该目录范围内的工作区，不会自动启用对话承载。[开始会话](first-agent-session.md)前还需配置模型和凭据；节点在线或 `/health` 成功并不代表 Agent 已能执行。
 
 本机节点的默认允许目录仅为本部署的 `workspace/`。如需使用其他项目，先停止 run，只编辑部署数据目录内 `node-data/node.json` 的 `allowedRoots` 数组，填写一个或多个绝对路径，然后重新 run。例如 Unix 可用 `"allowedRoots": ["/home/alice/project", "/srv/work"]`，Windows 可用 `"allowedRoots": ["C:\\Projects", "D:\\Work"]`。不要覆盖整个文件或删除 `nodeId`、凭据及 `serverUrl` 等身份字段。允许目录不会提升操作系统账号权限；账号仍需有相应文件权限。npm 程序安装目录与部署数据目录不同，后者默认为 `~/.myagentroam/quick-start/`，也可由 `--config` 指定。
 

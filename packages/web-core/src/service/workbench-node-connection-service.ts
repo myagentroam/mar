@@ -6,10 +6,7 @@ import type { WorkbenchStreamTransport } from '../model/workbench.js';
 import { WORKBENCH_NODE_RETENTION_MS } from './active-node-transport-service.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
 import type { TerminalAttachmentRequest } from './terminal-direct-client.js';
-import type {
-  DirectTransferDescriptor,
-  HostedConversationFileStreamInput
-} from '@myagentroam/protocol';
+import type { DirectTransferDescriptor, ConversationFileStreamInput } from '@myagentroam/protocol';
 
 export type WorkbenchFileStreamRequest =
   | {
@@ -36,13 +33,13 @@ export type WorkbenchStreamRequest =
     }
   | BrowserFileStreamRequest
   | {
-      readonly kind: 'hosted-file-upload';
+      readonly kind: 'conversation-file-upload';
       readonly conversationId: string;
       readonly uploadId: string;
     }
   | {
-      readonly kind: 'hosted-file-download';
-      readonly descriptor: HostedConversationFileStreamInput;
+      readonly kind: 'conversation-file-download';
+      readonly descriptor: ConversationFileStreamInput;
     };
 export type WorkbenchNodePath = NodeConnectionPath<WorkbenchStreamRequest, NodeStream>;
 type RoutedStream = {
@@ -127,9 +124,9 @@ export function createWorkbenchNodeConnectionService(options: {
     const admission = {
       signal,
       conversationId:
-        request.kind === 'hosted-file-upload'
+        request.kind === 'conversation-file-upload'
           ? request.conversationId
-          : request.kind === 'hosted-file-download'
+          : request.kind === 'conversation-file-download'
             ? request.descriptor.conversationId
             : undefined
     };
@@ -216,11 +213,10 @@ async function connectRelay(
   nodeId: string,
   http: ScopedHttpService,
   handshake: AbortSignal,
-  hostedConversationId?: string
+  conversationId?: string
 ): Promise<WorkbenchNodePath> {
   const url = new URL(`/api/relay/${encodeURIComponent(nodeId)}`, window.location.origin);
-  if (hostedConversationId !== undefined)
-    url.searchParams.set('hostedConversationId', hostedConversationId);
+  if (conversationId !== undefined) url.searchParams.set('conversationId', conversationId);
   const path = await openBrowserNodeRelay(url, handshake);
   return {
     get closed() {
@@ -244,13 +240,13 @@ async function connectRelay(
         const { kind: _kind, terminalId, ...options } = request;
         url = `/api/terminals/${encodeURIComponent(terminalId)}/attach-ticket`;
         input = { nodeId, ...options };
-      } else if (kind === 'hosted-file-upload') {
+      } else if (kind === 'conversation-file-upload') {
         const { conversationId, uploadId } = request;
-        url = `/api/nodes/${encodeURIComponent(nodeId)}/hosted-conversations/${encodeURIComponent(conversationId)}/uploads/${encodeURIComponent(uploadId)}/stream-ticket`;
+        url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/uploads/${encodeURIComponent(uploadId)}/stream-ticket`;
         input = {};
-      } else if (kind === 'hosted-file-download') {
+      } else if (kind === 'conversation-file-download') {
         const { conversationId, fileId, ...descriptor } = request.descriptor;
-        url = `/api/nodes/${encodeURIComponent(nodeId)}/hosted-conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/stream-ticket`;
+        url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/stream-ticket`;
         input = descriptor;
       } else {
         const { descriptor } = request;

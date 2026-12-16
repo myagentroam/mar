@@ -3,7 +3,7 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Pool } from 'mysql2/promise';
 
 export type PersonalInstructionScope =
-  'COMMON' | 'CODEX' | 'CLAUDE_CODE' | 'OPENCODE' | 'MAR_AGENT';
+  'COMMON' | 'CODEX' | 'CLAUDE_CODE' | 'OPENCODE' | 'MAR_AGENT' | 'CONVERSATION';
 
 export interface PersonalInstructions {
   readonly common: string;
@@ -11,6 +11,7 @@ export interface PersonalInstructions {
   readonly claudeCode: string;
   readonly openCode: string;
   readonly marAgent: string;
+  readonly conversation: string;
 }
 
 const EMPTY: PersonalInstructions = Object.freeze({
@@ -18,7 +19,8 @@ const EMPTY: PersonalInstructions = Object.freeze({
   codex: '',
   claudeCode: '',
   openCode: '',
-  marAgent: ''
+  marAgent: '',
+  conversation: ''
 });
 
 const MAX_CONTENT_LENGTH = 20_000;
@@ -43,8 +45,23 @@ export class PersonalInstructionService {
       else if (row['scope'] === 'CLAUDE_CODE') values.claudeCode = content;
       else if (row['scope'] === 'OPENCODE') values.openCode = content;
       else if (row['scope'] === 'MAR_AGENT') values.marAgent = content;
+      else if (row['scope'] === 'CONVERSATION') values.conversation = content;
     }
     return values;
+  }
+
+  // Keep the two execution domains separate before dispatch, including background work.
+  async forWorkspace(userId: number): Promise<Omit<PersonalInstructions, 'conversation'>> {
+    const { conversation: _conversation, ...work } = await this.get(userId);
+    return work;
+  }
+
+  async forConversation(userId: number): Promise<string> {
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      "SELECT content FROM user_personal_instructions WHERE user_id=? AND scope='CONVERSATION'",
+      [userId]
+    );
+    return rows[0]?.['content'] ?? '';
   }
 
   async save(
@@ -80,7 +97,8 @@ export function personalInstructionScope(value: unknown): PersonalInstructionSco
     value === 'CODEX' ||
     value === 'CLAUDE_CODE' ||
     value === 'OPENCODE' ||
-    value === 'MAR_AGENT'
+    value === 'MAR_AGENT' ||
+    value === 'CONVERSATION'
     ? value
     : undefined;
 }

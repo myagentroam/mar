@@ -3530,7 +3530,7 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
       await page.keyboard.press('Alt+Shift+W');
       await page.screenshot({ path: testInfo.outputPath('workspace-restoring.png') });
       await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));
-      await page.route(/\/api\/hosted-conversations\?limit=20$/, (route) =>
+      await page.route(/\/api\/conversations\?limit=20$/, (route) =>
         json(route, { items: [], nextCursor: null })
       );
       await page.getByRole('button', { name: '对话', exact: true }).click();

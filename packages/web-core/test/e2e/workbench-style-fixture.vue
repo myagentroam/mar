@@ -3,7 +3,7 @@ import { createFileAccessFixture } from '../support/file-access-fixture.js';
 
 import { computed, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from 'vue';
 import type { ComposerReference } from '@myagentroam/protocol';
-import HostedComposerGestureFixture from './hosted-composer-gesture-fixture.vue';
+import ConversationComposerGestureFixture from './conversation-composer-gesture-fixture.vue';
 import type {
   AgentRun,
   NodeSummary,
@@ -69,7 +69,7 @@ const scheduleRequest = async <T,>(): Promise<T> =>
     hasMore: false
   }) as T;
 const composerFixture = new URL(location.href).searchParams.has('composer') && !gestureFixture;
-const hostedGestureFixture = new URL(location.href).searchParams.has('hosted-gesture');
+const conversationGestureFixture = new URL(location.href).searchParams.has('hosted-gesture');
 const submittedIntents = ref<string[]>([]);
 const fixtureInput = ref(gestureFixture ? 'Follow up on mobile layout.' : '');
 const offlineFixture = new URL(location.href).searchParams.has('offline');
@@ -450,7 +450,7 @@ const surfacePage = shallowReactive({
   settingsItems: [],
   managementSection: 'overview',
   managementItems: [],
-  hostedConversationWorkspace: {
+  conversationWorkspace: {
     snapshot: ref(undefined),
     conversations: ref([]),
     selectedNodeId: ref(undefined),
@@ -646,7 +646,7 @@ if (composerFixture) {
     :mobile="mobile"
     :request="scheduleRequest"
   />
-  <HostedComposerGestureFixture v-else-if="hostedGestureFixture" />
+  <ConversationComposerGestureFixture v-else-if="conversationGestureFixture" />
   <section v-else-if="gestureFixture" class="gesture-composer-fixture">
     <ConversationComposer
       v-model:input="fixtureInput"

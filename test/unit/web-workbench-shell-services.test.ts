@@ -124,8 +124,8 @@ describe('Web Workbench application shell services', () => {
       history: { replaceState }
     });
     vi.stubGlobal('localStorage', memoryStorage());
-    const selectedHostedNodeId = { value: 'node-1' as string | undefined };
-    const selectedHostedConversationId = { value: 'conversation-1' as string | undefined };
+    const selectedConversationNodeId = { value: 'node-1' as string | undefined };
+    const selectedConversationId = { value: 'conversation-1' as string | undefined };
     const service = createWorkbenchRouteService({
       lookupSession: vi.fn(async () => undefined),
       openDraft: vi.fn(),
@@ -134,8 +134,8 @@ describe('Web Workbench application shell services', () => {
       sessions: { value: [] } as never,
       workspaceTarget: { value: undefined } as never,
       selectedSessionId: { value: undefined } as never,
-      selectedHostedNodeId: selectedHostedNodeId as never,
-      selectedHostedConversationId: selectedHostedConversationId as never,
+      selectedConversationNodeId: selectedConversationNodeId as never,
+      selectedConversationId: selectedConversationId as never,
       view: { value: 'conversations' } as never,
       managementSection: { value: 'users' } as never,
       activateWorkspace: vi.fn(),
@@ -143,7 +143,7 @@ describe('Web Workbench application shell services', () => {
       openSession: vi.fn()
     });
 
-    expect(service.hostedConversationRoute).toEqual({
+    expect(service.conversationRoute).toEqual({
       nodeId: 'node-1',
       conversationId: 'conversation-1'
     });
@@ -153,8 +153,8 @@ describe('Web Workbench application shell services', () => {
     expect(route.searchParams.get('node')).toBe('node-1');
     expect(route.searchParams.get('conversation')).toBe('conversation-1');
 
-    selectedHostedNodeId.value = undefined;
-    selectedHostedConversationId.value = undefined;
+    selectedConversationNodeId.value = undefined;
+    selectedConversationId.value = undefined;
     service.sync();
     route = new URL(String(replaceState.mock.calls.at(-1)?.[2]), 'http://localhost');
     expect(route.searchParams.has('node')).toBe(false);

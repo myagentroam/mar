@@ -186,27 +186,29 @@ export class NodeControlChannel {
     this.preauthBytes = 0;
   }
 
-  send(type: string, payload: unknown, replyTo?: string): void {
-    this.sendEnvelope(
-      createEnvelope(type, payload, { ...(replyTo === undefined ? {} : { replyTo }) })
-    );
+  send(type: string, payload: unknown, replyTo?: string): string | undefined {
+    const envelope = createEnvelope(type, payload, {
+      ...(replyTo === undefined ? {} : { replyTo })
+    });
+    return this.sendEnvelope(envelope) ? envelope.id : undefined;
   }
 
-  sendEnvelope(envelope: NodeEnvelope): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) return;
+  sendEnvelope(envelope: NodeEnvelope): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
     if (!this.authenticated) {
       // ready() sends the latest capability snapshot; an older queued snapshot
       // must not overwrite it after authentication.
-      if (envelope.type === 'capabilities') return;
+      if (envelope.type === 'capabilities') return false;
       this.preauthFrames++;
       this.preauthBytes += Buffer.byteLength(JSON.stringify(envelope));
       if (this.preauthFrames > MAX_PREAUTH_FRAMES || this.preauthBytes > MAX_PREAUTH_BYTES) {
         this.socket.close(1013, 'NODE_CONTROL_PREAUTH_BACKPRESSURE');
-        return;
+        return false;
       }
     }
     if (envelope.type === 'capabilities') this.capabilityReportId = envelope.id;
     this.outbound.enqueue(envelope, envelope.type === 'workbench.event' ? 'normal' : 'high');
+    return true;
   }
 
   private recordPong(): void {

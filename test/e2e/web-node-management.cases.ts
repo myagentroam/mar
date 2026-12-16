@@ -1326,20 +1326,20 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await page.getByRole('cell', { name: '个人托管节点', exact: true }).click();
   const personalDetails = page.getByRole('dialog', { name: '节点详情' });
   await expect(
-    personalDetails.getByRole('button', { name: '启用托管对话', exact: true })
+    personalDetails.getByRole('button', { name: '启用对话承载', exact: true })
   ).toHaveCount(0);
-  await expect(personalDetails.getByText('托管对话', { exact: true })).toHaveCount(0);
+  await expect(personalDetails.getByText('对话', { exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(personalDetails).toHaveCount(0);
 
   await page.getByRole('cell', { name: '托管节点', exact: true }).click();
   const details = page.getByRole('dialog', { name: '节点详情' });
-  const enable = details.getByRole('button', { name: '启用托管对话', exact: true });
+  const enable = details.getByRole('button', { name: '启用对话承载', exact: true });
   await expect(enable).toBeEnabled();
   await expect(enable).toHaveClass(/mar-ui-button--primary/);
   await expect(enable.locator('[data-mar-icon]')).toHaveCount(1);
   await expect(
-    details.locator('.mar-detail-descriptions').getByRole('button', { name: '启用托管对话' })
+    details.locator('.mar-detail-descriptions').getByRole('button', { name: '启用对话承载' })
   ).toHaveCount(1);
   const computerUseSwitch = details.getByRole('switch', { name: 'Computer Use', exact: true });
   await expect(computerUseSwitch).not.toBeChecked();
@@ -1354,13 +1354,13 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await expect(details.locator('.hosting-maintenance-card')).toHaveCount(0);
 
   await enable.click();
-  const confirmation = page.getByRole('dialog').filter({ hasText: '启用托管对话？' });
+  const confirmation = page.getByRole('dialog').filter({ hasText: '启用对话承载？' });
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole('button', { name: '取消', exact: true }).click();
   expect(enableRequests).toHaveLength(0);
 
   await enable.click();
-  await confirmation.getByRole('button', { name: '启用托管对话', exact: true }).click();
+  await confirmation.getByRole('button', { name: '启用对话承载', exact: true }).click();
 
   await expect.poll(() => enableRequests.length).toBe(1);
   expect(enableRequests).toEqual([
@@ -1370,15 +1370,15 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
     }
   ]);
   await expect.poll(() => nodeDirectoryRequests).toBeGreaterThanOrEqual(2);
-  const disable = details.getByRole('button', { name: '禁用托管对话', exact: true });
+  const disable = details.getByRole('button', { name: '禁用对话承载', exact: true });
   await expect(disable).toBeEnabled();
   await expect(disable).toHaveClass(/mar-ui-button--warning/);
   await expect(
-    details.locator('.mar-detail-descriptions').getByRole('button', { name: '禁用托管对话' })
+    details.locator('.mar-detail-descriptions').getByRole('button', { name: '禁用对话承载' })
   ).toHaveCount(1);
   await expect(disable).not.toHaveClass(/mar-ui-button--primary/);
   await expect(disable.locator('.mar-icon')).toHaveCount(1);
-  await expect(page.getByText('托管对话已启用。', { exact: true })).toBeVisible();
+  await expect(page.getByText('对话承载已启用。', { exact: true })).toBeVisible();
   const maintenanceCard = details.locator('.hosting-maintenance-card');
   await expect(maintenanceCard.getByRole('heading', { name: '对话存储维护' })).toBeVisible();
   const baseRadius = await details.evaluate((element) =>
@@ -1390,17 +1390,17 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await expect(maintenanceCard.locator('.storage-facts')).toHaveCSS('border-radius', baseRadius);
 
   await disable.click();
-  const disableConfirmation = page.getByRole('dialog').filter({ hasText: '禁用托管对话？' });
+  const disableConfirmation = page.getByRole('dialog').filter({ hasText: '禁用对话承载？' });
   await expect(disableConfirmation).toBeVisible();
   await disableConfirmation.getByRole('button', { name: '取消', exact: true }).click();
   expect(disableRequests).toHaveLength(0);
 
   await disable.click();
-  await disableConfirmation.getByRole('button', { name: '禁用托管对话', exact: true }).click();
+  await disableConfirmation.getByRole('button', { name: '禁用对话承载', exact: true }).click();
   await expect.poll(() => disableRequests.length).toBe(1);
   expect(disableRequests).toEqual([{ csrf: 'csrf-1', body: '{}' }]);
   await expect.poll(() => nodeDirectoryRequests).toBeGreaterThanOrEqual(3);
-  await expect(details.getByRole('button', { name: '启用托管对话', exact: true })).toBeEnabled();
+  await expect(details.getByRole('button', { name: '启用对话承载', exact: true })).toBeEnabled();
   await expect(maintenanceCard).toHaveCount(0);
 });
 

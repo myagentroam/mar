@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runtimeModelPayload } from '../../src/run-model-payload.js';
-import { hostedRuntimeModels } from '../../src/hosted-conversation-context.js';
+import { conversationRuntimeModels } from '../../src/conversation-context.js';
 import { preparedSessionResources } from '../../src/session-execution-context.js';
 
 describe('legacy model delivery without Node capability evidence', () => {
@@ -49,7 +49,7 @@ describe('legacy model delivery without Node capability evidence', () => {
         })
       ).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
       await expect(
-        hostedRuntimeModels({
+        conversationRuntimeModels({
           userId: 1,
           nodeId: 'node',
           workspaceId: 'workspace',
@@ -74,7 +74,7 @@ describe('legacy model delivery without Node capability evidence', () => {
         selectedModelId: 'm',
         marAgentModels: models as never
       });
-      const hosted = hostedRuntimeModels({
+      const hosted = conversationRuntimeModels({
         userId: 1,
         nodeId: 'node',
         workspaceId: 'workspace',

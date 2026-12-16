@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 ---
 
 # Browse, Search, and Manage Files
@@ -46,7 +46,7 @@ The unified preview supports code and text, common images, PDF, DOCX, XLSX, PPTX
 
 Legacy text previews recognize BOM-marked UTF-16 and automatically try GB18030 for known text files when UTF-8 decoding fails. Damaged text can fall back to UTF-8 with replacement characters. The preview identifies fallback decoding and always remains read-only; it does not convert or overwrite the source file. Unknown binary formats still fall back to download. Git Diff displays the patch returned by Git rather than recomputing differences from decoded previews; a non-UTF-8 worktree does not suppress a text patch, but Git-reported binary differences remain unsupported for text comparison.
 
-In ordinary Work mode, chat file and image links can use absolute paths readable by the Node service account, including session image directories outside the Workspace. Relative paths still resolve within the current Workspace. Absolute paths allow read-only preview and download only; they do not expand file browsing, search, or write access, and do not apply to hosted conversations. **Workspace users may read other host files available to the Node service account by absolute path. A Workspace or allowed root is not a confidentiality boundary.** When sharing a Node, isolate sensitive files with service-account and operating-system permissions.
+In ordinary Work mode, chat file and image links can use absolute paths readable by the Node service account, including session image directories outside the Workspace. Relative paths still resolve within the current Workspace. Absolute paths allow read-only preview and download only; they do not expand file browsing, search, or write access, and do not apply to conversations. **Workspace users may read other host files available to the Node service account by absolute path. A Workspace or allowed root is not a confidentiality boundary.** When sharing a Node, isolate sensitive files with service-account and operating-system permissions.
 
 Image files open fitted to the window without changing their aspect ratio. On desktop, use the wheel to zoom over the image area and hold the primary mouse button to drag after zooming in. On mobile, pinch with two fingers to zoom and drag with one finger. The file toolbar (in the desktop header or at the bottom right on mobile) also lets you zoom in, zoom out, fit the image, or use the four-way arrow to choose a pan direction.
 

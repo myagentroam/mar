@@ -1,6 +1,6 @@
 ---
 title: 部署 MyAgentRoam Server 与 Web
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # 部署 MyAgentRoam Server 与 Web
@@ -80,4 +80,4 @@ lastUpdated: 2026-12-12
 
 ## 连接独立节点
 
-此部署中的 Server 只提供 Web 与 API，不包含节点。要使用工作区、Agent、文件、终端或托管对话，必须在工作主机另外[安装并注册节点](../deployment/node-installation.md)。托管和浏览器执行依赖也需配置在节点主机上。
+此部署中的 Server 只提供 Web 与 API，不包含节点。要使用工作区、Agent、文件、终端或对话，必须在工作主机另外[安装并注册节点](../deployment/node-installation.md)。托管和浏览器执行依赖也需配置在节点主机上。

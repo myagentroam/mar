@@ -57,7 +57,7 @@ import { WorkspaceFileStreamTickets } from './service/workspace-file-stream-tick
 import { FileStreamTickets } from './service/file-stream-tickets.js';
 import { TcpForwardRelay, type TcpForwardAdmissionChecks } from './service/tcp-forward-relay.js';
 import { tcpForwardControlKind, tcpForwardDataKind } from '@myagentroam/protocol/tcp-forward';
-import type { HostedFileStreamTicket } from '@myagentroam/server-core/hosted-conversation-routes';
+import type { ConversationFileStreamTicket } from '@myagentroam/server-core/conversation-routes';
 import { NodeRequestAdmissionError } from '@myagentroam/server-core/node-request-error';
 import type { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
 import { safeErrorCode } from '@myagentroam/server-core/http-errors';
@@ -122,6 +122,9 @@ export interface NodeControlComponents {
 }
 
 export interface NodeControlConsumers extends NodeMessageConsumers {
+  readonly readConversationItem: NonNullable<
+    import('@myagentroam/server-core/workbench-relay-service').WorkbenchRelayOptions['readConversationItem']
+  >;
   readonly nodeUpgradeProgress?:
     | Pick<
         NodeUpgradeProgress,
@@ -137,7 +140,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     | undefined;
   /** Idle auto-upgrade policy trigger; sync fan-out only, no Node round-trip here. */
   readonly nodeIdleUpgradeConsider?: (nodeId: string) => void;
-  readonly authorizeHostedConversation: (
+  readonly authorizeConversation: (
     userId: number,
     nodeId: string,
     templateId: string
@@ -213,7 +216,7 @@ export class NodeControl extends NodeIdentityControl {
   private readonly dataRelay: NodeRelayChannel;
   private readonly tcpForwardRelay = new TcpForwardRelay();
   private readonly fileStreamTickets: WorkspaceFileStreamTickets;
-  private readonly hostedFileTickets: FileStreamTickets<HostedFileStreamTicket>;
+  private readonly conversationFileTickets: FileStreamTickets<ConversationFileStreamTicket>;
   private readonly dataClients = new Map<WebSocket, UserNodeAuthorization>();
   private readonly shareDataClients = new Map<WebSocket, string>();
   private readonly dataControlBindings = new WeakMap<WebSocket, string>();
@@ -308,7 +311,7 @@ export class NodeControl extends NodeIdentityControl {
           signal
         )
     });
-    this.hostedFileTickets = new FileStreamTickets({
+    this.conversationFileTickets = new FileStreamTickets({
       kind: (ticket) => ticket.kind,
       allowed: (ticket) => ticket.allowed(),
       prepare: async (ticket, signal) => {
@@ -317,13 +320,13 @@ export class NodeControl extends NodeIdentityControl {
           throw new NodeRequestAdmissionError('RESOURCE_DENIED');
         signal.throwIfAborted();
         const [operation, data] =
-          ticket.kind === 'hosted-file-upload'
+          ticket.kind === 'conversation-file-upload'
             ? ([
-                'conversation.hosted.files.upload.stream.prepare',
+                'conversation.runtime.files.upload.stream.prepare',
                 { conversationId: ticket.conversationId, uploadId: ticket.uploadId }
               ] as const)
-            : (['conversation.hosted.file.stream.prepare', ticket.descriptor] as const);
-        return this.requestBroker.requestHostedConversation(
+            : (['conversation.runtime.file.stream.prepare', ticket.descriptor] as const);
+        return this.requestBroker.requestConversation(
           nodeId,
           operation,
           {
@@ -624,10 +627,10 @@ export class NodeControl extends NodeIdentityControl {
       if (kind === tcpForwardControlKind || kind === tcpForwardDataKind)
         return forward?.({ kind, grant }, signal);
       if (
-        (kind === 'hosted-file-upload' || kind === 'hosted-file-download') &&
+        (kind === 'conversation-file-upload' || kind === 'conversation-file-download') &&
         cliExpiresAt === undefined
       )
-        return this.hostedFileTickets.authorize(kind, grant, nodeId, user, signal);
+        return this.conversationFileTickets.authorize(kind, grant, nodeId, user, signal);
       if (cliExpiresAt === undefined && kind === 'browser-rfb')
         return this.browser?.authorizePictureStream(grant, nodeId, user, signal);
       if (
@@ -695,8 +698,8 @@ export class NodeControl extends NodeIdentityControl {
     return this.fileStreamTickets.issue({ nodeId, user, descriptor, share });
   }
 
-  createHostedFileStreamTicket(ticket: HostedFileStreamTicket): Promise<string> {
-    return this.hostedFileTickets.issue(ticket);
+  createConversationFileStreamTicket(ticket: ConversationFileStreamTicket): Promise<string> {
+    return this.conversationFileTickets.issue(ticket);
   }
 
   createWorkspaceFileStreamTicket(
@@ -788,7 +791,7 @@ export class NodeControl extends NodeIdentityControl {
     this.desktopRelay.revokeUser(userId);
     this.tcpForwardRelay.revokeUser(userId);
     this.fileStreamTickets.revokeUser(userId);
-    this.hostedFileTickets.revokeUser(userId);
+    this.conversationFileTickets.revokeUser(userId);
   }
 
   revalidateUserAuthorizations(userId: number): Promise<void> {
@@ -800,7 +803,7 @@ export class NodeControl extends NodeIdentityControl {
     return this.revalidateDataAuthorizations({});
   }
 
-  revalidateHostedFileAuthorizations(templateId: string): Promise<void> {
+  revalidateConversationFileAuthorizations(templateId: string): Promise<void> {
     return this.revalidateDataAuthorizations({ templateId });
   }
 
@@ -809,7 +812,9 @@ export class NodeControl extends NodeIdentityControl {
     scope: NodeOperationScope | { templateId: string }
   ): Promise<void> {
     if ('templateId' in scope)
-      return this.hostedFileTickets.revalidate((ticket) => ticket.templateId === scope.templateId);
+      return this.conversationFileTickets.revalidate(
+        (ticket) => ticket.templateId === scope.templateId
+      );
     await Promise.all([
       this.terminalRelay.revalidateAuthorizations(scope),
       this.terminalDirect.revalidateAuthorizations(scope),
@@ -818,7 +823,7 @@ export class NodeControl extends NodeIdentityControl {
       ...(scope.workspaceId === undefined
         ? [
             this.tcpForwardRelay.revalidate(scope),
-            this.hostedFileTickets.revalidate(({ nodeId, user }) =>
+            this.conversationFileTickets.revalidate(({ nodeId, user }) =>
               matchesNodeOperation(scope, { nodeId, userId: user.userId })
             )
           ]
@@ -891,7 +896,7 @@ export class NodeControl extends NodeIdentityControl {
       () => this.requestBroker.close(),
       () => this.terminalRelay.close(),
       () => this.fileStreamTickets.close(),
-      () => this.hostedFileTickets.close(),
+      () => this.conversationFileTickets.close(),
       () => this.fileRelay.close(),
       () => this.dataRelay.close(),
       () => this.workbenchRelay.close()
@@ -989,14 +994,14 @@ export class NodeControl extends NodeIdentityControl {
       throw new NodeRequestAdmissionError('NODE_OFFLINE');
   }
 
-  requestHostedConversationNode(
+  requestConversationNode(
     nodeId: string,
     operation: string,
     data: unknown,
     user: UserNodeAuthorization,
     timeoutMs?: number
   ): Promise<unknown> {
-    return this.requestBroker.requestHostedConversation(nodeId, operation, data, user, timeoutMs);
+    return this.requestBroker.requestConversation(nodeId, operation, data, user, timeoutMs);
   }
 
   protected override sendStaleConnectionError(socket: WebSocket, envelope: NodeEnvelope): void {

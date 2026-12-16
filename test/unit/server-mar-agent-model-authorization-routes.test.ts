@@ -513,7 +513,7 @@ describe('Server MAR Agent model authorization routes', () => {
 
     const response = await app.inject({
       method: 'GET',
-      url: `/api/agent-runs/${encodeURIComponent('native-history:hosted:conversation-1')}/images/0?nodeId=node-1`,
+      url: `/api/agent-runs/${encodeURIComponent('native-history:conversation:conversation-1')}/images/0?nodeId=node-1`,
       headers: { cookie: headers.cookie }
     });
 

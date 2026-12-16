@@ -1,14 +1,15 @@
 import type { NodeCapabilities } from '@myagentroam/protocol';
 import type { NodeDatabase } from '../database.js';
-import { hostedConversationStorePath, nodeDataDirectory, type NodeConfig } from '../config.js';
+import { conversationStorePath, nodeDataDirectory, type NodeConfig } from '../config.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
-import { HostedConversationStore } from '../hosting/hosted-conversation-store.js';
+import { ConversationStore } from '../hosting/conversation-store.js';
 import { ConversationTemplateNodeService } from './conversation-template-node-service.js';
-import { HostedConversationNodeService } from '../hosting/hosted-conversation-node-service.js';
+import { ConversationNodeService } from '../hosting/conversation-node-service.js';
+import { ConversationDirectoryOutbox } from '../hosting/conversation-directory-outbox.js';
 import { ConversationHostingMaintenanceService } from './conversation-hosting-maintenance-service.js';
-import { MarAgentHostedConversationRuntime } from '../runner/mar-agent/hosted-conversation-runtime.js';
+import { MarAgentConversationRuntime } from '../runner/mar-agent/conversation-runtime.js';
 import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
-import { hostedConversationSandboxProfile } from '../hosting/hosted-conversation-sandbox-profile.js';
+import { conversationSandboxProfile } from '../hosting/conversation-sandbox-profile.js';
 import {
   conversationHostingCapability,
   type ConversationHostingProbe
@@ -22,9 +23,9 @@ interface Options {
   readonly database: () => NodeDatabase | undefined;
   readonly capabilities: () => NodeCapabilities;
   readonly probe: ConversationHostingProbe;
-  readonly runtime: ConstructorParameters<typeof MarAgentHostedConversationRuntime>[0];
+  readonly runtime: ConstructorParameters<typeof MarAgentConversationRuntime>[0];
   readonly host: Pick<
-    ConstructorParameters<typeof HostedConversationNodeService>[0],
+    ConstructorParameters<typeof ConversationNodeService>[0],
     | 'modelUsage'
     | 'acquireConnectors'
     | 'nodeGeneration'
@@ -34,12 +35,19 @@ interface Options {
     | 'emitWorkbenchEvent'
     | 'readImage'
     | 'assertCanStartWork'
-  >;
+  > & {
+    readonly sendConversationDirectoryChange: (
+      type: string,
+      payload: unknown
+    ) => string | undefined;
+    readonly controlConnected: () => boolean;
+  };
 }
 interface Resources {
-  readonly runtime: MarAgentHostedConversationRuntime;
-  readonly service: HostedConversationNodeService;
+  readonly runtime: MarAgentConversationRuntime;
+  readonly service: ConversationNodeService;
   readonly maintenance: ConversationHostingMaintenanceService;
+  readonly directoryOutbox: ConversationDirectoryOutbox;
   readonly operations: Readonly<Record<string, NodeOperationHandler>>;
 }
 
@@ -60,6 +68,15 @@ export class ConversationHostingLifecycleService {
   }
   clearFileStreamGrants(): void {
     this.resources?.service.clearFileStreamGrants();
+  }
+  controlConnected(): void {
+    this.resources?.directoryOutbox.connected();
+  }
+  controlDisconnected(): void {
+    this.resources?.directoryOutbox.disconnected();
+  }
+  directoryChangeAck(payload: unknown, replyTo: string | undefined): boolean {
+    return this.resources?.directoryOutbox.acknowledge(payload, replyTo) ?? false;
   }
   prepareForDisable(): (() => void) | undefined {
     return this.resources?.service.prepareForDisable() ?? (this.resources ? undefined : () => {});
@@ -93,12 +110,16 @@ export class ConversationHostingLifecycleService {
   private async release(resources: Resources | undefined): Promise<void> {
     if (!resources) return;
     try {
-      await resources.maintenance.dispose();
+      resources.directoryOutbox.dispose();
     } finally {
       try {
-        await resources.service.dispose();
+        await resources.maintenance.dispose();
       } finally {
-        await resources.runtime.dispose().catch(() => undefined);
+        try {
+          await resources.service.dispose();
+        } finally {
+          await resources.runtime.dispose().catch(() => undefined);
+        }
       }
     }
   }
@@ -118,19 +139,26 @@ export class ConversationHostingLifecycleService {
       if (config.nodeId === undefined) {
         this.failureCode = 'NODE_UNAUTHENTICATED';
       } else {
-        let runtime: MarAgentHostedConversationRuntime | undefined;
-        let hostedService: HostedConversationNodeService | undefined;
+        let runtime: MarAgentConversationRuntime | undefined;
+        let conversationService: ConversationNodeService | undefined;
         let maintenanceService: ConversationHostingMaintenanceService | undefined;
         try {
           if (database === undefined) throw new Error('NODE_DATABASE_UNAVAILABLE');
-          const rootDirectory = hostedConversationStorePath(config, this.options.configPath);
+          const rootDirectory = conversationStorePath(config, this.options.configPath);
           if (rootDirectory === undefined)
             throw new Error('CONVERSATION_HOSTING_STORAGE_UNAVAILABLE');
-          const store = new HostedConversationStore({
+          let directoryOutbox: ConversationDirectoryOutbox | undefined;
+          const store = new ConversationStore({
             dataDirectory: nodeDataDirectory(config, this.options.configPath),
             rootDirectory,
             nodeId: config.nodeId,
-            database: database
+            database,
+            onDirectoryChangeQueued: () => directoryOutbox?.flush()
+          });
+          directoryOutbox = new ConversationDirectoryOutbox({
+            store,
+            connected: this.options.host.controlConnected,
+            send: this.options.host.sendConversationDirectoryChange
           });
           await store.initialize();
           const templateService = new ConversationTemplateNodeService({
@@ -140,10 +168,10 @@ export class ConversationHostingLifecycleService {
           });
           await templateService.recoverInterruptedPublications();
           await store.rebuildConversationIndex();
-          runtime = new MarAgentHostedConversationRuntime({
+          runtime = new MarAgentConversationRuntime({
             ...this.options.runtime
           });
-          hostedService = new HostedConversationNodeService({
+          conversationService = new ConversationNodeService({
             ...this.options.host,
             database: database,
             store,
@@ -152,7 +180,7 @@ export class ConversationHostingLifecycleService {
             nodeAppVersion: () => this.options.capabilities().nodeAppVersion ?? 'unknown',
             processExecutorFactory: (input) =>
               new BubblewrapSandboxExecutor({
-                profile: hostedConversationSandboxProfile(input)
+                profile: conversationSandboxProfile(input)
               }),
             assertCanCreate: () => {
               if (maintenanceService === undefined)
@@ -164,12 +192,13 @@ export class ConversationHostingLifecycleService {
             store,
             inactiveRetentionDays: config.conversationHosting.inactiveRetentionDays ?? 60,
             isConversationInUse: (conversationId) =>
-              hostedService?.isConversationInUse(conversationId) ?? true,
+              conversationService?.isConversationInUse(conversationId) ?? true,
             beginConversationCleanup: (conversationId) =>
-              hostedService?.beginConversationCleanup(conversationId),
+              conversationService?.beginConversationCleanup(conversationId),
             releaseConversation: (conversation) => {
-              if (hostedService === undefined) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-              return hostedService.releaseConversationForCleanup(conversation);
+              if (conversationService === undefined)
+                throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+              return conversationService.releaseConversationForCleanup(conversation);
             },
             onAutomaticCleanupError: (error) =>
               nodeLog('conversation.hosting.cleanup.failed', {
@@ -178,25 +207,29 @@ export class ConversationHostingLifecycleService {
               })
           });
           await maintenanceService.start();
+          if (directoryOutbox === undefined) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
           if (this.closed) {
             await this.release({
               runtime,
-              service: hostedService,
+              service: conversationService,
               maintenance: maintenanceService,
+              directoryOutbox,
               operations: {}
             });
             return;
           }
           this.resources = {
             runtime,
-            service: hostedService,
+            service: conversationService,
             maintenance: maintenanceService,
+            directoryOutbox,
             operations: {
               ...templateService.operations(),
-              ...hostedService.operations(),
+              ...conversationService.operations(),
               ...maintenanceService.operations()
             }
           };
+          if (this.options.host.controlConnected()) directoryOutbox.connected();
         } catch (error) {
           try {
             await maintenanceService?.dispose();
@@ -207,7 +240,7 @@ export class ConversationHostingLifecycleService {
             });
           } finally {
             try {
-              await hostedService?.dispose();
+              await conversationService?.dispose();
             } catch (cleanupError) {
               nodeLog('conversation.hosting.cleanup.failed', {
                 nodeId: config.nodeId,

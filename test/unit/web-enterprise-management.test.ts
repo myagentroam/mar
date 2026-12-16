@@ -146,7 +146,7 @@ describe('Web enterprise management domain', () => {
       } as Location)
     ).toMatchObject({
       view: 'conversations',
-      hostedConversation: { nodeId: 'node-1', conversationId: 'conversation-1' }
+      conversation: { nodeId: 'node-1', conversationId: 'conversation-1' }
     });
     expect(
       managementUrlValues('nodes', ['keyword', 'status'], {

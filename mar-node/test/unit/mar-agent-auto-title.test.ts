@@ -20,7 +20,7 @@ import type {
   ModelUsageRecord
 } from '@myagentroam/protocol';
 import { MarAgentManagedRunController } from '../../src/runner/mar-agent/managed-run-controller.js';
-import { MarAgentHostedConversationRuntime } from '../../src/runner/mar-agent/hosted-conversation-runtime.js';
+import { MarAgentConversationRuntime } from '../../src/runner/mar-agent/conversation-runtime.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
@@ -533,7 +533,7 @@ describe('Node host auto title', () => {
             })
         }
       );
-      const hosted = new MarAgentHostedConversationRuntime({ generateTitle });
+      const hosted = new MarAgentConversationRuntime({ generateTitle });
       const cancelFirst = async (cancel: () => unknown) => {
         if (cancellation === 'none') return;
         await Promise.all([titleRequest, mainRequest]);
@@ -542,7 +542,7 @@ describe('Node host auto title', () => {
         expect(titleSignal?.aborted).toBe(false);
         if (kind === 'hosted') finishTitle();
       };
-      const hostedInput = {
+      const conversationInput = {
         conversationId: 'conversation',
         homeDirectory: f.home,
         workspaceDirectory: f.home,
@@ -657,11 +657,11 @@ describe('Node host auto title', () => {
           }
         } else {
           ({ sessionId } = await hosted.createSession({
-            ...hostedInput,
+            ...conversationInput,
             defaultModelId: model.id
           }));
           const runInput = {
-            ...hostedInput,
+            ...conversationInput,
             sessionId,
             modelId: model.id,
             clientMessageId: 'first',
@@ -676,11 +676,11 @@ describe('Node host auto title', () => {
           const first = await hosted.startRun(runInput);
           if (cancellation === 'after-title') {
             await mainRequest;
-            let hostedTitle: string | undefined;
+            let conversationTitle: string | undefined;
             void first.automaticTitle?.then((title) => {
-              hostedTitle = title;
+              conversationTitle = title;
             });
-            await vi.waitFor(() => expect(hostedTitle).toBe('Project inspection'));
+            await vi.waitFor(() => expect(conversationTitle).toBe('Project inspection'));
           }
           await cancelFirst(() => first.cancel());
           await expect(first.automaticTitle).resolves.toBe('Project inspection');
@@ -1043,7 +1043,7 @@ describe('Node host auto title', () => {
         createAgent: f.createAgent,
         generateTitle: f.generateTitle
       });
-      const runtime = new MarAgentHostedConversationRuntime({
+      const runtime = new MarAgentConversationRuntime({
         createAgent: f.createAgent,
         createHost: vi.fn() as never,
         generateTitle: f.generateTitle,
@@ -1130,7 +1130,7 @@ describe('Node host auto title', () => {
     async (scenario) => {
       const f = await fixture();
       if (scenario === 'failure') f.generateTitle.mockRejectedValue(new Error('title unavailable'));
-      const runtime = new MarAgentHostedConversationRuntime({
+      const runtime = new MarAgentConversationRuntime({
         createAgent: f.createAgent,
         createHost: vi.fn() as never,
         generateTitle: f.generateTitle,

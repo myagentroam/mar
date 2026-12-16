@@ -17,36 +17,38 @@ import {
   conversationTemplateSourceInspectionSchema,
   conversationTemplateSummarySchema,
   conversationTemplateVersionSchema,
-  hostedConversationConfigUpdateInputSchema,
-  hostedConversationCreateInputSchema,
-  hostedConversationDeleteResultSchema,
-  hostedConversationDirectoryPageSchema,
-  hostedConversationFileDeleteInputSchema,
-  hostedConversationFileDeleteResultSchema,
-  hostedConversationFileReadInputSchema,
-  hostedConversationFileReadResultSchema,
-  hostedConversationFilesSchema,
-  hostedConversationHistoryInputSchema,
-  hostedConversationHistoryPageSchema,
-  hostedConversationIdInputSchema,
-  hostedConversationListInputSchema,
-  hostedConversationListPageSchema,
-  hostedConversationManifestSchema,
-  hostedConversationMessageInputSchema,
-  hostedConversationMetadataUpdateInputSchema,
-  hostedConversationRollbackInputSchema,
-  hostedConversationActivityMessageSchema,
-  hostedConversationActivityProjectionSchema,
-  hostedConversationActivitySchema,
-  hostedConversationSnapshotSchema,
-  hostedConversationSummarySchema,
-  hostedConversationUnwatchInputSchema,
-  hostedConversationUploadControlInputSchema,
-  hostedConversationUploadCreateInputSchema,
-  hostedConversationUploadPreflightInputSchema,
-  hostedConversationUploadPreflightResultSchema,
-  hostedConversationUploadSchema,
-  hostedConversationWatchInputSchema,
+  conversationConfigUpdateInputSchema,
+  conversationCreateInputSchema,
+  conversationDeleteResultSchema,
+  conversationDirectoryPageSchema,
+  conversationFileDeleteInputSchema,
+  conversationFileDeleteResultSchema,
+  conversationFileReadInputSchema,
+  conversationFileReadResultSchema,
+  conversationFilesSchema,
+  conversationHistoryInputSchema,
+  conversationHistoryPageSchema,
+  conversationIdInputSchema,
+  conversationListInputSchema,
+  conversationDirectoryChangeSchema,
+  conversationSchema,
+  conversationRuntimeSummarySchema,
+  conversationManifestSchema,
+  conversationMessageInputSchema,
+  conversationMetadataUpdateInputSchema,
+  conversationRollbackInputSchema,
+  conversationActivityMessageSchema,
+  conversationActivityProjectionSchema,
+  conversationActivitySchema,
+  conversationSnapshotSchema,
+  conversationSummarySchema,
+  conversationUnwatchInputSchema,
+  conversationUploadControlInputSchema,
+  conversationUploadCreateInputSchema,
+  conversationUploadPreflightInputSchema,
+  conversationUploadPreflightResultSchema,
+  conversationUploadSchema,
+  conversationWatchInputSchema,
   nodeCapabilitiesSchema,
   nodeErrorSchema,
   watchEventSchema,
@@ -56,15 +58,15 @@ import { resourceGrantSchema } from '../../src/enterprise.js';
 import { preparedExecutionSchema } from '../../src/prepared-execution.js';
 
 it('validates the hosted owner probe only as a trusted dispatch hint', () => {
-  const dispatchHints = { hostedOwnerProbe: true };
+  const dispatchHints = { conversationOwnerProbe: true };
   expect(
     preparedExecutionSchema.parse({ dispatchHints: { ...dispatchHints, future: true } })
   ).toEqual({ dispatchHints });
   expect(
-    preparedExecutionSchema.safeParse({ dispatchHints: { hostedOwnerProbe: 'yes' } }).success
+    preparedExecutionSchema.safeParse({ dispatchHints: { conversationOwnerProbe: 'yes' } }).success
   ).toBe(false);
   expect(
-    hostedConversationIdInputSchema.safeParse({ conversationId: 'c', __hostedOwnerProbe: true })
+    conversationIdInputSchema.safeParse({ conversationId: 'c', __conversationOwnerProbe: true })
       .success
   ).toBe(false);
 });
@@ -106,7 +108,10 @@ const conversationSummary = {
   templateName: 'Research',
   activeVersionId: 'version-2',
   title: 'Quarterly research',
+  titleSource: 'AUTO',
   pinnedAt: null,
+  projectId: null,
+  directoryVersion: 1,
   status: 'ACTIVE',
   modelId: 'model-1',
   createdAt: 1,
@@ -114,26 +119,27 @@ const conversationSummary = {
   lastActivityAt: 2
 } as const;
 
+const { title, titleSource, pinnedAt, projectId, directoryVersion, ...runtimeSummary } =
+  conversationSummary;
 describe('conversation hosting protocol', () => {
   it('models hosted directory activity independently from Watch and recent tasks', () => {
-    expect(hostedConversationSummarySchema.parse(conversationSummary).activity).toEqual({
+    expect(conversationSummarySchema.parse(conversationSummary).activity).toEqual({
       status: 'IDLE',
       version: 0,
       updatedAt: 0
     });
     expect(
-      hostedConversationActivitySchema.parse({
+      conversationActivitySchema.parse({
         status: 'RUNNING',
         version: 2,
         updatedAt: 3
       })
     ).toEqual({ status: 'RUNNING', version: 2, updatedAt: 3 });
     expect(
-      hostedConversationActivitySchema.safeParse({ status: 'STARTING', version: 2, updatedAt: 3 })
-        .success
+      conversationActivitySchema.safeParse({ status: 'STARTING', version: 2, updatedAt: 3 }).success
     ).toBe(false);
     expect(
-      hostedConversationActivityProjectionSchema.parse({
+      conversationActivityProjectionSchema.parse({
         userId: 7,
         templateId: 'template-1',
         conversationId: 'conversation-1',
@@ -145,8 +151,8 @@ describe('conversation hosting protocol', () => {
       })
     ).toMatchObject({ conversationId: 'conversation-1' });
     expect(
-      hostedConversationActivityMessageSchema.parse({
-        type: 'hosted-conversation.activity',
+      conversationActivityMessageSchema.parse({
+        type: 'conversation.activity',
         nodeId: 'node-1',
         conversationId: 'conversation-1',
         activity: {
@@ -157,7 +163,7 @@ describe('conversation hosting protocol', () => {
       })
     ).toMatchObject({ nodeId: 'node-1' });
     expect(
-      hostedConversationActivitySchema.safeParse({
+      conversationActivitySchema.safeParse({
         status: 'SUCCEEDED',
         version: 2,
         updatedAt: 3
@@ -654,20 +660,18 @@ describe('conversation hosting protocol', () => {
     { name: 'UPGRADE_FAILED', changes: { status: 'UPGRADE_FAILED' } },
     { name: 'RECOVERABLE_DELETED', changes: { status: 'RECOVERABLE_DELETED' } },
     { name: 'DELETING', changes: { status: 'DELETING' } },
-    { name: 'missing pinnedAt', changes: { pinnedAt: undefined } }
+    { name: 'directory pin', changes: { pinnedAt: 5 } },
+    { name: 'directory title', changes: { title: 'Private title' } }
   ])('rejects manifest $name independently of other invalid fields', ({ changes }) => {
     const manifest = {
-      ...conversationSummary,
+      ...runtimeSummary,
       userStorageKey: 'user_XY12abc',
       conversationStorageKey: 'conversation_ZZ34def',
-      titleSource: 'AUTO',
       templateDeleted: false,
       quota: { usedBytes: 1024, maxBytes: 100_000_000 }
     };
-    expect(hostedConversationManifestSchema.safeParse(manifest).success).toBe(true);
-    expect(hostedConversationManifestSchema.safeParse({ ...manifest, ...changes }).success).toBe(
-      false
-    );
+    expect(conversationManifestSchema.safeParse(manifest).success).toBe(true);
+    expect(conversationManifestSchema.safeParse({ ...manifest, ...changes }).success).toBe(false);
   });
 
   it('models hosted manifests and related files without physical paths', () => {
@@ -686,37 +690,36 @@ describe('conversation hosting protocol', () => {
         currentVersionId: null
       }).success
     ).toBe(false);
-    expect(hostedConversationSummarySchema.parse(conversationSummary)).toMatchObject({
+    expect(conversationSummarySchema.parse(conversationSummary)).toMatchObject({
       sessionId: 'session-1'
     });
     expect(
-      hostedConversationSummarySchema.safeParse({
+      conversationSummarySchema.safeParse({
         ...conversationSummary,
         pendingVersionId: null
       }).success
     ).toBe(false);
     for (const status of ['UPGRADE_PENDING', 'UPGRADE_FAILED', 'RECOVERABLE_DELETED', 'DELETING'])
       expect(
-        hostedConversationSummarySchema.safeParse({
+        conversationSummarySchema.safeParse({
           ...conversationSummary,
           status
         }).success
       ).toBe(false);
     expect(
-      hostedConversationManifestSchema.parse({
-        ...conversationSummary,
+      conversationManifestSchema.parse({
+        ...runtimeSummary,
         userStorageKey: 'user_XY12abc',
         conversationStorageKey: 'conversation_ZZ34def',
-        titleSource: 'DEFAULT',
         templateDeleted: false,
         quota: {
           usedBytes: 1024,
           maxBytes: 100_000_000
         }
       })
-    ).toMatchObject({ userStorageKey: 'user_XY12abc', titleSource: 'DEFAULT' });
+    ).toMatchObject({ userStorageKey: 'user_XY12abc' });
     expect(
-      hostedConversationSummarySchema.parse({
+      conversationSummarySchema.parse({
         ...conversationSummary,
         titleSource: 'DEFAULT'
       })
@@ -766,7 +769,7 @@ describe('conversation hosting protocol', () => {
       }).success
     ).toBe(false);
     expect(
-      hostedConversationSnapshotSchema.parse({
+      conversationSnapshotSchema.parse({
         nodeAppVersion: '0.9.55',
         conversation: conversationSummary,
         template: templateSummary,
@@ -785,7 +788,7 @@ describe('conversation hosting protocol', () => {
       snapshotSequence: 3
     });
     expect(
-      hostedConversationSnapshotSchema.safeParse({
+      conversationSnapshotSchema.safeParse({
         conversation: conversationSummary,
         template: templateSummary,
         run: null,
@@ -804,12 +807,13 @@ describe('conversation hosting protocol', () => {
       templateId: 'template-1',
       clientRequestId: 'client-request-1'
     };
-    expect(hostedConversationCreateInputSchema.parse(createInput)).toEqual(createInput);
+    expect(conversationCreateInputSchema.parse(createInput)).toEqual(createInput);
+    expect(conversationCreateInputSchema.parse({ ...createInput, modelId: 'model-1' })).toEqual({
+      ...createInput,
+      modelId: 'model-1'
+    });
     expect(
-      hostedConversationCreateInputSchema.parse({ ...createInput, modelId: 'model-1' })
-    ).toEqual({ ...createInput, modelId: 'model-1' });
-    expect(
-      hostedConversationHistoryInputSchema.parse({
+      conversationHistoryInputSchema.parse({
         conversationId: 'conversation-1',
         cursor: 'opaque-history-cursor'
       })
@@ -819,13 +823,13 @@ describe('conversation hosting protocol', () => {
       cursor: 'opaque-history-cursor'
     });
     expect(
-      hostedConversationHistoryPageSchema.parse({
+      conversationHistoryPageSchema.parse({
         turns: [],
         nextCursor: null
       })
     ).toEqual({ turns: [], nextCursor: null });
     expect(
-      hostedConversationMessageInputSchema.parse({
+      conversationMessageInputSchema.parse({
         conversationId: 'conversation-1',
         clientMessageId: 'replacement-message-1',
         prompt: 'Replace the active Run.',
@@ -834,7 +838,7 @@ describe('conversation hosting protocol', () => {
       })
     ).toMatchObject({ deliveryIntent: 'REPLACE_CURRENT' });
     expect(
-      hostedConversationMessageInputSchema.safeParse({
+      conversationMessageInputSchema.safeParse({
         conversationId: 'conversation-1',
         clientMessageId: 'queued-message-1',
         prompt: 'Queue this message.',
@@ -843,13 +847,13 @@ describe('conversation hosting protocol', () => {
       }).success
     ).toBe(false);
     expect(
-      hostedConversationCreateInputSchema.safeParse({
+      conversationCreateInputSchema.safeParse({
         ...createInput,
         title: 'New conversation'
       }).success
     ).toBe(false);
     expect(
-      hostedConversationMessageInputSchema.safeParse({
+      conversationMessageInputSchema.safeParse({
         conversationId: 'conversation-1',
         clientMessageId: 'message-1',
         prompt: 'Create the report.',
@@ -862,19 +866,19 @@ describe('conversation hosting protocol', () => {
       }).success
     ).toBe(false);
     expect(
-      hostedConversationConfigUpdateInputSchema.parse({
+      conversationConfigUpdateInputSchema.parse({
         conversationId: 'conversation-1',
         modelId: 'model-1'
       })
     ).toMatchObject({ modelId: 'model-1' });
     expect(
-      hostedConversationConfigUpdateInputSchema.safeParse({
+      conversationConfigUpdateInputSchema.safeParse({
         conversationId: 'conversation-1',
         reasoningEffort: 'low'
       }).success
     ).toBe(false);
     expect(
-      hostedConversationRollbackInputSchema.parse({
+      conversationRollbackInputSchema.parse({
         conversationId: 'conversation-1',
         turnId: 'turn-2',
         boundary: 'turn-1'
@@ -885,7 +889,7 @@ describe('conversation hosting protocol', () => {
       boundary: 'turn-1'
     });
     expect(
-      hostedConversationRollbackInputSchema.safeParse({
+      conversationRollbackInputSchema.safeParse({
         conversationId: 'conversation-1',
         turnId: 'turn-2',
         boundary: 'turn-1',
@@ -893,7 +897,7 @@ describe('conversation hosting protocol', () => {
       }).success
     ).toBe(false);
     expect(
-      hostedConversationMetadataUpdateInputSchema.parse({
+      conversationMetadataUpdateInputSchema.parse({
         conversationId: 'conversation-1',
         title: '  Renamed conversation  ',
         pinned: true
@@ -904,52 +908,51 @@ describe('conversation hosting protocol', () => {
       pinned: true
     });
     expect(
-      hostedConversationMetadataUpdateInputSchema.safeParse({
+      conversationMetadataUpdateInputSchema.safeParse({
         conversationId: 'conversation-1'
       }).success
     ).toBe(false);
     expect(
-      hostedConversationMetadataUpdateInputSchema.safeParse({
+      conversationMetadataUpdateInputSchema.safeParse({
         conversationId: 'conversation-1',
         title: '   '
       }).success
     ).toBe(false);
     expect(
-      hostedConversationWatchInputSchema.parse({
+      conversationWatchInputSchema.parse({
         conversationId: 'conversation-1',
         mode: 'initial',
         workbenchConnectionId: 'connection-1',
         watchId: 'watch-id-1'
       })
     ).toMatchObject({ mode: 'initial' });
-    expect(workbenchNodeOperationSchema.parse('conversation.hosted.create')).toBe(
-      'conversation.hosted.create'
+    expect(workbenchNodeOperationSchema.parse('conversation.runtime.create')).toBe(
+      'conversation.runtime.create'
     );
-    expect(workbenchNodeOperationSchema.parse('conversation.hosted.model-options')).toBe(
-      'conversation.hosted.model-options'
+    expect(workbenchNodeOperationSchema.parse('conversation.runtime.model-options')).toBe(
+      'conversation.runtime.model-options'
     );
-    expect(workbenchNodeOperationSchema.parse('conversation.hosted.history')).toBe(
-      'conversation.hosted.history'
+    expect(workbenchNodeOperationSchema.parse('conversation.runtime.history')).toBe(
+      'conversation.runtime.history'
     );
-    expect(workbenchNodeOperationSchema.parse('conversation.hosted.metadata.update')).toBe(
-      'conversation.hosted.metadata.update'
+    for (const retired of ['conversation.runtime.metadata.update', 'conversation.runtime.list'])
+      expect(workbenchNodeOperationSchema.safeParse(retired).success).toBe(false);
+    expect(workbenchNodeOperationSchema.parse('conversation.runtime.rollback')).toBe(
+      'conversation.runtime.rollback'
     );
-    expect(workbenchNodeOperationSchema.parse('conversation.hosted.rollback')).toBe(
-      'conversation.hosted.rollback'
+    expect(workbenchNodeOperationSchema.parse('conversation.runtime.file.delete')).toBe(
+      'conversation.runtime.file.delete'
     );
-    expect(workbenchNodeOperationSchema.parse('conversation.hosted.file.delete')).toBe(
-      'conversation.hosted.file.delete'
-    );
-    expect(workbenchNodeOperationSchema.safeParse('conversation.hosted.restore').success).toBe(
+    expect(workbenchNodeOperationSchema.safeParse('conversation.runtime.restore').success).toBe(
       false
     );
     expect(
-      hostedConversationDeleteResultSchema.parse({
+      conversationDeleteResultSchema.parse({
         deletedConversationId: 'conversation-1'
       })
     ).toEqual({ deletedConversationId: 'conversation-1' });
     expect(
-      hostedConversationDeleteResultSchema.safeParse({
+      conversationDeleteResultSchema.safeParse({
         deletedConversationId: 'conversation-1',
         recoverableUntil: 30
       }).success
@@ -959,7 +962,7 @@ describe('conversation hosting protocol', () => {
     );
     expect(
       watchEventSchema.safeParse({
-        type: 'watch.hosted-conversation.snapshot',
+        type: 'watch.conversation.snapshot',
         workbenchConnectionId: 'connection-1',
         watchId: 'watch-id-1',
         nodeGeneration: 'generation-1',
@@ -974,7 +977,7 @@ describe('conversation hosting protocol', () => {
     ).toBe(true);
     expect(
       watchEventSchema.safeParse({
-        type: 'watch.hosted-conversation.event',
+        type: 'watch.conversation.event',
         workbenchConnectionId: 'connection-1',
         watchId: 'watch-id-1',
         nodeGeneration: 'generation-1',
@@ -984,14 +987,14 @@ describe('conversation hosting protocol', () => {
         expiresAt: 10,
         event: {
           sequence: 1,
-          category: 'hosted-conversation',
+          category: 'conversation',
           payload: { conversationId: 'conversation-1', kind: 'run' }
         }
       }).success
     ).toBe(true);
     expect(
       watchEventSchema.safeParse({
-        type: 'watch.hosted-conversation.snapshot',
+        type: 'watch.conversation.snapshot',
         workbenchConnectionId: 'connection-1',
         watchId: 'watch-id-1',
         nodeGeneration: 'generation-1',
@@ -1012,7 +1015,7 @@ describe('conversation hosting protocol', () => {
         nodeId: 'node-1',
         templateId: 'template-1',
         conversationId: 'conversation-1',
-        watchType: 'hosted-conversation',
+        watchType: 'conversation',
         code: 'SANDBOX_UNAVAILABLE',
         message: 'Sandbox is unavailable.'
       }).success
@@ -1027,7 +1030,7 @@ describe('conversation hosting protocol', () => {
         templateId: 'template-1',
         workspaceId: 'workspace-1',
         conversationId: 'conversation-1',
-        watchType: 'hosted-conversation',
+        watchType: 'conversation',
         code: 'SANDBOX_UNAVAILABLE',
         message: 'Sandbox is unavailable.'
       }).success
@@ -1035,34 +1038,30 @@ describe('conversation hosting protocol', () => {
   });
 
   it('defines closed list, file and chunked upload contracts without physical paths', () => {
-    expect(hostedConversationListInputSchema.parse({ limit: 20, cursor: 'opaque_cursor' })).toEqual(
-      {
-        limit: 20,
-        cursor: 'opaque_cursor'
-      }
-    );
-    expect(hostedConversationListInputSchema.safeParse({ limit: 20, userId: 7 }).success).toBe(
-      false
-    );
-    expect(hostedConversationIdInputSchema.parse({ conversationId: 'conversation-1' })).toEqual({
+    expect(conversationListInputSchema.parse({ limit: 20, cursor: 'opaque_cursor' })).toEqual({
+      limit: 20,
+      cursor: 'opaque_cursor'
+    });
+    expect(conversationListInputSchema.safeParse({ limit: 20, userId: 7 }).success).toBe(false);
+    expect(conversationIdInputSchema.parse({ conversationId: 'conversation-1' })).toEqual({
       conversationId: 'conversation-1'
     });
     expect(
-      hostedConversationUnwatchInputSchema.parse({
+      conversationUnwatchInputSchema.parse({
         conversationId: 'conversation-1',
         workbenchConnectionId: 'connection_1234',
         watchId: 'watch_1234'
       })
     ).toMatchObject({ conversationId: 'conversation-1' });
     expect(
-      hostedConversationFileReadInputSchema.safeParse({
+      conversationFileReadInputSchema.safeParse({
         conversationId: 'conversation-1',
         fileId: 'file-1',
         path: '/host/output.txt'
       }).success
     ).toBe(false);
     expect(
-      hostedConversationFileDeleteInputSchema.parse({
+      conversationFileDeleteInputSchema.parse({
         conversationId: 'conversation-1',
         fileId: 'file-1'
       })
@@ -1071,14 +1070,14 @@ describe('conversation hosting protocol', () => {
       fileId: 'file-1'
     });
     expect(
-      hostedConversationFileDeleteInputSchema.safeParse({
+      conversationFileDeleteInputSchema.safeParse({
         conversationId: 'conversation-1',
         fileId: 'file-1',
         relativePath: 'output.txt'
       }).success
     ).toBe(false);
     expect(
-      hostedConversationUploadPreflightInputSchema.parse({
+      conversationUploadPreflightInputSchema.parse({
         conversationId: 'conversation-1',
         files: [
           { name: 'input.csv', size: 1024, mimeType: 'text/csv' },
@@ -1089,7 +1088,7 @@ describe('conversation hosting protocol', () => {
       files: [{ name: 'input.csv' }, { name: 'input.csv' }]
     });
     expect(
-      hostedConversationUploadCreateInputSchema.safeParse({
+      conversationUploadCreateInputSchema.safeParse({
         conversationId: 'conversation-1',
         clientRequestId: 'upload-request-1',
         name: 'input.csv',
@@ -1099,37 +1098,55 @@ describe('conversation hosting protocol', () => {
       }).success
     ).toBe(false);
     expect(
-      hostedConversationUploadControlInputSchema.parse({
+      conversationUploadControlInputSchema.parse({
         conversationId: 'conversation-1',
         uploadId: 'upload-1'
       })
     ).toMatchObject({ uploadId: 'upload-1' });
 
+    const { id, nodeId, templateId, templateName, createdAt, updatedAt, lastActivityAt } =
+      runtimeSummary;
+    const item = {
+      id,
+      nodeId,
+      templateId,
+      templateName,
+      createdAt,
+      updatedAt,
+      lastActivityAt,
+      title,
+      titleSource,
+      pinnedAt,
+      projectId: null,
+      directoryVersion: 1
+    };
+    expect(conversationRuntimeSummarySchema.safeParse(conversationSummary).success).toBe(false);
+    expect(conversationSchema.safeParse({ ...item, sessionId: 'private' }).success).toBe(false);
     expect(
-      hostedConversationListPageSchema.parse({
-        items: [conversationSummary],
-        nextCursor: null
-      })
-    ).toMatchObject({ items: [{ id: 'conversation-1' }] });
-    const aggregateItems = Array.from({ length: 101 }, (_, index) => ({
-      ...conversationSummary,
-      id: `conversation-${index}`,
-      sessionId: `session-${index}`
-    }));
+      conversationDirectoryPageSchema.parse({ items: [item], nextCursor: null }).items[0]
+    ).toMatchObject(item);
     expect(
-      hostedConversationListPageSchema.safeParse({
-        items: aggregateItems,
-        nextCursor: null
-      }).success
+      conversationDirectoryPageSchema.safeParse({ items: Array(101).fill(item), nextCursor: null })
+        .success
     ).toBe(false);
-    const aggregatePage = hostedConversationDirectoryPageSchema.parse({
-      items: aggregateItems,
-      nextCursor: 'server_cursor'
-    });
-    expect(aggregatePage.items).toHaveLength(101);
-    expect(aggregatePage.items.at(-1)).toMatchObject({ id: 'conversation-100' });
+    const change = {
+      kind: 'title',
+      userId: 1,
+      conversationId: id,
+      templateId,
+      version: 2,
+      title,
+      final: true
+    };
+    expect(conversationDirectoryChangeSchema.parse({ ...change, extra: true })).toEqual(change);
+    expect(conversationDirectoryChangeSchema.safeParse({ ...change, version: -1 }).success).toBe(
+      false
+    );
+    expect(conversationDirectoryChangeSchema.safeParse({ ...change, title: '' }).success).toBe(
+      false
+    );
     expect(
-      hostedConversationDirectoryPageSchema.safeParse({
+      conversationDirectoryPageSchema.safeParse({
         items: [],
         nextCursor: null,
         failedNodeIds: ['node-1']
@@ -1147,9 +1164,9 @@ describe('conversation hosting protocol', () => {
       createdAt: 2,
       updatedAt: 2
     } as const;
-    expect(hostedConversationFilesSchema.parse({ files: [file] })).toEqual({ files: [file] });
+    expect(conversationFilesSchema.parse({ files: [file] })).toEqual({ files: [file] });
     expect(
-      hostedConversationFileDeleteResultSchema.parse({
+      conversationFileDeleteResultSchema.parse({
         deletedFileId: 'file-1',
         files: []
       })
@@ -1158,7 +1175,7 @@ describe('conversation hosting protocol', () => {
       files: []
     });
     expect(
-      hostedConversationFileReadResultSchema.parse({
+      conversationFileReadResultSchema.parse({
         file,
         bytes: new TextEncoder().encode('part'),
         offset: 0,
@@ -1167,12 +1184,12 @@ describe('conversation hosting protocol', () => {
       })
     ).toMatchObject({ file: { id: 'file-1' }, eof: false });
     expect(
-      hostedConversationUploadPreflightResultSchema.parse({
+      conversationUploadPreflightResultSchema.parse({
         files: [{ name: 'input.csv', status: 'READY' }]
       })
     ).toEqual({ files: [{ name: 'input.csv', status: 'READY' }] });
     expect(
-      hostedConversationUploadSchema.parse({
+      conversationUploadSchema.parse({
         uploadId: 'upload-1',
         conversationId: 'conversation-1',
         name: 'input.csv',
@@ -1182,11 +1199,11 @@ describe('conversation hosting protocol', () => {
         status: 'UPLOADING'
       })
     ).toMatchObject({ status: 'UPLOADING' });
-    expect(nodeErrorSchema.parse({ code: 'HOSTED_CONVERSATION_FILE_NOT_FOUND' })).toEqual({
-      code: 'HOSTED_CONVERSATION_FILE_NOT_FOUND'
+    expect(nodeErrorSchema.parse({ code: 'CONVERSATION_FILE_NOT_FOUND' })).toEqual({
+      code: 'CONVERSATION_FILE_NOT_FOUND'
     });
-    expect(nodeErrorSchema.parse({ code: 'HOSTED_CONVERSATION_FILE_CONFLICT' })).toEqual({
-      code: 'HOSTED_CONVERSATION_FILE_CONFLICT'
+    expect(nodeErrorSchema.parse({ code: 'CONVERSATION_FILE_CONFLICT' })).toEqual({
+      code: 'CONVERSATION_FILE_CONFLICT'
     });
   });
 
@@ -1212,14 +1229,14 @@ describe('conversation hosting protocol', () => {
         writable: true,
         value: undefined
       });
-      fileReadAccepted = hostedConversationFileReadResultSchema.safeParse({
+      fileReadAccepted = conversationFileReadResultSchema.safeParse({
         file,
         bytes: new TextEncoder().encode('result'),
         offset: 0,
         nextOffset: null,
         eof: true
       }).success;
-      emptyFileReadAccepted = hostedConversationFileReadResultSchema.safeParse({
+      emptyFileReadAccepted = conversationFileReadResultSchema.safeParse({
         file: { ...file, size: 0 },
         bytes: new Uint8Array(0),
         offset: 0,
@@ -1234,7 +1251,7 @@ describe('conversation hosting protocol', () => {
     expect(fileReadAccepted).toBe(true);
     expect(emptyFileReadAccepted).toBe(true);
     expect(
-      hostedConversationFileReadResultSchema.safeParse({
+      conversationFileReadResultSchema.safeParse({
         file: { ...file, size: 512 * 1024 + 1 },
         bytes: new Uint8Array(512 * 1024 + 1),
         offset: 0,

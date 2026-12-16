@@ -539,7 +539,7 @@ describe('Node process cache cleanup', () => {
     cached.localPaths = [imagePath];
 
     const registered = service.registerNativeImages(
-      'native-history:hosted:conversation-1',
+      'native-history:conversation:conversation-1',
       [root],
       [{ name: 'image.png', mime: 'image/png', localPath: imagePath }],
       { reuseCachedRunImages: false }
@@ -548,12 +548,15 @@ describe('Node process cache cleanup', () => {
       {
         name: 'image.png',
         mime: 'image/png',
-        runId: 'native-history:hosted:conversation-1',
+        runId: 'native-history:conversation:conversation-1',
         imageRef: expect.stringMatching(/^file:/u)
       }
     ]);
     await expect(
-      service.readNative('native-history:hosted:conversation-1', registered[0]!.imageRef as string)
+      service.readNative(
+        'native-history:conversation:conversation-1',
+        registered[0]!.imageRef as string
+      )
     ).resolves.toMatchObject({
       name: 'image.png',
       mime: 'image/png',
@@ -561,7 +564,7 @@ describe('Node process cache cleanup', () => {
     });
     expect(
       service.registerNativeImages(
-        'native-history:hosted:escaped',
+        'native-history:conversation:escaped',
         [root],
         [{ name: 'outside.png', mime: 'image/png', localPath: join(root, '..', 'outside.png') }]
       )
@@ -614,7 +617,7 @@ describe('Node process cache cleanup', () => {
     service.dispose();
   });
 
-  it.each(['native-history:session-1', 'native-history:hosted:conversation-1'])(
+  it.each(['native-history:session-1', 'native-history:conversation:conversation-1'])(
     'keeps exact file identity across order changes, TTL and restart in %s',
     async (runId) => {
       vi.useFakeTimers();

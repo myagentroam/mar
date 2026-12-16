@@ -37,7 +37,7 @@ export function standaloneFileOpenIntent(url: string): StandaloneFileOpenIntent 
     parsed.searchParams.get('standaloneFile') !== '1' ||
     parsed.searchParams.get('markdownPreview') === '1' ||
     parsed.searchParams.get('htmlPreview') === '1' ||
-    parsed.searchParams.get('source') === 'hosted'
+    parsed.searchParams.get('source') === 'conversation'
   )
     return undefined;
   const nodeId = parsed.searchParams.get('nodeId');

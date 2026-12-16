@@ -243,7 +243,7 @@ describe('Node controlled relay contract', () => {
       node,
       createEnvelope('workbench.event', {
         sequence: 3,
-        category: 'hosted-conversation',
+        category: 'conversation',
         payload: {
           kind: 'notification',
           event: {
@@ -262,8 +262,8 @@ describe('Node controlled relay contract', () => {
     );
     expect(browserSent).toHaveLength(browserCount);
 
-    const hostedActivity = vi.fn(async () => true);
-    testNodeConsumers(control).hostedConversationActivity = hostedActivity;
+    const conversationActivity = vi.fn(async () => true);
+    testNodeConsumers(control).conversationActivity = conversationActivity;
     (
       control as unknown as {
         recordWorkbenchEvent(
@@ -277,7 +277,7 @@ describe('Node controlled relay contract', () => {
       node,
       createEnvelope('workbench.event', {
         sequence: 4,
-        category: 'hosted-conversation',
+        category: 'conversation',
         payload: {
           kind: 'activity',
           userId: 7,
@@ -288,7 +288,7 @@ describe('Node controlled relay contract', () => {
       })
     );
     await vi.waitFor(() =>
-      expect(hostedActivity).toHaveBeenCalledWith(
+      expect(conversationActivity).toHaveBeenCalledWith(
         nodeId,
         expect.objectContaining({
           conversationId: 'conversation-1',

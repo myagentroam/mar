@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NodeConfig } from '../config.js';
 import { safeErrorCode } from '../util/safe-error.js';
-import { hostedConversationSandboxProfile } from '../hosting/hosted-conversation-sandbox-profile.js';
+import { conversationSandboxProfile } from '../hosting/conversation-sandbox-profile.js';
 
 const CONVERSATION_HOSTING_API_VERSION = 1;
 
@@ -40,7 +40,7 @@ export async function probeBubblewrap(): Promise<ConversationHostingProbeResult>
       )
     );
     const result = await probeBubblewrapSandbox({
-      profile: hostedConversationSandboxProfile({
+      profile: conversationSandboxProfile({
         workspaceDirectory,
         sourceWorkspacePath: '/home/mar-sandbox-probe/workspace',
         inboxDirectory,

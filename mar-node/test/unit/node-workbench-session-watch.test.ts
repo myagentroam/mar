@@ -95,7 +95,7 @@ describe('Node Workbench external session observation', () => {
       host.emitWorkbenchEvent!(hosted);
       expect(hosted).toEqual({
         sequence: 3,
-        category: 'hosted-conversation',
+        category: 'conversation',
         payload: { conversationId: 'hosted-wiring', kind: 'metadata' }
       });
       expect(send).toHaveBeenCalledTimes(2);

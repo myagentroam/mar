@@ -861,9 +861,9 @@ describe('Node controlled relay contract', () => {
     );
     const user = { userId: 7, sessionHash: 'session-hash' };
 
-    const hosted = broker.requestHostedConversation(
+    const hosted = broker.requestConversation(
       'node-hosted',
-      'conversation.hosted.get',
+      'conversation.runtime.get',
       { conversationId: 'conversation-1' },
       user
     );
@@ -879,9 +879,9 @@ describe('Node controlled relay contract', () => {
 
     await expect(hosted).resolves.toEqual({ conversation: { id: 'conversation-1' } });
     expect(database.userCanRequestNode).not.toHaveBeenCalled();
-    const history = broker.requestHostedConversation(
+    const history = broker.requestConversation(
       'node-hosted',
-      'conversation.hosted.history',
+      'conversation.runtime.history',
       { conversationId: 'conversation-1', limit: 10 },
       user
     );
@@ -906,7 +906,7 @@ describe('Node controlled relay contract', () => {
       undefined
     );
     await expect(
-      broker.requestHostedConversation('node-hosted', 'workspace.list', {}, user)
+      broker.requestConversation('node-hosted', 'workspace.list', {}, user)
     ).rejects.toThrow('OPERATION_UNSUPPORTED');
     broker.close();
   });
@@ -915,13 +915,10 @@ describe('Node controlled relay contract', () => {
     const database = {
       userCanRequestNode: vi.fn(async () => false)
     };
-    const authorizeHostedConversation = vi
-      .fn()
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(false);
+    const authorizeConversation = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const relay = new WorkbenchRelayService({
       authorizeNodeRequest: database.userCanRequestNode,
-      authorizeHostedConversation
+      authorizeConversation
     } as never);
     const sent: Array<Record<string, unknown>> = [];
     const handlers = new Map<string, (value: string, isBinary?: boolean) => void>();
@@ -948,7 +945,7 @@ describe('Node controlled relay contract', () => {
     const message = {
       type: 'watch.event',
       event: {
-        type: 'watch.hosted-conversation.event',
+        type: 'watch.conversation.event',
         workbenchConnectionId: connectionId,
         watchId: 'watch-hosted-1',
         nodeGeneration: 'generation-hosted',
@@ -958,7 +955,7 @@ describe('Node controlled relay contract', () => {
         expiresAt: Date.now() + 45_000,
         event: {
           sequence: 1,
-          category: 'hosted-conversation',
+          category: 'conversation',
           payload: { conversationId: 'conversation-1', kind: 'run' }
         }
       }
@@ -968,7 +965,7 @@ describe('Node controlled relay contract', () => {
     await expect(relay.sendConnection(connectionId, message)).resolves.toBe(
       'authorization-revoked'
     );
-    expect(authorizeHostedConversation).toHaveBeenNthCalledWith(1, 7, 'node-hosted', 'template-1');
+    expect(authorizeConversation).toHaveBeenNthCalledWith(1, 7, 'node-hosted', 'template-1');
     expect(database.userCanRequestNode).not.toHaveBeenCalled();
     relay.close();
   });

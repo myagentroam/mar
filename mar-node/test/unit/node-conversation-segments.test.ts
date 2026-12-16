@@ -436,6 +436,55 @@ describe('Node Conversation Segment', () => {
     }
   });
 
+  it.each([
+    ['child', undefined, true],
+    ['descendant', undefined, true],
+    ['other', undefined, false],
+    ['child', 'start', false],
+    ['parent', 'continue', true],
+    ['other', 'continue', true]
+  ] as const)(
+    'projects a native Turn opener from %s with delivery %s',
+    (relation, delivery, grouped) => {
+      const origin = serializeComposerTag('mar_session_origin', {
+        sessionId: 'sender',
+        name: 'Reviewer',
+        sendId: crypto.randomUUID(),
+        relation,
+        delivery
+      });
+      const [native] = projectMarAgentHistory({ id: 'session-1' } as NodeAgentSession, [
+        {
+          kind: 'user',
+          sessionId: 'session-1',
+          executionId: 'next',
+          turnId: 'next-turn',
+          sequence: 42,
+          timestamp: new Date(1000).toISOString(),
+          text: `${origin}\nReview complete`
+        }
+      ]);
+      const message = conversationSegments(native!)[0]!.items[0]!;
+      expect(message.id).toBe(native!.userItemId);
+      if (grouped) expect(message.processGroup).toMatchObject({ isStart: true });
+      else expect(message.processGroup).toBeUndefined();
+    }
+  );
+
+  it('keeps an explicit Run start outside work when the Turn lacks the original input ID', () => {
+    const snapshot = turn('partial', ['user_message', 'tool_call']);
+    snapshot.items[0]!.payload.text = serializeComposerTag('mar_session_origin', {
+      sessionId: 'sender',
+      name: 'Reviewer',
+      relation: 'child',
+      sendId: crypto.randomUUID(),
+      delivery: 'start'
+    });
+    const [message, tool] = conversationSegments(snapshot)[0]!.items;
+    expect(message?.processGroup).toBeUndefined();
+    expect(tool?.processGroup?.isStart).toBe(true);
+  });
+
   it('shows a send opening a later Turn outside work even when history starts there', () => {
     const source = serializeComposerTag('mar_session_origin', {
       sessionId: 'sender',
@@ -576,11 +625,14 @@ describe('Node Conversation Segment', () => {
   it('does not fold control messages or inputs without a different source session', () => {
     const origin = serializeComposerTag('mar_session_origin', {
       sessionId: 'peer',
+      sendId: crypto.randomUUID(),
+      delivery: 'continue',
       name: 'Collaborator'
     });
     for (const text of [
       serializeComposerTag('mar_session_origin', {}),
       `${origin}\n${serializeComposerTag('mar_goal_start', { objective: 'Work' })}`,
+      `${origin}\n${serializeComposerTag('mar_goal_continue', {})}`,
       `${origin}\n${serializeComposerTag('mar_restart', {})}`,
       `${origin}\n${serializeComposerTag('mar_schedule', { objective: 'Work' })}`,
       `${origin}\n${serializeComposerTag('mar_channel', {

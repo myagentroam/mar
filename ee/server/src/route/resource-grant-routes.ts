@@ -145,7 +145,7 @@ export function registerResourceGrantRoutes(input: {
           request.params.grantId
         );
         if (resourceType === 'TEMPLATE')
-          await nodeControl.revalidateHostedFileAuthorizations(resourceId);
+          await nodeControl.revalidateConversationFileAuthorizations(resourceId);
         else if (resourceType === 'NODE' || resourceType === 'WORKSPACE')
           await nodeControl.revalidateDataAuthorizations({
             nodeId: resourceId,

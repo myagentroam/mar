@@ -33,7 +33,7 @@ const props = defineProps<{
   readonly olderError?: string;
   readonly hasTurns: boolean;
   readonly following: boolean;
-  readonly emptyPrompt?: 'workspace' | 'hosted' | undefined;
+  readonly emptyPrompt?: 'workspace' | 'conversation' | undefined;
 }>();
 
 provide(conversationViewportKey, { dragging, following: () => props.following });

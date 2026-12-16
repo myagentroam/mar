@@ -156,7 +156,7 @@ const MessageBody = () => props.message;
         v-model="value"
         :type="options.inputType ?? 'text'"
         :placeholder="options.inputPlaceholder"
-        :aria-label="options.inputPlaceholder || title"
+        :aria-label="options.inputAriaLabel ?? options.inputPlaceholder ?? title"
         :aria-invalid="error ? 'true' : undefined"
         :aria-describedby="error ? `${id}-error` : undefined"
         @input="error = ''"

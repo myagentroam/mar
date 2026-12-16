@@ -29,7 +29,7 @@ describe('public page state composition', () => {
       onUnauthenticated: vi.fn(),
       navigation,
       visibleWorkspaceTargets: () => visible.value,
-      visibleHostedTarget: () => hosted.value
+      visibleConversationTarget: () => hosted.value
     });
     expect(state.navigation).toBe(navigation);
     expect(captured.activeTargets?.()).toEqual([]);
@@ -55,7 +55,7 @@ describe('public page state composition', () => {
     navigation.view.value = 'conversations';
     expect(captured.activeTargets?.()).toEqual([
       {
-        targetType: 'HOSTED_CONVERSATION',
+        targetType: 'CONVERSATION',
         nodeId: 'hosted-node',
         conversationId: 'conversation-a'
       }

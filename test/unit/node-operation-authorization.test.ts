@@ -58,13 +58,13 @@ describe('Node operation authorization changes', () => {
           credentials: { authenticateContext: async () => undefined },
           canUseNode: async () => false,
           canAccessNodeContainer: async () => !f.denied.has(user.userId),
-          canAccessHostedConversation: async (actor, node, conversationId) =>
+          canAccessConversation: async (actor, node, conversationId) =>
             actor.userId === user.userId && node === f.nodeId && conversationId === 'conversation'
         }
       });
       const origin = await app.listen({ host: '127.0.0.1', port: 0 });
       const socket = new WebSocket(
-        `${origin.replace(/^http:/u, 'ws:')}/api/relay/${f.nodeId}?hostedConversationId=conversation`,
+        `${origin.replace(/^http:/u, 'ws:')}/api/relay/${f.nodeId}?conversationId=conversation`,
         { headers: { origin, cookie: `${SESSION_COOKIE_NAME}=hosted-login` } }
       );
       client = socket;
@@ -83,17 +83,17 @@ describe('Node operation authorization changes', () => {
         f.relay.receiveFrame({ type: 'OPENED', streamId: open.streamId });
         return open.streamId;
       };
-      const hosted = await f.control.createHostedFileStreamTicket({
-        kind: 'hosted-file-download',
+      const hosted = await f.control.createConversationFileStreamTicket({
+        kind: 'conversation-file-download',
         nodeId: f.nodeId,
         user,
         templateId: 'template',
         descriptor: { conversationId: 'conversation', fileId: 'file', revision: '1-1' },
         allowed: async () => true
       });
-      const [hostedReply, hostedNodeId] = await Promise.all([
-        send({ type: 'OPEN', streamId: 1, kind: 'hosted-file-download', grant: hosted }),
-        acknowledge('hosted-file-download')
+      const [hostedReply, conversationNodeId] = await Promise.all([
+        send({ type: 'OPEN', streamId: 1, kind: 'conversation-file-download', grant: hosted }),
+        acknowledge('conversation-file-download')
       ]);
       expect(hostedReply).toEqual({ type: 'OPENED', streamId: 1 });
       expect(
@@ -110,7 +110,7 @@ describe('Node operation authorization changes', () => {
         acknowledge('file-download')
       ]);
       for (const [streamId, nodeStreamId] of [
-        [1, hostedNodeId],
+        [1, conversationNodeId],
         [3, workspaceNodeId]
       ] as const) {
         const bytes = Uint8Array.of(streamId);
@@ -162,7 +162,7 @@ describe('Node operation authorization changes', () => {
             });
             break;
           case 'template grant removal':
-            await f.control.revalidateHostedFileAuthorizations('template');
+            await f.control.revalidateConversationFileAuthorizations('template');
             break;
         }
 
@@ -281,9 +281,9 @@ async function fixture() {
       ],
       ['file-download', await requestAttachment()],
       [
-        'hosted-file-download',
-        await control.createHostedFileStreamTicket({
-          kind: 'hosted-file-download',
+        'conversation-file-download',
+        await control.createConversationFileStreamTicket({
+          kind: 'conversation-file-download',
           nodeId,
           user,
           templateId: 'template',

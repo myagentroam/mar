@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   defaultAllowedRoots,
   directTransferUdpPortRange,
-  hostedConversationStorePath,
+  conversationStorePath,
   loadNodeConfig,
   nodeDatabasePath,
   nodeDataDirectory
@@ -152,7 +152,7 @@ describe('Node data-directory configuration', () => {
     );
   });
 
-  it('allows a separate hosted-conversation root only inside dataDirectory', async () => {
+  it('allows a separate conversation root only inside dataDirectory', async () => {
     const directory = await temporaryDirectory();
     const configPath = join(directory, 'mar-node.json');
     await writeFile(
@@ -160,18 +160,18 @@ describe('Node data-directory configuration', () => {
       JSON.stringify({
         serverUrl: 'https://server.example',
         dataDirectory: 'runtime-data',
-        conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' }
+        conversationHosting: { enabled: true, storeDirectory: 'conversations' }
       })
     );
 
     const config = await loadNodeConfig(configPath);
     expect(config.conversationHosting).toEqual({
       enabled: true,
-      storeDirectory: 'hosted-conversations',
+      storeDirectory: 'conversations',
       inactiveRetentionDays: 60
     });
-    expect(hostedConversationStorePath(config, configPath)).toBe(
-      join(directory, 'runtime-data', 'hosted-conversations')
+    expect(conversationStorePath(config, configPath)).toBe(
+      join(directory, 'runtime-data', 'conversations')
     );
 
     await writeFile(
@@ -201,7 +201,7 @@ describe('Node data-directory configuration', () => {
         dataDirectory: 'runtime-data',
         conversationHosting: {
           enabled: true,
-          storeDirectory: 'hosted-conversations',
+          storeDirectory: 'conversations',
           inactiveRetentionDays: 365
         }
       })
@@ -218,7 +218,7 @@ describe('Node data-directory configuration', () => {
           dataDirectory: 'runtime-data',
           conversationHosting: {
             enabled: true,
-            storeDirectory: 'hosted-conversations',
+            storeDirectory: 'conversations',
             inactiveRetentionDays
           }
         })

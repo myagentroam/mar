@@ -1,13 +1,13 @@
 ---
 title: Run a macOS Node with launchd
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="macos-node-and-launchd"></a>
 
 # Run a macOS Node with launchd
 
-First verify the foreground connection in [Install and Register a Node](node-installation.md). Then configure launchd to run Node as the fixed macOS user that owns the Agent sign-in state and Workspace permissions. macOS supports Workspaces, Agents, files, Git, and POSIX PTY terminals. Hosted conversations require Bubblewrap and are supported only on Linux Nodes.
+First verify the foreground connection in [Install and Register a Node](node-installation.md). Then configure launchd to run Node as the fixed macOS user that owns the Agent sign-in state and Workspace permissions. macOS supports Workspaces, Agents, files, Git, and POSIX PTY terminals. Conversations require Bubblewrap and are supported only on Linux Nodes.
 
 ## Setup
 

@@ -350,11 +350,11 @@ describe('Web Conversation Image State', () => {
     expect(state.unavailable.value).toEqual({});
   });
 
-  it('Lets Hosted Conversation inject a dedicated image source while preserving the shared placeholder behavior', () => {
+  it('Lets Conversation inject a dedicated image source while preserving the shared placeholder behavior', () => {
     const conversationId = { value: 'conversation-1' };
     const supported = createConversationImageService({ value: 'node-1' } as never, {
       sourceUrl: ({ nodeId, runId, imageSelector }) =>
-        `/api/nodes/${encodeURIComponent(nodeId)}/hosted-conversations/${encodeURIComponent(conversationId.value)}/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}`
+        `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId.value)}/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}`
     });
     expect(
       supported.attachments(null, {
@@ -362,7 +362,7 @@ describe('Web Conversation Image State', () => {
           {
             name: 'generated.png',
             mime: 'image/png',
-            runId: 'native-history:hosted:conversation-1',
+            runId: 'native-history:conversation:conversation-1',
             imageRef: 'file:session%3Agenerated.png'
           }
         ]
@@ -371,7 +371,7 @@ describe('Web Conversation Image State', () => {
       {
         name: 'generated.png',
         previewUrl:
-          '/api/nodes/node-1/hosted-conversations/conversation-1/runs/native-history%3Ahosted%3Aconversation-1/images/file%3Asession%253Agenerated.png'
+          '/api/nodes/node-1/conversations/conversation-1/runs/native-history%3Aconversation%3Aconversation-1/images/file%3Asession%253Agenerated.png'
       }
     ]);
 
@@ -384,7 +384,7 @@ describe('Web Conversation Image State', () => {
           {
             name: 'generated.png',
             mime: 'image/png',
-            runId: 'native-history:hosted:conversation-1',
+            runId: 'native-history:conversation:conversation-1',
             imageRef: 'file:session%3Agenerated.png'
           }
         ]

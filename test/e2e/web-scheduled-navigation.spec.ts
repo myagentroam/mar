@@ -484,7 +484,7 @@ test('Mobile scheduled task navigation switches pages before opening their menus
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
-  await page.route('**/api/hosted-conversations?limit=20', (route) =>
+  await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
     json(route, { items: [], nextCursor: null })
   );
   await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));

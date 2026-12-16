@@ -11,8 +11,8 @@ interface WorkbenchRouteServiceOptions extends Omit<
   WorkbenchSelectionPersistenceOptions,
   'isWorkbenchActive'
 > {
-  readonly selectedHostedNodeId?: Ref<string | undefined>;
-  readonly selectedHostedConversationId?: Ref<string | undefined>;
+  readonly selectedConversationNodeId?: Ref<string | undefined>;
+  readonly selectedConversationId?: Ref<string | undefined>;
   readonly view: Ref<WorkbenchView>;
   readonly managementSection: Readonly<Ref<string>>;
 }
@@ -23,7 +23,7 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
       ...options,
       isWorkbenchActive: () => options.view.value === 'nodes'
     });
-  const hostedConversationRoute = parseWorkbenchRoute(window.location).hostedConversation;
+  const conversationRoute = parseWorkbenchRoute(window.location).conversation;
 
   function sync(): void {
     persist();
@@ -48,8 +48,8 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
     else url.searchParams.delete('management');
     url.searchParams.delete('skill');
     if (options.view.value === 'conversations') {
-      const nodeId = options.selectedHostedNodeId?.value;
-      const conversationId = options.selectedHostedConversationId?.value;
+      const nodeId = options.selectedConversationNodeId?.value;
+      const conversationId = options.selectedConversationId?.value;
       if (nodeId !== undefined && conversationId !== undefined) {
         url.searchParams.set('node', nodeId);
         url.searchParams.set('conversation', conversationId);
@@ -69,5 +69,5 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
     captureMobileLayerRoute();
   }
 
-  return { restore, restoreSession, sync, hostedConversationRoute, bindStorage };
+  return { restore, restoreSession, sync, conversationRoute, bindStorage };
 }

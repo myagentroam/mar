@@ -1,6 +1,6 @@
 ---
 title: 状态、提示与常见错误
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 # 状态、提示与常见错误
@@ -18,8 +18,8 @@ lastUpdated: 2026-12-12
 | `SESSION_INVALID`                          | 会话保存的模型配置可能已不可用                                 | 重新选择当前可用模型；确认配置已更新后再重试                                                                                   |
 | `RUNNER_CAPABILITY_UNSUPPORTED`            | 当前 Agent 不支持该操作                                        | 选择页面实际提供的操作或更新 Agent                                                                                             |
 | `CAPABILITY_VERSION_UNSUPPORTED`           | 节点版本不支持请求能力                                         | 升级对应节点与 Server/Web                                                                                                      |
-| `CONVERSATION_HOSTING_STORAGE_FULL`        | 托管目录所在文件系统使用率已达到 95%，节点实时拒绝新建托管对话 | 已有对话仍可用。请管理员扩容或释放空间；[先预览再清理](../administration/nodes-workspaces.md#托管对话与存储维护)，清理不可恢复 |
-| `CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS` | 节点仍有正在启动或执行任务的托管对话，不能安全禁用托管能力     | 等待任务结束，或由该对话的用户主动停止后再禁用；禁用不会自动取消任务                                                           |
+| `CONVERSATION_HOSTING_STORAGE_FULL`        | 对话存储目录所在文件系统使用率已达到 95%，节点实时拒绝新建对话 | 已有对话仍可用。请管理员扩容或释放空间；[先预览再清理](../administration/nodes-workspaces.md#对话承载与存储维护)，清理不可恢复 |
+| `CONVERSATION_HOSTING_DISABLE_ACTIVE_RUNS` | 节点仍有正在启动或执行任务的对话，不能安全禁用对话承载能力     | 等待任务结束，或由该对话的用户主动停止后再禁用；禁用不会自动取消任务                                                           |
 | `NODE_UPGRADE_PENDING`                     | 节点正等待运行中的任务结束并升级                               | 等待升级完成；仅在仍可取消时从节点详情取消                                                                                     |
 | `NODE_UPGRADE_PACKAGE_UNAVAILABLE`         | 无法确认满足 Server 版本上限和业务基线的稳定 npm 包            | 检查 Server 版本、Registry 配置、网络与发布状态后刷新；不要手动安装浮动版本                                                    |
 

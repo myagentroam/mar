@@ -4,7 +4,7 @@ import type { PreparedConnector } from '@myagentroam/protocol';
 import type { ConnectorBindingIdentity } from '../runner/contracts.js';
 import type { ConnectorVersionReference } from '../connectors/sync.js';
 
-export interface HostedConversationRuntimeEvent {
+export interface ConversationRuntimeEvent {
   readonly kind: 'RUN' | 'ITEM' | 'DELTA';
   readonly executionId: string;
   readonly turnId?: string;
@@ -13,20 +13,20 @@ export interface HostedConversationRuntimeEvent {
   readonly payload: unknown;
 }
 
-export interface HostedConversationRuntimeRun {
+export interface ConversationRuntimeRun {
   readonly id: string;
   readonly status: 'RUNNING';
   readonly startedAt: number;
   readonly completedAt: null;
 }
 
-interface HostedInputAttachments {
+interface ConversationInputAttachments {
   readonly images?: readonly import('@myagentroam/agent').RunInputImage[];
 }
-export interface HostedConversationRuntimeHandle {
+export interface ConversationRuntimeHandle {
   readonly acceptsImages?: boolean;
   readonly steer?: (
-    input: HostedInputAttachments & {
+    input: ConversationInputAttachments & {
       readonly prompt: string;
       readonly modelText: string;
       readonly clientMessageId: string;
@@ -35,7 +35,7 @@ export interface HostedConversationRuntimeHandle {
       readonly connectorBindings?: readonly ConnectorBindingIdentity[];
     }
   ) => Promise<import('@myagentroam/agent').SteerResult>;
-  readonly run: HostedConversationRuntimeRun;
+  readonly run: ConversationRuntimeRun;
   /** Resolves with the durable SDK title independently of the Run's terminal result. */
   readonly automaticTitle?: Promise<string | undefined>;
   readonly completion: Promise<{
@@ -46,7 +46,7 @@ export interface HostedConversationRuntimeHandle {
   readonly cancel: (reason?: 'interrupt' | 'shutdown') => boolean;
 }
 
-export interface HostedConversationRuntimeSessionInput {
+export interface ConversationRuntimeSessionInput {
   readonly conversationId: string;
   readonly homeDirectory: string;
   readonly workspaceDirectory: string;
@@ -58,7 +58,7 @@ export interface HostedConversationRuntimeSessionInput {
   readonly processExecutor: LocalProcessExecutor;
 }
 
-export interface HostedConversationRuntimeHistoryInput {
+export interface ConversationRuntimeHistoryInput {
   readonly conversationId: string;
   readonly sessionId: string;
   readonly homeDirectory: string;
@@ -67,17 +67,17 @@ export interface HostedConversationRuntimeHistoryInput {
   readonly cursor?: string;
 }
 
-export interface HostedConversationRuntimeHistoryPage {
+export interface ConversationRuntimeHistoryPage {
   readonly turns: readonly unknown[];
   readonly nextCursor: string | null;
 }
 
-export interface HostedConversationRuntimeRollbackInput extends HostedConversationRuntimeHistoryInput {
+export interface ConversationRuntimeRollbackInput extends ConversationRuntimeHistoryInput {
   readonly boundaryTurnId: string | null;
   readonly beforeInput?: { readonly turnId: string; readonly clientMessageId: string };
 }
 
-export interface HostedConversationRuntimeRunInput extends HostedInputAttachments {
+export interface ConversationRuntimeRunInput extends ConversationInputAttachments {
   /** Cancels preparation before the SDK Execution takes over. */
   readonly signal?: AbortSignal;
   readonly searchBackendAvailable?: boolean;
@@ -97,6 +97,8 @@ export interface HostedConversationRuntimeRunInput extends HostedInputAttachment
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
+  readonly personalInstructions?: string;
+  readonly conversationPreferences?: string;
   readonly intelligentUi?: boolean;
   readonly homeDirectory: string;
   readonly workspaceDirectory: string;
@@ -104,10 +106,10 @@ export interface HostedConversationRuntimeRunInput extends HostedInputAttachment
   readonly pathMounts: readonly WorkspacePathMount[];
   readonly processExecutor: LocalProcessExecutor;
   readonly webAccess: boolean;
-  readonly onEvent?: (event: HostedConversationRuntimeEvent) => Promise<void> | void;
+  readonly onEvent?: (event: ConversationRuntimeEvent) => Promise<void> | void;
 }
 
-export interface HostedConversationRuntime {
+export interface ConversationRuntime {
   invalidateWebStorage?(homeDirectory: string): void;
   readToolResultResource?(
     input: {
@@ -115,15 +117,9 @@ export interface HostedConversationRuntime {
       sessionId: string;
     } & import('@myagentroam/protocol').ToolResultResourceInput
   ): Promise<import('@myagentroam/protocol').ToolResultResourcePage>;
-  createSession(
-    input: HostedConversationRuntimeSessionInput
-  ): Promise<{ readonly sessionId: string }>;
-  history(
-    input: HostedConversationRuntimeHistoryInput
-  ): Promise<HostedConversationRuntimeHistoryPage>;
-  rollback(
-    input: HostedConversationRuntimeRollbackInput
-  ): Promise<{ readonly lastActivityAt: number }>;
-  startRun(input: HostedConversationRuntimeRunInput): Promise<HostedConversationRuntimeHandle>;
-  releaseSession(input: HostedConversationRuntimeHistoryInput): Promise<void>;
+  createSession(input: ConversationRuntimeSessionInput): Promise<{ readonly sessionId: string }>;
+  history(input: ConversationRuntimeHistoryInput): Promise<ConversationRuntimeHistoryPage>;
+  rollback(input: ConversationRuntimeRollbackInput): Promise<{ readonly lastActivityAt: number }>;
+  startRun(input: ConversationRuntimeRunInput): Promise<ConversationRuntimeHandle>;
+  releaseSession(input: ConversationRuntimeHistoryInput): Promise<void>;
 }

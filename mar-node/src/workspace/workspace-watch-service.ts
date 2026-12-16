@@ -21,6 +21,31 @@ export interface WorkspaceWatch {
   timer: NodeJS.Timeout;
 }
 
+export type WorkspaceSnapshotHandoff = Partial<
+  Record<'sessions' | 'files' | 'changes', { watchId: string; revision: number }>
+>;
+
+function parseHandoff(value: unknown): WorkspaceSnapshotHandoff {
+  if (!plain(value)) throw new Error('WORKSPACE_WATCH_INVALID');
+  const handoff: WorkspaceSnapshotHandoff = {};
+  for (const topic of ['sessions', 'files', 'changes'] as const) {
+    const receipt = value[topic];
+    if (receipt === undefined) continue;
+    if (!plain(receipt)) throw new Error('WORKSPACE_WATCH_INVALID');
+    const { watchId, revision } = receipt;
+    if (
+      typeof watchId !== 'string' ||
+      !/^[A-Za-z0-9_-]{8,128}$/.test(watchId) ||
+      typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision) ||
+      revision < 0
+    )
+      throw new Error('WORKSPACE_WATCH_INVALID');
+    handoff[topic] = { watchId, revision };
+  }
+  return handoff;
+}
+
 const WATCH_TTL_MS = 45_000;
 
 export class WorkspaceWatchService {
@@ -35,7 +60,9 @@ export class WorkspaceWatchService {
     private readonly onWatchRemoved: (watch: WorkspaceWatch) => void = () => undefined
   ) {}
 
-  parseTopics(input: Record<string, unknown>): WorkspaceWatch['topics'] {
+  parseTopics(
+    input: Record<string, unknown>
+  ): WorkspaceWatch['topics'] & { handoff?: WorkspaceSnapshotHandoff } {
     if (!plain(input.topics)) throw new Error('WORKSPACE_WATCH_INVALID');
     const sessions = input.topics.sessions === true;
     const sessionGroup = input.topics.sessionGroup;
@@ -72,6 +99,9 @@ export class WorkspaceWatchService {
     if (!sessions && !changes && files === undefined && sessionNavigation === undefined)
       throw new Error('WORKSPACE_WATCH_INVALID');
     return {
+      ...(input.topics.handoff === undefined
+        ? {}
+        : { handoff: parseHandoff(input.topics.handoff) }),
       sessions,
       changes,
       files,

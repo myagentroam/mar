@@ -1,13 +1,13 @@
 ---
 title: 接入第一台节点
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="接入第一台-node"></a>
 
 # 接入第一台节点
 
-使用 Docker Compose 部署或要接入其他工作主机时，请按本页操作。单独运行 Server 不能执行工作区任务。使用 [npm 快速开始](npm-quick-start.md)时，请先检查已自动准备的本机节点，**不要重复注册**。托管对话还需要具备 Bubblewrap 的 Linux 节点。
+使用 Docker Compose 部署或要接入其他工作主机时，请按本页操作。单独运行 Server 不能执行工作区任务。使用 [npm 快速开始](npm-quick-start.md)时，请先检查已自动准备的本机节点，**不要重复注册**。对话还需要具备 Bubblewrap 的 Linux 节点。
 
 ## 前置条件
 

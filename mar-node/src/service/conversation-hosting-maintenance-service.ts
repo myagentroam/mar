@@ -7,11 +7,11 @@ import {
   conversationHostingStorageCapacitySchema,
   type ConversationHostingCleanupResult,
   type ConversationHostingStorageCapacity,
-  type HostedConversationManifest
+  type ConversationManifest
 } from '@myagentroam/protocol';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import { nodeOperationData } from '../connection/node-operation-data.js';
-import type { HostedConversationStore } from '../hosting/hosted-conversation-store.js';
+import type { ConversationStore } from '../hosting/conversation-store.js';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const AUTOMATIC_CLEANUP_INTERVAL_MS = DAY_MS;
@@ -22,17 +22,17 @@ interface FilesystemCapacity {
 }
 
 interface ConversationHostingMaintenanceOptions {
-  readonly store: HostedConversationStore;
+  readonly store: ConversationStore;
   readonly inactiveRetentionDays: number;
   readonly now?: () => number;
   readonly filesystemCapacity?: () => Promise<FilesystemCapacity>;
   readonly isConversationInUse: (conversationId: string) => boolean;
   readonly beginConversationCleanup: (conversationId: string) => (() => void) | undefined;
-  readonly releaseConversation: (conversation: HostedConversationManifest) => Promise<void>;
+  readonly releaseConversation: (conversation: ConversationManifest) => Promise<void>;
   readonly onAutomaticCleanupError?: (error: unknown) => void;
 }
 
-/** Owns aggregate storage watermarks and permanent hosted-conversation cleanup. */
+/** Owns aggregate storage watermarks and permanent conversation cleanup. */
 export class ConversationHostingMaintenanceService {
   private readonly now: () => number;
   private readonly filesystemCapacity: () => Promise<FilesystemCapacity>;

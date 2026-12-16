@@ -37,7 +37,7 @@ export function createWorkbenchPageStateService<
     readonly workspaceId: string;
     readonly sessionId: string;
   }[];
-  readonly visibleHostedTarget: () =>
+  readonly visibleConversationTarget: () =>
     { readonly nodeId: string; readonly conversationId: string } | undefined;
 }) {
   const navigation = options.navigation;
@@ -55,12 +55,12 @@ export function createWorkbenchPageStateService<
         : { onNotificationClick: options.onNotificationClick }),
       activeTargets: () => {
         if (navigation.view.value === 'conversations') {
-          const target = options.visibleHostedTarget();
+          const target = options.visibleConversationTarget();
           return target === undefined
             ? []
             : [
                 {
-                  targetType: 'HOSTED_CONVERSATION',
+                  targetType: 'CONVERSATION',
                   ...target
                 }
               ];

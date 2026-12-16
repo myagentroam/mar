@@ -22,7 +22,7 @@ describe('Conversation image loading', () => {
   it.each([
     '/api/agent-runs/run/images/0?nodeId=node',
     '/api/workspaces/workspace/files/content?nodeId=node&path=picture.png',
-    '/api/nodes/node/hosted-conversations/chat/runs/run/images/image',
+    '/api/nodes/node/conversations/chat/runs/run/images/image',
     '/api/session-shares/share/runs/run/images/image'
   ])('loads only a bounded thumbnail of %s in the list', (source) => {
     const state = renderComponent(ConversationImageThumbnail, { source, name: 'Picture' });
@@ -109,11 +109,11 @@ describe('Conversation image loading', () => {
         kind === 'Hosted'
           ? {
               sourceUrl: ({ nodeId, runId, imageSelector }) =>
-                `/api/nodes/${encodeURIComponent(nodeId)}/hosted-conversations/chat/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}?revision=source%2F1&mode=inline`
+                `/api/nodes/${encodeURIComponent(nodeId)}/conversations/chat/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}?revision=source%2F1&mode=inline`
             }
           : {}
       );
-      const runId = kind === 'Hosted' ? 'native-history:hosted:chat' : 'run-1';
+      const runId = kind === 'Hosted' ? 'native-history:conversation:chat' : 'run-1';
       const payload = {
         attachments: [
           {

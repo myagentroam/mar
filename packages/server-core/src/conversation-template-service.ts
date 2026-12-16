@@ -32,7 +32,7 @@ import {
   type ConversationTemplateSummary,
   type ConversationTemplateVersion
 } from '@myagentroam/protocol';
-import type { TemplateStore, TemplateResourcePolicy } from './hosted-contracts.js';
+import type { TemplateStore, TemplateResourcePolicy } from './conversation-contracts.js';
 import type { MarAgentModelService } from './mar-agent-model-service.js';
 import {
   ConversationTemplatePublisher,
@@ -115,11 +115,15 @@ export class ConversationTemplateService {
     return visible.filter((value): value is ConversationTemplateSummary => value !== null);
   }
 
-  async requireForCreate(userId: number, templateId: string): Promise<ConversationTemplateSummary> {
-    const template = await this.assertCanUse(userId, templateId);
+  async requireForCreate(
+    userId: number,
+    templateId: string
+  ): Promise<ConversationTemplateRuntimeContext> {
+    const context = await this.runtimeContext(userId, templateId);
+    const { template } = context;
     if (template.status !== 'ACTIVE' || template.currentVersionId === null || !template.available)
       throw new Error('CONVERSATION_TEMPLATE_NOT_PUBLISHED');
-    return template;
+    return context;
   }
 
   async assertCanUse(userId: number, templateId: string): Promise<ConversationTemplateSummary> {

@@ -1859,7 +1859,7 @@ export const workbenchEventCategorySchema = z.enum([
   'node',
   'session',
   'conversation',
-  'hosted-conversation',
+  'conversation',
   'run',
   'queue',
   'workspace'
@@ -1891,14 +1891,14 @@ const watchEventIdentitySchema = z
     nodeId: z.string().min(1).max(160)
   })
   .strict();
-const hostedConversationWatchIdentitySchema = watchEventIdentitySchema.extend({
+const conversationWatchIdentitySchema = watchEventIdentitySchema.extend({
   templateId: z.string().min(1).max(160)
 });
 
 const watchFailedEventSchema = watchEventIdentitySchema
   .extend({
     type: z.literal('watch.failed'),
-    watchType: z.enum(['workspace', 'session', 'hosted-conversation']),
+    watchType: z.enum(['workspace', 'session', 'conversation']),
     workspaceId: z.string().min(1).max(160).optional(),
     sessionId: z.string().min(1).max(512).optional(),
     conversationId: z.string().min(1).max(160).optional(),
@@ -1920,7 +1920,7 @@ const watchFailedEventSchema = watchEventIdentitySchema
         event.conversationId === undefined &&
         event.templateId === undefined &&
         event.topic === undefined) ||
-      (event.watchType === 'hosted-conversation' &&
+      (event.watchType === 'conversation' &&
         event.workspaceId === undefined &&
         event.sessionId === undefined &&
         event.conversationId !== undefined &&
@@ -1960,16 +1960,16 @@ export const watchEventSchema = z.union([
     expiresAt: z.number().int().positive(),
     event: workbenchEventSchema
   }),
-  hostedConversationWatchIdentitySchema.extend({
-    type: z.literal('watch.hosted-conversation.snapshot'),
+  conversationWatchIdentitySchema.extend({
+    type: z.literal('watch.conversation.snapshot'),
     conversationId: z.string().min(1).max(160),
     revision: z.number().int().nonnegative(),
     snapshotSequence: z.number().int().positive(),
     expiresAt: z.number().int().positive(),
     payload: z.unknown()
   }),
-  hostedConversationWatchIdentitySchema.extend({
-    type: z.literal('watch.hosted-conversation.event'),
+  conversationWatchIdentitySchema.extend({
+    type: z.literal('watch.conversation.event'),
     conversationId: z.string().min(1).max(160),
     expiresAt: z.number().int().positive(),
     event: workbenchEventSchema
@@ -3179,42 +3179,38 @@ export type ConversationTemplatePublishResult = z.infer<
   typeof conversationTemplatePublishResultSchema
 >;
 
-export const hostedConversationStatusSchema = z.literal('ACTIVE');
-export const hostedConversationActivityStatusSchema = z.enum(['RUNNING', 'CANCELLING', 'IDLE']);
-export const hostedConversationActivitySchema = z
+export const conversationStatusSchema = z.literal('ACTIVE');
+export const conversationActivityStatusSchema = z.enum(['RUNNING', 'CANCELLING', 'IDLE']);
+export const conversationActivitySchema = z
   .object({
-    status: hostedConversationActivityStatusSchema,
+    status: conversationActivityStatusSchema,
     version: z.number().int().nonnegative(),
     updatedAt: z.number().int().nonnegative()
   })
   .strict();
-export type HostedConversationActivity = z.infer<typeof hostedConversationActivitySchema>;
+export type ConversationActivity = z.infer<typeof conversationActivitySchema>;
 
-export const hostedConversationActivityProjectionSchema = z
+export const conversationActivityProjectionSchema = z
   .object({
     userId: z.number().int().positive(),
     templateId: protocolIdSchema,
     conversationId: protocolIdSchema,
-    activity: hostedConversationActivitySchema
+    activity: conversationActivitySchema
   })
   .strict();
-export type HostedConversationActivityProjection = z.infer<
-  typeof hostedConversationActivityProjectionSchema
->;
+export type ConversationActivityProjection = z.infer<typeof conversationActivityProjectionSchema>;
 
-export const hostedConversationActivityMessageSchema = z
+export const conversationActivityMessageSchema = z
   .object({
-    type: z.literal('hosted-conversation.activity'),
+    type: z.literal('conversation.activity'),
     nodeId: protocolIdSchema,
     conversationId: protocolIdSchema,
-    activity: hostedConversationActivitySchema
+    activity: conversationActivitySchema
   })
   .strict();
-export type HostedConversationActivityMessage = z.infer<
-  typeof hostedConversationActivityMessageSchema
->;
+export type ConversationActivityMessage = z.infer<typeof conversationActivityMessageSchema>;
 
-const hostedConversationBaseObjectSchema = z
+const conversationBaseObjectSchema = z
   .object({
     id: protocolIdSchema,
     nodeId: protocolIdSchema,
@@ -3222,28 +3218,34 @@ const hostedConversationBaseObjectSchema = z
     templateId: protocolIdSchema,
     templateName: z.string().trim().min(1).max(128),
     activeVersionId: protocolIdSchema,
-    title: z.string().trim().min(1).max(160),
-    titleSource: z.enum(['DEFAULT', 'AUTO', 'CUSTOM']).default('CUSTOM'),
-    pinnedAt: z.number().int().nonnegative().nullable(),
-    status: hostedConversationStatusSchema,
+    status: conversationStatusSchema,
     modelId: protocolIdSchema,
     createdAt: z.number().int().nonnegative(),
     updatedAt: z.number().int().nonnegative(),
     lastActivityAt: z.number().int().nonnegative()
   })
   .strict();
-export const hostedConversationSummarySchema = hostedConversationBaseObjectSchema
+export const conversationRuntimeSummarySchema = conversationBaseObjectSchema
   .extend({
-    activity: hostedConversationActivitySchema.default({
+    activity: conversationActivitySchema.default({
       status: 'IDLE',
       version: 0,
       updatedAt: 0
     })
   })
   .strict();
-export type HostedConversationSummary = z.infer<typeof hostedConversationSummarySchema>;
+export type ConversationRuntimeSummary = z.infer<typeof conversationRuntimeSummarySchema>;
+const directoryFields = {
+  title: z.string().trim().min(1).max(160),
+  titleSource: z.enum(['DEFAULT', 'AUTO', 'CUSTOM']),
+  pinnedAt: z.number().int().nonnegative().nullable(),
+  projectId: protocolIdSchema.nullable(),
+  directoryVersion: z.number().int().nonnegative()
+};
+export const conversationSummarySchema = conversationRuntimeSummarySchema.extend(directoryFields);
+export type ConversationSummary = z.infer<typeof conversationSummarySchema>;
 
-export const hostedConversationManifestSchema = hostedConversationBaseObjectSchema
+export const conversationManifestSchema = conversationBaseObjectSchema
   .extend({
     userStorageKey: stableStorageKeySchema,
     conversationStorageKey: stableStorageKeySchema,
@@ -3261,7 +3263,7 @@ export const hostedConversationManifestSchema = hostedConversationBaseObjectSche
     if (manifest.quota.usedBytes > manifest.quota.maxBytes)
       context.addIssue({ code: 'custom', path: ['quota'], message: 'quota is exceeded' });
   });
-export type HostedConversationManifest = z.infer<typeof hostedConversationManifestSchema>;
+export type ConversationManifest = z.infer<typeof conversationManifestSchema>;
 
 export const conversationFileProjectionSchema = z
   .object({
@@ -3281,58 +3283,67 @@ export const conversationFileProjectionSchema = z
   .strict();
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
-export const hostedConversationSnapshotSchema = z
-  .object({
-    nodeAppVersion: z.string().trim().min(1).max(128).optional(),
-    conversation: hostedConversationSummarySchema,
-    template: conversationTemplateSummarySchema,
-    run: z
-      .object({
-        id: protocolIdSchema,
-        status: agentRunStatusSchema,
-        startedAt: z.number().int().nonnegative().nullable(),
-        completedAt: z.number().int().nonnegative().nullable()
-      })
-      .strict()
-      .nullable(),
-    turns: z.array(conversationTurnSchema),
-    historyNextCursor: z.string().min(1).max(2048).nullable(),
-    historyVersion: z.string().min(1).max(160).optional(),
-    files: z.array(conversationFileProjectionSchema),
-    models: z.array(marAgentNodeModelSummarySchema),
-    error: z
-      .object({
-        code: z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/),
-        message: z.string().min(1).max(1000)
-      })
-      .strict()
-      .nullable(),
-    snapshotSequence: z.number().int().nonnegative()
-  })
-  .strict()
-  .superRefine((snapshot, context) => {
-    uniqueProtocolIds(
-      snapshot.models.map((model) => model.id),
-      context,
-      ['models']
-    );
-  });
-export type HostedConversationSnapshot = z.infer<typeof hostedConversationSnapshotSchema>;
+function makeConversationSnapshot<
+  T extends typeof conversationRuntimeSummarySchema | typeof conversationSummarySchema
+>(summary: T) {
+  return z
+    .object({
+      nodeAppVersion: z.string().trim().min(1).max(128).optional(),
+      conversation: summary,
+      template: conversationTemplateSummarySchema,
+      run: z
+        .object({
+          id: protocolIdSchema,
+          status: agentRunStatusSchema,
+          startedAt: z.number().int().nonnegative().nullable(),
+          completedAt: z.number().int().nonnegative().nullable()
+        })
+        .strict()
+        .nullable(),
+      turns: z.array(conversationTurnSchema),
+      historyNextCursor: z.string().min(1).max(2048).nullable(),
+      historyVersion: z.string().min(1).max(160).optional(),
+      files: z.array(conversationFileProjectionSchema),
+      models: z.array(marAgentNodeModelSummarySchema),
+      error: z
+        .object({
+          code: z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/),
+          message: z.string().min(1).max(1000)
+        })
+        .strict()
+        .nullable(),
+      snapshotSequence: z.number().int().nonnegative()
+    })
+    .strict()
+    .superRefine((snapshot, context) => {
+      uniqueProtocolIds(
+        snapshot.models.map((model) => model.id),
+        context,
+        ['models']
+      );
+    });
+}
+export const conversationRuntimeSnapshotSchema = makeConversationSnapshot(
+  conversationRuntimeSummarySchema
+);
+export type ConversationRuntimeSnapshot = z.infer<typeof conversationRuntimeSnapshotSchema>;
+export const conversationSnapshotSchema = makeConversationSnapshot(conversationSummarySchema);
+export type ConversationSnapshot = z.infer<typeof conversationSnapshotSchema>;
 
-export const hostedConversationCreateInputSchema = z
+export const conversationCreateInputSchema = z
   .object({
     templateId: protocolIdSchema,
     clientRequestId: protocolIdSchema,
     modelId: protocolIdSchema.optional()
   })
   .strict();
-export type HostedConversationCreateInput = z.infer<typeof hostedConversationCreateInputSchema>;
+export type ConversationCreateInput = z.infer<typeof conversationCreateInputSchema>;
 
-export const hostedConversationModelOptionsInputSchema = z
+export const conversationModelOptionsInputSchema = z
   .object({ templateId: protocolIdSchema })
   .strict();
 
-export const hostedConversationModelOptionsSchema = z
+export const conversationModelOptionsSchema = z
   .object({
     models: z.array(marAgentNodeModelSummarySchema),
     defaultModelId: protocolIdSchema.nullable()
@@ -3353,63 +3364,127 @@ export const hostedConversationModelOptionsSchema = z
     )
       context.addIssue({ code: 'custom', path: ['defaultModelId'] });
   });
-export type HostedConversationModelOptions = z.infer<typeof hostedConversationModelOptionsSchema>;
+export type ConversationModelOptions = z.infer<typeof conversationModelOptionsSchema>;
 
-export const hostedConversationListInputSchema = z
+export const conversationListInputSchema = z
   .object({
     limit: z.number().int().min(1).max(100).default(20),
     cursor: z.string().min(1).max(2048).optional()
   })
   .strict();
-export type HostedConversationListInput = z.infer<typeof hostedConversationListInputSchema>;
+export type ConversationListInput = z.infer<typeof conversationListInputSchema>;
 
-export const hostedConversationListPageSchema = z
+export const conversationSchema = conversationRuntimeSummarySchema
+  .pick({
+    id: true,
+    nodeId: true,
+    templateId: true,
+    templateName: true,
+    createdAt: true,
+    lastActivityAt: true,
+    updatedAt: true,
+    activity: true
+  })
+  .extend(directoryFields);
+export type Conversation = z.infer<typeof conversationSchema>;
+export const conversationProjectSchema = z
   .object({
-    items: z.array(hostedConversationSummarySchema).max(100),
-    nextCursor: z.string().min(1).max(2048).nullable()
+    id: protocolIdSchema,
+    name: z.string().trim().min(1).max(128),
+    createdAt: z.number().int().nonnegative(),
+    pinnedAt: directoryFields.pinnedAt
   })
   .strict();
-export type HostedConversationListPage = z.infer<typeof hostedConversationListPageSchema>;
-
-export const hostedConversationDirectoryPageSchema = z
+export type ConversationProject = z.infer<typeof conversationProjectSchema>;
+const nextCursor = z.string().min(1).max(2048).nullable();
+export const conversationProjectPageSchema = z
+  .object({ items: z.array(conversationProjectSchema).max(100), nextCursor })
+  .strict();
+export type ConversationProjectPage = z.infer<typeof conversationProjectPageSchema>;
+export const conversationDirectoryPageSchema = z
+  .object({ items: z.array(conversationSchema).max(100), nextCursor })
+  .strict();
+export type ConversationDirectoryPage = z.infer<typeof conversationDirectoryPageSchema>;
+export const conversationLocationSchema = z
   .object({
-    items: z.array(hostedConversationSummarySchema),
-    nextCursor: z.string().min(1).max(2048).nullable()
+    conversation: conversationSchema,
+    project: conversationProjectSchema.nullable()
   })
   .strict();
-export type HostedConversationDirectoryPage = z.infer<typeof hostedConversationDirectoryPageSchema>;
+export type ConversationLocation = z.infer<typeof conversationLocationSchema>;
+export const conversationDirectoryMessageSchema = z
+  .object({
+    type: z.literal('conversation.directory'),
+    nodeId: protocolIdSchema,
+    conversationId: protocolIdSchema,
+    directoryVersion: directoryFields.directoryVersion,
+    item: conversationSchema.nullable()
+  })
+  .strict();
+export const conversationProjectMessageSchema = z
+  .object({
+    type: z.literal('conversation.project'),
+    projectId: protocolIdSchema,
+    operation: z.enum(['created', 'updated', 'deleted'])
+  })
+  .strict();
+export const conversationDirectoryAckSchema = z.object({
+  conversationId: protocolIdSchema,
+  version: z.number().int().positive()
+});
+const change = conversationDirectoryAckSchema.extend({
+  userId: z.number().int().positive(),
+  templateId: protocolIdSchema
+});
+export const conversationDirectoryChangeSchema = z.discriminatedUnion('kind', [
+  change.extend({
+    kind: z.literal('created'),
+    clientRequestId: protocolIdSchema,
+    createdAt: z.number().int().nonnegative(),
+    templateName: conversationBaseObjectSchema.shape.templateName
+  }),
+  change.extend({ kind: z.literal('title'), title: directoryFields.title, final: z.boolean() }),
+  change.extend({ kind: z.literal('activity'), lastActivityAt: z.number().int().nonnegative() }),
+  change.extend({
+    kind: z.literal('template'),
+    previousTemplateId: protocolIdSchema,
+    templateName: conversationBaseObjectSchema.shape.templateName
+  }),
+  change.extend({ kind: z.literal('deleted') })
+]);
+export type ConversationDirectoryChange = z.infer<typeof conversationDirectoryChangeSchema>;
 
-export const hostedConversationIdInputSchema = z
+export const conversationIdInputSchema = z
   .object({
     conversationId: protocolIdSchema
   })
   .strict();
-export type HostedConversationIdInput = z.infer<typeof hostedConversationIdInputSchema>;
+export type ConversationIdInput = z.infer<typeof conversationIdInputSchema>;
 
-export const hostedConversationHistoryInputSchema = hostedConversationIdInputSchema
+export const conversationHistoryInputSchema = conversationIdInputSchema
   .extend({
     limit: z.number().int().min(1).max(100).default(10),
     cursor: z.string().min(1).max(2048).optional()
   })
   .strict();
-export type HostedConversationHistoryInput = z.infer<typeof hostedConversationHistoryInputSchema>;
+export type ConversationHistoryInput = z.infer<typeof conversationHistoryInputSchema>;
 
-export const hostedConversationHistoryPageSchema = z
+export const conversationHistoryPageSchema = z
   .object({
     turns: z.array(conversationTurnSchema).max(100),
     nextCursor: z.string().min(1).max(2048).nullable()
   })
   .strict();
-export type HostedConversationHistoryPage = z.infer<typeof hostedConversationHistoryPageSchema>;
+export type ConversationHistoryPage = z.infer<typeof conversationHistoryPageSchema>;
 
-export const hostedConversationRollbackInputSchema = hostedConversationIdInputSchema
+export const conversationRollbackInputSchema = conversationIdInputSchema
   .extend({
     turnId: z.string().min(1).max(128),
     itemId: z.string().min(1).max(128).optional(),
     boundary: z.string().min(1).max(256).nullable()
   })
   .strict();
-export type HostedConversationRollbackInput = z.infer<typeof hostedConversationRollbackInputSchema>;
+export type ConversationRollbackInput = z.infer<typeof conversationRollbackInputSchema>;
 
 export const imageResizeOptionsSchema = z
   .object({
@@ -3453,25 +3528,23 @@ export const modelResourceReadInputSchema = z.union([
 ]);
 export type ModelResourceReadInput = z.infer<typeof modelResourceReadInputSchema>;
 
-export const hostedConversationImageReadInputSchema = hostedConversationIdInputSchema
+export const conversationImageReadInputSchema = conversationIdInputSchema
   .extend({
     runId: protocolIdSchema,
     imageRef: imageRefSchema,
     preview: imagePreviewOptionsSchema.optional()
   })
   .strict();
-export type HostedConversationImageReadInput = z.infer<
-  typeof hostedConversationImageReadInputSchema
->;
+export type ConversationImageReadInput = z.infer<typeof conversationImageReadInputSchema>;
 
-export const hostedConversationDeleteResultSchema = z
+export const conversationDeleteResultSchema = z
   .object({
     deletedConversationId: protocolIdSchema
   })
   .strict();
-export type HostedConversationDeleteResult = z.infer<typeof hostedConversationDeleteResultSchema>;
+export type ConversationDeleteResult = z.infer<typeof conversationDeleteResultSchema>;
 
-export const hostedConversationMessageInputSchema = z
+export const conversationMessageInputSchema = z
   .object({
     conversationId: protocolIdSchema,
     clientMessageId: protocolIdSchema,
@@ -3486,64 +3559,71 @@ export const hostedConversationMessageInputSchema = z
       context.addIssue({ code: 'custom', message: 'message requires text or attachments' });
     uniqueProtocolIds(input.attachmentIds, context, ['attachmentIds']);
   });
-export type HostedConversationMessageInput = z.infer<typeof hostedConversationMessageInputSchema>;
+export type ConversationMessageInput = z.infer<typeof conversationMessageInputSchema>;
 
-export const hostedConversationConfigUpdateInputSchema = z
+export const conversationConfigUpdateInputSchema = z
   .object({
     conversationId: protocolIdSchema,
     modelId: protocolIdSchema
   })
   .strict();
-export type HostedConversationConfigUpdateInput = z.infer<
-  typeof hostedConversationConfigUpdateInputSchema
->;
+export type ConversationConfigUpdateInput = z.infer<typeof conversationConfigUpdateInputSchema>;
 
-export const hostedConversationTemplateSwitchInputSchema = z
+export const conversationTemplateSwitchInputSchema = z
   .object({
     conversationId: protocolIdSchema,
     templateId: protocolIdSchema,
     expectedTemplateId: protocolIdSchema
   })
   .strict();
-export type HostedConversationTemplateSwitchInput = z.infer<
-  typeof hostedConversationTemplateSwitchInputSchema
+export type ConversationTemplateSwitchInput = z.infer<typeof conversationTemplateSwitchInputSchema>;
+
+function makeConversationTemplateSwitchResult<
+  T extends typeof conversationRuntimeSummarySchema | typeof conversationSummarySchema
+>(summary: T) {
+  return z
+    .object({
+      conversation: summary,
+      template: conversationTemplateSummarySchema,
+      models: z.array(marAgentNodeModelSummarySchema)
+    })
+    .strict()
+    .superRefine((value, context) => {
+      if (
+        value.conversation?.templateId !== value.template.id ||
+        value.conversation.nodeId !== value.template.nodeId ||
+        value.conversation.activeVersionId !== value.template.currentVersionId
+      )
+        context.addIssue({ code: 'custom', message: 'Inconsistent conversation template binding' });
+    });
+}
+export const conversationRuntimeTemplateSwitchResultSchema = makeConversationTemplateSwitchResult(
+  conversationRuntimeSummarySchema
+);
+export type ConversationRuntimeTemplateSwitchResult = z.infer<
+  typeof conversationRuntimeTemplateSwitchResultSchema
+>;
+export const conversationTemplateSwitchResultSchema =
+  makeConversationTemplateSwitchResult(conversationSummarySchema);
+export type ConversationTemplateSwitchResult = z.infer<
+  typeof conversationTemplateSwitchResultSchema
 >;
 
-export const hostedConversationTemplateSwitchResultSchema = z
-  .object({
-    conversation: hostedConversationSummarySchema,
-    template: conversationTemplateSummarySchema,
-    models: z.array(marAgentNodeModelSummarySchema)
-  })
-  .strict()
-  .superRefine((value, context) => {
-    if (
-      value.conversation.templateId !== value.template.id ||
-      value.conversation.nodeId !== value.template.nodeId ||
-      value.conversation.activeVersionId !== value.template.currentVersionId
-    )
-      context.addIssue({ code: 'custom', message: 'Inconsistent conversation template binding' });
-  });
-export type HostedConversationTemplateSwitchResult = z.infer<
-  typeof hostedConversationTemplateSwitchResultSchema
->;
-
-export const hostedConversationMetadataUpdateInputSchema = z
+export const conversationMetadataUpdateInputSchema = z
   .object({
     conversationId: protocolIdSchema,
     title: z.string().trim().min(1).max(160).optional(),
-    pinned: z.boolean().optional()
+    pinned: z.boolean().optional(),
+    projectId: directoryFields.projectId.optional()
   })
   .strict()
   .superRefine((input, context) => {
-    if (input.title === undefined && input.pinned === undefined)
+    if (input.title === undefined && input.pinned === undefined && input.projectId === undefined)
       context.addIssue({ code: 'custom', message: 'metadata update requires a change' });
   });
-export type HostedConversationMetadataUpdateInput = z.infer<
-  typeof hostedConversationMetadataUpdateInputSchema
->;
+export type ConversationMetadataUpdateInput = z.infer<typeof conversationMetadataUpdateInputSchema>;
 
-export const hostedConversationWatchInputSchema = z
+export const conversationWatchInputSchema = z
   .object({
     conversationId: protocolIdSchema,
     mode: z.enum(['initial', 'renew']),
@@ -3551,18 +3631,18 @@ export const hostedConversationWatchInputSchema = z
     watchId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/)
   })
   .strict();
-export type HostedConversationWatchInput = z.infer<typeof hostedConversationWatchInputSchema>;
+export type ConversationWatchInput = z.infer<typeof conversationWatchInputSchema>;
 
-export const hostedConversationUnwatchInputSchema = z
+export const conversationUnwatchInputSchema = z
   .object({
     conversationId: protocolIdSchema,
     workbenchConnectionId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
     watchId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/)
   })
   .strict();
-export type HostedConversationUnwatchInput = z.infer<typeof hostedConversationUnwatchInputSchema>;
+export type ConversationUnwatchInput = z.infer<typeof conversationUnwatchInputSchema>;
 
-const hostedConversationUploadFileSchema = z
+const conversationUploadFileSchema = z
   .object({
     name: z
       .string()
@@ -3583,18 +3663,18 @@ const hostedConversationUploadFileSchema = z
   })
   .strict();
 
-export const hostedConversationFilesSchema = z
+export const conversationFilesSchema = z
   .object({
     files: z.array(conversationFileProjectionSchema)
   })
   .strict();
-export type HostedConversationFiles = z.infer<typeof hostedConversationFilesSchema>;
+export type ConversationFiles = z.infer<typeof conversationFilesSchema>;
 
-export const hostedConversationFileTargetInputSchema = hostedConversationIdInputSchema
+export const conversationFileTargetInputSchema = conversationIdInputSchema
   .extend({ fileId: protocolIdSchema })
   .strict();
 
-export const hostedConversationFileReadInputSchema = hostedConversationFileTargetInputSchema
+export const conversationFileReadInputSchema = conversationFileTargetInputSchema
   .extend({
     preview: imagePreviewOptionsSchema.optional(),
     offset: z.number().int().nonnegative().optional(),
@@ -3606,9 +3686,9 @@ export const hostedConversationFileReadInputSchema = hostedConversationFileTarge
       .optional()
   })
   .strict();
-export type HostedConversationFileReadInput = z.infer<typeof hostedConversationFileReadInputSchema>;
+export type ConversationFileReadInput = z.infer<typeof conversationFileReadInputSchema>;
 
-export const hostedConversationFileStreamInputSchema = hostedConversationFileTargetInputSchema
+export const conversationFileStreamInputSchema = conversationFileTargetInputSchema
   .extend({
     revision: z.string().regex(/^\d{1,16}-\d{1,16}$/u),
     range: z
@@ -3617,16 +3697,12 @@ export const hostedConversationFileStreamInputSchema = hostedConversationFileTar
       .optional()
   })
   .strict();
-export type HostedConversationFileStreamInput = z.infer<
-  typeof hostedConversationFileStreamInputSchema
->;
+export type ConversationFileStreamInput = z.infer<typeof conversationFileStreamInputSchema>;
 
-export const hostedConversationFileDeleteInputSchema = hostedConversationFileTargetInputSchema;
-export type HostedConversationFileDeleteInput = z.infer<
-  typeof hostedConversationFileDeleteInputSchema
->;
+export const conversationFileDeleteInputSchema = conversationFileTargetInputSchema;
+export type ConversationFileDeleteInput = z.infer<typeof conversationFileDeleteInputSchema>;
 
-export const hostedConversationFileDeleteResultSchema = z
+export const conversationFileDeleteResultSchema = z
   .object({
     deletedFileId: protocolIdSchema,
     files: z.array(conversationFileProjectionSchema)
@@ -3645,11 +3721,9 @@ export const hostedConversationFileDeleteResultSchema = z
         message: 'deleted file cannot remain projected'
       });
   });
-export type HostedConversationFileDeleteResult = z.infer<
-  typeof hostedConversationFileDeleteResultSchema
->;
+export type ConversationFileDeleteResult = z.infer<typeof conversationFileDeleteResultSchema>;
 
-export const hostedConversationFileReadResultSchema = z
+export const conversationFileReadResultSchema = z
   .object({
     file: conversationFileProjectionSchema,
     bytes: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= 512 * 1024),
@@ -3666,60 +3740,54 @@ export const hostedConversationFileReadResultSchema = z
         message: 'next offset must advance'
       });
   });
-export type HostedConversationFileReadResult = z.infer<
-  typeof hostedConversationFileReadResultSchema
->;
+export type ConversationFileReadResult = z.infer<typeof conversationFileReadResultSchema>;
 
-export const hostedConversationUploadPreflightInputSchema = hostedConversationIdInputSchema
+export const conversationUploadPreflightInputSchema = conversationIdInputSchema
   .extend({
-    files: z.array(hostedConversationUploadFileSchema).min(1).max(32)
+    files: z.array(conversationUploadFileSchema).min(1).max(32)
   })
   .strict();
-export type HostedConversationUploadPreflightInput = z.infer<
-  typeof hostedConversationUploadPreflightInputSchema
+export type ConversationUploadPreflightInput = z.infer<
+  typeof conversationUploadPreflightInputSchema
 >;
 
-export const hostedConversationUploadPreflightResultSchema = z
+export const conversationUploadPreflightResultSchema = z
   .object({
     files: z.array(
       z
         .object({
-          name: hostedConversationUploadFileSchema.shape.name,
+          name: conversationUploadFileSchema.shape.name,
           status: z.enum(['READY', 'INVALID_NAME', 'TOO_LARGE', 'QUOTA_EXCEEDED', 'CONFLICT'])
         })
         .strict()
     )
   })
   .strict();
-export type HostedConversationUploadPreflightResult = z.infer<
-  typeof hostedConversationUploadPreflightResultSchema
+export type ConversationUploadPreflightResult = z.infer<
+  typeof conversationUploadPreflightResultSchema
 >;
 
-export const hostedConversationUploadCreateInputSchema = hostedConversationUploadFileSchema
+export const conversationUploadCreateInputSchema = conversationUploadFileSchema
   .extend({
     conversationId: protocolIdSchema,
     clientRequestId: protocolIdSchema
   })
   .strict();
-export type HostedConversationUploadCreateInput = z.infer<
-  typeof hostedConversationUploadCreateInputSchema
->;
+export type ConversationUploadCreateInput = z.infer<typeof conversationUploadCreateInputSchema>;
 
-export const hostedConversationUploadControlInputSchema = hostedConversationIdInputSchema
+export const conversationUploadControlInputSchema = conversationIdInputSchema
   .extend({
     uploadId: protocolIdSchema
   })
   .strict();
-export type HostedConversationUploadControlInput = z.infer<
-  typeof hostedConversationUploadControlInputSchema
->;
+export type ConversationUploadControlInput = z.infer<typeof conversationUploadControlInputSchema>;
 
-export const hostedConversationUploadSchema = z
+export const conversationUploadSchema = z
   .object({
     uploadId: protocolIdSchema,
     conversationId: protocolIdSchema,
-    name: hostedConversationUploadFileSchema.shape.name,
-    mimeType: hostedConversationUploadFileSchema.shape.mimeType,
+    name: conversationUploadFileSchema.shape.name,
+    mimeType: conversationUploadFileSchema.shape.mimeType,
     receivedBytes: z.number().int().nonnegative(),
     size: z.number().int().nonnegative(),
     status: z.enum(['UPLOADING', 'COMPLETED', 'CANCELLED']),
@@ -3746,7 +3814,7 @@ export const hostedConversationUploadSchema = z
         message: 'unfinished upload cannot include a file'
       });
   });
-export type HostedConversationUpload = z.infer<typeof hostedConversationUploadSchema>;
+export type ConversationUpload = z.infer<typeof conversationUploadSchema>;
 
 export const conversationSegmentSchema = z.object({
   id: z.string().min(1).max(256),
@@ -4416,33 +4484,31 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.hosting.cleanup.execute',
   'computer.use.enable',
   'computer.use.disable',
-  'conversation.hosted.list',
-  'conversation.hosted.model-options',
-  'conversation.hosted.create',
-  'conversation.hosted.get',
-  'conversation.hosted.history',
-  'conversation.hosted.watch',
-  'conversation.hosted.unwatch',
-  'conversation.hosted.message',
-  'conversation.hosted.rollback',
-  'conversation.hosted.interrupt',
-  'conversation.hosted.config.update',
-  'conversation.hosted.template.switch',
-  'conversation.hosted.metadata.update',
-  'conversation.hosted.image.read',
-  'conversation.hosted.tool-resource.read',
-  'conversation.hosted.files.list',
-  'conversation.hosted.file.read',
-  'conversation.hosted.file.describe',
-  'conversation.hosted.file.stream.prepare',
-  'conversation.hosted.file.delete',
-  'conversation.hosted.files.upload.preflight',
-  'conversation.hosted.files.upload.create',
-  'conversation.hosted.files.upload.status',
-  'conversation.hosted.files.upload.stream.prepare',
-  'conversation.hosted.files.upload.complete',
-  'conversation.hosted.files.upload.cancel',
-  'conversation.hosted.delete'
+  'conversation.runtime.model-options',
+  'conversation.runtime.create',
+  'conversation.runtime.get',
+  'conversation.runtime.history',
+  'conversation.runtime.watch',
+  'conversation.runtime.unwatch',
+  'conversation.runtime.message',
+  'conversation.runtime.rollback',
+  'conversation.runtime.interrupt',
+  'conversation.runtime.config.update',
+  'conversation.runtime.template.switch',
+  'conversation.runtime.image.read',
+  'conversation.runtime.tool-resource.read',
+  'conversation.runtime.files.list',
+  'conversation.runtime.file.read',
+  'conversation.runtime.file.describe',
+  'conversation.runtime.file.stream.prepare',
+  'conversation.runtime.file.delete',
+  'conversation.runtime.files.upload.preflight',
+  'conversation.runtime.files.upload.create',
+  'conversation.runtime.files.upload.status',
+  'conversation.runtime.files.upload.stream.prepare',
+  'conversation.runtime.files.upload.complete',
+  'conversation.runtime.files.upload.cancel',
+  'conversation.runtime.delete'
 ]);
 export type WorkbenchNodeOperation = z.infer<typeof workbenchNodeOperationSchema>;
 
@@ -4796,14 +4862,19 @@ export const nodeErrorSchema = z.object({
     'CONVERSATION_TEMPLATE_NOT_PUBLISHED',
     'CONVERSATION_TEMPLATE_REVISION_CONFLICT',
     'CONVERSATION_TEMPLATE_VERSION_CORRUPTED',
-    'HOSTED_CONVERSATION_NOT_FOUND',
-    'HOSTED_CONVERSATION_NOT_AUTHORIZED',
-    'HOSTED_CONVERSATION_UPGRADE_FAILED',
-    'HOSTED_CONVERSATION_QUOTA_EXCEEDED',
-    'HOSTED_CONVERSATION_TEMPLATE_CONFLICT',
-    'HOSTED_CONVERSATION_FILE_INVALID',
-    'HOSTED_CONVERSATION_FILE_NOT_FOUND',
-    'HOSTED_CONVERSATION_FILE_CONFLICT',
+    'CONVERSATION_NOT_FOUND',
+    'CONVERSATION_DIRECTORY_NOT_FOUND',
+    'CONVERSATION_PROJECT_NOT_FOUND',
+    'CONVERSATION_PROJECT_NAME_CONFLICT',
+    'CONVERSATION_CREATE_INTENT_CONFLICT',
+    'CONVERSATION_CHANGE_VERSION_GAP',
+    'CONVERSATION_NOT_AUTHORIZED',
+    'CONVERSATION_UPGRADE_FAILED',
+    'CONVERSATION_QUOTA_EXCEEDED',
+    'CONVERSATION_TEMPLATE_CONFLICT',
+    'CONVERSATION_FILE_INVALID',
+    'CONVERSATION_FILE_NOT_FOUND',
+    'CONVERSATION_FILE_CONFLICT',
     'SANDBOX_UNAVAILABLE',
     'SANDBOX_POLICY_INVALID',
     'SANDBOX_RESOURCE_LIMIT',

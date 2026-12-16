@@ -385,7 +385,7 @@ export class NodeRequestBroker {
     return Promise.reject(new NodeRequestAdmissionError('NODE_ACCESS_DENIED'));
   }
 
-  requestHostedConversation(
+  requestConversation(
     nodeId: string,
     operation: string,
     data: unknown,
@@ -394,7 +394,7 @@ export class NodeRequestBroker {
     signal?: AbortSignal
   ): Promise<unknown> {
     if (
-      !operation.startsWith('conversation.hosted.') ||
+      !operation.startsWith('conversation.runtime.') ||
       !workbenchNodeOperationSchema.safeParse(operation).success
     )
       return Promise.reject(new Error('OPERATION_UNSUPPORTED'));
@@ -450,7 +450,7 @@ export class NodeRequestBroker {
     const workInput = operation === 'session.message' || operation === 'session.start';
     if (
       connection !== undefined &&
-      (workInput || operation === 'conversation.hosted.message') &&
+      (workInput || operation === 'conversation.runtime.message') &&
       this.connectionPolicy.supportsDurableExecutionInput?.(nodeId) !== true
     )
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
@@ -516,7 +516,7 @@ export class NodeRequestBroker {
           'session.start',
           'session.command.execute',
           'runner.command.execute',
-          'conversation.hosted.message',
+          'conversation.runtime.message',
           'prompt-completion.generate'
         ].includes(operation) ||
         (operation === 'agent.network' &&
@@ -525,7 +525,7 @@ export class NodeRequestBroker {
           ? this.services.usageGrants.issue(
               nodeId,
               user.userId,
-              operation.startsWith('conversation.hosted.') ? 'conversation' : 'work'
+              operation.startsWith('conversation.runtime.') ? 'conversation' : 'work'
             )
           : undefined;
       if (usageGrant !== undefined) preparedExecution = { ...preparedExecution, usageGrant };

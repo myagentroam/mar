@@ -1,0 +1,246 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  createConversationDirectoryService,
+  mergeConversationSummary
+} from '../../src/service/conversation-directory-service.js';
+
+const project = { id: 'p', name: 'Research', createdAt: 1, pinnedAt: null };
+const group = { kind: 'project', projectId: 'p' } as const;
+const ungrouped = { kind: 'ungrouped' } as const;
+const item = {
+  id: 'c',
+  nodeId: 'n',
+  templateId: 't',
+  templateName: 'Example',
+  title: 'Example',
+  titleSource: 'DEFAULT',
+  createdAt: 1,
+  updatedAt: 1,
+  lastActivityAt: 1,
+  pinnedAt: null,
+  projectId: 'p',
+  directoryVersion: 1,
+  activity: { status: 'IDLE', version: 0, updatedAt: 0 }
+} as const;
+function fixture() {
+  const request = vi.fn();
+  const directory = createConversationDirectoryService({
+    request,
+    pageSize: 2
+  });
+  return { request, directory };
+}
+
+describe('Personal conversation directory', () => {
+  it('allows a fresh authorized read after access returns, not a late response or a deleted chat', async () => {
+    const { request, directory } = fixture();
+    const old = Promise.withResolvers<unknown>();
+    const current = { ...item, directoryVersion: 2 };
+    const page = { items: [current], nextCursor: null };
+    request.mockReturnValueOnce(old.promise).mockResolvedValue(page);
+    const pending = directory.loadLatestConversation();
+    const hidden = {
+      type: 'conversation.directory',
+      nodeId: 'n',
+      conversationId: 'c',
+      directoryVersion: 2,
+      item: null
+    };
+    directory.applyDirectoryMessage(hidden);
+    old.resolve(page);
+    expect(await pending).toBeUndefined();
+    directory.upsertDirectoryItem(item);
+    expect(directory.findConversation('n', 'c')).toBeUndefined();
+    expect(await directory.loadLatestConversation()).toEqual(current);
+    directory.remove('n', 'c');
+    expect(await directory.loadLatestConversation()).toBeUndefined();
+  });
+  it('accepts newer activity without reverting a newer directory version', () => {
+    const { directory } = fixture();
+    directory.upsertDirectoryItem({ ...item, title: 'Custom', directoryVersion: 2 });
+    directory.upsertDirectoryItem({
+      ...item,
+      activity: { status: 'RUNNING', version: 3, updatedAt: 3 }
+    });
+    expect(directory.findConversation('n', 'c')).toMatchObject({
+      title: 'Custom',
+      activity: { status: 'RUNNING' }
+    });
+  });
+  it('discards a late project append and child page after deletion without replacing the refreshed cursor', async () => {
+    const { request, directory } = fixture();
+    const append = Promise.withResolvers<unknown>();
+    const child = Promise.withResolvers<unknown>();
+    const other = { ...project, id: 'other' };
+    request
+      .mockResolvedValueOnce({ items: [project], nextCursor: 'old' })
+      .mockReturnValueOnce(append.promise)
+      .mockReturnValueOnce(child.promise)
+      .mockResolvedValueOnce({ items: [other], nextCursor: 'current' });
+    await directory.loadProjects();
+    const pending = [directory.loadMoreProjects(), directory.loadDirectoryPage(group)];
+    directory.applyDirectoryMessage({
+      type: 'conversation.project',
+      operation: 'deleted',
+      projectId: 'p'
+    });
+    await directory.loadProjects();
+    append.resolve({ items: [project, { ...project, id: 'late' }], nextCursor: null });
+    child.resolve({ items: [item], nextCursor: null });
+    await Promise.all(pending);
+    expect(directory.projects.value).toEqual([other]);
+    expect(directory.projectsCursor.value).toBe('current');
+    expect(directory.findProject('p')).toBeUndefined();
+    expect(directory.findConversation('n', 'c')).toBeUndefined();
+    expect(directory.ranges.value.size).toBe(0);
+  });
+  it('retains the project label for a draft or filtered chat outside a refreshed first page', async () => {
+    const { request, directory } = fixture();
+    const firstPage = { items: [{ ...project, id: 'first', name: 'First' }], nextCursor: 'second' };
+    request
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce({ items: [project], nextCursor: null })
+      .mockResolvedValueOnce(firstPage);
+    await directory.loadProjects();
+    await directory.loadMoreProjects();
+    await directory.loadProjects();
+    expect(directory.projects.value.map((p) => p.id)).toEqual(['first']);
+    expect(directory.findProject('p')?.name).toBe('Research');
+    directory.applyDirectoryMessage({
+      type: 'conversation.project',
+      operation: 'deleted',
+      projectId: 'p'
+    });
+    expect(directory.findProject('p')).toBeUndefined();
+  });
+  it('invalidates the previous range when another range reveals a missed move', async () => {
+    const { request, directory } = fixture();
+    request.mockResolvedValueOnce({ items: [item], nextCursor: 'old' }).mockResolvedValueOnce({
+      items: [{ ...item, projectId: null, directoryVersion: 2 }],
+      nextCursor: null
+    });
+    await directory.loadDirectoryPage(group);
+    await directory.loadDirectoryPage(ungrouped);
+    expect(directory.getRange(group)).toMatchObject({ stale: true, nextCursor: null });
+    expect(directory.getRange(ungrouped).stale).toBe(false);
+    expect(directory.directoryItems(ungrouped)).toHaveLength(1);
+  });
+  it('invalidates both scopes when a location read discovers a move without inserting page members', async () => {
+    const { request, directory } = fixture();
+    request
+      .mockResolvedValueOnce({ items: [item], nextCursor: 'before' })
+      .mockResolvedValueOnce({ items: [], nextCursor: 'after' })
+      .mockResolvedValueOnce({
+        conversation: { ...item, projectId: null, directoryVersion: 2 },
+        project: null
+      });
+    await directory.loadDirectoryPage(group);
+    await directory.loadDirectoryPage(ungrouped);
+    await directory.locateConversation('n', 'c');
+    for (const scope of [group, ungrouped])
+      expect(directory.getRange(scope)).toMatchObject({ stale: true, nextCursor: null });
+    expect(directory.directoryItems(ungrouped)).toEqual([]);
+  });
+  it('merges independent runtime, activity and directory revisions', () => {
+    const current = {
+      ...item,
+      sessionId: 's',
+      activeVersionId: 'v1',
+      status: 'ACTIVE' as const,
+      modelId: 'm',
+      title: 'Custom',
+      directoryVersion: 3
+    };
+    const runtime = {
+      ...current,
+      updatedAt: 10,
+      modelId: 'next',
+      title: 'Old',
+      directoryVersion: 2
+    };
+    expect(mergeConversationSummary(runtime, current)).toMatchObject({
+      title: 'Custom',
+      directoryVersion: 3,
+      modelId: 'next'
+    });
+    const { directory } = fixture();
+    directory.upsertDirectoryItem(item);
+    const message = {
+      type: 'conversation.activity',
+      nodeId: 'n',
+      conversationId: 'c',
+      activity: { status: 'RUNNING', version: 8, updatedAt: 9 }
+    };
+    directory.applyDirectoryMessage(message);
+    directory.clearActivity('n');
+    expect(directory.findConversation('n', 'c')?.activity.status).toBe('IDLE');
+    directory.applyDirectoryMessage({ ...message, activity: { ...message.activity, version: 1 } });
+    expect(directory.findConversation('n', 'c')?.activity.version).toBe(1);
+  });
+  it('keeps the active location independent from page membership and rejects a late deleted project', async () => {
+    const { request, directory } = fixture();
+    request.mockResolvedValueOnce({ conversation: item, project });
+    await directory.locateConversation('n', 'c');
+    expect(directory.directoryItems(group)).toEqual([]);
+    expect(directory.projects.value).toEqual([]);
+    const late = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(late.promise);
+    const lookup = directory.locateConversation('n', 'c');
+    directory.applyDirectoryMessage({
+      type: 'conversation.project',
+      operation: 'deleted',
+      projectId: 'p'
+    });
+    late.resolve({ conversation: item, project });
+    expect(await lookup).toMatchObject({ conversation: { projectId: null }, project: null });
+    expect(directory.isProjectDeleted('p')).toBe(true);
+  });
+  it('discards a pending append after a move, without resetting unrelated groups', async () => {
+    const { request, directory } = fixture();
+    const other = { kind: 'project', projectId: 'other' } as const;
+    request
+      .mockResolvedValueOnce({ items: [item], nextCursor: 'next' })
+      .mockResolvedValueOnce({ items: [], nextCursor: null })
+      .mockResolvedValueOnce({ items: [], nextCursor: 'other-page' });
+    for (const scope of [group, ungrouped, other]) await directory.loadDirectoryPage(scope);
+    const late = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(late.promise);
+    const append = directory.loadMoreDirectory(group);
+    directory.upsertDirectoryItem({ ...item, projectId: null, directoryVersion: 2 });
+    late.resolve({ items: [{ ...item, id: 'late' }], nextCursor: 'stale' });
+    await append;
+    for (const scope of [group, ungrouped])
+      expect(directory.getRange(scope)).toMatchObject({
+        stale: true,
+        nextCursor: null,
+        loading: false
+      });
+    expect(directory.getRange(other)).toMatchObject({ stale: false, nextCursor: 'other-page' });
+    expect(directory.loadedConversations.value).toEqual([]);
+    expect(directory.findConversation('n', 'late')).toBeUndefined();
+  });
+  it('keeps Server order on activity and title updates, and fences requests at logout', async () => {
+    const { request, directory } = fixture();
+    request.mockResolvedValueOnce({ items: [item, { ...item, id: 'b' }], nextCursor: 'next' });
+    await directory.loadDirectoryPage(group);
+    directory.applyDirectoryMessage({
+      type: 'conversation.activity',
+      nodeId: 'n',
+      conversationId: 'b',
+      activity: { status: 'RUNNING', updatedAt: 8, version: 2 }
+    });
+    directory.upsertDirectoryItem({ ...item, id: 'b', title: 'Renamed', directoryVersion: 2 });
+    expect(directory.directoryItems(group)).toMatchObject([
+      { id: 'c' },
+      { id: 'b', title: 'Renamed', activity: { status: 'RUNNING' } }
+    ]);
+    expect(directory.getRange(group).nextCursor).toBe('next');
+    const late = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(late.promise);
+    const append = directory.loadMoreDirectory(group);
+    directory.clear();
+    late.resolve({ items: [item], nextCursor: null });
+    await append;
+    expect(directory.findConversation('n', 'c')).toBeUndefined();
+  });
+});

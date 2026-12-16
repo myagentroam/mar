@@ -202,7 +202,7 @@ export class NodeResourceScopeIndex {
       known = scope?.runs.get(runId)?.workspaceId;
       // Native transcript image handles address a Session, not a stored Run.
       if (operation === 'run.image.read' && runId.startsWith('native-history:'))
-        known = runId.startsWith('native-history:hosted:')
+        known = runId.startsWith('native-history:conversation:')
           ? undefined
           : scope?.sessions.get(runId.slice('native-history:'.length));
     } else if (TERMINAL_TARGETS.has(operation))

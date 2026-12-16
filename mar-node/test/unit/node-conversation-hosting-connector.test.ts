@@ -15,7 +15,12 @@ import type {
 } from '../../../packages/protocol/src/index.js';
 import { createEnvelope } from '../../../packages/protocol/src/index.js';
 import { NodeConnector } from '../../src/connector.js';
-import { loadNodeConfig, saveNodeConfig, type NodeConfig } from '../../src/config.js';
+import {
+  conversationStorePath,
+  loadNodeConfig,
+  saveNodeConfig,
+  type NodeConfig
+} from '../../src/config.js';
 import { NodeDatabase } from '../../src/database.js';
 import { NodeMetrics } from '../../src/operational.js';
 import { NodeConnectionLifecycleService } from '../../src/service/node-connection-lifecycle-service.js';
@@ -51,7 +56,7 @@ describe('Node conversation hosting connector integration', () => {
         serverUrl: 'http://server.test',
         allowedRoots: [workspace],
         dataDirectory,
-        conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' },
+        conversationHosting: { enabled: true, storeDirectory: 'conversations' },
         nodeId: 'node-1',
         credential: 'test'
       }
@@ -77,12 +82,7 @@ describe('Node conversation hosting connector integration', () => {
       valid: false,
       code: 'CONVERSATION_TEMPLATE_SOURCE_INVALID'
     });
-    await expect(
-      execute(connector, 'conversation.hosted.list', {
-        limit: 20,
-        __requestUserId: 7
-      })
-    ).resolves.toEqual({ items: [], nextCursor: null });
+    expect(hostingLifecycle(connector).handler('conversation.runtime.list')).toBeUndefined();
     await expect(
       execute(connector, 'conversation.hosting.storage.inspect', {})
     ).resolves.toMatchObject({
@@ -107,7 +107,7 @@ describe('Node conversation hosting connector integration', () => {
         serverUrl: 'http://server.test',
         allowedRoots: [],
         dataDirectory: join(directory, 'data'),
-        conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' },
+        conversationHosting: { enabled: true, storeDirectory: 'conversations' },
         nodeId: 'node-1',
         credential: 'test'
       }
@@ -115,12 +115,12 @@ describe('Node conversation hosting connector integration', () => {
     await initializeConversationHosting(connector);
 
     await expect(
-      execute(connector, 'conversation.hosted.file.delete', {
+      execute(connector, 'conversation.runtime.file.delete', {
         conversationId: 'missing-conversation',
         fileId: 'missing-file',
         __requestUserId: 7
       })
-    ).rejects.toThrow('HOSTED_CONVERSATION_NOT_AUTHORIZED');
+    ).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
     connector.stop();
   });
 
@@ -156,12 +156,7 @@ describe('Node conversation hosting connector integration', () => {
         jobId: 'job-1'
       })
     ).rejects.toThrow('CONVERSATION_HOSTING_UNAVAILABLE');
-    await expect(
-      execute(connector, 'conversation.hosted.list', {
-        limit: 20,
-        __requestUserId: 7
-      })
-    ).rejects.toThrow('CONVERSATION_HOSTING_UNAVAILABLE');
+    expect(hostingLifecycle(connector).handler('conversation.runtime.list')).toBeUndefined();
     connector.stop();
   });
 
@@ -247,6 +242,9 @@ describe('Node conversation hosting connector integration', () => {
       storeDirectory: 'hosted-conversations',
       inactiveRetentionDays: 60
     });
+    expect(conversationStorePath(await loadNodeConfig(configPath), configPath)).toBe(
+      join(directory, 'data', 'hosted-conversations')
+    );
     expect(readCapabilities(connector).conversationHosting?.state).toBe('AVAILABLE');
     expect(sent).toEqual(
       expect.arrayContaining([
@@ -258,12 +256,7 @@ describe('Node conversation hosting connector integration', () => {
         })
       ])
     );
-    await expect(
-      execute(connector, 'conversation.hosted.list', {
-        limit: 20,
-        __requestUserId: 7
-      })
-    ).resolves.toEqual({ items: [], nextCursor: null });
+    expect(hostingLifecycle(connector).handler('conversation.runtime.list')).toBeUndefined();
     await expect(
       execute(connector, 'conversation.hosting.enable', { enabled: true })
     ).resolves.toMatchObject({ capability: { state: 'AVAILABLE' } });
@@ -280,7 +273,7 @@ describe('Node conversation hosting connector integration', () => {
       dataDirectory: 'data',
       conversationHosting: {
         enabled: true,
-        storeDirectory: 'hosted-conversations',
+        storeDirectory: 'conversations',
         inactiveRetentionDays: 45
       },
       nodeId: 'node-1',
@@ -309,12 +302,15 @@ describe('Node conversation hosting connector integration', () => {
     expect(await loadNodeConfig(configPath)).toMatchObject({
       conversationHosting: {
         enabled: false,
-        storeDirectory: 'hosted-conversations',
+        storeDirectory: 'conversations',
         inactiveRetentionDays: 45
       }
     });
     await expect(
-      execute(connector, 'conversation.hosted.list', { limit: 20, __requestUserId: 7 })
+      execute(connector, 'conversation.runtime.get', {
+        conversationId: 'missing-conversation',
+        __requestUserId: 7
+      })
     ).rejects.toThrow('CONVERSATION_HOSTING_UNAVAILABLE');
     connector.stop();
   });
@@ -447,7 +443,7 @@ describe('Node conversation hosting connector integration', () => {
         serverUrl: 'http://server.test',
         allowedRoots: [],
         dataDirectory: join(directory, 'data'),
-        conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' },
+        conversationHosting: { enabled: true, storeDirectory: 'conversations' },
         nodeId: 'node-1',
         credential: 'test'
       }
@@ -487,7 +483,7 @@ describe('Node conversation hosting connector integration', () => {
         serverUrl: 'http://server.test',
         allowedRoots: [workspace],
         dataDirectory: join(directory, 'data'),
-        conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' },
+        conversationHosting: { enabled: true, storeDirectory: 'conversations' },
         nodeId: 'node-1',
         credential: 'test'
       }
@@ -567,6 +563,7 @@ describe('Node conversation hosting connector integration', () => {
         conversationHosting: { resources: unknown };
       }
     ).conversationHosting.resources = {
+      directoryOutbox: { dispose() {} },
       maintenance: { dispose: () => drain },
       service: { dispose() {} },
       runtime: { async dispose() {} },
@@ -610,6 +607,7 @@ describe('Node conversation hosting connector integration', () => {
         conversationHosting: { resources: unknown };
       }
     ).conversationHosting.resources = {
+      directoryOutbox: { dispose() {} },
       runtime: { dispose },
       service: { dispose() {} },
       maintenance: { async dispose() {} },
@@ -716,6 +714,7 @@ describe('Node conversation hosting connector integration', () => {
         conversationHosting: { resources: unknown };
       }
     ).conversationHosting.resources = {
+      directoryOutbox: { dispose: vi.fn() },
       maintenance: { dispose },
       service: { dispose() {} },
       runtime: { async dispose() {} },
@@ -747,7 +746,7 @@ describe('Node conversation hosting registration lifecycle', () => {
       serverUrl: 'http://server.test',
       allowedRoots: [],
       dataDirectory: 'data',
-      conversationHosting: { enabled: true, storeDirectory: 'hosted-conversations' },
+      conversationHosting: { enabled: true, storeDirectory: 'conversations' },
       registrationToken: 'registration-token'
     };
     const onRegistered = vi.fn(async () => undefined);
@@ -775,7 +774,7 @@ describe('Node conversation hosting registration lifecycle', () => {
 
     expect((await loadNodeConfig(configPath)).conversationHosting).toEqual({
       enabled: true,
-      storeDirectory: 'hosted-conversations',
+      storeDirectory: 'conversations',
       inactiveRetentionDays: 60
     });
     expect(onRegistered).toHaveBeenCalledOnce();
@@ -878,6 +877,11 @@ async function initializeConversationHosting(connector: NodeConnector): Promise<
   };
   await target.conversationHosting.initialize();
   target.capabilities = await target.conversationHosting.project(target.capabilities);
+}
+
+function hostingLifecycle(connector: NodeConnector): ConversationHostingLifecycleService {
+  return (connector as unknown as { conversationHosting: ConversationHostingLifecycleService })
+    .conversationHosting;
 }
 
 function readCapabilities(connector: NodeConnector): NodeCapabilities {

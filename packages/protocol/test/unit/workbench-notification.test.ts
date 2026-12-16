@@ -35,12 +35,12 @@ describe('Server Workbench notification protocol', () => {
     }
   );
 
-  it('accepts a complete hosted-conversation target and notification-created event', () => {
+  it('accepts a complete conversation target and notification-created event', () => {
     const notification = {
       ...base,
       kind: 'schedule',
       target: {
-        targetType: 'HOSTED_CONVERSATION',
+        targetType: 'CONVERSATION',
         nodeId: 'node-1',
         conversationId: 'conversation-1',
         conversationName: 'Planning'
@@ -59,7 +59,7 @@ describe('Server Workbench notification protocol', () => {
       sessionId: 'session-1'
     };
     const validHosted = {
-      targetType: 'HOSTED_CONVERSATION',
+      targetType: 'CONVERSATION',
       nodeId: 'node-1',
       conversationId: 'conversation-1',
       conversationName: 'Planning'

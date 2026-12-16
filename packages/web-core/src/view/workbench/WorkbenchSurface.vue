@@ -25,7 +25,7 @@ import {
 } from 'vue';
 import type { Session, Workspace } from '../../model/workbench.js';
 import type { WorkbenchSurfaceView } from '../workbench-contract.js';
-import { errorMessage, hostedConversationTitle } from '../../util/workbench-presentation.js';
+import { errorMessage, conversationTitle } from '../../util/workbench-presentation.js';
 import WorkspaceFileWorkbench from '../workspace/WorkspaceFileWorkbench.vue';
 import WorkspaceGitChanges from '../workspace/WorkspaceGitChanges.vue';
 import WorkspaceGitHistory from '../workspace/WorkspaceGitHistory.vue';
@@ -47,7 +47,7 @@ import WorkspaceTabs from '../../view/workspace/WorkspaceTabs.vue';
 import WorkspaceRegistrationPicker from '../workspace/WorkspaceRegistrationPicker.vue';
 import WorkbenchHeader from '../../view/workbench/WorkbenchHeader.vue';
 import TerminalDock from '../../view/terminal/TerminalDock.vue';
-import HostedConversationWorkspacePage from '../../view/conversation/HostedConversationWorkspacePage.vue';
+import ConversationWorkspacePage from '../../view/conversation/ConversationWorkspacePage.vue';
 import { translate } from '../../service/locale-preference-service.js';
 import { useManagementComposition } from '../../service/management-composition.js';
 import WorkspaceSessionPane from './WorkspaceSessionPane.vue';
@@ -547,15 +547,13 @@ watch(
   closeCollaboration
 );
 onBeforeUnmount(closeCollaboration);
-const hostedConversationHeader = computed(() => {
-  const workspace = props.page.hosted.hostedConversationWorkspace;
+const conversationHeader = computed(() => {
+  const workspace = props.page.conversation.conversationWorkspace;
+  const nodeId = workspace.selectedNodeId.value;
+  const id = workspace.selectedConversationId.value;
   return (
     workspace.snapshot.value?.conversation ??
-    workspace.conversations.value.find(
-      (conversation) =>
-        conversation.nodeId === workspace.selectedNodeId.value &&
-        conversation.id === workspace.selectedConversationId.value
-    )
+    (nodeId && id ? workspace.findConversation(nodeId, id) : undefined)
   );
 });
 
@@ -644,9 +642,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :settings-items="page.application.settingsItems"
       :management-items="page.application.managementItems"
       :conversation-title="
-        hostedConversationHeader === undefined
-          ? translate('hostedConversations.temporaryTitle')
-          : hostedConversationTitle(hostedConversationHeader)
+        conversationHeader === undefined
+          ? translate('conversations.temporaryTitle')
+          : conversationTitle(conversationHeader)
       "
       @toggle-sidebar="page.layout.sidebarCollapsed = !page.layout.sidebarCollapsed"
     >
@@ -1276,21 +1274,20 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         </div>
       </Teleport>
     </section>
-    <HostedConversationWorkspacePage
+    <ConversationWorkspacePage
       v-if="page.application.view === 'conversations'"
       :connected="page.application.liveConnected"
-      :workspace="page.hosted.hostedConversationWorkspace"
+      :workspace="page.conversation.conversationWorkspace"
       :request="page.identity.request"
       :mobile-viewport="page.layout.mobileViewport"
-      :mobile-history-open="page.hosted.hostedConversationMobileHistoryOpen"
-      v-model:mobile-files-open="page.hosted.hostedConversationMobileFilesOpen"
+      :mobile-history-open="page.conversation.conversationMobileHistoryOpen"
+      v-model:mobile-files-open="page.conversation.conversationMobileFilesOpen"
       :sidebar-collapsed="page.layout.sidebarCollapsed"
-      :select-conversation="page.hosted.selectHostedConversation"
-      :route-target="page.hosted.hostedConversationRoute"
-      :restoring-route="page.hosted.restoringHostedConversationRoute"
-      :clear-conversation="page.hosted.clearHostedConversation"
+      :select-conversation="page.conversation.selectConversation"
+      :restoring-route="page.conversation.restoringConversationRoute"
+      :clear-conversation="page.conversation.clearConversation"
       :conversation-unread-kind="page.notifications.conversationUnreadKind"
-      @close-mobile-history="page.hosted.closeHostedConversationMobileHistory"
+      @close-mobile-history="page.conversation.closeConversationMobileHistory"
     />
     <template v-else-if="page.application.view === 'settings'">
       <BrowserSettings

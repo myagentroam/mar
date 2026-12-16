@@ -1,8 +1,11 @@
 import type { NodeWorkspace } from './contracts.js';
 import type { WorkspaceChangeService } from './workspace-change-service.js';
 import type { WorkspaceFileService } from './workspace-file-service.js';
-import type { WorkspaceWatch } from './workspace-watch-service.js';
-import type { WorkspaceWatchService } from './workspace-watch-service.js';
+import type {
+  WorkspaceSnapshotHandoff,
+  WorkspaceWatch,
+  WorkspaceWatchService
+} from './workspace-watch-service.js';
 
 export type WorkspaceWatchTopic = 'sessions' | 'files' | 'changes' | 'sessionNavigation';
 export type WorkspaceWatchInvalidation = WorkspaceWatchTopic | 'collaboration';
@@ -35,15 +38,20 @@ export class WorkspaceWatchSnapshotService {
   private readonly dirty = new Map<string, WorkspaceWatchInvalidation>();
   // Navigation includes user-scoped data and must never share a read across leases.
   private readonly reads = new Map<string | WorkspaceWatch, Promise<unknown>>();
-  private readonly signatures = new Map<string, string>();
-  // Handoff only between consecutive group selections on the same page/Workspace.
-  // Weak keys release the two resource payloads with their lease, not a second TTL cache.
+  // Group and navigation handoffs share payloads only between consecutive leases.
+  // Source revisions determine freshness; delivery revisions identify what the page received.
   private readonly resourceSnapshots = new WeakMap<
     WorkspaceWatch,
     Partial<
       Record<
         'sessions' | 'files' | 'changes',
-        { readonly payload: unknown; readonly revision: number }
+        {
+          readonly payload: unknown;
+          revision: number;
+          readonly delivered: number;
+          readonly watchId: string;
+          readonly signature: string;
+        }
       >
     >
   >();
@@ -54,7 +62,8 @@ export class WorkspaceWatchSnapshotService {
   async initial(
     workspace: NodeWorkspace,
     watch: WorkspaceWatch,
-    previous?: WorkspaceWatch
+    previous?: WorkspaceWatch,
+    handoff?: WorkspaceSnapshotHandoff
   ): Promise<void> {
     if (watch.topics.files !== undefined || watch.topics.changes) this.ensureResourceRefreshTimer();
     await Promise.all(
@@ -67,21 +76,31 @@ export class WorkspaceWatchSnapshotService {
             (topic === 'sessions' && previous.topics.sessionGroup !== watch.topics.sessionGroup)
               ? undefined
               : this.resourceSnapshots.get(previous)?.[topic];
-          const payload =
+          const reusable =
             retained !== undefined &&
             retained.revision === revision &&
             !this.readActive(workspace.id, topic, watch) &&
-            !this.refreshes.has(`${workspace.id}:${topic}`)
-              ? retained.payload
-              : await this.read(workspace, topic, watch);
+            !this.refreshes.has(`${workspace.id}:${topic}`);
+          const receipt = topic === 'sessionNavigation' ? undefined : handoff?.[topic];
+          if (
+            retained !== undefined &&
+            receipt?.watchId === retained.watchId &&
+            receipt.revision === retained.delivered
+          ) {
+            // Invalidation requires a read, not a new delivery if the acknowledged content is unchanged.
+            this.resourceSnapshots.set(watch, {
+              ...this.resourceSnapshots.get(watch),
+              [topic]: retained
+            });
+            if (reusable) return;
+          }
+          const payload = reusable ? retained.payload : await this.read(workspace, topic, watch);
           if (!this.options.watch.isCurrent(watch)) return;
           if (revision !== this.readRevision(workspace.id, topic)) {
             void this.invalidate(workspace.id, topic);
             return;
           }
-          if (topic !== 'sessionNavigation')
-            this.signatures.set(this.viewKey(workspace.id, topic, watch), signature(payload));
-          this.deliver(workspace, watch, topic, payload);
+          this.deliver(workspace, watch, topic, payload, reusable ? retained.signature : undefined);
         } catch {
           if (revision === this.readRevision(workspace.id, topic))
             this.fail(workspace.id, watch, topic);
@@ -156,8 +175,6 @@ export class WorkspaceWatchSnapshotService {
       }
     for (const key of [...this.dirty.keys()])
       if (key.startsWith(`${workspaceId}:`)) this.dirty.delete(key);
-    for (const key of [...this.signatures.keys()])
-      if (key.startsWith(`${workspaceId}:`)) this.signatures.delete(key);
   }
 
   clearAll(): void {
@@ -166,7 +183,6 @@ export class WorkspaceWatchSnapshotService {
     if (this.resourceRefreshTimer !== undefined) clearInterval(this.resourceRefreshTimer);
     this.resourceRefreshTimer = undefined;
     this.dirty.clear();
-    this.signatures.clear();
   }
 
   private ensureResourceRefreshTimer(): void {
@@ -223,10 +239,7 @@ export class WorkspaceWatchSnapshotService {
         void this.invalidate(workspaceId, topic);
         return;
       }
-      const activeSubscribers = subscribers.filter((watch) => this.options.watch.isCurrent(watch));
-      if (activeSubscribers.length === 0) return;
-      if (!this.changed(this.viewKey(workspaceId, topic, first), payload)) return;
-      for (const watch of activeSubscribers) this.deliver(workspace, watch, topic, payload);
+      this.publishRefresh(workspace, subscribers, topic, payload);
       return;
     }
     const views = new Map<string, WorkspaceWatch[]>();
@@ -243,12 +256,7 @@ export class WorkspaceWatchSnapshotService {
         if (first === undefined) return;
         try {
           const payload = await this.read(workspace, topic, first);
-          const activeSubscribers = viewSubscribers.filter((watch) =>
-            this.options.watch.isCurrent(watch)
-          );
-          if (activeSubscribers.length === 0) return;
-          if (!this.changed(this.viewKey(workspaceId, topic, first), payload)) return;
-          for (const watch of activeSubscribers) this.deliver(workspace, watch, topic, payload);
+          this.publishRefresh(workspace, viewSubscribers, topic, payload);
         } catch {
           for (const watch of viewSubscribers) this.fail(workspaceId, watch, topic);
         }
@@ -292,11 +300,14 @@ export class WorkspaceWatchSnapshotService {
     return read;
   }
 
-  private changed(key: string, payload: unknown): boolean {
+  private publishRefresh(
+    workspace: NodeWorkspace,
+    subscribers: readonly WorkspaceWatch[],
+    topic: Exclude<WorkspaceWatchTopic, 'sessionNavigation'>,
+    payload: unknown
+  ): void {
     const next = signature(payload);
-    if (this.signatures.get(key) === next) return false;
-    this.signatures.set(key, next);
-    return true;
+    for (const watch of subscribers) this.deliver(workspace, watch, topic, payload, next);
   }
 
   private readRevision(workspaceId: string, topic: WorkspaceWatchTopic): number {
@@ -361,12 +372,28 @@ export class WorkspaceWatchSnapshotService {
     workspace: NodeWorkspace,
     watch: WorkspaceWatch,
     topic: WorkspaceWatchTopic,
-    payload: unknown
+    payload: unknown,
+    fingerprint?: string
   ): void {
     if (!this.options.watch.isCurrent(watch)) return;
-    if (topic !== 'sessionNavigation') {
+    const retained =
+      topic === 'sessionNavigation' ? undefined : this.resourceSnapshots.get(watch)?.[topic];
+    const next = topic === 'sessionNavigation' ? undefined : (fingerprint ?? signature(payload));
+    if (retained !== undefined && retained.signature === next) {
+      // An unchanged read confirms freshness without creating a new delivery receipt.
+      retained.revision = this.readRevision(workspace.id, topic);
+      return;
+    }
+    const delivered = this.options.watch.nextRevision(this.viewKey(workspace.id, topic, watch));
+    if (topic !== 'sessionNavigation' && next !== undefined) {
       const snapshots = this.resourceSnapshots.get(watch) ?? {};
-      snapshots[topic] = { payload, revision: this.readRevision(workspace.id, topic) };
+      snapshots[topic] = {
+        payload,
+        delivered,
+        watchId: watch.watchId,
+        signature: next,
+        revision: this.readRevision(workspace.id, topic)
+      };
       this.resourceSnapshots.set(watch, snapshots);
     }
     this.options.emitWatchEvent({
@@ -377,7 +404,7 @@ export class WorkspaceWatchSnapshotService {
       nodeId: this.options.nodeId(),
       workspaceId: workspace.id,
       topic,
-      revision: this.options.watch.nextRevision(this.viewKey(workspace.id, topic, watch)),
+      revision: delivered,
       snapshotSequence: this.options.watch.nextSnapshotSequence(),
       expiresAt: watch.expiresAt,
       payload
@@ -388,7 +415,6 @@ export class WorkspaceWatchSnapshotService {
     if (!this.options.watch.isCurrent(watch)) return;
     if (topic !== 'sessionNavigation') {
       // A successful retry must clear the client failure even when content is unchanged.
-      this.signatures.delete(this.viewKey(workspaceId, topic, watch));
       const snapshots = this.resourceSnapshots.get(watch);
       if (snapshots !== undefined) delete snapshots[topic];
     }

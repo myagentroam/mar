@@ -40,8 +40,8 @@ describe('Workbench surface host slots', () => {
         mainPaneController: {
           state: { setComposerInputFocus: vi.fn(), setComposerRangeEditor: vi.fn() }
         },
-        hosted: {
-          hostedConversationWorkspace: {
+        conversation: {
+          conversationWorkspace: {
             snapshot: ref(),
             conversations: ref([]),
             selectedNodeId: ref(),

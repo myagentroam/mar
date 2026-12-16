@@ -62,6 +62,8 @@ it.each(['initial', 'older'] as const)(
     app.use(i18n);
     app.provide(ssrContextKey, { modules: new Set<string>() });
     vi.stubGlobal('window', {
+      addEventListener() {},
+      removeEventListener() {},
       matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
     });
     vi.stubGlobal('HTMLElement', class {});

@@ -30,7 +30,8 @@ for (const viewport of [
       marAgent: 'MAR Agent instructions',
       codex: '',
       claudeCode: '',
-      openCode: ''
+      openCode: '',
+      conversation: 'Explore together'
     };
     const writes: { method: string; path: string; body: unknown }[] = [];
     await page.route('**/api/personal-instructions**', (route) => {
@@ -55,7 +56,12 @@ for (const viewport of [
     const panel = page.locator('.personal-instructions');
     await expect(panel).toHaveAttribute('aria-busy', 'false');
     await expect(panel.locator('header p')).toBeVisible();
-    await expect(panel.locator('header p')).toContainText('AGENTS.md');
+    const help = panel.locator('header p');
+    await expect(help).toContainText(
+      viewport.locale === 'zh-CN' ? '保存后从下一轮生效。' : 'Changes apply to your next run.'
+    );
+    await expect(help).not.toContainText('AGENTS.md');
+    await expect(help).not.toContainText('CLAUDE.md');
     await page.setViewportSize(viewport);
     const scopes = panel.getByRole('tab');
     const common = scopes.first();
@@ -97,6 +103,8 @@ for (const viewport of [
     await expect(marAgent).toHaveCSS('outline-width', '2px');
     await expect(marAgent.locator('img')).toHaveAttribute('src', logoBefore!);
     await marAgent.press('End');
+    await expect(scopes.last()).toHaveText(viewport.locale === 'zh-CN' ? '对话' : 'Chat');
+    await expect(panel.getByRole('textbox')).toHaveValue(instructions.conversation);
     await expect(scopes.last()).toBeFocused();
     await scopes.last().press('ArrowRight');
     await expect(common).toBeFocused();

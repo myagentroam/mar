@@ -18,7 +18,12 @@ export interface WorkspaceWatchSnapshotPayload {
   readonly sessionNavigation?: unknown;
 }
 
+type SnapshotHandoff = Partial<
+  Record<Exclude<WorkspaceWatchTopic, 'sessionNavigation'>, { watchId: string; revision: number }>
+>;
+
 interface WatchContext {
+  readonly handoff?: SnapshotHandoff;
   readonly sessionGroup?: import('@myagentroam/protocol').SessionGroup;
   readonly sessionNavigation?: import('@myagentroam/protocol').WorkspaceSessionNavigationQuery;
   readonly nodeId: string;
@@ -144,6 +149,7 @@ export function createWorkspaceWatchService(options: {
             : {
                 ...(options.prepareFiles?.() === true ? { prepareFiles: true } : {}),
                 topics: {
+                  handoff: current.handoff,
                   sessions: true,
                   ...(current.sessionGroup === undefined
                     ? {}
@@ -227,6 +233,19 @@ export function createWorkspaceWatchService(options: {
       context !== undefined &&
       targetKey(context) === nextKey &&
       !sameNavigation(context.sessionNavigation, sessionNavigation);
+    // Inherited receipts survive consecutive switches, but never gate the new lease's revisions.
+    let handoff: SnapshotHandoff | undefined;
+    if (navigationOnly && context !== undefined) {
+      handoff = {};
+      for (const topic of ['sessions', 'files', 'changes'] as const) {
+        if (topicStatus[topic] !== 'ready') continue;
+        const receipt =
+          revisions[topic] >= 0
+            ? { watchId: context.watchId, revision: revisions[topic] }
+            : context.handoff?.[topic];
+        if (receipt !== undefined) handoff[topic] = receipt;
+      }
+    }
     replaceLocally();
     if (resetFailures) {
       leaseFailures = 0;
@@ -236,6 +255,7 @@ export function createWorkspaceWatchService(options: {
       topicFailures.sessionNavigation = 0;
     }
     const next: WatchContext = {
+      ...(handoff === undefined ? {} : { handoff }),
       nodeId,
       workspaceId,
       directory,

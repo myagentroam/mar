@@ -3,7 +3,7 @@ import {
   parseWorkbenchRoute as parseSharedWorkbenchRoute,
   type WorkbenchRoute as SharedWorkbenchRoute
 } from '@myagentroam/web-core/workbench-route';
-export type { HostedConversationRoute } from '@myagentroam/web-core/workbench-route';
+export type { ConversationRoute } from '@myagentroam/web-core/workbench-route';
 
 const MANAGEMENT_SECTIONS: readonly ManagementSection[] = [
   'organizations',

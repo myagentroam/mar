@@ -7,7 +7,7 @@ import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.j
 import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
 import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
 import { ConversationTemplateService } from '../../packages/server-core/src/conversation-template-service.js';
-import type { TemplateStore } from '../../packages/server-core/src/hosted-contracts.js';
+import type { TemplateStore } from '../../packages/server-core/src/conversation-contracts.js';
 import type { ConversationTemplatePublishJob } from '../../packages/protocol/src/index.js';
 import {
   createPlaywrightTestDatabase,

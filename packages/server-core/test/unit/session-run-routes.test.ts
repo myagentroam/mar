@@ -655,7 +655,7 @@ describe('shared ordinary Session and Run routes', () => {
     expect(
       (
         await app.inject({
-          url: `/api/agent-runs/${encodeURIComponent('native-history:hosted:conversation')}/images/${encodeURIComponent(imageRef)}?nodeId=node-one`,
+          url: `/api/agent-runs/${encodeURIComponent('native-history:conversation:conversation')}/images/${encodeURIComponent(imageRef)}?nodeId=node-one`,
           headers
         })
       ).statusCode

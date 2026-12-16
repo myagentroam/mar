@@ -2,10 +2,10 @@ import { lstat, mkdir, mkdtemp, rm, stat, statfs, symlink, writeFile } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostedConversationManifest } from '../../../packages/protocol/src/index.js';
+import type { ConversationManifest } from '../../../packages/protocol/src/index.js';
 import { NodeDatabase } from '../../src/database.js';
 import { ConversationHostingMaintenanceService } from '../../src/service/conversation-hosting-maintenance-service.js';
-import { HostedConversationStore } from '../../src/hosting/hosted-conversation-store.js';
+import { ConversationStore } from '../../src/hosting/conversation-store.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -268,7 +268,7 @@ async function maintenanceFixture(now = 10_000) {
   const directory = await temporaryDirectory();
   const dataDirectory = join(directory, 'data');
   const database = new NodeDatabase(join(directory, 'node-runtime.sqlite'), 'node-1');
-  const store = new HostedConversationStore({
+  const store = new ConversationStore({
     dataDirectory,
     rootDirectory: join(dataDirectory, 'hosted'),
     nodeId: 'node-1',
@@ -279,7 +279,7 @@ async function maintenanceFixture(now = 10_000) {
   const filesystem = { totalBytes: 100_000, availableBytes: 20_000 };
   const inUse = new Set<string>();
   let currentNow = now;
-  const releaseConversation = vi.fn(async (conversation: HostedConversationManifest) => {
+  const releaseConversation = vi.fn(async (conversation: ConversationManifest) => {
     void conversation;
   });
   const service = new ConversationHostingMaintenanceService({
@@ -314,16 +314,13 @@ async function createConversation(
 ) {
   const paths = await fixture.store.prepareConversationEnvironment(7, id);
   await writeFile(join(paths.paths.outputDirectory, 'payload.txt'), `payload:${id}`);
-  const manifest: HostedConversationManifest = {
+  const manifest: ConversationManifest = {
     id,
     nodeId: 'node-1',
     sessionId: `session-${id}`,
     templateId: 'template-1',
     templateName: 'Research',
     activeVersionId: 'version-1',
-    title: `Title ${id}`,
-    titleSource: 'AUTO',
-    pinnedAt: null,
     status: 'ACTIVE',
     modelId: 'model-1',
     createdAt: lastActivityAt,
@@ -338,7 +335,7 @@ async function createConversation(
   return { ...manifest, paths: paths.paths };
 }
 
-async function seedVersion(database: NodeDatabase, store: HostedConversationStore): Promise<void> {
+async function seedVersion(database: NodeDatabase, store: ConversationStore): Promise<void> {
   const storageKey = 'template_version_0001';
   const directory = store.templateVersionDirectory(storageKey);
   await mkdir(join(directory, 'content'), { recursive: true });

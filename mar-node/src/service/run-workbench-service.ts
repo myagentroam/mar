@@ -10,7 +10,7 @@ import type { NodeRuntimeState } from '../runtime-state.js';
 import { runConversationItemId } from '../session/runtime/conversation-projection.js';
 import { isTerminalRunStatus } from '../session/runtime/type-guards.js';
 import { isPlainRecord } from '../util/records.js';
-import { isHostedConversationImageRunId } from '../runner/mar-agent/generated-images.js';
+import { isConversationImageRunId } from '../runner/mar-agent/generated-images.js';
 import { assertRunOwner, assertSessionControlOwner } from './run-ownership-policy.js';
 import { imagePreviews } from './image-preview-service.js';
 
@@ -131,7 +131,7 @@ export class RunWorkbenchService {
     const parsed = runImageReadInputSchema.safeParse(nodeOperationData(input));
     if (!parsed.success) throw new Error('RUN_IMAGE_INVALID');
     const reference = parsed.data;
-    if (isHostedConversationImageRunId(reference.runId)) throw new Error('RUN_IMAGE_INVALID');
+    if (isConversationImageRunId(reference.runId)) throw new Error('RUN_IMAGE_INVALID');
     const native = reference.runId.startsWith('native-history:');
     if (native !== 'imageRef' in reference) throw new Error('RUN_IMAGE_INVALID');
     const selector = 'imageRef' in reference ? reference.imageRef : reference.imageIndex;

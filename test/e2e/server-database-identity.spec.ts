@@ -105,6 +105,35 @@ test('Migration locks exclude other sessions in the same database without blocki
   });
 });
 
+test('Core v55 keeps existing personal instructions and retries after adding Conversation', async () => {
+  await withDatabase('conversation-scope', async (pool) => {
+    const connection = await pool.getConnection();
+    try {
+      await connection.query(
+        mysqlSchemaWithoutForeignKeys(CORE_MYSQL_SCHEMA_V9).user_personal_instructions!
+      );
+      await connection.execute(
+        "INSERT INTO user_personal_instructions VALUES (7,'COMMON','Work',1)"
+      );
+      const step = CORE_MYSQL_MIGRATIONS.find((item) => item.version === 55)!;
+      await step.up(connection);
+      await connection.execute(
+        "INSERT INTO user_personal_instructions VALUES (7,'CONVERSATION','Chat',2)"
+      );
+      await step.up(connection);
+      const [rows] = await connection.query(
+        'SELECT scope,content FROM user_personal_instructions ORDER BY scope'
+      );
+      expect(rows).toEqual([
+        { scope: 'COMMON', content: 'Work' },
+        { scope: 'CONVERSATION', content: 'Chat' }
+      ]);
+    } finally {
+      connection.release();
+    }
+  });
+});
+
 test('Core v46 upgrades account notes in place and accepts only one concurrent writer', async () => {
   await withDatabase('workbench-notes', async (pool) => {
     const migrate = async (version: number) => {

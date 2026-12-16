@@ -20,7 +20,7 @@ describe('prepared connector projection', () => {
     ).toEqual({ content: 'hello', marAgentConnectors: [connector] });
     expect(
       projectPreparedExecution(
-        'conversation.hosted.message',
+        'conversation.runtime.message',
         { prompt: 'hello' },
         prepared,
         undefined
@@ -45,7 +45,7 @@ describe('prepared connector projection', () => {
     ).toEqual({ content: 'hello' });
     expect(
       projectPreparedExecution(
-        'conversation.hosted.watch',
+        'conversation.runtime.watch',
         { connectors: [connector] },
         prepared,
         undefined

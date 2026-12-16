@@ -37,7 +37,7 @@ const targets: SessionTarget[] = [
     sessionId: 'session'
   },
   {
-    targetType: 'HOSTED_CONVERSATION',
+    targetType: 'CONVERSATION',
     nodeId: 'node',
     conversationId: 'conversation',
     conversationName: 'Conversation'

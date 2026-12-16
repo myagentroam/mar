@@ -1,0 +1,579 @@
+import { computed, reactive, ref } from 'vue';
+import {
+  conversationActivityMessageSchema,
+  conversationDirectoryMessageSchema,
+  conversationDirectoryPageSchema,
+  conversationLocationSchema,
+  conversationProjectMessageSchema,
+  conversationProjectPageSchema,
+  conversationProjectSchema,
+  type ConversationActivity,
+  type Conversation,
+  type ConversationLocation,
+  type ConversationProject,
+  type ConversationSummary
+} from '@myagentroam/protocol';
+
+export type ConversationDirectoryScope =
+  { readonly kind: 'ungrouped' } | { readonly kind: 'project'; readonly projectId: string };
+
+export interface ConversationDirectoryRange {
+  readonly scope: ConversationDirectoryScope;
+  keys: Set<string>;
+  nextCursor: string | null;
+  loaded: boolean;
+  stale: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  error: unknown;
+  generation: number;
+}
+
+export function conversationDirectoryScopeKey(scope: ConversationDirectoryScope): string {
+  return scope.kind === 'project' ? `project:${scope.projectId}` : scope.kind;
+}
+
+export function createConversationDirectoryService(options: {
+  readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
+  readonly pageSize: number;
+  readonly onRemoved?: (nodeId: string, conversationId: string) => void;
+}) {
+  const { pageSize } = options;
+  // Ranges own page membership, never copies of a conversation. A location lookup
+  // can therefore resolve a selection without inserting it into an unrelated page.
+  const ranges = ref(new Map<string, ConversationDirectoryRange>());
+  const entries = reactive(new Map<string, Conversation>());
+  // A null push also represents lost access. Only a later authorized read can
+  // restore the same version. A confirmed local delete cannot be restored.
+  let removalRevision = 0;
+  const removed = new Map<string, { version: number; revision: number }>();
+  // Only buffer activity while a conversation has no directory entry.
+  const pendingActivity = new Map<string, ConversationActivity>();
+  const rangeRevision = ref(0);
+  let session = 0;
+  // A draft or a loaded child range can outlive the page containing its project.
+  const projectEntries = reactive(new Map<string, ConversationProject>());
+  const projectPageIds = ref<string[]>([]);
+  const deletedProjectIds = reactive(new Set<string>());
+  function findProject(id: string) {
+    return projectEntries.get(id);
+  }
+  const projects = computed(() => projectPageIds.value.map((id) => projectEntries.get(id)!));
+  const projectsCursor = ref<string | null>(null);
+  const projectsLoaded = ref(false),
+    projectsStale = ref(false),
+    loadingProjects = ref(false),
+    loadingMoreProjects = ref(false);
+  const projectsError = ref<unknown>();
+  const projectRevision = ref(0);
+  function isProjectDeleted(id: string) {
+    return deletedProjectIds.has(id);
+  }
+  function responseInvalid() {
+    return new Error('CONVERSATION_RESPONSE_INVALID');
+  }
+  function findConversation(nodeId: string, id: string) {
+    return entries.get(targetKey(nodeId, id));
+  }
+  function getRange(scope: ConversationDirectoryScope): ConversationDirectoryRange {
+    const key = conversationDirectoryScopeKey(scope);
+    let range = ranges.value.get(key);
+    if (range !== undefined) return range;
+    range = reactive({
+      scope,
+      keys: new Set<string>(),
+      nextCursor: null,
+      loaded: false,
+      stale: false,
+      loading: false,
+      loadingMore: false,
+      error: undefined,
+      generation: 0
+    });
+    ranges.value.set(key, range);
+
+    return range;
+  }
+
+  function directoryItems(scope: ConversationDirectoryScope): Conversation[] {
+    const result: Conversation[] = [];
+    for (const key of getRange(scope).keys) {
+      const item = entries.get(key);
+      if (item && matchesScope(item, scope)) result.push(item);
+    }
+    return result;
+  }
+  const loadedConversations = computed(() =>
+    [...ranges.value.values()]
+      .filter((r) => r.loaded && !r.stale)
+      .flatMap((r) => directoryItems(r.scope))
+  );
+  function invalidateRange(scope: ConversationDirectoryScope) {
+    const range = ranges.value.get(conversationDirectoryScopeKey(scope));
+    if (!range) return;
+    range.generation++;
+    range.nextCursor = null;
+    range.stale = true;
+    range.loading = range.loadingMore = false;
+    range.error = undefined;
+    rangeRevision.value++;
+  }
+  function invalidateProjectList() {
+    projectsCursor.value = null;
+    projectsStale.value = true;
+    loadingProjects.value = loadingMoreProjects.value = false;
+    projectsError.value = undefined;
+    projectRevision.value++;
+  }
+  function applyDirectoryItem(
+    item: Conversation,
+    readRevision?: number,
+    source: 'page' | 'lookup' | 'change' = 'change'
+  ) {
+    const key = targetKey(item.nodeId, item.id);
+    const previous = entries.get(key);
+    const removal = removed.get(key);
+    if (removal) {
+      if (
+        item.directoryVersion < removal.version ||
+        (item.directoryVersion === removal.version &&
+          (readRevision === undefined || readRevision < removal.revision))
+      )
+        return false;
+    }
+    if (previous && previous.directoryVersion > item.directoryVersion) {
+      if (item.activity.version > previous.activity.version)
+        entries.set(key, { ...previous, activity: item.activity });
+      return false;
+    }
+    if (item.projectId !== null && isProjectDeleted(item.projectId)) return false;
+    if (removal) removed.delete(key);
+    const activity = previous?.activity ?? pendingActivity.get(key);
+    if (activity && activity.version > item.activity.version) item = { ...item, activity };
+    pendingActivity.delete(key);
+    entries.set(key, item);
+    // A page owns its own cursor. A lookup can reveal a missed change, but
+    // merely locating a previously unseen chat does not change pagination.
+    const moved = previous !== undefined && previous.projectId !== item.projectId;
+    if (moved) invalidateRange(scopeForProject(previous.projectId));
+    const orderChanged = previous
+      ? moved || previous.pinnedAt !== item.pinnedAt
+      : source === 'change';
+    if (source !== 'page' && orderChanged) invalidateRange(scopeForProject(item.projectId));
+    return true;
+  }
+  function remove(nodeId: string, id: string, version = Infinity) {
+    const key = targetKey(nodeId, id),
+      previous = entries.get(key);
+    if ((removed.get(key)?.version ?? -1) >= version) return;
+    removed.set(key, { version, revision: ++removalRevision });
+    entries.delete(key);
+    pendingActivity.delete(key);
+    if (previous) invalidateRange(scopeForProject(previous.projectId));
+    options.onRemoved?.(nodeId, id);
+  }
+  function directoryPageUrl(scope: ConversationDirectoryScope, cursor?: string | null): string {
+    const query = new URLSearchParams({ limit: String(pageSize) });
+    if (scope.kind === 'ungrouped') query.set('scope', 'ungrouped');
+    if (scope.kind === 'project') {
+      query.set('scope', 'project');
+      query.set('projectId', scope.projectId);
+    }
+    if (cursor !== undefined && cursor !== null) query.set('cursor', cursor);
+    return `/api/conversations?${query.toString()}`;
+  }
+
+  async function loadDirectoryPage(
+    scope: ConversationDirectoryScope,
+    append = false
+  ): Promise<void> {
+    const range = getRange(scope);
+    if (append && range.loading) return;
+    // An explicit refresh supersedes older reads; automatic paging never re-enters.
+    if (!append) range.generation++;
+    const cursor = append ? range.nextCursor : null;
+    if (append && cursor === null) return;
+    const generation = range.generation;
+    const readRevision = removalRevision;
+
+    range.loading = true;
+    range.loadingMore = append;
+    range.error = undefined;
+    try {
+      const parsed = conversationDirectoryPageSchema.safeParse(
+        await options.request<unknown>(directoryPageUrl(scope, cursor))
+      );
+      if (!parsed.success) throw responseInvalid();
+      const page = parsed.data;
+      if (generation !== range.generation) return;
+      if (append && page.nextCursor === cursor) throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+      if (page.items.some((item) => !matchesScope(item, scope))) throw responseInvalid();
+      if (!append) range.keys.clear();
+      for (const item of page.items) {
+        applyDirectoryItem(item, readRevision, 'page');
+        range.keys.add(targetKey(item.nodeId, item.id));
+      }
+      range.nextCursor = page.nextCursor;
+      range.loaded = true;
+      range.stale = false;
+      range.error = undefined;
+    } catch (error) {
+      if (generation !== range.generation) return;
+      range.error = error;
+      if (!append) throw error;
+    } finally {
+      if (generation === range.generation) {
+        range.loading = false;
+        range.loadingMore = false;
+      }
+    }
+  }
+
+  async function loadMoreDirectory(scope: ConversationDirectoryScope): Promise<void> {
+    const range = getRange(scope);
+    if (range.loading || range.nextCursor === null) return;
+    await loadDirectoryPage(scope, true);
+  }
+
+  function parseProject(value: unknown): ConversationProject {
+    const parsed = conversationProjectSchema.safeParse(value);
+    if (!parsed.success) throw responseInvalid();
+    return parsed.data;
+  }
+
+  async function loadProjects(append = false): Promise<void> {
+    const cursor = append ? projectsCursor.value : null;
+    if (loadingProjects.value || loadingMoreProjects.value || (append && cursor === null)) return;
+    const revision = projectRevision.value;
+    const loading = append ? loadingMoreProjects : loadingProjects;
+    loading.value = true;
+    projectsError.value = undefined;
+    const query = new URLSearchParams({ limit: String(pageSize) });
+    if (cursor) query.set('cursor', cursor);
+    try {
+      const page = conversationProjectPageSchema.safeParse(
+        await options.request<unknown>(`/api/conversation-projects?${query}`)
+      );
+      if (revision !== projectRevision.value) return;
+      if (!page.success) throw responseInvalid();
+      if (cursor && page.data.nextCursor === cursor)
+        throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+      const ids = new Set(append ? projectPageIds.value : []);
+      for (const project of page.data.items) {
+        if (isProjectDeleted(project.id)) continue;
+        projectEntries.set(project.id, project);
+        ids.add(project.id);
+      }
+      projectPageIds.value = [...ids];
+      projectsCursor.value = page.data.nextCursor;
+      projectsLoaded.value = true;
+      projectsStale.value = false;
+    } catch (error) {
+      if (revision !== projectRevision.value) return;
+      projectsError.value = error;
+      if (!append) throw error;
+    } finally {
+      if (revision === projectRevision.value) loading.value = false;
+    }
+  }
+  function loadMoreProjects() {
+    return loadProjects(true);
+  }
+  function upsertProject(project: ConversationProject) {
+    if (isProjectDeleted(project.id)) return;
+    projectEntries.set(project.id, project);
+    projectPageIds.value = [...projects.value.filter((p) => p.id !== project.id), project]
+      .sort(compareProjects)
+      .map((p) => p.id);
+  }
+  async function createProject(name: string): Promise<ConversationProject> {
+    const normalizedName = name.trim();
+    if (normalizedName.length < 1 || normalizedName.length > 128)
+      throw new Error('CONVERSATION_PROJECT_NAME_INVALID');
+    const project = parseProject(
+      await options.request<unknown>('/api/conversation-projects', {
+        method: 'POST',
+        body: JSON.stringify({ name: normalizedName })
+      })
+    );
+    upsertProject(project);
+    invalidateProjectList();
+
+    return project;
+  }
+
+  async function updateProject(
+    projectId: string,
+    patch: { readonly name?: string; readonly pinned?: boolean }
+  ): Promise<ConversationProject> {
+    const body: { name?: string; pinned?: boolean } = {};
+    if (patch.name !== undefined) {
+      const name = patch.name.trim();
+      if (name.length < 1 || name.length > 128)
+        throw new Error('CONVERSATION_PROJECT_NAME_INVALID');
+      body.name = name;
+    }
+    if (patch.pinned !== undefined) body.pinned = patch.pinned;
+    if (Object.keys(body).length === 0) throw new Error('CONVERSATION_PROJECT_PATCH_EMPTY');
+    const project = parseProject(
+      await options.request<unknown>(
+        `/api/conversation-projects/${encodeURIComponent(projectId)}`,
+        { method: 'PATCH', body: JSON.stringify(body) }
+      )
+    );
+    if (project.id !== projectId) throw responseInvalid();
+    upsertProject(project);
+    invalidateProjectList();
+    return project;
+  }
+
+  async function deleteProject(projectId: string): Promise<void> {
+    await options.request<unknown>(`/api/conversation-projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+      body: '{}'
+    });
+
+    forgetProject(projectId);
+  }
+  function forgetProject(projectId: string) {
+    if (isProjectDeleted(projectId)) return;
+    deletedProjectIds.add(projectId);
+    projectPageIds.value = projectPageIds.value.filter((id) => id !== projectId);
+    projectEntries.delete(projectId);
+    const scope = { kind: 'project', projectId } as const;
+    invalidateRange(scope);
+    ranges.value.delete(conversationDirectoryScopeKey(scope));
+    for (const [key, item] of entries)
+      if (item.projectId === projectId) entries.set(key, { ...item, projectId: null });
+    invalidateRange({ kind: 'ungrouped' });
+    invalidateProjectList();
+  }
+  // Initial selection is independent of project expansion, pin order and range cursors.
+  async function loadLatestConversation(): Promise<Conversation | undefined> {
+    const epoch = session;
+    const readRevision = removalRevision;
+    const result = conversationDirectoryPageSchema.safeParse(
+      await options.request<unknown>('/api/conversations?scope=latest&limit=1')
+    );
+    if (epoch !== session) return;
+    if (!result.success || result.data.items.length > 1 || result.data.nextCursor !== null)
+      throw responseInvalid();
+    const [item] = result.data.items;
+    if (!item) return;
+    applyDirectoryItem(item, readRevision, 'lookup');
+    return findConversation(item.nodeId, item.id);
+  }
+
+  async function locateConversation(
+    nodeId: string,
+    conversationId: string
+  ): Promise<ConversationLocation> {
+    const epoch = session;
+    const readRevision = removalRevision;
+    const parsed = conversationLocationSchema.safeParse(
+      await options.request<unknown>(
+        `/api/conversations/${encodeURIComponent(nodeId)}/${encodeURIComponent(conversationId)}`
+      )
+    );
+    if (
+      !parsed.success ||
+      parsed.data.conversation.nodeId !== nodeId ||
+      parsed.data.conversation.id !== conversationId ||
+      (parsed.data.conversation.projectId === null) !== (parsed.data.project === null) ||
+      (parsed.data.project !== null &&
+        parsed.data.conversation.projectId !== parsed.data.project.id)
+    )
+      throw responseInvalid();
+
+    if (epoch !== session) throw new Error('CONVERSATION_DIRECTORY_NOT_FOUND');
+    applyDirectoryItem(parsed.data.conversation, readRevision, 'lookup');
+    const conversation = findConversation(nodeId, conversationId);
+    if (!conversation) throw new Error('CONVERSATION_DIRECTORY_NOT_FOUND');
+    const project =
+      conversation.projectId === null
+        ? null
+        : (findProject(conversation.projectId) ?? parsed.data.project);
+    if ((project?.id ?? null) !== conversation.projectId) throw responseInvalid();
+    if (project) projectEntries.set(project.id, project);
+    return { conversation, project };
+  }
+  function rememberConversation(summary: ConversationSummary) {
+    const { sessionId, activeVersionId, status, modelId, ...item } = summary;
+    applyDirectoryItem(item);
+  }
+  function applyDirectoryMessage(value: unknown): boolean {
+    if (!value || typeof value !== 'object' || !('type' in value)) return false;
+    switch (value.type) {
+      case 'conversation.directory':
+        return applyEntryMessage(value);
+      case 'conversation.project':
+        return applyProjectMessage(value);
+      case 'conversation.activity':
+        return applyActivityMessage(value);
+      default:
+        return false;
+    }
+  }
+  function applyEntryMessage(value: unknown): boolean {
+    const parsed = conversationDirectoryMessageSchema.safeParse(value);
+    if (!parsed.success) return false;
+    const message = parsed.data;
+    if (
+      message.item !== null &&
+      (message.item.nodeId !== message.nodeId ||
+        message.item.id !== message.conversationId ||
+        message.item.directoryVersion !== message.directoryVersion)
+    )
+      return false;
+
+    const previous = findConversation(message.nodeId, message.conversationId);
+    if (previous && previous.directoryVersion >= message.directoryVersion) return true;
+    if (message.item === null)
+      remove(message.nodeId, message.conversationId, message.directoryVersion);
+    else applyDirectoryItem(message.item);
+    return true;
+  }
+  function applyProjectMessage(value: unknown) {
+    const parsed = conversationProjectMessageSchema.safeParse(value);
+    if (!parsed.success) return false;
+    if (parsed.data.operation === 'deleted') forgetProject(parsed.data.projectId);
+    else invalidateProjectList();
+    return true;
+  }
+  function applyActivityMessage(value: unknown): boolean {
+    const parsed = conversationActivityMessageSchema.safeParse(value);
+    if (!parsed.success) return false;
+    const message = parsed.data;
+    const key = targetKey(message.nodeId, message.conversationId);
+
+    const entry = entries.get(key);
+    const current = entry?.activity ?? pendingActivity.get(key);
+    if (removed.has(key) || (current && current.version >= message.activity.version)) return true;
+    if (entry) entries.set(key, { ...entry, activity: message.activity });
+    else pendingActivity.set(key, message.activity);
+    return true;
+  }
+  // Activity versions belong to a live Node connection, not the durable directory.
+  function clearActivity(nodeId?: string) {
+    for (const key of pendingActivity.keys())
+      if (nodeId === undefined || key.startsWith(`${nodeId}\0`)) pendingActivity.delete(key);
+    for (const [key, entry] of entries) {
+      if (nodeId !== undefined && entry.nodeId !== nodeId) continue;
+      entries.set(key, { ...entry, activity: { status: 'IDLE', version: 0, updatedAt: 0 } });
+    }
+  }
+
+  function conversationHasActiveRun(conversation: Pick<Conversation, 'activity'>): boolean {
+    return (
+      conversation.activity.status === 'RUNNING' || conversation.activity.status === 'CANCELLING'
+    );
+  }
+
+  function clear() {
+    session++;
+    for (const range of ranges.value.values()) range.generation++;
+    ranges.value.clear();
+    entries.clear();
+    removed.clear();
+    pendingActivity.clear();
+    deletedProjectIds.clear();
+    invalidateProjectList();
+    projectPageIds.value = [];
+    projectEntries.clear();
+    projectsLoaded.value = projectsStale.value = false;
+    rangeRevision.value++;
+  }
+  return {
+    clear,
+    clearActivity,
+    ranges,
+    projects,
+    projectsCursor,
+    projectsLoaded,
+    projectsStale,
+    loadingProjects,
+    loadingMoreProjects,
+    projectsError,
+    projectRevision,
+    rangeRevision,
+    isProjectDeleted,
+    findProject,
+    loadedConversations,
+    directoryItems,
+    getRange,
+    findConversation,
+    loadProjects,
+    loadMoreProjects,
+    loadDirectoryPage,
+    loadMoreDirectory,
+    createProject,
+    updateProject,
+    deleteProject,
+    loadLatestConversation,
+    locateConversation,
+    applyDirectoryMessage,
+    conversationHasActiveRun,
+    upsertDirectoryItem: applyDirectoryItem,
+    upsertConversation: rememberConversation,
+    remove
+  };
+}
+
+function matchesScope(item: Conversation, scope: ConversationDirectoryScope): boolean {
+  if (scope.kind === 'ungrouped') return item.projectId === null;
+  return item.projectId === scope.projectId;
+}
+
+function scopeForProject(projectId: string | null): ConversationDirectoryScope {
+  return projectId === null ? { kind: 'ungrouped' } : { kind: 'project', projectId };
+}
+
+function compareProjects(left: ConversationProject, right: ConversationProject): number {
+  return (
+    Number(right.pinnedAt !== null) - Number(left.pinnedAt !== null) ||
+    (right.pinnedAt ?? right.createdAt) - (left.pinnedAt ?? left.createdAt) ||
+    (left.id === right.id ? 0 : left.id < right.id ? 1 : -1)
+  );
+}
+
+/** Directory changes must never replace the runtime binding or model. */
+export function mergeDirectoryMetadata(
+  item: Conversation,
+  current: ConversationSummary
+): ConversationSummary {
+  if (item.directoryVersion < current.directoryVersion) return current;
+  const { title, titleSource, pinnedAt, projectId, directoryVersion } = item;
+  return {
+    ...current,
+    title,
+    titleSource,
+    pinnedAt,
+    projectId,
+    directoryVersion,
+    updatedAt: Math.max(current.updatedAt, item.updatedAt),
+    lastActivityAt: Math.max(current.lastActivityAt, item.lastActivityAt)
+  };
+}
+
+export function mergeConversationSummary(
+  incoming: ConversationSummary,
+  current: ConversationSummary
+): ConversationSummary {
+  const summary =
+    incoming.updatedAt < current.updatedAt || incoming.lastActivityAt < current.lastActivityAt
+      ? current
+      : incoming;
+  // A newer Run snapshot does not imply a newer project, title or pin.
+  const other = summary === current ? incoming : current;
+  const merged =
+    other.directoryVersion > summary.directoryVersion
+      ? mergeDirectoryMetadata(other, summary)
+      : summary;
+  return other.activity.version > merged.activity.version
+    ? { ...merged, activity: other.activity }
+    : merged;
+}
+
+export function targetKey(nodeId: string, conversationId: string): string {
+  return `${nodeId}\0${conversationId}`;
+}

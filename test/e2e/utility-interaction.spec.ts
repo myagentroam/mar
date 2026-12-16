@@ -1351,7 +1351,7 @@ for (const theme of ['daylight', 'dark']) {
   }) => {
     for (const [query, selector, width] of [
       ['send-gesture', '.composer-attachment-button', 1280],
-      ['hosted-gesture', '.hosted-icon-button', 390]
+      ['hosted-gesture', '.conversation-icon-button', 390]
     ] as const) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${fixture.url}workbench-style.html?${query}&theme=${theme}`);

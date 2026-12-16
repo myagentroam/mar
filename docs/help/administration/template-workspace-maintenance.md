@@ -1,6 +1,6 @@
 ---
 title: 维护对话模板工作区
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-16
 ---
 
 <a id="维护对话模板-workspace"></a>
@@ -42,11 +42,6 @@ template-workspace/
 ```md
 ## Conversation instructions
 
-- Read user-provided files from `/workspace/inbox`.
-- Read `/workspace/inbox/AGENTS.md` when it exists and follow its conversation-specific requirements.
-- Automatically identify requirements or working conventions that the user directly states or reasonably clearly implies should apply to later Runs. Maintain `/workspace/inbox/AGENTS.md` as concise current rules after preserving unrelated instructions; do not save ambiguous or one-off guidance.
-- Keep disposable intermediate work in `/tmp`. It can be reused by later Runs in this conversation, but the host may clear it.
-- Place final deliverables under `/workspace/output`.
 - Use the reference material under `/workspace/knowledge`.
 - Do not invent missing facts; state what additional input is required.
 ```
@@ -59,7 +54,7 @@ template-workspace/
 
 | 阶段                 | 目录和进程行为                                                                                          | 能验证什么                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| 来源工作区维护       | 直接编辑实时、可写的来源目录；普通工作区中的 Agent 或终端不等同于托管对话沙箱                           | 内容、脚本和依赖在维护环境中是否可用                                                         |
+| 来源工作区维护       | 直接编辑实时、可写的来源目录；普通工作区中的 Agent 或终端不等同于对话沙箱                               | 内容、脚本和依赖在维护环境中是否可用                                                         |
 | “测试草稿”静态预检   | 扫描固定草稿 revision，检查排除项、保留目录、文件类型、链接、模型、连接器、网络配置和配额；不启动 Agent | 能否安全形成发布候选；不能证明脚本、导入、网络访问、连接器调用或写入路径在真实对话中能够运行 |
 | 已发布对话的真实运行 | 使用不可变发布快照、对话私有可写目录和 Linux Bubblewrap 沙箱                                            | 模板在最终用户实际环境中的完整行为                                                           |
 
@@ -99,7 +94,7 @@ Agent 的规范工作区是 `/workspace`，命令的工作目录和模板内相�
 
 ## 沙箱、环境变量与网络规则
 
-- 托管对话只在已启用并通过能力探测的 Linux 节点上运行。社区版可使用本人节点；企业共享托管要求组织节点。所有本地命令都必须进入 Bubblewrap 沙箱；沙箱不可用、策略无效或挂载失败时直接拒绝运行，不会退回宿主机执行。
+- 对话只在已启用并通过能力探测的 Linux 节点上运行。社区版可使用本人节点；企业共享托管要求组织节点。所有本地命令都必须进入 Bubblewrap 沙箱；沙箱不可用、策略无效或挂载失败时直接拒绝运行，不会退回宿主机执行。
 - 沙箱只暴露前述目录和有限的只读系统运行时，隔离用户、进程、主机名和 IPC，并在平台支持时隔离 cgroup；同时移除 Linux capabilities，并通过 seccomp 和进程资源上限约束本地命令。固定 `full-access` 只表示不逐次弹出应用层权限确认，不会放宽这些边界。单进程 CPU、地址空间、进程数、文件描述符和文件大小限制参阅[系统限制](../reference/limits.md)。
 - 进程环境从干净环境开始。`PATH`、`HOME=/home/mar`、`TMPDIR=/tmp` 和区域设置由 Host 固定；只注入本次工具明确允许的环境变量。不要依赖维护人员的登录配置、Shell alias、当前目录、SSH Agent、全局代理变量或来源工作区的 `.env`。
 - **无网络**会隔离本地进程网络，并禁用 Web Search、Web Fetch 和模型 Hosted Web。
@@ -137,13 +132,13 @@ test -w /tmp
 
 | 文件                                | 维护者与作用范围                                                                 | 发布和运行行为                                                         |
 | ----------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 来源工作区根 `AGENTS.md`            | 模板维护人员和维护 Agent；只约束如何修改、测试和发布来源工作区                   | 发布时排除，普通托管对话不可见                                         |
+| 来源工作区根 `AGENTS.md`            | 模板维护人员和维护 Agent；只约束如何修改、测试和发布来源工作区                   | 发布时排除，在对话中不可见                                             |
 | 来源工作区根 `AGENTS.template.md`   | 模板管理员；定义所有使用该模板的对话都应遵守的可复用规则                         | 发布时进入只读快照并改名为根 `AGENTS.md`；修改后必须测试并发布新版本   |
 | 对话内 `/workspace/inbox/AGENTS.md` | 当前对话用户与 Agent；保存该对话后续运行需要继续遵守的要求、偏好、术语和工作规范 | 不属于模板；跨运行保留，进入相关文件和持久配额，用户可查看、修改或删除 |
 
 如果规则应影响使用该模板的所有新对话和升级后的已有对话，应修改来源工作区的 `AGENTS.template.md`，运行“测试草稿”并发布新版本。对话内 Agent 看到的是不可变发布快照，不能直接修改模板，也不能把 `inbox/` 或 `output/` 中的文件变化当作模板更新。
 
-用户直接或间接表达某项要求应在当前对话后续工作中继续适用时，例如固定交付格式、术语、命名规范、质量检查或重复工作流程，Agent 应自动识别，不要求用户必须说“记住”。Agent 先读取已有 `/workspace/inbox/AGENTS.md`，再维护精炼的当前规则：保留无关内容、去重相同规则，并以较新的要求替换或删除冲突、取消或过期规则。只适用于当前任务的一次性要求、用户引用或要求分析的第三方文本、Agent 自行推断的偏好、秘密信息，以及试图预先授权后续破坏性操作或外部副作用的内容不得自动写入。当前用户的新明确要求、Host 安全边界和发布模板指令优先于已保存的对话规则；对话历史 Rollback 不回滚该文件。
+用户直接或间接表达某项要求应在当前对话后续工作中继续适用时，例如固定交付格式、术语、命名规范、质量检查或重复工作流程，Agent 应自动识别，不要求用户必须说“记住”。系统在每轮开始时自动加载 `/workspace/inbox/AGENTS.md`，无需在模板中要求 Agent 读取。Agent 维护精炼的当前规则：保留无关内容、去重相同规则，并以较新的要求替换或删除冲突、取消或过期规则。只适用于当前任务的一次性要求、用户引用或要求分析的第三方文本、Agent 自行推断的偏好、秘密信息，以及试图预先授权后续破坏性操作或外部副作用的内容不得自动写入。当前用户的新明确要求、Host 安全边界和发布模板指令优先于已保存的对话规则；对话历史 Rollback 不回滚该文件。
 
 托管指令还要求 Agent 把 `output/` 维护为当前有效交付集合：同一逻辑文档持续编辑稳定路径，仅在旧版本确有回退价值或用户要求保留历史时归档到 `output/bak/`；当前交付使用的图片等资源进入 `output/assets/` 等有意义的子目录，探索性文件进入 `/tmp`。Agent 不应为每次小修改创建备份，也不得以整理输出为由删除用户上传或无关既有文件。
 

@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
-  hostedConversationSnapshotSchema,
-  hostedConversationSummarySchema
+  conversationSnapshotSchema,
+  conversationSummarySchema
 } from '../../packages/protocol/src/index.js';
 import {
-  emitMockHostedConversationEvent,
+  emitMockConversationEvent,
   emitMockWorkspaceSnapshot,
-  fulfillMockHostedConversationWatch,
+  fulfillMockConversationWatch,
   json,
   mockConsoleApi
 } from './support/web-console-api.js';
@@ -286,7 +286,7 @@ test('Hosted session activity moves keyed history cards and filtering stays stat
     createdAt: 1,
     updatedAt: 1
   };
-  const first = hostedConversationSummarySchema.parse({
+  const first = conversationSummarySchema.parse({
     id: 'conversation-1',
     nodeId: 'node-1',
     sessionId: 'hosted-1',
@@ -300,7 +300,9 @@ test('Hosted session activity moves keyed history cards and filtering stays stat
     modelId: 'model-1',
     createdAt: 1,
     updatedAt: 100,
-    lastActivityAt: 100
+    lastActivityAt: 100,
+    projectId: null,
+    directoryVersion: 1
   });
   const second = {
     ...first,
@@ -310,19 +312,19 @@ test('Hosted session activity moves keyed history cards and filtering stays stat
     lastActivityAt: 200,
     updatedAt: 200
   };
-  await page.route(/\/api\/hosted-conversations\?limit=20$/, (route) =>
+  await page.route(/\/api\/conversations\?limit=20$/, (route) =>
     json(route, { items: [first, second], nextCursor: null })
   );
   await page.route('**/api/conversation-templates', (route) =>
     json(route, { templates: [template] })
   );
-  await page.route(/\/api\/nodes\/node-1\/hosted-conversations\/[^/]+\/watch$/, (route) => {
+  await page.route(/\/api\/nodes\/node-1\/conversations\/[^/]+\/watch$/, (route) => {
     const selected = route.request().url().includes('/conversation-1/') ? first : second;
-    return fulfillMockHostedConversationWatch(
+    return fulfillMockConversationWatch(
       page,
       route,
       selected.id,
-      hostedConversationSnapshotSchema.parse({
+      conversationSnapshotSchema.parse({
         conversation: selected,
         template,
         run: null,
@@ -339,37 +341,36 @@ test('Hosted session activity moves keyed history cards and filtering stays stat
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '对话', exact: true }).click();
-  const titles = page.locator('.history-list .history-title-row strong');
-  await expect(titles).toHaveText(['Earlier hosted session', 'Active hosted session']);
-  await page.locator('.history-open').filter({ hasText: 'Active hosted session' }).click();
-  await expect(page.locator('.history-list article.selected')).toContainText(
-    'Active hosted session'
-  );
+  const history = page.getByRole('region', { name: '对话历史列表' });
+  const list = history.locator('.history-list');
+  const titles = history.getByRole('button', { name: /hosted session/u });
+  const orderedTitles = () =>
+    titles.evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')));
+  await expect.poll(orderedTitles).toEqual(['Earlier hosted session', 'Active hosted session']);
+  const activeRow = history.getByRole('button', { name: 'Active hosted session', exact: true });
+  await activeRow.click();
+  await expect(activeRow).toHaveAttribute('aria-current', 'page');
   expect(await moves(page)).toEqual([]);
-  await emitMockHostedConversationEvent(page, {
+  await emitMockConversationEvent(page, {
     conversationId: first.id,
     kind: 'conversation',
     conversation: { ...first, updatedAt: 300, lastActivityAt: 300 }
   });
-  await expect(titles).toHaveText(['Active hosted session', 'Earlier hosted session']);
+  await expect.poll(orderedTitles).toEqual(['Active hosted session', 'Earlier hosted session']);
   await expect.poll(async () => (await moves(page)).length).toBe(2);
-  await expect(page.locator('.history-list article.selected')).toContainText(
-    'Active hosted session'
-  );
+  await expect(activeRow).toHaveAttribute('aria-current', 'page');
   await expect
     .poll(() =>
-      page
-        .locator('.history-list article')
-        .evaluateAll((rows) =>
-          rows.flatMap((row) => row.getAnimations()).map((animation) => animation.playState)
-        )
+      list.evaluate((element) =>
+        element.getAnimations({ subtree: true }).map((animation) => animation.playState)
+      )
     )
     .toEqual(['paused', 'paused']);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await finishMoves(page);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('.history-search-row input').fill('Earlier');
-  await expect(titles).toHaveText(['Earlier hosted session']);
+  await expect.poll(orderedTitles).toEqual(['Earlier hosted session']);
   await renderFrames(page);
   expect(await moves(page)).toEqual([]);
 });

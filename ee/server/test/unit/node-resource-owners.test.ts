@@ -315,7 +315,7 @@ describe('Node resource scope owner', () => {
       index.resolve('node', 'run.image.read', { runId: 'native-history:unknown' }).workspaceId
     ).toBeUndefined();
     expect(
-      index.resolve('node', 'run.image.read', { runId: 'native-history:hosted:conversation' })
+      index.resolve('node', 'run.image.read', { runId: 'native-history:conversation:conversation' })
         .workspaceId
     ).toBeUndefined();
     index.remove('node', { kind: 'session', id: 'session' });
