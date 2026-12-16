@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalAgentHost } from '../../src/host.js';
-import { AgentError, SecretValue } from '../../src/index.js';
+import { AgentError, SecretValue, parsePatch } from '../../src/index.js';
 import type { AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { ModelAdapter, ModelRequest } from '../../src/model/contracts.js';
@@ -346,4 +346,10 @@ describe('freeform apply_patch parsing', () => {
       }
     }
   );
+});
+
+it('parses an in-memory patch without invoking workspace tools', () => {
+  expect(
+    parsePatch('*** Begin Patch\n*** Update File: doc.md\n@@\n-before\n+after\n*** End Patch')
+  ).toMatchObject([{ kind: 'update', path: 'doc.md', hunks: [{ oldLines: ['before'] }] }]);
 });

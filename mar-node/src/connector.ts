@@ -1,3 +1,4 @@
+import { MemoryRecallChannel } from './runner/mar-agent/memory-tools.js';
 import { composeWorkspaceApplication } from './application/workspace-application.js';
 import { CuaDriverAdapter } from './computer-use/cua-adapter.js';
 import { BrowserUseControl } from './browser/browser-use-control.js';
@@ -221,6 +222,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.model-options',
   'conversation.runtime.create',
   'conversation.runtime.get',
+  'conversation.runtime.memory',
   'conversation.runtime.history',
   'conversation.runtime.watch',
   'conversation.runtime.unwatch',
@@ -290,6 +292,9 @@ export class NodeConnector {
   private readonly connectionLifecycle: NodeConnectionLifecycleService;
   private readonly connectorSync: ConnectorSyncService;
   private readonly connectorIpc = new ConnectorCredentialIpcService();
+  private readonly memoryChannel = new MemoryRecallChannel((payload) =>
+    this.send('conversation.memory.recall', payload)
+  );
   private readonly runtimeCredentials = new RuntimeCredentialControlService({
     send: (envelope) => this.sendEnvelope(envelope)
   });
@@ -639,6 +644,7 @@ export class NodeConnector {
         emitWatchEvent: (payload) => this.send('watch.event', payload),
         nextWorkbenchEvent: (payload) => this.workbenchEventService.next('conversation', payload),
         emitWorkbenchEvent: (event) => this.workbenchEventService.publish(event),
+        memoryRecall: this.memoryChannel.recall,
         sendConversationDirectoryChange: (type, payload) => this.send(type, payload),
         controlConnected: () => this.controlChannel.connected(),
         readImage: (runId, imageRef, gifPreview) =>
@@ -1846,6 +1852,7 @@ export class NodeConnector {
         this.directTransferService?.close('DIRECT_TRANSFER_CONTROL_UNAVAILABLE');
         void this.browserService?.disconnect();
         this.relayDesktopService?.invalidate('DESKTOP_TRANSPORT_ERROR');
+        this.memoryChannel.close();
         this.runtimeCredentials.disconnected();
         this.chatgptLogins.close();
         this.scheduledRunAuthorization.disconnected();
@@ -1939,6 +1946,7 @@ export class NodeConnector {
       inspectWorkspace: (envelope) => this.workspaceCoordinator.inspect(envelope),
       handleNodeRequest: (envelope) => this.nodeRequests.handle(envelope),
       cancelNodeWait: (requestId) => this.nodeRequests.cancelWait(requestId),
+      handleMemoryResponse: (e) => this.memoryChannel.receive(e),
       handleRuntimeCredentialResponse: (envelope) => this.runtimeCredentials.handle(envelope),
       handleScheduledRunAuthorizeResponse: (envelope) =>
         this.scheduledRunAuthorization.handle(envelope),
@@ -2885,6 +2893,7 @@ export class NodeConnector {
     this.terminalService.streams.clear();
     this.workspaceWorkbenchService.fileStreams.clear();
     this.conversationHosting.clearFileStreamGrants();
+    this.memoryChannel.close();
     this.runtimeCredentials.close();
     this.chatgptLogins.close();
     this.scheduledRunAuthorization.close();

@@ -26,6 +26,7 @@ interface Options {
   readonly runtime: ConstructorParameters<typeof MarAgentConversationRuntime>[0];
   readonly host: Pick<
     ConstructorParameters<typeof ConversationNodeService>[0],
+    | 'memoryRecall'
     | 'modelUsage'
     | 'acquireConnectors'
     | 'nodeGeneration'

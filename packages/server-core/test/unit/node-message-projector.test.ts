@@ -3,6 +3,52 @@ import { describe, expect, it, vi } from 'vitest';
 import { createTestNodeMessageProjector } from './support/node-message-projector.js';
 
 describe('Node message projection boundaries', () => {
+  it('correlates private recall results and acknowledges memory independently from directory changes', async () => {
+    const send = vi.fn(),
+      socket = {} as never,
+      conversationChange = vi.fn(),
+      memoryReady = vi.fn(async () => {});
+    const projector = createTestNodeMessageProjector({
+      relay: { publish: vi.fn() } as never,
+      send,
+      sendInvalid: vi.fn(),
+      conversationChange,
+      memoryReady,
+      memoryRecall: async () => ({ results: [] })
+    });
+    const ready = createEnvelope('conversation.memory.ready', {
+      userId: 1,
+      conversationId: 'chat',
+      templateId: 't',
+      kind: 'memory',
+      version: 1,
+      memory: {
+        clientMessageId: 'c',
+        progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
+        recallId: 'e14557be-5891-4303-87ae-f23874631cfa'
+      }
+    });
+    const request = createEnvelope('conversation.memory.recall', { keywords: ['term'] });
+    for (const envelope of [ready, request]) {
+      expect(projector.handles(envelope.type)).toBe(true);
+      projector.project('node', socket, envelope);
+    }
+    await projector.drain();
+    expect(conversationChange).not.toHaveBeenCalled();
+    expect(memoryReady).toHaveBeenCalledWith('node', ready.payload);
+    expect(send).toHaveBeenCalledWith(
+      socket,
+      'conversation.ack',
+      { conversationId: 'chat', version: 1 },
+      ready.id
+    );
+    expect(send).toHaveBeenCalledWith(
+      socket,
+      'conversation.memory.result',
+      { results: [] },
+      request.id
+    );
+  });
   it('acknowledges directory changes only after durable acceptance and isolates malformed input', async () => {
     const send = vi.fn(),
       sendInvalid = vi.fn(),

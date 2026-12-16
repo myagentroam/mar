@@ -12,27 +12,30 @@ import {
   resolveMarAgentDefaultReasoningEffort,
   type MarAgentCompactConfiguration,
   type PromptCompletionConfiguration,
+  type MemoryConfiguration,
   type MarAgentModelSummary
 } from '@myagentroam/protocol';
 import { createManagementFormService } from '../../service/management-form-service.js';
-import { createPromptCompletionSettingsService } from '../../service/prompt-completion-settings-service.js';
+import { createModelPreferenceService } from '../../service/model-preference-service.js';
 import { createMarAgentCompactService } from '../../service/mar-agent-compact-service';
 import { translate } from '../../service/locale-preference-service';
 import { orderMarAgentReasoningEfforts } from '../../util/mar-agent-reasoning-effort.js';
 import { errorMessage } from '../../util/workbench-presentation';
 import type { ApiError } from '../../util/api-error.js';
 
-// Each preference owns its own draft and lifecycle; the two services retain their schemas.
+// Each preference owns its own draft and lifecycle; the model and reasoning controls share one layout.
 const props = defineProps<{
-  kind: 'compact' | 'prompt';
+  kind: 'compact' | 'prompt' | 'memory';
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   writable: boolean;
   preferredOrganizationId?: number | undefined;
 }>();
 const compact = props.kind === 'compact';
-const service = compact
-  ? createMarAgentCompactService(props.request)
-  : createPromptCompletionSettingsService(props.request);
+const memory = props.kind === 'memory';
+const service =
+  props.kind === 'compact'
+    ? createMarAgentCompactService(props.request)
+    : createModelPreferenceService(props.request, props.kind);
 const lifetime = new AbortController();
 const form = ref<FormInstance>();
 const loading = ref(false);
@@ -44,8 +47,9 @@ const { saving, submit } = createManagementFormService(
 );
 const busy = computed(() => loading.value || saving.value);
 const models = ref<MarAgentModelSummary[]>([]);
-const emptyDraft: MarAgentCompactConfiguration | PromptCompletionConfiguration = {
-  enabled: !compact,
+const emptyDraft:
+  MarAgentCompactConfiguration | PromptCompletionConfiguration | MemoryConfiguration = {
+  enabled: props.kind === 'prompt',
   modelId: null,
   reasoningEffort: null
 };
@@ -141,7 +145,13 @@ async function save() {
       Object.assign(draft, configuration);
       invalidConfiguration.value = undefined;
       showMessage(
-        translate(compact ? 'marAgentModels.compactSaved' : 'promptCompletion.saved'),
+        translate(
+          compact
+            ? 'marAgentModels.compactSaved'
+            : memory
+              ? 'memory.saved'
+              : 'promptCompletion.saved'
+        ),
         'success'
       );
     } catch (error) {
@@ -156,12 +166,22 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <section v-mar-loading:page="busy && !ready" class="compact-settings">
+  <section
+    v-mar-loading:page="busy && !ready"
+    class="compact-settings"
+    :class="{ 'memory-model': memory }"
+  >
     <p class="compact-hint">
       {{
         invalidConfiguration
           ? errorMessage(invalidConfiguration, translate('marAgentModels.compactReplacementHint'))
-          : translate(compact ? 'marAgentModels.compactHint' : 'promptCompletion.hint')
+          : translate(
+              compact
+                ? 'marAgentModels.compactHint'
+                : memory
+                  ? 'memory.hint'
+                  : 'promptCompletion.hint'
+            )
       }}
     </p>
     <MarForm
@@ -174,13 +194,29 @@ onBeforeUnmount(() => lifetime.abort());
       :disabled="!writable || busy || !ready"
     >
       <MarFormItem
-        :label="translate(compact ? 'marAgentModels.compactEnabled' : 'promptCompletion.enabled')"
+        :label="
+          translate(
+            compact
+              ? 'marAgentModels.compactEnabled'
+              : memory
+                ? 'memory.enabled'
+                : 'promptCompletion.enabled'
+          )
+        "
         prop="enabled"
       >
         <MarSwitch v-model="draft.enabled" />
       </MarFormItem>
       <MarFormItem
-        :label="translate(compact ? 'marAgentModels.compactModel' : 'promptCompletion.model')"
+        :label="
+          translate(
+            compact
+              ? 'marAgentModels.compactModel'
+              : memory
+                ? 'memory.model'
+                : 'promptCompletion.model'
+          )
+        "
         prop="modelId"
       >
         <MarSelect

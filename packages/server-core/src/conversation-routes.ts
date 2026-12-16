@@ -128,6 +128,7 @@ export type ConversationFileStreamTicket = {
 interface ConversationRouteDependencies {
   readonly directory: ConversationDirectory;
   readonly searchBackendAvailable?: () => boolean;
+  readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
   readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly app: FastifyInstance;
@@ -465,6 +466,10 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         request.params,
         data.modelId
       );
+      const memory = await input
+        .prepareMemory?.(actor.userId, request.params)
+        .catch(() => undefined);
+      if (memory) context.preparedExecution.memory = memory;
       return reply.send(
         await presentConversationResponse(
           readItem,

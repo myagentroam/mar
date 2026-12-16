@@ -1852,6 +1852,14 @@ onBeforeUnmount(() => {
             :writable="writable"
             :preferred-organization-id="compactPreferredOrganizationId"
           />
+          <MarDivider />
+          <h3>{{ translate('memory.modelTitle') }}</h3>
+          <ModelPreferenceForm
+            kind="memory"
+            :request="request"
+            :writable="writable"
+            :preferred-organization-id="compactPreferredOrganizationId"
+          />
         </template>
       </MarTabPane>
       <MarTabPane :label="translate('marAgentModels.personalOrderTab')" name="modelOrder">

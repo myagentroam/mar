@@ -23,14 +23,15 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await page.setViewportSize(
       mobile ? { width: 390, height: 844 } : { width: 1920, height: 1080 }
     );
-    const purposeNames: [string, string, string, string, string] = mobile
-      ? ['对话请求', '上下文压缩', '输入预测', '标题生成', '其他模型请求']
+    const purposeNames: [string, string, string, string, string, string] = mobile
+      ? ['对话请求', '上下文压缩', '输入预测', '标题生成', '其他模型请求', '记忆整理']
       : [
           'Conversation',
           'Compact',
           'Composer Prediction',
           'Title generation',
-          'Other model request'
+          'Other model request',
+          'Memory processing'
         ];
     const labels =
       locale === 'en-US'
@@ -308,7 +309,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
         await page.getByRole('option', { name: label, exact: true }).click();
       } else await categories.getByRole('radio', { name: label, exact: true }).click();
     };
-    await expect(categories.getByRole('radio')).toHaveCount(mobile ? 0 : 5);
+    await expect(categories.getByRole('radio')).toHaveCount(mobile ? 0 : purposeNames.length);
     await expect(purposeSelect).toHaveCount(mobile ? 1 : 0);
     await assertSelectedPurpose(purposeNames[0]);
     await expect(refreshButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -326,11 +327,16 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
       );
       const selection = await summary.evaluate((element) => {
         const reference = document.createElement('span');
+        reference.style.fontSize = 'var(--mar-font-size-body)';
         reference.style.backgroundColor = 'var(--mar-fill-selection)';
         reference.style.color = 'var(--mar-text-secondary)';
         element.parentElement!.append(reference);
         const style = getComputedStyle(reference);
-        const result = { background: style.backgroundColor, color: style.color };
+        const result = {
+          fontSize: style.fontSize,
+          background: style.backgroundColor,
+          color: style.color
+        };
         reference.remove();
         return result;
       });
@@ -345,12 +351,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
         }
       }
       await expect(summary).toHaveCSS('color', selection.color);
-      await expect(summary).toHaveCSS(
-        'font-size',
-        await summary.evaluate((element) =>
-          getComputedStyle(element).getPropertyValue('--mar-font-size-body').trim()
-        )
-      );
+      await expect(summary).toHaveCSS('font-size', selection.fontSize);
       await page.screenshot({
         animations: 'disabled',
         clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: 610 },
@@ -816,6 +817,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     for (const [purpose, index, tokens] of [
       ['compact', 1, '700'],
       ['prompt_completion', 2, '900'],
+      ['memory', 5, '900'],
       ['other', 4, '900']
     ] as const) {
       const label = purposeNames[index]!;
@@ -823,6 +825,8 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
       if (!mobile && purpose === 'compact') await conversation.press('ArrowRight');
       else await clickPurpose(label);
       await assertSelectedPurpose(label);
+      if (purpose === 'memory')
+        await page.screenshot({ path: testInfo.outputPath('memory-usage.png') });
       await expect.poll(() => reads('overview')).toBe(before.overview + 1);
       await expect.poll(() => reads('records')).toBe(before.records + 1);
       for (const endpoint of ['overview', 'records'])

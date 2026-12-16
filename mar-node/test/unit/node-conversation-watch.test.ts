@@ -233,6 +233,7 @@ describe('Node hosted conversation watch', () => {
         cancel,
         steer
       }));
+      const report = vi.spyOn(f.store, 'reportMemory');
       const send = (clientMessageId: string, deliveryIntent?: 'REPLACE_CURRENT') =>
         f.service.operations()['conversation.runtime.message']!({
           conversationId: id,
@@ -240,6 +241,11 @@ describe('Node hosted conversation watch', () => {
           prompt: clientMessageId,
           attachmentIds: [],
           ...(deliveryIntent ? { deliveryIntent } : {}),
+          __memory: {
+            summary: '',
+            progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
+            recallId: 'e14557be-5891-4303-87ae-f23874631cfa'
+          },
           __requestUserId: 7,
           __marAgentModels: [model]
         });
@@ -270,6 +276,12 @@ describe('Node hosted conversation watch', () => {
           runId: 'native-run',
           status: 'SUCCEEDED'
         })
+      );
+      await vi.waitFor(() =>
+        expect(report.mock.calls.map(([, event]) => event.clientMessageId)).toEqual([
+          'original',
+          'guidance'
+        ])
       );
       expect(f.store.findMessage(7, id, 'original')).toMatchObject({
         runId: 'native-run',

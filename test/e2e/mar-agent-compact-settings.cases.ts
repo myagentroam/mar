@@ -185,6 +185,9 @@ async function mockCompactEndpoint(
   page: Page,
   initialReadFailure?: { status: number; code: string; message: string; requestId?: string }
 ): Promise<CompactMock> {
+  await page.route('**/api/admin/mar-agent/memory', (route) =>
+    json(route, { configuration: defaultDisabledConfiguration })
+  );
   const models = compactModels();
   await page.route(/\/api\/admin\/mar-agent\/models$/u, (route) => json(route, { models }));
   await page.route(/\/api\/admin\/mar-agent\/codex-credentials$/u, (route) =>
@@ -729,4 +732,91 @@ test('MAR Agent Compact settings fit a 390px mobile viewport en-US', async ({ pa
   expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth);
   expect(metrics.sectionOverflow).toBeLessThanOrEqual(0);
   await page.screenshot({ path: test.info().outputPath('mar-agent-compact-en-US-390px.png') });
+});
+
+test('Conversation memory settings and model are separate zh-CN', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1340, height: 840 });
+  await mockMarAgentConsole(page, false, {
+    role: 'ADMIN',
+    licenseState: 'ENTERPRISE_VALID',
+    managementWritable: true
+  });
+  await mockOrganizations(page);
+  await mockCompactEndpoint(page);
+  await page.route('**/api/admin/mar-agent/prompt-completion', (r) =>
+    json(r, { configuration: defaultDisabledConfiguration })
+  );
+  let saved = false;
+  await page.route('**/api/admin/mar-agent/memory', (r) => {
+    if (r.request().method() === 'PUT') {
+      expect(r.request().postDataJSON()).toEqual({
+        enabled: true,
+        modelId: 'luna-responses',
+        reasoningEffort: 'medium'
+      });
+      saved = true;
+    }
+    return json(r, {
+      configuration: { enabled: saved, modelId: 'luna-responses', reasoningEffort: 'medium' }
+    });
+  });
+  const strings = locale(false);
+  await openMarAgentManagement(page, strings);
+  await openCompactTab(page, strings);
+  const modelPanel = page.locator('.memory-model');
+  await modelPanel.getByRole('switch').click();
+  await modelPanel.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-admin.png') });
+  await modelPanel.getByRole('button', { name: '保存', exact: true }).click();
+  await expect.poll(() => saved).toBe(true);
+  let summary =
+    '你正在开发一款跨平台的协作工具，最近在梳理对话与项目的关系。\n\n你习惯使用中文交流。讨论架构时，偏好先看结论，再了解不同方案的取舍。';
+  let attempts = 0;
+  await page.route('**/api/memory', (r) => {
+    if (r.request().method() === 'POST') {
+      expect(r.request().postDataJSON()).toEqual({
+        request: '请记住，我更喜欢 TypeScript 示例。',
+        revision: 1
+      });
+      if (++attempts === 1)
+        return json(r, { error: { code: 'MEMORY_DISABLED', message: 'Memory disabled.' } }, 409);
+      summary += '\n\n你更喜欢 TypeScript 示例。';
+    }
+    return json(r, { summary, revision: attempts === 2 ? 2 : 1 });
+  });
+  await page.route('**/api/oauth-bindings', (r) => json(r, { bindings: [] }));
+  await page.goto('/console?view=settings&settings=account');
+  await page.getByRole('button', { name: '记忆', exact: true }).click();
+  const box = page.getByRole('textbox', { name: '调整记忆' });
+  await box.fill('请记住，我更喜欢 TypeScript 示例。');
+  await expect(page.locator('.memory-body')).toContainText('跨平台');
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-personal.png') });
+  const send = page.getByRole('button', { name: '发送', exact: true });
+  await expect(send).toHaveCSS('width', '24px');
+  expect(
+    await page.locator('.memory-actions').evaluate((el) => getComputedStyle(el, '::before').content)
+  ).toBe('none');
+  const plane = send.locator('[data-mar-icon="send"]');
+  await expect(plane).toBeVisible();
+  expect(
+    await plane.evaluate(
+      (el) =>
+        parseFloat(getComputedStyle(el).fontSize) /
+        parseFloat(getComputedStyle(document.documentElement).fontSize)
+    )
+  ).toBeCloseTo(0.92, 2);
+  await box.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  expect(attempts).toBe(0);
+  await box.press('Enter');
+  await expect(page.locator('.memory-actions [role=status]')).toContainText('未更新');
+  await expect(box).not.toBeEmpty();
+  await send.click();
+  await expect(page.locator('.memory-body')).toContainText('TypeScript');
+  await expect(box).toBeEmpty();
+  await expect(send).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(box).toBeVisible();
+  await box.click();
+  await expect(send).toHaveCSS('width', '36px');
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-mobile.png') });
 });

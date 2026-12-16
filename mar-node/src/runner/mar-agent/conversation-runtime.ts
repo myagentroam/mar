@@ -1,3 +1,4 @@
+import { memoryTools, readMemoryPage } from './memory-tools.js';
 import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -204,6 +205,21 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes })
       });
+    } finally {
+      await catalog.close();
+    }
+  }
+
+  async memoryPage(
+    input: ConversationRuntimeHistoryInput,
+    read: import('@myagentroam/protocol').MemoryRead
+  ) {
+    const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
+    try {
+      return await readMemoryPage(
+        (cursor) => catalog.history(input.sessionId, { limit: 500, ...(cursor ? { cursor } : {}) }),
+        read
+      );
     } finally {
       await catalog.close();
     }
@@ -563,6 +579,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
+        ...('memory' in input && input.memory && input.memoryRecall
+          ? [memoryTools(input.sessionId, input.memory.recallId, input.memoryRecall)]
+          : []),
         ...(connectorExecution === undefined ? [] : [connectorExecution.extensions]),
         createWebToolsExtensions({
           enabled: webAccess,

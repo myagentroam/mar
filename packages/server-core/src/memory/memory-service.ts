@@ -1,0 +1,190 @@
+import { MemoryError } from './memory-error.js';
+import {
+  memoryConfigurationSchema as config,
+  resolveMarAgentDefaultReasoningEffort
+} from '@myagentroam/protocol';
+export { removeMemorySource } from './memory-store.js';
+export { MemoryRuntime } from './memory-runtime.js';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
+import { z } from 'zod';
+import {
+  protectedAdmin,
+  protectedManagementAdmin,
+  validCsrf,
+  type SessionLookup
+} from '../session.js';
+import { isAllowedOrigin } from '../auth.js';
+import { sendError } from '../http-errors.js';
+import { withMysqlTransaction } from '../mysql-reference-store.js';
+import { MemoryStore } from './memory-store.js';
+import { MemoryDreaming } from './memory-dreaming.js';
+import { MemoryModel, type MemoryModelAccess } from './memory-model.js';
+
+const setting = 'conversation_memory';
+const change = z
+  .object({ request: z.string().trim().min(1).max(4000), revision: z.number().int().nonnegative() })
+  .strict();
+type MemoryRouteOptions = {
+  app: FastifyInstance;
+  database: SessionLookup & { raw: Pool };
+  publicOrigin?: string | undefined;
+  key: Buffer;
+  models: MemoryModelAccess;
+  canManage: (userId: number, id: string) => Promise<void>;
+};
+
+/** One cancellation boundary for all work admitted under the current configuration. */
+export class MemoryService {
+  readonly store: MemoryStore;
+  readonly dream: MemoryDreaming;
+  private controller = new AbortController();
+  constructor(
+    private readonly pool: Pool,
+    key: Buffer,
+    models: MemoryModelAccess
+  ) {
+    this.store = new MemoryStore(pool, key);
+    this.dream = new MemoryDreaming(new MemoryModel(models));
+  }
+  get signal() {
+    return this.controller.signal;
+  }
+  stop() {
+    this.controller.abort();
+  }
+  async configuration() {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT setting_value FROM system_settings WHERE setting_key=?',
+      [setting]
+    );
+    const raw = rows[0]?.setting_value;
+    return raw === undefined
+      ? { enabled: false, modelId: null, reasoningEffort: null }
+      : config.parse(typeof raw === 'string' ? JSON.parse(raw) : raw);
+  }
+  async configure(value: z.infer<typeof config>) {
+    await withMysqlTransaction(this.pool, async (db) => {
+      await db.execute(
+        'INSERT INTO system_settings (setting_key,setting_value,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),updated_at=VALUES(updated_at)',
+        [setting, JSON.stringify(value), Date.now()]
+      );
+      if (!value.enabled) await db.query('DELETE FROM conversation_memory_sources');
+    });
+    this.stop();
+    this.controller = new AbortController();
+  }
+  async revise(user: number, revision: number, request: string) {
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(90000)]);
+    const cfg = await this.configuration();
+    if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');
+    const before = await this.store.read(user);
+    if (before.revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
+    const next = await this.dream.revise(
+      user,
+      cfg.modelId,
+      signal,
+      before.summary,
+      request,
+      cfg.reasoningEffort
+    );
+    return this.store.commit(user, before, next, signal);
+  }
+}
+
+export function registerMemoryRoutes(input: MemoryRouteOptions) {
+  const { app, database } = input;
+  const memory = new MemoryService(database.raw, input.key, input.models);
+  app.addHook('onClose', async () => memory.stop());
+  function actor(request: FastifyRequest, reply: FastifyReply, admin = false) {
+    reply.header('Cache-Control', 'private, no-store');
+    const user = (admin ? protectedManagementAdmin : protectedAdmin)(database, request, reply);
+    if (!user) return;
+    if (request.method !== 'GET') {
+      if (!isAllowedOrigin(request, input.publicOrigin)) {
+        sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+        return;
+      }
+      if (!validCsrf(request, user)) {
+        sendError(reply, 403, 'CSRF_INVALID');
+        return;
+      }
+    }
+    return user;
+  }
+  function failure(reply: FastifyReply, error: unknown) {
+    const code = error instanceof MemoryError ? error.code : '';
+    if (code === 'MEMORY_CONFLICT')
+      return sendError(reply, 409, code, {
+        message: 'The memory summary changed. Reload before submitting.'
+      });
+    if (code === 'MEMORY_DISABLED')
+      return sendError(reply, 409, code, { message: 'The memory service is disabled.' });
+    if (code === 'MEMORY_MODEL_FORBIDDEN')
+      return sendError(reply, 403, code, { message: 'You cannot use the memory model.' });
+    return sendError(reply, 503, 'MEMORY_UNAVAILABLE', {
+      message: 'Memory is unavailable. Check the configured model and try again.'
+    });
+  }
+  const path = '/api/admin/mar-agent/memory';
+  app.get(path, async (req, res) => {
+    if (!actor(req, res, true)) return;
+    try {
+      return { configuration: await memory.configuration() };
+    } catch (e) {
+      return failure(res, e);
+    }
+  });
+  app.put(path, async (req, res) => {
+    const user = actor(req, res, true);
+    if (!user) return;
+    const parsed = config.safeParse(req.body);
+    if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
+    try {
+      if (parsed.data.enabled && parsed.data.modelId) {
+        await input.canManage(user.userId, parsed.data.modelId);
+        const model = await input.models.readModel(parsed.data.modelId);
+        if (
+          !model.enabled ||
+          !parsed.data.reasoningEffort ||
+          !(
+            model.reasoningEfforts.length
+              ? model.reasoningEfforts
+              : [
+                  resolveMarAgentDefaultReasoningEffort(
+                    model.defaultReasoningEffort,
+                    model.reasoningEfforts
+                  )
+                ]
+          ).includes(parsed.data.reasoningEffort)
+        )
+          throw new Error('MEMORY_UNAVAILABLE');
+      }
+      await memory.configure(parsed.data);
+      return { configuration: parsed.data };
+    } catch (e) {
+      return failure(res, e);
+    }
+  });
+  app.get('/api/memory', async (req, res) => {
+    const user = actor(req, res);
+    if (!user) return;
+    try {
+      return await memory.store.read(user.userId);
+    } catch (e) {
+      return failure(res, e);
+    }
+  });
+  app.post('/api/memory', { bodyLimit: 32768 }, async (req, res) => {
+    const user = actor(req, res);
+    if (!user) return;
+    const parsed = change.safeParse(req.body);
+    if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
+    try {
+      return await memory.revise(user.userId, parsed.data.revision, parsed.data.request);
+    } catch (e) {
+      return failure(res, e);
+    }
+  });
+  return memory;
+}

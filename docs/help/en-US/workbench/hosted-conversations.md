@@ -47,6 +47,16 @@ On mobile, you can also slide up from **Send** or **Steer** and release inside t
 
 Switching doesn't move your conversation or change the environment preference for new conversations. Draft edits by an administrator have no effect. Publishing doesn't interrupt a running task. An update takes effect only once the next run starts successfully and accepts the message. Selecting the same environment again won't force an update.
 
+## Review and update personal memory
+
+When an administrator enables memory, the server sends new conversation text and existing memory to the configured model. Each batch uses one call to extract notes and a second only if the summary needs review. A manual change uses one call. Each call counts toward **Usage statistics → Memory processing**. The server encrypts summaries and retrieval notes at rest, but stores search terms in plain text. Keep passwords and keys out of your messages.
+
+Conversations under the same account can use the summary across projects, environments, and Nodes. They can also reference past messages you still have permission to read. If a conversation is deleted, access changes, or a Node is offline, the Agent may still recall details from notes already saved to your account. These recollections aren’t quotations. Verify important details independently. Moving a conversation or rolling back history doesn’t reset the summary either.
+
+Open **Settings → Memory**, read the summary, enter a request such as “Forget my previous travel plans,” and select the paper plane. Check the updated summary. This changes only the summary, not existing retrieval notes or the original conversations. If the summary changed in the meantime, review it before sending again. If the model is unavailable or access is denied, the summary stays intact. Contact your administrator. If the outcome is uncertain, reopen the page to check before retrying.
+
+Administrators can open **MAR Agent Models → Advanced → Memory processing**, select a model reachable from the server and a reasoning effort, enable memory, and save. Users need access to that model. Disabling memory leaves summaries readable but stops further processing and use in new requests.
+
 ## Automatically maintain conversation requirements
 
 **For all your conversations:** Open **Settings → Personal Instructions → Chat**, enter a preference such as “Give a concrete example when explaining a concept,” and select **Save**. It applies from your next run. **Clear** removes this default. Conversations don't use **Common** or the **MAR Agent** tab.
@@ -91,7 +101,7 @@ If the project was deleted, look under **Chats** for the conversation. If it has
 
 Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Use **…** beside a history entry to edit the title, pin it, or unpin it. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
 
-**Deleting a conversation stops active tasks and uploads and permanently removes history and related files. There is no recovery period.** Download what you need before confirming **… → Delete**. Inactive conversations can also be permanently removed under the Node's cleanup policy. The default automatic cleanup threshold is 60 days. Viewing or downloading files doesn't reset it.
+**Deleting a conversation stops active tasks and uploads and permanently removes history and related files. There is no recovery period.** Deletion doesn’t clear your [personal memory](#review-and-update-personal-memory) summary or retrieval notes. Download what you need before confirming **… → Delete**. Inactive conversations can also be permanently removed under the Node's cleanup policy. The default automatic cleanup threshold is 60 days. Viewing or downloading files doesn't reset it.
 
 ## Workspace and network
 

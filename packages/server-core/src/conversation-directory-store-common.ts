@@ -161,6 +161,10 @@ export async function lockTombstone(
   return rows[0] ?? null;
 }
 
+export type SourceCleanup = (
+  db: Pick<PoolConnection, 'execute'>,
+  source: { userId: number; nodeId: string; conversationId: string }
+) => Promise<void>;
 export async function deleteDirectoryRow(
   connection: Pick<PoolConnection, 'execute'>,
   input: {
@@ -169,7 +173,8 @@ export async function deleteDirectoryRow(
     readonly conversationId: string;
     readonly sourceVersion: number;
     readonly directoryVersion: number;
-  }
+  },
+  cleanup?: SourceCleanup
 ): Promise<void> {
   const { userId, nodeId, conversationId, sourceVersion, directoryVersion } = input;
   await connection.execute(
@@ -179,6 +184,7 @@ export async function deleteDirectoryRow(
        directory_version=VALUES(directory_version)`,
     [userId, nodeId, conversationId, sourceVersion, directoryVersion]
   );
+  await cleanup?.(connection, input);
   await connection.execute(
     'DELETE FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=?',
     [userId, nodeId, conversationId]

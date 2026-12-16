@@ -1,3 +1,4 @@
+import { preparedMemorySchema, memoryReadSchema } from '@myagentroam/protocol';
 import {
   ConversationTemplates,
   allowedModels,
@@ -91,6 +92,8 @@ import { connectorReferencesMatch, connectorsForScene } from '../connectors/vers
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface ConversationNodeServiceOptions {
+  readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
+
   readonly acquireConnectors?: (
     connectors: readonly PreparedConnector[],
     scene: ConnectorScene
@@ -198,6 +201,7 @@ export class ConversationNodeService {
     });
     this.runs = new ConversationRuns({
       store: options.store,
+      memoryRecall: options.memoryRecall,
       conversationWatch: this.conversationWatch,
       now: this.now,
       nodeId: options.nodeId,
@@ -214,6 +218,25 @@ export class ConversationNodeService {
       'conversation.runtime.model-options': (raw) => this.modelOptions(raw),
       'conversation.runtime.create': (raw) => this.create(raw),
       'conversation.runtime.get': (raw) => this.get(raw),
+      'conversation.runtime.memory': async (raw) => {
+        const payload = conversationRequest(raw);
+        const input = memoryReadSchema.parse(payload.data);
+        const conversation = this.options.store.requireConversation(
+          payload.userId,
+          input.conversationId
+        );
+        this.assertTemplateContext(payload, conversation);
+        if (!this.options.runtime.memoryPage) throw new Error('OPERATION_UNSUPPORTED');
+        return this.options.runtime.memoryPage(
+          {
+            conversationId: conversation.id,
+            sessionId: conversation.sessionId,
+            homeDirectory: this.options.store.pathsForConversation(payload.userId, conversation.id)
+              .homeDirectory
+          },
+          input
+        );
+      },
       'conversation.runtime.history': (raw) => this.history(raw),
       'conversation.runtime.watch': (raw) => this.watch(raw),
       'conversation.runtime.unwatch': (raw) => this.unwatch(raw),
@@ -1300,6 +1323,7 @@ interface SnapshotContext {
 }
 
 interface ConversationRequestPayload extends SnapshotContext {
+  readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
@@ -1328,6 +1352,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentRuntimeScopeId,
     __marAgentConnectors,
     __searchBackendAvailable,
+    __memory,
     __intelligentUi,
     personalInstructions,
     __workspaceWatchSessionHash,
@@ -1363,6 +1388,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   return {
     data,
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
+    ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__searchBackendAvailable === undefined

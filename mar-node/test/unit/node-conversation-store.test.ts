@@ -479,6 +479,12 @@ describe('Node hosted conversation store', () => {
       .prepare('DELETE FROM hosted_conversations WHERE id=?')
       .run(conversation.id);
     await fixture.store.rebuildConversationIndex();
+    fixture.store.reportMemory(conversation, {
+      clientMessageId: 'client',
+      progressId: '38ac8b64-8a72-474e-95f3-de1e65d94629',
+      recallId: 'e14557be-5891-4303-87ae-f23874631cfa'
+    });
+    expect(fixture.store.acknowledgeDirectoryChange(conversation.id, 1, 'memory')).toBe(true);
     expect(fixture.store.pendingDirectoryChanges()).toEqual([
       expect.objectContaining({ kind: 'created', conversationId: conversation.id, version: 1 })
     ]);

@@ -15,6 +15,11 @@
     "test:unit": "vitest run --config vitest.config.mts"
   },
   "exports": {
+    "./memory": {
+      "development": "./src/memory/memory-service.ts",
+      "types": "./dist/memory/memory-service.d.ts",
+      "import": "./dist/memory/memory-service.js"
+    },
     "./workbench-notes-routes": {
       "development": "./src/workbench-notes-routes.ts",
       "types": "./dist/workbench-notes-routes.d.ts",
@@ -772,6 +777,7 @@
     }
   },
   "dependencies": {
+    "@myagentroam/agent": "workspace:*",
     "@myagentroam/connectors": "workspace:*",
     "@fastify/websocket": "^11.3.0",
     "@myagentroam/protocol": "workspace:*",

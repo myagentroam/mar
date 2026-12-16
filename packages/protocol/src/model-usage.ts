@@ -14,6 +14,7 @@ export const usagePurposeSchema = z.enum([
   'compact',
   'title',
   'prompt_completion',
+  'memory',
   'other'
 ]);
 export const modelUsageCapabilitySchema = z.object({ apiVersion: z.literal(1) }).strict();
@@ -79,7 +80,14 @@ export const modelUsageBatchSchema = z
   .object({
     apiVersion: z.literal(1),
     entries: z
-      .array(z.object({ grant: modelUsageGrantSchema, record: modelUsageRecordSchema }).strict())
+      .array(
+        z
+          .object({
+            grant: modelUsageGrantSchema,
+            record: modelUsageRecordSchema.refine((record) => record.purpose !== 'memory')
+          })
+          .strict()
+      )
       .min(1)
       .max(MODEL_USAGE_BATCH_LIMIT)
   })

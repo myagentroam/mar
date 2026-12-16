@@ -78,6 +78,8 @@ class HostedRunEvents {
 }
 
 interface ConversationRunsOptions {
+  readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
+
   readonly store: ConversationStore;
   readonly conversationWatch: ConversationWatch;
   readonly now: () => number;
@@ -108,6 +110,11 @@ function abortStartup(startup: StartingRun): void {
 
 /** Owns Hosted Run preparation, message admission, settlements and interruption intent. */
 export class ConversationRuns {
+  // Native steering appends user inputs to the existing execution, not a new Run.
+  private readonly steeredMemory = new WeakMap<
+    ConversationRuntimeHandle,
+    import('@myagentroam/protocol').MemoryReady['memory'][]
+  >();
   private readonly activities = new Map<string, ConversationActivity>();
   constructor(private readonly options: ConversationRunsOptions) {}
   forgetActivity(id: string): void {
@@ -119,6 +126,8 @@ export class ConversationRuns {
   }
 
   adopt(input: {
+    readonly memory?: import('@myagentroam/protocol').PreparedMemory;
+
     readonly userId: number;
     readonly conversation: ConversationManifest;
     readonly clientMessageId: string;
@@ -152,14 +161,18 @@ export class ConversationRuns {
           completedAt: this.options.now()
         }));
         await this.waitForNativeAdmission(handle);
-        await this.finishRun(
-          userId,
-          conversation.id,
-          input.clientMessageId,
-          handle.run,
-          completion,
-          unprojectedTitle
-        );
+        await this.finishRun(userId, conversation.id, handle.run, completion, unprojectedTitle, [
+          ...(input.memory
+            ? [
+                {
+                  progressId: input.memory.progressId,
+                  recallId: input.memory.recallId,
+                  clientMessageId: input.clientMessageId
+                }
+              ]
+            : []),
+          ...(this.steeredMemory.get(handle) ?? [])
+        ]);
       } catch {
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
@@ -176,6 +189,7 @@ export class ConversationRuns {
       readonly models?: unknown;
       readonly compact?: unknown;
       readonly searchBackendAvailable?: boolean;
+      readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly personalInstructions?: string;
       readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
@@ -313,6 +327,9 @@ export class ConversationRuns {
         connectors,
         connectorReferences: pins,
         systemInstruction: systemInstruction(version, generatedImagesLogicalPath),
+        ...(payload.memory
+          ? { memory: payload.memory, memoryRecall: this.options.memoryRecall }
+          : {}),
         ...(payload.personalInstructions
           ? { personalInstructions: payload.personalInstructions }
           : {}),
@@ -442,6 +459,7 @@ export class ConversationRuns {
         }
       });
     this.adopt({
+      ...(payload.memory ? { memory: payload.memory } : {}),
       userId: payload.userId,
       conversation,
       clientMessageId: input.clientMessageId,
@@ -523,6 +541,7 @@ export class ConversationRuns {
 
   async replaceMessage(
     payload: {
+      readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly userId: number;
       readonly runtimeScopeId?: string;
       readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
@@ -592,6 +611,15 @@ export class ConversationRuns {
             modelId: conversation.modelId,
             activityAt: now
           });
+          if (result.status === 'accepted' && payload.memory) {
+            const entries = this.steeredMemory.get(handle) ?? [];
+            entries.push({
+              progressId: payload.memory.progressId,
+              recallId: payload.memory.recallId,
+              clientMessageId: input.clientMessageId
+            });
+            this.steeredMemory.set(handle, entries);
+          }
           return { conversation: this.summary(accepted.conversation), run: handle.run };
         }
       } finally {
@@ -788,13 +816,13 @@ export class ConversationRuns {
   async finishRun(
     userId: number,
     conversationId: string,
-    clientMessageId: string,
     run: ConversationRuntimeRun,
     completion: {
       readonly status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
       readonly completedAt: number;
     },
-    unprojectedTitle: Promise<string | undefined> | undefined
+    unprojectedTitle: Promise<string | undefined> | undefined,
+    memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = []
   ): Promise<void> {
     const expectedInterruption = this.expectsInterruption(conversationId, run.id);
     let conversation: ConversationManifest | undefined;
@@ -840,6 +868,7 @@ export class ConversationRuns {
       void this.options.conversationWatch.refreshReadySnapshots(conversationId, run.id);
       await this.options.store.advanceLastActivity(conversationId, completion.completedAt);
       conversation = this.options.store.requireConversation(userId, conversationId);
+      for (const entry of memory) this.options.store.reportMemory(conversation, entry);
     } finally {
       this.clearInterruption(conversationId, run.id);
       if (conversation === undefined)

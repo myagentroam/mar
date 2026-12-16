@@ -1,5 +1,6 @@
 import {
   conversationDirectoryAckSchema,
+  type MemoryReady,
   type ConversationDirectoryChange
 } from '@myagentroam/protocol';
 import type { ConversationStore } from './conversation-store.js';
@@ -15,7 +16,7 @@ const ACK_RETRY_DELAY_MS = 5_000;
 
 interface InFlightChange {
   readonly requestId: string;
-  readonly change: ConversationDirectoryChange;
+  readonly change: ConversationDirectoryChange | MemoryReady;
 }
 
 /**
@@ -85,7 +86,10 @@ export class ConversationDirectoryOutbox {
       return;
     }
 
-    const requestId = this.options.send('conversation.change', change);
+    const requestId = this.options.send(
+      change.kind === 'memory' ? 'conversation.memory.ready' : 'conversation.change',
+      change
+    );
     if (requestId === undefined) return;
     this.inFlight = { requestId, change };
     this.ackTimer = setTimeout(() => {
@@ -106,7 +110,11 @@ export class ConversationDirectoryOutbox {
       !ack.success ||
       ack.data.conversationId !== inFlight.change.conversationId ||
       ack.data.version !== inFlight.change.version ||
-      !this.options.store.acknowledgeDirectoryChange(ack.data.conversationId, ack.data.version)
+      !this.options.store.acknowledgeDirectoryChange(
+        ack.data.conversationId,
+        ack.data.version,
+        inFlight.change.kind === 'memory' ? 'memory' : 'directory'
+      )
     )
       return false;
     this.clearAckTimer();

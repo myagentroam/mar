@@ -1,5 +1,7 @@
 import type { WebSocket } from 'ws';
 import {
+  memoryReadySchema,
+  type MemoryReady,
   conversationDirectoryChangeSchema,
   type ConversationDirectoryChange,
   sessionGroupChangedSchema,
@@ -9,6 +11,8 @@ import { watchEventSchema, workbenchEventSchema, type NodeEnvelope } from '@myag
 import type { RelayedWorkbenchEvent, WorkbenchRelayService } from './workbench-relay-service.js';
 
 export interface NodeMessageConsumers {
+  readonly memoryReady?: ((nodeId: string, payload: MemoryReady) => Promise<void>) | undefined;
+  readonly memoryRecall?: ((nodeId: string, payload: unknown) => Promise<unknown>) | undefined;
   readonly notification: (nodeId: string, payload: unknown) => Promise<boolean>;
   readonly conversationChange: (
     nodeId: string,
@@ -36,6 +40,8 @@ const PROJECTED_TYPES = new Set([
   'approval.request',
   'session.external-id',
   'recent-runs',
+  'conversation.memory.ready',
+  'conversation.memory.recall',
   'conversation.change',
   'session.group.changed'
 ]);
@@ -90,6 +96,50 @@ export class NodeMessageProjector {
 
   project(nodeId: string, socket: WebSocket, envelope: NodeEnvelope): void {
     switch (envelope.type) {
+      case 'conversation.memory.recall': {
+        const task =
+          this.options.memoryRecall?.(nodeId, envelope.payload) ??
+          Promise.reject(new Error('MEMORY_DISABLED'));
+        this.trackDetachedProjection(
+          task.then(
+            (value) => this.options.send(socket, 'conversation.memory.result', value, envelope.id),
+            () =>
+              this.options.send(
+                socket,
+                'conversation.memory.result',
+                { unavailable: true },
+                envelope.id
+              )
+          )
+        );
+        return;
+      }
+      case 'conversation.memory.ready': {
+        const parsed = memoryReadySchema.safeParse(envelope.payload);
+        if (!parsed.success || !this.options.memoryReady) {
+          this.options.sendInvalid(socket, envelope.id);
+          return;
+        }
+        const { conversationId, version } = parsed.data;
+        this.trackDetachedProjection(
+          this.options.memoryReady(nodeId, parsed.data).then(
+            () =>
+              this.options.send(
+                socket,
+                'conversation.ack',
+                { conversationId, version },
+                envelope.id
+              ),
+            () =>
+              this.options.log?.('conversation.memory.commit.failed', {
+                nodeId,
+                conversationId,
+                version
+              })
+          )
+        );
+        return;
+      }
       case 'conversation.change': {
         const parsed = conversationDirectoryChangeSchema.safeParse(envelope.payload);
         if (!parsed.success) {

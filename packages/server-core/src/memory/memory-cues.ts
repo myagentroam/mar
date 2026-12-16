@@ -1,0 +1,143 @@
+import { z } from 'zod';
+
+export const cueLimit = 2000;
+const reviewLimit = 30;
+export interface MemoryCue {
+  id: string;
+  nodeId: string;
+  conversationId: string;
+  content: string;
+  keywords: string[];
+  messages: string[];
+  occurredAt: number;
+  reviewedAt: number;
+}
+export interface MemoryCueChanges {
+  create: Pick<MemoryCue, 'content' | 'keywords' | 'messages' | 'occurredAt'>[];
+  update: MemoryCue[];
+  retire: string[];
+}
+export interface MemoryDreamBatch {
+  messages: readonly { id: string; role: 'user' | 'assistant'; text: string; time: number }[];
+  candidates: readonly MemoryCue[];
+  remaining: number;
+}
+function normalize(value: string) {
+  return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
+}
+export function keywords(values: readonly string[]) {
+  return [...new Set(values.map(normalize).filter(Boolean))];
+}
+
+/** The caller supplies the complete authorized, time-filtered corpus, not just hits. */
+export function rankCues<T extends Pick<MemoryCue, 'keywords' | 'occurredAt' | 'id'>>(
+  corpus: readonly T[],
+  terms: readonly string[]
+): T[] {
+  const query = new Set(keywords(terms));
+  const df = new Map<string, number>();
+  let length = 0;
+  for (const cue of corpus) {
+    length += cue.keywords.length;
+    for (const word of cue.keywords) if (query.has(word)) df.set(word, (df.get(word) ?? 0) + 1);
+  }
+  if (!df.size) return [];
+  const avg = length / corpus.length;
+  return corpus
+    .map((cue) => {
+      const weight = 2.2 / (1 + 1.2 * (0.25 + (0.75 * cue.keywords.length) / avg));
+      let score = 0;
+      for (const word of cue.keywords) {
+        const count = df.get(word);
+        if (count) score += weight * Math.log1p((corpus.length - count + 0.5) / (count + 0.5));
+      }
+      return { cue, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort(
+      (a, b) =>
+        b.score - a.score || b.cue.occurredAt - a.cue.occurredAt || a.cue.id.localeCompare(b.cue.id)
+    )
+    .map((x) => x.cue);
+}
+
+/** Rotate reviews within an incremental call. Age never determines eviction. */
+export function reviewCandidates<T extends Pick<MemoryCue, 'keywords' | 'reviewedAt' | 'id'>>(
+  corpus: readonly T[],
+  input: string
+) {
+  const text = normalize(input);
+  const oldest = corpus.toSorted((a, b) => a.reviewedAt - b.reviewedAt || a.id.localeCompare(b.id));
+  const matches = oldest.filter((c) => c.keywords.some((word) => text.includes(word)));
+  return [...new Set([...oldest.slice(0, 5), ...matches, ...oldest])].slice(0, reviewLimit);
+}
+
+const index = z.number().int().positive();
+const details = {
+  content: z.string().trim().min(1).max(800),
+  keywords: z
+    .array(z.string().min(1).max(96))
+    .min(1)
+    .max(15)
+    .transform(keywords)
+    .pipe(z.array(z.string().max(96)).min(1))
+};
+const dreamResult = z
+  .object({
+    cues: z
+      .array(
+        z.union([
+          z
+            .object({
+              ...details,
+              updateSummary: z.boolean(),
+              messages: z.array(index).min(1).max(12)
+            })
+            .strict(),
+          z.object({ ...details, candidate: index }).strict()
+        ])
+      )
+      .max(reviewLimit),
+    retire: z.array(index).max(reviewLimit)
+  })
+  .strict();
+
+/** Resolve model-local indices against immutable input; no database IDs come from the model. */
+export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
+  const result = dreamResult.parse(value);
+  const seen = new Set<number>();
+  function existing(i: number) {
+    const cue = batch.candidates[i - 1];
+    if (!cue || seen.has(i)) throw new Error('Invalid candidate reference');
+    seen.add(i);
+    return cue;
+  }
+  const retire = result.retire.map((i) => existing(i).id);
+  const update: MemoryCueChanges['update'] = [];
+  const create: MemoryCueChanges['create'] = [];
+  const profile: { content: string; evidence: number[] }[] = [];
+  for (const cue of result.cues) {
+    const { content, keywords } = cue;
+    if ('candidate' in cue) {
+      update.push({ ...existing(cue.candidate), content, keywords });
+      continue;
+    }
+    const refs = [...new Set(cue.messages)].map((i) => {
+      const msg = batch.messages[i - 1];
+      if (!msg) throw new Error('Invalid message reference');
+      return msg;
+    });
+    const user = refs.find((msg) => msg.role === 'user');
+    if (!user) throw new Error('Missing user evidence');
+    if (cue.updateSummary)
+      profile.push({
+        content,
+        evidence: [...new Set(cue.messages)].filter((i) => batch.messages[i - 1]!.role === 'user')
+      });
+    create.push({ content, keywords, messages: refs.map((m) => m.id), occurredAt: user.time });
+  }
+  // A full index must not prevent an explicit preference from reaching the profile.
+  const slots = batch.remaining + retire.length;
+  if (create.length > slots && slots > 0) throw new Error('Memory capacity exceeded');
+  return { profile, create: slots === 0 ? [] : create, update, retire };
+}
