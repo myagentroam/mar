@@ -73,6 +73,7 @@ function selectSource(next: AutomationSource) {
   min-inline-size: 0;
   max-inline-size: 100%;
   font-size: var(--mar-font-size-body);
+  font-weight: inherit;
   color: var(--mar-text-secondary);
   white-space: nowrap;
 }
