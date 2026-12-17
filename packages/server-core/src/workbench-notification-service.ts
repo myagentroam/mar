@@ -1,4 +1,8 @@
 import {
+  personalNotificationTarget,
+  NOTIFICATION_AUTO_HANDLE_DELAY_MS
+} from './personal-agent-notification.js';
+import {
   withMysqlTransaction,
   lockMysqlUsers,
   lockMysqlNode,
@@ -30,13 +34,15 @@ export type {
 
 const TTL_MS = 24 * 60 * 60_000;
 const CLEANUP_INTERVAL_MS = 5 * 60_000;
-const NOTIFICATION_AUTO_HANDLE_DELAY_MS = 15_000;
 
 export interface NotificationDeliveryContext {
   readonly runId: string;
   readonly attention?: NotificationAttentionRequest;
   readonly sessionGroup?: SessionGroup;
+  readonly attentionExpiresAt?: number;
   readonly previewDeadline?: number;
+  readonly canRetry?: () => Promise<boolean>;
+  readonly signal?: AbortSignal;
 }
 
 /** Persists authorized Workbench notifications and dispatches new ones after commit. */
@@ -238,19 +244,25 @@ export class WorkbenchNotificationService {
                 sessionId: payload.sessionId,
                 userId: payload.userId
               };
+      const context: NotificationDeliveryContext = {
+        runId: payload.runId,
+        ...(attention === undefined ? {} : { attention }),
+        ...(notification.kind === 'approval' &&
+        payload.targetType === 'WORKSPACE_SESSION' &&
+        payload.attentionExpiresAt !== undefined
+          ? { attentionExpiresAt: payload.attentionExpiresAt }
+          : {}),
+        ...(payload.targetType === 'WORKSPACE_SESSION' && payload.sessionGroupKnown
+          ? { sessionGroup: payload.sessionGroup }
+          : {})
+      };
       // Inbox retention is not the approval timeout. Leave time for manual intervention.
       const deadline = this.now() + NOTIFICATION_AUTO_HANDLE_DELAY_MS;
       const previewDeadline =
         this.onCreated !== undefined &&
-        (notification.kind === 'approval' || notification.kind === 'user-input') &&
-        notification.target.targetType === 'WORKSPACE_SESSION' &&
-        payload.targetType === 'WORKSPACE_SESSION' &&
+        personalNotificationTarget(payload.userId, notification, context)?.attention &&
         (notification.kind !== 'approval' ||
-          (payload.attentionExpiresAt !== undefined && payload.attentionExpiresAt > deadline)) &&
-        payload.sessionGroupKnown &&
-        payload.sessionGroup === 'MAIN' &&
-        attention !== undefined &&
-        !('conversationId' in attention)
+          (context.attentionExpiresAt !== undefined && context.attentionExpiresAt > deadline))
           ? Math.min(deadline, notification.expiresAt)
           : undefined;
       if (previewDeadline !== undefined)
@@ -263,11 +275,7 @@ export class WorkbenchNotificationService {
         });
       this.push(payload.userId, { type: 'notification.created', notification });
       this.onCreated?.(payload.userId, notification, authorize, {
-        runId: payload.runId,
-        ...(attention === undefined ? {} : { attention }),
-        ...(payload.targetType === 'WORKSPACE_SESSION' && payload.sessionGroupKnown
-          ? { sessionGroup: payload.sessionGroup }
-          : {}),
+        ...context,
         ...(previewDeadline === undefined ? {} : { previewDeadline })
       });
     }

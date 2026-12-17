@@ -489,6 +489,9 @@ it('validates scoped question answers against the live request before calling th
   };
 
   expect(() =>
+    respond({ ...target, runId: execution.id, answers: { platform: ['linux'], notes: ['ok'] } })
+  ).toThrow('USER_INPUT_NOT_FOUND');
+  expect(() =>
     respond({ ...target, requestId: 'stale', answers: { platform: ['linux'], notes: [''] } })
   ).toThrow('USER_INPUT_NOT_FOUND');
   expect(() =>

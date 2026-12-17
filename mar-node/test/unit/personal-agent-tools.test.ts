@@ -1,3 +1,4 @@
+import { AgentError } from '@myagentroam/agent';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -91,6 +92,44 @@ describe('Personal agent command boundary', () => {
     await expect(answer('q')).rejects.toThrow('lost receipt');
     await view();
     await expect(answer('q')).rejects.toThrow(/attempted/);
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+  it('reopens only an explicitly rejected answer for correction', async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        workspaceId: 'w',
+        sessionId: 's',
+        runId: 'r',
+        requests: [{ requestId: 'q' }]
+      })
+      .mockRejectedValueOnce(new AgentError('USER_INPUT_INVALID', 'Invalid option'))
+      .mockResolvedValueOnce({ accepted: true });
+    const run = createMarpa(invoke),
+      signal = new AbortController().signal,
+      address = ['--node', 'n', '--workspace', 'w', '--session', 's'];
+    await run({ argv: ['agents', 'view', ...address, '--questions'] }, signal);
+    const answer = (value: string) =>
+      run(
+        {
+          argv: [
+            'agents',
+            'question',
+            'answer',
+            ...address,
+            '--run',
+            'r',
+            '--question',
+            'q',
+            '--stdin'
+          ],
+          stdin: JSON.stringify({ platform: [value] })
+        },
+        signal
+      );
+    await expect(answer('wrong')).rejects.toMatchObject({ code: 'USER_INPUT_INVALID' });
+    await expect(answer('linux')).resolves.toBe('{"accepted":true}');
+    await expect(answer('linux')).rejects.toThrow(/attempted/);
     expect(invoke).toHaveBeenCalledTimes(3);
   });
   it('requires one exact history selector', () => {

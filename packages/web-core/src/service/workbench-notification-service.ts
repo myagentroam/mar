@@ -93,7 +93,6 @@ interface NotificationRecoveryReadiness {
 
 interface DeferredNotificationPreview {
   readonly expiresAt: number;
-  readonly foreground: boolean;
   readonly timer: ReturnType<typeof setTimeout>;
   snapshotConfirmed: boolean;
   disposition?: 'show' | 'suppress';
@@ -405,9 +404,9 @@ export function createWorkbenchNotificationService(
       return;
     }
     if (outcome === 'show') {
-      if (deferred.foreground && isWorkbenchForeground() && !isActiveTarget(notification.target))
-        preview(id);
-      else if (!deferred.foreground && !isWorkbenchForeground())
+      if (isWorkbenchForeground()) {
+        if (!isActiveTarget(notification.target)) preview(id);
+      } else
         void systemNotifications.show(notification, () =>
           notifications.value.some(
             (item) =>
@@ -442,7 +441,6 @@ export function createWorkbenchNotificationService(
     );
     deferredNotificationPreviews.set(event.notificationId, {
       expiresAt,
-      foreground: isWorkbenchForeground(),
       timer,
       snapshotConfirmed: false
     });
@@ -915,10 +913,8 @@ export function createWorkbenchNotificationService(
         refreshQuietly();
         return true;
       }
-      pendingScenes.set(
-        notification.id,
-        deferredNotificationPreviews.get(notification.id)?.foreground ?? isWorkbenchForeground()
-      );
+      if (!deferredNotificationPreviews.has(notification.id))
+        pendingScenes.set(notification.id, isWorkbenchForeground());
       pendingCreatedNotificationIds.set(notification.id, notification.expiresAt);
       void load().catch(() => undefined);
       return true;

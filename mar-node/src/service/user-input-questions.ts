@@ -1,3 +1,5 @@
+import type { NodeRuntimeState } from '../runtime-state.js';
+import { assertRunOwner } from './run-ownership-policy.js';
 import { runConversationItemId } from '../session/runtime/conversation-projection.js';
 import { isPlainRecord } from '../util/records.js';
 
@@ -20,8 +22,39 @@ export interface PublicUserInputRequest {
   readonly questions: readonly PublicUserInputQuestion[];
 }
 
+/** A scoped read and its later reply must resolve the same public Run, never an Execution alias. */
+export function liveUserInput(
+  runtime: NodeRuntimeState,
+  workspaceId: string,
+  sessionId: string,
+  userId: unknown,
+  expectedRunId?: string
+) {
+  if (!Number.isSafeInteger(userId)) throw new Error('RESOURCE_ACCESS_DENIED');
+  const run = runtime.activeSessionRun(sessionId);
+  if (!run || run.status !== 'RUNNING') return;
+  if (
+    run.sessionId !== sessionId ||
+    run.workspaceId !== workspaceId ||
+    (expectedRunId !== undefined && run.id !== expectedRunId)
+  )
+    throw new Error('USER_INPUT_NOT_FOUND');
+  assertRunOwner(run, userId);
+  const executionId = runtime.currentExecutionId(run.id);
+  const execution = executionId === undefined ? undefined : runtime.executionSnapshot(executionId);
+  if (!execution || execution.status !== 'RUNNING') return { runId: run.id, requests: [] };
+  if (execution.runId !== run.id || execution.sessionId !== sessionId)
+    throw new Error('USER_INPUT_NOT_FOUND');
+  const turn = runtime.conversationTurnForExecution(execution.executionId);
+  return {
+    runId: run.id,
+    executionId: execution.executionId,
+    requests: projectPendingUserInputRequests(run.id, turn?.items ?? [])
+  };
+}
+
 /** Projects complete, live Runner-normalized questions without exposing native payloads. */
-export function projectPendingUserInputRequests(
+function projectPendingUserInputRequests(
   runId: string,
   items: readonly {
     readonly id: string;

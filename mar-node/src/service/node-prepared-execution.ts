@@ -41,6 +41,7 @@ export function projectPreparedExecution(
     prepared?.dispatchHints?.personalAgentRevision &&
     [
       'session.get',
+      'session.list',
       'session.turns.list',
       'session.work.subscribe',
       'workspace.sessions.history.search',

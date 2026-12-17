@@ -975,16 +975,15 @@ export class NodeControl extends NodeIdentityControl {
   async notificationAttentionPending(
     nodeId: string,
     data: import('@myagentroam/protocol').NotificationAttentionRequest
-  ): Promise<boolean> {
+  ): Promise<boolean | undefined> {
+    // Only a negative reply from the same connection proves the request is no longer pending.
     const socket = this.sockets.get(nodeId);
-    if (socket === undefined) return false;
+    if (!socket) return;
     const result = await this.requestBroker
       .requestNotificationAttention(nodeId, data)
       .catch(() => undefined);
-    return (
-      this.sockets.get(nodeId) === socket &&
-      (result as { pending?: unknown } | undefined)?.pending === true
-    );
+    const pending = (result as { pending?: unknown } | undefined)?.pending;
+    if (this.sockets.get(nodeId) === socket && typeof pending === 'boolean') return pending;
   }
 
   automationConnection(nodeId: string): WebSocket | undefined {

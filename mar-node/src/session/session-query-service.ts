@@ -1,5 +1,5 @@
 import { workSignalBindingSchema } from '@myagentroam/protocol';
-import { assertRunOwner, requireOwnedApproval } from '../service/run-ownership-policy.js';
+import { requireOwnedApproval } from '../service/run-ownership-policy.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import type { NodeAgentSession } from './contracts.js';
 import type { NodeWorkspace } from '../workspace/contracts.js';
@@ -28,7 +28,7 @@ import {
 import { SessionHistoryScanService } from '../service/session-history-scan-service.js';
 import { sessionGroup } from './session-presentation-service.js';
 import { publicConversationTurn } from './runtime/conversation-projection.js';
-import { projectPendingUserInputRequests } from '../service/user-input-questions.js';
+import { liveUserInput } from '../service/user-input-questions.js';
 
 export interface SessionQueryServiceOptions {
   readonly workSignals?: import('../service/work-signals.js').WorkSignals;
@@ -225,40 +225,18 @@ export class SessionQueryService {
 
   /** Personal Agent reads only the current owner's live, answerable questions. */
   private questions(session: NodeAgentSession, input: Record<string, unknown>) {
-    if (!Number.isSafeInteger(input.__requestUserId)) throw new Error('RESOURCE_ACCESS_DENIED');
-    const run = this.options.runtime.activeSessionRun(session.id);
-    if (run === undefined || run.status !== 'RUNNING')
-      return {
-        view: 'questions' as const,
-        workspaceId: session.workspaceId,
-        sessionId: session.id,
-        runId: null,
-        requests: []
-      };
-    if (run.sessionId !== session.id || run.workspaceId !== session.workspaceId)
-      throw new Error('USER_INPUT_NOT_FOUND');
-    assertRunOwner(run, input.__requestUserId);
-    const executionId = this.options.runtime.currentExecutionId(run.id);
-    const execution =
-      executionId === undefined ? undefined : this.options.runtime.executionSnapshot(executionId);
-    if (execution === undefined || execution.status !== 'RUNNING')
-      return {
-        view: 'questions' as const,
-        workspaceId: session.workspaceId,
-        sessionId: session.id,
-        runId: run.id,
-        requests: []
-      };
-    if (execution.runId !== run.id || execution.sessionId !== session.id)
-      throw new Error('USER_INPUT_NOT_FOUND');
-    const turn = this.options.runtime.conversationTurnForExecution(execution.executionId);
-    const requests = projectPendingUserInputRequests(run.id, turn?.items ?? []);
+    const live = liveUserInput(
+      this.options.runtime,
+      session.workspaceId,
+      session.id,
+      input.__requestUserId
+    );
     return {
       view: 'questions' as const,
       workspaceId: session.workspaceId,
       sessionId: session.id,
-      runId: run.id,
-      requests
+      runId: live?.runId ?? null,
+      requests: live?.requests ?? []
     };
   }
 

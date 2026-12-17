@@ -175,6 +175,16 @@ test(
         codex: { available: true },
         claudeCode: { available: false }
       };
+      expect(
+        await control.notificationAttentionPending(nodeId, {
+          userId: 1,
+          workspaceId: 'w',
+          sessionId: 's',
+          runId: 'r',
+          kind: 'approval',
+          id: 'a'
+        })
+      ).toBeUndefined();
       const old = new WebSocket(`ws://127.0.0.1:${address.port}`);
       await once(old, 'open');
       old.send(JSON.stringify(createEnvelope('authenticate', { nodeId, credential })));
@@ -358,7 +368,7 @@ test(
               delegated: true
             });
           },
-          workspaces: async () => [],
+          workspaces: async () => [{ id: workspace.id }],
           requestNode: control.requestNode.bind(control),
           wake: () =>
             ({
@@ -465,6 +475,12 @@ test(
           )
           .toMatchObject({ runId: null, queuedCount: 0 });
       await waitIdle();
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'recent' } })
+      ).resolves.toMatchObject({
+        incompleteSources: 0,
+        sessions: expect.arrayContaining([expect.objectContaining(session)])
+      });
       const approvalId = randomUUID();
       steps = [
         { type: 'approval', id: approvalId, payload: { command: 'pwd' }, timeoutMs: 15000 },
@@ -517,6 +533,19 @@ test(
           })
         ).resolves.toMatchObject({ delivery: 'QUEUED' });
       steps = [{ type: 'failure' }];
+      const pending = () =>
+        control!.notificationAttentionPending(nodeId, {
+          kind: 'approval',
+          userId: 1,
+          workspaceId: workspace.id,
+          sessionId: session.sessionId,
+          runId: second.runId,
+          id: approvalId
+        });
+      expect(await pending()).toBe(true);
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'questions', ...session } })
+      ).resolves.toMatchObject({ runId: second.runId, requests: [] });
       const item = { ...session, runId: second.runId, approvalId };
       const event = {
         ...from,
@@ -532,6 +561,7 @@ test(
           command: { action: 'approval.decide', ...item, decision: 'approve' }
         })
       ).resolves.toMatchObject({ decision: 'APPROVED' });
+      expect(await pending()).toBe(false);
       // Failure delays the next FIFO item by 15s; the failed input must settle immediately.
       await expect.poll(() => signals.filter((id) => id === notifyId)).toEqual([notifyId]);
       expect(signals).toContain(watch);
@@ -616,7 +646,7 @@ test(
         if (node === undefined) database.close();
         else await node.stop();
       } finally {
-        control?.close();
+        await control?.close();
         for (const socket of sockets.clients) socket.terminate();
         await new Promise<void>((resolve) => sockets.close(() => resolve()));
         await rm(root, { recursive: true, force: true });

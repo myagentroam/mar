@@ -2724,6 +2724,42 @@ describe('Web Workbench notification state', () => {
     }
   });
 
+  it.each([
+    [true, true],
+    [false, false],
+    [true, false],
+    [false, true]
+  ])('selects the deferred channel at display time (%s to %s)', async (initial, final) => {
+    vi.useFakeTimers();
+    let focused = initial;
+    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => focused });
+    const entry = { ...notification('switch'), kind: 'approval' as const };
+    const f = recoveryFixture([entry]);
+    f.active.target = undefined;
+    const system = vi.spyOn(f.state.systemNotifications, 'show').mockResolvedValue();
+    try {
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'deferred',
+        deadline: Date.now() + 15000,
+        expiresAt: entry.expiresAt
+      });
+      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+      await f.state.load();
+      focused = final;
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'show'
+      });
+      await vi.advanceTimersByTimeAsync(16000);
+      expect(f.state.notificationRevision.value).toBe(final ? 1 : 0);
+      expect(system).toHaveBeenCalledTimes(final ? 0 : 1);
+    } finally {
+      f.state.dispose();
+    }
+  });
   it('shows a deferred preview only after the authoritative notification snapshot is confirmed', async () => {
     vi.useFakeTimers();
     const now = 1_800_000_000_000;

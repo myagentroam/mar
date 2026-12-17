@@ -171,6 +171,7 @@ export class SessionCatalogService {
   }
 
   private async personalAgentDirectory(input: Record<string, unknown>) {
+    if (input.__personalAgentRevision === undefined) throw new Error('RESOURCE_ACCESS_DENIED');
     if (
       typeof input.workspaceId !== 'string' ||
       input.registeredOnly !== true ||

@@ -1,3 +1,4 @@
+import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
@@ -466,14 +467,33 @@ describe('Session Catalog collection', () => {
         parentSessionId: recent.id
       });
 
-      const result = (await f.catalog.operations()['session.list']!({
+      const request = {
         workspaceId: 'workspace-a',
         registeredOnly: true,
         view: 'personal-agent-directory',
         sessionGroup: 'MAIN',
         query: 'PROJECT',
         limit: 1
-      })) as {
+      };
+      const list = f.catalog.operations()['session.list']!;
+      await expect(
+        list(
+          projectPreparedExecution(
+            'session.list',
+            { ...request, __personalAgentRevision: 1 },
+            undefined,
+            undefined
+          )
+        )
+      ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+      const result = (await list(
+        projectPreparedExecution(
+          'session.list',
+          request,
+          { dispatchHints: { personalAgentRevision: 1 } },
+          undefined
+        )
+      )) as {
         view: string;
         sort: string;
         workspaceId: string;

@@ -316,6 +316,7 @@ describe('Server Workbench notification service', () => {
         ...notice('expiring:' + attentionExpiresAt, 'MAIN'),
         attentionExpiresAt
       });
+      expect(offline.mock.calls.at(-1)?.[3]?.attentionExpiresAt).toBe(attentionExpiresAt);
       expect(push).toHaveBeenCalledOnce();
       expect(push).toHaveBeenCalledWith(
         7,

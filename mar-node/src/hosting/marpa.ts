@@ -175,6 +175,7 @@ export function createMarpa(invoke: Marpa) {
       const inspect = (id: string) => {
         if (!attempts.has(id)) attempts.set(id, 'inspected');
       };
+      let answerKey: string | undefined;
       if (command.action === 'question.answer' || command.action === 'approval.decide') {
         const question = command.action === 'question.answer';
         const id = question
@@ -191,9 +192,18 @@ export function createMarpa(invoke: Marpa) {
                 : 'Inspect this pending approval with agents approval show first.'
           );
         // Losing the response does not mean that the target did not execute the write.
+        if (question) answerKey = id;
         attempts.set(id, 'attempted');
       }
-      const result = await invoke(command, signal);
+      let result: unknown;
+      try {
+        result = await invoke(command, signal);
+      } catch (error) {
+        // Only a structured validation rejection establishes that no answer was consumed.
+        if (answerKey && error instanceof AgentError && error.code === 'USER_INPUT_INVALID')
+          attempts.set(answerKey, 'inspected');
+        throw error;
+      }
       if (command.action === 'approval.show')
         inspect(key('approval', command.runId, command.approvalId));
       if (command.action === 'questions') {
