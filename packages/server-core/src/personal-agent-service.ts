@@ -260,12 +260,17 @@ export class PersonalAgentService {
               clientMessageId: turn.clientMessageId,
               binding
             });
-            if (z.object({ settled: z.literal(true) }).safeParse(result).success) {
+            const receipt = readProjection(
+              z.union([
+                z.object({ settled: z.literal(true), bound: z.literal(false).optional() }),
+                z.object({ bound: z.literal(true), settled: z.literal(false).optional() })
+              ]),
+              result
+            );
+            if (receipt.settled) {
               await receiver.subscriptions.cancel(userId, binding.notifyId);
               return { sessionId, turnId, settled: true };
             }
-            if (!z.object({ bound: z.literal(true) }).safeParse(result).success)
-              throw new Error('NODE_RESPONSE_INVALID');
             return await receiver.bind(binding, nodeId, target);
           } catch (error) {
             await receiver.subscriptions.cancel(userId, binding.notifyId);

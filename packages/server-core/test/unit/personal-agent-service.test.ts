@@ -704,3 +704,55 @@ it('does not report a consumed subscription as active when a turn settles betwee
   ).resolves.toMatchObject({ settled: true, bound: false, subscriptionId: 'existing' });
   expect(directory.requestNode).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ['bound', { bound: true }],
+  ['settled', { settled: true }],
+  ['contradictory', { bound: true, settled: true }],
+  ['missing', {}]
+] as const)(
+  'requires exactly one subscription outcome without retrying: %s',
+  async (outcome, receipt) => {
+    const { service, directory } = fixture();
+    const target = { workspaceId: 'w', sessionId: 's', turnId: 'turn' };
+    directory.requestNode
+      .mockResolvedValueOnce({
+        view: 'turn',
+        ...target,
+        clientMessageId: 'input',
+        status: 'RUNNING',
+        text: '',
+        truncated: false
+      })
+      .mockResolvedValueOnce(receipt);
+    const confirmed = { subscriptionId: 'pending', bound: true, expiresAt: Date.now() + 60000 };
+    const bind = vi.fn().mockResolvedValue(confirmed);
+    const cancel = vi.fn();
+    directory.wake.mockReturnValue({
+      register: async () => ({
+        notifyId: 'pending',
+        created: true,
+        expiresAt: confirmed.expiresAt,
+        bound: false
+      }),
+      bind,
+      subscriptions: { cancel }
+    });
+    const request = service.invoke('host', {
+      ...source,
+      command: { action: 'subscribe', nodeId: 'n', ...target }
+    });
+    if (outcome === 'bound') {
+      await expect(request).resolves.toEqual(confirmed);
+      expect(bind).toHaveBeenCalledOnce();
+      expect(cancel).not.toHaveBeenCalled();
+    } else {
+      if (outcome === 'settled')
+        await expect(request).resolves.toEqual({ sessionId: 's', turnId: 'turn', settled: true });
+      else await expect(request).rejects.toThrow('NODE_RESPONSE_INVALID');
+      expect(bind).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(source.userId, 'pending');
+    }
+    expect(directory.requestNode).toHaveBeenCalledTimes(2);
+  }
+);

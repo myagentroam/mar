@@ -21,7 +21,13 @@ it.runIf(process.platform === 'linux')(
       () => root
     );
     const workspace = { path: root, id: 'w' } as never;
+    const attempts: string[] = [];
     const cli = await acquireSandboxMarpa(root, async (command, signal) => {
+      if (command.action === 'upload' && command.path === 'short-receipt') {
+        attempts.push(command.part.kind);
+        const receipt = await workspaceTransfer(workspace, uploads, command, signal);
+        return command.part.kind === 'complete' ? { ...receipt, receivedBytes: 0 } : receipt;
+      }
       if (command.action === 'exec')
         return runTerminalCommand(manager, workspace, command.content, signal);
       if (command.action === 'upload' || command.action === 'download')
@@ -47,6 +53,14 @@ it.runIf(process.platform === 'linux')(
     };
     try {
       const bytes = randomBytes(320000);
+      const failed = run('upload --path short-receipt', Buffer.from('x'));
+      await expect(failed).rejects.toMatchObject({ code: 1, stdout: Buffer.alloc(0) });
+      await expect(
+        failed.catch((error: { stderr: Buffer }) => JSON.parse(error.stderr.toString()))
+      ).resolves.toMatchObject({ error: 'REMOTE_OPERATION_OUTCOME_UNKNOWN' });
+      expect(attempts).toEqual(['create', 'write', 'complete']);
+      const empty = await run('upload --path empty', Buffer.alloc(0));
+      expect(JSON.parse(empty.stdout.toString())).toMatchObject({ receivedBytes: 0 });
       await run('upload --path payload', bytes);
       expect((await readFile(join(root, 'payload'))).equals(bytes)).toBe(true);
       await expect(run('upload --path payload', Buffer.from('wrong'))).rejects.toThrow();

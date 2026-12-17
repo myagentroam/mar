@@ -68,7 +68,13 @@ async function main() {
           offset += bytesRead;
         }
         const done = await part({ kind: 'complete', uploadId });
+        // Completion may already have published the file. Never cancel or retry it on a short receipt.
         uploadId = undefined;
+        if (done.receivedBytes !== size)
+          throw {
+            response:
+              '{"error":"REMOTE_OPERATION_OUTCOME_UNKNOWN","message":"Upload size could not be confirmed. Check the target before retrying."}\n'
+          };
         console.log(JSON.stringify(done));
       } finally {
         await file.close();
