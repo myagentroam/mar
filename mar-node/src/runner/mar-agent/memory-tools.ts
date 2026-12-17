@@ -2,6 +2,8 @@ import { AgentError, type AgentSessionHistoryEntry } from '@myagentroam/agent';
 import type { LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
 import {
   memoryRecallSchema,
+  memoryPartPosition,
+  parseMemoryPart,
   type MemoryPage,
   type MemoryRead,
   type NodeEnvelope
@@ -20,19 +22,14 @@ export async function readMemoryPage(
   const recall = input.kind === 'recall' ? new Set(input.refs) : undefined;
   // Client IDs may contain colons but cannot contain #. Keep cursors disjoint.
   const start = input.kind === 'learn' && input.position.startsWith('#start:');
-  const partial =
-    input.kind === 'learn' && input.position.startsWith('#part:')
-      ? input.position.split(':')
-      : undefined;
-  let offset = partial ? Number(partial[1]) : 0;
-  const boundary =
-    input.kind === 'learn'
-      ? start
-        ? input.position.slice(7)
-        : partial
-          ? partial.slice(2).join(':')
-          : input.position
-      : '';
+  const partial = input.kind === 'learn' ? parseMemoryPart(input.position) : undefined;
+  let offset = partial?.offset ?? 0;
+  const position = input.kind === 'learn' ? input.position : '';
+  const boundary = partial?.recordId ?? (start ? position.slice(7) : position);
+  const anchor = start ? boundary : partial?.clientId;
+  // Track the user owning each continuation without adding fields to the wire messages.
+  const clients = new WeakMap<MemoryPage['messages'][number], string>();
+  let needsOwner = false;
   let reached = false,
     accepted = false;
   let fallback: MemoryPage['messages'] | undefined;
@@ -59,24 +56,30 @@ export async function readMemoryPage(
       // A split final answer is newer than its user anchor. Verify the upper
       // bound before returning it, without appending the already consumed user.
       if (reached) {
-        if (accepted) break;
+        if (needsOwner && client) {
+          clients.set(messages[0]!, client);
+          needsOwner = false;
+        }
+        if (accepted && !needsOwner) break;
         if (client) throw new Error('CONVERSATION_MEMORY_BOUNDARY_UNAVAILABLE');
         continue;
       }
       const atBoundary = !recall && (partial ? id === boundary : client === boundary);
-      // A rollback can remove the inclusive start. Keep surviving inputs after
+      // A rollback can remove the start or a page continuation. Keep surviving inputs after
       // it, but discard the preceding turn's answer along with its user message.
       const beforeStart =
-        start &&
+        input.kind === 'learn' &&
+        anchor &&
         accepted &&
         client &&
         client !== input.upper &&
         !atBoundary &&
         messageFollows &&
-        !messageFollows(client, boundary);
+        !messageFollows(client, anchor);
       if (beforeStart || (atBoundary && !start && !partial)) {
         // The previous turn's answer was included when that turn settled.
         messages.splice(0, messages.length, ...(earliest ?? []));
+        offset = 0;
         reached = true;
         break;
       }
@@ -113,6 +116,7 @@ export async function readMemoryPage(
           time,
           text: text.slice(atBoundary ? offset : 0)
         });
+
         size += messages[0]!.text.length;
         // Keep one lookahead record even at exactly the page budget: its ID
         // becomes the next cursor, otherwise the page appears complete.
@@ -122,18 +126,22 @@ export async function readMemoryPage(
         )
           size -= messages.pop()!.text.length;
       }
+      // An attachment-only input still owns its answer even though it contributes no text.
+      if (client && messages[0] && !clients.has(messages[0])) clients.set(messages[0], client);
       if (client && accepted) {
         earliest = messages.slice();
-        // Only a verified inclusive range can retain more than the latest input
+        // Only a verified admission range can retain more than the latest input
         // when history ends without the original anchor.
-        if (!fallback || (start && messageFollows)) fallback = earliest;
+        if (!fallback || (anchor && messageFollows)) fallback = earliest;
       }
       if (atBoundary) {
         reached = true;
-        if (accepted) break;
+        // Upgrade an old answer cursor using the preceding user, never a newer upper bound.
+        needsOwner = !!(partial && !anchor && assistant && messages[0]?.id === id);
+        if (accepted && !needsOwner) break;
       }
     }
-  } while (cursor && (!reached || !accepted) && (!recall || recall.size));
+  } while (cursor && (!reached || !accepted || needsOwner) && (!recall || recall.size));
   if (input.kind === 'recall') return { messages: messages.reverse(), position: '' };
   // A rollback may have removed the previous anchor. Never replay older history.
   if (!reached && fallback && input.kind === 'learn' && input.position !== input.upper) {
@@ -144,14 +152,17 @@ export async function readMemoryPage(
   if (!accepted || !reached) throw new Error('CONVERSATION_MEMORY_BOUNDARY_UNAVAILABLE');
   let left = 24000;
   const output: MemoryPage['messages'] = [];
+  // An answer can span several pages without its user appearing again.
+  let owner = anchor;
   for (const msg of messages) {
-    if (output.length === 80 || !left) return { messages: output, position: `#part:0:${msg.id}` };
+    owner = clients.get(msg) ?? owner;
+    if (output.length === 80 || !left || (output.length && msg.text.length > left))
+      return { messages: output, position: memoryPartPosition(0, msg.id, owner) };
     if (msg.text.length > left) {
-      if (output.length) return { messages: output, position: `#part:0:${msg.id}` };
       if (/[\uD800-\uDBFF]/u.test(msg.text[left - 1]!)) left--;
       return {
         messages: [{ ...msg, text: msg.text.slice(0, left) }],
-        position: `#part:${offset + left}:${msg.id}`
+        position: memoryPartPosition(offset + left, msg.id, owner)
       };
     }
     output.push(msg);

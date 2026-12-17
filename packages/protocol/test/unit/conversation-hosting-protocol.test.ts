@@ -3,6 +3,8 @@ import {
   recentRunProjectionMessageSchema,
   recentRunSchema,
   memoryReadSchema,
+  memoryPartPosition,
+  parseMemoryPart,
   conversationFileProjectionSchema,
   conversationQueueSchema,
   conversationHostingCleanupExecuteInputSchema,
@@ -1461,4 +1463,18 @@ it('keeps legacy Work snapshots and hosted targets distinct and strips unknown f
     { ...hosted, status: 'FAILED', pendingAttention: 'BOTH' }
   ])
     expect(recentRunProjectionMessageSchema.safeParse({ kind: 'UPDATE', run }).success).toBe(false);
+});
+
+it('keeps colon-bearing admission and evidence IDs distinct in memory continuations', () => {
+  expect(parseMemoryPart(memoryPartPosition(24000, 'rec:2', 'client:1'))).toEqual({
+    offset: 24000,
+    recordId: 'rec:2',
+    clientId: 'client:1'
+  });
+  expect(parseMemoryPart('#part:24000:rec:2')).toEqual({
+    offset: 24000,
+    recordId: 'rec:2',
+    clientId: undefined
+  });
+  expect(parseMemoryPart('#start:client:1')).toBeUndefined();
 });

@@ -26,6 +26,18 @@ const memoryRangeSchema = z
   })
   .refine(({ start, end }) => end > start && end - start <= 1200);
 export type MemoryRange = z.infer<typeof memoryRangeSchema>;
+// Hosted client IDs can contain colons but not '#'. SDK record IDs are opaque.
+export function memoryPartPosition(offset: number, recordId: string, clientId?: string) {
+  return `#part:${offset}:${clientId ? '#' + clientId + '#' : ''}${recordId}`;
+}
+
+export function parseMemoryPart(position: string) {
+  // Persisted positions from before the admission anchor only carry the record ID.
+  const match = /^#part:(\d+):(?:#([^#]+)#)?(.+)$/u.exec(position);
+  if (!match) return undefined;
+  return { offset: Number(match[1]), clientId: match[2], recordId: match[3]! };
+}
+
 export const memoryReadSchema = z.discriminatedUnion('kind', [
   z
     .object({

@@ -867,16 +867,27 @@ describe('Node hosted conversation store', () => {
         text
       };
     });
-    const page = await readMemoryPage(
-      async (cursor) =>
-        cursor
-          ? { entries: [entries[0]!, entries[2]!] }
-          : { entries: [entries[3]!], nextCursor: 'older' },
-      { kind: 'learn', conversationId, position: '#start:c2', upper: 'c4' },
-      (id, start) => fixture.store.messageFollows(conversationId, id, start)
+    const follows = (id: string, start: string) =>
+      fixture.store.messageFollows(conversationId, id, start);
+    const request = { kind: 'learn' as const, conversationId };
+    const partial = await readMemoryPage(
+      async () => ({ entries: [entries[0]!, { ...entries[1]!, text: 'x'.repeat(25000) }] }),
+      { ...request, position: '#start:c2', upper: 'c2' },
+      follows
     );
-    expect(page.messages.map((m) => m.text)).toEqual(['first', 'second']);
-    expect(page.position).toBe('c4');
+    expect(partial.messages[0]?.text.length).toBe(24000);
+    for (const position of ['#start:c2', partial.position]) {
+      const page = await readMemoryPage(
+        async (cursor) =>
+          cursor
+            ? { entries: [entries[0]!, entries[2]!] }
+            : { entries: [entries[3]!], nextCursor: 'older' },
+        { ...request, position, upper: 'c4' },
+        follows
+      );
+      expect(page.messages.map((m) => m.text)).toEqual(['first', 'second']);
+      expect(page.position).toBe('c4');
+    }
   });
 
   it('serializes file deletion with runtime updates so stale manifests cannot replace model state', async () => {

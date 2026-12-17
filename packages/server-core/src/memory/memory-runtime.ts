@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   safePublicError,
   memoryPageSchema,
+  parseMemoryPart,
   memoryRecallSchema,
   memorySettlementSchema,
   type MemoryReady,
@@ -379,9 +380,9 @@ export class MemoryRuntime {
       }
       signal.throwIfAborted();
       // Only the first record can continue a split message from the preceding page.
-      const part = /^#part:(\d+):(.+)$/u.exec(s.position);
+      const part = parseMemoryPart(s.position);
       const messages = page.messages.map((msg, i) =>
-        i === 0 && part && part[2] === msg.id ? { ...msg, offset: Number(part[1]) } : msg
+        i === 0 && part && part.recordId === msg.id ? { ...msg, offset: part.offset } : msg
       );
       const users = messages.filter((m) => m.role === 'user');
       const items = users.length ? await this.memory.store.index(s.userId) : [];
