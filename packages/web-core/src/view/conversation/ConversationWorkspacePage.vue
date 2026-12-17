@@ -1783,20 +1783,27 @@ onBeforeUnmount(() => {
                       @click="toggleProject(section.scope.projectId)"
                     >
                       <MarIcon name="chevron-right" class="history-chevron" />
-                      <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
                       <MarIcon
-                        v-if="
-                          section.project?.pinnedAt !== null &&
-                          section.project?.pinnedAt !== undefined
-                        "
+                        v-if="section.project && section.project.pinnedAt !== null"
                         name="pin"
-                        class="conversation-project-pin"
+                        class="history-pin-indicator"
                         role="img"
                         aria-hidden="false"
                         :aria-label="translate('conversations.pinnedLabel')"
                       />
+                      <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
                     </button>
-                    <h3 v-else>{{ section.project?.name ?? section.scope.projectId }}</h3>
+                    <h3 v-else>
+                      <MarIcon
+                        v-if="section.project && section.project.pinnedAt !== null"
+                        name="pin"
+                        class="history-pin-indicator"
+                        role="img"
+                        aria-hidden="false"
+                        :aria-label="translate('conversations.pinnedLabel')"
+                      />
+                      <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
+                    </h3>
                     <button
                       v-if="section.project"
                       class="conversation-project-start mar-icon-action mar-icon-action--inline"

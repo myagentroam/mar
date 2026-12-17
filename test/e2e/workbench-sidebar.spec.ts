@@ -542,7 +542,7 @@ for (const theme of ['daylight', 'dark']) {
     let pinFixture = false;
     const pinProjects = [
       { ...project, pinnedAt: 10 },
-      { ...project, id: 'beta', name: 'Beta', pinnedAt: 9 }
+      { ...project, id: 'beta', name: 'Beta '.repeat(18).trim(), pinnedAt: 9 }
     ];
     const childPins = [projectChat, { ...projectChat, id: 'second', title: 'Second' }];
     const chatPins = [...chats];
@@ -1054,6 +1054,14 @@ for (const theme of ['daylight', 'dark']) {
     pinFixture = true;
     await page.reload();
     await expect(group).toHaveCount(2);
+    await expect(
+      group.first().locator('.history-chevron + [data-mar-icon="pin"] + strong')
+    ).toHaveText('MyAgentRoam');
+    const longProject = group.nth(1);
+    await expect(longProject.locator('[data-mar-icon="pin"]')).toHaveCSS('width', '14px');
+    expect(
+      await longProject.locator('strong').evaluate((el) => el.scrollWidth > el.clientWidth)
+    ).toBe(true);
     const drag = async (from: Locator, to: Locator, y: number) =>
       from.dragTo(to, { targetPosition: { x: 32, y } });
     const fromBox = (await group.nth(1).boundingBox())!,
@@ -1092,6 +1100,10 @@ for (const theme of ['daylight', 'dark']) {
     const children = history.locator('.conversation-project-group article');
     const loose = history.locator('.conversation-ungrouped-group article');
     await expect(children).toHaveCount(2);
+    await searchInput.fill('Second');
+    const resultHeading = history.locator('.conversation-project-group h3');
+    await expect(resultHeading.locator('[data-mar-icon="pin"] + strong')).toHaveText(project.name);
+    await searchInput.clear();
     await drag(children.first(), loose.first(), 3);
     await drag(children.first(), children.nth(1), 31);
     await expect(children.first()).toContainText('Second');
