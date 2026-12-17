@@ -207,14 +207,27 @@ const pins = useConversationPinOrder(
     }
   }
 );
+const conversationDragType = 'application/x-myagentroam-conversation';
 function startConversationDrag(event: DragEvent, conversation: Conversation): void {
   if (!event.dataTransfer) return;
   pins.start(event, conversation);
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData(
-    'application/x-myagentroam-conversation',
+    conversationDragType,
     JSON.stringify({ nodeId: conversation.nodeId, conversationId: conversation.id })
   );
+}
+function historyProjectId(section: ConversationHistorySection): string | null {
+  return section.scope.kind === 'project' ? section.scope.projectId : null;
+}
+// The heading, including its action area, owns both the hit box and the drop marker.
+function overHistoryHeading(event: DragEvent, section: ConversationHistorySection): void {
+  if (filter.value.trim()) return;
+  if (pins.projectDrag()) return pins.over(event, section.project);
+  if (!event.dataTransfer?.types.includes(conversationDragType)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  dropTargetProjectId.value = historyProjectId(section);
 }
 function clearProjectDropTarget(event: DragEvent): void {
   const current = event.currentTarget;
@@ -227,11 +240,14 @@ function clearProjectDropTarget(event: DragEvent): void {
   pins.clear();
   dropTargetProjectId.value = undefined;
 }
-function dropConversationOnProject(event: DragEvent, projectId: string | null): void {
-  event.preventDefault();
-  const payload = event.dataTransfer?.getData('application/x-myagentroam-conversation');
+function dropOnHistoryHeading(event: DragEvent, section: ConversationHistorySection): void {
+  if (filter.value.trim()) return;
+  if (pins.projectDrag()) return pins.drop(event, section.project);
+  const projectId = historyProjectId(section);
+  const payload = event.dataTransfer?.getData(conversationDragType);
   dropTargetProjectId.value = undefined;
   if (!payload) return;
+  event.preventDefault();
   try {
     const parsed: unknown = JSON.parse(payload);
     if (
@@ -1739,7 +1755,17 @@ onBeforeUnmount(() => {
                     : 'conversation-ungrouped-group'
                 "
               >
-                <header v-if="group.key !== 'assistant'" class="conversation-directory-heading">
+                <header
+                  v-if="group.key !== 'assistant'"
+                  class="conversation-directory-heading"
+                  :class="[
+                    pins.classes(section.project),
+                    { 'is-drop-target': dropTargetProjectId === historyProjectId(section) }
+                  ]"
+                  @dragover="overHistoryHeading($event, section)"
+                  @dragleave="clearProjectDropTarget"
+                  @drop="dropOnHistoryHeading($event, section)"
+                >
                   <template v-if="section.scope.kind === 'project'">
                     <button
                       v-if="!filter.trim()"
@@ -1751,25 +1777,10 @@ onBeforeUnmount(() => {
                         })
                       "
                       :aria-expanded="section.expanded"
-                      :class="[
-                        pins.classes(section.project),
-                        { 'is-drop-target': dropTargetProjectId === section.scope.projectId }
-                      ]"
                       :draggable="!mobileViewport && pins.canMove(section.project)"
                       @dragstart="pins.start($event, section.project)"
                       @dragend="pins.end"
                       @click="toggleProject(section.scope.projectId)"
-                      @dragover.prevent="
-                        pins.projectDrag()
-                          ? pins.over($event, section.project)
-                          : (dropTargetProjectId = section.scope.projectId)
-                      "
-                      @dragleave="clearProjectDropTarget"
-                      @drop="
-                        pins.projectDrag()
-                          ? pins.drop($event, section.project)
-                          : dropConversationOnProject($event, section.scope.projectId)
-                      "
                     >
                       <MarIcon name="chevron-right" class="history-chevron" />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
@@ -1878,10 +1889,6 @@ onBeforeUnmount(() => {
                     class="conversation-ungrouped-toggle"
                     type="button"
                     :aria-expanded="section.expanded"
-                    :class="{ 'is-drop-target': dropTargetProjectId === null }"
-                    @dragover.prevent="!pins.projectDrag() && (dropTargetProjectId = null)"
-                    @dragleave="clearProjectDropTarget"
-                    @drop="dropConversationOnProject($event, null)"
                     @click="toggleUngrouped"
                   >
                     <MarIcon name="chevron-right" class="history-chevron" />

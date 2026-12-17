@@ -1062,10 +1062,24 @@ for (const theme of ['daylight', 'dark']) {
     await page.mouse.down();
     await page.mouse.move(toBox.x + 30, toBox.y + 5, { steps: 10 });
     await page.mouse.move(toBox.x + 31, toBox.y + 4);
-    await expect(group.first()).toHaveClass(/pin-before/);
-    expect(await group.first().evaluate((el) => getComputedStyle(el, '::after').height)).toBe(
-      '2px'
+    const headings = history.locator(
+      '.conversation-project-group > .conversation-directory-heading'
     );
+    const target = headings.first();
+    const box = (await target.boundingBox())!;
+    const edge = box.x + box.width - 12;
+    await expect(target).toHaveClass(/pin-before/);
+    await page.mouse.move(edge, box.y + box.height - 5, { steps: 10 });
+    await expect(target).toHaveClass(/pin-after/);
+    await page.mouse.move(edge, box.y + 4, { steps: 10 });
+    await expect(target).toHaveClass(/pin-before/);
+    expect(
+      await target.evaluate((el) => {
+        const line = getComputedStyle(el, '::after');
+        return [line.height, line.width, line.pointerEvents];
+      })
+    ).toEqual(['2px', box.width + 'px', 'none']);
+    await history.screenshot({ path: testInfo.outputPath('project-insert-' + theme + '.png') });
     await page.mouse.up();
     await expect(group.first()).toContainText('Beta');
     expect(moves[0]).toEqual({
@@ -1116,7 +1130,23 @@ for (const theme of ['daylight', 'dark']) {
         ]).items[0]
       })
     );
-    await drag(loose.first(), group.nth(1), 8);
+    const source = (await loose.first().boundingBox())!;
+    const destination = headings.nth(1);
+    const dropBox = (await destination.boundingBox())!;
+    await page.mouse.move(source.x + 30, source.y + 14);
+    await page.mouse.down();
+    await page.mouse.move(dropBox.x + 28, dropBox.y + 12, { steps: 10 });
+    await page.mouse.move(dropBox.x + dropBox.width - 12, dropBox.y + 14, { steps: 10 });
+    await expect(destination).toHaveClass(/is-drop-target/);
+    const fill = await destination.evaluate((el) =>
+      getComputedStyle(el).getPropertyValue('--mar-fill-selection').trim()
+    );
+    expect(
+      resolvedColorToHex(await destination.evaluate((el) => getComputedStyle(el).backgroundColor))
+    ).toBe(fill);
+    await history.screenshot({ path: testInfo.outputPath('project-drop-' + theme + '.png') });
+    await page.mouse.up();
+    await expect(destination).not.toHaveClass(/is-drop-target/);
     expect((await membership).postDataJSON()).toEqual({ projectId: project.id });
     expect(moves).toHaveLength(3);
     pinFixture = false;
