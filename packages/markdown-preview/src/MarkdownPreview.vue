@@ -268,6 +268,23 @@ function onClick(event: MouseEvent): void {
   height: auto;
 }
 
+.markdown-file-preview:not(.markdown-body) :deep(.task-list-item) {
+  list-style: none;
+}
+
+.markdown-file-preview:not(.markdown-body) :deep(.task-list-item-checkbox) {
+  font: inherit;
+  inline-size: 1em;
+  block-size: 1em;
+  margin: 0;
+  margin-inline: -1.5em 0.25em;
+  vertical-align: -0.1em;
+}
+
+.markdown-file-preview :deep(.task-list-item-checkbox) {
+  accent-color: var(--mar-reply-emphasis, var(--mar-link-text));
+}
+
 .markdown-file-preview :deep(.task-list-item label) {
   display: inline;
   color: inherit;

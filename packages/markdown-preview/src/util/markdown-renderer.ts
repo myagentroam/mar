@@ -15,12 +15,13 @@ export function isLocalMarkdownReference(href: string): boolean {
 
 /** Consumer-specific rules may change presentation, never the raw HTML or sanitization policy. */
 export function createMarkdownRenderer(highlight?: (source: string, language: string) => string) {
+  // Wrap the original inline tokens. labelAfter rebuilds the label from raw Markdown.
   return new MarkdownIt({
     html: false,
     breaks: true,
     linkify: true,
     ...(highlight && { highlight })
-  }).use(taskLists, { enabled: true, label: true, labelAfter: true });
+  }).use(taskLists, { enabled: true, label: true });
 }
 
 export function renderMarkdown(

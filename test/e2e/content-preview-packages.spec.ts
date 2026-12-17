@@ -172,12 +172,22 @@ test('Both Markdown views share safe rendering and leave file activation to the 
   await page.goto(fixture.url + entry);
   const document = page.locator('#document');
   const rich = page.locator('#rich');
+  await page.addStyleTag({ content: ':root { --mar-reply-emphasis: #385b80; }' });
   for (const [surface, source] of [
     [document, 'document'],
     [rich, 'rich']
   ] as const) {
     await expect(surface.getByRole('heading', { name: 'Heading' })).toBeVisible();
     await expect(surface.getByRole('checkbox')).toBeChecked();
+    const task = surface.locator('.task-list-item');
+    await expect(task).toHaveText('Ready for review: Checklist');
+    await expect(task.locator('strong')).toHaveText('Ready');
+    await expect(task.locator('code')).toHaveText('review');
+    await task.getByRole('link', { name: 'Checklist' }).click();
+    await expect(surface.getByRole('checkbox')).toBeChecked();
+    await expect(page.locator('#opened-file')).toHaveText(`${source}:docs/checklist.md`);
+    await expect(surface.getByRole('checkbox')).toHaveCSS('accent-color', 'rgb(56, 91, 128)');
+    await expect(task).toHaveCSS('list-style-type', 'none');
     await expect(surface.locator('[data-test="raw-html"]')).toHaveCount(0);
     await expect(surface.getByRole('link', { name: 'Unsafe link' })).toHaveCount(0);
     await surface.getByRole('link', { name: 'Open notes' }).click();
