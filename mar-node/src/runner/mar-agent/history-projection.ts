@@ -8,6 +8,7 @@ import type { NodeAgentSession } from '../../session/contracts.js';
 import type { NodeConversationItem, NodeConversationTurn } from '../../runtime-model.js';
 import {
   MarAgentConversationNormalizer,
+  type MarAgentFileProjection,
   type MarAgentGeneratedImageArtifact
 } from './conversation-normalizer.js';
 import { publicGoalHistoryText } from '../../service/goal-runtime.js';
@@ -18,9 +19,8 @@ import {
 } from '../../session/runtime/conversation-projection.js';
 import { installsBlockedCompaction } from '../../session/runtime/work-process.js';
 
-interface MarAgentHistoryProjectionOptions {
+interface MarAgentHistoryProjectionOptions extends MarAgentFileProjection {
   readonly forkAfterTurnIds?: ReadonlySet<string | null>;
-  readonly projectChangePath?: (path: string) => string | undefined;
   readonly registerInputImages?: (
     entry: Extract<AgentSessionHistoryEntry, { readonly kind: 'user' }>
   ) => readonly (Record<string, unknown> | undefined)[];
@@ -62,7 +62,7 @@ export function projectMarAgentHistory(
   options: MarAgentHistoryProjectionOptions = {}
 ): NodeConversationTurn[] {
   const turns = new Map<string, MarAgentHistoryTurn>();
-  const normalizer = new MarAgentConversationNormalizer(options.projectChangePath);
+  const normalizer = new MarAgentConversationNormalizer(options);
   let lastTurnId: string | null = null;
   const ensure = (turnId: string, at: number, sequence: number) => {
     const existing = turns.get(turnId);

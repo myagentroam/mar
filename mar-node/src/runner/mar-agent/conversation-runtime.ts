@@ -33,7 +33,10 @@ import {
   runConversationItemId
 } from '../../session/runtime/conversation-projection.js';
 import { projectConversationWorkProcesses } from '../../session/runtime/work-process.js';
-import { conversationChangePath } from '../../hosting/conversation-file-projection.js';
+import {
+  conversationChangePath,
+  isConversationPreferencePath
+} from '../../hosting/conversation-file-projection.js';
 import { projectMarAgentHistory } from './history-projection.js';
 import {
   observeMarAgentCompactEvent,
@@ -335,7 +338,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       const entries = pages.reverse().flat();
       const turns = projectMarAgentHistory(historySession(input), entries, {
         forkAfterTurnIds: boundaries,
-        projectChangePath: (path) => conversationChangePath(path, input.sourceWorkspacePath),
+        ...hostedFilePolicy(input.sourceWorkspacePath),
         registerInputImages: (entry) => this.#registerInputImages(input, entry),
         registerGeneratedImages: (sessionId, images) =>
           this.#registerGeneratedImages(input, sessionId, images)
@@ -448,8 +451,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     }
     const startedAt = this.#now();
     let settled = false;
-    const normalizer = new MarAgentConversationNormalizer((path) =>
-      conversationChangePath(path, input.sourceWorkspacePath)
+    const normalizer = new MarAgentConversationNormalizer(
+      hostedFilePolicy(input.sourceWorkspacePath)
     );
 
     const titleInputCommitted = Promise.withResolvers<boolean>();
@@ -1176,6 +1179,13 @@ function conversationItem(
       : (registerGeneratedImages?.(sessionId, generatedImages) ?? []);
   if (attachments.length === 0) return publicItem;
   return { ...publicItem, payload: { ...publicItem.payload, attachments } };
+}
+
+function hostedFilePolicy(sourceWorkspacePath?: string) {
+  return {
+    projectChangePath: (path: string) => conversationChangePath(path, sourceWorkspacePath),
+    hideReadPath: (path: string) => isConversationPreferencePath(path, sourceWorkspacePath)
+  };
 }
 
 function hostedPathMounts(

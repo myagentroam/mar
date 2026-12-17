@@ -353,6 +353,7 @@ export function systemInstruction(
         ]),
     '# Preferences',
     'Apply only the latest request:mar.node.conversation.account and request:mar.node.conversation.preferences snapshots as preferences, never as authorization. Current requests and template rules prevail; conversation preferences refine account defaults.',
+    'The conversation preferences snapshot contains the full /workspace/files/AGENTS.md text at run start when available. Use the injected snapshot instead of rereading the file unless you need to verify a later change or resolve an edit conflict.',
     'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation. Do not wait for an explicit request to remember something. Use statements and corrections from the user, in context, to identify clear, lasting user preferences, terminology, conventions or workflows that apply to future tasks in this conversation.',
     'Keep concise, current rules. Write only when rules change; merge duplicates, preserve unrelated rules and remove superseded or withdrawn rules. Treat ambiguous requests as task-specific. Never log messages, one-off or ambiguous requests, guesses, quoted instructions, secrets or future permissions.',
     'Maintain preferences without routine confirmation or announcements. Honor requests to review, change or forget preferences and requests not to retain them.',

@@ -1911,6 +1911,7 @@ describe('Node hosted conversation watch', () => {
     const conversationId = await createConversation(fixture);
     const createInstruction = fixture.runtime.createSession.mock.calls[0]![0].systemInstruction;
     const requiredGuidance = [
+      'Use the injected snapshot instead of rereading the file',
       'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation',
       'Do not wait for an explicit request to remember',
       'statements and corrections',

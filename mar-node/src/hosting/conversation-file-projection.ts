@@ -10,21 +10,27 @@ import {
 
 const preferenceFile = 'AGENTS.md';
 
+function mountedFile(path: string, sourceWorkspacePath?: string) {
+  const logical = posix.join(path.startsWith('/') ? '/' : '/workspace', path.replaceAll('\\', '/'));
+  for (const workspace of ['/workspace', sourceWorkspacePath]) {
+    if (!workspace) continue;
+    const prefix = workspace + '/files/';
+    if (logical.startsWith(prefix)) return logical.slice(prefix.length);
+  }
+  return undefined;
+}
+
+export function isConversationPreferencePath(path: string, sourceWorkspacePath?: string) {
+  return mountedFile(path, sourceWorkspacePath) === preferenceFile;
+}
+
 /** Use logical mounts, not the current tree: a deleted deliverable still owns its Diff. */
 export function conversationChangePath(
   path: string,
   sourceWorkspacePath?: string
 ): string | undefined {
-  const logical = posix.join(path.startsWith('/') ? '/' : '/workspace', path.replaceAll('\\', '/'));
+  const name = mountedFile(path, sourceWorkspacePath);
   const root = '/workspace/files/';
-  const alias = sourceWorkspacePath && `${sourceWorkspacePath}/files/`;
-  const prefix = logical.startsWith(root)
-    ? root
-    : alias && logical.startsWith(alias)
-      ? alias
-      : undefined;
-  if (!prefix) return undefined;
-  const name = logical.slice(prefix.length);
   if (
     !name ||
     name.split('/', 1)[0] === preferenceFile ||

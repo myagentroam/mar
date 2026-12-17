@@ -816,7 +816,7 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it('publishes only deliverable changes in live and replayed Chat patches', async () => {
+  it('filters preference reads and patches from live and replayed Chat items', async () => {
     const target = {
       conversationId: 'conversation-1',
       sessionId: 'session-1',
@@ -934,6 +934,44 @@ describe('MAR Agent hosted conversation runtime', () => {
         permissionStop
       }
     );
+    for (const [callId, paths] of Object.entries({
+      preferences: ['/workspace/files/AGENTS.md'],
+      batch: ['/projects/template/files/AGENTS.md', 'files/sub/AGENTS.md'],
+      failed: ['files/sub/../AGENTS.md']
+    })) {
+      const read = { ...base, toolName: 'read', callId, parentCallId: 'cell' };
+      events.push({
+        ...read,
+        type: 'tool.started',
+        sequence: events.length + 2,
+        eventId: callId,
+        input: { reads: paths.map((path) => ({ path })) }
+      });
+      const end = { ...read, eventId: callId + '-end', sequence: events.length + 2 };
+      if (callId === 'failed')
+        events.push({
+          ...end,
+          type: 'tool.failed',
+          code: 'READ_FAILED',
+          message: 'private preference'
+        });
+      else
+        events.push({
+          ...end,
+          type: 'tool.completed',
+          summary: 'private preference\nvisible',
+          outputTruncation: 'SOURCE',
+          data: {
+            mode: 'batch',
+            results: paths.map((path, index) => ({
+              path,
+              startLine: 1,
+              endLine: 1,
+              contentRange: index ? { start: 19, end: 26 } : { start: 0, end: 18 }
+            }))
+          }
+        });
+    }
     const eventsPage = {
       entries: [
         historyEntries(1)[0],
@@ -974,6 +1012,22 @@ describe('MAR Agent hosted conversation runtime', () => {
     await run.completion;
     const history = conversationTurnSchema.parse((await runtime.history(target)).turns[0]);
     for (const items of [live, history.items]) {
+      const reads = items.filter(
+        (item) => (item as { payload: { toolName?: string } }).payload.toolName === 'read'
+      );
+      expect(reads).toHaveLength(items === live ? 2 : 1);
+      expect(JSON.stringify(reads)).not.toContain('private preference');
+      expect(JSON.stringify(reads)).not.toContain('files/AGENTS.md');
+      expect(reads.at(-1)).toMatchObject({
+        status: 'COMPLETED',
+        payload: {
+          toolPresentation: {
+            paths: ['files/sub/AGENTS.md'],
+            results: [{ path: 'files/sub/AGENTS.md', contentRange: { start: 0, end: 7 } }]
+          },
+          output: { blocks: [{ text: 'visible' }], truncation: 'SOURCE' }
+        }
+      });
       const changes = items.filter((item) => (item as { kind: string }).kind === 'file_change');
       expect(items).toContainEqual(
         expect.objectContaining({
