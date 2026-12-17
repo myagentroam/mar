@@ -1,4 +1,4 @@
-import { RETENTION_DAYS, dayOf, dayStart, dayAtOffset } from './system-status-calendar.js';
+import { retainedStartDay, dayOf, dayStart, dayAtOffset } from './system-status-calendar.js';
 import {
   statusKeys,
   type StatusDay,
@@ -208,7 +208,7 @@ export class SystemStatusMetrics implements SystemStatusSink {
     this.day = dayOf(this.cursor);
     this.gap = gap;
     const previousDay = dayAtOffset(this.day, -1);
-    const retainedStart = dayAtOffset(this.day, 1 - RETENTION_DAYS);
+    const retainedStart = retainedStartDay(this.day);
     for (const [date, bucket] of this.buckets) {
       if (date >= previousDay) continue;
       // Don't evict a pending gap or retry before the store can snapshot it.

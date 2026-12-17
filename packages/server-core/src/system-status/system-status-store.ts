@@ -1,5 +1,6 @@
 import {
   RETENTION_DAYS,
+  retainedStartDay,
   dayOf,
   dayStart,
   dayAtOffset,
@@ -165,20 +166,18 @@ function serializePresence(state: NodePresenceState): string {
 
 function closeCompletedDays(
   state: NodePresenceState,
-  until: number,
+  retainedFrom: number,
+  midnight: number,
   totals: Map<string, NodePresenceTotals>
 ): NodePresenceState {
   const snapshot = { ...state };
-  if (!snapshot.enabled) return snapshot;
-  while (dayOf(snapshot.intervalAt) < dayOf(until)) {
-    const boundary = dayStart(dayOf(snapshot.intervalAt), 1);
-    settlePresenceInterval(snapshot.id, snapshot, boundary, totals);
-    snapshot.intervalAt = boundary;
+  if (snapshot.intervalAt < midnight) {
+    // The interval splitter owns civil-day boundaries. Only materialize retained days.
+    snapshot.intervalAt = Math.max(snapshot.intervalAt, retainedFrom);
+    settlePresenceInterval(snapshot.id, snapshot, midnight, totals);
+    snapshot.intervalAt = midnight;
   }
   return snapshot;
-}
-function dayWindowStart(now: number): string {
-  return dayAtOffset(dayOf(now), 1 - RETENTION_DAYS);
 }
 
 /**
@@ -200,7 +199,6 @@ export class SystemStatusStore {
   private readonly dirtyNodeDays = new Set<string>();
   private readonly disabledNodes = new Set<string>();
   private readonly deletedNodes = new Set<string>();
-  private checkpoint: number | null = null;
   private currentTime: number | null = null;
   private lastPresenceDay: string | null = null;
 
@@ -219,20 +217,18 @@ export class SystemStatusStore {
       'SELECT snapshot_at FROM system_status_checkpoint WHERE checkpoint_id=1 AND time_zone=?',
       [this.timeZone]
     );
-    const checkpoint = number(checkpointRows[0]?.snapshot_at ?? null) ?? null;
-    const checkpointDay =
-      checkpoint === null || dayOf(checkpoint) < dayWindowStart(now) ? null : dayOf(checkpoint);
-    const currentDay = dayOf(now);
-    const recoveryDays = [
-      ...new Set([checkpointDay, currentDay].filter((day): day is string => day !== null))
-    ];
-    const dayPlaceholders = recoveryDays.map(() => '?').join(',');
-    const [dayRows] = recoveryDays.length
-      ? await this.pool.query<DayRow[]>(
-          `SELECT * FROM system_status_days WHERE time_zone=? AND status_day IN (${dayPlaceholders}) ORDER BY status_day,component,node_id`,
-          [this.timeZone, ...recoveryDays]
-        )
-      : [[], []];
+    // Expired checkpoints cannot contribute to either service or node recovery.
+    const currentDay = this.lastPresenceDay;
+    const saved = number(checkpointRows[0]?.snapshot_at ?? null);
+    const checkpoint =
+      saved !== undefined && dayOf(saved) >= retainedStartDay(currentDay) ? saved : null;
+    const recoveryDays = new Set([currentDay]);
+    if (checkpoint !== null) recoveryDays.add(dayOf(checkpoint));
+    const dayPlaceholders = [...recoveryDays].map(() => '?').join(',');
+    const [dayRows] = await this.pool.query<DayRow[]>(
+      `SELECT * FROM system_status_days WHERE time_zone=? AND status_day IN (${dayPlaceholders}) ORDER BY status_day,component,node_id`,
+      [this.timeZone, ...recoveryDays]
+    );
     const [incidentRows] = await this.pool.query<IncidentRow[]>(
       'SELECT * FROM system_status_incidents ORDER BY started_at DESC,incident_id DESC LIMIT ?',
       [MAX_INCIDENTS]
@@ -276,7 +272,6 @@ export class SystemStatusStore {
     for (const incident of incidents)
       this.persistedIncidents.set(incidentId(incident), serializeIncident(incident));
 
-    this.checkpoint = checkpoint;
     const enabledNodeIds = new Set(enabledNodes.map((node) => node.id));
     this.presence.clear();
     this.persistedPresence.clear();
@@ -326,7 +321,7 @@ export class SystemStatusStore {
     return {
       days: [...this.daySnapshots.values()],
       incidents,
-      checkpoint: this.checkpoint
+      checkpoint
     };
   }
 
@@ -339,11 +334,11 @@ export class SystemStatusStore {
     this.currentTime = now;
     const today = dayOf(now);
     const previousDay = dayAtOffset(today, -1);
-    const retainedStart = dayWindowStart(now);
-    const activeDaySnapshots = dayInput.filter(
-      (day) => day.day >= retainedStart && day.day <= today
-    );
-    for (const day of activeDaySnapshots) {
+    const retainedStart = retainedStartDay(today);
+    // Apply one write window to both service and node snapshots, including retries.
+    const inWindow = (day: string) => day >= retainedStart && day <= today;
+    for (const day of dayInput) {
+      if (!inWindow(day.day)) continue;
       const id = statusDayId(day);
       this.daySnapshots.set(id, day);
     }
@@ -356,8 +351,12 @@ export class SystemStatusStore {
             return day ? [[key, { ...day }] as const] : [];
           })
         );
+    const retainedFrom = dayStart(retainedStart);
+    const midnight = dayStart(today);
     const presenceSnapshots = closesDay
-      ? [...this.presence.values()].map((state) => closeCompletedDays(state, now, nodeDaySnapshot))
+      ? [...this.presence.values()].map((state) =>
+          closeCompletedDays(state, retainedFrom, midnight, nodeDaySnapshot)
+        )
       : [...this.dirtyPresence].flatMap((id) => {
           const state = this.presence.get(id);
           return state ? [{ ...state }] : [];
@@ -373,14 +372,13 @@ export class SystemStatusStore {
           this.dirtyNodeDays.add(key);
 
     const dayWrites = [...this.daySnapshots.values()].filter(
-      (day) =>
-        day.day >= retainedStart &&
-        day.day <= today &&
-        this.persistedDays.get(statusDayId(day)) !== serializeDay(day)
+      (day) => inWindow(day.day) && this.persistedDays.get(statusDayId(day)) !== serializeDay(day)
     );
     const nodeDayWrites = [...this.dirtyNodeDays].flatMap((key) => {
       const day = nodeDaySnapshot.get(key);
-      return day && this.persistedNodeDays.get(key) !== JSON.stringify(day) ? [day] : [];
+      return day && inWindow(day.day) && this.persistedNodeDays.get(key) !== JSON.stringify(day)
+        ? [day]
+        : [];
     });
     const incidentMap = new Map(
       incidentInput.slice(0, MAX_INCIDENTS).map((incident) => [incidentId(incident), incident])
@@ -528,7 +526,7 @@ export class SystemStatusStore {
       );
       await connection.execute(
         `DELETE FROM system_status_days WHERE status_day<? ORDER BY status_day LIMIT ${MAX_CLEANUP_ROWS}`,
-        [dayWindowStart(now)]
+        [retainedStart]
       );
       await connection.commit();
 
@@ -579,8 +577,8 @@ export class SystemStatusStore {
           if (day.day < previousDay) {
             this.nodeDays.delete(key);
             this.persistedNodeDays.delete(key);
+            this.dirtyNodeDays.delete(key);
           }
-      this.checkpoint = now;
       this.lastPresenceDay = today;
     } catch (error) {
       await connection.rollback();
@@ -591,7 +589,7 @@ export class SystemStatusStore {
   }
 
   async history(startDay: string, key?: StatusKey): Promise<SystemStatusDaySnapshot[]> {
-    const minDay = this.currentTime === null ? startDay : dayWindowStart(this.currentTime);
+    const minDay = this.currentTime === null ? startDay : retainedStartDay(dayOf(this.currentTime));
     const boundedStart = startDay < minDay ? minDay : startDay;
     const [rows] = await this.pool.query<DayRow[]>(
       `SELECT * FROM system_status_days WHERE node_id='' AND time_zone=? AND status_day>=?${key === undefined ? '' : ' AND component=?'} ORDER BY status_day,component LIMIT ?`,

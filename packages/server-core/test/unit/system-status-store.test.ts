@@ -338,3 +338,72 @@ it('keeps the summary usable but does not cache an unavailable detail as empty h
     await status.close();
   }
 });
+
+it('does not rewrite an expired node interval on restart after a long outage', async () => {
+  const { pool, query, writes } = fixture();
+  const store = new SystemStatusStore(pool);
+  const now = new Date(2026, 11, 17, 12).getTime();
+  const checkpoint = new Date(2026, 8, 18, 12).getTime();
+  query
+    .mockResolvedValueOnce([[{ snapshot_at: checkpoint }], []])
+    .mockResolvedValueOnce([[], []])
+    .mockResolvedValueOnce([[], []])
+    .mockResolvedValueOnce([
+      [
+        {
+          node_id: 'node-1',
+          display_name: 'Builder',
+          enabled: 1,
+          online: 1,
+          changed_at: checkpoint - 60000,
+          observed_at: checkpoint - 60000
+        }
+      ],
+      []
+    ]);
+  expect((await store.recover(now)).checkpoint).toBeNull();
+  await store.flush(now, [], []);
+  expect(writes.filter(({ sql }) => sql.includes('INSERT INTO system_status_days'))).toEqual([]);
+  expect((await store.page(1, 1, now + 1000)).items[0]?.days[0]).toMatchObject({
+    onlineMs: 0,
+    observedMs: 1000,
+    gap: true
+  });
+});
+
+it('only writes the retained part of node intervals after a long checkpoint outage', async () => {
+  const { pool, writes } = fixture();
+  const store = new SystemStatusStore(pool);
+  const start = new Date(2026, 8, 18, 12).getTime();
+  await store.recover(start);
+  store.transition('node-1', true, start);
+  await store.flush(new Date(2026, 11, 17, 12).getTime(), [], []);
+  const values = writes
+    .filter(({ sql }) => sql.includes('INSERT INTO system_status_days'))
+    .flatMap(({ values }) => values ?? []);
+  expect(values).not.toContain('2026-09-18');
+  expect(values).toContain('2026-09-19');
+  expect(values).toContain('2026-12-16');
+});
+
+it('excludes already settled expired totals while keeping a concurrent disconnect', async () => {
+  const { pool, writes } = fixture();
+  const store = new SystemStatusStore(pool);
+  const start = new Date(2026, 8, 18, 12).getTime();
+  const now = new Date(2026, 11, 17, 12).getTime();
+  await store.recover(start);
+  store.transition('node-1', true, start);
+  store.transition('node-1', false, start + 1000);
+  store.transition('node-1', true, start + 2000);
+  const flushing = store.flush(now, [], []);
+  store.transition('node-1', false, now + 1000);
+  await flushing;
+  expect(writes.some(({ values }) => values?.includes('2026-09-18'))).toBe(false);
+  writes.length = 0;
+  await store.flush(now + 2000, [], []);
+  const values = writes
+    .filter(({ sql }) => sql.includes('INSERT INTO system_status_days'))
+    .flatMap(({ values }) => values ?? []);
+  expect(values).not.toContain('2026-12-14');
+  expect(values).toContain('2026-12-17');
+});

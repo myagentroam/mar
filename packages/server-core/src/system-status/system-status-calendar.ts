@@ -20,3 +20,7 @@ export function dayStart(day: string, offset = 0): number {
 export function dayAtOffset(day: string, offset: number): string {
   return dayOf(dayStart(day, offset));
 }
+
+export function retainedStartDay(today: string): string {
+  return dayAtOffset(today, 1 - RETENTION_DAYS);
+}
