@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Configure and Use MAR Agent
@@ -275,7 +275,9 @@ Synchronization never installs dependencies. In a regular workspace, the Agent m
 
 Shared Python packages are defaults for tasks such as document processing. They match the Node service’s Python version, which may differ from your project’s. Projects can use venv, uv or Conda. Activating an environment may leave `PYTHONPATH` intact. For isolation, override or remove it in the project command, for example `env -u PYTHONPATH .venv/bin/python main.py` in a POSIX shell or `Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue; .\.venv\Scripts\python.exe main.py` in PowerShell.
 
-To serve both workspaces and conversations on Linux, publish reviewed, root-owned releases under `/opt/mar/releases/<version>`. Make the tree and parents non-writable by group and others. Point `/opt/mar/packages` at the release and keep the previous target until active runs finish. Never include secrets or user files. This takes precedence over personal packages. Only runs with an authorized template connector receive the read-only runtime at `/runtime/packages`. The sandbox does not inherit the host account’s home directory.
+On Linux, conversations use `/opt/mar/packages` first. Only when that entry is absent do they use `$HOME/.mar/packages` from the Node service account. The two trees are not combined. Only runs with an authorized template connector mount dependency subdirectories read-only under `/runtime/packages`, never the entire home directory. Check the mount with `echo "$MAR_PACKAGES_HOME"`.
+
+For personal packages, use real directories without symlinks from the home directory through the package and command directories. They must be owned by the service account or root and not writable by group or others. On shared Nodes, publish reviewed dependencies under `/opt/mar/releases/<version>` and point `/opt/mar/packages` at the release. Keep the tree and its parents root-owned and non-writable by group and others. Keep the previous release until active runs finish. Never store credentials or user files in dependency directories.
 
 In **Connectors → New**, choose **Custom connector** and an owner, select a ZIP package and click **Create**. Configuration opens after installation. If the version has changed, review the current version and open **Edit** manually. Canceling leaves the instance disabled for later configuration.
 
