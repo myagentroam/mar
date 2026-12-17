@@ -69,7 +69,9 @@
           return {
             items,
             canCreateConversation: chat,
-            nodes: [{ id: 'node', name: 'linux', connected: true, webhookSupported: true }],
+            nodes: chat
+              ? []
+              : [{ id: 'node', name: 'linux', connected: true, webhookSupported: true }],
             total: items.length,
             page: 1,
             pageSize: 20,
@@ -77,6 +79,8 @@
             unavailableNodeIds: []
           };
         if (path.startsWith('/api/automations/task?')) return { task, proposals: [], mine: true };
+        if (chat && path.startsWith('/api/automations/task/webhook/secrets?'))
+          return { secrets: [{ id: 'signing', name: 'Hook', createdAt: 1 }] };
         if (chat && path === '/api/automations/preview') return { timezone: 'UTC', times: [] };
         if (chat && init?.method === 'PUT') {
           window.saved = JSON.parse(init.body);

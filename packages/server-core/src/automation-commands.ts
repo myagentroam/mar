@@ -267,7 +267,7 @@ export class AutomationCommands {
         ? patch
         : input.action === 'pause'
           ? { enabled: false }
-          : { enabled: true, conversation: scope.conversation! }
+          : { enabled: true, ownerUserId: scope.userId, conversation: scope.conversation! }
     );
     auditAutomationChange(this.options.audits, scope.userId, scope, task.id, 'update');
     this.options.changed(scope);

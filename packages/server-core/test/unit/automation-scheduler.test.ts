@@ -1,3 +1,4 @@
+import { InboundChannel } from '../../src/inbound-channel.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutomationScheduler, AutomationSessionPins } from '../../src/automation-scheduler.js';
 import type { AutomationClaim, AutomationTask } from '../../src/automation-store.js';
@@ -95,14 +96,42 @@ function setup() {
   };
   const dispatch = vi.fn<ConstructorParameters<typeof AutomationScheduler>[0]['dispatch']>();
   const onError = vi.fn();
-  const scheduler = new AutomationScheduler({ store, dispatch, onError });
-  return { store, dispatch, scheduler, onError };
+  const observe = vi.fn();
+  const channels = new InboundChannel({ dispatch, observe });
+  const scheduler = new AutomationScheduler({ store, dispatch, onError, channels });
+  return { store, dispatch, scheduler, onError, observe };
 }
 
 describe('Server automation scheduler', () => {
   beforeEach(() => vi.useFakeTimers({ now: dueAt }));
   afterEach(() => vi.useRealTimers());
 
+  it('observes a queued chat webhook without letting the observer change acceptance', async () => {
+    const { store, dispatch, scheduler, observe } = setup();
+    store.claimWebhook.mockResolvedValue({
+      ...webhook,
+      task: { ...task, conversation: { id: 'chat', templateId: 'template' } }
+    });
+    observe.mockImplementation(() => {
+      throw new Error('observer unavailable');
+    });
+    dispatch.mockImplementation(async ({ begin }) => {
+      await begin();
+      return { queueItemId: 'queue', sessionId: 'chat' };
+    });
+    await scheduler.start();
+    await expect(scheduler.webhook(verified, delivery)).resolves.toEqual({ accepted: true });
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ channel: 'github', conversationId: 'chat' }),
+      'queued'
+    );
+    expect(store.accepted).toHaveBeenCalledWith(expect.anything(), {
+      queueItemId: 'queue',
+      sessionId: 'chat'
+    });
+    scheduler.stop();
+    await scheduler.drain();
+  });
   it('skips a recurring occurrence when the Node is unavailable', async () => {
     const { store, dispatch, scheduler } = setup();
     store.due.mockResolvedValueOnce([task]);
@@ -459,7 +488,7 @@ describe('Server automation scheduler', () => {
   });
 
   it('does not acknowledge or release a delivery when the result is unknown after the gate', async () => {
-    const { store, dispatch, scheduler } = setup();
+    const { store, dispatch, scheduler, observe } = setup();
     const disconnected = new Error('NODE_CONNECTION_REPLACED');
     dispatch.mockImplementationOnce(async ({ begin }) => {
       await begin();
@@ -467,6 +496,14 @@ describe('Server automation scheduler', () => {
     });
     await scheduler.start();
     await expect(scheduler.webhook(verified, delivery)).rejects.toBe(disconnected);
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        channel: 'github',
+        messageId: 'webhook',
+        workspaceId: task.workspaceId
+      }),
+      'failed'
+    );
     expect(store.closeUnaccepted).toHaveBeenCalledWith(
       webhook,
       'FAILED',

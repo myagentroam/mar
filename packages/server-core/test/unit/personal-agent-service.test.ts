@@ -510,25 +510,6 @@ it('denies scheduled writes and remote capabilities', async () => {
   expect(directory.requestNode).not.toHaveBeenCalled();
 });
 
-it('fences a pending automatic wake across disabling and reenabling', async () => {
-  const { service, execute, directory } = fixture();
-  const call = () =>
-    service.invoke('host', {
-      ...source,
-      wake: { kind: 'notification', autoRevision: 4, messageId: 'notice' },
-      command: { action: 'nodes' }
-    });
-  for (const [auto_handle, auto_revision] of [
-    [0, 4],
-    [1, 6]
-  ]) {
-    execute.mockResolvedValueOnce([[{ template_id: 'tpl', auto_handle, auto_revision }]]);
-    await expect(call()).rejects.toThrow('RESOURCE_ACCESS_DENIED');
-  }
-  expect(directory.nodes).not.toHaveBeenCalled();
-  execute.mockResolvedValueOnce([[{ template_id: 'tpl', auto_handle: 1, auto_revision: 4 }]]);
-  await expect(call()).resolves.toMatchObject({ nodes: [{ id: 'node', canUseNode: true }] });
-});
 it('rejects remote operations without opening a delegated terminal for scheduled runs', async () => {
   const { service, directory } = fixture();
   await expect(

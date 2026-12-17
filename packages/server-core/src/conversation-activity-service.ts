@@ -31,7 +31,8 @@ export class ConversationActivityService {
 
   constructor(
     private readonly templates: Pick<ConversationTemplateService, 'assertCanUse'>,
-    private readonly push: (userId: number, message: object) => void
+    private readonly push: (userId: number, message: object) => void,
+    private readonly idle?: (userId: number, nodeId: string, conversationId: string) => void
   ) {}
 
   async consume(nodeId: string, value: unknown): Promise<boolean> {
@@ -59,6 +60,8 @@ export class ConversationActivityService {
       return false;
     }
     entry.current = projection;
+    if (projection.activity.status === 'IDLE')
+      this.idle?.(projection.userId, nodeId, projection.conversationId);
     this.push(
       projection.userId,
       conversationActivityMessageSchema.parse({

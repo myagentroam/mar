@@ -19,6 +19,7 @@ describe('Hosted Conversation Run ownership', () => {
     const store = { findMessage: vi.fn(() => undefined) };
     const runs = new ConversationRuns({
       onHistoryPruned: vi.fn(),
+      isDeleting: () => false,
       store: store as never,
       conversationWatch: {} as never,
       now: Date.now,
@@ -30,11 +31,11 @@ describe('Hosted Conversation Run ownership', () => {
       modelUsage: undefined
     });
     const begin = vi.fn(() => gate);
-    const first = runs.admitMessage(1, 'conversation', 'message', begin);
-    expect(runs.admitMessage(1, 'conversation', 'message', begin)).toBe(first);
-    await expect(runs.admitMessage(1, 'conversation', 'other', begin)).rejects.toThrow(
-      'CONVERSATION_RUN_ACTIVE'
-    );
+    const first = runs.admitMessage(1, 'conversation', 'message', undefined, false, begin);
+    expect(runs.admitMessage(1, 'conversation', 'message', undefined, false, begin)).toBe(first);
+    await expect(
+      runs.admitMessage(1, 'conversation', 'other', undefined, true, begin)
+    ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
     expect(begin).toHaveBeenCalledOnce();
     release();
     await first;
@@ -43,6 +44,7 @@ describe('Hosted Conversation Run ownership', () => {
   it('does not release a replacement when an older settlement completes', () => {
     const runs = new ConversationRuns({
       onHistoryPruned: vi.fn(),
+      isDeleting: () => false,
       store: {} as never,
       conversationWatch: {} as never,
       now: Date.now,
@@ -73,6 +75,7 @@ describe('Hosted Conversation Run ownership', () => {
     async (alreadyStopping) => {
       const runs = new ConversationRuns({
         onHistoryPruned: vi.fn(),
+        isDeleting: () => false,
         store: {} as never,
         conversationWatch: {} as never,
         now: Date.now,
@@ -87,7 +90,7 @@ describe('Hosted Conversation Run ownership', () => {
       const pending = new Promise<void>((resolve) => {
         release = resolve;
       });
-      runs.acceptMessage('conversation\0message', pending);
+      runs.acceptMessage('conversation', 'message', pending);
       const active = alreadyStopping
         ? { ...handle('run'), cancel: vi.fn(() => false) }
         : handle('run');

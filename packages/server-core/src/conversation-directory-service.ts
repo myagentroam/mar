@@ -133,14 +133,20 @@ export class ConversationDirectoryService {
     };
   }
 
-  /** Snapshot the separately versioned preference for notification authorization checks. */
+  /** Snapshot the separately versioned preference for event delivery. */
   async autoTarget(
-    userId: number
+    userId: number,
+    checkAccess = false
   ): Promise<
     { nodeId: string; conversationId: string; revision: number; autoRevision: number } | undefined
   > {
     const { target, revision, autoHandle, autoRevision } = await readBinding(this.pool, userId);
     if (!autoHandle || !target) return undefined;
+    if (checkAccess) {
+      const item = await this.readItem(userId, target.nodeId, target.conversationId);
+      if (!item || !(await this.isAuthorized(userId, item.nodeId, item.templateId)))
+        return undefined;
+    }
     return { ...target, revision, autoRevision };
   }
 

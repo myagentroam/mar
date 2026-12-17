@@ -1,8 +1,5 @@
 import { NotificationPreferenceStore } from '@myagentroam/server-core/notification-preferences';
-import {
-  NotificationDeliveryService,
-  type AutoHandleNotification
-} from '@myagentroam/server-core/notification-delivery-service';
+import { NotificationDeliveryService } from '@myagentroam/server-core/notification-delivery-service';
 import { MailNotificationService } from '@myagentroam/server-core/mail-notification-service';
 import type { MailSmtpService } from '@myagentroam/server-core/mail-smtp-service';
 import type { MailTemplateService } from '@myagentroam/server-core/mail-template-service';
@@ -43,7 +40,7 @@ export function composeServerNotifications(input: {
   webPushSubject?: string | undefined;
   now: () => number;
   transport: WebPushTransport | undefined;
-  autoHandle?: AutoHandleNotification;
+  onWorkEvent: import('@myagentroam/server-core/personal-agent-wake').PersonalAgentWake['notify'];
 }) {
   const {
     app,
@@ -71,7 +68,8 @@ export function composeServerNotifications(input: {
     now,
     authorizeConversation,
     (...args) => delivery.created(...args),
-    input.conversationTitle
+    input.conversationTitle,
+    input.onWorkEvent
   );
   const dispatcher = new WebPushDispatcher({
     configuration,
@@ -87,7 +85,6 @@ export function composeServerNotifications(input: {
     preferences,
     notifications,
     pending: (nodeId, request) => nodeControl.notificationAttentionPending(nodeId, request),
-    ...(input.autoHandle === undefined ? {} : { autoHandle: input.autoHandle }),
     preview: (userId, message) => nodeControl.pushUserWorkbench(userId, message),
     push: dispatcher,
     mail: new MailNotificationService(database, input.smtp, input.mailTemplates, publicOrigin),

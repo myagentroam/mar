@@ -101,6 +101,14 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       ).toBeUndefined();
       const active = (await store.get(hosted, created.taskId))!;
       expect(active.notifyOnTerminal).toBe(false);
+      const chatSecrets = new AutomationWebhookStore(pool, Buffer.alloc(32, 2));
+      const chatScope = {
+        ...hosted,
+        ownerUserId: 1,
+        taskId: active.id,
+        generation: active.webhookGeneration
+      };
+      await chatSecrets.create(chatScope, null);
       expect(await store.withoutScheduledConversations('node', ['chat', 'other'])).toEqual([
         'other'
       ]);
@@ -136,6 +144,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       await expect(
         commandsForChat.invokeConversation('node', {
           ...chat,
+          templateId: 'stale',
+          command: { action: 'resume', taskId: active.id, expectedRevision: 3 }
+        })
+      ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+      await expect(
+        commandsForChat.invokeConversation('node', {
+          ...chat,
           command: { action: 'resume', taskId: active.id, expectedRevision: 3 }
         })
       ).resolves.toMatchObject({ enabled: true, revision: 4 });
@@ -151,6 +166,8 @@ test('Server automation owns the cursor, revision and deletion without a Node co
         pauseConversationTasks(c, { ...chat, nodeId: 'node' }, true)
       );
       expect(await store.get(hosted, active.id)).toMatchObject({ sessionId: null, revision: 6 });
+      expect(await chatSecrets.list(chatScope)).toEqual([]);
+      await expect(chatSecrets.create(chatScope, null)).rejects.toThrow('SCHEDULE_NOT_FOUND');
       await store.remove(hosted, active.id, 6);
 
       // Losing the template on a later trigger must settle earlier catch-up attempts too.

@@ -65,7 +65,8 @@ describe('Server hosted conversation activity service', () => {
 it('serves the latest authorized activity before any Watch, including lookup and reconnect', async () => {
   const push = vi.fn();
   const check = vi.fn().mockResolvedValue({ nodeId: 'n' });
-  const activity = new ConversationActivityService({ assertCanUse: check }, push);
+  const idle = vi.fn();
+  const activity = new ConversationActivityService({ assertCanUse: check }, push, idle);
   const row = {
     node_id: 'n',
     conversation_id: 'c',
@@ -123,6 +124,7 @@ it('serves the latest authorized activity before any Watch, including lookup and
   expect(await page()).toMatchObject({ status: 'RUNNING', version: 1 });
   check.mockRejectedValueOnce(new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED'));
   expect(await send(2, 'IDLE')).toBe(false);
+  expect(idle).toHaveBeenCalledExactlyOnceWith(actor.userId, 'n', 'c');
   expect((await page()).status).toBe('IDLE');
   const pending = Promise.withResolvers<{ nodeId: string }>();
   check.mockReturnValueOnce(pending.promise);

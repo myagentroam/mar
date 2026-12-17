@@ -14,8 +14,16 @@ const runner = scheduledNewSessionSchema.shape.runner;
 /** Reserved owner partition of the automation index. Never a Workspace grant or a Session ID. */
 export const conversationAutomationScope = (userId: number) => '@conversation:' + userId;
 export const isConversationAutomationScope = (key: string) => key.startsWith('@conversation:');
+const webhookContext = z
+  .strictObject({
+    provider: automationWebhookChannelSchema,
+    target: webhookTargetSchema.optional()
+  })
+  .optional();
 export const conversationAutomationSchema = z.strictObject({
   executionId,
+  source: z.enum(['timed', 'webhook']).optional(),
+  webhookContext,
   notifyOnTerminal: z.boolean()
 });
 export type ConversationAutomation = z.infer<typeof conversationAutomationSchema>;
@@ -37,12 +45,7 @@ export const automationDispatchSchema = z
     workspaceId: z.string().min(1).max(128),
     ownerUserId: z.number().int().positive().safe(),
     objective: scheduledTaskFields.objective,
-    webhookContext: z
-      .strictObject({
-        provider: automationWebhookChannelSchema,
-        target: webhookTargetSchema.optional()
-      })
-      .optional(),
+    webhookContext,
     source: z.enum(['timed', 'webhook']),
     target: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('existing'), sessionId, runner }),

@@ -2775,6 +2775,19 @@ describe('Web Conversation Workspace Service', () => {
     }
   );
 
+  it('acknowledges a queued message without synthesizing a Run or Turn', async () => {
+    const workspace = service(
+      vi.fn().mockResolvedValue({ conversation: snapshot.conversation, queueItemId: 'item-1' })
+    );
+    workspace.selectConversation('node-1', 'conversation-1', snapshot as never);
+    vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
+    const previous = workspace.snapshot.value?.run;
+    await expect(
+      workspace.sendMessage({ prompt: 'Next', attachmentIds: [], clientMessageId: 'queued' })
+    ).resolves.toEqual({ queueItemId: 'item-1' });
+    expect(workspace.snapshot.value?.run).toBe(previous);
+    expect(workspace.turns.value).toEqual([]);
+  });
   it.each(['SEND', 'REPLACE_CURRENT'] as const)(
     'maps %s to the Hosted wire contract and leaves history untouched on failure',
     async (deliveryIntent) => {

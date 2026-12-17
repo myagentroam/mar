@@ -47,12 +47,8 @@ export type PersonalAgentQuestionCall = (
 /** Routes PA question operations to Node and returns only the bounded public projection. */
 export async function personalAgentQuestions(
   command: PersonalAgentQuestionsCommand,
-  call: PersonalAgentQuestionCall,
-  attention?: { runId: string; id: string }
+  call: PersonalAgentQuestionCall
 ): Promise<PersonalAgentQuestionsResponse | PersonalAgentQuestionAnswerReceipt> {
-  const expectedItemId = attention?.id;
-  if (expectedItemId !== undefined && (expectedItemId.length === 0 || expectedItemId.length > 128))
-    throw new Error('USER_INPUT_INVALID');
   if (command.action === 'questions') {
     const raw = await call('session.get', {
       workspaceId: command.workspaceId,
@@ -80,15 +76,7 @@ export async function personalAgentQuestions(
         questionIds.add(question.id);
       }
     }
-    return attention === undefined
-      ? parsed.data
-      : {
-          ...parsed.data,
-          requests:
-            parsed.data.runId === attention.runId
-              ? parsed.data.requests.filter((request) => request.itemId === attention.id)
-              : []
-        };
+    return parsed.data;
   }
 
   if (command.action !== 'question.answer') throw new Error('PERSONAL_AGENT_COMMAND_UNSUPPORTED');
@@ -97,8 +85,7 @@ export async function personalAgentQuestions(
     sessionId: command.sessionId,
     runId: command.runId,
     requestId: command.requestId,
-    answers: command.answers,
-    ...(expectedItemId === undefined ? {} : { expectedItemId })
+    answers: command.answers
   }).catch((error: unknown) => {
     if (error instanceof NodeRequestError)
       throw error.unconfirmedWrite('REMOTE_OPERATION_OUTCOME_UNKNOWN');

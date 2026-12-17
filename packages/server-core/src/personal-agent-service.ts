@@ -19,7 +19,6 @@ import { personalAgentWork, type WorkInputs } from './personal-agent-work.js';
 import { readPersonalOverview, type OverviewSources } from './personal-agent-overview.js';
 import { listPersonalAgentSessions } from './personal-agent-directory.js';
 import { personalAgentQuestions } from './personal-agent-questions.js';
-import { assertNotificationAction } from './personal-agent-notification.js';
 interface Directory {
   overview?: OverviewSources;
   openTerminal(
@@ -68,10 +67,10 @@ export class PersonalAgentService {
   }
   async invoke(
     sourceNode: string,
-    { userId, revision, conversationId, command, source, messageId, wake }: PersonalAgentRequest
+    { userId, revision, conversationId, command, source, messageId }: PersonalAgentRequest
   ) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT d.template_id,p.auto_handle,p.auto_revision FROM personal_agents p JOIN users u ON u.id=p.user_id AND u.enabled=TRUE
+      `SELECT d.template_id FROM personal_agents p JOIN users u ON u.id=p.user_id AND u.enabled=TRUE
   JOIN conversation_directory d ON d.user_id=p.user_id AND d.node_id=p.node_id AND d.conversation_id=p.conversation_id
   WHERE p.user_id=? AND p.node_id=? AND p.conversation_id=? AND p.revision=?`,
       [userId, sourceNode, conversationId, revision]
@@ -83,11 +82,6 @@ export class PersonalAgentService {
       throw new Error('RESOURCE_ACCESS_DENIED');
     if (source === 'SCHEDULED' && !personalAgentReadOnly(command))
       throw new Error('RESOURCE_ACCESS_DENIED');
-    if (wake?.kind === 'notification') {
-      if (!rows[0].auto_handle || Number(rows[0].auto_revision) !== wake.autoRevision)
-        throw new Error('RESOURCE_ACCESS_DENIED');
-      assertNotificationAction(wake, command);
-    }
     if (
       command.action === 'overview' ||
       command.action === 'runs' ||
@@ -190,11 +184,7 @@ export class PersonalAgentService {
     switch (command.action) {
       case 'questions':
       case 'question.answer':
-        return personalAgentQuestions(
-          command,
-          call,
-          wake?.kind === 'notification' ? wake.attention : undefined
-        );
+        return personalAgentQuestions(command, call);
       case 'start':
       case 'send':
       case 'stop':

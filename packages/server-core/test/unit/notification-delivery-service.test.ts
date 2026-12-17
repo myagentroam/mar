@@ -90,15 +90,11 @@ function fixture() {
   };
   const report = vi.fn();
   const audit = vi.fn();
-  const autoHandle = vi.fn<
-    import('../../src/notification-delivery-service.js').AutoHandleNotification
-  >(async () => false);
   const preview = vi.fn();
   const service = new NotificationDeliveryService({
     online: () => state.online,
     preferences,
     pending,
-    autoHandle,
     preview,
     mail,
     push,
@@ -130,7 +126,6 @@ function fixture() {
     mail,
     report,
     audit,
-    autoHandle,
     preview,
     service,
     announce
@@ -154,58 +149,15 @@ describe('account delivery policy', () => {
     expect(f.push.enqueue).not.toHaveBeenCalled();
   });
 
-  it('rechecks unread state, permission and pending status before retrying busy admission', async () => {
-    const f = fixture();
-    f.state.online = true;
-    f.announce(attentionNotification('user-input'), attention('user-input'), true);
-    await vi.waitFor(() => expect(f.autoHandle).toHaveBeenCalledOnce());
-    const { canRetry, signal } = f.autoHandle.mock.calls[0]![2];
-    expect(await canRetry!()).toBe(true);
-    f.state.pending = false;
-    expect(await canRetry!()).toBe(false);
-    f.state.pending = true;
-    f.state.eligible = false;
-    expect(await canRetry!()).toBe(false);
-    f.state.eligible = true;
-    f.state.authorized = false;
-    expect(await canRetry!()).toBe(false);
-    await f.service.close();
-    expect(signal?.aborted).toBe(true);
-  });
-  it('stops a busy retry if the session has become a child', async () => {
-    const f = fixture();
-    f.state.online = true;
-    f.announce(f.state.current, attention('user-input'), true);
-    await vi.waitFor(() => expect(f.autoHandle).toHaveBeenCalledOnce());
-    f.state.current = attentionNotification('user-input', 'CHILD');
-    expect(await f.autoHandle.mock.calls[0]![2].canRetry!()).toBe(false);
-    expect(f.pending).not.toHaveBeenCalled();
-    await f.service.close();
-  });
-  it('suppresses a resolved request discovered during busy backoff', async () => {
-    const f = fixture();
-    f.state.pending = false;
-    f.state.email = true;
-    f.autoHandle.mockImplementationOnce(async (_user, _notice, context) => {
-      expect(await context.canRetry!()).toBe(false);
-      return false;
-    });
-    f.announce(attentionNotification('user-input'), attention('user-input'), true);
-    await vi.waitFor(() => expect(f.preview).toHaveBeenCalledOnce());
-    expect(f.preview).toHaveBeenCalledWith(
-      userId,
-      expect.objectContaining({ disposition: 'suppress' })
-    );
-    expect(f.mail.send).not.toHaveBeenCalled();
-    await f.service.close();
-  });
   it('does not replay an uncertain push enqueue or show the preview twice', async () => {
     const f = fixture();
     f.state.push = true;
+    vi.useFakeTimers();
     f.push.enqueue.mockImplementationOnce(() => {
       throw new Error('lost response');
     });
     f.announce(attentionNotification('approval'), attention('approval'), true);
+    await vi.advanceTimersByTimeAsync(15000);
     await vi.waitFor(() =>
       expect(f.report).toHaveBeenCalledWith('policy', 'NOTIFICATION_DELIVERY_FAILED')
     );
@@ -213,57 +165,12 @@ describe('account delivery policy', () => {
     expect(f.push.enqueue).toHaveBeenCalledOnce();
     expect(f.preview).toHaveBeenCalledOnce();
   });
-  it('releases the original delivery immediately when auto-handle declines or fails', async () => {
-    const declined = fixture();
-    declined.state.email = true;
-    declined.autoHandle.mockResolvedValueOnce(false);
-    declined.announce(attentionNotification('approval'), attention('approval'), true);
-    await vi.waitFor(() =>
-      expect(declined.preview).toHaveBeenCalledWith(userId, {
-        type: 'notification.preview',
-        notificationId: 'notice',
-        disposition: 'show'
-      })
-    );
-    await vi.waitFor(() => expect(declined.mail.send).toHaveBeenCalledOnce());
-    await declined.service.close();
-
-    const failed = fixture();
-    failed.state.email = true;
-    failed.autoHandle.mockRejectedValueOnce(new Error('private callback detail'));
-    failed.announce(attentionNotification('user-input'), attention('user-input'), true);
-    await vi.waitFor(() =>
-      expect(failed.preview).toHaveBeenCalledWith(userId, {
-        type: 'notification.preview',
-        notificationId: 'notice',
-        disposition: 'show'
-      })
-    );
-    await vi.waitFor(() => expect(failed.mail.send).toHaveBeenCalledOnce());
-    expect(failed.report).toHaveBeenCalledWith('policy', 'PERSONAL_AGENT_AUTO_HANDLE_FAILED');
-    await failed.service.close();
-  });
-
-  it('does not start queued automatic handling after stop', async () => {
-    const f = fixture();
-    f.state.online = true;
-    f.announce(attentionNotification('approval'), attention('approval'), true);
-    f.service.created(
-      userId,
-      { ...agent, label: 'urgent', target: attentionNotification('approval').target },
-      async () => true,
-      { runId, sessionGroup: 'MAIN' }
-    );
-    await f.service.close();
-    expect(f.autoHandle).not.toHaveBeenCalled();
-  });
-  it.each(['admission', 'waiting', 'probe', 'release'])(
+  it.each(['waiting', 'probe', 'release'])(
     'cancels deferred timers during shutdown: %s',
     async (phase) => {
       vi.useFakeTimers();
       const f = fixture();
       const stalled = new Promise<boolean>(() => undefined);
-      f.autoHandle.mockReturnValueOnce(phase === 'admission' ? stalled : Promise.resolve(true));
       if (phase === 'probe') f.pending.mockReturnValueOnce(stalled);
       f.announce(attentionNotification('approval'), attention('approval'), true);
       await vi.advanceTimersByTimeAsync(phase === 'probe' || phase === 'release' ? 14100 : 100);
@@ -276,19 +183,16 @@ describe('account delivery policy', () => {
       await done;
     }
   );
-  it('includes auto-handle acceptance time in the 15-second delay and suppresses a resolved request', async () => {
+  it('uses an independent 15-second reminder window and suppresses a resolved request', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_800_000_000_000);
     const f = fixture();
     f.state.email = true;
     f.pending.mockResolvedValueOnce(true);
-    const acceptance = Promise.withResolvers<boolean>();
-    f.autoHandle.mockReturnValueOnce(acceptance.promise);
     f.announce(attentionNotification('approval'), attention('approval'), true);
 
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(12_000);
-    acceptance.resolve(true);
     await vi.advanceTimersByTimeAsync(1999);
     expect(f.pending).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -307,7 +211,6 @@ describe('account delivery policy', () => {
 
     const resolved = fixture();
     resolved.state.email = true;
-    resolved.autoHandle.mockResolvedValueOnce(true);
     resolved.pending.mockResolvedValueOnce(false);
     resolved.announce(attentionNotification('approval'), attention('approval'), true);
     await vi.advanceTimersByTimeAsync(14_000);
@@ -326,7 +229,6 @@ describe('account delivery policy', () => {
     const f = fixture();
     f.state.pending = undefined;
     f.state.email = true;
-    f.autoHandle.mockResolvedValueOnce(true);
     f.announce(attentionNotification('user-input'), attention('user-input'), true);
     await vi.advanceTimersByTimeAsync(15000);
     expect(f.preview).toHaveBeenCalledWith(
@@ -336,27 +238,12 @@ describe('account delivery policy', () => {
     expect(await f.mail.send.mock.calls[0]![3]()).toBe(false);
     await f.service.close();
   });
-  it('does not dispatch urgent events from child or unclassified sessions', async () => {
-    const f = fixture();
-    f.announce({ ...agent, label: 'urgent' });
-    f.announce(
-      {
-        ...agent,
-        label: 'urgent',
-        target: { ...attentionNotification('approval', 'CHILD').target }
-      },
-      undefined,
-      true
-    );
-    await f.service.close();
-    expect(f.autoHandle).not.toHaveBeenCalled();
-  });
-  it('falls back to the original notification path when auto-handle reaches its deadline', async () => {
+  it('releases a reminder on deadline when the pending probe stalls', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_800_000_000_000);
     const f = fixture();
     f.state.email = true;
-    f.autoHandle.mockReturnValueOnce(new Promise<boolean>(() => undefined));
+    f.pending.mockReturnValueOnce(new Promise<boolean>(() => undefined));
     f.announce(attentionNotification('user-input'), attention('user-input'), true);
 
     await vi.advanceTimersByTimeAsync(15_000);
@@ -370,12 +257,10 @@ describe('account delivery policy', () => {
   });
 
   it.each(['urgent', 'review_requested'] as const)(
-    'runs %s auto-handle without waiting and never waits for child sessions',
+    'shows %s without waiting and never waits for child sessions',
     async (label) => {
       const f = fixture();
       f.state.email = true;
-      const unresolved = Promise.withResolvers<boolean>();
-      f.autoHandle.mockReturnValue(unresolved.promise);
       f.service.created(
         userId,
         { ...agent, label, target: attentionNotification('approval').target },
@@ -383,14 +268,12 @@ describe('account delivery policy', () => {
         { runId, sessionGroup: 'MAIN' }
       );
       await Promise.resolve();
-      expect(f.autoHandle).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(f.mail.send).toHaveBeenCalledOnce());
 
       const child = fixture();
       child.state.email = true;
       child.announce(attentionNotification('approval', 'CHILD'), attention('approval'));
       await vi.waitFor(() => expect(child.mail.send).toHaveBeenCalledOnce());
-      expect(child.autoHandle).not.toHaveBeenCalled();
       expect(child.pending).not.toHaveBeenCalled();
       expect(child.preview).not.toHaveBeenCalled();
       await f.service.close();

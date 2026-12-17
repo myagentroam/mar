@@ -576,7 +576,7 @@ test('work signals: durable early event, producer identity, cancellation, and on
     expect(await busy.cancel(1, deferredId)).toBe(true);
     const { PersonalAgentWake } =
       await import('../../packages/server-core/src/personal-agent-wake.js');
-    const wake = new PersonalAgentWake(pool, {} as never, async () => undefined);
+    const wake = new PersonalAgentWake(pool, {} as never, undefined, async () => undefined);
     const origin = {
       userId: 1,
       sourceNode: 'host',
@@ -626,7 +626,8 @@ test('work signals: durable early event, producer identity, cancellation, and on
     };
     const receiverWake = new PersonalAgentWake(
       pool,
-      { personalAgentRevision: async () => origin.revision } as never,
+      {} as never,
+      async () => origin.revision,
       async () => undefined
     );
     const pending = await Promise.all([

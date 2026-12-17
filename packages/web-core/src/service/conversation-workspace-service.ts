@@ -634,7 +634,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     readonly modelId?: string;
     readonly reasoningEffort?: MarAgentReasoningEffort;
     readonly deliveryIntent?: ComposerDeliveryIntent;
-  }): Promise<NonNullable<ConversationSnapshot['run']>> {
+  }): Promise<NonNullable<ConversationSnapshot['run']> | { queueItemId: string }> {
     const context = requireSelectedContext();
     if (templateChanging.value) throw new Error('CONVERSATION_STATE_INVALID');
     if (!watchReady.value) throw new Error('CONVERSATION_WATCH_NOT_READY');
@@ -651,12 +651,18 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
           attachmentIds: [...input.attachmentIds],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           reasoningEffort: input.reasoningEffort,
-          // Hosted uses omission on the wire for ordinary sends and has no FIFO intent.
+          // Ordinary sends leave the start-or-queue decision to Node.
           ...(input.deliveryIntent === 'REPLACE_CURRENT'
             ? { deliveryIntent: input.deliveryIntent }
             : {})
         })
       });
+      if (record(response) && exactKeys(response, ['conversation', 'queueItemId'])) {
+        parseConversationResponse({ conversation: response.conversation }, context, false);
+        if (typeof response.queueItemId !== 'string' || !response.queueItemId)
+          throw responseInvalid();
+        return { queueItemId: response.queueItemId };
+      }
       const next = parseConversationResponse(response, context, true);
       if (next.run === null) throw responseInvalid();
       const current = snapshot.value;

@@ -467,7 +467,7 @@ export class AutomationStore {
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT session_id FROM workspace_automations task
       WHERE node_id=? AND session_id IN (?) AND configuration->'$.conversation' IS NOT NULL AND enabled=1
-      AND (next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING')))`,
+      AND (webhook_enabled=1 OR next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING')))`,
       [nodeId, ids]
     );
     const retained = new Set(rows.map((row) => row.session_id));
@@ -758,7 +758,7 @@ export class AutomationStore {
       (connection, previous) => this.#updateTask(connection, previous, patch),
       patch.ownerUserId,
       true,
-      patch.sessionId
+      patch
     );
   }
 
@@ -774,7 +774,6 @@ export class AutomationStore {
     if (
       previous.conversation &&
       (ownerChanged ||
-        next.webhookEnabled ||
         next.newSession ||
         next.sessionId !== previous.sessionId ||
         next.conversation?.id !== previous.conversation.id)
@@ -1048,7 +1047,7 @@ export class AutomationStore {
     action: (connection: PoolConnection, task: AutomationTask) => Promise<T>,
     ownerUserId?: number,
     changesDispatch = true,
-    newBinding?: string | null
+    binding?: Pick<TaskPatch, 'sessionId' | 'conversation'>
   ) {
     return withMysqlTransaction(this.pool, async (connection) => {
       await lockMysqlUsers(connection, [ownerUserId]);
@@ -1066,8 +1065,17 @@ export class AutomationStore {
           throw error;
         }
       }
-      if (newBinding != null && !isConversationAutomationScope(scope.workspaceId)) {
-        await assertLiveBinding(connection, scope, newBinding);
+      // Resume and Webhook edits must serialize with template changes in the same order as creation.
+      if (binding?.conversation) {
+        if (
+          ownerUserId === undefined ||
+          scope.workspaceId !== conversationAutomationScope(ownerUserId)
+        )
+          throw new Error('SCHEDULE_INVALID');
+        const { id, templateId } = binding.conversation;
+        await lockConversationTarget(connection, ownerUserId, scope.nodeId, id, templateId);
+      } else if (binding?.sessionId != null && !isConversationAutomationScope(scope.workspaceId)) {
+        await assertLiveBinding(connection, scope, binding.sessionId);
       }
       const task = await this.#find(connection, scope, id, true);
       if (task === undefined) throw new Error('SCHEDULE_NOT_FOUND');

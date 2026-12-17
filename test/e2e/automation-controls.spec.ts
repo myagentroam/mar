@@ -215,7 +215,7 @@ test('new chat automations only send task notifications when opted in', async ({
   await expect(notifications).toBeChecked();
 });
 
-test('hosted automations keep the conversation fixed without Workspace or Webhook controls', async ({
+test('hosted automations keep the conversation fixed while configuring Webhook without Workspace access', async ({
   page
 }) => {
   await page.goto(`${fixture.url}automation-controls.html?chat&locale=en-US`);
@@ -226,12 +226,20 @@ test('hosted automations keep the conversation fixed without Workspace or Webhoo
   await expect(dialog.getByText(/Uses the current chat model/)).toBeVisible();
   await expect(dialog.getByRole('switch', { name: 'Task notifications' })).toBeChecked();
   await expect(dialog.getByRole('combobox', { name: 'Workspace' })).toHaveCount(0);
-  await expect(dialog.getByText('Webhook')).toHaveCount(0);
+  await dialog.getByRole('tab', { name: 'Webhook' }).click();
+  await expect(dialog.getByText('Copy GitHub URL')).toBeVisible();
+  await dialog.getByRole('switch', { name: 'Enable Webhook' }).click();
+  await dialog.getByRole('switch', { name: 'Attach event context' }).click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, 'saved')))
     .toMatchObject({
       workspaceId: '@conversation:7',
-      patch: { target: { kind: 'existing', sessionId: 'bound' }, notifyOnTerminal: true }
+      patch: {
+        target: { kind: 'existing', sessionId: 'bound' },
+        notifyOnTerminal: true,
+        webhookEnabled: true,
+        webhookContextEnabled: true
+      }
     });
 });

@@ -184,13 +184,13 @@ export function registerAutomationRoutes(options: Options): void {
     ...options.webhooks,
     ownerScope: async (actor, nodeId, workspaceId, id) => {
       const address = { nodeId, workspaceId };
-      if (
-        isConversationAutomationScope(workspaceId) ||
-        !(await options.canUse(actor.userId, address))
-      )
-        return;
+      await requireScope(actor, address);
       const task = await store.get(address, id);
       if (task?.ownerUserId !== actor.userId) return;
+      if (task.conversation) {
+        if (!task.sessionId || !options.conversations) return;
+        await options.conversations.authorize(actor, nodeId, task.sessionId);
+      }
       return {
         ...address,
         taskId: id,
@@ -476,13 +476,18 @@ export function registerAutomationRoutes(options: Options): void {
           if (!hosted) options.requireEditableNode(address.nodeId);
           if (
             hosted &&
-            (patch.webhookEnabled !== undefined ||
-              patch.webhookContextEnabled !== undefined ||
-              (target && (target.kind !== 'existing' || target.sessionId !== existing.sessionId)))
+            target &&
+            (target.kind !== 'existing' || target.sessionId !== existing.sessionId)
           )
             throw new Error('SCHEDULE_INVALID');
+          const configuringHook =
+            patch.webhookEnabled === true || patch.webhookContextEnabled === true;
+          if (hosted && !existing.sessionId && (configuringHook || patch.enabled))
+            throw new Error('SCHEDULE_NOT_FOUND');
           const binding =
-            hosted && (patch.enabled ?? existing.enabled) && existing.sessionId !== null
+            hosted &&
+            ((patch.enabled ?? existing.enabled) || configuringHook) &&
+            existing.sessionId !== null
               ? await targetBinding(actor, address, {
                   kind: 'existing',
                   sessionId: existing.sessionId

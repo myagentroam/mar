@@ -177,18 +177,11 @@ export class RunWorkbenchService {
       !isPlainRecord(input.answers)
     )
       throw new Error('USER_INPUT_INVALID');
-    const scoped =
-      input.workspaceId !== undefined ||
-      input.sessionId !== undefined ||
-      input.expectedItemId !== undefined;
+    const scoped = input.workspaceId !== undefined || input.sessionId !== undefined;
     if (scoped) {
       if (
         typeof input.workspaceId !== 'string' ||
         typeof input.sessionId !== 'string' ||
-        (input.expectedItemId !== undefined &&
-          (typeof input.expectedItemId !== 'string' ||
-            input.expectedItemId.length === 0 ||
-            input.expectedItemId.length > 128)) ||
         !Number.isSafeInteger(input.__requestUserId)
       )
         throw new Error('USER_INPUT_NOT_FOUND');
@@ -200,11 +193,7 @@ export class RunWorkbenchService {
         input.runId
       );
       if (!live?.executionId) throw new Error('USER_INPUT_NOT_FOUND');
-      const request = live.requests.find(
-        (entry) =>
-          entry.requestId === input.requestId &&
-          (input.expectedItemId === undefined || entry.itemId === input.expectedItemId)
-      );
+      const request = live.requests.find((entry) => entry.requestId === input.requestId);
       if (request === undefined) throw new Error('USER_INPUT_NOT_FOUND');
       const answers = input.answers;
       validateUserInputAnswers(request.questions, answers);

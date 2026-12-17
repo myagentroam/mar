@@ -59,7 +59,7 @@ describe('Server Workbench notification service', () => {
         });
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id='))
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
         return [[rows.find((row) => row.id === parameters[0])], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
@@ -131,7 +131,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const database = transactionalDatabase(
@@ -205,7 +206,7 @@ describe('Server Workbench notification service', () => {
         insertedTitle = String(parameters[5]);
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) return [[], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const database = transactionalDatabase(
@@ -327,7 +328,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const authorizeConversationTarget = vi.fn(async () => true);

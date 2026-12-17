@@ -12,6 +12,7 @@ import type {
   MarAgentRuntimeModelConfiguration,
   WorkbenchEvent
 } from '../../../packages/protocol/src/index.js';
+import { AutomationExecutionAdmission } from '../../src/application/automation-execution-admission.js';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import { intelligentUiReplyGuidance } from '../../src/runner/intelligent-ui.js';
 import { SessionWatchSlotCoordinator } from '../../src/service/session-watch-slot-coordinator.js';
@@ -130,45 +131,320 @@ describe('Node hosted conversation watch', () => {
       }
     }
   );
-  it('runs one scheduled input without steering, recursive tools or duplicate notifications', async () => {
+  it('does not acknowledge a provisional webhook after deletion takes the conversation lock', async () => {
     const f = await watchFixture();
-    try {
-      const conversationId = await createConversation(f);
-      const send = f.service.operations()['conversation.runtime.message']!;
-      const message = (id: string) => ({
-        conversationId,
+    const conversationId = await createConversation(f);
+    const ops = f.service.operations();
+    const send = ops['conversation.runtime.message']!;
+    const message = {
+      conversationId,
+      clientMessageId: randomUUID(),
+      prompt: 'first',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    };
+    await send(message);
+    const gate = Promise.withResolvers<void>();
+    const reserve = vi.fn();
+    f.scheduling.beginConversation.mockImplementationOnce(async () => {
+      await gate.promise;
+      return reserve;
+    });
+    const id = randomUUID();
+    const outcome = expect(
+      send({
+        ...message,
         clientMessageId: id,
-        prompt: 'News',
-        attachmentIds: [],
-        __requestUserId: 7,
-        __marAgentModel: model,
-        __marAgentModels: [model],
-        __automation: { executionId: id, notifyOnTerminal: false }
-      });
-      const id = randomUUID();
-      await send(message(id));
-      await send(message(id));
-      await expect(send(message(randomUUID()))).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
-      expect(f.scheduling.beginConversation).toHaveBeenCalledTimes(1);
-      expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
-      expect(f.runtime.startRun.mock.calls[0]?.[0].reserveExecution).toBe(
-        await f.scheduling.beginConversation.mock.results[0]!.value
-      );
-      expect(f.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
-        prompt: expect.stringContaining('mar_automation'),
-        userPrompt: expect.stringContaining('mar_automation')
-      });
-      expect(f.runtime.startRun.mock.calls[0]?.[0]).not.toHaveProperty('automationTool');
-      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
-      await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalledOnce());
-      expect(f.scheduling.observeConversation).toHaveBeenCalledTimes(2);
-      expect(f.events.some((e) => (e.payload as { kind: string }).kind === 'notification')).toBe(
-        false
-      );
+        __automation: { executionId: id, source: 'webhook', notifyOnTerminal: false }
+      })
+    ).rejects.toThrow('CONVERSATION_STATE_INVALID');
+    const deleted = ops['conversation.runtime.delete']!({ conversationId, __requestUserId: 7 });
+    gate.resolve();
+    f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+    await Promise.all([
+      outcome,
+      expect(deleted).resolves.toEqual({ deletedConversationId: conversationId })
+    ]);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(f.scheduling.removeConversationQueueItem).not.toHaveBeenCalled();
+    expect(f.runtime.startRun).toHaveBeenCalledOnce();
+    await f.service.dispose();
+  });
+  it('starts a ready head while a later webhook waits for its permit', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const send = f.service.operations()['conversation.runtime.message']!;
+    const message = {
+      conversationId,
+      clientMessageId: randomUUID(),
+      prompt: 'first',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    };
+    const gate = Promise.withResolvers<void>();
+    await send(message);
+    await send({ ...message, clientMessageId: randomUUID(), prompt: 'ready' });
+    f.runtime.startRun.mockImplementationOnce(async () => {
+      return {
+        run: { id: 'ready', status: 'RUNNING', startedAt: 2400, completedAt: null },
+        completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+        cancel: vi.fn(() => true)
+      };
+    });
+    f.scheduling.beginConversation.mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new Error('permit denied');
+    });
+    const id = randomUUID();
+    const rejected = expect(
+      send({
+        ...message,
+        clientMessageId: id,
+        __automation: { executionId: id, source: 'webhook', notifyOnTerminal: false }
+      })
+    ).rejects.toThrow('permit denied');
+    f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    try {
+      await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(2));
+      expect(f.runtime.startRun.mock.calls[1]![0].prompt).toBe('ready');
     } finally {
+      gate.resolve();
+      await rejected;
       await f.service.dispose();
     }
   });
+  it('releases a failed webhook head and runs the next accepted input', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const send = f.service.operations()['conversation.runtime.message']!;
+    const msg = {
+      conversationId,
+      clientMessageId: randomUUID(),
+      prompt: 'first',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    };
+    await send(msg);
+    const id = randomUUID();
+    const receipt = (await send({
+      ...msg,
+      clientMessageId: id,
+      __automation: { executionId: id, source: 'webhook', notifyOnTerminal: false }
+    })) as { queueItemId: string };
+    await send({ ...msg, clientMessageId: randomUUID(), prompt: 'last' });
+    f.runtime.startRun
+      .mockRejectedValueOnce(new Error('CONVERSATION_START_FAILED'))
+      .mockResolvedValueOnce({
+        run: { id: 'last', status: 'RUNNING', startedAt: 2500, completedAt: null },
+        completion: Promise.resolve({ status: 'SUCCEEDED', completedAt: 2600 }),
+        cancel: vi.fn(() => true)
+      });
+    f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(3));
+    expect(f.scheduling.removeConversationQueueItem).toHaveBeenCalledExactlyOnceWith(
+      id,
+      7,
+      receipt.queueItemId
+    );
+    expect(f.runtime.startRun.mock.calls[2]![0].prompt).toBe('last');
+    await f.service.dispose();
+  });
+  it('finishes deletion and discards every queued webhook despite a failed removal report', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const operations = f.service.operations();
+    const send = operations['conversation.runtime.message']!;
+    const message = {
+      conversationId,
+      clientMessageId: randomUUID(),
+      prompt: 'first',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    };
+    await send(message);
+    for (const id of [randomUUID(), randomUUID()])
+      await send({
+        ...message,
+        clientMessageId: id,
+        __automation: { executionId: id, source: 'webhook', notifyOnTerminal: false }
+      });
+    f.scheduling.publishFact.mockImplementationOnce(() => {
+      throw new Error('fact unavailable');
+    });
+    const deletion = operations['conversation.runtime.delete']!({
+      conversationId,
+      __requestUserId: 7
+    });
+    f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+    await expect(deletion).resolves.toEqual({ deletedConversationId: conversationId });
+    expect(f.scheduling.removeConversationQueueItem).toHaveBeenCalledTimes(2);
+    expect(f.scheduling.publishFact).toHaveBeenCalledTimes(2);
+    expect(f.runtime.startRun).toHaveBeenCalledOnce();
+    expect(f.service.active).toBe(false);
+    await f.service.dispose();
+  });
+  it('keeps an accepted webhook Run in charge of the FIFO when reporting its start fails', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const send = f.service.operations()['conversation.runtime.message']!;
+    const msg = (prompt: string) => ({
+      conversationId,
+      clientMessageId: randomUUID(),
+      prompt,
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    });
+    await send(msg('first'));
+    const hook = msg('hook');
+    await send({
+      ...hook,
+      __automation: { executionId: hook.clientMessageId, source: 'webhook', notifyOnTerminal: true }
+    });
+    await send(msg('last'));
+    const gate = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+    f.runtime.startRun
+      .mockResolvedValueOnce({
+        run: { id: 'hook', status: 'RUNNING', startedAt: 2400, completedAt: null },
+        completion: gate.promise,
+        cancel: vi.fn(() => true)
+      })
+      .mockResolvedValueOnce({
+        run: { id: 'last', status: 'RUNNING', startedAt: 2600, completedAt: null },
+        completion: Promise.resolve({ status: 'SUCCEEDED', completedAt: 2700 }),
+        cancel: vi.fn(() => true)
+      });
+    f.scheduling.publishFact.mockImplementation(() => {
+      throw new Error('fact unavailable');
+    });
+    f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    try {
+      await vi.waitFor(() => expect(f.scheduling.observeConversation).toHaveBeenCalledOnce());
+      expect(f.scheduling.removeConversationQueueItem).not.toHaveBeenCalled();
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(2);
+      gate.resolve({ status: 'SUCCEEDED', completedAt: 2500 });
+      await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(3));
+      expect(f.scheduling.observeConversation).toHaveBeenCalledTimes(2);
+      expect(f.events.map((e) => e.payload)).toContainEqual(
+        expect.objectContaining({
+          kind: 'notification',
+          event: expect.objectContaining({
+            runId: 'hook',
+            payload: expect.objectContaining({ kind: 'RUN_TERMINAL', outcome: 'SUCCEEDED' })
+          })
+        })
+      );
+    } finally {
+      gate.resolve({ status: 'SUCCEEDED', completedAt: 2500 });
+      await f.service.dispose();
+    }
+  });
+  it('queues a webhook and normal input once in FIFO order behind an active chat', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const send = f.service.operations()['conversation.runtime.message']!;
+    const message = (prompt: string) => ({
+      conversationId,
+      clientMessageId: randomUUID(),
+      prompt,
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    });
+    await send(message('First'));
+    const hook = message('Webhook');
+    const input = {
+      ...hook,
+      __automation: {
+        executionId: hook.clientMessageId,
+        notifyOnTerminal: false,
+        source: 'webhook'
+      }
+    };
+    const [receipt, duplicate, last] = await Promise.all([
+      send(input),
+      send(input),
+      send(message('Last'))
+    ]);
+    expect(receipt).toMatchObject({ queueItemId: expect.any(String) });
+    expect(duplicate).toEqual(receipt);
+    expect(last).toHaveProperty('queueItemId');
+    expect(f.runtime.startRun).toHaveBeenCalledOnce();
+    expect(f.scheduling.beginConversation).toHaveBeenCalledOnce();
+    let i = 1;
+    f.runtime.startRun.mockImplementation(async () => ({
+      run: { id: 'queued-' + ++i, status: 'RUNNING', startedAt: 2400, completedAt: null },
+      completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+      cancel: vi.fn(() => true)
+    }));
+    f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(3));
+    expect(f.runtime.startRun.mock.calls[1]![0].prompt).toContain('Webhook');
+    expect(f.runtime.startRun.mock.calls[2]![0].prompt).toBe('Last');
+    expect(f.scheduling.beginConversation).toHaveBeenCalledOnce();
+    await f.service.dispose();
+  });
+  it.each(['timed', 'webhook'])(
+    'runs one %s input without steering, recursive tools or duplicate notifications',
+    async (source) => {
+      const f = await watchFixture();
+      try {
+        const conversationId = await createConversation(f);
+        const send = f.service.operations()['conversation.runtime.message']!;
+        const message = (id: string) => ({
+          conversationId,
+          clientMessageId: id,
+          prompt: 'News',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModel: model,
+          __marAgentModels: [model],
+          __automation: {
+            executionId: id,
+            notifyOnTerminal: false,
+            source,
+            ...(source === 'webhook' ? { webhookContext: { provider: 'gitlab' } } : {})
+          }
+        });
+        const id = randomUUID();
+        await send(message(id));
+        await send(message(id));
+        if (source === 'timed')
+          await expect(send(message(randomUUID()))).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+        expect(f.scheduling.beginConversation).toHaveBeenCalledTimes(1);
+        expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+        expect(f.runtime.startRun.mock.calls[0]?.[0].reserveExecution).toBe(
+          await f.scheduling.beginConversation.mock.results[0]!.value
+        );
+        expect(f.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
+          prompt: expect.stringContaining('mar_automation'),
+          userPrompt: expect.stringContaining('mar_automation')
+        });
+        expect(f.runtime.startRun.mock.calls[0]?.[0].prompt.includes('Provider: GitLab')).toBe(
+          source === 'webhook'
+        );
+        expect(f.runtime.startRun.mock.calls[0]?.[0]).not.toHaveProperty('automationTool');
+        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+        await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalledOnce());
+        expect(f.scheduling.observeConversation).toHaveBeenCalledTimes(2);
+        expect(f.events.some((e) => (e.payload as { kind: string }).kind === 'notification')).toBe(
+          false
+        );
+      } finally {
+        await f.service.dispose();
+      }
+    }
+  );
   it('skips history and file loading only for the trusted owner probe, not an empty model catalog', async () => {
     const f = await watchFixture();
     try {
@@ -453,6 +729,12 @@ describe('Node hosted conversation watch', () => {
   it('prunes hosted history after successful Run bookkeeping and before the refreshed snapshot', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
+    const idle = expect.objectContaining({
+      payload: expect.objectContaining({
+        kind: 'activity',
+        activity: expect.objectContaining({ status: 'IDLE' })
+      })
+    });
     const order: string[] = [];
     const finishRunMessages = fixture.store.finishRunMessages.bind(fixture.store);
     vi.spyOn(fixture.store, 'finishRunMessages').mockImplementation((...args) => {
@@ -462,6 +744,7 @@ describe('Node hosted conversation watch', () => {
     fixture.runtime.pruneSessionHistory.mockImplementation(async () => {
       fixture.runtime.history.mockResolvedValue({ turns: [], nextCursor: null, pruned: true });
       order.push('prune');
+      expect(fixture.events).not.toContainEqual(idle);
       fixture.frames.push({ type: 'history-pruned' });
       return {
         pruned: true,
@@ -499,6 +782,7 @@ describe('Node hosted conversation watch', () => {
       );
 
       expect(order).toEqual(['finish', 'prune']);
+      expect(fixture.events).toContainEqual(idle);
       expect(fixture.frames.at(-1)).toMatchObject({
         payload: { pruned: true, historyVersion: expect.stringMatching(/:1$/) }
       });
@@ -2013,13 +2297,13 @@ describe('Node hosted conversation watch', () => {
       operations['conversation.runtime.message']!({
         conversationId,
         clientMessageId: 'message-normal-while-active',
-        prompt: 'This must not queue.',
+        prompt: 'Wait behind the replacement.',
         attachmentIds: [],
         __requestUserId: 7,
         __marAgentModel: model,
         __marAgentModels: [model]
       })
-    ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+    ).resolves.toHaveProperty('queueItemId');
     await expect(
       operations['conversation.runtime.message']!({
         conversationId,
@@ -2806,11 +3090,22 @@ async function watchFixture(
   });
   let id = 0;
   const recentRuns = { projectConversation: vi.fn(), forgetConversation: vi.fn() };
+  const publishFact = vi.fn();
+  const admission = new AutomationExecutionAdmission({
+    database: () => database.raw,
+    execution: { prepare: vi.fn(), submit: vi.fn() },
+    prepare: vi.fn(),
+    permit: vi.fn(),
+    checkAvailability: vi.fn(),
+    publishFact
+  });
   const scheduling = {
+    publishFact,
     supportsAutomation: () => true,
     supportsNotification: () => true,
     beginConversation: vi.fn(async () => vi.fn()),
-    observeConversation: vi.fn(),
+    removeConversationQueueItem: vi.fn(admission.removeConversationQueueItem.bind(admission)),
+    observeConversation: vi.fn(admission.observeConversation.bind(admission)),
     wake: vi.fn()
   };
   const processExecutorFactory = vi.fn(

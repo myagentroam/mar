@@ -1,3 +1,5 @@
+import type { InboundChannel } from './inbound-channel.js';
+import type { AutomationDispatchInput } from './automation-dispatch-bridge.js';
 import type { AutomationWebhookDelivery } from '@myagentroam/protocol';
 import type { AutomationWebhookScope } from './automation-webhook-store.js';
 import type {
@@ -21,14 +23,9 @@ type TriggerStore = Pick<
   | 'closeUnaccepted'
 >;
 
-export interface AutomationDispatchInput {
-  readonly claim: AutomationClaim;
-  /** The dispatch bridge calls begin only at Node's final admission gate, not at send time. */
-  readonly begin: () => Promise<void>;
-  readonly signal: AbortSignal;
-}
-
+export type { AutomationDispatchInput } from './automation-dispatch-bridge.js';
 interface AutomationSchedulerOptions {
+  readonly channels: Pick<InboundChannel, 'submit'>;
   readonly store: TriggerStore;
   readonly dispatch: (input: AutomationDispatchInput) => Promise<AutomationSubmissionReceipt>;
   readonly onChanged?: (scope: { nodeId: string; workspaceId: string }) => void;
@@ -282,7 +279,7 @@ export class AutomationScheduler {
     let began = false;
     try {
       check();
-      const receipt = await this.options.dispatch({
+      const input: AutomationDispatchInput = {
         claim,
         signal,
         begin: async () => {
@@ -290,7 +287,10 @@ export class AutomationScheduler {
           if (!(await store.beginSubmission(claim))) throw new Error('SCHEDULE_TASK_CHANGED');
           began = true;
         }
-      });
+      };
+      const receipt = isWebhook
+        ? await this.options.channels.submit({ channel: 'WEBHOOK', input })
+        : await this.options.dispatch(input);
       if (!began) throw new Error('SCHEDULE_RECEIPT_INVALID');
       await store.accepted(claim, receipt);
     } catch (error) {

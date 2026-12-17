@@ -138,7 +138,6 @@ export class NodeRequestBroker {
     private readonly socketFor: (nodeId: string) => WebSocket | undefined,
     private readonly connectionPolicy: {
       readonly allows: (socket: WebSocket, operation: string) => boolean;
-      readonly supportsNotificationWake?: (nodeId: string) => boolean;
       readonly supportsWorkSignals?: (nodeId: string) => boolean;
       readonly supportsDurableExecutionInput?: (nodeId: string) => boolean;
     },
@@ -457,12 +456,6 @@ export class NodeRequestBroker {
     )
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
     const hints = user.preparedExecution?.dispatchHints;
-    if (
-      connection &&
-      hints?.workWake?.kind === 'notification' &&
-      !this.connectionPolicy.supportsNotificationWake?.(nodeId)
-    )
-      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
     if (
       connection &&
       (hints?.workWake || hints?.delegatedWork || operation === 'session.work.subscribe') &&

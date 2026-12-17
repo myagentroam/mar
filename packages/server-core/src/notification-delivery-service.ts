@@ -3,7 +3,6 @@ import type {
   NotificationPreview,
   ServerNotification
 } from '@myagentroam/protocol';
-import { personalNotificationTarget } from './personal-agent-notification.js';
 import type { MailNotificationService } from './mail-notification-service.js';
 import type { NotificationPreferenceStore } from './notification-preferences.js';
 import type { WebPushDispatcher } from './web-push-dispatcher.js';
@@ -12,12 +11,6 @@ import type {
   WorkbenchNotificationService
 } from './workbench-notification-service.js';
 import { emitAudit, type AuditObserver } from './audit.js';
-
-export type AutoHandleNotification = (
-  userId: number,
-  notification: ServerNotification,
-  context: NotificationDeliveryContext
-) => Promise<boolean>;
 
 // Reserve only the final second of the reminder window for one pending-state check.
 const ATTENTION_RECHECK_BUDGET_MS = 1_000;
@@ -39,7 +32,6 @@ export class NotificationDeliveryService {
         nodeId: string,
         request: NotificationAttentionRequest
       ) => Promise<boolean | undefined>;
-      readonly autoHandle?: AutoHandleNotification;
       readonly preview?: (userId: number, message: NotificationPreview) => void;
       readonly push: Pick<WebPushDispatcher, 'enqueue'>;
       readonly mail: Pick<MailNotificationService, 'send'>;
@@ -59,53 +51,21 @@ export class NotificationDeliveryService {
     const mayEmail = kind === 'agent' || needsAttention;
     if (this.closed) return;
 
-    const eligible = personalNotificationTarget(userId, notification, context);
-    const attention = eligible?.attention ? context.attention : undefined;
-    const defer =
-      attention !== undefined &&
-      context.previewDeadline !== undefined &&
-      this.preparations.size < 128;
-    let resolvedDuringRetry = false;
-    if (eligible) {
-      const request = attention;
-      context = {
-        ...context,
-        signal: this.stopping.signal,
-        canRetry: async () => {
-          if (this.closed || !(await authorize())) return false;
-          const current = await this.input.notifications.resolveExternalDelivery(
-            userId,
-            notification.id
-          );
-          if (!current || !personalNotificationTarget(userId, current.notification, context))
-            return false;
-          if (!request) return true;
-          const pending = await this.input.pending(notification.target.nodeId, request);
-          resolvedDuringRetry = pending === false;
-          return pending === true;
-        }
-      };
-    }
-    const autoHandle = this.input.autoHandle;
-    const admission =
-      eligible && autoHandle && (!defer || context.previewDeadline! > Date.now())
-        ? Promise.resolve().then(() =>
-            this.closed ? false : autoHandle(userId, notification, context)
-          )
-        : undefined;
-    if (!defer)
-      void admission?.catch(() => this.input.report('policy', 'PERSONAL_AGENT_AUTO_HANDLE_FAILED'));
-
-    if (defer) {
+    const { attention, previewDeadline } = context;
+    if (
+      attention &&
+      previewDeadline !== undefined &&
+      previewDeadline > Date.now() &&
+      this.preparations.size < 128
+    ) {
       // Recover only the preview decision. A transport error can occur after enqueue.
-      const job = this.deferAttention(notification, admission, context.previewDeadline!, attention)
+      const job = this.deferAttention(notification, previewDeadline, attention)
         .catch(() => {
           this.input.report('policy', 'NOTIFICATION_DELIVERY_FAILED');
           return 'show' as const;
         })
-        .then((decision) => {
+        .then((disposition) => {
           if (this.closed) return;
-          const disposition = resolvedDuringRetry ? 'suppress' : decision;
           this.preview(userId, notification.id, disposition);
           if (disposition === 'suppress') return;
           return this.prepareDelivery(userId, notification, authorize, context, mayEmail);
@@ -125,17 +85,10 @@ export class NotificationDeliveryService {
 
   private async deferAttention(
     notification: ServerNotification,
-    admission: Promise<boolean> | undefined,
     deadline: number,
     attention: NotificationAttentionRequest
   ): Promise<'show' | 'suppress'> {
     const signal = this.stopping.signal;
-    if (!admission) return 'show';
-    const accepted = await settleWithinDeadline(admission, deadline, signal);
-    if (accepted.kind === 'rejected')
-      this.input.report('policy', 'PERSONAL_AGENT_AUTO_HANDLE_FAILED');
-    if (accepted.kind !== 'value' || accepted.value !== true || this.closed) return 'show';
-
     const remaining = Math.max(0, deadline - Date.now());
     if (remaining === 0) return 'show';
     const probeBudget = Math.min(ATTENTION_RECHECK_BUDGET_MS, remaining);

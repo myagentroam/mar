@@ -71,6 +71,43 @@ describe('Node automation execution admission', () => {
     expect(admission.fence(id).state).toBe('FENCED');
   });
 
+  it('leaves a rejected hosted queue admission fenceable if its receipt cannot be persisted', async () => {
+    const f = fixture(database);
+    const admission = new AutomationExecutionAdmission(f.options);
+    const id = f.dispatch.executionId;
+    const reserve = await admission.beginConversation(id, new AbortController().signal);
+    database.raw
+      .exec(`CREATE TEMP TRIGGER fail_queue_insert BEFORE INSERT ON automation_execution_receipts WHEN json_extract(NEW.receipt,'$.state')='QUEUED' BEGIN SELECT RAISE(ABORT,'queue write failed'); END;
+ CREATE TEMP TRIGGER fail_queue_update BEFORE UPDATE ON automation_execution_receipts WHEN json_extract(NEW.receipt,'$.state')='QUEUED' BEGIN SELECT RAISE(ABORT,'queue write failed'); END;`);
+    expect(() => reserve({ sessionId: 'chat', queueItemId: randomUUID() })).toThrow(
+      'queue write failed'
+    );
+    expect(admission.fence(id)).toEqual({ executionId: id, state: 'FENCED' });
+  });
+  it('fences a queued hosted delivery with its actual receipt before the Run starts', async () => {
+    const f = fixture(database),
+      publishFact = vi.fn();
+    const admission = new AutomationExecutionAdmission({ ...f.options, publishFact });
+    const executionId = f.dispatch.executionId,
+      queueItemId = randomUUID();
+    const reserve = await admission.beginConversation(executionId, new AbortController().signal);
+    reserve({ sessionId: 'chat', queueItemId });
+    expect(admission.fence(executionId)).toEqual({
+      executionId,
+      state: 'QUEUED',
+      sessionId: 'chat',
+      queueItemId
+    });
+    admission.removeConversationQueueItem(executionId, 2, queueItemId);
+    expect(publishFact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'queueRemoved',
+        executionId,
+        queueItemId,
+        workspaceId: '@conversation:2'
+      })
+    );
+  });
   it('shares the reservation fence with hosted launches and publishes only execution facts', async () => {
     const f = fixture(database);
     const publishFact = vi.fn(),
@@ -270,6 +307,46 @@ describe('Node automation execution admission', () => {
     expect(f.release).toHaveBeenCalledOnce();
   });
 
+  it('reports a committed chat start even when the receipt update fails without allowing replay', async () => {
+    const f = fixture(database),
+      publishFact = vi.fn();
+    const admission = new AutomationExecutionAdmission({ ...f.options, publishFact });
+    const id = f.dispatch.executionId;
+    const reserve = await admission.beginConversation(id, new AbortController().signal);
+    reserve();
+    database.raw.exec(
+      "CREATE TEMP TRIGGER fail_update BEFORE UPDATE ON automation_execution_receipts BEGIN SELECT RAISE(ABORT,'failed'); END"
+    );
+    admission.observeConversation(id, 2, 'chat', f.runId, 1);
+    expect(publishFact).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'started', executionId: id, runId: f.runId })
+    );
+    expect(admission.fence(id).state).toBe('UNKNOWN');
+    expect(reserve).toThrow('SCHEDULE_TASK_CHANGED');
+  });
+  it('keeps Workspace terminal handling independent of both transport failures', async () => {
+    const f = fixture(database),
+      notifyTerminal = vi.fn(() => {
+        throw new Error('notify offline');
+      });
+    const admission = new AutomationExecutionAdmission({
+      ...f.options,
+      notifyTerminal,
+      publishFact: () => {
+        throw new Error('offline');
+      }
+    });
+    const run = {
+      id: f.runId,
+      source: 'SCHEDULED',
+      clientMessageId: f.dispatch.executionId,
+      workspaceId: f.dispatch.workspaceId
+    } as NodeAgentRun;
+    await admission.execute(f.dispatch, new AbortController().signal);
+    expect(admission.observe(run, 1, 'session')).toBe(true);
+    expect(admission.observe(run, 2, 'session', 'SUCCEEDED')).toBe(true);
+    expect(notifyTerminal).toHaveBeenCalledOnce();
+  });
   it('publishes a distinct terminal notification only for the admitted automation Run', async () => {
     const f = fixture(database);
     const publishFact = vi.fn();

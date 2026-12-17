@@ -32,23 +32,7 @@ export const workApprovalRegistrationSchema = z.object({
   approvalId: id,
   expiresAt: z.number().int().positive()
 });
-const notificationWake = z.object({
-  kind: z.literal('notification'),
-  messageId: id,
-  autoRevision: z.number().int().nonnegative(),
-  attention: z
-    .object({
-      nodeId: id,
-      workspaceId: id,
-      sessionId: id,
-      runId: id,
-      kind: z.enum(['approval', 'user-input']),
-      id: z.string().min(1).max(256)
-    })
-    .optional()
-});
 export const workWakeSchema = z.discriminatedUnion('kind', [
-  notificationWake,
   z.object({
     kind: z.literal('review'),
     messageId: id.optional()
@@ -325,7 +309,6 @@ export const personalAgentRequestSchema = z.object({
   conversationId: id,
   source: z.enum(['MANUAL', 'SCHEDULED', 'APPROVAL']),
   messageId: id.optional(),
-  wake: workWakeSchema.optional(),
   revision: z.number().int().positive(),
   command: personalAgentCommandSchema
 });

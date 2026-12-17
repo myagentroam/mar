@@ -495,13 +495,6 @@ it('validates scoped question answers against the live request before calling th
     respond({ ...target, requestId: 'stale', answers: { platform: ['linux'], notes: [''] } })
   ).toThrow('USER_INPUT_NOT_FOUND');
   expect(() =>
-    respond({
-      ...target,
-      expectedItemId: 'other-item',
-      answers: { platform: ['linux'], notes: ['ok'] }
-    })
-  ).toThrow('USER_INPUT_NOT_FOUND');
-  expect(() =>
     respond({ ...target, workspaceId: 'foreign', answers: { platform: ['linux'], notes: ['ok'] } })
   ).toThrow('USER_INPUT_NOT_FOUND');
   expect(() => respond({ ...target, answers: { platform: ['windows'], notes: ['ok'] } })).toThrow(
@@ -513,7 +506,6 @@ it('validates scoped question answers against the live request before calling th
   expect(
     respond({
       ...target,
-      expectedItemId: 'notify-item',
       answers: { platform: ['linux'], notes: ['use the tested image'] }
     })
   ).toEqual({

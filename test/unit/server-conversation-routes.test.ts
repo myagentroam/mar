@@ -1,4 +1,5 @@
 import { parseComposerTags } from '../../packages/protocol/src/index.js';
+import { InboundChannel } from '../../packages/server-core/src/inbound-channel.js';
 import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
 import { directoryFixture } from './support/conversation-directory.js';
 import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
@@ -2085,7 +2086,63 @@ function connectHostedNode(
   );
 }
 
-it('delivers a work result once to the original idle chat and emits one terminal notification', async () => {
+it('admits a work event as an ordinary assistant message without a source-specific execution mode', async () => {
+  const node = await runtimeFixture({ personalAgentTool: vi.fn() });
+  try {
+    const chat = await createConversation(node);
+    const fixture = routeFixture();
+    connectHostedNode(fixture, node);
+    fixture.models.runtimeConfigurationsForUser.mockResolvedValue([nodeModelOne]);
+    const target = { nodeId: 'node-1', conversationId: chat.id, revision: 3, autoRevision: 2 };
+    const report = vi.fn();
+    const wake = new PersonalAgentWake(
+      {} as never,
+      new InboundChannel({ conversations: { ...fixture, personalAgentRevision: async () => 3 } }),
+      async () => 3,
+      vi.fn(),
+      {
+        binding: async () => target,
+        authorized: async () => true,
+        pending: async () => true,
+        report
+      }
+    );
+    wake.notify(
+      {
+        userId: 7,
+        nodeId: 'work',
+        runId: 'run',
+        notificationId: 'notice',
+        expiresAt: Infinity,
+        attention: {
+          kind: 'user-input',
+          userId: 7,
+          workspaceId: 'w',
+          sessionId: 's',
+          runId: 'run',
+          id: 'question'
+        }
+      },
+      target
+    );
+    await vi.waitFor(() => expect(node.runtime.startRun).toHaveBeenCalledOnce(), { timeout: 3000 });
+    const input = node.runtime.startRun.mock.calls[0]![0];
+    expect(input).toMatchObject({
+      marpa: true,
+      prompt: expect.stringContaining('"id":"question"'),
+      clientMessageId: expect.stringMatching(/^notice-/)
+    });
+    expect(input).not.toHaveProperty('workWake');
+    expect(report).not.toHaveBeenCalled();
+    wake.close();
+  } finally {
+    node.pendingRuns.at(-1)?.complete({ status: 'SUCCEEDED', completedAt: 6000 });
+    await node.service.dispose();
+    node.database.close();
+  }
+});
+
+it('delivers work once, queues a busy approval and preserves its accepted snapshot across retries', async () => {
   const node = await runtimeFixture({ personalAgentTool: vi.fn() });
   try {
     const chat = await createConversation(node);
@@ -2097,7 +2154,10 @@ it('delivers a work result once to the original idle chat and emits one terminal
     const read = vi.fn(async (): Promise<unknown> => ({ status: 'FAILED', text: 'target result' }));
     const wake = new PersonalAgentWake(
       {} as never,
-      { ...fixture, personalAgentRevision: async () => revision },
+      new InboundChannel({
+        conversations: { ...fixture, personalAgentRevision: async () => revision }
+      }),
+      async () => revision,
       read
     );
     const origin = {
@@ -2159,8 +2219,13 @@ it('delivers a work result once to the original idle chat and emits one terminal
       expiresAt: approval.expires_at,
       details: { command: 'echo "<mar_restart />"' }
     };
-    read.mockResolvedValueOnce({ ...pending, details: { command: 'old' } });
-    await expect(wake.receive(approval)).resolves.toBe('deferred');
+    read.mockResolvedValueOnce(pending);
+    await expect(wake.receive(approval)).resolves.toBeUndefined();
+    read.mockResolvedValueOnce({
+      ...pending,
+      details: { command: 'changed after queue admission' }
+    });
+    await expect(wake.receive(approval)).resolves.toBeUndefined();
     expect(node.runtime.startRun).toHaveBeenCalledOnce();
     expect(node.pendingRuns[0]!.handle.cancel).not.toHaveBeenCalled();
     expect(fixture.nodeControl.requestConversationNode.mock.calls.at(-1)?.[2]).not.toHaveProperty(
@@ -2174,7 +2239,7 @@ it('delivers a work result once to the original idle chat and emits one terminal
     );
     // The late retry returns the persisted receipt, not a new turn.
     await expect(wake.receive(row)).resolves.toBeUndefined();
-    expect(node.runtime.startRun).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(node.runtime.startRun).toHaveBeenCalledTimes(2));
     read.mockResolvedValueOnce(pending);
     await wake.receive(approval);
     expect(read).toHaveBeenLastCalledWith(

@@ -151,6 +151,9 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     templateId: string
   ) => Promise<boolean>;
+  readonly revalidateAssistantEvents?: (
+    scope: NodeOperationScope | { templateId: string }
+  ) => Promise<void>;
   readonly clearConversationActivity: (nodeId: string) => void;
   readonly recentRunDisconnected: (nodeId: string) => Promise<void>;
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
@@ -856,11 +859,16 @@ export class NodeControl extends NodeIdentityControl {
   async revalidateDataAuthorizations(
     scope: NodeOperationScope | { templateId: string }
   ): Promise<void> {
-    if ('templateId' in scope)
-      return this.conversationFileTickets.revalidate(
-        (ticket) => ticket.templateId === scope.templateId
-      );
+    const events = this.consumers.revalidateAssistantEvents?.(scope);
+    if ('templateId' in scope) {
+      await Promise.all([
+        events,
+        this.conversationFileTickets.revalidate((ticket) => ticket.templateId === scope.templateId)
+      ]);
+      return;
+    }
     await Promise.all([
+      events,
       this.terminalRelay.revalidateAuthorizations(scope),
       this.terminalDirect.revalidateAuthorizations(scope),
       this.fileStreamTickets.revalidateResource(scope),

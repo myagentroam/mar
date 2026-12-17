@@ -148,7 +148,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM')) return [[row], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[row], []];
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const database = transactionalDatabase(execute, async () => true);
@@ -217,6 +218,7 @@ describe('Server Workbench notification service', () => {
   });
 
   it('publishes inbox creation immediately and defers only main-session attention previews', async () => {
+    let enabled = true;
     const rows: Record<string, unknown>[] = [];
     const execute = vi.fn(async (sql: string, values: unknown[] = []) => {
       if (sql.includes('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
@@ -241,6 +243,7 @@ describe('Server Workbench notification service', () => {
           created_at: values[12],
           expires_at: values[13],
           session_group: values[14],
+          ...(enabled ? { pa_node: 'host', pa_chat: 'chat', revision: 2, auto_revision: 4 } : {}),
           notification_label: null,
           read_at: null,
           deleted_at: null
@@ -248,20 +251,23 @@ describe('Server Workbench notification service', () => {
         rows.push(row);
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id='))
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
         return [rows.filter((row) => row.id === values[0] && row.user_id === values[1]), []];
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const database = transactionalDatabase(execute, async () => true);
     const push = vi.fn();
     const offline = vi.fn();
+    const events = vi.fn();
     const service = new WorkbenchNotificationService(
       database as never,
       database.userCanRequestNode,
       push,
       () => 1_000,
       undefined,
-      offline
+      offline,
+      undefined,
+      events
     );
     const notice = (notificationId: string, sessionGroup?: 'MAIN' | 'CHILD') => ({
       userId: 7,
@@ -310,6 +316,10 @@ describe('Server Workbench notification service', () => {
       })
     );
 
+    expect(events).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ attention: expect.objectContaining({ id: 'approval-MAIN' }) }),
+      { nodeId: 'host', conversationId: 'chat', revision: 2, autoRevision: 4 }
+    );
     for (const attentionExpiresAt of [undefined, 1001, 16000]) {
       push.mockClear();
       await service.consume('node-1', {
@@ -334,6 +344,16 @@ describe('Server Workbench notification service', () => {
 
     push.mockClear();
     await service.consume('node-1', notice('approval:unknown-group'));
+    expect(events).toHaveBeenCalledTimes(4);
+    expect(push).toHaveBeenCalledExactlyOnceWith(
+      7,
+      expect.objectContaining({ type: 'notification.created' })
+    );
+    enabled = false;
+    push.mockClear();
+    await service.consume('node-1', notice('approval:disabled', 'MAIN'));
+    expect(events).toHaveBeenCalledTimes(4);
+    expect(offline.mock.calls.at(-1)?.[3]).not.toHaveProperty('previewDeadline');
     expect(push).toHaveBeenCalledOnce();
     expect(push).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'notification.created' }));
   });
@@ -373,7 +393,7 @@ describe('Server Workbench notification service', () => {
         });
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id='))
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
         return [[rows.find((row) => row.id === parameters[0])], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
@@ -500,7 +520,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const database = transactionalDatabase(
@@ -571,7 +592,7 @@ describe('Server Workbench notification service', () => {
       if (sql.includes('SELECT display_name FROM workspaces'))
         return [[{ display_name: 'Workspace' }], []];
       if (sql.includes('INSERT INTO workbench_notifications')) return [{ affectedRows: 1 }, []];
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) return [[], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const userCanRequestNode = vi.fn(async () => true);
@@ -663,8 +684,11 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.startsWith('SELECT * FROM workbench_notifications')) {
-        const userId = sql.includes('WHERE id=?') ? parameters[1] : parameters[0];
+      if (
+        sql.startsWith('SELECT * FROM workbench_notifications') ||
+        sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')
+      ) {
+        const userId = sql.includes('WHERE user_id=?') ? parameters[0] : parameters[1];
         return [row?.user_id === userId ? [row] : [], []];
       }
       throw new Error(`UNEXPECTED_SQL:${sql}`);
@@ -759,7 +783,7 @@ describe('Server Workbench notification service', () => {
         insertedTitle = String(parameters[5]);
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) return [[], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const database = transactionalDatabase(
@@ -921,7 +945,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const authorizeConversationTarget = vi.fn(async () => true);

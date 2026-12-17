@@ -268,13 +268,7 @@ const syncingOnly = computed(
 );
 const working = clockWorking;
 const sendLabel = computed(() =>
-  translate(
-    submitting.value
-      ? 'workbench.sending'
-      : props.mobileViewport && canReplaceCurrent.value
-        ? 'composerSend.steer'
-        : 'conversations.send'
-  )
+  translate(submitting.value ? 'workbench.sending' : 'conversations.send')
 );
 const sendDisabled = computed(
   () =>
@@ -683,6 +677,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   let submittedIntent: typeof messageIntent;
   try {
     if (snapshot.value === undefined) return;
+    const submittedContext = selectedSubmissionContext.value;
     const clearSubmittedText = props.workspace.composerDraft.captureSubmission();
     const submittedMessage = messageFingerprint();
     const submittedAttachments = attachments.value;
@@ -690,7 +685,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
     if (messageIntent?.fingerprint !== fingerprint)
       messageIntent = { fingerprint, clientMessageId: createUuid() };
     submittedIntent = messageIntent;
-    await props.workspace.sendMessage({
+    const receipt = await props.workspace.sendMessage({
       prompt: serializeComposerMessage([], input.value, references.value),
       attachmentIds: completedAttachmentIds.value,
       clientMessageId: submittedIntent.clientMessageId,
@@ -698,10 +693,12 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
       ...(effortOverride.value ? { reasoningEffort: effortOverride.value } : {}),
       deliveryIntent: intent
     });
-    if (disposed) {
+    if (disposed || submittedContext !== selectedSubmissionContext.value) {
       clearSubmittedText();
       return;
     }
+    if (receipt && 'queueItemId' in receipt)
+      showMessage(translate('generated.sessionPresentation.queued'), 'success');
     if (
       messageIntent !== submittedIntent ||
       messageFingerprint() !== submittedMessage ||
@@ -1073,7 +1070,7 @@ onBeforeUnmount(() => {
                 !mobileViewport && !sendDisabled ? [composerSendKeys[0]] : []
               )
             "
-            v-if="stopStatus === 'IDLE' || (mobileViewport && canReplaceCurrent && inputHasContent)"
+            v-if="stopStatus === 'IDLE' || (stopStatus === 'RUNNING' && inputHasContent)"
             class="conversation-send-button mar-composer-action"
             :disabled="sendDisabled"
             :mobile-viewport="mobileViewport"
@@ -1081,7 +1078,7 @@ onBeforeUnmount(() => {
             :context-key="`${selectedSubmissionContext ?? draftTemplateId}:${activeRun?.id ?? ''}`"
             :submitting="submitting"
             :label="sendLabel"
-            @send="send(mobileViewport && canReplaceCurrent ? 'REPLACE_CURRENT' : 'SEND')"
+            @send="send('SEND')"
             @steer="send('REPLACE_CURRENT')"
           />
         </div>

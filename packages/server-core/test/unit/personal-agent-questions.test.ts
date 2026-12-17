@@ -29,16 +29,16 @@ it('reads only the scoped question projection and retains notification item IDs'
     private: true
   }));
 
-  expect(await personalAgentQuestions(source, call, { runId: 'run', id: 'native:item' })).toEqual({
+  expect(await personalAgentQuestions(source, call)).toEqual({
     view: 'questions',
     workspaceId: 'workspace',
     sessionId: 'session',
     runId: 'run',
-    requests: [{ requestId: 'request', itemId: 'native:item', questions: [question] }]
+    requests: [
+      { requestId: 'request', itemId: 'native:item', questions: [question] },
+      { requestId: 'other-request', itemId: 'native:other-item', questions: [question] }
+    ]
   });
-  expect(
-    await personalAgentQuestions(source, call, { runId: 'previous', id: 'native:item' })
-  ).toMatchObject({ requests: [] });
   expect(call).toHaveBeenCalledWith('session.get', {
     workspaceId: 'workspace',
     sessionId: 'session',
@@ -74,7 +74,7 @@ it('rejects a missing or mismatched projection instead of treating it as no ques
   }
 });
 
-it('preserves an explicit empty query result and filters out a notification item that is no longer pending', async () => {
+it('preserves an explicit empty query result and returns current requests independently of older items', async () => {
   const empty = {
     view: 'questions',
     workspaceId: 'workspace',
@@ -88,16 +88,7 @@ it('preserves an explicit empty query result and filters out a notification item
     runId: 'current-run',
     requests: [{ requestId: 'new-question', itemId: 'current-item', questions: [question] }]
   };
-  expect(
-    await personalAgentQuestions(source, async () => stale, {
-      runId: 'current-run',
-      id: 'notified-item'
-    })
-  ).toEqual({
-    ...empty,
-    runId: 'current-run',
-    requests: []
-  });
+  expect(await personalAgentQuestions(source, async () => stale)).toEqual(stale);
 });
 
 it('submits complete target-bound answers and requires an explicit accepted receipt', async () => {
@@ -111,7 +102,7 @@ it('submits complete target-bound answers and requires an explicit accepted rece
     answers: { platform: ['linux'] }
   };
   const call = vi.fn(async () => ({ accepted: true, ignored: true }));
-  expect(await personalAgentQuestions(answer, call, { runId: 'run', id: 'native:item' })).toEqual({
+  expect(await personalAgentQuestions(answer, call)).toEqual({
     accepted: true
   });
   expect(call).toHaveBeenCalledWith('run.user-input.respond', {
@@ -119,8 +110,7 @@ it('submits complete target-bound answers and requires an explicit accepted rece
     sessionId: 'session',
     runId: 'run',
     requestId: 'request',
-    answers: { platform: ['linux'] },
-    expectedItemId: 'native:item'
+    answers: { platform: ['linux'] }
   });
   await expect(personalAgentQuestions(answer, async () => ({ accepted: false }))).rejects.toThrow(
     'REMOTE_OPERATION_OUTCOME_UNKNOWN'

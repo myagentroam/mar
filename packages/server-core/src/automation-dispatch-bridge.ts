@@ -6,13 +6,20 @@ import {
   type AutomationPrepare,
   type ExecutionPrepareRequest
 } from '@myagentroam/protocol';
-import type { AutomationDispatchInput } from './automation-scheduler.js';
 import {
   claimedWebhookContext,
+  type AutomationClaim,
   type AutomationScope,
   type AutomationStore
 } from './automation-store.js';
 import type { ExecutionPreparer } from './scheduled-run-authorization-channel.js';
+
+export interface AutomationDispatchInput {
+  readonly claim: AutomationClaim;
+  /** The dispatch bridge calls begin only at Node's final admission gate, not at send time. */
+  readonly begin: () => Promise<void>;
+  readonly signal: AbortSignal;
+}
 
 export type AutomationExecutionPreparer = (
   nodeId: string,

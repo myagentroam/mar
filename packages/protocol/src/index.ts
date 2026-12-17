@@ -486,7 +486,6 @@ export const nodeCapabilitiesSchema = z
     browser: browserCapabilitySchema.optional(),
     browserSettings: z.literal(true).optional(),
     workSignals: z.literal(1).optional(),
-    personalNotificationWake: z.literal(1).optional(),
     durableExecutionInput: z.literal(true).optional(),
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),

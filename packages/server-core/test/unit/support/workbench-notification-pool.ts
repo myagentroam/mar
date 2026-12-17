@@ -57,7 +57,7 @@ export function createWorkbenchNotificationPool(workspaceNames: ReadonlyMap<stri
         if (readsTitle) return titleResult(values);
         if (sql.startsWith('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
         if (sql.startsWith('SELECT locale FROM users')) return [[{ locale: 'en-US' }], []];
-        if (sql.startsWith('SELECT * FROM workbench_notifications WHERE id=')) {
+        if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) {
           return [committed.filter((row) => row.id === values[0] && row.user_id === values[1]), []];
         }
         throw new Error(`Unexpected pool SQL: ${sql}`);
