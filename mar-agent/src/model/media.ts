@@ -13,6 +13,7 @@ export interface MediaAudio extends MediaBytes {
   channels: number;
 }
 export interface MediaFrame extends MediaBytes {
+  /** Sampling instant on the playback timeline, not the original frame PTS. */
   timestampSeconds: number;
 }
 export type ModelMedia = (
@@ -56,11 +57,11 @@ export function localVideoResult(message: ModelMessage): ModelMessage {
   if (message.role !== 'tool' || message.name !== 'view_video') return message;
   const clip = message.media?.[0];
   if (clip?.type !== 'video_segment') return message;
-  const content = `Video [${clip.startSeconds}, ${clip.endSeconds})s. Source timestamps in seconds. ${clip.audio ? `Audio starts at ${clip.audio.startSeconds}s.` : 'No audio included.'}`;
+  const content = `Video [${clip.startSeconds}, ${clip.endSeconds})s. Sample times are playback positions, not frame onset times. ${clip.audio ? `Audio starts at ${clip.audio.startSeconds}s.` : 'No audio included.'}`;
   const contentParts: ModelContentPart[] = [{ type: 'text', text: content }];
   for (const frame of clip.frames) {
     contentParts.push(
-      { type: 'text', text: `Frame at ${frame.timestampSeconds}s:` },
+      { type: 'text', text: `Sample at ${frame.timestampSeconds}s:` },
       { type: 'image', image: frame }
     );
   }

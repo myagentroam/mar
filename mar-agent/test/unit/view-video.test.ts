@@ -104,7 +104,7 @@ it('samples the requested modalities and replays timestamped images without nati
     { ...pair, role: 'tool', media: result.media! }
   ];
   const wire = JSON.stringify(openAiInput(messages, undefined, 'test', false));
-  expect(wire).toContain('Frame at 3.5s');
+  expect(wire).toContain('Sample at 3.5s');
   expect(wire).toContain('Audio starts at 3s');
   expect(wire).toContain('data:image/jpeg;base64,YWJj');
   expect(wire).toContain('data:audio/mp4;base64,ZGVm');
@@ -118,7 +118,7 @@ it('samples the requested modalities and replays timestamped images without nati
   );
   const plain = await projection.prepare({ messages, tools: [], system: '' });
   const replay = JSON.stringify(anthropicMessages(plain.messages));
-  expect(replay).toContain('Frame at 3.5s');
+  expect(replay).toContain('Sample at 3.5s');
   expect(replay).toContain('YWJj');
   expect(replay).not.toContain('ZGVm');
   expect(plain.messages[1]?.media?.[0]).not.toHaveProperty('audio');

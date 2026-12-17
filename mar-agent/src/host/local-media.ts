@@ -10,6 +10,7 @@ import type { HostMediaPort, HostMediaSource, FrameSelection } from './media.js'
 import type { MediaFrame } from '../model/media.js';
 
 const formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,wav';
+const maxFrameStats = 64 * 128; // One bounded timing record per JPEG.
 const maxPayload = 12 * 1024 * 1024 - 1024;
 function invalid(reason: string): never {
   throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', reason);
@@ -36,7 +37,13 @@ function identity(s: Awaited<ReturnType<typeof stat>>) {
   if (!s.isFile()) invalid('Expected a regular media file.');
   return `${s.birthtimeMs}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
 }
-function filters(width: number, height: number, spec: FrameSelection, count: number) {
+function filters(
+  width: number,
+  height: number,
+  spec: FrameSelection,
+  count: number,
+  start: number
+) {
   const c = spec.crop ?? { x: 0, y: 0, width, height };
   const size = spec.size ?? c;
   if (c.x + c.width > width || c.y + c.height > height)
@@ -49,28 +56,52 @@ function filters(width: number, height: number, spec: FrameSelection, count: num
   )
     tooLarge();
   return [
+    // Subdivide each source tick by an integer to preserve frame boundaries.
+    // Snap the grid origin to the nearest refined tick without a forward bias.
+    "settb='intb/max(1,floor(1000000000*intb))'",
+    `setpts=PTS-round(${start}/TB)`,
     `fps=${spec.fps}:start_time=0:round=up`,
     `crop=${c.width}:${c.height}:${c.x}:${c.y}:exact=1`,
     `scale=${size.width}:${size.height}`
   ].join(',');
 }
-// FFmpeg's mjpeg muxer produces consecutive JPEGs. The encoder emits no embedded thumbnails.
-function splitFrames(data: Buffer, start: number, fps: number) {
+// The MJPEG muxer writes one packet per sample. Its stats retain the input PTS
+// even when the fps filter repeats a frame or pads a delayed video track.
+function splitFrames(data: Buffer, stats: string, start: number, end: number, fps: number) {
   const frames: MediaFrame[] = [];
-  const marker = Buffer.from([255, 217]);
   let offset = 0;
-  while (offset < data.length) {
-    const end = data.indexOf(marker, offset);
-    if (end < 0 || data.readUInt16BE(offset) !== 0xffd8) invalid('Incomplete video frame.');
-    const bytes = data.subarray(offset, end + 2);
-    offset = end + 2;
+  if (!data.length) invalid('No frames available for this interval.');
+  for (const row of stats.trim().split(/\r?\n/)) {
+    const match = /^(\d+) (-?\d+) (\d+)\/(\d+) (\d+)$/.exec(row);
+    if (!match) invalid('Missing video frame timing.');
+    const [, slot, pts, numerator, denominator, packetBytes] = match;
+    const sample = start + Number(slot) / fps;
+    const sourceTime = (Number(pts) * Number(numerator)) / Number(denominator);
+    const size = Number(packetBytes);
+    if (!Number.isSafeInteger(Number(pts)) || !Number(numerator) || !Number.isFinite(sourceTime))
+      invalid('Invalid video frame timing.');
+    const bytes = data.subarray(offset, offset + size);
+    if (
+      bytes.length !== size ||
+      size < 4 ||
+      bytes.readUInt16BE(0) !== 0xffd8 ||
+      bytes.readUInt16BE(size - 2) !== 0xffd9
+    )
+      invalid('Incomplete video frame.');
+    offset += size;
+    // A late video track can be padded backwards by fps. Keep its first frame
+    // only at its real onset and collapse padding, without shifting later slots.
+    const timestampSeconds = Math.max(sample, sourceTime);
+    if (timestampSeconds >= end || timestampSeconds <= (frames.at(-1)?.timestampSeconds ?? -1))
+      continue;
     frames.push({
-      timestampSeconds: start + frames.length / fps,
+      timestampSeconds,
       mimeType: 'image/jpeg',
-      byteSize: bytes.length,
+      byteSize: size,
       dataBase64: bytes.toString('base64')
     });
   }
+  if (offset !== data.length) invalid('Incomplete video frame timing.');
   if (!frames.length) invalid('No frames available for this interval.');
   return frames;
 }
@@ -97,7 +128,13 @@ export class LocalMedia implements HostMediaPort {
         invalid('Source changed. Open the media again.');
     };
     const source = file ? (this.mounted ? file.displayPath : file.physicalPath) : 'pipe:0';
-    const run = async (args: string[], limit: number, abort: AbortSignal, probe = false) => {
+    const run = async (
+      args: string[],
+      limit: number,
+      abort: AbortSignal,
+      mode: 'probe' | 'audio' | 'video' = 'audio'
+    ) => {
+      const probe = mode === 'probe';
       abort.throwIfAborted();
       await check();
       const deadline = AbortSignal.any([abort, AbortSignal.timeout(30000)]);
@@ -105,7 +142,7 @@ export class LocalMedia implements HostMediaPort {
         command: decoder,
         args: [
           '-v',
-          probe ? 'info' : 'error',
+          probe ? 'info' : mode === 'video' ? 'quiet' : 'error',
           '-hide_banner',
           '-nostats',
           '-protocol_whitelist',
@@ -140,10 +177,16 @@ export class LocalMedia implements HostMediaPort {
         });
         child.stdin.on('error', () => {});
         child.stdin.end(bytes);
-        const [output, unused] = probe
+        const [output, secondary] = probe
           ? [child.stderr, child.stdout]
           : [child.stdout, child.stderr];
-        unused.resume();
+        let stats = '';
+        if (mode === 'video')
+          secondary.on('data', (chunk: Buffer) => {
+            if (stats.length <= maxFrameStats) stats += chunk.toString('ascii');
+            if (stats.length > maxFrameStats) stop();
+          });
+        else secondary.resume();
         output.on('data', (chunk: Buffer) => {
           total += chunk.length;
           if (total > limit) stop();
@@ -152,7 +195,7 @@ export class LocalMedia implements HostMediaPort {
         if (deadline.aborted) stop();
         const status = await exit;
         abort.throwIfAborted();
-        if (total > limit) tooLarge();
+        if (total > limit || stats.length > maxFrameStats) tooLarge();
         if (status !== 0)
           invalid(
             deadline.aborted
@@ -160,16 +203,16 @@ export class LocalMedia implements HostMediaPort {
               : 'Cannot decode this local media format or interval.'
           );
         await check();
-        return Buffer.concat(chunks, total);
+        return { data: Buffer.concat(chunks, total), stats };
       } finally {
         deadline.removeEventListener('abort', stop);
       }
     };
-    const header = await run(
+    const { data: header } = await run(
       ['-i', source, '-map', '0:v?', '-map', '0:a?', '-t', '0', '-c', 'copy', '-f', 'null', '-'],
       256 * 1024,
       signal,
-      true
+      'probe'
     );
     const { video, audio, durationSeconds, width, height, fps } = ffmpegInput(
       header.toString(),
@@ -187,15 +230,6 @@ export class LocalMedia implements HostMediaPort {
         const seconds = end - start;
         if (!(start >= 0 && start < end && end <= durationSeconds))
           invalid('Invalid media interval.');
-        const prefix = [
-          '-nostdin',
-          '-threads',
-          '2',
-          ...(file ? ['-ss', String(start)] : []),
-          '-i',
-          source,
-          ...(file ? [] : ['-ss', String(start)])
-        ];
         let remaining = maxPayload;
         let frames: MediaFrame[] = [];
         if (spec.frames && video) {
@@ -203,10 +237,26 @@ export class LocalMedia implements HostMediaPort {
           // interval. Bound frames by their actual sample timestamps instead.
           let count = Math.ceil(spec.frames.fps * seconds);
           if (count > 1 && start + (count - 1) / spec.frames.fps >= end) count--;
-          const filter = filters(width, height, spec.frames, count);
-          const data = await run(
+          const filter = filters(width, height, spec.frames, count, start);
+          // Seek only for efficiency. Decode from the preceding keyframe on the
+          // file timeline so the frame already visible at start is not discarded.
+          const { data, stats } = await run(
             [
-              ...prefix,
+              '-nostdin',
+              '-threads',
+              '2',
+              '-copyts',
+              '-start_at_zero',
+              '-noaccurate_seek',
+              ...(start > 1 ? ['-ss', (start - 1).toFixed(6)] : []),
+              '-i',
+              source,
+              '-fps_mode',
+              'passthrough',
+              '-stats_mux_pre',
+              'pipe:2',
+              '-stats_mux_pre_fmt',
+              '{pts} {ptsi} {tbi} {size}',
               '-map',
               `0:${video.index}`,
               '-vf',
@@ -222,20 +272,30 @@ export class LocalMedia implements HostMediaPort {
               'pipe:1'
             ],
             remaining,
-            abort
+            abort,
+            'video'
           );
-          frames = splitFrames(data, start, spec.frames.fps);
+          frames = splitFrames(data, stats, start, end, spec.frames.fps);
           remaining -= data.length;
         }
         if (!spec.audio || !audio) return { frames };
         if (seconds > 1200 || seconds < 0.0125)
           invalid('Request an audio interval between 0.0125 and 1200 seconds.');
+        const prefix = [
+          '-nostdin',
+          '-threads',
+          '2',
+          ...(file ? ['-ss', String(start)] : []),
+          '-i',
+          source,
+          ...(file ? [] : ['-ss', String(start)])
+        ];
         // One compressed, streamable M4A profile for recordings and video soundtracks.
         // Preserve stereo separation without forwarding arbitrary multichannel layouts.
         const sampleRate = 24000,
           channels = audio.channels === 1 ? 1 : 2;
         if (seconds * sampleRate * channels * 2 > 48 * 1048576) tooLarge();
-        const data =
+        const { data } =
           bytes &&
           'audio' in input &&
           input.audio.mimeType === 'audio/mp4' &&
@@ -243,7 +303,7 @@ export class LocalMedia implements HostMediaPort {
           input.audio.channels === channels &&
           start === 0 &&
           end === durationSeconds
-            ? bytes
+            ? { data: bytes }
             : await run(
                 [
                   ...prefix,

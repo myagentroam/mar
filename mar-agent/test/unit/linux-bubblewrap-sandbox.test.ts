@@ -94,7 +94,8 @@ describe('Linux Bubblewrap sandbox executor', () => {
           },
           signal
         );
-        expect(result.frames.map((frame) => frame.timestampSeconds)).toEqual([0, 2]);
+        // Opus preroll puts the first video frame 7 ms into the file timeline.
+        expect(result.frames.map((frame) => frame.timestampSeconds)).toEqual([0.007, 2]);
         expect(result.audio?.mimeType).toBe('audio/mp4');
         expect(
           await readImageMetadata(
