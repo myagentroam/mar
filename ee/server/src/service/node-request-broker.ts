@@ -101,6 +101,7 @@ const AUDITED_MANAGEMENT_RELAY_OPERATIONS = new Set<string>([
   'workspace.file.write',
   'workspace.files.mutate',
   'workspace.change.restore',
+  'workspace.git.sync',
   'workspace.files.upload.complete',
   'workspace.files.upload.cancel',
   'terminal.open',

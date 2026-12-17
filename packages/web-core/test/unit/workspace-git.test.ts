@@ -200,6 +200,35 @@ function requestUrl(path: string): URL {
   return new URL(path, 'http://workspace.test');
 }
 
+it('does not duplicate Git sync or apply a late response to another workspace', async () => {
+  let finish!: (value: unknown) => void;
+  const { service, request, setTarget } = createGitHarness(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const selection = {
+    repositoryPath: 'child',
+    branch: 'main',
+    head: 'a'.repeat(40),
+    upstreamHead: 'b'.repeat(40),
+    upstream: 'origin/main',
+    ahead: 1,
+    behind: 0
+  };
+  service.applyWatch({ gitSync: true, repositories: [] }, 1);
+  const pending = service.syncRepository(selection, 'child', defaultTarget);
+  await service.syncRepository(selection, 'child', defaultTarget);
+  expect(request).toHaveBeenCalledTimes(1);
+  setTarget({ ...defaultTarget, workspaceId: 'elsewhere' });
+  service.reset();
+  finish({ outcome: 'pushed', count: 1 });
+  expect(await pending).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(service.syncingRepository.value).toBeUndefined();
+});
+
 describe('Git Changes restore selection', () => {
   const file: ChangeEntry = {
     repositoryPath: '',

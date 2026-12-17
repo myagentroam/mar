@@ -384,6 +384,7 @@ export class WorkspaceChangeService {
         });
         const value = {
           repositoryRoot,
+          gitSync: true,
           restoreToHead: true,
           deleteUntrackedBatch: true,
           workspace: {

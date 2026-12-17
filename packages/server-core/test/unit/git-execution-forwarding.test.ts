@@ -25,6 +25,7 @@ describe('Authenticated Git forwarding', () => {
     for (const operation of [
       'workspace.changes.current',
       'workspace.git.fetch',
+      'workspace.git.sync',
       'workspace.change.diff',
       'workspace.change.restore'
     ]) {

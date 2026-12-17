@@ -191,6 +191,7 @@ export const enUS = {
       uploadComplete: 'Complete upload',
       uploadCancel: 'Cancel upload',
       gitRestore: 'Restore Git changes',
+      gitSync: 'Sync Git repository',
       gitConfig: 'Update Git settings',
       terminalOpen: 'Open terminal',
       terminalClose: 'Close terminal',

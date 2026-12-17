@@ -48,6 +48,8 @@ import {
   workspaceSymbolIndexPreparationSchema,
   workspaceChangesSummarySchema,
   workspaceGitTrackingSchema,
+  workspaceGitSyncSchema,
+  workspaceGitSyncResultSchema,
   workspaceSessionCleanupResultSchema,
   workbenchNodeOperationSchema
 } from '../../src/index.js';
@@ -1981,4 +1983,32 @@ describe('Workbench protocol contracts', () => {
     expect(nodeErrorSchema.safeParse({ code: 'TERMINAL_REPLAY_GAP' }).success).toBe(true);
     expect(nodeErrorSchema.safeParse({ code: 'SHELL_EXECUTE' }).success).toBe(false);
   });
+});
+
+it('binds Git sync to the confirmed target and strips unknown fields', () => {
+  const input = {
+    repositoryPath: '',
+    branch: 'main',
+    head: 'a'.repeat(40),
+    upstreamHead: 'b'.repeat(40),
+    upstream: 'origin/main',
+    ahead: 1,
+    behind: 0
+  };
+  expect(workspaceGitSyncSchema.parse({ ...input, force: true })).toEqual(input);
+  for (const patch of [
+    { ahead: 0 },
+    { behind: -1 },
+    { head: 'HEAD' },
+    { upstreamHead: undefined },
+    { upstreamHead: 'origin/main' },
+    { repositoryPath: 'child', worktreePath: '/tmp/another' }
+  ])
+    expect(workspaceGitSyncSchema.safeParse({ ...input, ...patch }).success).toBe(false);
+  expect(
+    workspaceGitSyncResultSchema.parse({ outcome: 'pushed', count: 1, stderr: 'private' })
+  ).toEqual({ outcome: 'pushed', count: 1 });
+  expect(workspaceGitSyncResultSchema.safeParse({ outcome: 'pulled', count: -1 }).success).toBe(
+    false
+  );
 });

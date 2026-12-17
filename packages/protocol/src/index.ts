@@ -4451,12 +4451,53 @@ export const workspaceGitWorktreeSummarySchema = z
   })
   .strict();
 export type WorkspaceGitWorktreeSummary = z.infer<typeof workspaceGitWorktreeSummarySchema>;
+const gitSyncCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 export const workspaceGitTrackingSchema = z.object({
+  upstreamHead: gitSyncCommitSchema.optional(),
   upstream: z.string().min(1).max(512),
   ahead: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   behind: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 });
 export type WorkspaceGitTracking = z.infer<typeof workspaceGitTrackingSchema>;
+
+// Sync carries the observed branch and commit, never a remote URL or an arbitrary refspec.
+export const workspaceGitSyncSchema = workspaceGitTrackingSchema
+  .extend({
+    repositoryPath: z.string().max(4096),
+    worktreePath: z.string().min(1).max(4096).optional(),
+    branch: z.string().min(1).max(512),
+    head: gitSyncCommitSchema,
+    upstreamHead: gitSyncCommitSchema
+  })
+  .refine(
+    (value) =>
+      (value.worktreePath === undefined || value.repositoryPath === '') &&
+      (value.ahead > 0 || value.behind > 0)
+  );
+export type WorkspaceGitSync = z.infer<typeof workspaceGitSyncSchema>;
+export const workspaceGitSyncResultSchema = z.union([
+  z.object({
+    outcome: z.enum(['pushed', 'pulled']),
+    count: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+  }),
+  z.object({
+    outcome: z.enum([
+      'current',
+      'merged',
+      'changed',
+      'busy',
+      'dirty',
+      'conflict',
+      'unsupported',
+      'fetchFailed',
+      'mergeFailed',
+      'pushFailed',
+      'mergedPushFailed',
+      'unknown'
+    ])
+  })
+]);
+export type WorkspaceGitSyncResult = z.infer<typeof workspaceGitSyncResultSchema>;
 
 export const workspaceChangesRepositorySchema = z
   .object({
@@ -4526,6 +4567,7 @@ export const workspaceChangesRepositorySchema = z
 export type WorkspaceChangesRepository = z.infer<typeof workspaceChangesRepositorySchema>;
 export const workspaceChangesSummarySchema = z.object({
   branch: z.string().max(512).nullable(),
+  gitSync: z.boolean().optional(),
   restoreToHead: z.boolean().optional(),
   deleteUntrackedBatch: z.boolean().optional(),
   changes: z.array(workspaceChangeSchema),
@@ -4623,6 +4665,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.change.diff',
   'workspace.change.restore',
   'workspace.git.fetch',
+  'workspace.git.sync',
   'workspace.git.refs.list',
   'workspace.git.history.list',
   'workspace.git.commit.files',

@@ -17,6 +17,77 @@ afterEach(async () => {
 });
 
 describe('Node Files and Changes fixed-operation handling', () => {
+  it('syncs the selected linked worktree only and invalidates Changes', async () => {
+    const root = await temporaryDirectory(),
+      remote = await temporaryDirectory(),
+      linked = join(await temporaryDirectory(), 'linked');
+    await git(remote, ['init', '--bare', '-b', 'main']);
+    await git(root, ['init', '-b', 'main']);
+    await git(root, ['config', 'user.name', 'Test']);
+    await git(root, ['config', 'user.email', 'test@example.invalid']);
+    await git(root, ['commit', '--allow-empty', '-m', 'base']);
+    await git(root, ['remote', 'add', 'origin', remote]);
+    await git(root, ['push', '-u', 'origin', 'main']);
+    await git(root, ['worktree', 'add', '-b', 'topic', linked]);
+    await git(linked, ['push', '-u', 'origin', 'topic']);
+    await git(linked, ['commit', '--allow-empty', '-m', 'topic change']);
+    const database = new NodeDatabase(':memory:', 'node-git-sync');
+    try {
+      const workspaceId = database.saveWorkspace({
+        path: root,
+        kind: 'GIT_WORKSPACE',
+        gitSummary: null
+      }).id;
+      const connector = connectorFor(database);
+      const snapshot = () => operation(connector, 'workspace.changes.current', { workspaceId });
+      const head = (await git(linked, ['rev-parse', 'HEAD'])).trim();
+      const request = {
+        workspaceId,
+        repositoryPath: '',
+        worktreePath: linked,
+        branch: 'topic',
+        head,
+        upstream: 'origin/topic',
+        upstreamHead: (await git(linked, ['rev-parse', 'origin/topic'])).trim(),
+        ahead: 1,
+        behind: 0
+      };
+      expect(await snapshot()).toMatchObject({
+        gitSync: true,
+        repositories: expect.arrayContaining([
+          expect.objectContaining({
+            head,
+            tracking: {
+              upstream: 'origin/topic',
+              upstreamHead: request.upstreamHead,
+              ahead: 1,
+              behind: 0
+            }
+          })
+        ])
+      });
+      await expect(
+        operation(connector, 'workspace.git.sync', { ...request, worktreePath: remote })
+      ).rejects.toThrow('GIT_REPOSITORY_INVALID');
+      expect(await operation(connector, 'workspace.git.sync', request)).toEqual({
+        outcome: 'pushed',
+        count: 1
+      });
+      expect((await git(remote, ['rev-parse', 'topic'])).trim()).toBe(head);
+      expect(await git(remote, ['rev-parse', 'main'])).toBe(await git(root, ['rev-parse', 'HEAD']));
+      expect(await snapshot()).toMatchObject({
+        repositories: expect.arrayContaining([
+          expect.objectContaining({
+            head,
+            tracking: { upstream: 'origin/topic', ahead: 0, behind: 0 }
+          })
+        ])
+      });
+    } finally {
+      database.close();
+    }
+  }, 30000);
+
   it('Git Changes preserve deleted files while exposing read-only History, commit files, and Diff', async () => {
     const repository = await temporaryDirectory();
     await git(repository, ['init', '-b', 'main']);

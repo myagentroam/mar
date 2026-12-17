@@ -1,6 +1,6 @@
 ---
 title: Workspace Terminals
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Workspace Terminals
@@ -37,6 +37,6 @@ Create a new terminal after saving, then run ordinary commands such as `git clon
 
 Select **Do not override Git parameters** during Workspace registration, or change it later in Workspace details with management permission. The policy applies to every Workspace user. Existing Workspaces preserve their original configuration after upgrade; new registrations enable personal configuration by default. Users with use permission can read but not change the policy. Enabling preservation keeps the Node/repository identity and authentication without rewriting global Git settings or `.git/config`. A Node below the current business baseline must be [upgraded](../deployment/upgrade.md) before Workspace operations.
 
-A terminal keeps its creator's configuration and creation-time Workspace policy; `cd` does not switch that policy, although credentials still match the actual remote. Close and recreate terminals after changes. Accepted queued inputs and continuing missions retain their original snapshot. Personal Git configuration is injected only into Agent and terminal processes created by MyAgentRoam; it does not rewrite global Git settings, so commands in host terminals, IDEs, and other programs are unchanged.
+A terminal keeps its creator's configuration and creation-time Workspace policy; `cd` does not switch that policy, although credentials still match the actual remote. Close and recreate terminals after changes. Accepted queued inputs and continuing missions retain their original snapshot. [Sync in Git Changes](git-changes.md#sync-one-repository) uses the Workspace policy at the time of the request, independently of open terminals. Personal Git configuration applies only to the relevant processes started by MyAgentRoam; it does not rewrite global Git settings, so commands in host terminals, IDEs, and other programs are unchanged.
 
 HTTPS certificate validation remains enabled. Unknown or changed SSH host keys are rejected; ask the Node administrator to maintain known_hosts through a trusted channel instead of disabling verification. Never put tokens in repository URLs, commands, screenshots or logs.

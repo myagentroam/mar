@@ -82,6 +82,7 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
   'workspace.files.upload.complete': ['workspace', 'uploadComplete'],
   'workspace.files.upload.cancel': ['workspace', 'uploadCancel'],
   'workspace.change.restore': ['workspace', 'gitRestore'],
+  'workspace.git.sync': ['workspace', 'gitSync'],
   'workspace.git.settings.update': ['workspace', 'gitConfig'],
   'workspace.skills.git-exclude-repair': ['workspace', 'repairSkill'],
   'terminal.open': ['workspace', 'terminalOpen'],

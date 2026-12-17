@@ -1607,3 +1607,33 @@ describe('Shared Workspace HTTP routes', () => {
     expect(requestNode).toHaveBeenCalledTimes(1);
   });
 });
+
+it('forwards only the confirmed sync target and returns only a validated outcome', async () => {
+  const { app, requestNode, headers } = fixture();
+  const url = '/api/workspaces/workspace-1/git/sync';
+  const target = {
+    repositoryPath: 'child',
+    branch: 'main',
+    head: 'a'.repeat(40),
+    upstreamHead: 'b'.repeat(40),
+    upstream: 'origin/main',
+    ahead: 1,
+    behind: 0
+  };
+  const payload = { nodeId: 'node-1', ...target, force: true, gitConfiguration: {} };
+  expect(
+    (await app.inject({ method: 'POST', url, headers, payload: { ...payload, head: 'HEAD' } }))
+      .statusCode
+  ).toBe(400);
+  expect(requestNode).not.toHaveBeenCalled();
+  requestNode.mockResolvedValue({ outcome: 'pushed', count: 1, stderr: 'private' });
+  const response = await app.inject({ method: 'POST', url, headers, payload });
+  expect(response.json()).toEqual({ outcome: 'pushed', count: 1 });
+  expect(requestNode).toHaveBeenCalledWith(
+    'node-1',
+    'workspace.git.sync',
+    { workspaceId: 'workspace-1', ...target },
+    { userId: 1, sessionHash: 'session-hash', workspaceId: 'workspace-1' },
+    expect.any(Number)
+  );
+});

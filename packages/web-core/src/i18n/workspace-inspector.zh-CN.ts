@@ -151,6 +151,29 @@ export const workspaceInspectorZhCN = {
     placeholder: '按名称或路径过滤'
   },
   gitSync: {
+    action: '同步',
+    title: '同步 Git 仓库？',
+    local: '本地记录显示已同步',
+    confirmPush: '将先获取远端更新，再把本地提交推送到上游。未提交的文件不会被推送。',
+    confirmPull: '将获取远端更新，快进当前分支并更新工作区文件。请先确保工作区干净。',
+    confirmMerge:
+      '将获取远端更新，在工作区干净且无冲突时创建合并提交、更新文件并推送。有冲突时停止。',
+    result: {
+      current: '当前分支已是最新',
+      merged: '已合并远端更新并推送',
+      pulled: '已拉取 {count} 个提交',
+      pushed: '已推送 {count} 个提交',
+      changed: '分支、上游或同步范围已变化，请检查后重新确认',
+      busy: '仓库正在执行其他 Git 操作，请稍后再试',
+      dirty: '请先提交或搁置本地更改，并处理未跟踪文件',
+      conflict: '存在合并冲突，未修改工作区。请手动处理',
+      unsupported: '节点上的 Git 不支持安全合并，请升级 Git 或手动处理',
+      fetchFailed: '获取远端更新失败，请检查网络和 Git 凭据',
+      mergeFailed: '无法完成合并或快进，请检查 Git 身份和仓库状态',
+      pushFailed: '未确认推送成功，请检查远端状态和推送权限',
+      mergedPushFailed: '已保留本地合并提交，未确认推送成功。请先检查远端状态',
+      unknown: '同步结果未确认，请检查本地和远端状态后再试'
+    },
     description:
       '{upstream}：待拉取 {behind} 个提交，待推送 {ahead} 个提交（本地已知 upstream 状态）',
     fetchFailed: '远端更新失败，当前显示本地记录'

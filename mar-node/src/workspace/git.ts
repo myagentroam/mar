@@ -429,10 +429,22 @@ export async function readCurrentChangesSummary(
   }
   const tracking = trackingFromStatusHeader(header);
   const branch = header.startsWith('## ') ? currentBranchFromStatusHeader(header) : null;
-  const head =
-    branch === null
-      ? (await runReadOnlyGit(workspacePath, ['rev-parse', '--verify', 'HEAD'])).text.trim()
-      : undefined;
+  // Pin both tips in the same read. A disappearing upstream must not hide local changes.
+  let head: string | undefined;
+  if (branch === null) {
+    head = (await runReadOnlyGit(workspacePath, ['rev-parse', '--verify', 'HEAD'])).text.trim();
+  } else if (tracking && (tracking.ahead || tracking.behind)) {
+    const tips = await runReadOnlyGitAllowFailure(workspacePath, [
+      'rev-parse',
+      'HEAD',
+      '@{upstream}'
+    ]);
+    if (tips.code === 0 && !tips.truncated) {
+      const [local, upstream] = tips.text.trim().split(/\r?\n/u);
+      head = local;
+      if (upstream) tracking.upstreamHead = upstream;
+    }
+  }
   return {
     branch,
     ...(head === undefined ? {} : { head }),
@@ -1497,7 +1509,7 @@ async function runGit(
   return result;
 }
 
-async function runGitAllowFailure(
+export async function runGitAllowFailure(
   workspacePath: string,
   args: readonly string[],
   options: GitCommandOptions = {}
