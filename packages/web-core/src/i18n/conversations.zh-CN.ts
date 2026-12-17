@@ -15,11 +15,10 @@ export const conversationsZhCN = {
     setAssistant: '设为个人助理',
     unsetAssistant: '取消个人助理',
     setAssistantConfirm:
-      '此对话会固定在项目上方。助理可在你的权限内查询、派发和关注工作，审批其他 Agent 的操作，并在获准的节点执行命令和传输文件。内容可能发送给当前模型，不用于整理个人记忆。',
+      '助理可在你的权限内查看、派发和关注任务，审批操作、执行命令和传输文件。工作内容可能发送给当前模型。',
     replaceAssistantConfirm:
-      '旧助理恢复为普通对话，原有关注失效，已派发的工作继续。助理可在你的权限内查询、派发和关注工作，审批其他 Agent 的操作，并在获准的节点执行命令和传输文件。内容可能发送给当前模型，不用于整理个人记忆。',
-    unsetAssistantConfirm:
-      '此对话将恢复为普通对话，待处理的关注失效。已派发的工作继续，已有操作不会撤销。后续消息按个人记忆设置处理。',
+      '原助理将恢复为普通对话，关注失效，已派发的任务继续执行。新助理可在你的权限内查看、派发和关注任务，审批操作、执行命令和传输文件。工作内容可能发送给当前模型。',
+    unsetAssistantConfirm: '此对话将恢复为普通对话。现有关注失效，已派发的任务继续执行。',
     switchTemplate: '切换环境',
     templateSwitchTitle: '切换环境？',
     templateSwitchConfirmation:

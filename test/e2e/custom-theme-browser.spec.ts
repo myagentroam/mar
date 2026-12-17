@@ -3015,7 +3015,7 @@ for (const scheme of ['Light', 'Dark']) {
         const mobile = width < 768;
         const expected = {
           '--mar-sidebar-header-height': mobile ? '46px' : '44px',
-          '--mar-brand-logo-size': mobile ? '32px' : '35px',
+          '--mar-brand-logo-size': mobile ? '26px' : '35px',
           '--mar-font-size-body': mobile ? '0.875rem' : '14px',
           '--mar-font-size-control': mobile ? '0.8125rem' : '12px',
           '--mar-compact-control-size': mobile ? '32px' : '26px',

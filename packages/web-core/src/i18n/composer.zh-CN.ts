@@ -60,6 +60,7 @@ export const composerZhCN = {
     marAgentCompact: '立即压缩当前会话上下文。',
     marAgentPlan: '开启或关闭协作规划模式。',
     marAgentClear: '永久清空当前会话历史，并保留该会话。',
+    marAgentPrune: '裁剪较早的会话历史，保留近期上下文。',
     codexAccessOnRequest: '由 Codex 在需要额外权限时请求确认。',
     codexAccessWorkspaceWrite: '允许 Codex 在当前工作区内写入文件。',
     codexAccessFull: '允许 Codex 以完整权限运行，且不再逐项确认。',

@@ -231,6 +231,17 @@ describe('Runner Profile Domain Service', () => {
                   interaction: 'DESTRUCTIVE_ACTION',
                   available: true,
                   reasonCode: null
+                },
+                {
+                  id: 'prune',
+                  runner: 'mar-agent',
+                  label: '/prune',
+                  description: 'Node fallback for prune.',
+                  inputHint: '/prune',
+                  source: 'MAR_RUNTIME',
+                  interaction: 'DESTRUCTIVE_ACTION',
+                  available: true,
+                  reasonCode: null
                 }
               ]
             }
@@ -261,7 +272,8 @@ describe('Runner Profile Domain Service', () => {
     ).toEqual([
       ['compact', translate('runnerProfiles.marAgentCompact')],
       ['plan', translate('runnerProfiles.marAgentPlan')],
-      ['clear', translate('runnerProfiles.marAgentClear')]
+      ['clear', translate('runnerProfiles.marAgentClear')],
+      ['prune', '裁剪较早的会话历史，保留近期上下文。']
     ]);
 
     localePreferenceService().setLocale('en-US');
@@ -280,7 +292,8 @@ describe('Runner Profile Domain Service', () => {
     ).toEqual([
       ['compact', 'Compact the current session context immediately.'],
       ['plan', 'Turn collaborative Plan Mode on or off.'],
-      ['clear', 'Permanently clear this session history while keeping the session.']
+      ['clear', 'Permanently clear this session history while keeping the session.'],
+      ['prune', 'Prune older session history while retaining recent context.']
     ]);
   });
 

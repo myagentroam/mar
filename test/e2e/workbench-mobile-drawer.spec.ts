@@ -33,6 +33,8 @@ for (const theme of ['daylight', 'dark']) {
       const menu = page.getByRole('menu', { name: 'MyAgentRoam 菜单' });
       await expect(page.locator('.documentation-link')).toHaveCount(0);
       await expect(brand.locator('img')).toBeVisible();
+      await expect(brand.locator('img')).toHaveCSS('width', '26px');
+      await expect(brand.locator('img')).toHaveCSS('height', '26px');
       await expect(brand).toHaveText('工作');
       await expect(brand.locator('[data-mar-icon=chevron-down]')).toBeVisible();
       await expect(brand).toHaveAttribute('aria-expanded', 'false');

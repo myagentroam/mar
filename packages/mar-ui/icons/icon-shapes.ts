@@ -146,6 +146,8 @@ export const iconShapes = {
     '<path d="M9.85 7.5c.75 4.45 2.15 5.85 6.6 6.6-4.45.75-5.85 2.15-6.6 6.6-.75-4.45-2.15-5.85-6.6-6.6 4.45-.75 5.85-2.15 6.6-6.6Z"/><path d="M18 3c.38 1.83 1.02 2.47 2.85 2.85-1.83.38-2.47 1.02-2.85 2.85-.38-1.83-1.02-2.47-2.85-2.85C16.98 5.47 17.62 4.83 18 3Z"/>',
   'agent-session':
     '<rect x="4" y="7.25" width="16" height="12.25" rx="3.75"/><path d="M12 4v3.25"/><circle cx="9.15" cy="13.25" r="1.19" fill="currentColor" stroke="none"/><circle cx="14.85" cy="13.25" r="1.19" fill="currentColor" stroke="none"/>',
+  'agent-session-off':
+    '<path d="M3.5 3.5l17 17M12 4v3.25h4.25A3.75 3.75 0 0 1 20 11v4.75M6.25 7.56A3.75 3.75 0 0 0 4 11v4.75a3.75 3.75 0 0 0 3.75 3.75h8.5q.9 0 1.65-.38"/><circle cx="8.7" cy="13.75" r="1.19" fill="currentColor" stroke="none"/>',
   'agent-collaboration':
     '<path d="M12.75 5.35h4.4a3.6 3.6 0 0 1 3.6 3.6v3.8a3.6 3.6 0 0 1-2.25 3.35M16.65 3v2.35M9.35 6.65v3.05"/><rect x="3.15" y="9.7" width="12.4" height="10.8" rx="3.3"/><circle cx="6.9" cy="14.9" r="1.06" fill="currentColor" stroke="none"/><circle cx="11.8" cy="14.9" r="1.06" fill="currentColor" stroke="none"/><circle cx="18.15" cy="10.7" r="1.04" fill="currentColor" stroke="none"/>',
   terminal:

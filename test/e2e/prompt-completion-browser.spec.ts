@@ -748,32 +748,28 @@ for (const mode of ['workspace'] as const) {
       page
     }) => {
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect
-        .poll(() =>
-          page.evaluate(() =>
-            getComputedStyle(document.documentElement)
-              .getPropertyValue('--mar-font-size-input')
-              .trim()
-          )
-        )
-        .toBe('max(15px, 0.9375rem)');
       const editor = page.locator('textarea.composer-input');
       const placeholderSize = () =>
         editor.evaluate((element) => getComputedStyle(element, '::placeholder').fontSize);
       await setDraft(editor, '', 0);
-      await expect(editor).toHaveCSS('font-size', '15px');
-      await expect.poll(placeholderSize).toBe('15px');
+      await expect(editor).toHaveCSS('font-size', '14px');
+      await expect.poll(placeholderSize).toBe('14px');
       await editor.press('Tab');
       await editor.press('Tab');
       await expect.poll(() => requestCount(page)).toBe(1);
       await resolveRequest(page, 0, 'Next step');
       await expect(editor).toHaveAttribute('placeholder', 'Next step');
-      await expect.poll(placeholderSize).toBe('15px');
+      await expect.poll(placeholderSize).toBe('14px');
       await editor.press('Tab');
       await expect(editor).toHaveValue('Next step');
-      await expect(editor).toHaveCSS('font-size', '15px');
+      await expect(editor).toHaveCSS('font-size', '14px');
       await expect(editor).toHaveAttribute('placeholder', 'Fixture message placeholder');
-      await expect.poll(placeholderSize).toBe('15px');
+      await expect.poll(placeholderSize).toBe('14px');
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty('--mar-font-size-body', '1.125rem');
+      });
+      await expect(editor).toHaveCSS('font-size', '18px');
+      await expect.poll(placeholderSize).toBe('18px');
     });
 
     test('Escape cancels a pending request without reaching Composer stop handling', async ({

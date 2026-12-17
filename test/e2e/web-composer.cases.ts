@@ -26,13 +26,17 @@ for (const width of [390, 420]) {
     await tree.getByRole('button', { name: /node-1/ }).click();
     await tree.getByRole('button', { name: 'project', exact: true }).click();
     const editor = page.getByRole('textbox', { name: '输入消息' });
-    await expect(editor).toHaveCSS('font-size', '15px');
+    await expect(editor).toHaveCSS('font-size', '14px');
     await expect
       .poll(() => editor.evaluate((element) => getComputedStyle(element, '::placeholder').fontSize))
-      .toBe('15px');
+      .toBe('14px');
     await editor.fill('检查移动端输入字号 Mobile input typography');
-    await expect(editor).toHaveCSS('font-size', '15px');
-    await expect(page.locator('.workbench-brand')).toHaveCSS('height', '46px');
+    await expect(editor).toHaveCSS('font-size', '14px');
+    await expect(page.locator('.workbench-navigation-bar')).toHaveCSS('height', '46px');
+    await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveCSS(
+      'height',
+      '36px'
+    );
     await page.screenshot({ path: testInfo.outputPath(`mobile-input-${width}.png`) });
   });
 }

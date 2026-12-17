@@ -5,14 +5,16 @@ const integers = (min: number, max: number) =>
     .array(z.number().int().min(min).max(max))
     .min(1)
     .max(max - min + 1);
-export const scheduledClockTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-const time = scheduledClockTimeSchema;
+// Give each trigger its own schema instance so tool exporters inline the clock
+// instead of referencing a sibling anyOf branch, which strict providers reject.
+const clockTime = () => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const scheduledClockTimeSchema = clockTime();
 export const scheduledTriggerSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('once'), time, date: z.string().date() }),
+  z.strictObject({ kind: z.literal('once'), time: clockTime(), date: z.string().date() }),
   z.strictObject({ kind: z.literal('hourly'), minutes: integers(0, 59) }),
-  z.strictObject({ kind: z.literal('daily'), time }),
-  z.strictObject({ kind: z.literal('weekly'), time, weekdays: integers(0, 6) }),
-  z.strictObject({ kind: z.literal('monthly'), time, monthDays: integers(1, 31) })
+  z.strictObject({ kind: z.literal('daily'), time: clockTime() }),
+  z.strictObject({ kind: z.literal('weekly'), time: clockTime(), weekdays: integers(0, 6) }),
+  z.strictObject({ kind: z.literal('monthly'), time: clockTime(), monthDays: integers(1, 31) })
 ]);
 export const scheduledTriggerLimit = 1024;
 export const automationTimeTriggersSchema = z
