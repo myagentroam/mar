@@ -423,6 +423,7 @@ export async function composeServerApplication(
         memoryReady: (nodeId, change) => memoryRuntime.report(nodeId, change),
         conversationChange: (nodeId, change) =>
           conversationDirectory.applyNodeChange(nodeId, change),
+        clearConversationActivity: (nodeId) => conversationActivity.disconnect(nodeId),
         conversationActivity: (nodeId, payload) => conversationActivity.consume(nodeId, payload),
         recentRuns: (nodeId, payload) => recentRuns.consume(nodeId, payload),
         recentRunDisconnected: (nodeId) => recentRuns.disconnected(nodeId),
@@ -576,6 +577,10 @@ export async function composeServerApplication(
         return false;
       }
     };
+    const conversationActivity = new ConversationActivityService(
+      conversationTemplates,
+      (userId, message) => nodeControl.pushUserWorkbench(userId, message)
+    );
     const conversationDirectory = new ConversationDirectoryService(
       mysqlPool,
       authorizeConversation,
@@ -588,7 +593,8 @@ export async function composeServerApplication(
         }
       },
       now,
-      removeMemorySource
+      removeMemorySource,
+      conversationActivity
     );
     const memoryRuntime = new MemoryRuntime(
       memory,
@@ -647,10 +653,6 @@ export async function composeServerApplication(
       webPushSubject:
         options.webPushSubject ?? (process.env['MAR_WEB_PUSH_SUBJECT'] || publicOrigin)
     }));
-    const conversationActivity = new ConversationActivityService(
-      conversationTemplates,
-      (userId, message) => nodeControl.pushUserWorkbench(userId, message)
-    );
     {
       app.addHook('onReady', async () => {
         await prepareMysqlDatabase(mysqlPool);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import mysql, { type Pool } from 'mysql2/promise';
+import { ConversationActivityService } from '../../packages/server-core/src/conversation-activity-service.js';
 import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
 import { AUTOMATION_SCHEMA } from '../../packages/server-core/src/automation-schema.js';
 import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
@@ -112,11 +113,17 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
       return userId === 71 && nodeId === 'Node-A' && templateId !== 'template-denied';
     };
     let clock = 100;
+    const activity = new ConversationActivityService(
+      { assertCanUse: async () => ({ nodeId: 'Node-A' }) } as never,
+      () => {}
+    );
     const directory = new ConversationDirectoryService(
       pool,
       allowed,
       (userId, message) => pushes.push({ userId, message }),
-      () => ++clock
+      () => ++clock,
+      undefined,
+      activity
     );
     const actor = { userId: 71 };
 
@@ -208,9 +215,18 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
       created('Conversation-D', 'Request-D', 'template-denied', 13)
     );
 
-    await directory.updateConversation(actor, 'Node-A', 'Conversation-A', {
+    const running = { status: 'RUNNING', version: 1, updatedAt: 100 };
+    await activity.consume('Node-A', {
+      ...actor,
+      templateId: 'template-a',
+      conversationId: 'Conversation-A',
+      activity: running
+    });
+    const moved = await directory.updateConversation(actor, 'Node-A', 'Conversation-A', {
       projectId: project.id
     });
+    expect(moved.activity).toEqual(running);
+    expect(pushes.at(-1)?.message).toMatchObject({ item: { activity: running } });
 
     const firstProjectPage = await directory.listProjects(actor, { limit: 1 });
     expect(firstProjectPage.items[0]?.id).toBe(archive.id);
@@ -268,6 +284,11 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
       cursor: firstDirectoryPage.nextCursor!
     });
     expect(secondDirectoryPage.items.map((item) => item.id)).toEqual(['Conversation-A']);
+    expect(secondDirectoryPage.items[0]?.activity).toEqual(running);
+    activity.disconnect('Node-A');
+    expect(
+      (await directory.getLocation(actor, 'Node-A', 'Conversation-A')).conversation.activity.status
+    ).toBe('IDLE');
     expect(secondDirectoryPage.nextCursor).toBeNull();
     await expect(directory.list({ userId: 72 }, { limit: 10 })).resolves.toMatchObject({
       items: [],

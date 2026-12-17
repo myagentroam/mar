@@ -48,6 +48,7 @@ import {
   serializeComposerTag,
   type ConversationAutomation,
   type ConversationActivity,
+  type ConversationActivityProjection,
   type ConversationManifest,
   type ConversationRuntimeSummary
 } from '@myagentroam/protocol';
@@ -154,7 +155,7 @@ export class ConversationRuns {
     ConversationRuntimeHandle,
     import('@myagentroam/protocol').MemoryReady['memory'][]
   >();
-  private readonly activities = new Map<string, ConversationActivity>();
+  private readonly activities = new Map<string, ConversationActivityProjection>();
   constructor(private readonly options: ConversationRunsOptions) {}
   forgetActivity(id: string): void {
     this.activities.delete(id);
@@ -1206,7 +1207,7 @@ export class ConversationRuns {
 
   activity(conversationId: string): ConversationActivity {
     return (
-      this.activities.get(conversationId) ?? {
+      this.activities.get(conversationId)?.activity ?? {
         status: 'IDLE',
         version: 0,
         updatedAt: 0
@@ -1230,14 +1231,22 @@ export class ConversationRuns {
       version: current.version + 1,
       updatedAt
     };
-    this.activities.set(conversation.id, activity);
-    this.options.publishWorkbenchEvent({
-      kind: 'activity',
+    const projection = {
       userId,
       templateId: conversation.templateId,
       conversationId: conversation.id,
       activity
-    });
+    };
+    this.activities.set(conversation.id, projection);
+    this.options.publishWorkbenchEvent({ kind: 'activity', ...projection });
+  }
+
+  // A new control connection starts with an empty directory projection, not a new Run.
+  replayActiveConversations(): void {
+    for (const projection of this.activities.values()) {
+      if (projection.activity.status !== 'IDLE')
+        this.options.publishWorkbenchEvent({ kind: 'activity', ...projection });
+    }
   }
 
   private publishTerminalNotification(

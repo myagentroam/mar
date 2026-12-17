@@ -750,14 +750,37 @@ async function toggleAssistantAutoHandle(conversation: Conversation): Promise<vo
     mutatingConversationKey.value = undefined;
   }
 }
-async function loadDirectory(): Promise<void> {
+async function loadDirectory(refresh = false): Promise<void> {
+  // A search covers all loaded ranges, not just the current matches. Refresh
+  // those prefixes without fetching any new project or conversation pages.
+  const searching = filter.value.trim() !== '';
+  const loaded = [...props.workspace.ranges.value.values()].filter((range) => range.loaded);
+  const visibleProjects = loaded.filter(
+    ({ scope }) =>
+      scope.kind === 'project' &&
+      (searching || (projectDirectoryExpanded.value && projectExpanded(scope.projectId)))
+  );
+  if (refresh) props.workspace.invalidateHistory();
   props.workspace.refreshPersonalAgent();
   const sequence = ++directorySequence;
   loadingDirectory.value = true;
   try {
     await props.workspace.loadProjects();
     if (sequence !== directorySequence) return;
-    if (ungroupedExpanded.value && showUngrouped.value)
+    for (const range of visibleProjects) {
+      const { scope } = range;
+      if (
+        scope.kind !== 'project' ||
+        !range.stale ||
+        props.workspace.isProjectDeleted(scope.projectId)
+      )
+        continue;
+      await props.workspace.loadDirectoryPage(scope).catch(() => {
+        // The failed range has its own retry and must not block later groups.
+      });
+      if (sequence !== directorySequence) return;
+    }
+    if (searching ? ungroupedRange.value?.loaded : ungroupedExpanded.value && showUngrouped.value)
       await props.workspace.loadDirectoryPage(ungroupedScope);
   } catch (error) {
     if (sequence === directorySequence)
@@ -1531,6 +1554,12 @@ const mobileFocus = createMobileSurfaceFocusService({
 onBeforeUnmount(mobileFocus.dispose);
 onBeforeUnmount(entry.dispose);
 
+watch(
+  () => props.connected,
+  (connected, previous) => {
+    if (connected && previous === false) void loadDirectory(true);
+  }
+);
 onMounted(loadDirectory);
 onBeforeUnmount(() => {
   directorySequence++;
@@ -1591,7 +1620,7 @@ onBeforeUnmount(() => {
             :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
             :icon="marIcon('refresh')"
             text
-            @click="loadDirectory"
+            @click="loadDirectory(true)"
           />
         </div>
       </div>

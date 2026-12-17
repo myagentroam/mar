@@ -764,6 +764,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     if (targetNodeId === undefined || targetConversationId === undefined)
       throw new Error('CONVERSATION_REQUIRED');
     const target = { nodeId: targetNodeId, conversationId: targetConversationId };
+    const revision = directory.readRevision();
     const response = await options.request<unknown>(conversationBasePath(target), {
       method: 'PATCH',
       body: JSON.stringify({
@@ -779,7 +780,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       parsed.data.id !== targetConversationId
     )
       throw responseInvalid();
-    directory.upsertDirectoryItem(parsed.data);
+    directory.upsertDirectoryItem(parsed.data, revision);
     const conversation = directory.findConversation(targetNodeId, targetConversationId);
     if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
     return conversation;
@@ -1026,6 +1027,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     locateConversation,
     applyDirectoryMessage,
     clearActivity,
+    invalidateHistory: directory.invalidateHistory,
     conversationHasActiveRun,
     rememberConversation: upsertConversation,
     selectConversation,

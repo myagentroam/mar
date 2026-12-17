@@ -151,6 +151,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     templateId: string
   ) => Promise<boolean>;
+  readonly clearConversationActivity: (nodeId: string) => void;
   readonly recentRunDisconnected: (nodeId: string) => Promise<void>;
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
@@ -417,6 +418,7 @@ export class NodeControl extends NodeIdentityControl {
 
   protected override onNodeConnected(nodeId: string, replaced: boolean): void {
     if (replaced) {
+      this.consumers.clearConversationActivity(nodeId);
       this.dataRelay.disconnectNode(nodeId);
       this.fileRelay.disconnectNode(nodeId);
       this.requestBroker.rejectNode(nodeId, new Error('NODE_CONNECTION_REPLACED'));
@@ -557,6 +559,7 @@ export class NodeControl extends NodeIdentityControl {
       );
   }
   protected override onNodeDisconnected(nodeId: string): void {
+    this.consumers.clearConversationActivity(nodeId);
     this.dataRelay.disconnectNode(nodeId);
     this.fileRelay.disconnectNode(nodeId);
     this.consumers.automationAvailabilityChanged?.(nodeId);

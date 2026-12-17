@@ -449,8 +449,13 @@ export function createWorkbenchPageController<
       asidePaneController.restoreVisibleWatch();
     },
     onConnectionRestored: () => {
-      if (conversationWorkspace.personalAgentBinding.value)
-        conversationWorkspace.refreshPersonalAgent();
+      // A browser can miss both terminal events and a Node replacement while offline.
+      conversationWorkspace.clearActivity();
+      if (view.value !== 'conversations') {
+        conversationWorkspace.invalidateHistory();
+        if (conversationWorkspace.personalAgentBinding.value)
+          conversationWorkspace.refreshPersonalAgent();
+      }
       scheduleInvalidation.value = { verify: true };
       workbenchCapabilityService.clearUpgradeProgress();
       void refreshNodes();

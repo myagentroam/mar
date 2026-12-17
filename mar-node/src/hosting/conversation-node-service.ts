@@ -843,6 +843,10 @@ export class ConversationNodeService {
     );
   }
 
+  replayActiveConversations(): void {
+    this.runs.replayActiveConversations();
+  }
+
   /** Authoritative Hosted idle truth: pending admissions, active Runs and unsettled outcomes. */
   get active(): boolean {
     return this.runs.active;

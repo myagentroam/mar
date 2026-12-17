@@ -211,6 +211,32 @@ describe('Personal conversation directory', () => {
     directory.remove('n', 'c');
     expect(await directory.loadLatestConversation()).toBeUndefined();
   });
+  it('fences an old page across a Node restart without dropping other Nodes or metadata', async () => {
+    const { directory, request } = fixture();
+    const gate = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(gate.promise);
+    const read = directory.loadDirectoryPage(group);
+    directory.clearActivity('n');
+    const active = { status: 'RUNNING', version: 9, updatedAt: 9 };
+    directory.applyDirectoryMessage({
+      type: 'conversation.activity',
+      nodeId: 'n',
+      conversationId: 'c',
+      activity: { status: 'CANCELLING', version: 1, updatedAt: 10 }
+    });
+    gate.resolve({
+      items: [
+        { ...item, activity: active },
+        { ...item, nodeId: 'other', activity: active }
+      ],
+      nextCursor: null
+    });
+    await read;
+    expect(directory.directoryItems(group).map((row) => row.activity.status)).toEqual([
+      'CANCELLING',
+      'RUNNING'
+    ]);
+  });
   it('accepts newer activity without reverting a newer directory version', () => {
     const { directory } = fixture();
     directory.upsertDirectoryItem({ ...item, title: 'Custom', directoryVersion: 2 });

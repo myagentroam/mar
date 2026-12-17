@@ -35,6 +35,7 @@ export function createTestNodeControl(
     notification: async () => false,
     conversationActivity: async () => false,
     recentRuns: async () => false,
+    clearConversationActivity: () => {},
     recentRunDisconnected: async () => {},
     sessionGroupChanged: async () => {},
     modelUsage: {
@@ -68,6 +69,7 @@ export function createTestNodeControl(
       notification: (...args) => consumers.notification(...args),
       conversationActivity: (...args) => consumers.conversationActivity(...args),
       recentRuns: (...args) => consumers.recentRuns(...args),
+      clearConversationActivity: (nodeId) => consumers.clearConversationActivity(nodeId),
       recentRunDisconnected: (...args) => consumers.recentRunDisconnected(...args),
       sessionGroupChanged: (...args) => consumers.sessionGroupChanged(...args),
       get nodeUpgradeProgress() {
