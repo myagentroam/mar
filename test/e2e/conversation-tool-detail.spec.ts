@@ -29,6 +29,25 @@ test('sent notices stay outside folded work without unread state or raw tool row
   await expect(notices.first()).toContainText('Review scope');
   await expect(notices.nth(1)).toContainText('紧急');
   await expect(notices.last()).toContainText('通知');
+  const checkTagColors = async () => {
+    const tags = notices.locator('.mar-ui-tag');
+    await expect(tags.first()).toHaveAttribute('data-type', 'warning');
+    await expect(tags.nth(1)).toHaveAttribute('data-type', 'danger');
+    const neutral = tags.last();
+    await expect(neutral).toHaveCSS('border-top-width', '0px');
+    const expected = await neutral.evaluate((element) => {
+      const swatch = document.createElement('span');
+      swatch.style.color = 'var(--mar-text-secondary)';
+      swatch.style.backgroundColor = 'color-mix(in srgb, currentColor 11%, transparent)';
+      element.after(swatch);
+      const { color, backgroundColor } = getComputedStyle(swatch);
+      swatch.remove();
+      return { color, backgroundColor };
+    });
+    await expect(neutral).toHaveCSS('color', expected.color);
+    await expect(neutral).toHaveCSS('background-color', expected.backgroundColor);
+  };
+  await checkTagColors();
   await expect(notices.last()).toContainText('Branch 2 <b>review</b>');
   expect(
     await notices.evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth))
@@ -42,6 +61,7 @@ test('sent notices stay outside folded work without unread state or raw tool row
   await expect(notices.first()).toContainText('Attention');
   await expect(notices.nth(1)).toContainText('Urgent');
   await expect(notices.last()).toContainText('Notification');
+  await checkTagColors();
   expect(
     await notices.evaluateAll((nodes) => {
       const limit = 36 * parseFloat(getComputedStyle(document.documentElement).fontSize);

@@ -2046,6 +2046,11 @@ function stepDuration(item: ConversationItem): string | undefined {
   align-items: baseline;
   gap: 0.5rem;
 }
+.sent-notification .mar-ui-tag[data-type='info'] {
+  border: 0;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  color: var(--mar-text-secondary);
+}
 .sent-notification p {
   margin: 0.375rem 0 0;
   white-space: pre-wrap;
